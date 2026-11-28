@@ -1956,6 +1956,15 @@
     <string name="books_audio_sync_conflict">Listening position updated on another device. Sync is paused.</string>
     <string name="books_resume_from_server">Resume from server</string>
     <string name="books_stop_listening">Stop audiobook</string>
+    <string name="books_all_chapter_sections">All</string>
+    <string name="books_ungrouped_chapters">Ungrouped</string>
+    <string name="books_search_chapters">Search chapters</string>
+    <string name="books_locate_chapter">Find current chapter</string>
+    <string name="books_hide_hidden_chapters">Hide hidden chapters (%1$d)</string>
+    <string name="books_show_hidden_chapters">Show hidden chapters (%1$d)</string>
+    <string name="books_no_matching_chapters">No matching chapters</string>
+    <string name="books_listening_time_remaining">%1$s left</string>
+    <string name="books_audio_list_load_failed">Unable to load audiobook chapters.</string>
     <string name="books_chapters">Chapters</string>
     <string name="books_chapter_count">%1$d chapters</string>
     <string name="books_audio_chapters_count">Audio (%1$d)</string>

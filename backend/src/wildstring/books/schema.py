@@ -276,3 +276,17 @@ def migrate_intake(db):
     )
     db.execute("PRAGMA user_version = 65")
     db.commit()
+
+
+def migrate_audiobook_chapters(db):
+    db.execute("BEGIN IMMEDIATE")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(book_audiobook_chapters)")}
+    if "section_title" not in columns:
+        db.execute("ALTER TABLE book_audiobook_chapters ADD COLUMN section_title TEXT")
+    if "hidden" not in columns:
+        db.execute(
+            """ALTER TABLE book_audiobook_chapters ADD COLUMN hidden INTEGER NOT NULL
+               DEFAULT 0 CHECK(hidden IN (0,1))"""
+        )
+    db.execute("PRAGMA user_version = 66")
+    db.commit()

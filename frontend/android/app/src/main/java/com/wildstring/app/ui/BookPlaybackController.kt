@@ -16,6 +16,7 @@ import com.google.gson.Gson
 import com.wildstring.app.data.BookAudioChapter
 import com.wildstring.app.data.BookAudiobookChapterEntity
 import com.wildstring.app.data.BookSummary
+import com.wildstring.app.data.nextAudioChapter
 import com.wildstring.app.data.BookSync
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.friendlyError
@@ -417,8 +418,8 @@ internal class BookPlaybackController(
     private suspend fun loadChapters(bookId: String, owner: String?): List<BookAudioChapter> = try {
         repository.api().bookAudio(bookId).chapters.also { fresh ->
             if (owner != null) {
-                repository.database.books().saveAudioChapters(
-                    fresh.map { BookAudiobookChapterEntity(owner, bookId, it.index, gson.toJson(it)) },
+                repository.database.books().replaceAudioChapters(
+                    owner, bookId, fresh.map { BookAudiobookChapterEntity(owner, bookId, it.index, gson.toJson(it)) },
                 )
             }
         }
@@ -446,6 +447,7 @@ internal class BookPlaybackController(
                 putInt("fileIndex", entry.fileIndex)
                 putLong("start", entry.start)
                 putLong("end", entry.end)
+                putBoolean("hidden", entry.hidden)
                 putInt("baseVersion", baseVersion)
                 putString("intent", intent)
                 putString("syncToken", syncToken)
@@ -517,7 +519,8 @@ internal class BookPlaybackController(
                     repository.bookSyncConflict.value = null
                 }
 
-                val startIndex = (targetChapterIndex ?: checkpoint.chapter).coerceIn(0, chapters.lastIndex)
+                val initialChapter = if (checkpoint.version == 0) chapters.nextAudioChapter(-1)?.index else null
+                val startIndex = (targetChapterIndex ?: initialChapter ?: checkpoint.chapter).coerceIn(0, chapters.lastIndex)
                 val startChapter = chapters[startIndex]
                 val maxDur = startChapter.resolvedDurationMs
                 val startPosMs = if (targetChapterIndex != null) 0L else checkpoint.position.coerceIn(0L, maxDur)
@@ -601,6 +604,18 @@ internal class BookPlaybackController(
             transport.play()
         }
         syncFromController()
+    }
+
+    fun nextChapter() {
+        val current = mutableState.value
+        val next = current.chapters.nextAudioChapter(current.index)
+        if (next != null) {
+            selectChapter(next.index, current.playing)
+        } else if (current.index < current.chapters.lastIndex) {
+            val chapter = current.activeChapter ?: return
+            transport.pause()
+            seekTo(chapter.resolvedDurationMs)
+        }
     }
 
     fun selectChapter(chapterIndex: Int, autoplay: Boolean = true) {

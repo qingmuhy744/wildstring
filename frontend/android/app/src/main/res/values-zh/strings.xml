@@ -1964,6 +1964,15 @@
     <string name="books_audio_sync_conflict">该有声书已在其他设备更新进度，已暂停同步。</string>
     <string name="books_resume_from_server">按服务端续听</string>
     <string name="books_stop_listening">结束听书</string>
+    <string name="books_all_chapter_sections">全部</string>
+    <string name="books_ungrouped_chapters">未分组</string>
+    <string name="books_search_chapters">搜索章节</string>
+    <string name="books_locate_chapter">定位当前章节</string>
+    <string name="books_hide_hidden_chapters">收起已隐藏章节（%1$d）</string>
+    <string name="books_show_hidden_chapters">显示已隐藏章节（%1$d）</string>
+    <string name="books_no_matching_chapters">没有匹配的章节</string>
+    <string name="books_listening_time_remaining">剩余 %1$s</string>
+    <string name="books_audio_list_load_failed">无法加载有声书章节。</string>
     <string name="books_chapters">章节</string>
     <string name="books_chapter_count">共 %1$d 章</string>
     <string name="books_audio_chapters_count">有声章节 (%1$d)</string>

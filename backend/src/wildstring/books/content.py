@@ -33,7 +33,7 @@ from wildstring.books.ebooks import (
     validate_upload,
 )
 from wildstring.books.intake import IgnorePattern, ignore_pending, ignored_path, unique_patterns
-from wildstring.books.service import EBOOK_SUFFIXES, Books
+from wildstring.books.service import EBOOK_SUFFIXES, Books, audiobook_manifest
 from wildstring.diagnostics import record_event
 from wildstring.http_cache import private_image_response
 from wildstring.library.fs import open_source
@@ -665,18 +665,8 @@ def router(database, settings, auth, transcoding, remote_storage=None):
     @router.get("/books/{book_id}/audiobook")
     def audiobook(book_id: str, user: read):
         with database.connect(scoped=False) as db:
-            book_record(db, book_id, user)
-            audio = db.execute(
-                "SELECT total_duration_ms FROM book_audiobooks WHERE book_id=?", (book_id,)
-            ).fetchone()
-            if audio is None:
-                raise HTTPException(404, "audiobook_not_found")
-            chapters = db.execute(
-                """SELECT chapter_index,file_index,title,start_file_ms,end_file_ms,start_book_ms,
-                duration_ms FROM book_audiobook_chapters WHERE book_id=? ORDER BY chapter_index""",
-                (book_id,),
-            )
-            return {"total_duration_ms": audio[0], "chapters": [dict(row) for row in chapters]}
+            book = book_record(db, book_id, user)
+            return audiobook_manifest(db, book["id"])
 
     @router.get("/books/{book_id}/audiobook/files/{file_index}/stream")
     @router.head("/books/{book_id}/audiobook/files/{file_index}/stream")
@@ -693,12 +683,12 @@ def router(database, settings, auth, transcoding, remote_storage=None):
             book = book_record(db, book_id, user)
             file = db.execute(
                 "SELECT * FROM book_audiobook_files WHERE book_id=? AND file_index=?",
-                (book_id, file_index),
+                (book["id"], file_index),
             ).fetchone()
         if file is None:
             raise HTTPException(404, "audio_not_found")
         root = Path(book["managed_root"])
-        remote_id = f"{book_id}:{file_index}"
+        remote_id = f"{book['id']}:{file_index}"
         is_remote = book["storage_backend"] == "gdrive"
         if format == "aac":
             remote = (
@@ -711,7 +701,7 @@ def router(database, settings, auth, transcoding, remote_storage=None):
             if is_remote and (remote is None or not remote["available"]):
                 raise HTTPException(404, "audio_not_found")
             plan = transcoding.book_plan(
-                book_id, file_index, root, file, bitrate_kbps, start_ms, remote=remote
+                book["id"], file_index, root, file, bitrate_kbps, start_ms, remote=remote
             )
             return transcoding.response(plan, request)
         if is_remote:

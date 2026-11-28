@@ -823,6 +823,7 @@ private fun BookDetailScreen(
     val repository = vm.repository
     val scope = rememberCoroutineScope()
     var audioChapters by remember(book.id) { mutableStateOf<List<BookAudioChapter>?>(null) }
+    var audioListError by remember(book.id) { mutableStateOf(false) }
     var ebookChapters by remember(book.id) { mutableStateOf<List<BookChapter>?>(null) }
     var chapterTab by rememberSaveable(book.id) {
         mutableStateOf(if (book.hasAudiobook) "audio" else "ebook")
@@ -834,7 +835,14 @@ private fun BookDetailScreen(
 
     LaunchedEffect(book.id, book.hasAudiobook, book.hasEbook, chapterReload, coverRevision) {
         if (book.hasAudiobook) {
-            audioChapters = runCatching { repository.api().bookAudio(book.id).chapters }.getOrElse { emptyList() }
+            audioListError = false
+            try {
+                audioChapters = repository.api().bookAudio(book.id).chapters
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (_: Exception) {
+                audioListError = true
+            }
         } else {
             audioChapters = emptyList()
         }
@@ -1208,60 +1216,33 @@ private fun BookDetailScreen(
                     val numberWidth = chapterNumberWidth((largestIndex ?: 0) + 1, numberStyle)
                     if (showAudio) {
                         val list = displayedAudioChapters
-                        if (list == null) {
+                        if (list == null && audioListError) {
+                            Text(stringResource(R.string.books_audio_list_load_failed), color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { chapterReload++ }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.books_retry))
+                            }
+                        } else if (list == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                         } else if (list.isEmpty()) {
                             Text(stringResource(R.string.books_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         } else {
-                            list.forEach { chapter ->
-                                val active = bookPlaybackState.book?.id == book.id && bookPlaybackState.index == chapter.index
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-                                        .clickable { onListen(chapter.index) }
-                                        .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        if (active && bookPlaybackState.playing) "▶" else "%02d".format(chapter.index + 1),
-                                        style = numberStyle,
-                                        color = if (active) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.width(numberWidth),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                    Text(
-                                        chapter.title,
-                                        Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        formatTime(chapter.resolvedDurationMs),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    if (canEdit) {
-                                        IconButton(
-                                            onClick = { editingChapter = chapter },
-                                            modifier = Modifier.size(48.dp),
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Edit,
-                                                stringResource(R.string.books_edit_chapter),
-                                                Modifier.size(18.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            val saved = book.listeningProgress
+                            val active = bookPlaybackState.book?.id == book.id
+                            val currentIndex = if (active) bookPlaybackState.index else saved?.chapterIndex ?: -1
+                            val position = if (active) {
+                                val live by vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
+                                live
+                            } else saved?.chapterPositionMs ?: 0L
+                            BookAudioRemaining(if (!active && saved?.completed == true) 0L else
+                                list.remainingAudioMs(currentIndex, position))
+                            BookPlayerChapterList(
+                                chapters = list,
+                                activeIndex = currentIndex,
+                                playing = active && bookPlaybackState.playing,
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
+                                onEdit = if (canEdit) ({ editingChapter = it }) else null,
+                                onSelect = { onListen(it) },
+                            )
                         }
                     } else {
                         val list = ebookChapters

@@ -1,0 +1,220 @@
+.book-chapter-dialog {
+  box-sizing: border-box;
+  inline-size: min(72rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.book-chapter-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.book-chapter-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.book-chapter-dialog-header,
+.book-editor-tabs,
+.book-editor-error {
+  padding: 0.75rem 1rem;
+  margin: 0;
+}
+
+.book-chapter-dialog-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.book-chapter-dialog-header h2,
+.book-editor-column h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+
+.book-chapter-dialog-header h2 {
+  font-size: 1.25rem;
+}
+
+.book-editor-column h3 {
+  font-size: 1.05rem;
+}
+
+.book-chapter-drawer {
+  inset-block: auto calc(var(--player-bar-height, 0px) + 1rem);
+  inset-inline: auto 1rem;
+  inline-size: min(32rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - var(--player-bar-height, 0px) - 2rem);
+  margin: 0;
+}
+
+.book-chapter-drawer-content {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  overflow-y: auto;
+}
+
+.book-editor-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  min-block-size: 0;
+}
+
+.book-editor-column {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  padding: 1rem;
+  gap: 0.75rem;
+  overflow-y: auto;
+}
+
+.book-editor-column + .book-editor-column {
+  border-inline-start: 1px solid var(--border);
+}
+
+.book-editor-tabs.book-segmented {
+  display: none;
+}
+
+.book-chapter-tools,
+.book-editor-row-main,
+.book-editor-row-secondary,
+.book-editor-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.book-chapter-tools {
+  flex-wrap: wrap;
+}
+
+.book-chapter-tools input,
+.book-editor-row-main > input,
+.book-editor-row-secondary > input {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+  padding: 0.375rem 0.625rem;
+  min-block-size: 2.25rem;
+}
+
+.book-chapter-groups {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding: 0.125rem;
+}
+
+.book-chapter-groups button {
+  flex: none;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.book-chapter-groups button[aria-pressed='true'],
+.book-editor-row[data-dirty='true'] {
+  background: var(--nav-active);
+}
+
+.book-editor-rows {
+  display: grid;
+  gap: 0.25rem;
+  overflow-y: auto;
+  min-block-size: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.book-editor-row,
+.book-editor-track {
+  display: grid;
+  gap: 0.375rem;
+  padding: 0.5rem;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.book-editor-track {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.book-editor-filename {
+  overflow-wrap: anywhere;
+}
+
+.book-editor-check {
+  flex: none;
+  min-block-size: 2.25rem;
+}
+
+.book-editor-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.book-editor-column footer p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.book-chapters-header > .book-chapter-tools {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 760px) {
+  .book-editor-tabs.book-segmented {
+    display: flex;
+  }
+
+  .book-editor-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .book-editor-column[data-tab-active='false'],
+  .book-editor-column h3 {
+    display: none;
+  }
+
+  .book-editor-column + .book-editor-column {
+    border-inline-start: 0;
+  }
+
+  .book-editor-row-secondary {
+    flex-wrap: wrap;
+  }
+
+  .book-editor-track {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.book-player-bar .player-options {
+  gap: 0.5rem;
+}
+
+.book-bar-remaining {
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.book-hidden-chapter-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+}

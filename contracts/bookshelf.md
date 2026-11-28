@@ -73,13 +73,30 @@ Web 管理中心可维护规则并按状态查看、预览和处置文件。具�
 
 同一本书可含电子书、有声书或两者。扫描同库识别配对，同文件夹已有外部上传书籍或候选歧义时保持独立，多文件有声书目录追加文件增量保留书目与进度；有管理权限的账号可显式配对（迁移并清理被并入目录的托管副本与侧车）或拆分。章节和媒体请求按书籍真实所属库授权，未授权时返回 404。有声书独立播放和记录进度，音乐和播客继续使用各自的队列、接续和统计。
 
-上传入口只收 EPUB、TXT 和书籍封面（上传封面限制体积与像素解码边界）。`POST /api/v1/books/upload` 的 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。有声书通过只读扫描来源进入书库。具备 `books:write` 和该书库访问权限的成员可以用 `PATCH /api/v1/books/{book_id}/audiobook/chapters/{chapter_index}` 提交 `{title}` 校对标题。校对保留音频和时间范围，保存后刷新托管目录的便携章节信息。
+上传入口只收 EPUB、TXT 和书籍封面（上传封面限制体积与像素解码边界）。`POST /api/v1/books/upload` 的 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。有声书通过只读扫描来源进入书库。
 
 公共书目元数据基础来源（`Apple iTunes` 含电子书与有声书、`Open Library`、`Google Books`）由 `GET /api/v1/books/metadata/sources` 与 `PUT /api/v1/books/metadata/sources` 管理启用状态（默认启用 `itunes` 与 `openlibrary`，`google_books` 默认不启用）；`GET /api/v1/books/{book_id}/metadata/search` 支持按逗号分隔的 `sources` 或单 `provider` 检索，并透传 Fake-IP 拒绝（422 `remote_url_fake_ip`）与上游限流（429 `book_metadata_rate_limited`）。
 
 阅读内容以章节 manifest 和服务端净化后的语义块返回。块包含 `block_index`、`tag`、`runs`（支持行内 `bold` / `italic` / `code` 样式与 `child.tail` 保序）、`text`、`char_len` 和可选 `image_key`。原 EPUB 的脚本、外部样式和远程资源不交给阅读器执行或加载，压缩归档与 `spine` 条目受解压上限约束。正文与图片放入 `book_cache`，缓存图像与音频流使用同一书库授权。滚动与分页使用同一个 `(spine_index, block_index, char_offset)` 阅读锚点。
 
 TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对应卷或册，3 对应章、回、节、话、幕、序章、尾声等。无标题前置段和自动续段使用 0，仍通过原始 `spine_index` 连续阅读。章节目录与计数优先使用有语义标题的条目，全书无语义标题时展示可读分段。EPUB 的无标题纯图封面显示为「封面」。manifest 的 `content_revision` 用于区分同一文件经不同版本解析后的章节缓存。
+
+### 有声书章节与音轨
+
+`GET /api/v1/books/{book_id}/audiobook` 需要 `books:read`，返回 `total_duration_ms`、`chapters` 和 `files`。章节保留章序号、音轨序号和时段，另含可空的 `section_title` 与布尔 `hidden`。音轨公开 `file_index`、`relative_name`、`duration_ms`、`codec`、`file_size`、`start_book_ms`。
+
+以下路径相对 `/api/v1/books/{book_id}/audiobook`，写入均校验书库授权和客户端标头，本地书库保存时刷新便携侧车。侧车超过便携格式大小上限时返回 422 `sidecar_manifest_too_large` 并回滚本次更改。
+
+| 方法和路径 | 所需权限 | 请求与结果 |
+| --- | --- | --- |
+| `PATCH /chapters/{chapter_index}` | `books:write` | 提供 `title`、`section_title`、`hidden` 中至少一项。空字符串或 `null` 清空分组。返回章节序号和这三个字段。 |
+| `PATCH /chapters/batch` | `books:write` | `{items}` 含 1 至 5,000 项。每项含唯一的 `chapter_index` 及至少一个改动字段。任何章节不存在时整批返回 404。成功时返回完整清单。 |
+| `POST /chapters/reset-from-tracks` | `books:manage_libraries` | 每条音轨生成一章，以文件名主干命名，覆盖原章节区间、分组及隐藏标记。成功时返回完整清单。 |
+| `POST /files/reorder` | `books:manage_libraries` | `{file_indices}` 须为全部音轨序号的完整排列，非法排列返回 422。保留同一音轨内章节顺序、标题、分组与隐藏标记。Google Drive 书库返回 409 `remote_storage_local_operation`。成功时返回完整清单。 |
+
+重排与重置按原音轨和毫秒位置迁移所有账号的收听进度和音频书签。进度版本递增，旧会话须重新读取检查点。便携侧车按文件摘要和章内区间恢复章节元数据。修复和单书重扫按源文件排序规则重建，匹配相同音轨区间的章节继续使用库内的分组与隐藏标记。
+
+Web 提供双栏章节与音轨管理器，窄屏使用「章节 / 音轨」标签切换。Web 和 Android 的详情及播放器目录按书内分组筛选，20 章起提供搜索与当前章节定位。隐藏章默认折叠，展开后可手动点播。连播和下一章跳过隐藏章，末尾只有隐藏章时可正常完成。剩余时长合计当前章剩余的音频和后续可连播章节。
 
 ## 个人状态与同步
 

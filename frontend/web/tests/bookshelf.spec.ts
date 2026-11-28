@@ -926,12 +926,12 @@ test('校对有声书章节标题后立即写入侧车', async ({ page }, info) 
     await page.getByLabel('书库', { exact: true }).selectOption(id);
     await page.getByRole('button', { name: book.title, exact: false }).click();
     const chapters = page.locator('.book-detail-chapter-list');
-    await chapters
-      .getByRole('button', { name: /^校对章节标题/ })
-      .first()
-      .click();
-    await page.getByRole('textbox', { name: '章节标题' }).fill('校订后的第一章');
-    await chapters.getByRole('button', { name: '保存', exact: true }).click();
+    await page.getByRole('button', { name: '管理章节', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: '管理章节', exact: true });
+    await editor.getByRole('textbox', { name: '章节标题' }).fill('校订后的第一章');
+    await editor.getByRole('button', { name: '保存更改（1）', exact: true }).click();
+    await expect(editor.getByRole('button', { name: '保存更改（0）', exact: true })).toBeDisabled();
+    await editor.getByRole('button', { name: '关闭', exact: true }).click();
     await expect(chapters).toContainText('校订后的第一章');
     const file = join(managed_root, book.id, '.wildstring', 'manifest.json');
     const manifest = JSON.parse(await readFile(file, 'utf8'));
@@ -1067,6 +1067,9 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
     else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
     await expect(page.getByRole('button', { name: title, exact: false })).toBeVisible();
+    await page.getByRole('button', { name: audioBook.title, exact: false }).click();
+    await expect(page.locator('.book-detail-chapter-list button').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: '管理章节', exact: true })).toHaveCount(0);
   } finally {
     await rm(source, { recursive: true, force: true });
   }
@@ -1635,6 +1638,199 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     await expect(detail.locator('.book-intake-detail')).toHaveCount(0);
     expect((await page.request.get(`${base}/skipped-files`, { headers })).status()).toBe(403);
     expect(await readFile(join(first, long), 'utf8')).toBe(note);
+  } finally {
+    await rm(source, { recursive: true, force: true });
+  }
+});
+
+test('有声书章节批量编辑、音轨排序和隐藏章连播', async ({ page, isMobile }, info) => {
+  test.setTimeout(90000);
+  if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  const source = await mkdtemp(join(tmpdir(), 'wildstring-book-phase2-'));
+  const evidence = fileURLToPath(new URL('../../../artifacts/bookshelf-phase2/', import.meta.url));
+  const title = '潮汐收听档案';
+  const headers = bookClientHeaders;
+  try {
+    await mkdir(evidence, { recursive: true });
+    const folder = join(source, title);
+    await mkdir(folder);
+    const sample = new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url);
+    const longTrack = `海岸录音 04 ${'沿海步道录音与访谈原始档案'.repeat(4)}.mp3`;
+    await Promise.all(
+      Array.from({ length: 22 }, (_, i) =>
+        copyFile(
+          sample,
+          join(folder, i === 3 ? longTrack : `海岸录音 ${String(i + 1).padStart(2, '0')}.mp3`),
+        ),
+      ),
+    );
+    await writeFile(join(folder, 'metadata.json'), JSON.stringify({ title }));
+    const created = await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: `${title} ${info.project.name} ${Date.now()}`, source_roots: [source] },
+    });
+    expect(created.status()).toBe(201);
+    const { id } = await created.json();
+    const scan = await page.request.post(`/api/v1/book-libraries/${id}/scan`, { headers });
+    expect(scan.status()).toBe(200);
+    const {
+      items: [book],
+    } = await (await page.request.get(`/api/v1/books?library_id=${id}`)).json();
+    const base = `/api/v1/books/${book.id}`;
+    const seed = await page.request.patch(base + '/audiobook/chapters/batch', {
+      headers,
+      data: {
+        items: [
+          { chapter_index: 0, title: '正片 01', section_title: '卷一' },
+          { chapter_index: 1, title: '预告 02', section_title: '卷一' },
+          { chapter_index: 2, title: '正片 03', section_title: '卷二' },
+          { chapter_index: 21, title: '片尾花絮', hidden: true },
+        ],
+      },
+    });
+    expect(seed.status()).toBe(200);
+
+    async function capture(view: string) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((value) => {
+          localStorage.setItem('wildstring-theme', value);
+          window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
+        }, theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({
+          path: join(evidence, `${info.project.name}-${theme}-${view}.png`),
+          scale: 'css',
+          animations: 'disabled',
+        });
+      }
+    }
+    async function phase(view: '章节' | '音轨') {
+      if (isMobile) await editor.getByRole('tab', { name: view, exact: true }).click();
+      await expect(editor.getByRole('region', { name: view, exact: true })).toBeVisible();
+    }
+
+    if (isMobile) await page.getByLabel('浏览方式').selectOption('books');
+    else await page.locator('.sidebar').getByRole('button', { name: '书架', exact: true }).click();
+    await page.getByLabel('书库', { exact: true }).selectOption(id);
+    await page.route(
+      `**${base}/audiobook`,
+      (route) => route.fulfill({ status: 503, json: { detail: 'temporarily unavailable' } }),
+      { times: 1 },
+    );
+    await page.getByRole('button', { name: title, exact: false }).click();
+    const details = page.locator('.book-chapters-section');
+    await expect(details.getByRole('alert')).toContainText('无法加载有声书章节');
+    await details.getByRole('button', { name: '重试', exact: true }).click();
+    const rows = details.locator('.book-detail-chapter-list');
+    await expect(rows.getByRole('button')).toHaveCount(21);
+    await details.getByRole('button', { name: '卷二', exact: true }).click();
+    await expect(rows.getByRole('button')).toHaveCount(1);
+    await details.getByRole('button', { name: '全部', exact: true }).click();
+    const search = details.getByRole('searchbox', { name: '搜索章节' });
+    await search.fill('没有对应章节的关键词');
+    await expect(details.getByRole('status')).toHaveText('没有匹配的章节');
+    await search.fill('正片 03');
+    await expect(rows.getByRole('button')).toHaveCount(1);
+    await search.clear();
+    await details.evaluate((element) =>
+      element.scrollIntoView({ block: 'start', behavior: 'instant' }),
+    );
+    await capture('detail');
+
+    await details.getByRole('button', { name: '管理章节', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: '管理章节', exact: true });
+    const chapters = editor.getByRole('region', { name: '章节', exact: true });
+    await phase('章节');
+    await chapters.getByRole('searchbox', { name: '搜索章节' }).fill('预告');
+    await chapters.getByRole('button', { name: '全选筛选结果', exact: true }).click();
+    await chapters.getByRole('button', { name: '查找替换', exact: true }).click();
+    await chapters.getByRole('textbox', { name: '查找文字' }).fill('预告');
+    await chapters.getByRole('textbox', { name: '替换为' }).fill('非正片');
+    await chapters.getByRole('button', { name: '应用到草稿' }).click();
+    await chapters.getByRole('searchbox', { name: '搜索章节' }).fill('非正片');
+    await expect(chapters.getByRole('textbox', { name: '章节标题' })).toHaveValue('非正片 02');
+    await chapters.getByRole('button', { name: '批量设分组' }).click();
+    await chapters.getByRole('textbox', { name: '分组', exact: true }).first().fill('番外');
+    await chapters.getByRole('button', { name: '应用到草稿' }).click();
+    await chapters.getByRole('button', { name: '隐藏所选章节', exact: true }).click();
+    await expect(chapters.getByRole('checkbox', { name: '隐藏', exact: true })).toBeChecked();
+    await capture('editor');
+    await chapters.getByRole('button', { name: '保存更改（1）' }).click();
+    await expect(chapters.getByRole('button', { name: '保存更改（0）' })).toBeDisabled();
+    await chapters.getByRole('button', { name: '试听', exact: true }).click();
+    const bookAudio = page.locator('audio[src*="/audiobook/files/"]');
+    await expect
+      .poll(() => bookAudio.evaluate((audio: HTMLAudioElement) => audio.paused))
+      .toBe(false);
+    await editor.getByRole('button', { name: '关闭', exact: true }).click();
+
+    const player = page.locator('.book-player-bar');
+    await expect(player.locator('.now-playing strong')).toHaveText('非正片 02');
+    await expect(rows.getByRole('button', { name: /非正片/ })).toHaveCount(0);
+    await details.getByRole('button', { name: '显示已隐藏章节（2）' }).click();
+    await expect(rows.getByRole('button', { name: /非正片/ })).toBeVisible();
+    await search.fill('正片 03');
+    await details.getByRole('button', { name: '定位当前章节' }).click();
+    await expect(rows.getByRole('button', { name: /非正片/ })).toBeFocused();
+
+    await rows.getByRole('button', { name: /正片 01/ }).click();
+    await player.getByRole('button', { name: '下一章', exact: true }).click();
+    await expect(player.locator('.now-playing strong')).toHaveText('正片 03');
+    await rows.getByRole('button', { name: /正片 01/ }).click();
+    await expect(bookAudio).toHaveAttribute('src', /files\/0\/stream/);
+    await expect
+      .poll(() =>
+        bookAudio.evaluate(
+          (audio: HTMLAudioElement) => Number.isFinite(audio.duration) && !audio.paused,
+        ),
+      )
+      .toBe(true);
+    await bookAudio.evaluate((audio: HTMLAudioElement) => {
+      audio.currentTime = audio.duration - 0.1;
+    });
+    await expect(player.locator('.now-playing strong')).toHaveText('正片 03');
+    await player.getByRole('button', { name: '章节', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: '章节', exact: true });
+    await drawer.getByRole('button', { name: '卷二', exact: true }).click();
+    await expect(drawer.locator('.book-detail-chapter-list button')).toHaveCount(1);
+    await expect(player.getByRole('alert')).toHaveCount(0);
+    await capture('drawer');
+    await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+    await rows.getByRole('button', { name: /海岸录音 21/ }).click();
+    await expect(bookAudio).toHaveAttribute('src', /files\/20\/stream/);
+    await expect
+      .poll(() => bookAudio.evaluate((audio: HTMLAudioElement) => !audio.paused))
+      .toBe(true);
+    await player.getByRole('button', { name: '下一章', exact: true }).click();
+    await expect
+      .poll(async () => {
+        const saved = await (await page.request.get(base + '/listening-progress')).json();
+        return saved.completed;
+      })
+      .toBe(true);
+    await expect(player.locator('.book-bar-remaining')).toHaveText('剩余 0:00');
+
+    await details.getByRole('button', { name: '管理章节', exact: true }).click();
+    await phase('音轨');
+    const tracks = editor.getByRole('region', { name: '音轨', exact: true });
+    await expect(tracks.getByRole('listitem').first()).toContainText('海岸录音 01.mp3');
+    await tracks.getByRole('button', { name: '下移', exact: true }).first().click();
+    await expect(tracks.getByText(longTrack, { exact: true })).toBeVisible();
+    const horizontalOverflow = await tracks.evaluate(
+      (panel) => panel.scrollWidth > panel.clientWidth,
+    );
+    expect(horizontalOverflow).toBe(false);
+    await capture('tracks');
+    await tracks.getByRole('button', { name: '保存音轨顺序' }).click();
+    await expect(tracks.getByRole('listitem').first()).toContainText('海岸录音 02.mp3');
+    await expect(tracks.getByRole('button', { name: '保存音轨顺序' })).toBeDisabled();
+    await tracks.getByRole('button', { name: '将音轨设为章节' }).click();
+    await tracks.getByRole('button', { name: '确认替换章节' }).click();
+    await expect(tracks.getByRole('button', { name: '将音轨设为章节' })).toBeEnabled();
+    await editor.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect(rows.getByRole('button').first()).toContainText('海岸录音 02');
+    await expect(details.getByRole('button', { name: /显示已隐藏/ })).toHaveCount(0);
   } finally {
     await rm(source, { recursive: true, force: true });
   }

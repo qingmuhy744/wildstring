@@ -47,6 +47,8 @@ data class BookCarrierProgress(
     @SerializedName("chapter_title") val chapterTitle: String?,
     @SerializedName("overall_ratio") val overallRatio: Double = 0.0,
     val completed: Boolean = false,
+    @SerializedName("chapter_index") val chapterIndex: Int? = null,
+    @SerializedName("chapter_position_ms") val chapterPositionMs: Long = 0,
     @SerializedName("updated_at") val updatedAt: Double = 0.0,
 )
 data class BookLibrary(
@@ -121,9 +123,40 @@ data class BookAudioChapter(
     @SerializedName("start_book_ms") val startBookMs: Long = 0,
     @SerializedName("duration_ms") val durationMs: Long = 0,
     val title: String,
+    @SerializedName("section_title") val sectionTitle: String? = null,
+    @SerializedName("hidden") val hidden: Boolean = false,
 ) {
     val resolvedDurationMs: Long get() = if (durationMs > 0L) durationMs else (end - start).coerceAtLeast(0L)
 }
+internal fun List<BookAudioChapter>.audioSections(): List<String?> =
+    map { it.sectionTitle?.takeIf(String::isNotBlank) }.distinct()
+        .takeIf { sections -> sections.any { it != null } }.orEmpty()
+
+internal fun List<BookAudioChapter>.filterAudioChapters(
+    query: String,
+    section: String?,
+    showHidden: Boolean,
+): List<BookAudioChapter> {
+    val search = query.trim()
+    return filter { chapter ->
+        (showHidden || !chapter.hidden) &&
+            (section == null || chapter.sectionTitle.orEmpty() == section) &&
+            chapter.title.contains(search, ignoreCase = true)
+    }
+}
+
+internal fun List<BookAudioChapter>.nextAudioChapter(index: Int): BookAudioChapter? =
+    firstOrNull { it.index > index && !it.hidden }
+
+internal fun List<BookAudioChapter>.remainingAudioMs(index: Int, positionMs: Long): Long =
+    sumOf { chapter ->
+        when {
+            chapter.index == index -> (chapter.resolvedDurationMs - positionMs).coerceAtLeast(0L)
+            chapter.index > index && !chapter.hidden -> chapter.resolvedDurationMs
+            else -> 0L
+        }
+    }
+
 data class BookMetadataCandidate(
     val provider: String = "",
     @SerializedName("provider_name") val providerName: String? = null,
@@ -182,6 +215,16 @@ interface BookshelfDao {
     suspend fun audioChapters(owner: String, bookId: String): List<BookAudiobookChapterEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveAudioChapters(chapters: List<BookAudiobookChapterEntity>)
+
+    @Query("DELETE FROM bookshelf_audio_chapters WHERE owner = :owner AND bookId = :bookId")
+    suspend fun clearAudioChapters(owner: String, bookId: String)
+
+    @Transaction
+    suspend fun replaceAudioChapters(owner: String, bookId: String, chapters: List<BookAudiobookChapterEntity>) {
+        clearAudioChapters(owner, bookId)
+        saveAudioChapters(chapters)
+    }
+
     @Query("SELECT * FROM bookshelf_progress WHERE owner = :owner AND bookId = :bookId AND kind = :kind")
     suspend fun progress(owner: String, bookId: String, kind: String): BookProgressSyncEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE)

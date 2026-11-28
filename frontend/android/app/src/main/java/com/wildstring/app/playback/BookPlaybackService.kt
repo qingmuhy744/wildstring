@@ -184,11 +184,28 @@ class BookPlaybackService : MediaSessionService() {
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
             ) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
+                    newPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("hidden") == true
+                ) {
+                    val next = nextVisibleItem(newPosition.mediaItemIndex)
+                    if (next != null) {
+                        player.seekTo(next, 0)
+                    } else {
+                        player.pause()
+                        val duration = oldPosition.mediaItem?.mediaMetadata?.extras?.getLong("duration") ?: oldPosition.positionMs
+                        player.seekTo(oldPosition.mediaItemIndex, duration)
+                        save(oldPosition.mediaItem, duration, completed = true)
+                    }
+                    return
+                }
                 if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) {
                     save(oldPosition.mediaItem, oldPosition.positionMs)
                 }
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
-                    save(newPosition.mediaItem, newPosition.positionMs)
+                    val duration = newPosition.mediaItem?.mediaMetadata?.extras?.getLong("duration") ?: 0L
+                    val finished = duration > 0L && newPosition.positionMs >= duration &&
+                        nextVisibleItem(newPosition.mediaItemIndex + 1) == null
+                    save(newPosition.mediaItem, newPosition.positionMs, completed = finished)
                 }
             }
         })
@@ -249,6 +266,10 @@ class BookPlaybackService : MediaSessionService() {
         sleepEndElapsedMs = 0L
         player.stop()
         player.clearMediaItems()
+    }
+
+    private fun nextVisibleItem(start: Int): Int? = (start until player.mediaItemCount).firstOrNull {
+        player.getMediaItemAt(it).mediaMetadata.extras?.getBoolean("hidden") != true
     }
 
     private fun identity(item: MediaItem?): Pair<String, String>? {

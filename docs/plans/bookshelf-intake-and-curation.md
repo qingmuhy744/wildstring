@@ -23,7 +23,7 @@
 
 ### 阶段 1 · 导入治理与待确认文件队列
 
-阶段 1 已实施。schema 65 与本地扫描、待确认处置 API 已接通，Web 管理中心和单书详情复用队列界面。当前行为见[书架契约](../../contracts/bookshelf.md#扫描待确认文件)。阶段 2 与阶段 3 仍待实施，方案整体保留「已确认」状态。
+阶段 1 已交付于 PR #217。当前行为见[书架契约](../../contracts/bookshelf.md#扫描待确认文件)。
 
 1. **数据库迁移（`SCHEMA_VERSION = 65`）**
    - `book_libraries` 新增：
@@ -52,7 +52,9 @@
    - 「管理中心 → 书架 → 书库与存储」表单增加「外部侧车兼容」与「扫描忽略规则」；选中书库下展示「待确认文件」区块（预览原文/清洗预览、吸收为简介可编辑确认、作为电子书导入、忽略或按同名规则忽略全部）。
    - 单书详情页对有管理权限的账号，仅在该书存在 `pending` 待确认文件时展示紧凑折叠条，支持就地处置。
 
-### 阶段 2 · 章节/音轨批量管理与书内分组（后续 PR）
+### 阶段 2 · 章节/音轨批量管理与书内分组
+
+阶段 2 已实施。接口与播放行为见[书架契约](../../contracts/bookshelf.md#有声书章节与音轨)。
 
 - `SCHEMA_VERSION = 66`：`book_audiobook_chapters` 新增 `section_title` 与 `hidden` 列并写入便携侧车；新增批量章节编辑、音轨重排与「将音轨设为章节」端点；Web 双栏章节管理页 + Web / Android 书内分组、大列表检索定位与剩余时长展示。
 
@@ -60,11 +62,13 @@
 
 - 扩展 `agent_platform` 书架只读工具与 `book_curation` 受控草案（元数据修正、章节批量清洗/分组/隐藏广告轨、待确认文本处置建议），Web 接入预览 diff 与一键应用。
 
-## 验收（按 `AGENTS.md` §3 定级：阶段 1 为 L2）
+## 验收（阶段 1、2 按 L2）
 
 - `make check` 全绿（含 Ruff、Bandit、Web TypeScript/Prettier、i18n 键值、文档链接与过期测试断言）。
 - 后端测试覆盖：schema 64→65 升级与幂等性、ABS `metadata.json` 清洗（`series` 数组、HTML 剥离、转码器签名过滤、父目录脏作者拦截）与 `off` 模式、`ignore_patterns` 在扫描与监听中的一致性、BBCode 清洗预览、`absorb_description` / `import_ebook` / `ignore` + `add_pattern` 批量忽略、越权（`editor`/`listener`/无授权库）与符号链接越界拒绝、响应不泄露物理路径。
 - Web E2E（`frontend/web/tests/bookshelf.spec.ts`）覆盖书库策略配置、待确认文件预览与三种处置流程（含单书详情快捷处置），渲染桌面与 390px 手机、浅深主题截图并逐张视觉复查。
+
+阶段 2 另验收 schema 65→66 升级、章节字段侧车往返和重扫保留、批量更新、音轨重排与重置保留进度和书签、Google Drive 和成员权限边界。Web 在桌面和 390px 手机覆盖章节编辑、分组、搜索和定位、隐藏章自动与手动播放，以及音轨操作。Android 运行 JVM 回归与设备上的书架和播放器关键路径。
 
 ## 风险与回滚
 

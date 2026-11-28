@@ -445,8 +445,13 @@ def seed_bookshelf(settings: Settings, root: Path, picture: bytes) -> None:
     audio_dir = book_src / "rainy-stories"
     audio_dir.mkdir(parents=True, exist_ok=True)
     (audio_dir / "cover.png").write_bytes(picture)
-    for chapter_no, ch_title in enumerate(("第一话：雨夜来信", "第二话：长街回声"), start=1):
-        audio = audio_dir / f"0{chapter_no}.mp3"
+    titles = [
+        "第一话：雨夜来信",
+        "第二话：长街回声",
+        *(f"电台故事 {index:02}" for index in range(3, 23)),
+    ]
+    for chapter_no, ch_title in enumerate(titles, start=1):
+        audio = audio_dir / f"{chapter_no:02}.mp3"
         shutil.copyfile(ROOT / "tests/fixtures/audio/playback.mp3", audio)
         tags = MP3(audio)
         tags["TIT2"] = TIT2(encoding=3, text=[ch_title])
@@ -491,6 +496,14 @@ def seed_bookshelf(settings: Settings, root: Path, picture: bytes) -> None:
             connection.execute("SELECT * FROM book_libraries WHERE id=?", (lib_id,)).fetchone()
         )
     Books(database, settings).scan(library)
+    with database.connect(write=True) as connection:
+        connection.execute(
+            """UPDATE book_audiobook_chapters
+               SET section_title=CASE WHEN chapter_index < 11 THEN '雨夜' ELSE '晨间' END,
+                   hidden=chapter_index IN (1,21)
+               WHERE book_id=(SELECT id FROM books WHERE library_id=? AND title='雨夜电台故事集')""",
+            (lib_id,),
+        )
 
 
 if __name__ == "__main__":
