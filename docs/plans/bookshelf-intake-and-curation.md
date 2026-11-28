@@ -1,4 +1,4 @@
-状态：已确认
+状态：已实施
 
 # 书架导入治理、章节批量管理与 AI 整理草案
 
@@ -54,21 +54,26 @@
 
 ### 阶段 2 · 章节/音轨批量管理与书内分组
 
-阶段 2 已实施。接口与播放行为见[书架契约](../../contracts/bookshelf.md#有声书章节与音轨)。
+阶段 2 已交付于 PR #218。接口与播放行为见[书架契约](../../contracts/bookshelf.md#有声书章节与音轨)。
 
 - `SCHEMA_VERSION = 66`：`book_audiobook_chapters` 新增 `section_title` 与 `hidden` 列并写入便携侧车；新增批量章节编辑、音轨重排与「将音轨设为章节」端点；Web 双栏章节管理页 + Web / Android 书内分组、大列表检索定位与剩余时长展示。
 
-### 阶段 3 · AI 书目整理草案（后续 PR）
+### 阶段 3 · AI 书目整理草案
 
-- 扩展 `agent_platform` 书架只读工具与 `book_curation` 受控草案（元数据修正、章节批量清洗/分组/隐藏广告轨、待确认文本处置建议），Web 接入预览 diff 与一键应用。
+阶段 3 已实施。接口与权限见[书架契约](../../contracts/bookshelf.md#ai-书目整理)和[Agent 草案契约](../../contracts/agent-platform.md#草案)。
 
-## 验收（阶段 1、2 按 L2）
+- HTTP、MCP 与模型工具共用书架授权和安全字段投影。服务端用状态摘要检查并发编辑，在书库写锁下原子应用元数据、章节与待确认文件处置，本地书库同步便携侧车。数据库继续使用 schema 66。
+- 单书 AI 整理由 Cookie 会话发起，限定在当前书和可用权限内，返回待确认草案。Web 书目和「整理 → 待确认」共用差异预览。无可用模型时单书入口隐藏。
+
+## 验收（L2）
 
 - `make check` 全绿（含 Ruff、Bandit、Web TypeScript/Prettier、i18n 键值、文档链接与过期测试断言）。
 - 后端测试覆盖：schema 64→65 升级与幂等性、ABS `metadata.json` 清洗（`series` 数组、HTML 剥离、转码器签名过滤、父目录脏作者拦截）与 `off` 模式、`ignore_patterns` 在扫描与监听中的一致性、BBCode 清洗预览、`absorb_description` / `import_ebook` / `ignore` + `add_pattern` 批量忽略、越权（`editor`/`listener`/无授权库）与符号链接越界拒绝、响应不泄露物理路径。
 - Web E2E（`frontend/web/tests/bookshelf.spec.ts`）覆盖书库策略配置、待确认文件预览与三种处置流程（含单书详情快捷处置），渲染桌面与 390px 手机、浅深主题截图并逐张视觉复查。
 
 阶段 2 另验收 schema 65→66 升级、章节字段侧车往返和重扫保留、批量更新、音轨重排与重置保留进度和书签、Google Drive 和成员权限边界。Web 在桌面和 390px 手机覆盖章节编辑、分组、搜索和定位、隐藏章自动与手动播放，以及音轨操作。Android 运行 JVM 回归与设备上的书架和播放器关键路径。
+
+阶段 3 验收覆盖 HTTP/MCP 数据投影与书库权限隔离、状态摘要冲突、草案审批与幂等回放、侧车失败回滚、只读源内容校验，以及真实后端的 Web 草案预览、接受和书目即时刷新。浏览器覆盖桌面与 390px 手机、浅深主题，证据保存在 `artifacts/bookshelf-phase3/`。
 
 ## 风险与回滚
 

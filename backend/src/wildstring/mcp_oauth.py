@@ -42,7 +42,7 @@ PKCE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
 PKCE_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43,128}$")
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 AUTH_METHODS = ("none", "client_secret_post", "client_secret_basic")
-ADMIN_ONLY_SCOPES = frozenset({"diagnostics:read", "library:manage"})
+ADMIN_ONLY_SCOPES = frozenset({"diagnostics:read"})
 DEFAULT_READ_SCOPES = ("library:read", "personal:read")
 
 

@@ -5,6 +5,8 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 
+from wildstring.agent_book_curation import generate
+from wildstring.agent_book_models import GenerateBookCuration
 from wildstring.agent_common import SCOPES, tool_definitions
 from wildstring.agent_models import (
     ApplicationPolicy,
@@ -157,6 +159,16 @@ def agent_router(service):
         if body.kind != "cover":
             raise HTTPException(422, "cover_required")
         return service.create_draft(actor, body, cover_preview=True)
+
+    @router.post("/books/{book_id}/curation-draft")
+    def generate_book_curation(
+        book_id: str,
+        body: GenerateBookCuration,
+        request: Request,
+        actor: Annotated[object, Depends(session)],
+    ):
+        trace = getattr(request.state, "trace_id", None) or uuid4().hex
+        return generate(service, actor, book_id, body, trace)
 
     @router.get("/drafts")
     def drafts(

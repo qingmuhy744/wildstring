@@ -175,6 +175,7 @@ def tool_definitions():
         "get_operation_trace": ["trace_id"],
         "get_task_diagnostics": ["task_id"],
     }
+    from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
     from wildstring.agent_music_models import DEFINITIONS as MUSIC_TOOLS
 
     definitions = [
@@ -223,4 +224,13 @@ def tool_definitions():
             "maxLength": 128,
             "description": "可选的音乐库 ID；只影响按音乐库执行的工具。",
         }
-    return definitions
+    return definitions + [
+        {
+            "name": name,
+            "description": desc,
+            "scope": scope,
+            "read_only": readonly,
+            "input_schema": model.model_json_schema(),
+        }
+        for name, (desc, scope, readonly, model) in BOOK_TOOLS.items()
+    ]

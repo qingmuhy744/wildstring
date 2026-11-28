@@ -17,6 +17,7 @@ const labelKeys: Record<string, string> = {
   cover: 'applicationPolicy.typeCover',
   lyrics: 'applicationPolicy.typeLyrics',
   intake: 'applicationPolicy.typeIntake',
+  book_curation: 'applicationPolicy.typeBookCuration',
 };
 
 export function ApplicationPolicySettings() {

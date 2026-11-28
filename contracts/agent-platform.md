@@ -6,12 +6,14 @@
 
 `GET /capabilities` 返回 `{version:1,scopes:[…],tools:[{name,description,scope,input_schema,read_only}]}`（MCP `tools/list` 同时返回 `annotations: {readOnlyHint, destructiveHint, idempotentHint, openWorldHint}`）。
 
-全量 scope：`library:read, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search`。所有库级工具 Schema 接受可选 `library_id` 作为目标；账号有多个可访问库且工具无法从对象推断目标时，库级工具必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
+全量 scope：`library:read, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
 
 `GET /credentials`；`POST /credentials {name,scopes,expires_in_days:30}` 返回 `{id,name,scopes,created_at,expires_at,revoked_at,token}`，token 只在创建响应出现（有效期 1–365 天）。`DELETE /credentials/{id}` 立即撤销。
 
 `POST /tools/{name}` 直接传工具 arguments。受控工具按领域分为：
+
 - **曲库与专辑检索（`library:read`）**：`search_tracks`, `search_albums`, `search_artists`, `get_track`, `get_album_tracks`, `get_inspection_rules`, `inspect_library`, `get_lyrics_quality`, `get_loudness`
+- **书架（`library:read` / `library:manage`）**：`list_book_libraries`、`list_books`、`get_book_detail`、`list_book_skipped_files`。书架工具使用独立书库授权，筛选参数是 `book_library_id`。所有者和曲库管理员可为待确认文件工具授权 `library:manage`；音乐管理工具仍按各自的角色校验。详见[书架契约](bookshelf.md#ai-书目整理)。
 - **个人曲库与响度偏好（`personal:read` / `personal:write`）**：`get_personal_library {kind:playlists|favorites|history}`, `get_gain_settings`, `set_gain_settings`, `adjust_gain`
 - **整理草案与策略（`drafts:write` / `drafts:apply`）**：`get_application_policy`, `create_draft`, `get_draft`, `list_drafts`, `apply_draft`
 - **曲库管理、导入、封面与歌词候选（`library:manage`，仅所有者/管理员）**：`get_metadata_suggestions`, `request_metadata_refresh`, `get_album_release_lock`, `set_album_release_lock`, `clear_album_release_lock`, `get_cover_candidates`, `get_cover_preview`, `get_import_settings`, `set_import_settings`, `discover_imports`, `list_intake_items`, `get_intake_item`, `submit_library_task`, `list_library_tasks`, `get_library_task`, `get_lyric_candidates`, `request_lyrics_lookup`, `get_lyric_scan_settings`, `set_lyric_scan_settings`, `submit_lyric_scan`, `list_lyric_scans`, `get_lyric_scan`, `control_lyric_scan`, `request_loudness_analysis`
@@ -23,17 +25,19 @@
 
 ## 草案
 
-`GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[]}`；`GET /drafts/{id}`。支持 6 种草案类型（`kind`）：
+`GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[]}`；`GET /drafts/{id}`。支持 7 种草案类型（`kind`）：
+
 - `playlist`：歌单创建或追加（`{name,track_ids:[真实ID],playlist_id?,playlist_version?}`）
 - `metadata`：单曲元数据覆盖（`{track_id,metadata_version,overrides}`）
 - `metadata_batch`：专辑/多曲原子批量元数据修改
 - `cover`：固定封面候选快照草案
 - `intake`：待整理导入项修复草案（`{item_id,version,overrides}`）
 - `lyrics`：歌词候选选用草案（`{candidate_id,...}`）
+- `book_curation`：书目元数据、章节批量变更及待确认文本处置。支持 `books:write` 的账号可操作自己的草案，与当前音乐库无关。
 
 草案字段：`id,kind,title,payload,evidence,status:pending|approved|applied|rejected,version,approved_version,created_at,updated_at,result,trace_id`。`result` 为对象或 null；客户端必须接受显式 null。列表待处理（pending/approved）优先，其余按 updated_at 倒序；按 status 过滤时也按最近处理时间排列。Android 默认待处理视图，已应用/已拒绝自动进入处理记录；Web 既有已应用/已拒绝视图保留。共享曲库修改（元数据、封面、歌词、导入项）仅管理员可创建和应用。证据为 `{source,summary,url?}`，最多 20 项。元数据更新合并既有人工覆盖，不清空无关修改。
 
-`PATCH /drafts/{id} {version,title?,payload?,evidence?}` 修改后回到 pending 并清除批准；已应用不可修改。`POST /drafts/{id}/approve {version}` 只能从站内 Cookie 批准当前具体版本；`POST /drafts/{id}/reject {version}`；`POST /drafts/{id}/apply {version,idempotency_key}` 返回草案（result 包含 playlist_id 或 track_id）。重复同幂等键返回原结果；其他对象版本过期 409。应用、审计、事件、站内通知一个事务。
+`PATCH /drafts/{id} {version,title?,payload?,evidence?}` 修改后回到 pending 并清除批准；已应用不可修改。`POST /drafts/{id}/approve {version}` 只能从站内 Cookie 批准当前具体版本；`POST /drafts/{id}/reject {version}`；`POST /drafts/{id}/apply {version,idempotency_key}` 返回草案（result 包含 playlist_id 或 track_id）。重复同幂等键返回原结果；其他对象版本过期 409。应用、审计、事件、站内通知一个事务。书目草案结果提供 `book_id` 和 `library_id`，批准或通过 `/accept` 接受时须传回 `preview_digest`。单书 AI 整理入口提交的草案先保留为待确认。
 
 ## 通知
 

@@ -1446,6 +1446,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 audioSession={bookAudio}
                 focusedBook={focusedAudioBook}
                 onFocusBookHandled={() => setFocusedAudioBook(null)}
+                onConnections={openModelConnections}
               />
             )}
             {(view === 'podcasts' || !!focusPodcastId) && (

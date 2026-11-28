@@ -3,13 +3,17 @@
 import json
 import secrets
 import sqlite3
+from contextlib import nullcontext
 from uuid import uuid4
 
 from fastapi import HTTPException
 
+from wildstring import agent_book_curation
 from wildstring.agent_ai import Assistant
 from wildstring.agent_application import Application
 from wildstring.agent_automation import Automation
+from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
+from wildstring.agent_book_models import SKIPPED_TOOL
 from wildstring.agent_common import (
     LIBRARY_TARGET_REQUIRED,
     TOOLS,
@@ -32,6 +36,8 @@ from wildstring.library.edits import MetadataEditor, MetadataUpdate
 from wildstring.library.playlists import PlaylistStore
 from wildstring.library.repository import now
 from wildstring.permissions import profile_for, scopes_for
+
+PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch", "book_curation"})
 
 
 class Core:
@@ -65,6 +71,7 @@ class Core:
                 and tool["scope"] != "diagnostics:read"
             )
             and (tool["scope"] != "web:search" or "library:read" in actor.scopes)
+            and (tool["name"] != SKIPPED_TOOL or "books:manage_libraries" in scopes_for(actor))
         ]
 
     def actor(self, request, *, session_only=False):
@@ -160,9 +167,12 @@ class Core:
         }
 
     def create_credential(self, actor, body):
-        if {"diagnostics:read", "library:manage"}.intersection(
-            body.scopes
-        ) and actor.profile != "owner":
+        if (
+            "diagnostics:read" in body.scopes
+            and actor.profile != "owner"
+            or "library:manage" in body.scopes
+            and "books:manage_libraries" not in scopes_for(actor)
+        ):
             raise HTTPException(403, "admin_required")
         identity, token = uuid4().hex, "ws_" + secrets.token_urlsafe(32)
         with self.database.connect(write=True) as connection:
@@ -295,6 +305,8 @@ class Core:
         }
 
     def check_draft_payload(self, actor, kind, payload):
+        if kind == "book_curation":
+            return agent_book_curation.check(self, actor, payload)
         repository = self.repository_for(actor)
         if kind in {"cover", "metadata_batch"}:
             from wildstring.agent_curation import check
@@ -385,7 +397,7 @@ class Core:
         from wildstring.diagnostics import trace_id as current_trace
 
         identity, trace_id = uuid4().hex, trace_id or current_trace()
-        library_id = self.library_id
+        library_id = before["library_id"] if body.kind == "book_curation" else self.library_id
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
@@ -432,11 +444,15 @@ class Core:
             with self.database.connect() as connection:
                 return self.draft(actor, identity, connection)
         row = connection.execute(
-            "SELECT * FROM agent_drafts WHERE id=? AND user_id=? AND library_id=?",
-            (identity, actor.user_id, self.library_id),
+            "SELECT * FROM agent_drafts WHERE id=? AND user_id=? AND (kind='book_curation' OR library_id=?)",
+            (identity, actor.user_id, self.repository.library_id()),
         ).fetchone()
         if row is None or (row["status"] == "preview" and actor.credential_id):
             raise HTTPException(404, "draft_not_found")
+        return self.draft_public(row)
+
+    @staticmethod
+    def draft_public(row):
         result = {
             key: row[key]
             for key in row.keys()
@@ -446,21 +462,21 @@ class Core:
         for key in ("payload", "evidence", "result"):
             result[key] = json.loads(result[key]) if result[key] else None
         result["before"] = json.loads(row["before_values"])
-        if result["kind"] in {"cover", "metadata_batch"}:
+        if result["kind"] in PREVIEW_REQUIRED:
             result["preview_digest"] = digest(encoded(result["payload"]))
         return result
 
     def drafts(self, actor, limit=50, offset=0, status=None):
         with self.database.connect() as connection:
             rows = connection.execute(
-                "SELECT id FROM agent_drafts WHERE user_id=? AND library_visible(library_id) AND status != 'preview' AND (? IS NULL OR status=? OR (?='history' AND status IN ('approved','applied','rejected'))) ORDER BY CASE WHEN status IN ('pending','approved') THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT ? OFFSET ?",
+                "SELECT * FROM agent_drafts WHERE user_id=? AND (kind='book_curation' OR library_visible(library_id)) AND status != 'preview' AND (? IS NULL OR status=? OR (?='history' AND status IN ('approved','applied','rejected'))) ORDER BY CASE WHEN status IN ('pending','approved') THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT ? OFFSET ?",
                 (actor.user_id, status, status, status, limit, offset),
             ).fetchall()
             total = connection.execute(
-                "SELECT count(*) FROM agent_drafts WHERE user_id=? AND library_visible(library_id) AND status != 'preview' AND (? IS NULL OR status=? OR (?='history' AND status IN ('approved','applied','rejected')))",
+                "SELECT count(*) FROM agent_drafts WHERE user_id=? AND (kind='book_curation' OR library_visible(library_id)) AND status != 'preview' AND (? IS NULL OR status=? OR (?='history' AND status IN ('approved','applied','rejected')))",
                 (actor.user_id, status, status, status),
             ).fetchone()[0]
-            items = [self.draft(actor, row["id"], connection) for row in rows]
+            items = [self.draft_public(row) for row in rows]
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def patch_draft(self, actor, identity, body):
@@ -510,11 +526,14 @@ class Core:
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             record = self.draft(actor, identity, connection)
-            if record["kind"] != "playlist" and actor.profile != "owner":
+            if record["kind"] == "book_curation":
+                self.check_application_actor(actor, connection)
+                agent_book_curation.book_user(actor, "books:write")
+            elif record["kind"] != "playlist" and actor.profile != "owner":
                 raise HTTPException(403, "admin_required")
             if (
                 not reject
-                and record["kind"] in {"cover", "metadata_batch"}
+                and record["kind"] in PREVIEW_REQUIRED
                 and preview_digest != record["preview_digest"]
             ):
                 raise HTTPException(409, "draft_preview_required")
@@ -535,12 +554,18 @@ class Core:
     def apply_draft(self, actor, identity, body, *, accept=False):
         actor = self.refresh_actor(actor)
         actor.require("drafts:apply")
+        existing = self.draft(actor, identity)
+        lock = (
+            agent_book_curation.write_lock(self, actor, existing)
+            if existing["kind"] == "book_curation"
+            else nullcontext()
+        )
         try:
-            with self.database.connect(write=True) as connection:
+            with lock, self.database.connect(write=True) as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 self.check_application_actor(actor, connection)
                 record = self.draft(actor, identity, connection)
-                if record["kind"] != "playlist" and actor.profile != "owner":
+                if record["kind"] not in {"playlist", "book_curation"} and actor.profile != "owner":
                     raise HTTPException(403, "admin_required")
                 raw = connection.execute(
                     "SELECT * FROM agent_drafts WHERE id=?", (identity,)
@@ -561,7 +586,7 @@ class Core:
                         raise HTTPException(409, "draft_approval_required")
                     if (
                         accept
-                        and record["kind"] in {"cover", "metadata_batch"}
+                        and record["kind"] in PREVIEW_REQUIRED
                         and body.preview_digest != record["preview_digest"]
                     ):
                         raise HTTPException(409, "draft_preview_required")
@@ -575,8 +600,11 @@ class Core:
                 ):
                     raise HTTPException(409, "draft_approval_required")
                 payload = record["payload"]
+                book = None
                 if record["kind"] == "playlist":
                     result = self.apply_playlist(connection, actor, payload)
+                elif record["kind"] == "book_curation":
+                    result, book = agent_book_curation.apply(self, actor, connection, payload)
                 elif record["kind"] in {"cover", "metadata_batch"}:
                     from wildstring.agent_curation import apply
 
@@ -612,7 +640,8 @@ class Core:
                 if automatic:
                     result["policy_version"] = self.application_policy(actor, connection)["version"]
                 object_ids = result.get("track_ids") or [
-                    result.get("playlist_id", result.get("track_id", result.get("item_id")))
+                    result.get("book_id")
+                    or result.get("playlist_id", result.get("track_id", result.get("item_id")))
                 ]
                 for object_id in object_ids:
                     connection.execute(
@@ -641,9 +670,11 @@ class Core:
                     draft_id=identity,
                     trace_id=record["trace_id"],
                 )
+                if book is not None:
+                    agent_book_curation.export(self, connection, book)
         except sqlite3.IntegrityError:
             raise HTTPException(409, "agent_idempotency_conflict") from None
-        if record["kind"] not in {"playlist", "intake"}:
+        if record["kind"] not in {"playlist", "intake", "book_curation"}:
             from wildstring.library.sidecar import refresh_music_tracks
 
             refresh_music_tracks(self.repository_for(actor), object_ids)
@@ -706,6 +737,10 @@ class Core:
 
         if not isinstance(arguments, dict) or len(encoded(arguments).encode()) > 100000:
             raise HTTPException(422, "agent_invalid_input")
+        if name in BOOK_TOOLS:
+            return agent_book_curation.execute(self, actor, name, arguments)
+        if name == "create_draft" and arguments.get("kind") == "book_curation":
+            return self.create_draft(actor, validate(DraftCreate, arguments))
         scoped_arguments = dict(arguments)
         library_id = scoped_arguments.pop("library_id", None)
         if library_id is not None and (
