@@ -98,6 +98,25 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 
 Web 提供双栏章节与音轨管理器，窄屏使用「章节 / 音轨」标签切换。Web 和 Android 的详情及播放器目录按书内分组筛选，20 章起提供搜索与当前章节定位。隐藏章默认折叠，展开后可手动点播。连播和下一章跳过隐藏章，末尾只有隐藏章时可正常完成。剩余时长合计当前章剩余的音频和后续可连播章节。
 
+## AI 书目整理
+
+[Agent 工具](agent-platform.md#权限及工具)使用独立书库授权，桌面和手机 Web 也使用同一套校验。当前音乐库选择不影响书架检索。
+
+| 工具                      | 输入与返回                                                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list_book_libraries`     | 返回可访问的书库 ID、名称、存储后端、配对与外部侧车策略及书目数量。                                                                                                            |
+| `list_books`              | 可按 `book_library_id`、`q` 和 `format=all\|ebook\|audiobook\|both` 筛选，分页返回书目和载体摘要。                                                                             |
+| `get_book_detail`         | 传入 `book_id`，返回公开元数据和 SHA-256 `state_digest`。有声章节使用 `chapter_offset`、`chapter_limit`，默认 100，最多 200 条，返回 `chapters_total` 和 `has_more_chapters`。 |
+| `list_book_skipped_files` | 可按 `book_library_id`、`book_id` 和 `status` 筛选，默认只查 `pending`，也可查询处置后的状态或 `all`。返回相对路径和文本预览。                                                 |
+
+前三项需要工具 scope `library:read`、账号能力 `books:read` 和书库可见性。待确认文件工具另用 `library:manage`，且要求 `books:manage_libraries`。仅有书库管理权限时返回待确认计数或详情中的待确认文本，单书详情最多附带 100 条关联项。书架工具与草案快照使用书目 ID、相对文件名和公开元数据，物理存储路径不进入这些响应。
+
+`book_curation` 草案接受 `{book_id,state_digest?,metadata?,chapters?,skipped_files?}`。元数据允许手动编辑支持的书目字段，变更的字段自动锁定。章节变更按唯一的 `chapter_index` 指定标题、分组和隐藏状态。待确认文件用 `{item_id,action,description?,add_pattern?}` 表示，只支持 `absorb_description` 和 `ignore`，且需要本地书库与管理权限。一份草案最多修改一次简介。被吸收的文本显示在简介差异中，忽略规则可同时处置库内其他匹配项。
+
+`state_digest` 由服务端计算，覆盖元数据、人工覆盖与锁定字段、全部有声书章节的状态及关联或未归属待确认文件的状态。创建时校验客户端提供的摘要，缺省时取当前值，应用时在事务内重算。摘要失配返回 409 `book_curation_conflict`。本地便携侧车超过大小上限时返回 422 `sidecar_manifest_too_large` 并回滚应用。只读导入源保持原样。
+
+`POST /api/v1/agent/books/{book_id}/curation-draft` 需要 Cookie 会话、`X-Wildstring-Client`、书目可见性和 `books:write`。传入 `{connection_id,instructions?,max_calls?,locale?}`，说明至多 1,000 字符，模型调用预算为 1 至 8 次，默认 4 次，语言为 `zh` 或 `en`。模型只能读取当前书与获准查看的待确认文件，最多创建一份待确认草案。返回 `{draft,summary,tool_calls,trace_id}`，没有改动时 `draft` 为 `null`。Web 有已启用模型连接时才显示单书入口，确认后刷新书目、播放器目录及待确认队列。
+
 ## 个人状态与同步
 
 书目列表和详情返回同一份账号级状态。没有已存档的载体时，对应摘要为 `null`。`progress_status` 为 `unread`、`in_progress` 或 `finished`，`resume_kind` 为最近进行中的 `reading`、`listening` 或 `null`。阅读摘要 `reading_progress` 包含 `spine_index`、`chapter_title`、`overall_ratio`、`completed`、`updated_at`。有声摘要 `listening_progress` 包含 `chapter_index`、`chapter_title`、`chapter_position_ms`、`book_position_ms`、`total_duration_ms`、`overall_ratio`、`playback_rate`、`completed`、`updated_at`。

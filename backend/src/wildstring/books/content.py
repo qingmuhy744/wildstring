@@ -32,7 +32,12 @@ from wildstring.books.ebooks import (
     normalized_image,
     validate_upload,
 )
-from wildstring.books.intake import IgnorePattern, ignore_pending, ignored_path, unique_patterns
+from wildstring.books.intake import (
+    IgnorePattern,
+    ignore_pending,
+    unique_patterns,
+    valid_ignore_pattern,
+)
 from wildstring.books.service import EBOOK_SUFFIXES, Books, audiobook_manifest
 from wildstring.diagnostics import record_event
 from wildstring.http_cache import private_image_response
@@ -389,10 +394,7 @@ def router(database, settings, auth, transcoding, remote_storage=None):
                 if body.action == "ignore":
                     if body.add_pattern is not None:
                         pattern = body.add_pattern
-                        bracket = pattern.partition("[")[2].removeprefix("!").removeprefix("]")
-                        if not ignored_path(Path(item["relative_path"]), [pattern]) and not (
-                            "*" in pattern or "?" in pattern or "]" in bracket
-                        ):
+                        if not valid_ignore_pattern(item["relative_path"], pattern):
                             raise HTTPException(422, "book_ignore_pattern_invalid")
                         old_patterns = json.loads(library["ignore_patterns_json"])
                         patterns = unique_patterns([*old_patterns, pattern])

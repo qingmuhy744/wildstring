@@ -1,0 +1,103 @@
+"""Structured inputs for bookshelf tools and draft creation."""
+
+from typing import Literal
+
+from pydantic import ConfigDict, Field, model_validator
+
+from wildstring.agent_models import Input
+from wildstring.agent_music_models import Identifier
+from wildstring.books.content import SkippedStatus
+from wildstring.books.intake import IgnorePattern
+from wildstring.books.metadata import IndexedChapterUpdate, MetadataFields
+
+
+class BookToolPage(Input):
+    book_library_id: Identifier | None = None
+    limit: int = Field(default=50, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=1000000)
+
+
+class BookList(BookToolPage):
+    q: str | None = Field(default=None, max_length=200)
+    format: Literal["all", "ebook", "audiobook", "both"] = "all"
+
+
+class BookDetail(Input):
+    book_id: Identifier
+    chapter_offset: int = Field(default=0, ge=0, le=1000000)
+    chapter_limit: int = Field(default=100, ge=1, le=200)
+
+
+class SkippedList(BookToolPage):
+    book_id: Identifier | None = None
+    status: SkippedStatus | Literal["all"] = "pending"
+
+
+DEFINITIONS = {
+    "list_book_libraries": ("列出可访问的书库", "library:read", True, Input),
+    "list_books": ("分页检索可访问的书目", "library:read", True, BookList),
+    "get_book_detail": ("读取书目、状态摘要和分页章节", "library:read", True, BookDetail),
+    "list_book_skipped_files": (
+        "分页读取书库待确认文件和文本预览",
+        "library:manage",
+        True,
+        SkippedList,
+    ),
+}
+SKIPPED_TOOL = "list_book_skipped_files"
+
+
+class BookMetadataDraft(MetadataFields):
+    model_config = ConfigDict(strict=True)
+
+    @model_validator(mode="after")
+    def title_required_when_set(self):
+        if "title" in self.model_fields_set and self.title is None:
+            raise ValueError("Book title cannot be cleared")
+        return self
+
+
+class BookSkippedResolutionDraft(Input):
+    item_id: Identifier
+    action: Literal["absorb_description", "ignore"]
+    description: str | None = Field(default=None, min_length=1, max_length=16000)
+    add_pattern: IgnorePattern | None = None
+
+    @model_validator(mode="after")
+    def action_fields(self):
+        invalid = "description" if self.action == "ignore" else "add_pattern"
+        if invalid in self.model_fields_set:
+            raise ValueError("Field does not apply to this action")
+        return self
+
+
+class BookCurationPayload(Input):
+    book_id: Identifier
+    state_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    metadata: BookMetadataDraft | None = None
+    chapters: list[IndexedChapterUpdate] = Field(default_factory=list, max_length=5000)
+    skipped_files: list[BookSkippedResolutionDraft] = Field(default_factory=list, max_length=64)
+
+    @model_validator(mode="after")
+    def changes(self):
+        fields = self.metadata.model_fields_set if self.metadata is not None else set()
+        if not (fields or self.chapters or self.skipped_files):
+            raise ValueError("Provide at least one change")
+        if len({item.chapter_index for item in self.chapters}) != len(self.chapters):
+            raise ValueError("Duplicate chapter index")
+        if len({item.item_id for item in self.skipped_files}) != len(self.skipped_files):
+            raise ValueError("Duplicate skipped item")
+        if (
+            sum(item.action == "absorb_description" for item in self.skipped_files)
+            + ("description" in fields)
+            > 1
+        ):
+            raise ValueError("Provide only one description change")
+        return self
+
+
+class GenerateBookCuration(Input):
+    connection_id: Identifier
+    instructions: str | None = Field(default=None, max_length=1000)
+    max_calls: int = Field(default=4, ge=1, le=8)
+    locale: Literal["zh", "en"] | None = None

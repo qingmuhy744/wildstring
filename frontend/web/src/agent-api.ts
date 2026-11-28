@@ -11,7 +11,8 @@ export interface Evidence {
 }
 export interface AgentDraft {
   id: string;
-  kind: 'playlist' | 'metadata' | 'intake' | 'lyrics' | 'cover' | 'metadata_batch';
+  kind:
+    'playlist' | 'metadata' | 'intake' | 'lyrics' | 'cover' | 'metadata_batch' | 'book_curation';
   title: string;
   payload: Record<string, unknown>;
   evidence: Evidence[];
@@ -24,6 +25,12 @@ export interface AgentDraft {
   updated_at: string;
   result: Record<string, unknown> | null;
   trace_id?: string;
+}
+export interface BookCurationRun {
+  draft: AgentDraft | null;
+  summary: string;
+  tool_calls: number;
+  trace_id: string;
 }
 export interface AgentTask {
   id: string;

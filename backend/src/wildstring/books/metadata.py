@@ -35,7 +35,7 @@ BookField = Literal[
 BOOK_FIELD_NAMES = frozenset(get_args(BookField))
 
 
-class MetadataUpdate(BaseModel):
+class MetadataFields(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     title: str | None = Field(default=None, min_length=1, max_length=4096)
     subtitle: Text | None = None
@@ -50,6 +50,9 @@ class MetadataUpdate(BaseModel):
     isbn13: Text | None = None
     description: Text | None = None
     tags: list[Text] | None = Field(default=None, max_length=64)
+
+
+class MetadataUpdate(MetadataFields):
     locked_fields: list[BookField] | None = Field(default=None, max_length=32)
 
 
@@ -104,6 +107,30 @@ def public_metadata(row):
         "published_year": row["published_year"],
         "locked_fields": json.loads(row["locked_fields_json"]),
     }
+
+
+def write_metadata(db, book, values, locks=None):
+    overrides = json.loads(book["overrides_json"]) | values
+    fields = dict(values)
+    for key, column in BOOK_ARRAY.items():
+        if key in fields:
+            fields[column] = json.dumps(fields.pop(key) or [], ensure_ascii=False)
+    if "title" in fields:
+        fields["sort_title"] = normalize(fields["title"])
+    if locks is not None:
+        fields["locked_fields_json"] = json.dumps(sorted(set(locks)))
+    elif values:
+        merged_locks = set(json.loads(book["locked_fields_json"])) | (
+            set(values) & BOOK_FIELD_NAMES
+        )
+        fields["locked_fields_json"] = json.dumps(sorted(merged_locks))
+    fields["overrides_json"] = json.dumps(overrides, ensure_ascii=False)
+    fields["updated_at"] = time.time()
+    assignments = ",".join(f"{key}=?" for key in fields)
+    db.execute(
+        f"UPDATE books SET {assignments} WHERE id=?",  # nosec B608
+        (*fields.values(), book["id"]),
+    )
 
 
 def router(
@@ -183,27 +210,7 @@ def router(
             with database.connect(write=True) as db:
                 db.execute("BEGIN IMMEDIATE")
                 book = book_record(db, target_book_id, user)
-                overrides = json.loads(book["overrides_json"]) | values
-                fields = dict(values)
-                for key, column in BOOK_ARRAY.items():
-                    if key in fields:
-                        fields[column] = json.dumps(fields.pop(key) or [], ensure_ascii=False)
-                if "title" in fields:
-                    fields["sort_title"] = normalize(fields["title"])
-                if locks is not None:
-                    fields["locked_fields_json"] = json.dumps(sorted(set(locks)))
-                elif values:
-                    merged_locks = set(json.loads(book["locked_fields_json"])) | (
-                        set(values) & BOOK_FIELD_NAMES
-                    )
-                    fields["locked_fields_json"] = json.dumps(sorted(merged_locks))
-                fields["overrides_json"] = json.dumps(overrides, ensure_ascii=False)
-                fields["updated_at"] = time.time()
-                assignments = ",".join(f"{key}=?" for key in fields)
-                db.execute(
-                    f"UPDATE books SET {assignments} WHERE id=?",  # nosec B608
-                    (*fields.values(), book["id"]),
-                )
+                write_metadata(db, book, values, locks)
             export_books(database, Path(book["managed_root"]), book["library_id"], book["id"])
         record_event(
             "books.metadata_update",

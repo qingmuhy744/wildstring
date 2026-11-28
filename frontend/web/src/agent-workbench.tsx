@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
-import { CurationDraftPreview } from './curation-drafts';
+import { CurationDraftPreview, DraftEvidence } from './curation-drafts';
+import { BookCurationDraftPreview } from './book-curation-draft';
 import { MetadataReviewDialog } from './metadata-review';
 import { api, errorCodeMessage, eventId, type User, type Track } from './api';
 import type {
@@ -218,9 +219,17 @@ function DraftDetail({
       setBusy(false);
     }
   }
-  const permitted = draft.kind === 'playlist' || user.profile === 'owner';
+  const permitted =
+    draft.kind === 'playlist' ||
+    user.profile === 'owner' ||
+    (draft.kind === 'book_curation' && user.profile !== 'listener');
   return (
-    <article className="workspace-card" aria-label={t('agentWorkbench.draftAriaLabel')}>
+    <article
+      className={
+        draft.kind === 'book_curation' ? 'workspace-card book-curation-workbench' : 'workspace-card'
+      }
+      aria-label={t('agentWorkbench.draftAriaLabel')}
+    >
       <div className="workspace-card-head">
         <div>
           <h2>{draft.title}</h2>
@@ -233,6 +242,7 @@ function DraftDetail({
                 lyrics: t('agentWorkbench.kindLyrics'),
                 cover: t('agentWorkbench.kindCover'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
+                book_curation: t('agentWorkbench.kindBookCuration'),
               }[draft.kind]
             }{' '}
             {t('agentWorkbench.draftMeta', {
@@ -244,15 +254,17 @@ function DraftDetail({
         <StateBadge state={draft.status} />
       </div>
       <WorkspaceNotice error={error} />
-      <p className="muted">
-        {draft.status === 'applied'
-          ? draft.result?.application_mode === 'automatic'
-            ? t('agentWorkbench.statusAppliedAuto')
-            : t('agentWorkbench.statusApplied')
-          : draft.status === 'approved'
-            ? t('agentWorkbench.statusApproved')
-            : t('agentWorkbench.statusPending')}
-      </p>
+      {(draft.kind !== 'book_curation' || draft.status !== 'pending') && (
+        <p className="muted">
+          {draft.status === 'applied'
+            ? draft.result?.application_mode === 'automatic'
+              ? t('agentWorkbench.statusAppliedAuto')
+              : t('agentWorkbench.statusApplied')
+            : draft.status === 'approved'
+              ? t('agentWorkbench.statusApproved')
+              : t('agentWorkbench.statusPending')}
+        </p>
+      )}
       {draft.kind === 'playlist' ? (
         <>
           <p>
@@ -322,6 +334,8 @@ function DraftDetail({
               ))}
           </ol>
         </>
+      ) : draft.kind === 'book_curation' ? (
+        <BookCurationDraftPreview draft={draft} />
       ) : draft.kind === 'cover' || draft.kind === 'metadata_batch' ? (
         <CurationDraftPreview
           key={`${draft.id}:${draft.version}`}
@@ -412,24 +426,7 @@ function DraftDetail({
           {t('agentWorkbench.intakeNote', { source: String(draft.before?.source_path || '') })}
         </p>
       )}
-      <h3>{t('agentWorkbench.evidenceHeading')}</h3>
-      {draft.evidence.length ? (
-        <ul className="draft-evidence">
-          {draft.evidence.map((item, index) => (
-            <li key={index}>
-              <strong>{item.source}</strong>
-              <p>{item.summary}</p>
-              {item.url && /^https?:\/\//.test(item.url) && (
-                <a href={item.url} target="_blank" rel="noopener noreferrer">
-                  {t('agentWorkbench.viewSource')}
-                </a>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted">{t('agentWorkbench.noEvidence')}</p>
-      )}
+      {draft.kind !== 'book_curation' && <DraftEvidence evidence={draft.evidence} />}
       <DiagnosticId id={draft.trace_id} />
       {draft.status !== 'applied' && draft.status !== 'rejected' && (
         <div className="workspace-actions">
@@ -446,7 +443,9 @@ function DraftDetail({
             <>
               <button
                 disabled={
-                  busy || !permitted || ['lyrics', 'cover', 'metadata_batch'].includes(draft.kind)
+                  busy ||
+                  !permitted ||
+                  ['lyrics', 'cover', 'metadata_batch', 'book_curation'].includes(draft.kind)
                 }
                 onClick={() => setEditing(true)}
               >
@@ -463,14 +462,25 @@ function DraftDetail({
               >
                 {busy ? t('agentWorkbench.applying') : t('agentWorkbench.acceptAndApply')}
               </button>
-              <button disabled={busy} onClick={() => void action('reject')}>
+              <button
+                disabled={busy || (draft.kind === 'book_curation' && !permitted)}
+                onClick={() => void action('reject')}
+              >
                 {t('agentWorkbench.rejectDraft')}
               </button>
             </>
           )}
         </div>
       )}
-      {!permitted && <p className="muted">{t('agentWorkbench.adminRequiredNote')}</p>}
+      {!permitted && (
+        <p className="muted">
+          {t(
+            draft.kind === 'book_curation'
+              ? 'bookCuration.permission'
+              : 'agentWorkbench.adminRequiredNote',
+          )}
+        </p>
+      )}
       {Boolean(draft.result?.automatic_error) && (
         <p role="alert">
           {t('agentWorkbench.autoError', {
@@ -483,9 +493,11 @@ function DraftDetail({
           {t('agentWorkbench.resultPrefix')}
           {draft.result.playlist_id
             ? t('agentWorkbench.resultPlaylistSaved')
-            : draft.result.track_id
-              ? t('agentWorkbench.resultTrackUpdated')
-              : t('agentWorkbench.resultRecorded')}
+            : draft.result.book_id
+              ? t('bookCuration.updated')
+              : draft.result.track_id
+                ? t('agentWorkbench.resultTrackUpdated')
+                : t('agentWorkbench.resultRecorded')}
         </p>
       )}
     </article>
@@ -619,6 +631,7 @@ export function Drafts({
                       lyrics: t('agentWorkbench.kindLyricsShort'),
                       cover: t('agentWorkbench.kindCoverShort'),
                       metadata_batch: t('agentWorkbench.kindMetadataBatchShort'),
+                      book_curation: t('agentWorkbench.kindBookCurationShort'),
                     }[draft.kind]
                   }{' '}
                   · {localDate(draft.updated_at)}

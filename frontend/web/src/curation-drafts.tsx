@@ -1,4 +1,4 @@
-import type { AgentDraft } from './agent-api';
+import type { AgentDraft, Evidence } from './agent-api';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -121,5 +121,31 @@ export function CurationDraftPreview({
       ))}
       <p className="muted">{t('curationDrafts.batchNote')}</p>
     </div>
+  );
+}
+
+export function DraftEvidence({ evidence }: { evidence: Evidence[] }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <h3>{t('agentWorkbench.evidenceHeading')}</h3>
+      {evidence.length ? (
+        <ul className="draft-evidence">
+          {evidence.map((item, index) => (
+            <li key={index}>
+              <strong>{item.source}</strong>
+              <p>{item.summary}</p>
+              {item.url && /^https?:\/\//.test(item.url) && (
+                <a href={item.url} target="_blank" rel="noopener noreferrer">
+                  {t('agentWorkbench.viewSource')}
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">{t('agentWorkbench.noEvidence')}</p>
+      )}
+    </>
   );
 }

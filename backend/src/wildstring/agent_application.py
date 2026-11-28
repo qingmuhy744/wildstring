@@ -7,9 +7,9 @@ from fastapi import HTTPException
 from wildstring.agent_common import encoded
 from wildstring.agent_models import Apply, NotificationPreferences
 from wildstring.library.repository import now
-from wildstring.permissions import profile_for
+from wildstring.permissions import profile_for, scopes_for
 
-KINDS = ("playlist", "metadata", "metadata_batch", "cover", "lyrics", "intake")
+KINDS = ("playlist", "metadata", "metadata_batch", "cover", "lyrics", "intake", "book_curation")
 
 
 class Application:
@@ -22,6 +22,8 @@ class Application:
         ).fetchone()
         saved = json.loads(row[0]).get("application_policy", {}) if row else {}
         allowed = list(KINDS) if actor.profile == "owner" else ["playlist"]
+        if actor.profile != "owner" and "books:write" in scopes_for(actor):
+            allowed.append("book_curation")
         return {
             "mode": saved.get("mode", "manual"),
             "kinds": [kind for kind in saved.get("kinds", allowed) if kind in allowed],

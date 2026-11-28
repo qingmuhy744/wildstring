@@ -51,7 +51,39 @@ BROWSING_PREFIXES = (
 def _outside_music_scope(path: str) -> bool:
     if any(path.startswith("/api/v1/" + prefix) for prefix in EXEMPT_PREFIXES):
         return True
-    return path.removeprefix("/api/v1/").partition("/")[0] in {"books", "book-libraries"}
+    route = path.removeprefix("/api/v1/")
+    if route.startswith("agent/tools/"):
+        from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
+
+        return route.removeprefix("agent/tools/") in BOOK_TOOLS
+    return route.startswith("agent/books/") or route.partition("/")[0] in {
+        "books",
+        "book-libraries",
+    }
+
+
+def _book_draft_request(db, path, user_id, body):
+    prefix = "/api/v1/agent/"
+    if not path.startswith(prefix):
+        return False
+    route = path.removeprefix(prefix)
+    if route in {"drafts", "tools/create_draft"}:
+        return bool(body and body.get("kind") == "book_curation")
+    if route.startswith("drafts/"):
+        identity = route.removeprefix("drafts/").partition("/")[0]
+    elif route in {"tools/get_draft", "tools/apply_draft"} and body:
+        identity = body.get("draft_id")
+        if not isinstance(identity, str):
+            return False
+    else:
+        return False
+    return (
+        db.execute(
+            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind='book_curation'",
+            (identity, user_id),
+        ).fetchone()
+        is not None
+    )
 
 
 class LibraryAccess:
@@ -75,7 +107,15 @@ class LibraryAccess:
         path = scope["path"]
         query = parse_qs(scope.get("query_string", b"").decode())
         context = LibraryContext(user["id"])
-        exempt = _outside_music_scope(path)
+        body = None
+        if body_bytes is not None:
+            try:
+                value = json.loads(body_bytes)
+            except (ValueError, UnicodeError):
+                value = None
+            if isinstance(value, dict):
+                body = value
+        exempt = _outside_music_scope(path) or _book_draft_request(db, path, user["id"], body)
         visible: set[str] = set()
         try:
             visible = allowed_ids(db, user["id"])
@@ -123,22 +163,17 @@ class LibraryAccess:
                 for key in ("track_id", "album_id"):
                     if key in query:
                         targets.append(("id" if key == "track_id" else key, query[key][0]))
-                if body_bytes is not None:
-                    try:
-                        value = json.loads(body_bytes)
-                    except (ValueError, UnicodeError):
-                        value = None
-                    if isinstance(value, dict):
-                        source = value.get("source_id", source)
-                        body_targets, objects = references(value)
-                        targets.extend(body_targets)
-                        for identity in objects:
-                            target = object_library(db, identity)
-                            if target:
-                                if target not in visible:
-                                    raise HTTPException(404, "library_not_found")
-                                selected = target
-                                source = object_source(db, identity) or source
+                if body is not None:
+                    source = body.get("source_id", source)
+                    body_targets, objects = references(body)
+                    targets.extend(body_targets)
+                    for identity in objects:
+                        target = object_library(db, identity)
+                        if target:
+                            if target not in visible:
+                                raise HTTPException(404, "library_not_found")
+                            selected = target
+                            source = object_source(db, identity) or source
                 libraries = set()
                 for field, identity in targets:
                     # field is selected only from the two fixed column literals above.

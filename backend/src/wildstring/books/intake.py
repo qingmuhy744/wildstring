@@ -49,6 +49,16 @@ def ignored_path(relative: Path, patterns: list[str]) -> bool:
     )
 
 
+def valid_ignore_pattern(relative_path: str, pattern: str) -> bool:
+    bracket = pattern.partition("[")[2].removeprefix("!").removeprefix("]")
+    return (
+        ignored_path(Path(relative_path), [pattern])
+        or "*" in pattern
+        or "?" in pattern
+        or "]" in bracket
+    )
+
+
 def ignore_pending(db, library_id: str, patterns: list[str], stamp: float | None = None) -> None:
     if not patterns:
         return

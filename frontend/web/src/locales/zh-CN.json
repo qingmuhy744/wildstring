@@ -307,6 +307,8 @@
     "kindMetadata": "歌曲信息草案",
     "kindMetadataBatch": "专辑批量修改草案",
     "kindMetadataBatchShort": "专辑批量修改",
+    "kindBookCurationShort": "书目整理",
+    "kindBookCuration": "书目整理草案",
     "kindMetadataShort": "歌曲信息",
     "kindPlaylist": "歌单草案",
     "kindPlaylistShort": "歌单",
@@ -497,6 +499,7 @@
     "typeLyrics": "歌词",
     "typeMetadata": "单曲信息",
     "typeMetadataBatch": "专辑批量信息",
+    "typeBookCuration": "书目整理",
     "typePlaylist": "我的歌单"
   },
   "assistant": {
@@ -957,6 +960,7 @@
     "sidecar_manifest_too_large": "本书的便携侧车超出大小上限。请缩短章节标题或分组名后重试。",
     "book_file_order_invalid": "每条音轨必须在排序中出现一次。",
     "book_chapter_not_found": "找不到该有声书章节。",
+    "book_curation_conflict": "书目在预览后发生变化，请重新生成草案。",
     "book_ebook_already_attached": "这本书已经绑定了电子书文件。",
     "book_library_busy": "书库正在执行后台任务，请稍后重试。",
     "book_library_not_found": "找不到该书库，或当前账号无权访问。",
@@ -1023,7 +1027,7 @@
     "draft_already_applied": "此草案已经应用，请读取最新结果。",
     "draft_not_approved": "请先核对并批准当前草案版本。",
     "draft_not_found": "草案已不可用，请刷新列表。",
-    "draft_preview_required": "请使用新版客户端查看完整图片或逐曲差异后，再批准此草案。",
+    "draft_preview_required": "请使用支持差异预览的客户端打开草案，核对后再确认。",
     "draft_version_conflict": "草案已变化，请刷新并重新核对当前版本。",
     "empty_metadata_changes": "批量草案中每首歌曲都需要明确的修改字段。",
     "episode_not_found": "单集不存在或已被移除。",
@@ -2516,6 +2520,24 @@
     "uploadFailed": "上传失败",
     "uploading": "正在上传...",
     "uploadingProgress": "正在上传 ({{completed}}/{{total}})"
+  },
+  "bookCuration": {
+    "open": "AI 整理",
+    "generate": "生成整理草案",
+    "generating": "正在核对书目和章节…",
+    "instructions": "整理说明（选填）",
+    "noDraft": "无需改动",
+    "permission": "当前账号无法整理这本书。请联系所有者获取书目编辑权限。",
+    "updated": "书目已更新。",
+    "regenerate": "重新生成",
+    "changeCounts": "建议变更",
+    "metadataCount": "元数据（{{count}}）",
+    "chapterCount": "章节（{{count}}）",
+    "fileCount": "待确认文件（{{count}}）",
+    "metadata": "元数据",
+    "chapterNumber": "序号",
+    "visibleChapter": "可见",
+    "ignorePattern": "规则 {{pattern}}"
   },
   "bookshelf": {
     "audioListLoadFailed": "无法加载有声书章节。",

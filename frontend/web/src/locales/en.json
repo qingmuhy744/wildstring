@@ -307,6 +307,8 @@
     "kindMetadata": "Track Metadata Draft",
     "kindMetadataBatch": "Album Batch Edit Draft",
     "kindMetadataBatchShort": "Album Batch Edit",
+    "kindBookCurationShort": "Book Curation",
+    "kindBookCuration": "Book Curation Draft",
     "kindMetadataShort": "Track Info",
     "kindPlaylist": "Playlist Draft",
     "kindPlaylistShort": "Playlist",
@@ -497,6 +499,7 @@
     "typeLyrics": "Lyrics",
     "typeMetadata": "Track metadata",
     "typeMetadataBatch": "Batch album metadata",
+    "typeBookCuration": "Book curation",
     "typePlaylist": "My playlists"
   },
   "assistant": {
@@ -957,6 +960,7 @@
     "sidecar_manifest_too_large": "The book’s portable manifest is too large. Shorten chapter titles or sections and retry.",
     "book_file_order_invalid": "Choose each track exactly once.",
     "book_chapter_not_found": "That audiobook chapter does not exist.",
+    "book_curation_conflict": "This book changed since the preview. Generate or request a fresh draft.",
     "book_ebook_already_attached": "This book already has an ebook attached.",
     "book_library_busy": "This book library is busy with another task. Try again shortly.",
     "book_library_not_found": "Book library not found or not shared with your account.",
@@ -1023,7 +1027,7 @@
     "draft_already_applied": "This draft was already applied. Load the latest result.",
     "draft_not_approved": "Review and approve the current draft version first.",
     "draft_not_found": "This draft is no longer available. Refresh the list.",
-    "draft_preview_required": "Use a newer client to review the full image or per-track changes before approving this draft.",
+    "draft_preview_required": "Open this draft in a client that supports change previews, then review and approve it.",
     "draft_version_conflict": "The draft changed. Refresh and review the current version.",
     "empty_metadata_changes": "Every track in a batch draft needs explicit field changes.",
     "episode_not_found": "This episode doesn't exist or was removed.",
@@ -2516,6 +2520,24 @@
     "uploadFailed": "Upload failed",
     "uploading": "Uploading...",
     "uploadingProgress": "Uploading ({{completed}}/{{total}})"
+  },
+  "bookCuration": {
+    "open": "AI curation",
+    "generate": "Generate draft",
+    "generating": "Reviewing book and chapters…",
+    "instructions": "Curation instructions (optional)",
+    "noDraft": "No changes suggested",
+    "permission": "This account cannot curate the book. Ask the owner for book editing access.",
+    "updated": "Book updated.",
+    "regenerate": "Regenerate",
+    "changeCounts": "Proposed changes",
+    "metadataCount": "Metadata ({{count}})",
+    "chapterCount": "Chapters ({{count}})",
+    "fileCount": "Skipped files ({{count}})",
+    "metadata": "Metadata",
+    "chapterNumber": "No.",
+    "visibleChapter": "Visible",
+    "ignorePattern": "Rule {{pattern}}"
   },
   "bookshelf": {
     "audioListLoadFailed": "Unable to load audiobook chapters.",

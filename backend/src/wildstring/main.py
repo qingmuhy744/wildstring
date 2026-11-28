@@ -64,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     diagnostics.database = database
     diagnostics.repository = repository
     platform = AgentPlatform(repository, auth)
+    platform.settings = current
     platform.diagnostics = diagnostics
     platform.providers = providers
     platform.management = management

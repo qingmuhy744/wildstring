@@ -1,0 +1,144 @@
+.book-curation-dialog {
+  inline-size: min(44rem, calc(100% - 2rem));
+}
+
+.book-curation-dialog > form {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.book-curation-body,
+.book-curation-preview {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.book-curation-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 1rem;
+  padding: 1rem;
+}
+
+.book-curation-body label {
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.book-curation-body :is(select, textarea) {
+  inline-size: 100%;
+  min-inline-size: 0;
+  font-size: 1rem;
+}
+
+.book-curation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-block-start: 1px solid var(--border);
+}
+
+.book-curation-preview :is(h3, h4),
+.book-curation-body p {
+  margin: 0;
+}
+
+.book-curation-preview h4 + :is(table, ul),
+.book-curation-preview summary + table,
+.book-curation-counts,
+.book-curation-body p:not(:first-child) {
+  margin-block-start: 0.5rem;
+}
+
+.book-curation-counts,
+.book-curation-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  padding-inline-start: 0;
+  margin-block-end: 0;
+  list-style: none;
+}
+
+.book-curation-counts {
+  font-size: 0.875rem;
+}
+
+.book-curation-files,
+.book-curation-files li {
+  display: grid;
+}
+
+.book-curation-files li {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.book-curation-table {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.book-curation-table th:first-child {
+  inline-size: 22%;
+}
+
+.book-curation-table :is(th, td) {
+  padding: 0.5rem 0.25rem;
+  border-block-end: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+.book-curation-table thead th {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.book-curation-preview small {
+  display: block;
+  font-size: 0.875rem;
+}
+
+.book-curation-error {
+  color: var(--danger);
+}
+
+@media (max-width: 700px) {
+  .book-curation-table th:first-child {
+    inline-size: 18%;
+  }
+
+  .book-curation-table:lang(en):not(.book-curation-chapters) th:first-child {
+    inline-size: 34%;
+  }
+
+  .book-curation-chapters th:first-child {
+    inline-size: 12%;
+  }
+
+  .book-curation-workbench .trace-copy {
+    display: inline-block;
+    max-inline-size: 100%;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  .book-curation-table thead th:nth-child(2) {
+    inline-size: 36%;
+  }
+
+  .book-curation-table:lang(en):not(.book-curation-chapters) thead th:nth-child(2) {
+    inline-size: 31%;
+  }
+}

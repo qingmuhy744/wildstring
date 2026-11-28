@@ -60,8 +60,13 @@ class Evidence(Input):
         return value
 
 
+DraftKind = Literal[
+    "playlist", "metadata", "intake", "lyrics", "cover", "metadata_batch", "book_curation"
+]
+
+
 class DraftCreate(Input):
-    kind: Literal["playlist", "metadata", "intake", "lyrics", "cover", "metadata_batch"]
+    kind: DraftKind
     title: str = Field(min_length=1, max_length=200)
     payload: dict
     evidence: list[Evidence] = Field(default_factory=list, max_length=20)
@@ -85,9 +90,7 @@ class Apply(Version):
 
 class ApplicationPolicy(Input):
     mode: Literal["manual", "automatic"] = "manual"
-    kinds: list[Literal["playlist", "metadata", "metadata_batch", "cover", "lyrics", "intake"]] = (
-        Field(max_length=6)
-    )
+    kinds: list[DraftKind] = Field(max_length=7)
     version: int = Field(ge=1)
 
     @field_validator("kinds")

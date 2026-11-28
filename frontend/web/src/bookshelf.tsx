@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, api, time } from './api';
 import { AudioChapterList } from './book-chapter-list';
 import { BookChaptersEditor } from './book-chapters-editor';
+import { BookCurationAction } from './book-curation-dialog';
 import { BookIntakeQueue } from './book-intake';
 import {
   alignmentAvailable,
@@ -177,6 +178,7 @@ export function Bookshelf({
   audioSession,
   focusedBook,
   onFocusBookHandled,
+  onConnections,
 }: {
   owner: boolean;
   canEdit: boolean;
@@ -185,6 +187,7 @@ export function Bookshelf({
   audioSession: BookAudioSession;
   focusedBook?: Book | null;
   onFocusBookHandled?: () => void;
+  onConnections: () => void;
 }) {
   const { t } = useTranslation();
   const [libraryId, setLibraryId] = useState('');
@@ -218,6 +221,7 @@ export function Bookshelf({
   const [pending, setPending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [revision, refresh] = useState(0);
+  const [curationRevision, setCurationRevision] = useState(0);
   const [rescanRevision, setRescanRevision] = useState(0);
   const [routeAttempt, retryRoute] = useState(0);
   const [showBookEdit, setShowBookEdit] = useState(false);
@@ -228,6 +232,7 @@ export function Bookshelf({
   const readerDialog = useRef<HTMLDialogElement>(null);
   const readerRequest = useRef<AbortController | null>(null);
   const detailRequest = useRef<AbortController | null>(null);
+  const curationRequest = useRef<AbortController | null>(null);
   const openReaderBook = useRef<string | null>(null);
   const returnFocusBook = useRef<string | null>(null);
   const returnFocusDetail = useRef(false);
@@ -268,6 +273,7 @@ export function Bookshelf({
     () => () => {
       loadMoreController.current?.abort();
       detailRequest.current?.abort();
+      curationRequest.current?.abort();
     },
     [],
   );
@@ -678,6 +684,7 @@ export function Bookshelf({
   }
 
   function changeBook(book: Book | null) {
+    curationRequest.current?.abort();
     readerRequest.current?.abort();
     detailRequest.current?.abort();
     openReaderBook.current = null;
@@ -697,6 +704,26 @@ export function Bookshelf({
       return;
     }
     refreshDetail(book.id);
+  }
+
+  function curationApplied(book: Book) {
+    refreshDetail(book.id);
+    setCurationRevision((value) => value + 1);
+    setStaleNotice(t('bookCuration.updated'));
+    if (!book.has_audiobook) return;
+    curationRequest.current?.abort();
+    const request = new AbortController();
+    curationRequest.current = request;
+    void api<AudioManifest>(`/books/${book.id}/audiobook`, { signal: request.signal })
+      .then((manifest) => {
+        if (request.signal.aborted) return;
+        setAudioManifest(manifest);
+        setAudioError(false);
+        audioSession.refreshChapters(book.id, manifest, false);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setAudioError(true);
+      });
   }
 
   async function uploadEbookFile(file: File, attach?: Book) {
@@ -1028,6 +1055,14 @@ export function Bookshelf({
                     {t('bookshelf.editBook')}
                   </button>
                 )}
+                {canEdit && (
+                  <BookCurationAction
+                    key={selected.id}
+                    bookId={selected.id}
+                    onApplied={() => curationApplied(selected)}
+                    onConnections={onConnections}
+                  />
+                )}
                 {bookActions(selected, 'detail')}
               </nav>
               {(readingProgress || listeningProgress) && (
@@ -1064,6 +1099,7 @@ export function Bookshelf({
           {canManage && selectedLibrary?.storage_backend !== 'gdrive' && (
             <BookIntakeQueue
               key={selected.id}
+              updateKey={String(curationRevision)}
               libraryId={selected.library_id}
               detail={{ id: selected.id, hasEbook: selected.has_ebook }}
               onResolved={() => refreshDetail(selected.id)}
