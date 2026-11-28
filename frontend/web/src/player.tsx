@@ -1,3 +1,4 @@
+import { AudioChapterDrawer } from './book-chapter-list';
 import { trackUnavailableReason } from './api';
 import { hints } from './help-content';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -1919,7 +1920,7 @@ function BookPlayerBarContent({
           <button
             type="button"
             className="icon-button transport-track-button"
-            onClick={() => session.choose(session.index + 1, session.playing)}
+            onClick={session.next}
             disabled={!chaptersCount || session.index >= chaptersCount - 1}
             aria-label={t('bookshelf.nextChapter')}
           >
@@ -1960,6 +1961,9 @@ function BookPlayerBarContent({
             }
           />
           <time>{time(durationSeconds)}</time>
+          <span className="book-bar-remaining">
+            {t('bookshelf.timeRemaining', { time: time(session.remainingMs / 1000) })}
+          </span>
         </div>
       </div>
       <div className="player-options">
@@ -1968,6 +1972,13 @@ function BookPlayerBarContent({
           <span>{t('playerPage.playbackRate')}</span>
           <BookPlaybackRate session={session} />
         </label>
+        {session.chapters && (
+          <AudioChapterDrawer
+            chapters={session.chapters}
+            currentIndex={session.index}
+            onChoose={(index) => session.choose(index, true)}
+          />
+        )}
         <BookMobileControls session={session} />
         <VolumeControl player={player} />
         <button
@@ -2032,7 +2043,11 @@ export function PlayerBar({
     };
   }, []);
   return (
-    <section ref={bar} className="player" aria-label={t('playerPage.playerAria')}>
+    <section
+      ref={bar}
+      className={bookAudio?.book ? 'player book-player-bar' : 'player'}
+      aria-label={t('playerPage.playerAria')}
+    >
       <audio ref={player.audio} preload="metadata" {...player.audioEvents} />
       {bookAudio?.book ? (
         <BookPlayerBarContent

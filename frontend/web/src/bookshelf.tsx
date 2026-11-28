@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api, time } from './api';
+import { AudioChapterList } from './book-chapter-list';
+import { BookChaptersEditor } from './book-chapters-editor';
 import { BookIntakeQueue } from './book-intake';
 import {
   alignmentAvailable,
@@ -8,7 +10,8 @@ import {
   BookReader,
   ebookContents,
   matchingChapter,
-  type AudioChapter,
+  audioRemainingMs,
+  type AudioManifest,
   type Book,
   type BookAudioSession,
   type EbookChapter,
@@ -197,10 +200,13 @@ export function Bookshelf({
   const [initialSpine, setInitialSpine] = useState<number | null>(null);
   const [dismissedAlignment, setDismissedAlignment] = useState('');
   const [listening, setListening] = useState(false);
-  const [audioChapters, setAudioChapters] = useState<AudioChapter[] | null>(null);
+  const [audioManifest, setAudioManifest] = useState<AudioManifest | null>(null);
+  const [audioError, setAudioError] = useState(false);
+  const [audioAttempt, setAudioAttempt] = useState(0);
+  const audioChapters = audioManifest?.chapters ?? null;
   const [ebookChapters, setEbookChapters] = useState<EbookChapter[] | null>(null);
   const [chapterTab, setChapterTab] = useState<'audio' | 'ebook'>('audio');
-  const [editingChapterIndex, setEditingChapterIndex] = useState<number | null>(null);
+  const [editingChapters, setEditingChapters] = useState(false);
   const [filter, setFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
   const [format, setFormat] = useState('all');
@@ -315,19 +321,20 @@ export function Bookshelf({
   }, [focusedBook, onFocusBookHandled]);
 
   useEffect(() => {
-    setAudioChapters(null);
+    setAudioManifest(null);
+    setAudioError(false);
     setEbookChapters(null);
-    setEditingChapterIndex(null);
+    setEditingChapters(false);
     if (!selected) return;
     setChapterTab(selected.has_audiobook ? 'audio' : 'ebook');
     const request = new AbortController();
     if (selected.has_audiobook) {
-      void api<{ chapters: AudioChapter[] }>(`/books/${selected.id}/audiobook`, {
+      void api<AudioManifest>(`/books/${selected.id}/audiobook`, {
         signal: request.signal,
       })
-        .then((result) => setAudioChapters(result.chapters))
-        .catch((cause: Error) => {
-          if (!request.signal.aborted) setError(cause.message);
+        .then(setAudioManifest)
+        .catch(() => {
+          if (!request.signal.aborted) setAudioError(true);
         });
     }
     if (selected.has_ebook) {
@@ -340,7 +347,7 @@ export function Bookshelf({
         });
     }
     return () => request.abort();
-  }, [selected?.id, selected?.has_audiobook, selected?.has_ebook, rescanRevision]);
+  }, [selected?.id, selected?.has_audiobook, selected?.has_ebook, rescanRevision, audioAttempt]);
 
   const selection = libraries.find((library) => library.id === libraryId);
   const selectedLibrary = libraries.find((library) => library.id === selected?.library_id);
@@ -983,7 +990,10 @@ export function Bookshelf({
                         audioSession.open(
                           selected,
                           true,
-                          savedListeningProgress?.completed ? 0 : undefined,
+                          savedListeningProgress?.completed || !savedListeningProgress
+                            ? (audioChapters?.find((chapter) => !chapter.hidden)?.chapter_index ??
+                                (savedListeningProgress?.completed ? 0 : undefined))
+                            : undefined,
                         );
                       }
                     }}
@@ -1366,6 +1376,22 @@ export function Bookshelf({
                 )}
             </div>
           )}
+          {editingChapters && audioManifest && canEdit && (
+            <BookChaptersEditor
+              key={selected.id}
+              bookId={selected.id}
+              manifest={audioManifest}
+              canManage={canManage}
+              local={selectedLibrary?.storage_backend !== 'gdrive'}
+              onClose={() => setEditingChapters(false)}
+              onPreview={(index) => audioSession.open(selected, true, index)}
+              onSave={(manifest, structural) => {
+                setAudioManifest(manifest);
+                audioSession.refreshChapters(selected.id, manifest, structural);
+                if (structural) refreshDetail(selected.id);
+              }}
+            />
+          )}
           {(selected.has_audiobook || selected.has_ebook) && (
             <section className="book-chapters-section">
               <div className="book-chapters-header">
@@ -1406,9 +1432,38 @@ export function Bookshelf({
                     </span>
                   </>
                 )}
+                {showAudioChapters && audioManifest && (
+                  <div className="book-chapter-tools">
+                    <span className="muted tnum">
+                      {t('bookshelf.timeRemaining', {
+                        time: time(
+                          (listeningProgress?.completed
+                            ? 0
+                            : audioRemainingMs(
+                                displayedAudioChapters ?? [],
+                                listeningProgress?.chapter_index ?? -1,
+                                listeningProgress?.chapter_position_ms ?? 0,
+                              )) / 1000,
+                        ),
+                      })}
+                    </span>
+                    {canEdit && (
+                      <button type="button" onClick={() => setEditingChapters(true)}>
+                        {t('bookshelf.manageChapters')}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
               {showAudioChapters ? (
-                displayedAudioChapters === null ? (
+                audioError ? (
+                  <div className="book-chapter-tools">
+                    <p role="alert">{t('bookshelf.audioListLoadFailed')}</p>
+                    <button type="button" onClick={() => setAudioAttempt((attempt) => attempt + 1)}>
+                      {t('bookshelf.retry')}
+                    </button>
+                  </div>
+                ) : displayedAudioChapters === null ? (
                   <p role="status" className="muted">
                     {t('bookshelf.loading')}
                   </p>
@@ -1417,100 +1472,13 @@ export function Bookshelf({
                     {t('bookshelf.empty')}
                   </p>
                 ) : (
-                  <ol className="book-detail-chapter-list">
-                    {displayedAudioChapters.map((chapter) => {
-                      const isActiveChapter =
-                        audioSession.book?.id === selected.id &&
-                        audioSession.index === chapter.chapter_index;
-                      const editing = editingChapterIndex === chapter.chapter_index;
-                      return (
-                        <li
-                          key={chapter.chapter_index}
-                          className={`book-detail-chapter-row ${isActiveChapter ? 'is-active' : ''}`}
-                        >
-                          {editing ? (
-                            <form
-                              className="book-chapter-inline-edit"
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                const title = String(
-                                  new FormData(event.currentTarget).get('title') || '',
-                                ).trim();
-                                if (!title) return;
-                                void api<Pick<AudioChapter, 'chapter_index' | 'title'>>(
-                                  `/books/${selected.id}/audiobook/chapters/${chapter.chapter_index}`,
-                                  { method: 'PATCH', body: JSON.stringify({ title }) },
-                                )
-                                  .then((edited) => {
-                                    setAudioChapters(
-                                      (items) =>
-                                        items?.map((item) =>
-                                          item.chapter_index === edited.chapter_index
-                                            ? { ...item, title: edited.title }
-                                            : item,
-                                        ) ?? null,
-                                    );
-                                    if (audioSession.book?.id === selected.id) {
-                                      audioSession.renameChapter(
-                                        edited.chapter_index,
-                                        edited.title,
-                                      );
-                                    }
-                                    setEditingChapterIndex(null);
-                                  })
-                                  .catch((cause: Error) => setError(cause.message));
-                              }}
-                            >
-                              <input
-                                name="title"
-                                aria-label={t('bookshelf.chapterTitle')}
-                                required
-                                maxLength={4096}
-                                defaultValue={chapter.title}
-                              />
-                              <div className="book-chapter-inline-actions">
-                                <button type="submit">{t('bookshelf.save')}</button>
-                                <button type="button" onClick={() => setEditingChapterIndex(null)}>
-                                  {t('bookshelf.cancel')}
-                                </button>
-                              </div>
-                            </form>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="book-detail-chapter-play"
-                                onClick={() =>
-                                  audioSession.open(selected, true, chapter.chapter_index)
-                                }
-                              >
-                                <span className="book-detail-chapter-num tnum">
-                                  {isActiveChapter && audioSession.playing
-                                    ? '▶'
-                                    : String(chapter.chapter_index + 1).padStart(2, '0')}
-                                </span>
-                                <span className="book-detail-chapter-title">{chapter.title}</span>
-                                <time className="book-detail-chapter-duration tnum">
-                                  {time(chapter.duration_ms / 1000)}
-                                </time>
-                              </button>
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  className="book-chapter-edit-btn"
-                                  aria-label={`${t('bookshelf.editChapter')} ${chapter.title}`}
-                                  title={t('bookshelf.editChapter')}
-                                  onClick={() => setEditingChapterIndex(chapter.chapter_index)}
-                                >
-                                  <Icon name="edit" />
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ol>
+                  <AudioChapterList
+                    key={selected.id}
+                    chapters={displayedAudioChapters}
+                    currentIndex={listeningProgress?.chapter_index}
+                    playing={isSelectedPlaying}
+                    onChoose={(index) => audioSession.open(selected, true, index)}
+                  />
                 )
               ) : ebookChapters === null ? (
                 <p role="status" className="muted">

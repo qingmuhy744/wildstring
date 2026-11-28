@@ -568,55 +568,6 @@
   font-size: 0.75rem;
   color: var(--muted);
 }
-.book-chapter-edit-btn {
-  flex-shrink: 0;
-  width: 2.25rem;
-  height: 2.25rem;
-  min-block-size: 2.25rem;
-  margin-inline-end: 0.35rem;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-}
-.book-chapter-edit-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-.book-chapter-edit-btn svg {
-  width: 15px;
-  height: 15px;
-}
-.book-chapter-inline-edit {
-  flex: 1 1 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.5rem;
-}
-.book-chapter-inline-edit input {
-  flex: 1 1 12rem;
-  min-inline-size: 0;
-  min-block-size: 2.25rem;
-  padding: 0.35rem 0.65rem;
-  background: var(--surface-input);
-}
-.book-chapter-inline-edit button {
-  min-block-size: 2.25rem;
-  padding: 0.35rem 0.75rem;
-}
-.book-chapter-inline-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-inline-start: auto;
-  flex-shrink: 0;
-}
-
 .book-mobile-controls {
   display: none;
 }
@@ -698,10 +649,6 @@
 }
 .book-audio-timeline {
   flex: 1 1 12rem;
-}
-.book-audio-chapter {
-  max-inline-size: 13rem;
-  min-block-size: 2.125rem;
 }
 .book-audio-bar-options {
   display: flex;

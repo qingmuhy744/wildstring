@@ -6,7 +6,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -238,13 +238,13 @@ def commit_manifest(root, folder, manifest, cover):
     sidecar = folder / DIRECTORY
     if cover:
         manifest.update(cover_file="cover.jpg", cover_sha256=hashlib.sha256(cover).hexdigest())
-    else:
-        _unlink_asset(root, sidecar / "cover.jpg")
     data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
     if len(data) > MAX_MANIFEST:
         raise ValueError("sidecar_manifest_too_large")
     if cover:
         write_asset(root, sidecar / "cover.jpg", cover)
+    else:
+        _unlink_asset(root, sidecar / "cover.jpg")
     write_asset(root, sidecar / "manifest.json", data)
     with suppress(OSError), open_source(root, sidecar / "manifest.json") as stream:
         stat = os.fstat(stream.fileno())
@@ -967,8 +967,10 @@ def clear_removed_sidecar(database, root: Path, library_id: str, folder: Path) -
             db.execute("UPDATE tracks SET has_cover=? WHERE id=?", (local_flag, tid))
 
 
-def export_books(database, root, library_id, book_id=None):
-    with database.connect(scoped=False) as db:
+def export_books(database, root, library_id, book_id=None, *, connection=None):
+    with (
+        nullcontext(connection) if connection is not None else database.connect(scoped=False) as db
+    ):
         books = db.execute(
             "SELECT * FROM books WHERE library_id=? AND (? IS NULL OR id=?)",
             (library_id, book_id, book_id),
@@ -1005,13 +1007,22 @@ def export_books(database, root, library_id, book_id=None):
             ).fetchall()
             if audio:
                 rows = db.execute(
-                    """SELECT chapter_index,file_index,title,start_file_ms,end_file_ms
+                    """SELECT chapter_index,file_index,title,start_file_ms,end_file_ms,section_title,hidden
                        FROM book_audiobook_chapters WHERE book_id=? ORDER BY chapter_index""",
                     (identity,),
                 )
+                chapters = []
+                for chapter in rows:
+                    if clean_text(chapter["title"]):
+                        item = dict(chapter)
+                        section = item.pop("section_title")
+                        if section and clean_text(section):
+                            item["section_title"] = section
+                        item["hidden"] = bool(item["hidden"])
+                        chapters.append(item)
                 manifest["audiobook"] = {
                     "files": [dict(item) for item in audio],
-                    "chapters": [dict(item) for item in rows if clean_text(item["title"])],
+                    "chapters": chapters,
                 }
             raw_cover = (
                 read_asset(root, Path(row["cover_path"]), MAX_COVER_BYTES)
@@ -1026,7 +1037,7 @@ def export_books(database, root, library_id, book_id=None):
         return len(books)
 
 
-def restore_book(database, library_root, book_id, source_root, folder):
+def restore_book(database, library_root, book_id, source_root, folder, *, restore_chapters=True):
     manifest = read_manifest(source_root, folder, BOOK)
     if manifest is None:
         return False
@@ -1043,18 +1054,30 @@ def restore_book(database, library_root, book_id, source_root, folder):
         ebook_entry = manifest.get("ebook")
         audio_entry = manifest.get("audiobook")
         audio_files = audio_entry.get("files") if isinstance(audio_entry, dict) else None
-        audio_matches = (
-            bool(audio)
+        file_map = {}
+        if (
+            audio
             and isinstance(audio_files, list)
-            and (
-                [item.get("sha256") for item in audio_files if isinstance(item, dict)]
-                == [row[0] for row in audio]
+            and all(
+                isinstance(item, dict) and isinstance(item.get("sha256"), str)
+                for item in audio_files
             )
-        )
+        ):
+            portable_files = sorted(
+                enumerate(item["sha256"] for item in audio_files), key=lambda item: item[1]
+            )
+            current_files = sorted(enumerate(row[0] for row in audio), key=lambda item: item[1])
+            if [sha for _, sha in portable_files] == [sha for _, sha in current_files]:
+                file_map = {
+                    portable_index: current_index
+                    for (portable_index, _), (current_index, _) in zip(
+                        portable_files, current_files, strict=True
+                    )
+                }
         ebook_matches = (
             ebook and isinstance(ebook_entry, dict) and ebook_entry.get("sha256") == ebook[0]
         )
-        if not (ebook_matches or audio_matches):
+        if not (ebook_matches or file_map):
             return False
         locked = set(json.loads(book["locked_fields_json"]))
         protected = locked | set(json.loads(book["overrides_json"] or "{}"))
@@ -1105,21 +1128,32 @@ def restore_book(database, library_root, book_id, source_root, folder):
                 "UPDATE books SET cover_path=?,cover_hash=? WHERE id=?",
                 (relative.as_posix(), hashlib.sha256(cover).hexdigest(), book_id),
             )
-        if audio_matches and isinstance(audio_entry.get("chapters"), list):
+        if restore_chapters and file_map and isinstance(audio_entry.get("chapters"), list):
             for chapter in audio_entry["chapters"]:
                 if (
                     isinstance(chapter, dict)
                     and clean_text(chapter.get("title"))
-                    and type(chapter.get("chapter_index")) is int
+                    and type(chapter.get("file_index")) is int
+                    and chapter["file_index"] in file_map
+                    and type(chapter.get("start_file_ms")) is int
+                    and type(chapter.get("end_file_ms")) is int
                 ):
+                    section = chapter.get("section_title")
+                    hidden = chapter.get("hidden")
+                    valid_hidden = type(hidden) is bool
+                    valid_section = clean_text(section)
                     db.execute(
-                        """UPDATE book_audiobook_chapters SET title=? WHERE book_id=?
-                           AND chapter_index=? AND file_index=? AND start_file_ms=? AND end_file_ms=?""",
+                        """UPDATE book_audiobook_chapters SET title=?,
+                           section_title=CASE WHEN ? THEN ? ELSE section_title END,
+                           hidden=COALESCE(?,hidden) WHERE book_id=?
+                           AND file_index=? AND start_file_ms=? AND end_file_ms=?""",
                         (
                             chapter["title"],
+                            valid_section or (valid_hidden and section is None),
+                            (section.strip() or None) if valid_section else None,
+                            hidden if valid_hidden else None,
                             book_id,
-                            chapter["chapter_index"],
-                            chapter.get("file_index"),
+                            file_map[chapter["file_index"]],
                             chapter.get("start_file_ms"),
                             chapter.get("end_file_ms"),
                         ),

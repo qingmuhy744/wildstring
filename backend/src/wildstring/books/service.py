@@ -324,6 +324,35 @@ def _remap_ebook_anchors(db, book_id, old_blocks, chapters):
         )
 
 
+AUDIO_CHAPTER_INSERT = """INSERT INTO book_audiobook_chapters(
+    book_id,chapter_index,file_index,title,start_file_ms,end_file_ms,start_book_ms,
+    duration_ms,section_title,hidden) VALUES (?,?,?,?,?,?,?,?,?,?)"""
+
+
+def audiobook_manifest(db, book_id):
+    audio = db.execute(
+        "SELECT total_duration_ms FROM book_audiobooks WHERE book_id=?", (book_id,)
+    ).fetchone()
+    if audio is None:
+        raise HTTPException(404, "audiobook_not_found")
+    chapters = db.execute(
+        """SELECT chapter_index,file_index,title,start_file_ms,end_file_ms,start_book_ms,
+           duration_ms,section_title,hidden FROM book_audiobook_chapters
+           WHERE book_id=? ORDER BY chapter_index""",
+        (book_id,),
+    )
+    files = db.execute(
+        """SELECT file_index,relative_name,duration_ms,codec,file_size,start_book_ms
+           FROM book_audiobook_files WHERE book_id=? ORDER BY file_index""",
+        (book_id,),
+    )
+    return {
+        "total_duration_ms": audio[0],
+        "chapters": [dict(row) | {"hidden": bool(row["hidden"])} for row in chapters],
+        "files": [dict(row) for row in files],
+    }
+
+
 class Books:
     def __init__(self, database, settings):
         self.database = database
@@ -581,6 +610,149 @@ class Books:
                 logger.warning("Failed to save embedded cover for book %s", book_id, exc_info=True)
         return book_id
 
+    def update_audio_chapters(self, db, book_id, updates):
+        chapters = {
+            row["chapter_index"]: dict(row) | {"hidden": bool(row["hidden"])}
+            for row in db.execute(
+                """SELECT chapter_index,title,section_title,hidden FROM book_audiobook_chapters
+                   WHERE book_id=?""",
+                (book_id,),
+            )
+        }
+        if updates.keys() - chapters.keys():
+            raise HTTPException(404, "book_chapter_not_found")
+        edited = [chapters[index] | changes for index, changes in updates.items()]
+        db.executemany(
+            """UPDATE book_audiobook_chapters SET title=?,section_title=?,hidden=?
+               WHERE book_id=? AND chapter_index=?""",
+            (
+                (row["title"], row["section_title"], row["hidden"], book_id, row["chapter_index"])
+                for row in edited
+            ),
+        )
+        return edited
+
+    def rebuild_audio_chapters(self, db, book, file_indices=None):
+        book_id = book["id"]
+        reorder = file_indices is not None
+        if reorder and book["storage_backend"] == "gdrive":
+            raise HTTPException(409, "remote_storage_local_operation")
+        manifest = audiobook_manifest(db, book_id)
+        files = {file["file_index"]: file for file in manifest["files"]}
+        if reorder and sorted(file_indices) != list(range(len(files))):
+            raise HTTPException(422, "book_file_order_invalid")
+        by_file = {index: [] for index in files}
+        for chapter in manifest["chapters"]:
+            by_file[chapter["file_index"]].append(chapter)
+        db.execute("DELETE FROM book_audiobook_chapters WHERE book_id=?", (book_id,))
+        if reorder:
+            db.execute(
+                "UPDATE book_audiobook_files SET file_index=-1-file_index WHERE book_id=?",
+                (book_id,),
+            )
+        rows = []
+        remap = {}
+        book_start = 0
+        for new_index, old_index in enumerate(file_indices if reorder else files):
+            file = files[old_index]
+            duration = file["duration_ms"]
+            old_chapters = by_file[old_index]
+            if reorder:
+                db.execute(
+                    """UPDATE book_audiobook_files SET file_index=?,start_book_ms=?
+                       WHERE book_id=? AND file_index=?""",
+                    (new_index, book_start, book_id, -1 - old_index),
+                )
+                for chapter in old_chapters:
+                    start, end = chapter["start_file_ms"], chapter["end_file_ms"]
+                    remap[chapter["chapter_index"]] = (
+                        len(rows),
+                        book_start + start,
+                        0,
+                        end - start,
+                    )
+                    rows.append(
+                        (
+                            book_id,
+                            len(rows),
+                            new_index,
+                            chapter["title"],
+                            start,
+                            end,
+                            book_start + start,
+                            end - start,
+                            chapter["section_title"],
+                            chapter["hidden"],
+                        )
+                    )
+            else:
+                for chapter in old_chapters:
+                    remap[chapter["chapter_index"]] = (
+                        len(rows),
+                        book_start,
+                        chapter["start_file_ms"],
+                        duration,
+                    )
+                rows.append(
+                    (
+                        book_id,
+                        len(rows),
+                        old_index,
+                        Path(file["relative_name"]).stem,
+                        0,
+                        duration,
+                        book_start,
+                        duration,
+                        None,
+                        False,
+                    )
+                )
+            book_start += duration
+        db.executemany(AUDIO_CHAPTER_INSERT, rows)
+        db.execute(
+            "UPDATE book_audiobooks SET chapter_count=?,total_duration_ms=? WHERE book_id=?",
+            (len(rows), book_start, book_id),
+        )
+        for saved in db.execute(
+            """SELECT user_id,chapter_index,chapter_position_ms
+               FROM book_listening_progress WHERE book_id=?""",
+            (book_id,),
+        ).fetchall():
+            target = remap.get(saved["chapter_index"])
+            if target is None:
+                continue
+            index, start, offset, duration = target
+            position = min(offset + saved["chapter_position_ms"], duration)
+            db.execute(
+                """UPDATE book_listening_progress SET chapter_index=?,chapter_position_ms=?,
+                   book_position_ms=? WHERE book_id=? AND user_id=?""",
+                (index, position, start + position, book_id, saved["user_id"]),
+            )
+        db.execute(
+            """UPDATE book_listening_progress SET version=version+1,session_id='',device_id='',sequence=0
+               WHERE book_id=?""",
+            (book_id,),
+        )
+        for mark in db.execute(
+            """SELECT id,chapter_index,position_ms FROM book_bookmarks
+               WHERE book_id=? AND kind='audio'""",
+            (book_id,),
+        ).fetchall():
+            target = remap.get(mark["chapter_index"])
+            if target is None:
+                continue
+            index, _, offset, duration = target
+            position = mark["position_ms"]
+            db.execute(
+                "UPDATE book_bookmarks SET chapter_index=?,position_ms=? WHERE id=?",
+                (
+                    index,
+                    min(offset + position, duration) if position is not None else None,
+                    mark["id"],
+                ),
+            )
+        return audiobook_manifest(db, book_id)
+
     def audiobook(
         self,
         library,
@@ -695,9 +867,9 @@ class Books:
         root = Path(library["managed_root"])
         mode = library["storage_mode"]
         existing_paths: dict[str, tuple[str, str]] = {}
-        preserved_by_source: dict[tuple[str, str, int, int], str] = {}
-        preserved_by_hash: dict[tuple[str, int, int], str] = {}
-        claimed_title_hashes: set[tuple[str, int, int]] = set()
+        preserved_by_source: dict[tuple[str, str, int, int], tuple[str, str | None, int]] = {}
+        preserved_by_hash: dict[tuple[str, int, int], tuple[str, str | None, int]] = {}
+        claimed_chapter_hashes: set[tuple[str, int, int]] = set()
         current_source_paths = {
             remote.source(item["relative"]) if remote else str(source_root / item["relative"])
             for item in entries
@@ -711,18 +883,20 @@ class Books:
                 existing_paths[row["sha256"]] = (row["managed_path"], row["link_mode"])
                 old_managed_files.add(row["managed_path"])
             for row in db.execute(
-                f"""SELECT f.source_path, f.sha256, c.start_file_ms, c.end_file_ms, c.title
+                f"""SELECT f.source_path, f.sha256, c.start_file_ms, c.end_file_ms,
+                          c.title, c.section_title, c.hidden
                    FROM book_audiobook_chapters c
                    JOIN book_audiobook_files f ON f.book_id=c.book_id AND f.file_index=c.file_index
                    WHERE c.book_id IN ({placeholders})""",  # nosec B608
                 previous_books,
             ):
                 hash_key = (row["sha256"], row["start_file_ms"], row["end_file_ms"])
+                metadata = (row["title"], row["section_title"], row["hidden"])
                 if row["source_path"] is not None:
-                    preserved_by_source[(row["source_path"], *hash_key)] = row["title"]
+                    preserved_by_source[(row["source_path"], *hash_key)] = metadata
                     if row["source_path"] in current_source_paths:
-                        claimed_title_hashes.add(hash_key)
-                preserved_by_hash.setdefault(hash_key, row["title"])
+                        claimed_chapter_hashes.add(hash_key)
+                preserved_by_hash.setdefault(hash_key, metadata)
 
         book_position = 0
         files_rows = []
@@ -778,10 +952,18 @@ class Books:
                         book_position,
                     )
                 )
+                full_track_key = (item["value"], 0, duration)
+                full_track = preserved_by_source.get((source_str, *full_track_key))
+                if full_track is None and full_track_key not in claimed_chapter_hashes:
+                    full_track = preserved_by_hash.get(full_track_key)
+                # Keep metadata attached to an explicitly curated whole-track chapter.
+                chapter_tags = (
+                    [] if full_track and (full_track[1] or full_track[2]) else item["chapters"]
+                )
                 chapters = sorted(
                     {
                         start: chapter_title or item["raw_title"]
-                        for start, chapter_title in item["chapters"]
+                        for start, chapter_title in chapter_tags
                         if 0 <= start < duration
                     }.items()
                 )
@@ -795,9 +977,10 @@ class Books:
                 for offset, (start, chapter_title) in enumerate(chapters):
                     end = chapters[offset + 1][0] if offset + 1 < len(chapters) else duration
                     hash_key = (item["value"], start, end)
-                    effective_title = preserved_by_source.get((source_str, *hash_key))
-                    if effective_title is None and hash_key not in claimed_title_hashes:
-                        effective_title = preserved_by_hash.get(hash_key)
+                    metadata = preserved_by_source.get((source_str, *hash_key))
+                    if metadata is None and hash_key not in claimed_chapter_hashes:
+                        metadata = preserved_by_hash.get(hash_key)
+                    effective_title, section_title, hidden = metadata or (None, None, False)
                     if effective_title is None or (
                         repair
                         and (
@@ -820,13 +1003,15 @@ class Books:
                             end,
                             book_position + start,
                             end - start,
+                            section_title,
+                            hidden,
                         )
                     )
                 book_position += duration
 
             new_by_source: dict[tuple[str, str, int, int], tuple[int, int, int]] = {}
             new_by_hash: dict[tuple[str, int, int], list[tuple[int, int, int]]] = {}
-            for _, ch_idx, f_idx, _, start_f, end_f, start_b, dur in chapters_rows:
+            for _, ch_idx, f_idx, _, start_f, end_f, start_b, dur, _, _ in chapters_rows:
                 src_str, file_sha = file_source_by_index[f_idx]
                 target = (ch_idx, start_b, dur)
                 new_by_source[(src_str, file_sha, start_f, end_f)] = target
@@ -1007,8 +1192,7 @@ class Books:
                     files_rows,
                 )
                 db.executemany(
-                    """INSERT INTO book_audiobook_chapters(book_id,chapter_index,file_index,title,
-                        start_file_ms,end_file_ms,start_book_ms,duration_ms) VALUES (?,?,?,?,?,?,?,?)""",
+                    AUDIO_CHAPTER_INSERT,
                     chapters_rows,
                 )
                 if remote is not None:
@@ -1240,7 +1424,7 @@ class Books:
         defaults = {"series_name": series[0], "series_index": series[1]} if series else None
         managed = Path(library["managed_root"])
         self.directory_metadata(library, book_id, root, folder, defaults)
-        restore_book(self.database, managed, book_id, root, folder)
+        restore_book(self.database, managed, book_id, root, folder, restore_chapters=False)
         self._apply_folder_cover(
             managed, book_id, root, folder, patterns=json.loads(library["ignore_patterns_json"])
         )
@@ -2044,7 +2228,14 @@ class Books:
                                     defaults = {"series_name": matched_series}
                                     break
                         self.directory_metadata(library, book_id, source_root, dir_rel, defaults)
-                        if restore_book(self.database, managed_root, book_id, source_root, dir_rel):
+                        if restore_book(
+                            self.database,
+                            managed_root,
+                            book_id,
+                            source_root,
+                            dir_rel,
+                            restore_chapters=book_id not in dir_audio_books,
+                        ):
                             sidecars_applied += 1
                         self._apply_folder_cover(
                             managed_root, book_id, source_root, dir_rel, patterns=patterns

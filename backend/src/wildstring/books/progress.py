@@ -240,6 +240,15 @@ def router(database, auth, settings=None):
                 }
                 tail_ms = min(120_000, max(2_000, round(duration * 0.05))) if duration > 0 else 0
                 at_end = duration - position <= tail_ms
+                if body.completed and not at_end and offset == chapter["duration_ms"]:
+                    at_end = (
+                        db.execute(
+                            """SELECT 1 FROM book_audiobook_chapters
+                           WHERE book_id=? AND chapter_index>? AND hidden=0 LIMIT 1""",
+                            (book["id"], body.chapter_index),
+                        ).fetchone()
+                        is None
+                    )
             if same:
                 completed = bool(saved["completed"] or (body.completed and at_end))
             else:

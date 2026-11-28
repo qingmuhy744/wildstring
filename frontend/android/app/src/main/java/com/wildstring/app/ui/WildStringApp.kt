@@ -682,7 +682,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         val insets = WindowInsets.safeDrawing.asPaddingValues()
         val safeWidth = (maxWidth - insets.calculateLeftPadding(androidx.compose.ui.unit.LayoutDirection.Ltr) - insets.calculateRightPadding(androidx.compose.ui.unit.LayoutDirection.Ltr)).coerceAtLeast(0.dp)
         val safeHeight = (maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()).coerceAtLeast(0.dp)
-        val wide = safeWidth >= 840.dp && safeHeight >= 480.dp
+        val wideEnough = safeWidth >= 840.dp
+        val wideMinHeight = 480.dp
+        val wide = wideEnough && safeHeight >= wideMinHeight
+        // Keep the chapter search composed when the keyboard reduces the usable height.
+        val bookInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+        val bookHeight = maxHeight - bookInsets.calculateTopPadding() - bookInsets.calculateBottomPadding()
         val landscapeWindow = safeWidth > safeHeight
         val landscape = landscapeWindow && !wide
         val rail = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
@@ -1056,7 +1061,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 BookAudioPlayerScreen(
                     vm = vm,
                     bookState = bookState,
-                    wide = wide,
+                    wide = wideEnough && bookHeight >= wideMinHeight,
                     chaptersSheetOpen = bookChaptersOpen,
                     onChaptersSheetChange = { bookChaptersOpen = it },
                     onDismiss = { bookExpanded = false; bookChaptersOpen = false },

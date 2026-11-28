@@ -438,7 +438,12 @@ def test_epub_safety_pair_split_and_portable_share(settings, authenticated_clien
         corrected = owner.patch(
             prefix + "/audiobook/chapters/0", headers=HEADERS, json={"title": "Corrected opening"}
         )
-        assert corrected.json() == {"chapter_index": 0, "title": "Corrected opening"}
+        assert corrected.json() == {
+            "chapter_index": 0,
+            "title": "Corrected opening",
+            "section_title": None,
+            "hidden": False,
+        }
         sidecar = Path(library["managed_root"]) / identity / ".wildstring" / "manifest.json"
         assert (
             json.loads(sidecar.read_text())["audiobook"]["chapters"][0]["title"]
@@ -1686,12 +1691,12 @@ def test_audiobook_repeated_tag_titles_use_filenames_and_repair_legacy_chapters(
             ]
 
         assert chapter_titles() == ["花絮", "第1回", "第2回", "第3回", "内嵌章名"]
-        assert (
-            owner.patch(
-                path + "/audiobook/chapters/3", headers=HEADERS, json={"title": "手工校对"}
-            ).status_code
-            == 200
+        edited = owner.patch(
+            path + "/audiobook/chapters/3",
+            headers=HEADERS,
+            json={"title": "手工校对", "section_title": "卷一", "hidden": True},
         )
+        assert edited.status_code == 200
         for endpoint, params, chapter_index in (
             (base, {"repair": "true"}, 1),
             (path + "/rescan", {}, 2),
@@ -1705,6 +1710,8 @@ def test_audiobook_repeated_tag_titles_use_filenames_and_repair_legacy_chapters(
             result = owner.post(endpoint, params=params, headers=HEADERS)
             assert result.status_code == 200, result.text
             assert chapter_titles() == ["花絮", "第1回", "第2回", "手工校对", "内嵌章名"]
+            chapter = owner.get(path + "/audiobook").json()["chapters"][3]
+            assert (chapter["section_title"], chapter["hidden"]) == ("卷一", True)
 
 
 def test_scan_folder_covers_match_names_and_accept_high_resolution_jpeg(
@@ -2634,3 +2641,325 @@ def test_cleaned_preview_strips_long_bbcode_preamble_before_truncation(
         (item,) = owner.get(f"{base}/skipped-files", headers=HEADERS).json()["items"]
         assert len(item["preview_text"]) == 800
         assert item["cleaned_preview"] == "五十年前，一群长沙土夫子挖到一部战国帛书。"
+
+
+def test_audiobook_schema_66_preserves_existing_rows(settings):
+    from wildstring.books.schema import migrate_audiobook_chapters
+
+    database = Database(settings.data_dir)
+    database.initialize()
+    with database.connect(write=True) as db:
+        db.execute("ALTER TABLE book_audiobook_chapters DROP COLUMN section_title")
+        db.execute("ALTER TABLE book_audiobook_chapters DROP COLUMN hidden")
+        db.execute("PRAGMA user_version = 65")
+        db.execute(
+            """INSERT INTO book_libraries(id,name,managed_root,created_at,updated_at)
+               VALUES ('legacy','Legacy','/legacy-books',1,1)"""
+        )
+        db.execute(
+            """INSERT INTO books(id,library_id,title,sort_title,managed_dir,created_at,updated_at)
+               VALUES ('old','legacy','Old','old','old',1,1)"""
+        )
+        db.execute(
+            """INSERT INTO book_audiobooks(id,book_id,is_multi_file,total_duration_ms,chapter_count,total_bytes,created_at)
+               VALUES ('old-audio','old',0,100,1,1,1)"""
+        )
+        db.execute(
+            """INSERT INTO book_audiobook_files(book_id,file_index,managed_path,relative_name,
+                   duration_ms,file_size,sha256,start_book_ms)
+               VALUES ('old',0,'old/track.mp3','track.mp3',100,1,'hash',0)"""
+        )
+        db.execute("INSERT INTO book_audiobook_chapters VALUES ('old',0,0,'Original',0,100,0,100)")
+    database.initialize()
+    with database.connect(write=True) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 66
+        assert db.execute(
+            "SELECT title,section_title,hidden FROM book_audiobook_chapters"
+        ).fetchone()[:] == ("Original", None, 0)
+        db.execute("UPDATE book_audiobook_chapters SET section_title='Season',hidden=1")
+    with database.connect(write=True) as db:
+        migrate_audiobook_chapters(db)
+        assert db.execute("SELECT section_title,hidden FROM book_audiobook_chapters").fetchone()[
+            :
+        ] == ("Season", 1)
+
+
+def test_audiobook_chapter_and_track_management(
+    settings, authenticated_client, tmp_path, monkeypatch
+):
+    import shutil
+
+    from mutagen.id3 import CHAP, TIT2
+    from mutagen.mp3 import MP3
+
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    source = tmp_path / "chapters"
+    source.mkdir()
+    for name in ("01", "02", "03"):
+        track = source / f"{name}.mp3"
+        shutil.copyfile(fixture, track)
+        media = MP3(track)
+        media.tags.add(TIT2(encoding=3, text=[f"Track {name}"]))
+        if name == "01":
+            for index, position in enumerate((0, 400)):
+                media.tags.add(
+                    CHAP(
+                        element_id=str(index),
+                        start_time=position,
+                        end_time=position + 400,
+                        sub_frames=[TIT2(encoding=3, text=[f"Chapter {index}"])],
+                    )
+                )
+        media.save()
+
+    database = Database(settings.data_dir)
+    with authenticated_client(settings) as owner:
+        library = create_library(owner, "Tracks", source_roots=[str(source)])
+        scan = owner.post(f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS)
+        assert scan.status_code == 200
+        (book,) = owner.get("/api/v1/books", params={"library_id": library["id"]}).json()["items"]
+        path = f"/api/v1/books/{book['id']}"
+        audio = path + "/audiobook"
+        batch = audio + "/chapters/batch"
+        reset = audio + "/chapters/reset-from-tracks"
+        reorder = audio + "/files/reorder"
+        before = owner.get(audio).json()
+        assert len(before["chapters"]) == 4
+        assert set(before["files"][0]) == {
+            "file_index",
+            "relative_name",
+            "duration_ms",
+            "codec",
+            "file_size",
+            "start_book_ms",
+        }
+        assert before["chapters"][0]["section_title"] is None
+        assert before["chapters"][0]["hidden"] is False
+
+        edited = owner.patch(
+            audio + "/chapters/1",
+            headers=HEADERS,
+            json={"title": "Edited", "section_title": "Season", "hidden": True},
+        )
+        assert edited.json() == {
+            "chapter_index": 1,
+            "title": "Edited",
+            "section_title": "Season",
+            "hidden": True,
+        }
+        items = [
+            {"chapter_index": 0, "section_title": "Volume"},
+            {"chapter_index": 3, "hidden": True},
+        ]
+        updated = owner.patch(batch, headers=HEADERS, json={"items": items})
+        assert updated.status_code == 200, updated.text
+        expected = updated.json()
+        assert expected["chapters"][0]["section_title"] == "Volume"
+        assert expected["chapters"][3]["hidden"] is True
+
+        for changes in (
+            [],
+            [items[0], items[0]],
+            [{"chapter_index": 0}],
+            [{"chapter_index": 0, "title": None}],
+        ):
+            invalid = owner.patch(batch, headers=HEADERS, json={"items": changes})
+            assert invalid.status_code == 422
+        missing = owner.patch(
+            batch,
+            headers=HEADERS,
+            json={
+                "items": [
+                    {"chapter_index": 0, "title": "Rollback"},
+                    {"chapter_index": 100, "hidden": True},
+                ]
+            },
+        )
+        assert missing.status_code == 404
+        assert owner.get(audio).json() == expected
+        cleared = owner.patch(
+            audio + "/chapters/0",
+            headers=HEADERS,
+            json={"section_title": " "},
+        )
+        assert cleared.json()["section_title"] is None
+        sidecar = Path(library["managed_root"]) / book["id"] / ".wildstring" / "manifest.json"
+        saved = json.loads(sidecar.read_text())["audiobook"]["chapters"]
+        assert "section_title" not in saved[0]
+        assert saved[1]["section_title"] == "Season" and saved[1]["hidden"] is True
+
+        from wildstring.library import sidecar as portable_sidecar
+
+        previous_sidecar = sidecar.read_bytes()
+        with monkeypatch.context() as patch:
+            patch.setattr(portable_sidecar, "MAX_MANIFEST", len(previous_sidecar) + 64)
+            too_large = owner.patch(
+                batch,
+                headers=HEADERS,
+                json={"items": [{"chapter_index": 1, "section_title": "A" * 4096}]},
+            )
+        assert too_large.status_code == 422
+        assert too_large.json()["detail"] == "sidecar_manifest_too_large"
+        assert sidecar.read_bytes() == previous_sidecar
+        assert owner.get(audio).json()["chapters"][1]["section_title"] == "Season"
+
+        # Import the managed copy into another library and restore its portable metadata.
+        portable = tmp_path / "portable-audio"
+        shutil.copytree(sidecar.parent.parent, portable)
+        recipient = create_library(owner, "Recipient", source_roots=[str(portable)])
+        restored = owner.post(f"/api/v1/book-libraries/{recipient['id']}/scan", headers=HEADERS)
+        assert restored.status_code == 200
+        (copy,) = owner.get("/api/v1/books", params={"library_id": recipient["id"]}).json()["items"]
+        adopted = owner.get(f"/api/v1/books/{copy['id']}/audiobook").json()["chapters"][1]
+        assert (adopted["title"], adopted["section_title"], adopted["hidden"]) == (
+            "Edited",
+            "Season",
+            True,
+        )
+
+        copied_audio = f"/api/v1/books/{copy['id']}/audiobook"
+        own_edit = owner.patch(
+            copied_audio + "/chapters/1",
+            headers=HEADERS,
+            json={"section_title": None, "hidden": False},
+        )
+        assert own_edit.status_code == 200
+        repaired = owner.post(
+            f"/api/v1/book-libraries/{recipient['id']}/scan?repair=true", headers=HEADERS
+        )
+        assert repaired.status_code == 200
+        repaired_chapter = owner.get(copied_audio).json()["chapters"][1]
+        assert (repaired_chapter["section_title"], repaired_chapter["hidden"]) == (None, False)
+
+        member, member_id = listener(owner, [], profile="editor")
+        hidden_book = member.patch(batch, headers=HEADERS, json={"items": items})
+        assert hidden_book.status_code == 404
+        with database.connect(write=True) as db:
+            db.execute(
+                "INSERT INTO book_library_access(user_id,library_id,created_at) VALUES (?,?,1)",
+                (member_id, library["id"]),
+            )
+        forbidden = member.post(reset, headers=HEADERS)
+        assert forbidden.status_code == 403
+        member_edit = member.patch(batch, headers=HEADERS, json={"items": items})
+        assert member_edit.status_code == 200
+
+        checkpoint = {
+            "session_id": "track-management-test",
+            "device_id": "browser",
+            "base_version": 0,
+            "sequence": 1,
+            "chapter_index": 1,
+            "chapter_position_ms": 123,
+        }
+        for client in (owner, member):
+            recorded = client.put(path + "/listening-progress", headers=HEADERS, json=checkpoint)
+            assert recorded.status_code == 200
+            mark = client.post(
+                path + "/bookmarks",
+                headers=HEADERS,
+                json={
+                    "kind": "audio",
+                    "chapter_index": 1,
+                    "position_ms": 50,
+                },
+            )
+            assert mark.status_code == 201
+
+        for indices in ([0, 1], [0, 0, 2], [0, 1, 3]):
+            rejected = owner.post(reorder, headers=HEADERS, json={"file_indices": indices})
+            assert rejected.status_code == 422
+
+        result = owner.post(reorder, headers=HEADERS, json={"file_indices": [2, 0, 1]})
+        assert result.status_code == 200, result.text
+        ordered = result.json()
+        assert [file["relative_name"] for file in ordered["files"]] == [
+            "03.mp3",
+            "01.mp3",
+            "02.mp3",
+        ]
+        assert [chapter["file_index"] for chapter in ordered["chapters"]] == [0, 1, 1, 2]
+        chapter = ordered["chapters"][2]
+        assert (chapter["title"], chapter["section_title"], chapter["hidden"]) == (
+            "Edited",
+            "Season",
+            True,
+        )
+        assert chapter["start_book_ms"] == ordered["files"][0]["duration_ms"] + 400
+        reordered_portable = tmp_path / "reordered-portable-audio"
+        shutil.copytree(sidecar.parent.parent, reordered_portable)
+        reordered_recipient = create_library(
+            owner, "Reordered recipient", source_roots=[str(reordered_portable)]
+        )
+        restored = owner.post(
+            f"/api/v1/book-libraries/{reordered_recipient['id']}/scan", headers=HEADERS
+        )
+        assert restored.status_code == 200
+        (copy,) = owner.get(
+            "/api/v1/books", params={"library_id": reordered_recipient["id"]}
+        ).json()["items"]
+        adopted = next(
+            item
+            for item in owner.get(f"/api/v1/books/{copy['id']}/audiobook").json()["chapters"]
+            if item["title"] == "Edited"
+        )
+        assert (adopted["section_title"], adopted["hidden"]) == ("Season", True)
+        for client in (owner, member):
+            progress = client.get(path + "/listening-progress").json()
+            assert (
+                progress["chapter_index"],
+                progress["chapter_position_ms"],
+                progress["version"],
+            ) == (2, 123, 2)
+            assert progress["book_position_ms"] == chapter["start_book_ms"] + 123
+            (mark,) = client.get(path + "/bookmarks").json()["items"]
+            assert (mark["chapter_index"], mark["position_ms"]) == (2, 50)
+        stale = owner.put(
+            path + "/listening-progress",
+            headers=HEADERS,
+            json=checkpoint | {"base_version": 1, "sequence": 2},
+        )
+        assert stale.status_code == 409
+
+        result = owner.post(reset, headers=HEADERS)
+        assert result.status_code == 200, result.text
+        reset_manifest = result.json()
+        assert reset_manifest["total_duration_ms"] == before["total_duration_ms"]
+        assert [chapter["title"] for chapter in reset_manifest["chapters"]] == ["03", "01", "02"]
+        assert all(
+            chapter["section_title"] is None and not chapter["hidden"]
+            for chapter in reset_manifest["chapters"]
+        )
+        for client in (owner, member):
+            progress = client.get(path + "/listening-progress").json()
+            assert (
+                progress["chapter_index"],
+                progress["chapter_position_ms"],
+                progress["version"],
+            ) == (1, 523, 3)
+            (mark,) = client.get(path + "/bookmarks").json()["items"]
+            assert (mark["chapter_index"], mark["position_ms"]) == (1, 450)
+        curated = owner.patch(
+            audio + "/chapters/1",
+            headers=HEADERS,
+            json={"section_title": "Whole track", "hidden": True},
+        )
+        assert curated.status_code == 200
+        scanned = owner.post(path + "/rescan", headers=HEADERS)
+        assert scanned.status_code == 200
+        rescanned = owner.get(audio).json()["chapters"]
+        chapter = next(item for item in rescanned if item["section_title"] == "Whole track")
+        assert chapter["hidden"] is True
+        assert chapter["start_file_ms"] == 0
+        assert chapter["end_file_ms"] == reset_manifest["files"][1]["duration_ms"]
+        member.close()
+
+        with database.connect(write=True) as db:
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+            db.execute(
+                "UPDATE book_libraries SET storage_backend='gdrive' WHERE id=?", (library["id"],)
+            )
+        drive = owner.post(reorder, headers=HEADERS, json={"file_indices": [0, 1, 2]})
+        assert (
+            drive.status_code == 409 and drive.json()["detail"] == "remote_storage_local_operation"
+        )

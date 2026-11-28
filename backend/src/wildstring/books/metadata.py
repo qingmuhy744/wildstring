@@ -6,11 +6,11 @@ from pathlib import Path
 from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from wildstring.books.content import book_record
 from wildstring.books.providers import BookProviders, Provider
-from wildstring.books.service import Books
+from wildstring.books.service import Books, audiobook_manifest
 from wildstring.diagnostics import record_event
 from wildstring.library.metadata import normalize
 from wildstring.library.sidecar import BOOK_ARRAY, BOOK_TEXT, export_books
@@ -53,9 +53,40 @@ class MetadataUpdate(BaseModel):
     locked_fields: list[BookField] | None = Field(default=None, max_length=32)
 
 
-class ChapterTitleUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    title: str = Field(min_length=1, max_length=4096)
+class ChapterUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    title: Annotated[str, Field(min_length=1, max_length=4096)] | None = None
+    section_title: Text | None = None
+    hidden: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_changes(self):
+        fields = self.model_fields_set - {"chapter_index"}
+        if not fields or any(getattr(self, field) is None for field in fields - {"section_title"}):
+            raise ValueError("Provide at least one valid chapter change")
+        if self.section_title == "":
+            self.section_title = None
+        return self
+
+
+class IndexedChapterUpdate(ChapterUpdate):
+    chapter_index: int = Field(ge=0)
+
+
+class ChapterBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[IndexedChapterUpdate] = Field(min_length=1, max_length=5000)
+
+    @model_validator(mode="after")
+    def unique_indices(self):
+        if len({item.chapter_index for item in self.items}) != len(self.items):
+            raise ValueError("Duplicate chapter index")
+        return self
+
+
+class TrackOrder(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    file_indices: list[int]
 
 
 class BookMetadataSourcesUpdate(BaseModel):
@@ -184,30 +215,78 @@ def router(
         )
         return get_metadata(book["id"], user)
 
+    def write_audiobook(book_id, user, operation, mutate):
+        with database.connect(scoped=False) as db:
+            book = book_record(db, book_id, user)
+        target_book_id = book["id"]
+        with service.write(book["library_id"], operation=operation, book_id=target_book_id):
+            with database.connect(write=True) as db:
+                db.execute("BEGIN IMMEDIATE")
+                book = book_record(db, target_book_id, user)
+                result = mutate(db, book)
+                if book["storage_backend"] == "local":
+                    try:
+                        export_books(
+                            database,
+                            Path(book["managed_root"]),
+                            book["library_id"],
+                            book["id"],
+                            connection=db,
+                        )
+                    except ValueError as error:
+                        if str(error) != "sidecar_manifest_too_large":
+                            raise
+                        raise HTTPException(422, "sidecar_manifest_too_large") from error
+        return result
+
+    @router.patch(
+        "/books/{book_id}/audiobook/chapters/batch",
+        dependencies=[Depends(auth.require_client)],
+    )
+    def update_chapters(book_id: str, body: ChapterBatch, user: edit):
+        updates = {
+            item.chapter_index: item.model_dump(exclude_unset=True, exclude={"chapter_index"})
+            for item in body.items
+        }
+
+        def apply(db, book):
+            service.update_audio_chapters(db, book["id"], updates)
+            return audiobook_manifest(db, book["id"])
+
+        return write_audiobook(book_id, user, "chapter_batch_update", apply)
+
     @router.patch(
         "/books/{book_id}/audiobook/chapters/{chapter_index}",
         dependencies=[Depends(auth.require_client)],
     )
-    def update_chapter(book_id: str, chapter_index: int, body: ChapterTitleUpdate, user: edit):
-        if chapter_index < 0:
-            raise HTTPException(404, "book_chapter_not_found")
-        with database.connect(scoped=False) as db:
-            book = book_record(db, book_id, user)
-        target_book_id = book["id"]
-        with service.write(
-            book["library_id"], operation="chapter_title_update", book_id=target_book_id
-        ):
-            with database.connect(write=True) as db:
-                db.execute("BEGIN IMMEDIATE")
-                book = book_record(db, target_book_id, user)
-                row = db.execute(
-                    """UPDATE book_audiobook_chapters SET title=? WHERE book_id=? AND chapter_index=?
-                       RETURNING chapter_index,title""",
-                    (body.title, book["id"], chapter_index),
-                ).fetchone()
-                if row is None:
-                    raise HTTPException(404, "book_chapter_not_found")
-            export_books(database, Path(book["managed_root"]), book["library_id"], book["id"])
-        return dict(row)
+    def update_chapter(book_id: str, chapter_index: int, body: ChapterUpdate, user: edit):
+        updates = {chapter_index: body.model_dump(exclude_unset=True)}
+        return write_audiobook(
+            book_id,
+            user,
+            "chapter_update",
+            lambda db, book: service.update_audio_chapters(db, book["id"], updates)[0],
+        )
+
+    @router.post(
+        "/books/{book_id}/audiobook/chapters/reset-from-tracks",
+        dependencies=[Depends(auth.require_client)],
+    )
+    def reset_chapters(book_id: str, user: manage):
+        return write_audiobook(
+            book_id, user, "chapter_reset_from_tracks", service.rebuild_audio_chapters
+        )
+
+    @router.post(
+        "/books/{book_id}/audiobook/files/reorder",
+        dependencies=[Depends(auth.require_client)],
+    )
+    def reorder_tracks(book_id: str, body: TrackOrder, user: manage):
+        return write_audiobook(
+            book_id,
+            user,
+            "audiobook_reorder",
+            lambda db, book: service.rebuild_audio_chapters(db, book, body.file_indices),
+        )
 
     return router

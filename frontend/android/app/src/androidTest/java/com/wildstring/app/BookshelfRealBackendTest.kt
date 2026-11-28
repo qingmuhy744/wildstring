@@ -356,12 +356,28 @@ class BookshelfRealBackendTest {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("第一话：雨夜来信").fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("第一话：雨夜来信").performScrollTo()
+        capture("book-grouped-detail-light.png")
+        compose.runOnIdle { vm.settings.appearance("dark") }
+        capture("book-grouped-detail-dark.png")
+        compose.runOnIdle { vm.settings.appearance("light") }
+        val search = compose.onNodeWithText(uiString(R.string.books_search_chapters))
+        search.performScrollTo().performTextInput("长街回声")
+        compose.onNodeWithText("第二话：长街回声").assertDoesNotExist()
+        compose.onNodeWithText(uiString(R.string.books_show_hidden_chapters, 2)).performScrollTo().performClick()
+        compose.onNodeWithText("第二话：长街回声").assertExists()
+        search.performTextClearance()
+        search.performImeAction()
+        compose.onNodeWithText("晨间").performClick()
+        compose.onNodeWithText("第一话：雨夜来信").assertDoesNotExist()
+        compose.onNodeWithText(uiString(R.string.books_all_chapter_sections)).performClick()
+        compose.onNodeWithText(uiString(R.string.books_hide_hidden_chapters, 2)).performScrollTo()
         val token = SessionToken(compose.activity, ComponentName(compose.activity, BookPlaybackService::class.java))
         val connection = MediaController.Builder(compose.activity, token).buildAsync()
         controller = connection.get(10, TimeUnit.SECONDS)
         val activeController = checkNotNull(controller)
         run {
-            compose.onNode(listen).performClick()
+            compose.onNode(listen).performScrollTo().performClick()
             try {
                 compose.waitUntil(12_000) { compose.runOnIdle { activeController.isPlaying } }
             } catch (cause: ComposeTimeoutException) {
@@ -394,6 +410,29 @@ class BookshelfRealBackendTest {
             progress.assertPlaybackProgress(4500L, compose.runOnIdle { activeController.duration })
             compose.runOnIdle { activeController.play() }
             compose.waitUntil(10_000) { compose.runOnIdle { activeController.isPlaying } }
+            compose.onNodeWithContentDescription(uiString(R.string.books_next_chapter)).performClick()
+            compose.waitUntil(10_000) { compose.runOnIdle { activeController.currentMediaItemIndex == 2 } }
+            compose.runOnIdle { activeController.seekTo(0, 11_800L) }
+            compose.waitUntil(10_000) { compose.runOnIdle { activeController.currentMediaItemIndex == 2 } }
+            val playerList = hasTestTag("book-player-chapter-list")
+            val listContents = hasAnyAncestor(playerList)
+            if (compose.onAllNodes(playerList).fetchSemanticsNodes().isEmpty()) {
+                compose.onNodeWithTag("book-player-chapters-open").performScrollTo().performClick()
+            }
+            compose.onNode(listContents and hasText(uiString(R.string.books_locate_chapter))).performClick()
+            capture("book-grouped-player-light.png")
+            compose.runOnIdle { vm.settings.appearance("dark") }
+            capture("book-grouped-player-dark.png")
+            compose.runOnIdle { vm.settings.appearance("light") }
+            compose.onNode(listContents and hasText(uiString(R.string.books_show_hidden_chapters, 2))).performClick()
+            compose.onNode(listContents and hasText(uiString(R.string.books_hide_hidden_chapters, 2))).assertExists()
+            val playerSearch = compose.onNode(listContents and hasText(uiString(R.string.books_search_chapters)))
+            playerSearch.performTextReplacement("长街回声")
+            playerSearch.performImeAction()
+            val hiddenChapter = listContents and hasText("第二话：长街回声")
+            compose.waitUntil(5_000) { compose.onAllNodes(hiddenChapter).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hiddenChapter).performClick()
+            compose.waitUntil(10_000) { compose.runOnIdle { activeController.currentMediaItemIndex == 1 && activeController.isPlaying } }
             compose.onNodeWithTag("book-audio-collapse").performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithTag("book-audio-player").fetchSemanticsNodes().isEmpty()

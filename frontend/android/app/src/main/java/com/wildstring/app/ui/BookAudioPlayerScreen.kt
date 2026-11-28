@@ -8,12 +8,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -27,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -34,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +53,9 @@ import com.wildstring.app.R
 import com.wildstring.app.data.BookAudioChapter
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.formatTime
+import com.wildstring.app.data.audioSections
+import com.wildstring.app.data.filterAudioChapters
+import com.wildstring.app.data.remainingAudioMs
 
 @Composable
 internal fun BookCoverThumb(
@@ -242,7 +250,7 @@ internal fun BookAudioPlayerScreen(
                                 chapters = bookState.chapters,
                                 activeIndex = bookState.index,
                                 playing = bookState.playing,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().testTag("book-player-chapter-list"),
                                 onSelect = { index -> vm.bookPlayback.selectChapter(index, true) },
                             )
                         }
@@ -308,7 +316,7 @@ internal fun BookAudioPlayerScreen(
                     chapters = bookState.chapters,
                     activeIndex = bookState.index,
                     playing = bookState.playing,
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("book-player-chapter-list"),
                     onSelect = { index ->
                         vm.bookPlayback.selectChapter(index, true)
                         onChaptersSheetChange(false)
@@ -451,6 +459,10 @@ private fun BookPlayerControlsPane(
         }
     }
 
+    if (activeChapter != null) {
+        BookAudioRemaining(bookState.chapters.remainingAudioMs(bookState.index, scrubMs?.toLong() ?: positionMs))
+    }
+
     Spacer(Modifier.height(8.dp))
 
     Row(
@@ -493,7 +505,7 @@ private fun BookPlayerControlsPane(
             }
         }
         IconButton(
-            onClick = tactile { vm.bookPlayback.selectChapter((bookState.index + 1).coerceAtMost(bookState.chapters.lastIndex), bookState.playing) },
+            onClick = tactile { vm.bookPlayback.nextChapter() },
             enabled = bookState.chapters.isNotEmpty() && bookState.index < bookState.chapters.lastIndex && !bookState.loading,
         ) {
             Icon(Icons.Default.SkipNext, stringResource(R.string.books_next_chapter), Modifier.size(30.dp))
@@ -544,7 +556,7 @@ private fun BookPlayerControlsPane(
             OutlinedButton(
                 onClick = tactile(onOpenChapters),
                 shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("book-player-chapters-open"),
             ) {
                 Icon(Icons.AutoMirrored.Filled.FormatListBulleted, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -594,71 +606,172 @@ private fun BookPlayerControlsPane(
 }
 
 @Composable
-private fun BookPlayerChapterList(
+internal fun BookAudioRemaining(remainingMs: Long) {
+    Text(
+        stringResource(R.string.books_listening_time_remaining, formatTime(remainingMs)),
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+internal fun BookPlayerChapterList(
     chapters: List<BookAudioChapter>,
     activeIndex: Int,
     playing: Boolean,
     modifier: Modifier = Modifier,
+    onEdit: ((BookAudioChapter) -> Unit)? = null,
     onSelect: (Int) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    var section by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var showHidden by remember { mutableStateOf(false) }
+    var locate by remember { mutableIntStateOf(0) }
+    val groups = remember(chapters) { chapters.audioSections() }
+    val hidden = remember(chapters) { chapters.count { it.hidden } }
+    val visible = remember(chapters, section, groups, query, showHidden) {
+        chapters.filterAudioChapters(query, section?.takeIf { choice -> groups.any { it.orEmpty() == choice } }, showHidden)
+    }
     val numberStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
     val numberWidth = chapterNumberWidth((chapters.lastOrNull()?.index ?: 0) + 1, numberStyle)
-    LaunchedEffect(activeIndex) {
-        if (activeIndex in chapters.indices) {
-            listState.animateScrollToItem(activeIndex)
+    LaunchedEffect(query, section, showHidden, locate) {
+        if (visible.isNotEmpty()) {
+            val row = if (locate > 0) visible.indexOfFirst { it.index == activeIndex } else 0
+            listState.scrollToItem(row.coerceAtLeast(0))
         }
     }
-    LazyColumn(
-        state = listState,
-        modifier = modifier,
-        contentPadding = PaddingValues(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        items(chapters, key = { it.index }) { chapter ->
-            val current = chapter.index == activeIndex
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (groups.isNotEmpty()) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (current) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-                    .clickable { onSelect(chapter.index) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(Modifier.width(numberWidth), contentAlignment = Alignment.Center) {
-                    if (current && playing) {
-                        Icon(
-                            Icons.Default.GraphicEq,
-                            null,
-                            Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    } else {
-                        Text(
-                            "%02d".format(chapter.index + 1),
-                            style = numberStyle,
-                            color = if (current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                FilterChip(
+                    selected = section == null,
+                    onClick = {
+                        focus.clearFocus()
+                        section = null
+                        locate = 0
+                    },
+                    label = { Text(stringResource(R.string.books_all_chapter_sections)) },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+                groups.forEach { group ->
+                    FilterChip(
+                        selected = section == group.orEmpty(),
+                        onClick = {
+                            focus.clearFocus()
+                            section = group.orEmpty()
+                            locate = 0
+                        },
+                        label = { Text(group ?: stringResource(R.string.books_ungrouped_chapters), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp),
+                    )
+                }
+            }
+        }
+        if (chapters.size >= 20) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = {
+                    query = it
+                    locate = 0
+                },
+                singleLine = true,
+                label = { Text(stringResource(R.string.books_search_chapters)) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (chapters.size >= 20 || hidden > 0) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (chapters.size >= 20) {
+                    TextButton(enabled = activeIndex >= 0, modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                        focus.clearFocus()
+                        query = ""
+                        section = null
+                        if (chapters.firstOrNull { it.index == activeIndex }?.hidden == true) showHidden = true
+                        locate++
+                    }) { Text(stringResource(R.string.books_locate_chapter)) }
+                }
+                if (hidden > 0) {
+                    TextButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
+                        showHidden = !showHidden
+                        locate = 0
+                    }) {
+                        Text(stringResource(if (showHidden) R.string.books_hide_hidden_chapters else R.string.books_show_hidden_chapters, hidden),
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
                     }
                 }
-                Text(
-                    chapter.title,
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    formatTime(chapter.resolvedDurationMs),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            }
+        }
+        if (visible.isEmpty()) {
+            Text(stringResource(R.string.books_no_matching_chapters), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+            contentPadding = PaddingValues(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items(visible, key = { it.index }) { chapter ->
+                val current = chapter.index == activeIndex
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (current) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                        .clickable {
+                            focus.clearFocus()
+                            onSelect(chapter.index)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(Modifier.width(numberWidth), contentAlignment = Alignment.Center) {
+                        if (current && playing) {
+                            Icon(
+                                Icons.Default.GraphicEq,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            Text(
+                                "%02d".format(chapter.index + 1),
+                                style = numberStyle,
+                                color = if (current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    Text(
+                        chapter.title,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        formatTime(chapter.resolvedDurationMs),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (onEdit != null) {
+                        IconButton(onClick = { onEdit(chapter) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.Edit, stringResource(R.string.books_edit_chapter), Modifier.size(18.dp))
+                        }
+                    }
+                }
             }
         }
     }
