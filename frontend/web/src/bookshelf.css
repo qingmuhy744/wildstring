@@ -467,15 +467,18 @@
 .book-edit-inline-form select {
   flex: 1 1 12rem;
 }
-.book-edit-hint {
-  flex: 1 1 12rem;
-  font-size: 0.875rem;
-}
 .book-edit-row-actions {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   margin-inline-start: auto;
+}
+.book-edit-carrier-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.book-edit-carrier-actions button {
+  white-space: nowrap;
 }
 .book-candidate-grid {
   margin-block-start: 0.25rem;

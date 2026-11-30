@@ -1835,3 +1835,202 @@ test('有声书章节批量编辑、音轨排序和隐藏章连播', async ({ pa
     await rm(source, { recursive: true, force: true });
   }
 });
+
+test('从双载体书移除误导入的电子书，保留收听并立即回流待确认文件', async ({
+  page,
+  isMobile,
+}, info) => {
+  if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  const source = await mkdtemp(join(tmpdir(), 'wildstring-book-carrier-removal-'));
+  const evidence = fileURLToPath(
+    new URL('../../../artifacts/bookshelf-repair-carrier/', import.meta.url),
+  );
+  const title = '沿海村落口述史与北岸潮汐记录';
+  const note = '这份导入源文本应保留为书目简介。';
+  const headers = bookClientHeaders;
+  try {
+    const original = join(source, '内容简介.txt');
+    const sample = new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url);
+    await Promise.all([
+      copyFile(sample, join(source, '01.mp3')),
+      copyFile(sample, join(source, '02.mp3')),
+      writeFile(join(source, 'metadata.json'), JSON.stringify({ title })),
+      writeFile(original, note),
+      mkdir(evidence, { recursive: true }),
+    ]);
+    const created = await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: {
+        name: `载体维护 ${info.project.name} ${Date.now()}`,
+        source_roots: [source],
+        paused_source_roots: [source],
+      },
+    });
+    expect(created.status()).toBe(201);
+    const { id: libraryId } = await created.json();
+    const libraryPath = `/api/v1/book-libraries/${libraryId}`;
+    expect((await page.request.post(libraryPath + '/scan', { headers })).ok()).toBe(true);
+    const {
+      items: [{ id }],
+    } = await (await page.request.get(`/api/v1/books?library_id=${libraryId}`)).json();
+    const {
+      items: [skipped],
+    } = await (await page.request.get(libraryPath + '/skipped-files', { headers })).json();
+    const bookPath = `/api/v1/books/${id}`;
+    expect(
+      (
+        await page.request.post(`${libraryPath}/skipped-files/${skipped.id}/resolve`, {
+          headers,
+          data: { book_id: id, action: 'import_ebook' },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.put(bookPath + '/listening-progress', {
+          headers,
+          data: {
+            session_id: 'carrier-removal-fixture',
+            device_id: 'fixture',
+            base_version: 0,
+            sequence: 1,
+            chapter_index: 0,
+            chapter_position_ms: 500,
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+
+    async function capture(view: string) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((value) => {
+          localStorage.setItem('wildstring-theme', value);
+          window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
+        }, theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await page.screenshot({
+          path: join(evidence, `${info.project.name}-${theme}-${view}.png`),
+          scale: 'css',
+          animations: 'disabled',
+        });
+      }
+    }
+
+    await section(page, '书架');
+    await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+    const card = page.locator('.bookshelf-grid').getByRole('button', { name: new RegExp(title) });
+    await card.click();
+    const detail = page.locator('.book-detail');
+    const read = detail.getByRole('button', { name: '阅读', exact: true });
+    await expect(read).toBeVisible();
+    await expect(detail.locator('.book-intake-detail')).toHaveCount(0);
+    await detail.getByRole('button', { name: '整理与编辑' }).click();
+    const actions = detail.locator('.book-edit-carrier-actions');
+    const remove = actions.getByRole('button', { name: '移除电子书' });
+    await expect(actions.getByRole('button', { name: '移除有声书' })).toBeVisible();
+    await actions.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    const layout = await actions.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return {
+        withinViewport: bounds.left >= 0 && bounds.right <= document.documentElement.clientWidth,
+        buttonsFit: Array.from(element.querySelectorAll('button')).every((button) => {
+          const box = button.getBoundingClientRect();
+          return box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
+        }),
+      };
+    });
+    expect(layout).toEqual({ withinViewport: true, buttonsFit: true });
+    await capture('carrier-actions');
+
+    page.once('dialog', async (dialog) => {
+      expect(dialog.message()).toContain('有声书及其收听进度和书签会保留');
+      expect(dialog.message()).toContain('只读导入源文件保持原样');
+      await dialog.dismiss();
+    });
+    await remove.click();
+    await expect(read).toBeVisible();
+
+    await page.route(
+      `**${bookPath}/carriers/ebook`,
+      (route) => route.fulfill({ status: 409, json: { detail: 'book_carrier_removal_invalid' } }),
+      { times: 1 },
+    );
+    page.once('dialog', (dialog) => dialog.accept());
+    await remove.click();
+    await expect(page.getByRole('alert')).toContainText('只有同时拥有电子书和有声书时');
+    await expect(read).toBeVisible();
+
+    const player = page.getByRole('region', { name: '音乐播放器', exact: true });
+    await detail.getByRole('button', { name: '继续收听', exact: true }).click();
+    await expect(detail.getByRole('button', { name: '暂停收听', exact: true })).toBeVisible();
+    await expect(player).toContainText(title);
+    page.once('dialog', (dialog) => dialog.accept());
+    const [response] = await Promise.all([
+      page.waitForResponse((result) => result.url().endsWith(`${bookPath}/carriers/ebook`)),
+      remove.click(),
+    ]);
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toEqual({ id, removed_carrier: 'ebook', requeued_skipped: true });
+    await expect(
+      page.getByRole('status').filter({ hasText: '源文本已移入待确认文件' }),
+    ).toBeVisible();
+    await expect(read).toHaveCount(0);
+    await expect(actions).toHaveCount(0);
+    await expect(detail.getByRole('button', { name: '暂停收听', exact: true })).toBeVisible();
+    await expect(player).toContainText(title);
+    const book = await (await page.request.get(bookPath)).json();
+    expect(book.id).toBe(id);
+    expect(book.has_ebook).toBe(false);
+    expect(book.has_audiobook).toBe(true);
+    expect(book.listening_progress.chapter_position_ms).toBeGreaterThanOrEqual(500);
+
+    const queue = detail.locator('.book-intake-detail');
+    await queue.locator(':scope > summary').click();
+    const file = queue.locator('details').filter({ hasText: '内容简介.txt' });
+    await file.locator('summary').click();
+    await expect(file.getByText(note, { exact: true })).toBeVisible();
+    await file.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await capture('requeued-file');
+    await file.getByRole('button', { name: '吸收为简介' }).click();
+    await file.getByRole('button', { name: '保存简介' }).click();
+    await expect(queue).toHaveCount(0);
+    await detail
+      .locator('summary')
+      .filter({ hasText: /^简介$/ })
+      .click();
+    await expect(detail.getByRole('paragraph').filter({ hasText: note })).toBeVisible();
+    expect(await readFile(original, 'utf8')).toBe(note);
+    await page.getByRole('button', { name: '返回书架', exact: true }).click();
+    await expect(card).toBeVisible();
+    await card.click();
+    await expect(detail.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(read).toHaveCount(0);
+    await expect(player).toContainText(title);
+
+    const attached = await page.request.post(bookPath + '/ebook', {
+      headers,
+      multipart: {
+        file: {
+          name: '口述史正文.txt',
+          mimeType: 'text/plain',
+          buffer: Buffer.from('第一章\n这里是保留的电子书正文。'),
+        },
+      },
+    });
+    expect(attached.status()).toBe(201);
+    await page.getByRole('button', { name: '返回书架', exact: true }).click();
+    await card.click();
+    await expect(read).toBeVisible();
+    await expect(player.getByRole('button', { name: '结束听书', exact: true })).toBeVisible();
+    await detail.getByRole('button', { name: '整理与编辑' }).click();
+    page.once('dialog', (dialog) => dialog.accept());
+    await actions.getByRole('button', { name: '移除有声书' }).click();
+    await expect(page.getByRole('status').filter({ hasText: '已移除有声书。' })).toBeVisible();
+    await expect(player.getByRole('button', { name: '结束听书', exact: true })).toHaveCount(0);
+    await read.click();
+    await expect(page.getByRole('article')).toContainText('这里是保留的电子书正文。');
+  } finally {
+    await rm(source, { recursive: true, force: true });
+  }
+});

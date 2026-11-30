@@ -307,6 +307,54 @@ def blocks_from_document(document, image_key):
     return blocks
 
 
+def epub_package(read):
+    container = ElementTree.fromstring(read("META-INF/container.xml"))
+    package_path = next(
+        (element.get("full-path") for element in container.iter() if tag(element) == "rootfile"),
+        None,
+    )
+    if package_path is None:
+        raise ValueError("ebook_archive_invalid")
+    return package_path, ElementTree.fromstring(read(package_path))
+
+
+def epub_metadata(package):
+    metadata = {"authors": []}
+    for element in package.iter():
+        kind = tag(element)
+        if kind == "title" and element.text and "title" not in metadata:
+            metadata["title"] = element.text.strip()
+        elif kind == "creator" and element.text:
+            metadata["authors"].append(element.text.strip())
+        elif kind in {"language", "publisher", "description"} and element.text:
+            metadata[kind] = element.text.strip()
+    return metadata
+
+
+def read_epub_metadata(stream):
+    """Read only the bounded container and package documents for a scanned EPUB."""
+    try:
+        with ZipFile(stream) as archive:
+
+            def read(name):
+                with archive.open(name) as member:
+                    data = member.read(MAX_DOCUMENT_BYTES + 1)
+                if len(data) > MAX_DOCUMENT_BYTES:
+                    raise ValueError("ebook_archive_too_large")
+                return data
+
+            _, package = epub_package(read)
+            return epub_metadata(package)
+    except (
+        BadZipFile,
+        KeyError,
+        DefusedXmlException,
+        ElementTree.ParseError,
+        RuntimeError,
+    ) as error:
+        raise ValueError("ebook_invalid") from error
+
+
 def parse_epub(stream):
     with ZipFile(stream) as archive:
         files = {}
@@ -348,22 +396,11 @@ def parse_epub(stream):
             unpacked_bytes += len(data)
             return data
 
-        container = ElementTree.fromstring(read("META-INF/container.xml"))
-        package_path = next(
-            (
-                element.get("full-path")
-                for element in container.iter()
-                if tag(element) == "rootfile"
-            ),
-            None,
-        )
-        if package_path is None:
-            raise ValueError("ebook_archive_invalid")
-        package = ElementTree.fromstring(read(package_path))
+        package_path, package = epub_package(read)
         items = {}
         spine = []
         navigation = ncx_id = cover_item_path = cover_meta_id = None
-        metadata = {"authors": []}
+        metadata = epub_metadata(package)
         for element in package.iter():
             kind = tag(element)
             if kind == "item":
@@ -385,12 +422,6 @@ def parse_epub(stream):
                 ncx_id = element.get("toc")
             elif kind == "itemref":
                 spine.append(element.get("idref"))
-            elif kind == "title" and element.text and "title" not in metadata:
-                metadata["title"] = element.text.strip()
-            elif kind == "creator" and element.text:
-                metadata["authors"].append(element.text.strip())
-            elif kind in {"language", "publisher", "description"} and element.text:
-                metadata[kind] = element.text.strip()
 
         if len(spine) > MAX_SPINE_ITEMS:
             raise ValueError("ebook_archive_too_large")

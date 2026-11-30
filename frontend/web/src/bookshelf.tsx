@@ -244,6 +244,8 @@ export function Bookshelf({
   const coverInputRef = useRef<HTMLInputElement>(null);
   const attachEbookInputRef = useRef<HTMLInputElement>(null);
   const loadMoreController = useRef<AbortController | null>(null);
+  const currentAudioSession = useRef(audioSession);
+  currentAudioSession.current = audioSession;
 
   function refreshDetail(bookId: string) {
     detailRequest.current?.abort();
@@ -605,6 +607,42 @@ export function Bookshelf({
         if (action === 'rescan') setRescanRevision((value) => value + 1);
         refreshDetail(book.id);
       }
+    });
+  }
+
+  function removeCarrier(book: Book, carrier: 'ebook' | 'audiobook') {
+    const ebook = carrier === 'ebook';
+    const confirmation = ebook
+      ? 'bookshelf.confirmRemoveEbook'
+      : 'bookshelf.confirmRemoveAudiobook';
+    if (!window.confirm(t(confirmation, { title: book.title }))) return;
+
+    void write(async () => {
+      const { requeued_skipped } = await api<{ requeued_skipped: boolean }>(
+        `/books/${book.id}/carriers/${carrier}`,
+        { method: 'DELETE' },
+      );
+      const session = currentAudioSession.current;
+      if (!ebook && session.book?.id === book.id) session.discard();
+      const changes = ebook
+        ? { has_ebook: false, ebook_summary: null, reading_progress: null }
+        : { has_audiobook: false, audiobook_summary: null, listening_progress: null };
+      setBooks(
+        (items) =>
+          items?.map((item) => (item.id === book.id ? { ...item, ...changes } : item)) ?? null,
+      );
+      setSelected((item) => (item?.id === book.id ? { ...item, ...changes } : item));
+      refreshDetail(book.id);
+      setCurationRevision((value) => value + 1);
+      setStaleNotice(
+        t(
+          requeued_skipped
+            ? 'bookshelf.ebookRemovedAndRequeued'
+            : ebook
+              ? 'bookshelf.ebookRemoved'
+              : 'bookshelf.audiobookRemoved',
+        ),
+      );
     });
   }
 
@@ -1349,11 +1387,10 @@ export function Bookshelf({
                   <div className="book-edit-row">
                     {selected.has_ebook && selected.has_audiobook ? (
                       <>
-                        <span className="book-edit-label">{t('bookshelf.carrierSplitLabel')}</span>
-                        <span className="muted book-edit-hint">
-                          {t('bookshelf.carrierMergedHint')}
+                        <span className="book-edit-label">
+                          {t('bookshelf.carrierActionsLabel')}
                         </span>
-                        <div className="book-edit-row-actions">
+                        <div className="book-edit-row-actions book-edit-carrier-actions">
                           <button
                             type="button"
                             disabled={pending}
@@ -1368,6 +1405,22 @@ export function Bookshelf({
                             }
                           >
                             {t('bookshelf.splitFormats')}
+                          </button>
+                          <button
+                            type="button"
+                            className="danger-text"
+                            disabled={pending}
+                            onClick={() => removeCarrier(selected, 'ebook')}
+                          >
+                            {t('bookshelf.removeEbook')}
+                          </button>
+                          <button
+                            type="button"
+                            className="danger-text"
+                            disabled={pending}
+                            onClick={() => removeCarrier(selected, 'audiobook')}
+                          >
+                            {t('bookshelf.removeAudiobook')}
                           </button>
                         </div>
                       </>

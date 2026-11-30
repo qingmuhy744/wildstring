@@ -41,7 +41,7 @@ from wildstring.books.intake import (
 from wildstring.books.service import EBOOK_SUFFIXES, Books, audiobook_manifest
 from wildstring.diagnostics import record_event
 from wildstring.http_cache import private_image_response
-from wildstring.library.fs import open_source
+from wildstring.library.fs import open_parent_directory, open_source
 from wildstring.library.import_files import HardlinkError
 from wildstring.library.sidecar import clean_text, export_books, write_asset
 from wildstring.library.streaming import AudioResponse
@@ -150,15 +150,26 @@ def router(database, settings, auth, transcoding, remote_storage=None):
             finally:
                 path.unlink(missing_ok=True)
 
-    def remove_tree(path, sources, *, base=None):
+    def removal_path(path, sources, *, base=None, directory=None):
         # Registration deconflicts roots. Check again before deletion in case a path changed.
         if path.is_symlink() or (base is not None and base.is_symlink()):
             raise HTTPException(409, "book_managed_path_conflict")
-        resolved = path.resolve()
-        if base is not None:
-            resolved_base = base.resolve()
-            if not resolved.is_relative_to(resolved_base) or resolved == resolved_base:
-                raise HTTPException(409, "book_managed_path_conflict")
+        try:
+            resolved = path.resolve()
+            resolved_base = base.resolve() if base is not None else None
+            resolved_directory = directory.resolve() if directory is not None else None
+        except (OSError, RuntimeError) as error:
+            raise HTTPException(409, "book_managed_path_conflict") from error
+        if directory is not None and (
+            directory.is_symlink()
+            or resolved == resolved_directory
+            or not resolved.is_relative_to(resolved_directory)
+        ):
+            raise HTTPException(409, "book_managed_path_conflict")
+        if resolved_base is not None and (
+            not resolved.is_relative_to(resolved_base) or resolved == resolved_base
+        ):
+            raise HTTPException(409, "book_managed_path_conflict")
         if any(
             resolved.is_relative_to(source) or source.is_relative_to(resolved) for source in sources
         ):
@@ -170,25 +181,64 @@ def router(database, settings, auth, transcoding, remote_storage=None):
                 mount = Path(
                     re.sub(r"\\([0-7]{3})", lambda part: chr(int(part[1], 8)), line.split()[4])
                 )
-                if mount.is_relative_to(resolved):
+                if mount.is_relative_to(resolved) or (
+                    resolved_base is not None
+                    and mount != resolved_base
+                    and mount.is_relative_to(resolved_base)
+                    and resolved.is_relative_to(mount)
+                ):
                     raise HTTPException(409, "book_managed_path_conflict")
+        return resolved
+
+    def remove_tree(path, sources, *, base=None):
+        resolved = removal_path(path, sources, base=base)
         with suppress(FileNotFoundError):
             shutil.rmtree(resolved)
 
-    def delete_records(db, library, book=None):
-        identity = library["id"]
-        root = Path(library["managed_root"])
-        sources = {
+    def source_roots(db):
+        return {
             Path(row[0]).resolve()
             for row in db.execute(
                 "SELECT root FROM book_library_sources UNION SELECT root FROM library_sources"
             )
         }
+
+    def managed_component(value):
+        path = Path(value)
+        if path.name != str(path) or path.name in ("", ".."):
+            raise HTTPException(409, "book_managed_path_conflict")
+        return path
+
+    def remove_remote_carriers(db, library_id, book_id, sources, carrier=None):
+        cache = remote_storage.cache
+        media = db.execute(
+            """DELETE FROM remote_media_objects WHERE collection='books' AND library_id=?
+               AND (entity_kind='book_ebook' AND entity_id=? AND (? IS NULL OR ?='ebook')
+                 OR entity_kind='book_audiobook_file' AND substr(entity_id,1,instr(entity_id,':')-1)=?
+                    AND (? IS NULL OR ?='audiobook'))
+               RETURNING entity_kind, entity_id""",
+            (library_id, book_id, carrier, carrier, book_id, carrier, carrier),
+        ).fetchall()
+        paths = []
+        for obj in media:
+            cached = db.execute(
+                "DELETE FROM remote_media_cache WHERE cache_key=? RETURNING filename",
+                (cache.key(obj),),
+            ).fetchone()
+            if cached:
+                paths.append(
+                    removal_path(
+                        cache.root / managed_component(cached["filename"]), sources, base=cache.root
+                    )
+                )
+        return paths
+
+    def delete_records(db, library, book=None):
+        identity = library["id"]
+        root = Path(library["managed_root"])
+        sources = source_roots(db)
         if book:
-            directory = Path(book["managed_dir"])
-            if directory.name != str(directory) or directory.name in ("", ".."):
-                raise HTTPException(409, "book_managed_path_conflict")
-            remove_tree(root / directory, sources, base=root)
+            remove_tree(root / managed_component(book["managed_dir"]), sources, base=root)
         else:
             if db.execute(
                 "SELECT 1 FROM book_scan_jobs WHERE library_id=? AND status='running'",
@@ -205,29 +255,14 @@ def router(database, settings, auth, transcoding, remote_storage=None):
                                WHERE sibling.cache_key=e.cache_key AND sibling.book_id<>e.book_id)""",
             (identity, book["id"] if book else None, book["id"] if book else None),
         ):
-            key = Path(row["cache_key"])
-            if key.name != str(key) or key.name in ("", ".."):
-                raise HTTPException(409, "book_managed_path_conflict")
+            key = managed_component(row["cache_key"])
             remove_tree(service.cache_root / key, sources, base=service.cache_root)
 
         if library["storage_backend"] == "gdrive":
             cache = remote_storage.cache
             if book:
-                params = (identity, book["id"], book["id"])
-                media = db.execute(
-                    """DELETE FROM remote_media_objects WHERE collection='books' AND library_id=?
-                       AND (entity_kind='book_ebook' AND entity_id=? OR
-                            entity_kind='book_audiobook_file' AND substr(entity_id,1,instr(entity_id,':')-1)=?)
-                       RETURNING entity_kind, entity_id""",
-                    params,
-                ).fetchall()
-                for obj in media:
-                    cached = db.execute(
-                        "DELETE FROM remote_media_cache WHERE cache_key=? RETURNING filename",
-                        (cache.key(obj),),
-                    ).fetchone()
-                    if cached:
-                        (cache.root / cached["filename"]).unlink(missing_ok=True)
+                for path in remove_remote_carriers(db, identity, book["id"], sources):
+                    path.unlink(missing_ok=True)
             else:
                 cache.trim(db, ("books", identity), 0)
                 db.execute(
@@ -256,6 +291,105 @@ def router(database, settings, auth, transcoding, remote_storage=None):
                 delete_records(db, library_record(db, identity, user), book)
         record_event("books.deleted", task_id=identity, batch_id=target_book_id, user_id=user["id"])
         return Response(status_code=204)
+
+    @router.delete("/books/{book_id}/carriers/{carrier}", dependencies=client)
+    def remove_carrier(book_id: str, carrier: Literal["ebook", "audiobook"], user: manage):
+        with database.connect(scoped=False) as db:
+            book = book_record(db, book_id, user)
+        identity = book["library_id"]
+        target_book_id = book["id"]
+        requeued = False
+        operation = f"remove_{carrier}"
+        with service.write(identity, operation=operation, book_id=target_book_id):
+            with database.connect(scoped=False) as db:
+                library = library_record(db, identity, user)
+            remote = library["storage_backend"] == "gdrive"
+            cache_guard = remote_storage.cache.guard if remote else nullcontext()
+            root = Path(library["managed_root"])
+            with cache_guard, database.connect(write=True) as db:
+                db.execute("BEGIN IMMEDIATE")
+                book = book_record(db, target_book_id, user)
+                if not (book["has_ebook"] and book["has_audiobook"]):
+                    raise HTTPException(409, "book_carrier_removal_invalid")
+                sources = source_roots(db)
+                directory = root / managed_component(book["managed_dir"])
+                paths = []
+                cache_tree = None
+                if carrier == "ebook":
+                    ebook = ebook_record(db, target_book_id)
+                    managed_paths = [ebook["managed_path"]]
+                    if (
+                        ebook["cache_key"]
+                        and not db.execute(
+                            "SELECT 1 FROM book_ebooks WHERE cache_key=? AND book_id<>?",
+                            (ebook["cache_key"], target_book_id),
+                        ).fetchone()
+                    ):
+                        cache_tree = removal_path(
+                            service.cache_root / managed_component(ebook["cache_key"]),
+                            sources,
+                            base=service.cache_root,
+                        )
+                    if not remote:
+                        requeued = service.requeue_removed_txt(db, library, ebook)
+                    db.execute(
+                        "DELETE FROM book_reading_progress WHERE book_id=?", (target_book_id,)
+                    )
+                    db.execute("DELETE FROM book_annotations WHERE book_id=?", (target_book_id,))
+                    db.execute("DELETE FROM book_ebooks WHERE book_id=?", (target_book_id,))
+                    bookmark_kind = "ebook"
+                else:
+                    managed_paths = [
+                        row[0]
+                        for row in db.execute(
+                            "SELECT managed_path FROM book_audiobook_files WHERE book_id=?",
+                            (target_book_id,),
+                        )
+                    ]
+                    db.execute(
+                        "DELETE FROM book_listening_progress WHERE book_id=?", (target_book_id,)
+                    )
+                    db.execute("DELETE FROM book_audiobooks WHERE book_id=?", (target_book_id,))
+                    bookmark_kind = "audio"
+                db.execute(
+                    "DELETE FROM book_bookmarks WHERE book_id=? AND kind=?",
+                    (target_book_id, bookmark_kind),
+                )
+                db.execute(
+                    "UPDATE books SET has_ebook=?, has_audiobook=?, pair_key=NULL, updated_at=? WHERE id=?",
+                    (carrier != "ebook", carrier != "audiobook", time.time(), target_book_id),
+                )
+                if remote:
+                    paths = remove_remote_carriers(db, identity, target_book_id, sources, carrier)
+                else:
+                    paths = [
+                        removal_path(root / Path(path), sources, base=root, directory=directory)
+                        for path in managed_paths
+                    ]
+                if any(path.is_dir() for path in paths) or (
+                    cache_tree is not None and cache_tree.exists() and not cache_tree.is_dir()
+                ):
+                    raise HTTPException(409, "book_managed_path_conflict")
+                try:
+                    for path in paths:
+                        with suppress(FileNotFoundError):
+                            with open_parent_directory(path.parent, Path(path.name)) as parent:
+                                os.unlink(path.name if parent is not None else path, dir_fd=parent)
+                    if cache_tree is not None:
+                        remove_tree(cache_tree, sources, base=service.cache_root)
+                except OSError as error:
+                    raise HTTPException(409, "book_managed_path_conflict") from error
+            if not remote:
+                export_books(database, root, identity, target_book_id)
+        record_event(
+            "books.carrier_removed",
+            task_id=identity,
+            batch_id=target_book_id,
+            user_id=user["id"],
+            operation=operation,
+            count=int(requeued),
+        )
+        return {"id": target_book_id, "removed_carrier": carrier, "requeued_skipped": requeued}
 
     @router.delete("/book-libraries/{library_id}", dependencies=client, status_code=204)
     def delete_library(library_id: str, owner: Annotated[dict, Depends(auth.require_owner)]):

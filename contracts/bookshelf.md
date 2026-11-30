@@ -24,11 +24,15 @@
 
 `DELETE /api/v1/books/{book_id}` 和 `POST /api/v1/books/{book_id}/rescan` 需要 `books:manage_libraries`、实际书库访问授权和客户端标头。所有者和曲库管理员可用该入口及配对拆分。资料编辑员可编辑元数据及章节标题。删除书目返回 204，级联删除账号进度、书签和批注，清理托管副本、电子书缓存，以及 Drive 的服务端索引和本机热缓存。保留导入源与 Drive 原文件，后续扫描可再次导入。
 
-单书重扫只读取该书关联的导入文件、所属分盘目录或直传托管副本。它沿用本地保进度修复规则并刷新简介、封面与侧车。已有章节无法安全匹配时按修复冲突返回。Drive 单书重扫返回 409 `remote_storage_local_operation`。
+单书重扫读取该书关联的导入文件、所属分盘目录或直传托管副本，沿用本地修复的元数据与进度保留规则，并刷新封面与便携侧车。已有章节无法安全匹配时按修复冲突返回。Drive 单书重扫返回 409 `remote_storage_local_operation`。
 
 `DELETE /api/v1/book-libraries/{library_id}` 仅所有者可调用，需客户端标头。它删除书库、书目、托管目录与缓存，保留导入源。扫描或迁移占用时返回 409。托管路径与导入源重叠或包含挂载点时拒绝清理。宿主机路径、建库删库、存储迁移与访问授权均由所有者管理。
 
 `DELETE /api/v1/books/{book_id}/progress` 可带 `kind=reading|listening`，省略时清除两种载体的当前账号进度。 `POST /api/v1/books/{book_id}/progress/complete` 将该书可用载体的当前账号进度标为完成。两者需要 `personal:write`、书库访问和客户端标头，返回 204，保留书签、批注与其他账号状态。
+
+`DELETE /api/v1/books/{book_id}/carriers/{carrier}` 接受 `ebook` 或 `audiobook`，需要客户端标头、`books:manage_libraries` 和书库访问授权。双载体书返回 200 和 `{id, removed_carrier, requeued_skipped}`。更新保留原书 ID、元数据、封面及另一载体的全部账号数据，并清除自动配对键。电子书移除会清理托管文件、独占解析缓存、阅读进度、阅读书签与批注。有声书移除会清理托管文件、音轨章节、收听进度与音频书签。单载体书调用返回 409 `book_carrier_removal_invalid`。
+
+本地移除更新托管便携侧车。若被移除的本地电子书来自已注册、可安全读取的 TXT 导入源，且文件当前未通过扫描准入规则，文件立即回到该书的待确认队列，此时 `requeued_skipped` 为 `true`。忽略规则和专用侧车文件名仍生效。Drive 移除仅清理对应载体的服务端索引及缓存。导入源保持只读，符合准入规则的载体以后可以再次扫描入库。
 
 ### 本地扫描与修复
 
@@ -58,6 +62,8 @@ Web 管理中心可维护规则并按状态查看、预览和处置文件。具�
 本地封面依次匹配 `cover`、`folder`、`front`、实际目录名和书名，文件名与图片扩展名均忽略大小写，并跳过隐藏文件和符号链接。扫描封面的上限为 64 MiB 与 8000 万像素，按 EXIF 方向缩放至 1600×1600 以内。HTTP 封面上传及 EPUB 图片上限为 8 MiB 与 2400 万像素。
 
 `POST /api/v1/book-libraries/{library_id}/repair` 与 `POST /api/v1/book-libraries/{library_id}/scan?repair=true` 等价，均需书库管理权限和客户端标头。本地修复重新排序旧有声书，以同源文件和章内偏移迁移续听位置、音频书签及校对标题。修复和单书重扫将仍等于重复标题标签的旧章名更新为文件名主干，并保留已校对的不同章名。旧分盘条目可归并到同一个书目，已有多份同账号续听位置、多个电子书载体或手动字段冲突时报告该项无法安全合并。TXT 重解析按全书字符偏移迁移阅读进度、阅读书签与批注。发现源已替换或一个批注跨越新章节、现有单章节锚点无法表达时保留该书旧位置和目录，并报告该项需要人工核对。修复可重复执行，源文件保持只读。发生章节重排或重解析时旧进度会话需要重新读取检查点。
+
+修复与单书重扫对每本书完整重算自动元数据，保留已锁定字段和手动覆盖。先读取载体内置字段，电子书提供的标题和作者可补充或覆盖音频提取结果。来源缺少字段时清空旧值，标题回退至载体或目录名。随后应用目录系列推断、书库当前允许的外部侧车、伴随文本，再应用摘要匹配的源便携侧车。关闭外部侧车兼容后，来自 `metadata.opf` 和 `metadata.json` 的旧自动值随重算消失。已入库 EPUB 可读取包内元数据并沿用已有解析缓存。重算后更新托管目录的 `.wildstring/manifest.json`。
 
 `GET /api/v1/book-libraries/{library_id}/scans` 返回扫描任务，工作过程中按书目更新 `scanned_files`、`added_books`、`updated_books`、`paired_books` 与 `sidecars_applied`。状态为 `running`、`completed`、`completed_with_errors` 或 `failed`。扫描占用返回 409 `scan_busy`，目录迁移占用返回 409 `library_migration_busy`。请求头或响应头提供的 `X-Wildstring-Trace-Id` 可关联诊断记录里的书库、书目、操作与冲突。硬链接的来源和托管目录须处于容器内同一个挂载卷，同一物理盘上的两个独立 bind mount 也会导致 `hardlink_cross_device`。
 
