@@ -419,3 +419,65 @@
   width: 100%;
   accent-color: var(--accent);
 }
+
+.book-library-storage {
+  display: grid;
+  gap: 1rem;
+  border-block-end: 0;
+}
+
+.book-library-section {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.book-library-section + .book-library-section {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
+}
+
+.book-library-section > :is(h3, p, form, dl) {
+  margin: 0;
+}
+.book-library-section > :is(form, .book-intake, .library-migration-status) {
+  width: 100%;
+}
+
+.book-scan-status {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.book-library-current-storage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.5rem 0.75rem;
+  max-width: 100%;
+}
+.book-library-current-storage dt {
+  color: var(--muted);
+}
+.book-library-current-storage dd {
+  margin: 0;
+}
+
+.music-library-manager select.book-migration-mode {
+  appearance: auto;
+  background-image: none;
+}
+
+.book-library-section > button.danger {
+  min-block-size: 44px;
+}
+
+.book-library-section > button.danger:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+
+.book-library-section > button.danger:not(:disabled):hover {
+  border-color: var(--danger);
+}

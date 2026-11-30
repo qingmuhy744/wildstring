@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from wildstring.books.content import VISIBLE
+from wildstring.books.access import VISIBLE
 from wildstring.books.content import router as content_router
 from wildstring.books.intake import IgnorePatterns, ignore_pending, unique_patterns
 from wildstring.books.metadata import router as metadata_router

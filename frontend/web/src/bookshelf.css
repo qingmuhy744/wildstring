@@ -72,11 +72,6 @@
   border-radius: 999px;
   padding-inline: 1.05rem;
 }
-.bookshelf-heading-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
 .bookshelf-upload-btn {
   padding-inline: 0.9rem;
 }
@@ -1414,4 +1409,152 @@
 
 .bookshelf-grid [data-book-id] .bookshelf-card-body {
   padding-inline-end: 2.5rem;
+}
+
+.bookshelf-heading-actions,
+.bookshelf-batch-actions,
+.book-batch-controls {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.bookshelf-heading-actions {
+  justify-content: end;
+}
+
+.bookshelf .bookshelf-heading .bookshelf-batch-toggle,
+.book-batch-controls button,
+.bookshelf-banner-notice button {
+  min-block-size: 44px;
+}
+
+.bookshelf-batch-bar {
+  display: grid;
+  gap: 0.5rem;
+  margin-block: 0 1rem;
+  padding-block: 0.75rem;
+  border-block: 1px solid var(--border);
+}
+
+.book-batch-controls button {
+  flex: 0 0 auto;
+}
+
+.book-batch-controls button.danger:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+
+.book-batch-controls button.danger:not(:disabled):hover {
+  border-color: var(--danger);
+}
+
+.bookshelf-banner-notice > span {
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.bookshelf-grid button[data-book-id][role='checkbox'] {
+  position: relative;
+  padding-inline-start: 2.75rem;
+  padding-inline-end: 1rem;
+}
+
+.bookshelf-grid button[data-book-id][aria-checked='true'] {
+  border-color: var(--accent-text);
+  background: var(--row-active);
+}
+
+.bookshelf-card-check {
+  position: absolute;
+  inset-block-start: 0.9rem;
+  inset-inline-start: 0.9rem;
+  display: grid;
+  place-items: center;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+}
+
+[aria-checked='true'] .bookshelf-card-check {
+  color: var(--accent-text);
+  border-color: currentColor;
+}
+
+[aria-checked='true'] .bookshelf-card-check::after {
+  content: '';
+  inline-size: 5px;
+  block-size: 9px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.book-batch-dialog {
+  box-sizing: border-box;
+  inline-size: min(32rem, calc(100% - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  padding: 1rem;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.book-batch-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.book-batch-dialog form,
+.book-batch-fields {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.book-batch-dialog :is(h2, p, fieldset) {
+  margin: 0;
+}
+
+.book-batch-fields {
+  border: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.book-batch-field {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.book-batch-field label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+
+.book-batch-field input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+.book-batch-field :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+}
+
+.book-batch-field select {
+  grid-column: 2;
+}
+
+.book-batch-dialog footer {
+  justify-content: end;
 }

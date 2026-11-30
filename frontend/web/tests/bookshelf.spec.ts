@@ -813,6 +813,7 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
     }
     await route.fulfill({ status: 422, json: { detail: 'hardlink_cross_device' } });
   });
+  await panel.getByLabel('目标存储模式').selectOption('hardlink');
   await expect(panel.getByText('/audiobooks/source', { exact: false })).toBeVisible();
   await panel.getByRole('button', { name: '迁移书库存储', exact: true }).click();
   const error = panel.getByRole('alert');
@@ -1429,7 +1430,6 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
   await manageTab(page, '书库与存储');
   const library = page.getByRole('region', { name: '书库与存储配置' });
   await library.getByRole('button', { name: title, exact: false }).click();
-  await library.getByText('书库操作', { exact: true }).click();
   page.once('dialog', async (dialog) => {
     expect(dialog.message()).toContain('导入源文件会保留');
     await dialog.accept();
