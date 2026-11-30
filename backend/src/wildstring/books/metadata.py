@@ -8,7 +8,7 @@ from typing import Annotated, Literal, get_args
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from wildstring.books.content import book_record
+from wildstring.books.access import book_record
 from wildstring.books.providers import BookProviders, Provider
 from wildstring.books.service import Books, audiobook_manifest
 from wildstring.diagnostics import record_event

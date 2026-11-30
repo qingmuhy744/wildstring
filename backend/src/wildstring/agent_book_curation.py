@@ -15,12 +15,8 @@ from wildstring.agent_book_models import (
 )
 from wildstring.agent_common import digest, encoded, validate
 from wildstring.agent_models import DraftCreate
-from wildstring.books.content import (
-    SKIPPED_FIELDS,
-    VISIBLE,
-    book_record,
-    library_record,
-)
+from wildstring.books.access import VISIBLE, book_record, library_record
+from wildstring.books.content import SKIPPED_FIELDS
 from wildstring.books.intake import (
     ignore_pending,
     unique_patterns,

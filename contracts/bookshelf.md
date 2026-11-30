@@ -34,6 +34,22 @@
 
 本地移除更新托管便携侧车。若被移除的本地电子书来自已注册、可安全读取的 TXT 导入源，且文件当前未通过扫描准入规则，文件立即回到该书的待确认队列，此时 `requeued_skipped` 为 `true`。忽略规则和专用侧车文件名仍生效。Drive 移除仅清理对应载体的服务端索引及缓存。导入源保持只读，符合准入规则的载体以后可以再次扫描入库。
 
+#### 批量书目操作
+
+`POST /api/v1/books/batch` 要求登录和 `X-Wildstring-Client`。提交 `{book_ids, action, metadata?, carrier?}`。每次请求接受 1–100 个 ID，重复 ID 按首次出现位置去重。请求拒绝额外字段。动作权限如下。
+
+| 动作 | 权限 | 行为 |
+| --- | --- | --- |
+| `metadata` | `books:write` | 必须提交 `metadata`，至少提供 `authors`、`narrators`、`series_name`、`publisher`、`language`、`tags` 之一。仅写入并锁定提交的字段。本地书目更新便携侧车。标签默认替换，`tags_mode=add\|remove` 要求提供 `tags`，按每本书现有标签追加或移除并保序去重。 |
+| `rescan` | `books:manage_libraries` | 沿用单书重扫。远端书目跳过，原因是 `remote_library`。 |
+| `remove_carrier` | `books:manage_libraries` | 必须提交 `carrier=ebook\|audiobook`。沿用单载体移除和 TXT 回流规则。单载体书目跳过，原因是 `single_carrier`。 |
+| `delete` | `books:manage_libraries` | 沿用单书删除。 |
+| `mark_complete`、`clear_progress` | `personal:write` | 标记可用载体已读或清除进度，仅作用于当前账号。 |
+
+书目逐项检查可见性；涉及书目或托管文件变更的动作在所属书库写锁内操作，个人进度更新不阻塞于书库写锁，导入源保持只读。返回 `{action, total, succeeded, skipped, failed, requeued_skipped_count}`，其中 `total` 是去重后的数量，`succeeded` 是成功 ID 列表，`skipped` 与 `failed` 为 `{book_id, reason}` 列表。不可见和不存在均报告 `book_not_found`，失败原因使用错误码。单项失败后继续处理其他项。
+
+Web 书架可对已加载的当前筛选结果多选。Shift 点击选中区间，切换书库或筛选条件、退出选择时清空选择。批量操作按当前账号权限显示，删除和移除载体需确认。删除正在收听的书或移除其有声书时停止对应播放器。
+
 ### 本地扫描与修复
 
 `DISC`、`CD1`、`CD2`、`Disc 01` 等纯分盘目录归并到上层书目目录，使用上层书名、封面和书目资料。多文件音频在所有盘号、轨号组合有效且唯一时按盘轨排序，盘号优先读标签，其次来自目录，未分盘按第一盘处理。整组有缺轨号或重复盘轨时按相对路径自然排序。中文标签尝试保守恢复 UTF-8 或 GB18030 误解码，明显损坏时使用可读文件名或目录名。作者和演播分别读取明确角色标签及目录资料。
@@ -57,7 +73,9 @@
 - `GET /api/v1/book-libraries/{library_id}/skipped-files` 支持 `status=pending|ignored|absorbed_description|imported_ebook|all`（默认 `pending`）、`book_id`、`limit`（1–100，默认 25）和 `offset`。返回 `{items, total, pending_count}`，计数按书目筛选，`total` 还受状态筛选。项目提供 ID、书目 ID、状态、原因、大小、预览、更新时间与 `relative_path`。
 - `POST /api/v1/book-libraries/{library_id}/skipped-files/{item_id}/resolve` 接收 `action` 并返回 `{id, status, book_id}`。用 `absorb_description` 将编辑后的 `description` 或预览保存为简介，写入覆盖与锁定字段并导出便携侧车，`book_id` 默认取关联书目。用 `import_ebook` 将仍可安全打开的已注册来源 TXT 按书库存储模式导入，显式提供同库 `book_id` 时配对，省略时创建独立书目。用 `ignore` 忽略该项，附带 `add_pattern` 可加入书库规则并忽略其他匹配的待处理项。Drive 书库调用本地处置返回 409 `remote_storage_local_operation`。
 
-Web 管理中心可维护规则并按状态查看、预览和处置文件。具备书库管理权限的账号在有该书待处理项时可从单书详情直接处置。
+- `POST /api/v1/book-libraries/{library_id}/skipped-files/batch-resolve` 接收 `{item_ids, action}`，接受 1–100 个 ID，重复 ID 按首次出现位置去重，拒绝额外字段。仅限本地书库，书库写锁内逐项处置。`ignore` 忽略所选项，`absorb_description` 使用自动关联的同库书目与清洗预览（为空时用原文预览），`import_ebook` 复用大小和修改时间校验并导入独立电子书，应用目录元数据并导出侧车。已处置、无关联书目、简介无效分别跳过，原因为 `already_resolved`、`book_required`、`description_invalid`。响应为 `{action, total, succeeded, skipped, failed}`，跳过和失败项包含 `{item_id, reason}`。
+
+Web 管理中心可维护规则并按状态查看、预览和处置文件，可多选当前页待处理项进行批量处置。具备书库管理权限的账号在有该书待处理项时可从单书详情直接处置。
 
 本地封面依次匹配 `cover`、`folder`、`front`、实际目录名和书名，文件名与图片扩展名均忽略大小写，并跳过隐藏文件和符号链接。扫描封面的上限为 64 MiB 与 8000 万像素，按 EXIF 方向缩放至 1600×1600 以内。HTTP 封面上传及 EPUB 图片上限为 8 MiB 与 2400 万像素。
 
@@ -65,7 +83,7 @@ Web 管理中心可维护规则并按状态查看、预览和处置文件。具�
 
 修复与单书重扫对每本书完整重算自动元数据，保留已锁定字段和手动覆盖。先读取载体内置字段，电子书提供的标题和作者可补充或覆盖音频提取结果。来源缺少字段时清空旧值，标题回退至载体或目录名。随后应用目录系列推断、书库当前允许的外部侧车、伴随文本，再应用摘要匹配的源便携侧车。关闭外部侧车兼容后，来自 `metadata.opf` 和 `metadata.json` 的旧自动值随重算消失。已入库 EPUB 可读取包内元数据并沿用已有解析缓存。重算后更新托管目录的 `.wildstring/manifest.json`。
 
-`GET /api/v1/book-libraries/{library_id}/scans` 返回扫描任务，工作过程中按书目更新 `scanned_files`、`added_books`、`updated_books`、`paired_books` 与 `sidecars_applied`。状态为 `running`、`completed`、`completed_with_errors` 或 `failed`。扫描占用返回 409 `scan_busy`，目录迁移占用返回 409 `library_migration_busy`。请求头或响应头提供的 `X-Wildstring-Trace-Id` 可关联诊断记录里的书库、书目、操作与冲突。硬链接的来源和托管目录须处于容器内同一个挂载卷，同一物理盘上的两个独立 bind mount 也会导致 `hardlink_cross_device`。
+`GET /api/v1/book-libraries/{library_id}/scans` 返回扫描任务，工作过程中按书目更新 `scanned_files`、`added_books`、`updated_books`、`paired_books` 与 `sidecars_applied`。状态为 `running`、`completed`、`completed_with_errors` 或 `failed`。本地扫描和修复的 POST 响应还提供失败数 `errors` 及最近错误码 `error_message`。扫描占用返回 409 `scan_busy`，目录迁移占用返回 409 `library_migration_busy`。请求头或响应头提供的 `X-Wildstring-Trace-Id` 可关联诊断记录里的书库、书目、操作与冲突。硬链接的来源和托管目录须处于容器内同一个挂载卷，同一物理盘上的两个独立 bind mount 也会导致 `hardlink_cross_device`。书库管理页显示当前托管目录与存储模式，迁移表单默认选中当前模式，变更模式或填写目标目录后可提交。
 
 ### Google Drive 书库
 

@@ -52,6 +52,7 @@ interface MigrationJob {
   id: string;
   status: 'queued' | 'running' | 'completed' | 'failed';
   target_root: string;
+  target_storage_mode: 'copy' | 'hardlink' | null;
   copied_files: number;
   total_files: number;
   copied_bytes: number;
@@ -90,10 +91,11 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
   const [backend, setBackend] = useState<'local' | 'gdrive'>('local');
   const [drive, setDrive] = useState(defaultDriveDraft);
   const [storageMode, setStorageMode] = useState<'copy' | 'hardlink'>('copy');
-  const [migrateMode, setMigrateMode] = useState<'copy' | 'hardlink'>('hardlink');
+  const [migrateMode, setMigrateMode] = useState<'copy' | 'hardlink'>('copy');
   const [migrateRoot, setMigrateRoot] = useState('');
   const [picker, setPicker] = useState<'source' | 'managed' | 'migrate' | null>(null);
   const [scanJob, setScanJob] = useState<ScanJob | null>(null);
+  const [scanFailures, setScanFailures] = useState<{ id: string; count: number } | null>(null);
   const [scanPending, setScanPending] = useState(false);
   const [jobs, setJobs] = useState<MigrationJob[]>([]);
   const [members, setMembers] = useState<MemberUser[]>([]);
@@ -105,12 +107,17 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
   const [busy, setBusy] = useState(false);
 
   const selected = libraries.find((item) => item.id === selectedId) ?? null;
+  const migrationChanged =
+    !!selected && (migrateMode !== selected.storage_mode || !!migrateRoot.trim());
+  const currentMode = selected?.storage_mode;
+  const currentRoot = selected?.managed_root;
   const activeJob = jobs.find((job) => job.status === 'queued' || job.status === 'running') ?? null;
 
   const populateForm = useCallback((library: BookLibrary | null) => {
     selectedIdRef.current = library?.id ?? null;
     setSelectedId(selectedIdRef.current);
     setScanJob(null);
+    setScanFailures(null);
     setBackend(library?.storage_backend || 'local');
     setDrive(defaultDriveDraft);
     setName(library?.name || '');
@@ -124,7 +131,7 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
     );
     setManagedRoot('');
     setStorageMode(library?.storage_mode || 'copy');
-    setMigrateMode(library?.storage_mode === 'copy' ? 'hardlink' : 'copy');
+    setMigrateMode(library?.storage_mode ?? 'copy');
     setMigrateRoot('');
     setExported(null);
     setError('');
@@ -165,7 +172,24 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
       void api<{ items: MigrationJob[] }>(`/book-libraries/${selectedId}/migrations`, {
         signal: controller.signal,
       })
-        .then((result) => setJobs(result.items))
+        .then(async (result) => {
+          if (controller.signal.aborted) return;
+          const latest = result.items[0];
+          if (
+            latest?.status === 'completed' &&
+            (latest.target_root !== currentRoot ||
+              (latest.target_storage_mode && latest.target_storage_mode !== currentMode))
+          ) {
+            const refreshed = await api<{ items: BookLibrary[] }>('/book-libraries', {
+              signal: controller.signal,
+            });
+            if (controller.signal.aborted) return;
+            setLibraries(refreshed.items);
+            const library = refreshed.items.find((item) => item.id === selectedId);
+            if (library) setMigrateMode(library.storage_mode);
+          }
+          setJobs(result.items);
+        })
         .catch((cause: Error) => {
           if (!controller.signal.aborted) setError(cause.message);
         });
@@ -188,7 +212,7 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [canOwner, selectedId, selected?.storage_backend]);
+  }, [canOwner, selectedId, selected?.storage_backend, currentMode, currentRoot]);
 
   useEffect(() => {
     if (!selectedId || selected?.storage_backend === 'gdrive') return;
@@ -282,10 +306,17 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
     setError('');
     setNotice('');
     try {
-      await api<ScanJob>(`/book-libraries/${selected.id}/${repair ? 'repair' : 'scan'}`, {
-        method: 'POST',
-        timeoutMs: 0,
-      });
+      const result = await api<ScanJob & { errors: number }>(
+        `/book-libraries/${selected.id}/${repair ? 'repair' : 'scan'}`,
+        {
+          method: 'POST',
+          timeoutMs: 0,
+        },
+      );
+      if (selectedIdRef.current === selected.id) {
+        setScanJob(result);
+        setScanFailures({ id: result.id, count: result.errors });
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('common.actionError'));
     } finally {
@@ -339,7 +370,7 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
 
   async function startMigration(event: FormEvent) {
     event.preventDefault();
-    if (!selected || !canOwner) return;
+    if (!selected || !canOwner || !migrationChanged) return;
     setBusy(true);
     setMigrationError('');
     try {
@@ -580,33 +611,8 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
         </form>
       )}
 
-      {selected && selected.storage_backend !== 'gdrive' && (
-        <BookIntakeQueue
-          key={selected.id}
-          libraryId={selected.id}
-          updateKey={`${selected.version}:${scanJob?.id}:${scanJob?.status}`}
-          onResolved={({ add_pattern }) => {
-            if (add_pattern && canOwner) {
-              void api<{ items: BookLibrary[] }>('/book-libraries')
-                .then(({ items }) => {
-                  setLibraries(items);
-                  const saved = items.find((library) => library.id === selected.id);
-                  if (saved && selectedIdRef.current === saved.id) {
-                    setIgnoreRules((draft) =>
-                      draft === selected.ignore_patterns.join('\n')
-                        ? saved.ignore_patterns.join('\n')
-                        : draft,
-                    );
-                  }
-                })
-                .catch((cause: Error) => setError(cause.message));
-            }
-          }}
-        />
-      )}
-
       {selected && (
-        <div className={selected.remote ? undefined : 'library-storage'}>
+        <div className={selected.remote ? undefined : 'library-storage book-library-storage'}>
           {selected.remote && canOwner && (
             <DriveLibraryControls
               key={selected.id}
@@ -621,16 +627,19 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
             <p className="muted">{t('drive.ownerMaintenance')}</p>
           )}
           {selected.storage_backend !== 'gdrive' && (
-            <>
-              <h3>{t('bookshelf.maintenanceTitle')}</h3>
+            <section className="book-library-section" aria-labelledby={`${id}-maintenance`}>
+              <h3 id={`${id}-maintenance`}>{t('bookshelf.maintenanceTitle')}</h3>
               {scanJob && (
-                <p className="tnum" role="status">
+                <p className="book-scan-status tnum" role="status">
                   {t(`bookshelf.scanStatus.${scanJob.status}`)} ·{' '}
                   {t('bookshelf.scanCounts', {
                     files: scanJob.scanned_files,
                     added: scanJob.added_books,
                     updated: scanJob.updated_books,
                   })}
+                  {scanFailures?.id === scanJob.id && scanFailures.count > 0 && (
+                    <> · {t('bookshelf.scanFailures', { count: scanFailures.count })}</>
+                  )}
                   {scanJob.error_message && scanJob.status !== 'running' && (
                     <span> · {errorCodeMessage(scanJob.error_message)}</span>
                   )}
@@ -662,24 +671,33 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
                   <span role="status">{t('bookshelf.exported', { count: exported })}</span>
                 )}
               </div>
-            </>
+              <BookIntakeQueue
+                key={selected.id}
+                libraryId={selected.id}
+                updateKey={`${selected.version}:${scanJob?.id}:${scanJob?.status}`}
+                onResolved={({ add_pattern }) => {
+                  if (add_pattern && canOwner) {
+                    void api<{ items: BookLibrary[] }>('/book-libraries')
+                      .then(({ items }) => {
+                        setLibraries(items);
+                        const saved = items.find((library) => library.id === selected.id);
+                        if (saved && selectedIdRef.current === saved.id) {
+                          setIgnoreRules((draft) =>
+                            draft === selected.ignore_patterns.join('\n')
+                              ? saved.ignore_patterns.join('\n')
+                              : draft,
+                          );
+                        }
+                      })
+                      .catch((cause: Error) => setError(cause.message));
+                  }
+                }}
+              />
+            </section>
           )}
           {canOwner && (
-            <details className="book-library-delete">
-              <summary>{t('bookshelf.libraryActions')}</summary>
-              <button
-                type="button"
-                className="danger"
-                disabled={busy || !!activeJob || scanJob?.status === 'running'}
-                onClick={() => void deleteLibrary()}
-              >
-                {t('bookshelf.deleteLibrary')}
-              </button>
-            </details>
-          )}
-          {canOwner && (
-            <>
-              <h3>{t('bookshelf.memberAccess')}</h3>
+            <section className="book-library-section" aria-labelledby={`${id}-access`}>
+              <h3 id={`${id}-access`}>{t('bookshelf.memberAccess')}</h3>
               <p className="muted">
                 {t(
                   selected.default_access === 'all'
@@ -708,80 +726,96 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
               ) : (
                 <p className="muted">{t('bookshelf.noMembers')}</p>
               )}
+            </section>
+          )}
+          {canOwner && selected.storage_backend !== 'gdrive' && (
+            <section className="book-library-section" aria-labelledby={`${id}-storage`}>
+              <h3 id={`${id}-storage`}>{t('bookshelf.storageAndMigration')}</h3>
+              <dl className="book-library-current-storage">
+                <dt>{t('bookshelf.currentManagedRoot')}</dt>
+                <dd className="storage-path">{selected.managed_root}</dd>
+                <dt>{t('bookshelf.currentStorage')}</dt>
+                <dd>{t(`bookshelf.${selected.storage_mode}`)}</dd>
+              </dl>
+              <form onSubmit={(event) => void startMigration(event)}>
+                <label htmlFor={`${id}-migrate-mode`}>{t('bookshelf.targetStorage')}</label>
+                <select
+                  id={`${id}-migrate-mode`}
+                  className="book-migration-mode"
+                  value={migrateMode}
+                  disabled={busy || !!activeJob}
+                  onChange={(event) => setMigrateMode(event.target.value as 'copy' | 'hardlink')}
+                >
+                  <option value="copy">{t('bookshelf.copy')}</option>
+                  <option value="hardlink">{t('bookshelf.hardlink')}</option>
+                </select>
+                {migrateMode === 'hardlink' && migrationChanged && (
+                  <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
+                )}
+                <label htmlFor={`${id}-migrate-root`}>{t('bookshelf.targetManagedRoot')}</label>
+                <input
+                  id={`${id}-migrate-root`}
+                  value={migrateRoot}
+                  onChange={(event) => setMigrateRoot(event.target.value)}
+                  placeholder={t('libraryStorage.newManagedDirPlaceholder')}
+                  disabled={busy || !!activeJob}
+                />
+                <button
+                  type="button"
+                  disabled={busy || !!activeJob}
+                  onClick={() => setPicker('migrate')}
+                >
+                  {t('libraryStorage.browseMigrationTarget')}
+                </button>
+                {migrationError && (
+                  <p role="alert" className="error">
+                    {migrationError}
+                  </p>
+                )}
+                <button type="submit" disabled={busy || !!activeJob || !migrationChanged}>
+                  {t('bookshelf.migrate')}
+                </button>
+              </form>
 
-              {selected.storage_backend !== 'gdrive' && (
-                <>
-                  <h3>{t('bookshelf.migrate')}</h3>
-                  {selected.managed_root && <p className="storage-path">{selected.managed_root}</p>}
-                  <form onSubmit={(event) => void startMigration(event)}>
-                    <label htmlFor={`${id}-migrate-mode`}>{t('bookshelf.storage')}</label>
-                    <select
-                      id={`${id}-migrate-mode`}
-                      value={migrateMode}
-                      disabled={busy || !!activeJob}
-                      onChange={(event) =>
-                        setMigrateMode(event.target.value as 'copy' | 'hardlink')
-                      }
-                    >
-                      <option value="copy">{t('bookshelf.copy')}</option>
-                      <option value="hardlink">{t('bookshelf.hardlink')}</option>
-                    </select>
-                    {migrateMode === 'hardlink' && (
-                      <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
-                    )}
-                    <label htmlFor={`${id}-migrate-root`}>{t('bookshelf.managedRoot')}</label>
-                    <input
-                      id={`${id}-migrate-root`}
-                      value={migrateRoot}
-                      onChange={(event) => setMigrateRoot(event.target.value)}
-                      placeholder={t('libraryStorage.newManagedDirPlaceholder')}
-                      disabled={busy || !!activeJob}
-                    />
+              {jobs.map((job) => (
+                <div key={job.id} className="library-migration-status" role="status">
+                  <strong>{t(`bookshelf.job.${job.status}`)}</strong>
+                  <p className="storage-path">{job.target_root}</p>
+                  {(job.status === 'queued' || job.status === 'running') && (
+                    <progress max={Math.max(job.total_bytes, 1)} value={job.copied_bytes} />
+                  )}
+                  <p>
+                    {t('bookshelf.relinked', { count: job.relinked_files })} ·{' '}
+                    {t('bookshelf.estimate', { bytes: job.reclaimed_bytes.toLocaleString() })} ·{' '}
+                    {t('bookshelf.retained', { count: job.kept_standalone_files })} ·{' '}
+                    {t('bookshelf.exported', { count: job.sidecars_written })}
+                  </p>
+                  {job.error && <p>{t(`errors.${job.error}`, { defaultValue: job.error })}</p>}
+                  {job.status === 'failed' && (
                     <button
                       type="button"
-                      disabled={busy || !!activeJob}
-                      onClick={() => setPicker('migrate')}
+                      disabled={busy}
+                      onClick={() => void retryMigration(job.id)}
                     >
-                      {t('libraryStorage.browseMigrationTarget')}
+                      {t('bookshelf.retry')}
                     </button>
-                    {migrationError && (
-                      <p role="alert" className="error">
-                        {migrationError}
-                      </p>
-                    )}
-                    <button type="submit" disabled={busy || !!activeJob}>
-                      {t('bookshelf.migrate')}
-                    </button>
-                  </form>
-
-                  {jobs.map((job) => (
-                    <div key={job.id} className="library-migration-status" role="status">
-                      <strong>{t(`bookshelf.job.${job.status}`)}</strong>
-                      <p className="storage-path">{job.target_root}</p>
-                      {(job.status === 'queued' || job.status === 'running') && (
-                        <progress max={Math.max(job.total_bytes, 1)} value={job.copied_bytes} />
-                      )}
-                      <p>
-                        {t('bookshelf.relinked', { count: job.relinked_files })} ·{' '}
-                        {t('bookshelf.estimate', { bytes: job.reclaimed_bytes.toLocaleString() })} ·{' '}
-                        {t('bookshelf.retained', { count: job.kept_standalone_files })} ·{' '}
-                        {t('bookshelf.exported', { count: job.sidecars_written })}
-                      </p>
-                      {job.error && <p>{t(`errors.${job.error}`, { defaultValue: job.error })}</p>}
-                      {job.status === 'failed' && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void retryMigration(job.id)}
-                        >
-                          {t('bookshelf.retry')}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </>
-              )}
-            </>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
+          {canOwner && (
+            <section className="book-library-section" aria-labelledby={`${id}-danger`}>
+              <h3 id={`${id}-danger`}>{t('bookshelf.dangerActions')}</h3>
+              <button
+                type="button"
+                className="danger"
+                disabled={busy || !!activeJob || scanJob?.status === 'running'}
+                onClick={() => void deleteLibrary()}
+              >
+                {t('bookshelf.deleteLibrary')}
+              </button>
+            </section>
           )}
         </div>
       )}

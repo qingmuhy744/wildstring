@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from wildstring.books.content import book_record
+from wildstring.books.access import book_record
 from wildstring.library.fs import open_source
 from wildstring.permissions import dependency
 
@@ -96,6 +96,89 @@ class Annotation(BaseModel):
         return color.lower()
 
 
+def exact_chapter_chars(
+    cache_root: Path | None,
+    cache_key: str | None,
+    spine_index: int,
+    block_index: int,
+    char_offset: int,
+) -> int | None:
+    if cache_root is None or not cache_key:
+        return None
+    try:
+        with open_source(cache_root, Path(cache_key) / f"{spine_index}.json") as stream:
+            data = json.load(stream)
+        blocks = data.get("blocks", [])
+        prefix = sum(int(block.get("char_len", 0)) for block in blocks[:block_index])
+        return prefix + char_offset
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def clear_book_progress(db, book_id, user_id, kind=None):
+    if kind in (None, "reading"):
+        db.execute(
+            "DELETE FROM book_reading_progress WHERE book_id=? AND user_id=?",
+            (book_id, user_id),
+        )
+    if kind in (None, "listening"):
+        db.execute(
+            "DELETE FROM book_listening_progress WHERE book_id=? AND user_id=?",
+            (book_id, user_id),
+        )
+
+
+def mark_book_complete(db, book_id, user_id, cache_root):
+    timestamp = time.time()
+    ebook = db.execute(
+        """SELECT c.*,e.cache_key FROM book_ebook_chapters c
+           JOIN book_ebooks e USING(book_id) WHERE book_id=? ORDER BY spine_index DESC LIMIT 1""",
+        (book_id,),
+    ).fetchone()
+    if ebook:
+        block = max(0, ebook["block_count"] - 1)
+        before = exact_chapter_chars(cache_root, ebook["cache_key"], ebook["spine_index"], block, 0)
+        offset = max(0, ebook["char_count"] - before) if before is not None else 0
+        db.execute(
+            """INSERT INTO book_reading_progress(user_id,book_id,spine_index,block_index,
+                char_offset,chapter_title,overall_ratio,completed,version,updated_at)
+               VALUES (?,?,?,?,?,?,1,1,1,?)
+               ON CONFLICT(user_id,book_id) DO UPDATE SET spine_index=excluded.spine_index,
+                block_index=excluded.block_index,char_offset=excluded.char_offset,
+                chapter_title=excluded.chapter_title,overall_ratio=1,completed=1,
+                version=version+1,session_id='',device_id='',sequence=0,updated_at=excluded.updated_at""",
+            (
+                user_id,
+                book_id,
+                ebook["spine_index"],
+                block,
+                offset,
+                ebook["title"],
+                timestamp,
+            ),
+        )
+    chapter = db.execute(
+        "SELECT * FROM book_audiobook_chapters WHERE book_id=? ORDER BY chapter_index DESC LIMIT 1",
+        (book_id,),
+    ).fetchone()
+    if chapter:
+        db.execute(
+            """INSERT INTO book_listening_progress(user_id,book_id,chapter_index,chapter_position_ms,
+                book_position_ms,completed,version,updated_at) VALUES (?,?,?,?,?,1,1,?)
+               ON CONFLICT(user_id,book_id) DO UPDATE SET chapter_index=excluded.chapter_index,
+                chapter_position_ms=excluded.chapter_position_ms,book_position_ms=excluded.book_position_ms,
+                completed=1,version=version+1,session_id='',device_id='',sequence=0,updated_at=excluded.updated_at""",
+            (
+                user_id,
+                book_id,
+                chapter["chapter_index"],
+                chapter["duration_ms"],
+                chapter["start_book_ms"] + chapter["duration_ms"],
+                timestamp,
+            ),
+        )
+
+
 def router(database, auth, settings=None):
     router = APIRouter()
     read = Annotated[dict, Depends(dependency(auth, "personal:read"))]
@@ -149,20 +232,6 @@ def router(database, auth, settings=None):
             (book_id, spine, block, block),
         ).fetchone()
 
-    def exact_chapter_chars(
-        cache_key: str | None, spine_index: int, block_index: int, char_offset: int
-    ) -> int | None:
-        if cache_root is None or not cache_key:
-            return None
-        try:
-            with open_source(cache_root, Path(cache_key) / f"{spine_index}.json") as stream:
-                data = json.load(stream)
-            blocks = data.get("blocks", [])
-            prefix = sum(int(block.get("char_len", 0)) for block in blocks[:block_index])
-            return prefix + char_offset
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-
     def update(book_id, user, body, kind):
         table = f"book_{kind}_progress"
         with database.connect(write=True) as db:
@@ -187,7 +256,11 @@ def router(database, auth, settings=None):
                     (book_id,),
                 ).fetchone()
                 exact = exact_chapter_chars(
-                    info["cache_key"], chapter["spine_index"], body.block_index, body.char_offset
+                    cache_root,
+                    info["cache_key"],
+                    chapter["spine_index"],
+                    body.block_index,
+                    body.char_offset,
                 )
                 if exact is not None:
                     in_chapter = min(chapter["char_count"], exact)
@@ -280,16 +353,7 @@ def router(database, auth, settings=None):
         with database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             book_record(db, book_id, user)
-            if kind in (None, "reading"):
-                db.execute(
-                    "DELETE FROM book_reading_progress WHERE book_id=? AND user_id=?",
-                    (book_id, user["id"]),
-                )
-            if kind in (None, "listening"):
-                db.execute(
-                    "DELETE FROM book_listening_progress WHERE book_id=? AND user_id=?",
-                    (book_id, user["id"]),
-                )
+            clear_book_progress(db, book_id, user["id"], kind)
         return Response(status_code=204)
 
     @router.post("/books/{book_id}/progress/complete", dependencies=client, status_code=204)
@@ -297,54 +361,7 @@ def router(database, auth, settings=None):
         with database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             book_record(db, book_id, user)
-            timestamp = time.time()
-            ebook = db.execute(
-                """SELECT c.*,e.cache_key FROM book_ebook_chapters c
-                   JOIN book_ebooks e USING(book_id) WHERE book_id=? ORDER BY spine_index DESC LIMIT 1""",
-                (book_id,),
-            ).fetchone()
-            if ebook:
-                block = max(0, ebook["block_count"] - 1)
-                before = exact_chapter_chars(ebook["cache_key"], ebook["spine_index"], block, 0)
-                offset = max(0, ebook["char_count"] - before) if before is not None else 0
-                db.execute(
-                    """INSERT INTO book_reading_progress(user_id,book_id,spine_index,block_index,
-                        char_offset,chapter_title,overall_ratio,completed,version,updated_at)
-                       VALUES (?,?,?,?,?,?,1,1,1,?)
-                       ON CONFLICT(user_id,book_id) DO UPDATE SET spine_index=excluded.spine_index,
-                        block_index=excluded.block_index,char_offset=excluded.char_offset,
-                        chapter_title=excluded.chapter_title,overall_ratio=1,completed=1,
-                        version=version+1,session_id='',device_id='',sequence=0,updated_at=excluded.updated_at""",
-                    (
-                        user["id"],
-                        book_id,
-                        ebook["spine_index"],
-                        block,
-                        offset,
-                        ebook["title"],
-                        timestamp,
-                    ),
-                )
-            chapter = db.execute(
-                "SELECT * FROM book_audiobook_chapters WHERE book_id=? ORDER BY chapter_index DESC LIMIT 1",
-                (book_id,),
-            ).fetchone()
-            if chapter:
-                db.execute(
-                    """INSERT INTO book_listening_progress(user_id,book_id,chapter_index,chapter_position_ms,
-                        book_position_ms,completed,version,updated_at) VALUES (?,?,?,?,?,1,1,?)
-                       ON CONFLICT(user_id,book_id) DO UPDATE SET chapter_index=excluded.chapter_index,
-                        chapter_position_ms=excluded.chapter_position_ms,book_position_ms=excluded.book_position_ms,
-                        completed=1,version=version+1,session_id='',device_id='',sequence=0,updated_at=excluded.updated_at""",
-                    (
-                        user["id"],
-                        book_id,
-                        chapter["chapter_index"],
-                        chapter["duration_ms"],
-                        chapter["start_book_ms"] + chapter["duration_ms"],
-                        timestamp,
-                    ),
-                )
+            mark_book_complete(db, book_id, user["id"], cache_root)
         return Response(status_code=204)
 
     @router.get("/books/{book_id}/reading-progress")

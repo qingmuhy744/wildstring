@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
+import { batchCounts, type BatchResult } from './book-batch-dialog';
 import './book-intake.css';
 
 const statuses = ['pending', 'ignored', 'absorbed_description', 'imported_ebook', 'all'] as const;
@@ -295,6 +296,8 @@ export function BookIntakeQueue({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
   const [revision, setRevision] = useState(0);
   const bookId = detail?.id;
   const path = `/book-libraries/${libraryId}/skipped-files`;
@@ -302,6 +305,7 @@ export function BookIntakeQueue({
   useEffect(() => {
     const request = new AbortController();
     setLoading(true);
+    setSelected([]);
     setError('');
     const params = new URLSearchParams({
       status: filter,
@@ -330,6 +334,7 @@ export function BookIntakeQueue({
 
   async function resolve(item: SkippedFile, resolution: Resolution) {
     setError('');
+    setBatchResult(null);
     setBusy(true);
     try {
       await api(`${path}/${item.id}/resolve`, {
@@ -345,7 +350,28 @@ export function BookIntakeQueue({
     }
   }
 
+  async function resolveBatch(action: Action) {
+    setError('');
+    setBatchResult(null);
+    setBusy(true);
+    try {
+      const result = await api<BatchResult>(`${path}/batch-resolve`, {
+        method: 'POST',
+        timeoutMs: 0,
+        body: JSON.stringify({ item_ids: selected, action }),
+      });
+      setBatchResult(result);
+      setRevision((value) => value + 1);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (detail && !page?.pending_count) return null;
+  const pendingItems =
+    !detail && !loading ? (page?.items.filter((item) => item.status === 'pending') ?? []) : [];
 
   const heading = t('bookshelf.intake.heading');
   const body = (
@@ -360,22 +386,85 @@ export function BookIntakeQueue({
           </button>
         </div>
       )}
+      {batchResult && (
+        <p className="book-intake-batch-result tnum" role="status">
+          {t('bookshelf.intake.batch.result', batchCounts(batchResult))}
+        </p>
+      )}
+      {!!pendingItems.length && (
+        <div className="book-intake-batch">
+          <div className="book-intake-actions tnum">
+            <span role="status">
+              {t('bookshelf.intake.batch.selected', { count: selected.length })}
+            </span>
+            <button
+              type="button"
+              disabled={busy || selected.length === pendingItems.length}
+              onClick={() => setSelected(pendingItems.map((item) => item.id))}
+            >
+              {t('bookshelf.intake.batch.selectPage')}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !selected.length}
+              onClick={() => setSelected([])}
+            >
+              {t('bookshelf.intake.batch.clear')}
+            </button>
+          </div>
+          <div className="book-intake-actions">
+            {(['ignore', 'absorb_description', 'import_ebook'] as const).map((action) => (
+              <button
+                key={action}
+                type="button"
+                disabled={busy || !selected.length}
+                onClick={() => void resolveBatch(action)}
+              >
+                {t(`bookshelf.intake.batch.${action}`)}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {loading ? (
         <p role="status">{t('bookshelf.loading')}</p>
       ) : page && !page.items.length && !error ? (
         <p className="muted">{t('bookshelf.intake.empty')}</p>
       ) : null}
       {!loading &&
-        page?.items.map((item) => (
-          <SkippedFileRow
-            key={item.id}
-            item={item}
-            libraryId={libraryId}
-            detail={detail}
-            busy={busy}
-            resolve={(resolution) => resolve(item, resolution)}
-          />
-        ))}
+        page?.items.map((item) => {
+          const row = (
+            <SkippedFileRow
+              key={item.id}
+              item={item}
+              libraryId={libraryId}
+              detail={detail}
+              busy={busy}
+              resolve={(resolution) => resolve(item, resolution)}
+            />
+          );
+          if (detail || item.status !== 'pending') return row;
+          return (
+            <div className="book-intake-selectable" key={item.id}>
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label={t('bookshelf.intake.batch.selectItem', { path: item.relative_path })}
+                  checked={selected.includes(item.id)}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setSelected(
+                      event.target.checked
+                        ? [...selected, item.id]
+                        : selected.filter((id) => id !== item.id),
+                    )
+                  }
+                />
+              </label>
+              {row}
+            </div>
+          );
+        })}
       {!loading && page && page.total > pageSize && (
         <div className="book-intake-actions tnum">
           <button

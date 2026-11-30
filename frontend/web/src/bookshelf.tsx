@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api, time } from './api';
+import {
+  batchCounts,
+  BookBatchDialog,
+  type BatchMetadata,
+  type BatchResult,
+} from './book-batch-dialog';
 import { AudioChapterList } from './book-chapter-list';
 import { BookChaptersEditor } from './book-chapters-editor';
 import { BookCurationAction } from './book-curation-dialog';
@@ -48,6 +54,15 @@ interface BooksResponse {
 }
 
 const BOOKS_PAGE_SIZE = 100;
+const BOOK_BATCH_SIZE = 100;
+type BatchAction =
+  | 'metadata'
+  | 'rescan'
+  | 'removeEbook'
+  | 'removeAudiobook'
+  | 'delete'
+  | 'mark_complete'
+  | 'clear_progress';
 
 function progressLabel(
   t: (key: string) => string,
@@ -218,6 +233,11 @@ export function Bookshelf({
   const [staleNotice, setStaleNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [openActions, setOpenActions] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [checkedBooks, setCheckedBooks] = useState<Set<string>>(new Set());
+  const [batchEditing, setBatchEditing] = useState(false);
+  const [batchError, setBatchError] = useState('');
+  const selectionAnchor = useRef<string | null>(null);
   const [pending, setPending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [revision, refresh] = useState(0);
@@ -575,6 +595,97 @@ export function Bookshelf({
     } finally {
       setPending(false);
     }
+  }
+
+  function clearBookSelection() {
+    setCheckedBooks(new Set());
+    selectionAnchor.current = null;
+  }
+
+  function selectBook(bookId: string, range: boolean) {
+    const items = books ?? [];
+    const start = items.findIndex((book) => book.id === selectionAnchor.current);
+    const end = items.findIndex((book) => book.id === bookId);
+    const next = new Set(checkedBooks);
+    if (range && start >= 0) {
+      for (const book of items.slice(Math.min(start, end), Math.max(start, end) + 1)) {
+        next.add(book.id);
+      }
+    } else {
+      if (next.has(bookId)) next.delete(bookId);
+      else next.add(bookId);
+      selectionAnchor.current = bookId;
+    }
+    setCheckedBooks(next);
+  }
+
+  function closeBatchDialog() {
+    setBatchEditing(false);
+    setBatchError('');
+  }
+
+  function runBatch(action: BatchAction, metadata?: BatchMetadata) {
+    const bookIds = [...checkedBooks];
+    const destructive =
+      action === 'delete' || action === 'removeEbook' || action === 'removeAudiobook';
+    if (
+      destructive &&
+      !window.confirm(t(`bookshelf.batch.confirm.${action}`, { count: bookIds.length }))
+    )
+      return;
+    const carrier =
+      action === 'removeEbook' ? 'ebook' : action === 'removeAudiobook' ? 'audiobook' : undefined;
+    const requestAction = carrier ? 'remove_carrier' : action;
+    setBatchError('');
+    setStaleNotice('');
+    void write(
+      async () => {
+        const counts = { succeeded: 0, skipped: 0, failed: 0, requeued: 0 };
+        let unconfirmed = 0;
+        try {
+          for (let offset = 0; offset < bookIds.length; offset += BOOK_BATCH_SIZE) {
+            const ids = bookIds.slice(offset, offset + BOOK_BATCH_SIZE);
+            const session = currentAudioSession.current;
+            if (
+              session.book &&
+              ids.includes(session.book.id) &&
+              (action === 'delete' ||
+                (carrier === 'audiobook' &&
+                  books?.some(
+                    (book) => book.id === session.book?.id && book.has_ebook && book.has_audiobook,
+                  )))
+            ) {
+              session.discard();
+            }
+            const batch = await api<BatchResult>('/books/batch', {
+              method: 'POST',
+              timeoutMs: 0,
+              body: JSON.stringify({ book_ids: ids, action: requestAction, carrier, metadata }),
+            });
+            const next = batchCounts(batch);
+            counts.succeeded += next.succeeded;
+            counts.skipped += next.skipped;
+            counts.failed += next.failed;
+            counts.requeued += next.requeued;
+          }
+        } catch (cause) {
+          const processed = counts.succeeded + counts.skipped + counts.failed;
+          if (!processed) throw cause;
+          unconfirmed = bookIds.length - processed;
+        }
+        clearBookSelection();
+        closeBatchDialog();
+        const parts = [t('bookshelf.batch.result', counts)];
+        if (counts.requeued > 0) {
+          parts.push(t('bookshelf.batch.requeued', { count: counts.requeued }));
+        }
+        if (unconfirmed) {
+          parts.push(t('bookshelf.batch.unconfirmed', { count: unconfirmed }));
+        }
+        setStaleNotice(parts.join(' · '));
+      },
+      metadata ? setBatchError : setError,
+    );
   }
 
   function bookAction(book: Book, action: 'delete' | 'rescan' | 'clear' | 'complete') {
@@ -935,31 +1046,47 @@ export function Bookshelf({
       {!selected && (
         <header className="workspace-heading bookshelf-heading">
           <h1>{t('bookshelf.title')}</h1>
-          {canUpload && selection?.ebook_upload_enabled !== false && (
-            <div className="bookshelf-heading-actions">
-              <input
-                ref={uploadInputRef}
-                className="sr-only"
-                type="file"
-                tabIndex={-1}
-                aria-hidden="true"
-                accept=".epub,.txt,application/epub+zip,text/plain"
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = '';
-                  if (file) void uploadEbookFile(file);
-                }}
-              />
+          <div className="bookshelf-heading-actions">
+            {(visible.length > 0 || selecting) && (
               <button
                 type="button"
-                className="bookshelf-upload-btn"
+                className="bookshelf-batch-toggle"
                 disabled={pending}
-                onClick={() => uploadInputRef.current?.click()}
+                onClick={() => {
+                  setSelecting(!selecting);
+                  clearBookSelection();
+                  setOpenActions(null);
+                }}
               >
-                {uploading ? t('bookshelf.uploading') : t('bookshelf.upload')}
+                {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
               </button>
-            </div>
-          )}
+            )}
+            {!selecting && canUpload && selection?.ebook_upload_enabled !== false && (
+              <>
+                <input
+                  ref={uploadInputRef}
+                  className="sr-only"
+                  type="file"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  accept=".epub,.txt,application/epub+zip,text/plain"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void uploadEbookFile(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="bookshelf-upload-btn"
+                  disabled={pending}
+                  onClick={() => uploadInputRef.current?.click()}
+                >
+                  {uploading ? t('bookshelf.uploading') : t('bookshelf.upload')}
+                </button>
+              </>
+            )}
+          </div>
         </header>
       )}
       {selected && (
@@ -1599,7 +1726,7 @@ export function Bookshelf({
       ) : (
         <>
           <div className="bookshelf-controls bookshelf-filter-bar">
-            {!loading && resume && (
+            {!loading && !selecting && resume && (
               <button
                 type="button"
                 className="primary bookshelf-resume-btn"
@@ -1629,7 +1756,11 @@ export function Bookshelf({
             <select
               aria-label={t('bookshelf.library')}
               value={libraryId}
-              onChange={(event) => setLibraryId(event.target.value)}
+              disabled={pending}
+              onChange={(event) => {
+                clearBookSelection();
+                setLibraryId(event.target.value);
+              }}
             >
               <option value="">{t('bookshelf.allLibraries')}</option>
               {libraries.map((library) => (
@@ -1644,12 +1775,20 @@ export function Bookshelf({
               aria-label={t('bookshelf.find')}
               placeholder={t('bookshelf.find')}
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
+              disabled={pending}
+              onChange={(event) => {
+                clearBookSelection();
+                setFilter(event.target.value);
+              }}
             />
             <select
               aria-label={t('bookshelf.format')}
               value={format}
-              onChange={(event) => setFormat(event.target.value)}
+              disabled={pending}
+              onChange={(event) => {
+                clearBookSelection();
+                setFormat(event.target.value);
+              }}
             >
               <option value="all">{t('bookshelf.allFormats')}</option>
               <option value="ebook">{t('bookshelf.ebook')}</option>
@@ -1658,7 +1797,11 @@ export function Bookshelf({
             <select
               aria-label={t('bookshelf.status')}
               value={status}
-              onChange={(event) => setStatus(event.target.value)}
+              disabled={pending}
+              onChange={(event) => {
+                clearBookSelection();
+                setStatus(event.target.value);
+              }}
             >
               <option value="all">{t('bookshelf.allStatuses')}</option>
               <option value="unread">{t('bookshelf.unread')}</option>
@@ -1666,6 +1809,90 @@ export function Bookshelf({
               <option value="finished">{t('bookshelf.finished')}</option>
             </select>
           </div>
+          {selecting && !loading && visible.length > 0 && (
+            <div className="bookshelf-batch-bar">
+              <div className="book-batch-controls">
+                <span className="tnum" role="status">
+                  {t('bookshelf.batch.selected', { count: checkedBooks.size })}
+                </span>
+                <button
+                  type="button"
+                  disabled={pending || checkedBooks.size === visible.length}
+                  onClick={() => setCheckedBooks(new Set(visible.map((book) => book.id)))}
+                >
+                  {t('bookshelf.batch.selectCurrent')}
+                </button>
+                <button
+                  type="button"
+                  disabled={pending || !checkedBooks.size}
+                  onClick={clearBookSelection}
+                >
+                  {t('bookshelf.batch.clear')}
+                </button>
+              </div>
+              <div className="bookshelf-batch-actions">
+                <div className="book-batch-controls">
+                  {canEdit && (
+                    <button
+                      type="button"
+                      disabled={pending || !checkedBooks.size}
+                      onClick={() => {
+                        setBatchError('');
+                        setBatchEditing(true);
+                      }}
+                    >
+                      {t('bookshelf.batch.metadata')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={pending || !checkedBooks.size}
+                    onClick={() => runBatch('mark_complete')}
+                  >
+                    {t('bookshelf.batch.mark_complete')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pending || !checkedBooks.size}
+                    onClick={() => runBatch('clear_progress')}
+                  >
+                    {t('bookshelf.batch.clear_progress')}
+                  </button>
+                </div>
+                {canManage && (
+                  <div className="book-batch-controls">
+                    <button
+                      type="button"
+                      disabled={pending || !checkedBooks.size}
+                      onClick={() => runBatch('rescan')}
+                    >
+                      {t('bookshelf.rescanBook')}
+                    </button>
+                    {(['removeEbook', 'removeAudiobook', 'delete'] as const).map((action) => (
+                      <button
+                        type="button"
+                        className="danger"
+                        key={action}
+                        disabled={pending || !checkedBooks.size}
+                        onClick={() => runBatch(action)}
+                      >
+                        {t(`bookshelf.batch.${action}`)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {batchEditing && (
+            <BookBatchDialog
+              count={checkedBooks.size}
+              busy={pending}
+              error={batchError}
+              onClose={closeBatchDialog}
+              onSave={(metadata) => runBatch('metadata', metadata)}
+            />
+          )}
           {loading ? (
             <div className="bookshelf-loading">
               <p role="status" className="muted">
@@ -1682,7 +1909,18 @@ export function Bookshelf({
               <ul className="bookshelf-grid">
                 {visible.map((book) => (
                   <li key={book.id}>
-                    <button type="button" data-book-id={book.id} onClick={() => changeBook(book)}>
+                    <button
+                      type="button"
+                      data-book-id={book.id}
+                      role={selecting ? 'checkbox' : undefined}
+                      aria-checked={selecting ? checkedBooks.has(book.id) : undefined}
+                      disabled={selecting && pending}
+                      onClick={(event) => {
+                        if (selecting) selectBook(book.id, event.shiftKey);
+                        else changeBook(book);
+                      }}
+                    >
+                      {selecting && <span className="bookshelf-card-check" aria-hidden="true" />}
                       <div className="bookshelf-card-cover" aria-hidden="true">
                         {book.has_cover ? (
                           <img src={`/api/v1/books/${book.id}/cover`} alt="" loading="lazy" />
@@ -1707,13 +1945,17 @@ export function Bookshelf({
                         </small>
                       </div>
                     </button>
-                    {bookActions(book, 'card')}
+                    {!selecting && bookActions(book, 'card')}
                   </li>
                 ))}
               </ul>
               {hasMore && (
                 <div className="bookshelf-pagination">
-                  <button type="button" disabled={loadingMore} onClick={() => void loadMoreBooks()}>
+                  <button
+                    type="button"
+                    disabled={loadingMore || pending}
+                    onClick={() => void loadMoreBooks()}
+                  >
                     {loadingMore ? t('bookshelf.loadingMore') : t('bookshelf.loadMore')}
                   </button>
                 </div>

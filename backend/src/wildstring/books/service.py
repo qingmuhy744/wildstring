@@ -530,6 +530,8 @@ class Books:
         source_path=None,
         book_id=None,
         *,
+        source_root: Path | None = None,
+        source_relative: Path | None = None,
         allow_auto_pair: bool = True,
         extract_cover: bool = True,
         remote=None,
@@ -553,8 +555,17 @@ class Books:
         if remote is not None:
             source_path = remote(source)
         elif not (root / relative).exists():
-            publish = link_exclusive if mode == "hardlink" else copy_exclusive
-            publish(source, root, relative, value)
+            if mode == "hardlink":
+                link_exclusive(
+                    source,
+                    root,
+                    relative,
+                    value,
+                    source_root=source_root,
+                    source_relative=source_relative,
+                )
+            else:
+                copy_exclusive(source, root, relative, value)
             published = root / relative
         else:
             with open_source(root, relative) as saved:
@@ -1031,8 +1042,17 @@ class Books:
                             )
                 if remote is None and not (root / managed).exists():
                     with open_source(source_root, relative) as stream:
-                        publish = link_exclusive if mode == "hardlink" else copy_exclusive
-                        publish(stream, root, managed, item["value"])
+                        if mode == "hardlink":
+                            link_exclusive(
+                                stream,
+                                root,
+                                managed,
+                                item["value"],
+                                source_root=source_root,
+                                source_relative=relative,
+                            )
+                        else:
+                            copy_exclusive(stream, root, managed, item["value"])
                     published_paths.append(root / managed)
                 new_managed_files.add(managed.as_posix())
                 duration = item["duration"]
@@ -1662,6 +1682,8 @@ class Books:
                                     mode,
                                     source_path=None,
                                     book_id=folder_name,
+                                    source_root=managed_root,
+                                    source_relative=Path(folder_name) / entry.name,
                                     allow_auto_pair=False,
                                     extract_cover=False,
                                 )
@@ -1928,6 +1950,8 @@ class Books:
                     ebook["link_mode"],
                     ebook["source_path"],
                     book_id,
+                    source_root=root,
+                    source_relative=relative,
                     extract_cover=False,
                     repair_metadata=repair_ebooks,
                 )
@@ -2167,7 +2191,7 @@ class Books:
             scanned = added = updated = paired = sidecars_applied = failures = 0
             last_error: str | None = None
 
-            def record_failure(exc: Exception) -> None:
+            def record_failure(exc: Exception, target: str) -> None:
                 nonlocal failures, last_error
                 failures += 1
                 if isinstance(exc, HardlinkError):
@@ -2178,6 +2202,19 @@ class Books:
                     last_error = exc.detail
                 elif last_error is None:
                     last_error = "book_scan_file_unavailable"
+                safe_target = target.replace("\r", " ").replace("\n", " ")[:240]
+                detail = (
+                    exc.detail
+                    if isinstance(exc, HTTPException) and isinstance(exc.detail, str)
+                    else type(exc).__name__
+                )
+                logger.warning(
+                    "Book %s failed in library %s for %s (%s)",
+                    "repair" if repair else "scan",
+                    identity,
+                    safe_target,
+                    detail,
+                )
 
             def publish_progress(status="running"):
                 with self.database.connect(write=True) as db:
@@ -2317,7 +2354,7 @@ class Books:
                             TypeError,
                             IndexError,
                         ) as exc:
-                            record_failure(exc)
+                            record_failure(exc, dir_rel.as_posix())
                             imported.update(dir_audio_books)
                             failed_metadata.update(dir_audio_books)
                             if retired:
@@ -2342,7 +2379,8 @@ class Books:
                                 if row is not None and not row["has_ebook"]:
                                     target_book = audio_book
                         try:
-                            with open_source(source_root, path.relative_to(source_root)) as stream:
+                            relative = path.relative_to(source_root)
+                            with open_source(source_root, relative) as stream:
                                 book_id = self.ebook(
                                     library,
                                     stream,
@@ -2350,6 +2388,8 @@ class Books:
                                     library["storage_mode"],
                                     key_str,
                                     target_book,
+                                    source_root=source_root,
+                                    source_relative=relative,
                                     allow_auto_pair=(target_book is None and len(ebooks) == 1),
                                     extract_cover=False,
                                     repair_metadata=repair_ebooks,
@@ -2369,7 +2409,7 @@ class Books:
                             HTTPException,
                             SourceChangedError,
                         ) as exc:
-                            record_failure(exc)
+                            record_failure(exc, path.relative_to(source_root).as_posix())
                             if existing_ebook is not None:
                                 failed_metadata.add(existing_ebook)
 
@@ -2432,12 +2472,14 @@ class Books:
                                     path.name,
                                     entry["link_mode"],
                                     book_id=entry["book_id"],
+                                    source_root=managed_root,
+                                    source_relative=path,
                                     extract_cover=False,
                                     repair_metadata=repair_ebooks,
                                 )
                             updated += 1
                         except (OSError, ValueError, HTTPException) as exc:
-                            record_failure(exc)
+                            record_failure(exc, f"book:{entry['book_id']}")
                             failed_metadata.add(entry["book_id"])
                         publish_progress()
                     for book_id, folders in repair_folders.items():
@@ -2466,7 +2508,7 @@ class Books:
                                 )
                             export_books(self.database, managed_root, identity, book_id)
                         except (OSError, ValueError, HTTPException) as exc:
-                            record_failure(exc)
+                            record_failure(exc, f"book:{book_id}")
 
                 # Recover untracked book folders inside managed_root that already carry .wildstring/.
                 if managed_root.is_dir() and not managed_root.is_symlink():
@@ -2498,7 +2540,7 @@ class Books:
                                 HTTPException,
                                 mutagen.MutagenError,
                             ) as exc:
-                                record_failure(exc)
+                                record_failure(exc, f"managed:{entry.name}")
 
                     publish_progress()
 
@@ -2517,4 +2559,5 @@ class Books:
             "paired_books": paired,
             "sidecars_applied": sidecars_applied,
             "errors": failures,
+            "error_message": last_error,
         }

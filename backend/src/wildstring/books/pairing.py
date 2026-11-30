@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from wildstring.books.content import book_record
+from wildstring.books.access import book_record
 from wildstring.books.service import Books
 from wildstring.library.fs import open_source
 from wildstring.library.import_files import copy_exclusive, link_exclusive
@@ -90,9 +90,18 @@ def move_carrier(db, root, source, target, carrier, published, retired, *, remot
         old = Path(row["managed_path"])
         destination = Path(target) / old.name
         if not remote:
-            publish = link_exclusive if row["link_mode"] == "hardlink" else copy_exclusive
             with open_source(root, old) as stream:
-                publish(stream, root, destination, row["sha256"])
+                if row["link_mode"] == "hardlink":
+                    link_exclusive(
+                        stream,
+                        root,
+                        destination,
+                        row["sha256"],
+                        source_root=root,
+                        source_relative=old,
+                    )
+                else:
+                    copy_exclusive(stream, root, destination, row["sha256"])
             published.append(root / destination)
             retired.append(root / old)
         db.execute(

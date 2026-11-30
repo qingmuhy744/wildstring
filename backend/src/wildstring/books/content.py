@@ -25,6 +25,14 @@ from fastapi import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 
+from wildstring.books.access import VISIBLE, book_record, library_record
+from wildstring.books.batch import (
+    BOOK_ACTION_SCOPES,
+    BookBatch,
+    IntakeAction,
+    IntakeBatch,
+    failure_reason,
+)
 from wildstring.books.ebooks import (
     IMAGE_SUFFIXES,
     MAX_EBOOK_BYTES,
@@ -38,6 +46,8 @@ from wildstring.books.intake import (
     unique_patterns,
     valid_ignore_pattern,
 )
+from wildstring.books.metadata import write_metadata
+from wildstring.books.progress import clear_book_progress, mark_book_complete
 from wildstring.books.service import EBOOK_SUFFIXES, Books, audiobook_manifest
 from wildstring.diagnostics import record_event
 from wildstring.http_cache import private_image_response
@@ -46,14 +56,7 @@ from wildstring.library.import_files import HardlinkError
 from wildstring.library.sidecar import clean_text, export_books, write_asset
 from wildstring.library.streaming import AudioResponse
 from wildstring.library.upload import save_upload_to_temp
-from wildstring.permissions import dependency
-
-VISIBLE = """(
-    ? = 'owner' OR l.default_access = 'all' OR EXISTS (
-        SELECT 1 FROM book_library_access a WHERE a.user_id=? AND a.library_id=l.id
-    )
-)"""
-
+from wildstring.permissions import dependency, require_scope
 
 SkippedStatus = Literal["pending", "ignored", "absorbed_description", "imported_ebook"]
 SKIPPED_FIELDS = """id, book_id, relative_path, file_size, reason, status,
@@ -62,31 +65,10 @@ SKIPPED_FIELDS = """id, book_id, relative_path, file_size, reason, status,
 
 class SkippedFileResolution(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    action: Literal["absorb_description", "import_ebook", "ignore"]
+    action: IntakeAction
     book_id: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, min_length=1, max_length=16000)
     add_pattern: IgnorePattern | None = None
-
-
-def book_record(db, identity, user):
-    row = db.execute(
-        f"""SELECT b.*, l.managed_root, l.storage_backend FROM books b JOIN book_libraries l ON l.id=b.library_id
-        WHERE b.id=? AND {VISIBLE}""",  # nosec B608
-        (identity, user["profile"], user["id"]),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(404, "book_not_found")
-    return row
-
-
-def library_record(db, identity, user):
-    row = db.execute(
-        f"SELECT l.* FROM book_libraries l WHERE l.id=? AND {VISIBLE}",  # nosec B608
-        (identity, user["profile"], user["id"]),
-    ).fetchone()
-    if row is None:
-        raise HTTPException(404, "book_library_not_found")
-    return row
 
 
 def ebook_record(db, identity):
@@ -428,6 +410,72 @@ def router(database, settings, auth, transcoding, remote_storage=None):
         record_event("books.rescanned", task_id=identity, batch_id=book["id"], user_id=user["id"])
         return {"id": book["id"]}
 
+    @router.post("/books/batch", dependencies=client)
+    def batch_books(body: BookBatch, user: Annotated[dict, Depends(auth.require_session)]):
+        require_scope(user, BOOK_ACTION_SCOPES[body.action])
+        succeeded = []
+        skipped = []
+        failed = []
+        requeued = 0
+        for book_id in body.book_ids:
+            try:
+                if body.action == "delete":
+                    delete_book(book_id, user)
+                elif body.action == "remove_carrier":
+                    requeued += int(remove_carrier(book_id, body.carrier, user)["requeued_skipped"])
+                elif body.action == "rescan":
+                    rescan_book(book_id, user)
+                elif body.action == "metadata":
+                    with database.connect(scoped=False) as db:
+                        book = book_record(db, book_id, user)
+                    identity = book["library_id"]
+                    with service.write(identity, operation=body.action, book_id=book_id):
+                        with database.connect(write=True) as db:
+                            db.execute("BEGIN IMMEDIATE")
+                            book = book_record(db, book_id, user)
+                            values = body.metadata.model_dump(
+                                exclude_unset=True, exclude={"tags_mode"}
+                            )
+                            if "tags" in values:
+                                tags = values["tags"] or []
+                                mode = body.metadata.tags_mode
+                                if mode != "replace":
+                                    current = json.loads(book["tags_json"])
+                                    tags = (
+                                        [*current, *tags]
+                                        if mode == "add"
+                                        else [tag for tag in current if tag not in tags]
+                                    )
+                                values["tags"] = list(dict.fromkeys(tags))
+                            write_metadata(db, book, values)
+                        if book["storage_backend"] == "local":
+                            export_books(database, Path(book["managed_root"]), identity, book_id)
+                else:
+                    with database.connect(write=True) as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        book_record(db, book_id, user)
+                        if body.action == "mark_complete":
+                            mark_book_complete(db, book_id, user["id"], service.cache_root)
+                        else:
+                            clear_book_progress(db, book_id, user["id"])
+                succeeded.append(book_id)
+            except Exception as error:
+                reason = failure_reason(error)
+                if body.action == "rescan" and reason == "remote_storage_local_operation":
+                    skipped.append({"book_id": book_id, "reason": "remote_library"})
+                elif body.action == "remove_carrier" and reason == "book_carrier_removal_invalid":
+                    skipped.append({"book_id": book_id, "reason": "single_carrier"})
+                else:
+                    failed.append({"book_id": book_id, "reason": reason})
+        return {
+            "action": body.action,
+            "total": len(body.book_ids),
+            "succeeded": succeeded,
+            "skipped": skipped,
+            "failed": failed,
+            "requeued_skipped_count": requeued,
+        }
+
     @router.post("/book-libraries/{library_id}/repair", dependencies=client)
     def repair_library(library_id: str, user: manage):
         return scan(library_id, user, repair=True)
@@ -511,128 +559,165 @@ def router(database, settings, auth, transcoding, remote_storage=None):
         if library["storage_backend"] != "local":
             raise HTTPException(409, "remote_storage_local_operation")
         with service.write(identity, operation="resolve_skipped_file"):
-            with database.connect(write=True) as db:
-                db.execute("BEGIN IMMEDIATE")
-                library = library_record(db, identity, user)
-                if library["storage_backend"] != "local":
-                    raise HTTPException(409, "remote_storage_local_operation")
-                item = db.execute(
-                    "SELECT * FROM book_scan_skipped_files WHERE library_id=? AND id=?",
-                    (identity, item_id),
-                ).fetchone()
-                if item is None:
-                    raise HTTPException(404, "book_skipped_file_not_found")
-                if item["status"] != "pending":
-                    raise HTTPException(409, "book_skipped_file_resolved")
-                stamp = time.time()
-                if body.action == "ignore":
-                    if body.add_pattern is not None:
-                        pattern = body.add_pattern
-                        if not valid_ignore_pattern(item["relative_path"], pattern):
-                            raise HTTPException(422, "book_ignore_pattern_invalid")
-                        old_patterns = json.loads(library["ignore_patterns_json"])
-                        patterns = unique_patterns([*old_patterns, pattern])
-                        if len(patterns) > 64:
-                            raise HTTPException(422, "book_ignore_pattern_limit")
-                        if patterns != old_patterns:
-                            db.execute(
-                                """UPDATE book_libraries SET ignore_patterns_json=?,version=version+1,updated_at=?
-                                   WHERE id=?""",
-                                (json.dumps(patterns, ensure_ascii=False), stamp, identity),
-                            )
-                        ignore_pending(db, identity, [pattern], stamp)
-                    db.execute(
-                        "UPDATE book_scan_skipped_files SET status='ignored',updated_at=? WHERE id=?",
-                        (stamp, item["id"]),
-                    )
-                    return {"id": item["id"], "status": "ignored", "book_id": item["book_id"]}
+            return resolve_intake_item(identity, item_id, body, user)
 
-                target = body.book_id
-                if body.action == "absorb_description":
-                    target = target or item["book_id"]
-                    if target is None:
-                        raise HTTPException(422, "book_skipped_file_book_required")
-                book = book_record(db, target, user) if target is not None else None
-                if book is not None and book["library_id"] != identity:
-                    raise HTTPException(404, "book_not_found")
-                book_id = book["id"] if book is not None else None
-
-                if body.action == "absorb_description":
-                    description = (
-                        body.description or item["cleaned_preview"] or item["preview_text"]
-                    )
-                    if not description.strip() or not clean_text(description):
-                        raise HTTPException(422, "book_skipped_file_description_invalid")
-                    overrides = json.loads(book["overrides_json"]) | {"description": description}
-                    locks = set(json.loads(book["locked_fields_json"])) | {"description"}
-                    db.execute(
-                        """UPDATE books SET description=?,overrides_json=?,locked_fields_json=?,updated_at=?
-                           WHERE id=?""",
-                        (
-                            description,
-                            json.dumps(overrides, ensure_ascii=False),
-                            json.dumps(sorted(locks)),
-                            stamp,
-                            book_id,
-                        ),
-                    )
-                else:
-                    registered = db.execute(
-                        "SELECT 1 FROM book_library_sources WHERE library_id=? AND root=?",
-                        (identity, item["source_root"]),
-                    ).fetchone()
-                    if registered is None:
-                        raise HTTPException(409, "book_skipped_file_source_changed")
-                    imported = db.execute(
-                        """SELECT b.id FROM books b JOIN book_ebooks e ON e.book_id=b.id
-                           WHERE b.library_id=? AND e.source_path=?""",
-                        (identity, item["source_path"]),
-                    ).fetchone()
-
-            managed = Path(library["managed_root"])
-            if body.action == "import_ebook":
-                source_root = Path(item["source_root"])
-                relative = Path(item["relative_path"])
-                if imported is not None:
-                    if book_id is not None and book_id != imported["id"]:
-                        raise HTTPException(409, "book_ebook_already_attached")
-                    book_id = imported["id"]
-                else:
-                    try:
-                        with open_source(source_root, relative) as stream:
-                            stat = os.fstat(stream.fileno())
-                            if (stat.st_size, stat.st_mtime_ns) != (
-                                item["file_size"],
-                                item["source_mtime_ns"],
-                            ):
-                                raise HTTPException(409, "book_skipped_file_source_changed")
-                            book_id = service.ebook(
-                                library,
-                                stream,
-                                relative.name,
-                                library["storage_mode"],
-                                item["source_path"],
-                                book_id,
-                                allow_auto_pair=False,
-                            )
-                    except HardlinkError as error:
-                        raise HTTPException(422, error.code) from error
-                    except OSError as error:
-                        raise HTTPException(409, "book_skipped_file_source_changed") from error
-                    except ValueError as error:
-                        raise HTTPException(422, "book_scan_file_unavailable") from error
-                service.apply_import_metadata(library, book_id, source_root, relative.parent)
-                status = "imported_ebook"
-            else:
-                status = "absorbed_description"
-
-            export_books(database, managed, identity, book_id)
-            with database.connect(write=True) as db:
+    def resolve_intake_item(identity, item_id, body, user):
+        with database.connect(write=True) as db:
+            db.execute("BEGIN IMMEDIATE")
+            library = library_record(db, identity, user)
+            if library["storage_backend"] != "local":
+                raise HTTPException(409, "remote_storage_local_operation")
+            item = db.execute(
+                "SELECT * FROM book_scan_skipped_files WHERE library_id=? AND id=?",
+                (identity, item_id),
+            ).fetchone()
+            if item is None:
+                raise HTTPException(404, "book_skipped_file_not_found")
+            if item["status"] != "pending":
+                raise HTTPException(409, "book_skipped_file_resolved")
+            stamp = time.time()
+            if body.action == "ignore":
+                if body.add_pattern is not None:
+                    pattern = body.add_pattern
+                    if not valid_ignore_pattern(item["relative_path"], pattern):
+                        raise HTTPException(422, "book_ignore_pattern_invalid")
+                    old_patterns = json.loads(library["ignore_patterns_json"])
+                    patterns = unique_patterns([*old_patterns, pattern])
+                    if len(patterns) > 64:
+                        raise HTTPException(422, "book_ignore_pattern_limit")
+                    if patterns != old_patterns:
+                        db.execute(
+                            """UPDATE book_libraries SET ignore_patterns_json=?,version=version+1,updated_at=?
+                               WHERE id=?""",
+                            (json.dumps(patterns, ensure_ascii=False), stamp, identity),
+                        )
+                    ignore_pending(db, identity, [pattern], stamp)
                 db.execute(
-                    "UPDATE book_scan_skipped_files SET status=?,book_id=?,updated_at=? WHERE id=?",
-                    (status, book_id, time.time(), item["id"]),
+                    "UPDATE book_scan_skipped_files SET status='ignored',updated_at=? WHERE id=?",
+                    (stamp, item["id"]),
                 )
+                return {"id": item["id"], "status": "ignored", "book_id": item["book_id"]}
+
+            target = body.book_id
+            if body.action == "absorb_description":
+                target = target or item["book_id"]
+                if target is None:
+                    raise HTTPException(422, "book_skipped_file_book_required")
+            book = book_record(db, target, user) if target is not None else None
+            if book is not None and book["library_id"] != identity:
+                raise HTTPException(404, "book_not_found")
+            book_id = book["id"] if book is not None else None
+
+            if body.action == "absorb_description":
+                description = body.description or item["cleaned_preview"] or item["preview_text"]
+                if not description or not description.strip() or not clean_text(description):
+                    raise HTTPException(422, "book_skipped_file_description_invalid")
+                overrides = json.loads(book["overrides_json"]) | {"description": description}
+                locks = set(json.loads(book["locked_fields_json"])) | {"description"}
+                db.execute(
+                    """UPDATE books SET description=?,overrides_json=?,locked_fields_json=?,updated_at=?
+                       WHERE id=?""",
+                    (
+                        description,
+                        json.dumps(overrides, ensure_ascii=False),
+                        json.dumps(sorted(locks)),
+                        stamp,
+                        book_id,
+                    ),
+                )
+            else:
+                registered = db.execute(
+                    "SELECT 1 FROM book_library_sources WHERE library_id=? AND root=?",
+                    (identity, item["source_root"]),
+                ).fetchone()
+                if registered is None:
+                    raise HTTPException(409, "book_skipped_file_source_changed")
+                imported = db.execute(
+                    """SELECT b.id FROM books b JOIN book_ebooks e ON e.book_id=b.id
+                       WHERE b.library_id=? AND e.source_path=?""",
+                    (identity, item["source_path"]),
+                ).fetchone()
+
+        managed = Path(library["managed_root"])
+        if body.action == "import_ebook":
+            source_root = Path(item["source_root"])
+            relative = Path(item["relative_path"])
+            if imported is not None:
+                if book_id is not None and book_id != imported["id"]:
+                    raise HTTPException(409, "book_ebook_already_attached")
+                book_id = imported["id"]
+            else:
+                try:
+                    with open_source(source_root, relative) as stream:
+                        stat = os.fstat(stream.fileno())
+                        if (stat.st_size, stat.st_mtime_ns) != (
+                            item["file_size"],
+                            item["source_mtime_ns"],
+                        ):
+                            raise HTTPException(409, "book_skipped_file_source_changed")
+                        book_id = service.ebook(
+                            library,
+                            stream,
+                            relative.name,
+                            library["storage_mode"],
+                            item["source_path"],
+                            book_id,
+                            source_root=source_root,
+                            source_relative=relative,
+                            allow_auto_pair=False,
+                        )
+                except HardlinkError as error:
+                    raise HTTPException(422, error.code) from error
+                except OSError as error:
+                    raise HTTPException(409, "book_skipped_file_source_changed") from error
+                except ValueError as error:
+                    raise HTTPException(422, "book_scan_file_unavailable") from error
+            service.apply_import_metadata(library, book_id, source_root, relative.parent)
+            status = "imported_ebook"
+        else:
+            status = "absorbed_description"
+
+        export_books(database, managed, identity, book_id)
+        with database.connect(write=True) as db:
+            db.execute(
+                "UPDATE book_scan_skipped_files SET status=?,book_id=?,updated_at=? WHERE id=?",
+                (status, book_id, time.time(), item["id"]),
+            )
         return {"id": item["id"], "status": status, "book_id": book_id}
+
+    @router.post("/book-libraries/{library_id}/skipped-files/batch-resolve", dependencies=client)
+    def batch_resolve(library_id: str, body: IntakeBatch, user: manage):
+        with database.connect(scoped=False) as db:
+            library = library_record(db, library_id, user)
+        if library["storage_backend"] != "local":
+            raise HTTPException(409, "remote_storage_local_operation")
+        succeeded = []
+        skipped = []
+        failed = []
+        resolution = SkippedFileResolution(action=body.action)
+        skip_reasons = {
+            "book_skipped_file_resolved": "already_resolved",
+            "book_skipped_file_book_required": "book_required",
+            "book_skipped_file_description_invalid": "description_invalid",
+        }
+        with service.write(library["id"], operation="batch_resolve_skipped_files"):
+            for item_id in body.item_ids:
+                try:
+                    resolve_intake_item(library["id"], item_id, resolution, user)
+                    succeeded.append(item_id)
+                except Exception as error:
+                    reason = failure_reason(error)
+                    if reason in skip_reasons:
+                        skipped.append({"item_id": item_id, "reason": skip_reasons[reason]})
+                    else:
+                        failed.append({"item_id": item_id, "reason": reason})
+        return {
+            "action": body.action,
+            "total": len(body.item_ids),
+            "succeeded": succeeded,
+            "skipped": skipped,
+            "failed": failed,
+        }
 
     def default_upload_library(db_user):
         with database.connect(scoped=False) as db:
