@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.wildstring.app.update
 
 import com.wildstring.app.R
@@ -6,27 +8,43 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Update
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.BuildConfig
 import com.wildstring.app.ui.AssistantMarkdown
+import com.wildstring.app.ui.LocalDarkAppearance
 import com.wildstring.app.ui.TextButton
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 object UpdateInstaller {
@@ -42,48 +60,167 @@ object UpdateInstaller {
     }
 }
 
-@Composable fun UpdateSettings() {
+@Composable
+internal fun UpdateSettings(updater: AppUpdater = AppUpdater.get(LocalContext.current)) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     val context = LocalContext.current
-    val updater = remember { AppUpdater.get(context) }
     val state by updater.state.collectAsStateWithLifecycle()
-    var details by remember { mutableStateOf(false) }
-    var installation by remember { mutableStateOf<String?>(null) }
+    var details by remember(state.channel, state.release) { mutableStateOf(false) }
+    var installation by remember(state.channel) { mutableStateOf<String?>(null) }
     var installing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    UpdateSettingsContent(state, check = { updater.check() }, details = { details = true }, cancel = updater::cancelDownload,
-        install = { if (!installing) { installing = true; scope.launch { try { installation = UpdateInstaller.launch(context, updater.installationFile()) } catch (error: Exception) { installation = updateMessage(error) } finally { installing = false } } } },
-        repository = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))) }.onFailure { installation = resources.getString(R.string.update_browser_failed) } })
+    UpdateSettingsContent(
+        state, check = { updater.check() }, chooseChannel = updater::selectChannel, details = { details = true },
+        cancel = updater::cancelDownload,
+        install = {
+            installing = true
+            scope.launch {
+                try {
+                    installation = UpdateInstaller.launch(context, updater.installationFile())
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    installation = updateMessage(error)
+                } finally {
+                    installing = false
+                }
+            }
+        },
+        repository = {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdatePolicy.REPOSITORY))) }
+                .onFailure { installation = resources.getString(R.string.update_browser_failed) }
+        },
+        installing = installing,
+    )
     installation?.let { Text(it, Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall) }
-    if (details && state.release != null) ReleaseDialog(state.release!!, confirm = { details = false; updater.requestDownload() }, dismiss = { details = false })
+    val release = state.release
+    if (details && release != null && !state.isBusy) {
+        ReleaseDialog(release, confirm = { details = false; updater.requestDownload() }, dismiss = { details = false })
+    }
 }
 
-@Composable internal fun UpdateSettingsContent(state: UpdateState, check: () -> Unit, details: () -> Unit, cancel: () -> Unit, install: () -> Unit, repository: () -> Unit) {
-    val active = state.phase in setOf(UpdatePhase.Downloading, UpdatePhase.Verifying)
-    ListItem(headlineContent = { Text(if (state.phase == UpdatePhase.Checking) stringResource(R.string.update_checking) else stringResource(R.string.update_check)) },
-        supportingContent = { Text(state.release?.let { stringResource(R.string.update_available_version, it.version, BuildConfig.VERSION_NAME) } ?: stringResource(R.string.update_current_version, BuildConfig.VERSION_NAME)) },
-        leadingContent = { Icon(Icons.Default.Update, null) }, modifier = Modifier.testTag("app-check-update").clickable(enabled = !active && state.phase != UpdatePhase.Checking, onClick = check))
-    state.message?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall) }
-    if (active) Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (state.phase == UpdatePhase.Verifying) stringResource(R.string.update_verifying) else stringResource(R.string.update_progress, state.downloaded / 1024, state.total / 1024))
-        LinearProgressIndicator(progress = { if (state.total > 0) state.downloaded.toFloat() / state.total else 0f }, modifier = Modifier.fillMaxWidth())
-        TextButton(cancel, Modifier.testTag("app-cancel-update")) { Text(stringResource(R.string.update_cancel_download)) }
+@Composable
+internal fun UpdateSettingsContent(
+    state: UpdateState,
+    check: () -> Unit,
+    chooseChannel: (UpdateChannel) -> Unit,
+    details: () -> Unit,
+    cancel: () -> Unit,
+    install: () -> Unit,
+    repository: () -> Unit,
+    installing: Boolean = false,
+) {
+    val enabled = !state.isBusy && !installing
+    var choose by remember { mutableStateOf(false) }
+    ListItem(
+        supportingContent = { Text(stringResource(state.channel.label)) },
+        leadingContent = { Icon(Icons.Default.Tune, null) },
+        trailingContent = {
+            Box {
+                Icon(Icons.Default.ArrowDropDown, null)
+                DropdownMenu(expanded = choose && enabled, onDismissRequest = { choose = false }) {
+                    for (channel in UpdateChannel.entries) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(channel.label)) },
+                            onClick = { choose = false; chooseChannel(channel) },
+                            trailingIcon = { if (channel == state.channel) Icon(Icons.Default.Check, null) },
+                            modifier = Modifier.testTag("app-update-channel-${channel.name}").semantics { selected = channel == state.channel },
+                        )
+                    }
+                }
+            }
+        },
+        modifier = Modifier.testTag("app-update-channel").clickable(enabled, role = Role.Button) { choose = true },
+    ) { Text(stringResource(R.string.update_channel)) }
+    ListItem(
+        supportingContent = {
+            val version = state.release?.let { stringResource(R.string.update_available_version, it.version, BuildConfig.VERSION_NAME) }
+                ?: stringResource(R.string.update_current_version, BuildConfig.VERSION_NAME)
+            Text(version, style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"))
+        },
+        leadingContent = { Icon(Icons.Default.Update, null) },
+        modifier = Modifier.testTag("app-check-update").clickable(enabled, role = Role.Button, onClick = check),
+    ) { Text(stringResource(if (state.phase == UpdatePhase.Checking) R.string.update_checking else R.string.update_check)) }
+    state.message?.let {
+        Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
+            color = if (state.phase == UpdatePhase.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (state.release != null && !active && state.phase != UpdatePhase.Checking) {
-        TextButton(if (state.phase == UpdatePhase.Ready) install else details, Modifier.padding(horizontal = 8.dp).testTag("app-update-action")) {
-            Icon(Icons.Default.CloudDownload, null); Spacer(Modifier.width(8.dp)); Text(if (state.phase == UpdatePhase.Ready) stringResource(R.string.update_install) else stringResource(R.string.update_view_release))
+    if (state.phase == UpdatePhase.Downloading || state.phase == UpdatePhase.Verifying) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val status = if (state.phase == UpdatePhase.Verifying) stringResource(R.string.update_verifying)
+                else stringResource(R.string.update_progress, state.downloaded / 1024, state.total / 1024)
+            Text(status, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+            LinearProgressIndicator(progress = { if (state.total > 0) state.downloaded.toFloat() / state.total else 0f }, modifier = Modifier.fillMaxWidth())
+            TextButton(cancel, Modifier.testTag("app-cancel-update")) { Text(stringResource(R.string.update_cancel_download)) }
         }
     }
-    ListItem(headlineContent = { Text(stringResource(R.string.update_repository)) }, supportingContent = { Text("github.com/qingmuhy744/wildstring") }, leadingContent = { Icon(Icons.Default.Code, null) },
-        modifier = Modifier.testTag("app-repository").clickable(onClick = repository))
-    Text(stringResource(R.string.update_auto_hint), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (state.release != null && !state.isBusy) {
+        val ready = state.phase == UpdatePhase.Ready
+        TextButton(if (ready) install else details, Modifier.padding(horizontal = 8.dp).testTag("app-update-action"), enabled = !installing) {
+            Icon(Icons.Default.CloudDownload, null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(if (ready) R.string.update_install else R.string.update_view_release))
+        }
+    }
+    ListItem(
+        supportingContent = { Text("github.com/qingmuhy744/wildstring") },
+        leadingContent = { Icon(Icons.Default.Code, null) },
+        modifier = Modifier.testTag("app-repository").clickable(role = Role.Button, onClick = repository),
+    ) { Text(stringResource(R.string.update_repository)) }
 }
 
-@Composable fun UpdatePrompt() {
-    val context = LocalContext.current; val updater = remember { AppUpdater.get(context) }; val state by updater.state.collectAsStateWithLifecycle()
-    if (state.prompt && state.release != null) ReleaseDialog(state.release!!,
+private val UpdateChannel.label: Int
+    get() = when (this) {
+        UpdateChannel.Stable -> R.string.update_channel_stable
+        UpdateChannel.Beta -> R.string.update_channel_beta
+        UpdateChannel.Alpha -> R.string.update_channel_alpha
+    }
+
+@Composable
+internal fun UpdateSettingsDialog(updater: AppUpdater, dismiss: () -> Unit) {
+    Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val view = LocalView.current
+        val dark = LocalDarkAppearance.current
+        LaunchedEffect(view, dark) {
+            (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                WindowCompat.enableEdgeToEdge(window)
+                if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+        }
+        Scaffold(
+            modifier = Modifier.fillMaxSize().testTag("app-update-screen"),
+            topBar = {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.update_title)) },
+                    navigationIcon = {
+                        IconButton(dismiss, Modifier.testTag("app-update-back")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    UpdateSettings(updater)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun UpdatePrompt(updater: AppUpdater = AppUpdater.get(LocalContext.current)) {
+    val state by updater.state.collectAsStateWithLifecycle()
+    val release = state.release
+    if (state.prompt && release != null) ReleaseDialog(release,
         confirm = { updater.dismissPrompt(); updater.requestDownload() }, dismiss = updater::dismissPrompt)
 }
+
 @Composable private fun ReleaseDialog(release: AppRelease, confirm: () -> Unit, dismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = dismiss,
@@ -95,7 +232,8 @@ object UpdateInstaller {
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                AssistantMarkdown(release.notes)
+                if (release.notes.isBlank()) Text(stringResource(R.string.upd_pol_no_release_notes))
+                else AssistantMarkdown(release.notes)
                 Text(
                     stringResource(R.string.update_download_hint, "%.1f".format(release.apk.size / 1048576.0)),
                     style = MaterialTheme.typography.bodySmall,

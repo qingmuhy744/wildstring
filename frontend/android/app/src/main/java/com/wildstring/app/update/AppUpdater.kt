@@ -16,8 +16,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class UpdatePhase { Idle, Checking, Available, Latest, Downloading, Verifying, Ready, Error, Cancelled }
-data class UpdateState(val phase: UpdatePhase = UpdatePhase.Idle, val release: AppRelease? = null, val message: String? = null,
-    val downloaded: Long = 0, val total: Long = 0, val checkedAt: Long = 0, val prompt: Boolean = false)
+data class UpdateState(
+    val phase: UpdatePhase = UpdatePhase.Idle,
+    val release: AppRelease? = null,
+    val message: String? = null,
+    val downloaded: Long = 0,
+    val total: Long = 0,
+    val checkedAt: Long = 0,
+    val prompt: Boolean = false,
+    val channel: UpdateChannel = UpdatePolicy.defaultChannel(BuildConfig.VERSION_NAME),
+) {
+    val isBusy: Boolean get() = phase == UpdatePhase.Checking || phase == UpdatePhase.Downloading || phase == UpdatePhase.Verifying
+}
 
 object ApkVerifier {
     @Suppress("DEPRECATION")
@@ -38,14 +48,15 @@ object ApkVerifier {
 }
 
 /** Application-scoped and independent from music servers and user accounts. */
-class AppUpdater private constructor(private val context: Context) {
+class AppUpdater internal constructor(
+    private val context: Context,
+    private val checkClient: ReleaseClient = ReleaseClient(),
+) {
     private val preferences = context.getSharedPreferences("app-updates", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val checkClient = ReleaseClient()
     private val downloadClient = ReleaseClient()
     private val mutable = MutableStateFlow(UpdateState())
     val state = mutable.asStateFlow()
-    private var checking: Job? = null
     @Volatile private var downloading = false
     @Volatile private var requested: AppRelease? = null
     private val directory = File(context.cacheDir, "updates")
@@ -54,38 +65,93 @@ class AppUpdater private constructor(private val context: Context) {
     init {
         // Incomplete or old APKs are not automatically installed or resumed after process death.
         directory.mkdirs(); directory.listFiles()?.forEach { it.delete() }
-        val saved = preferences.getString("metadata", null)
-        if (saved != null && System.currentTimeMillis() - preferences.getLong("checked", 0) < CACHE_TTL) runCatching { UpdatePolicy.release(saved) }.getOrNull()?.let { release ->
-            if (runCatching { UpdatePolicy.isNewer(release.version, BuildConfig.VERSION_NAME) }.getOrDefault(false)) mutable.value = UpdateState(UpdatePhase.Available, release, checkedAt = preferences.getLong("checked", 0))
-        }
+        val savedChannel = preferences.getString("channel", null)
+        val channel = UpdateChannel.entries.firstOrNull { it.name == savedChannel }
+            ?: UpdatePolicy.defaultChannel(BuildConfig.VERSION_NAME)
+        val cache = cacheFor(channel)
+        val checkedAt = cache.getLong("checked", 0)
+        val release = cache.getString("metadata", null)
+            ?.takeIf { System.currentTimeMillis() - checkedAt in 0 until CACHE_TTL }
+            ?.let { runCatching { UpdatePolicy.selectRelease(it, channel, BuildConfig.VERSION_NAME) }.getOrNull() }
+        mutable.value = UpdateState(
+            phase = if (release == null) UpdatePhase.Idle else UpdatePhase.Available,
+            release = release,
+            checkedAt = if (release == null) 0 else checkedAt,
+            channel = channel,
+        )
     }
-    fun checkAutomatically() { if (!BuildConfig.DEBUG) check(false) }
-    @Synchronized fun check(manual: Boolean = true) {
-        if (checking?.isActive == true || downloading || requested != null) return
-        val now = System.currentTimeMillis()
-        if (!manual && now - preferences.getLong("attempted", 0) in 0 until CHECK_INTERVAL) return
-        preferences.edit().putLong("attempted", now).apply()
+
+    private fun cacheFor(channel: UpdateChannel) =
+        if (channel == UpdateChannel.Stable) preferences
+        else context.getSharedPreferences("app-updates-${channel.name}", Context.MODE_PRIVATE)
+
+    @Synchronized fun selectChannel(channel: UpdateChannel) {
         val before = mutable.value
-        mutable.value = before.copy(phase = UpdatePhase.Checking, message = null)
-        checking = scope.launch {
+        if (before.isBusy || downloading || requested != null) return
+        preferences.edit().putString("channel", channel.name).apply()
+        if (before.channel == channel) return
+        val readyVersion = before.release?.version
+        if (before.phase == UpdatePhase.Ready && readyVersion != null && UpdatePolicy.accepts(channel, readyVersion)) {
+            mutable.value = before.copy(channel = channel, prompt = false)
+        } else {
+            ready.delete()
+            readyHash = null
+            mutable.value = UpdateState(channel = channel)
+        }
+        check()
+    }
+
+    fun checkAutomatically() { if (!BuildConfig.DEBUG) check(false) }
+
+    @Synchronized fun check(manual: Boolean = true) {
+        val before = mutable.value
+        if (before.isBusy || downloading || requested != null) return
+        val cache = cacheFor(before.channel)
+        val now = System.currentTimeMillis()
+        if (!manual && now - cache.getLong("attempted", 0) in 0 until CHECK_INTERVAL) return
+        cache.edit().putLong("attempted", now).apply()
+        mutable.value = before.copy(phase = UpdatePhase.Checking, message = null, prompt = false)
+        scope.launch {
             try {
                 checkClient.begin()
-                val metadata = checkClient.latest(preferences.getString("etag", null))
-                val text = metadata.body ?: preferences.getString("metadata", null) ?: throw UpdateFailure("release_invalid")
-                val release = UpdatePolicy.release(text)
+                val metadata = checkClient.metadata(before.channel, cache.getString("etag", null))
+                val body = metadata.body ?: cache.getString("metadata", null) ?: throw UpdateFailure("release_invalid")
+                val release = UpdatePolicy.selectRelease(body, before.channel, BuildConfig.VERSION_NAME)
                 val checkedAt = System.currentTimeMillis()
-                preferences.edit().putString("metadata", text).putString("etag", metadata.etag).putLong("checked", checkedAt).apply()
-                val newer = UpdatePolicy.isNewer(release.version, BuildConfig.VERSION_NAME)
-                mutable.value = UpdateState(if (newer) UpdatePhase.Available else UpdatePhase.Latest, if (newer) release else null,
-                    if (!newer) AppLanguage.string(R.string.app_upd_already_latest) else null, checkedAt = checkedAt,
-                    prompt = !manual && newer && preferences.getString("dismissed", null) != release.tag)
-            } catch (_: CancellationException) { throw CancellationException() }
-            catch (error: Exception) { mutable.value = before.copy(phase = UpdatePhase.Error, message = updateMessage(error)) }
+                cache.edit().putString("metadata", body).putString("etag", metadata.etag).putLong("checked", checkedAt).apply()
+                val keepReady = before.phase == UpdatePhase.Ready && release != null &&
+                    release.apk == before.release?.apk && release.checksums == before.release.checksums
+                if (!keepReady) {
+                    ready.delete()
+                    readyHash = null
+                }
+                val phase = when {
+                    keepReady -> UpdatePhase.Ready
+                    release != null -> UpdatePhase.Available
+                    else -> UpdatePhase.Latest
+                }
+                val message = when (phase) {
+                    UpdatePhase.Latest -> AppLanguage.string(R.string.app_upd_already_latest)
+                    UpdatePhase.Ready -> AppLanguage.string(R.string.app_upd_ready_confirm_install)
+                    else -> null
+                }
+                mutable.value = UpdateState(
+                    phase, release, message, checkedAt = checkedAt, channel = before.channel,
+                    prompt = !manual && !keepReady && release != null && cache.getString("dismissed", null) != release.tag,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val phase = if (before.phase == UpdatePhase.Ready) UpdatePhase.Ready else UpdatePhase.Error
+                mutable.value = before.copy(phase = phase, message = updateMessage(error), prompt = false)
+            }
         }
     }
+
     fun dismissPrompt() {
-        mutable.value.release?.let { preferences.edit().putString("dismissed", it.tag).apply() }
-        mutable.value = mutable.value.copy(prompt = false)
+        val state = mutable.value
+        state.release?.let { cacheFor(state.channel).edit().putString("dismissed", it.tag).apply() }
+        mutable.value = state.copy(prompt = false)
     }
     @Synchronized fun requestDownload() {
         val release = mutable.value.release ?: return
