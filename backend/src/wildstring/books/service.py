@@ -32,6 +32,7 @@ from wildstring.books.ebooks import (
     decode_text,
     normalized_image,
     parse_ebook,
+    read_epub_metadata,
     tag,
     txt_heading_level,
 )
@@ -157,11 +158,11 @@ def _audio_folder(root, directory):
 
 
 def _source_layout(
-    root: Path, suffixes: set[str], patterns: list[str]
+    root: Path, suffixes: set[str], patterns: list[str], *, start: Path | None = None
 ) -> tuple[dict[Path, list[Path]], set[Path]]:
     folders: dict[Path, list[Path]] = {}
     restricted_txt_dirs: set[Path] = set()
-    for folder, dirs, names in os.walk(root, followlinks=False):
+    for folder, dirs, names in os.walk(start or root, followlinks=False):
         directory = Path(folder)
         dirs[:] = sorted(
             name
@@ -198,6 +199,85 @@ def _scan_txt(root: Path, path: Path, ebook_sources, restricted_txt_dirs: set[Pa
     except (OSError, ValueError):
         return False
     return any(txt_heading_level(line.strip()) > 0 for line in text.splitlines())
+
+
+def _skipped_txt_preview(root, relative):
+    with open_source(root, relative) as stream:
+        stat = os.fstat(stream.fileno())
+        data = stream.read(TXT_SCAN_BYTES)
+    decoded = ""
+    with suppress(ValueError):
+        decoded = decode_text(data)[0]
+    return stat, decoded[:800], cleaned_preview(decoded)[:800]
+
+
+SKIPPED_TXT_UPSERT = """INSERT INTO book_scan_skipped_files
+    (id,library_id,book_id,source_root,source_path,relative_path,file_size,source_mtime_ns,
+     reason,status,preview_text,cleaned_preview,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,'txt_admission','pending',?,?,?)
+    ON CONFLICT(library_id,source_path) DO UPDATE SET
+        book_id=excluded.book_id, source_root=excluded.source_root, relative_path=excluded.relative_path,
+        file_size=excluded.file_size, source_mtime_ns=excluded.source_mtime_ns,
+        reason=excluded.reason, status='pending', preview_text=excluded.preview_text,
+        cleaned_preview=excluded.cleaned_preview, updated_at=excluded.updated_at
+    WHERE ? OR book_scan_skipped_files.file_size<>excluded.file_size
+       OR book_scan_skipped_files.source_mtime_ns<>excluded.source_mtime_ns
+       OR (book_scan_skipped_files.status='pending' AND book_scan_skipped_files.book_id IS NOT excluded.book_id)"""
+
+
+def _series_layout(folders):
+    volumes = {
+        (root, directory): series
+        for root, directory in folders
+        if directory != root
+        and (
+            series := _series_volume(
+                directory,
+                parent=directory.parent if directory.parent != root else None,
+            )
+        )
+    }
+    # Fallback for numbered sibling folders (e.g. "01 七星鲁王宫", "02 秦岭神树") under a shared series parent.
+    numbered_by_parent: dict[tuple[Path, Path], list[tuple[Path, int]]] = {}
+    for root, directory in folders:
+        if directory == root or directory.parent == root or (root, directory) in volumes:
+            continue
+        normalized_name = unicodedata.normalize("NFKC", directory.name).strip()
+        if sibling_match := re.match(r"([1-9]\d{0,2}|0[1-9]\d?)[\s._·-]+.+", normalized_name):
+            numbered_by_parent.setdefault((root, directory.parent), []).append(
+                (directory, int(sibling_match[1]))
+            )
+    for (root, parent), items in numbered_by_parent.items():
+        if len(items) >= 2:
+            for directory, idx in items:
+                volumes[root, directory] = (parent.name.strip(), idx)
+    series_by_parent: dict[tuple[Path, Path], set[str]] = {}
+    for (root, directory), series in volumes.items():
+        series_by_parent.setdefault((root, directory.parent), set()).add(series[0])
+    return volumes, series_by_parent
+
+
+def _series_defaults(source_root, directory, volumes, series_by_parent, ebooks):
+    defaults = {}
+    if series := volumes.get((source_root, directory)):
+        defaults = {"series_name": series[0], "series_index": series[1]}
+    else:
+        parent_series = series_by_parent.get((source_root, directory), set())
+        for path in ebooks:
+            stem_key = normalize(path.stem)
+            matched_series = next(
+                (
+                    name
+                    for name in sorted(parent_series)
+                    if stem_key == normalize(name)
+                    or (directory != source_root and stem_key.startswith(normalize(name)))
+                ),
+                None,
+            )
+            if matched_series:
+                defaults = {"series_name": matched_series}
+                break
+    return defaults
 
 
 def _disc_number(path):
@@ -453,7 +533,7 @@ class Books:
         allow_auto_pair: bool = True,
         extract_cover: bool = True,
         remote=None,
-        repair=False,
+        repair_metadata=None,
     ):
         suffix = Path(name).suffix.lower()
         value = digest(source)
@@ -516,7 +596,7 @@ class Books:
                         and prev_ebook["source_path"] != source_path
                     ):
                         raise HTTPException(409, "book_ebook_already_attached")
-                    if repair and prev_ebook["sha256"] != value:
+                    if repair_metadata is not None and prev_ebook["sha256"] != value:
                         raise HTTPException(409, "book_repair_source_changed")
                     if (
                         suffix == ".txt"
@@ -546,9 +626,12 @@ class Books:
                        VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?)
                        ON CONFLICT(id) DO UPDATE SET
                          has_ebook=1,
-                         publisher=COALESCE(NULLIF(books.publisher,''), excluded.publisher),
-                         language=COALESCE(NULLIF(books.language,''), excluded.language),
-                         description=COALESCE(NULLIF(books.description,''), excluded.description),
+                         publisher=CASE WHEN ? THEN books.publisher ELSE
+                           COALESCE(NULLIF(books.publisher,''), excluded.publisher) END,
+                         language=CASE WHEN ? THEN books.language ELSE
+                           COALESCE(NULLIF(books.language,''), excluded.language) END,
+                         description=CASE WHEN ? THEN books.description ELSE
+                           COALESCE(NULLIF(books.description,''), excluded.description) END,
                          updated_at=excluded.updated_at""",
                     (
                         book_id,
@@ -563,6 +646,7 @@ class Books:
                         pair_key,
                         stamp,
                         stamp,
+                        *((repair_metadata is not None,) * 3),
                     ),
                 )
                 db.execute(
@@ -608,7 +692,24 @@ class Books:
                 self._save_cover(root, book_id, metadata["cover_bytes"])
             except Exception:
                 logger.warning("Failed to save embedded cover for book %s", book_id, exc_info=True)
+        if repair_metadata is not None:
+            fallback = Path(name).stem if source_path else None
+            repair_metadata[book_id] = self.ebook_metadata_fields(metadata, fallback)
         return book_id
+
+    @staticmethod
+    def ebook_metadata_fields(metadata, fallback):
+        title = metadata.get("title")
+        title = title if clean_text(title) else fallback
+        fields = {"title": title} if title else {}
+        if authors := [name for name in metadata.get("authors", []) if clean_text(name)]:
+            fields["authors_json"] = json.dumps(authors, ensure_ascii=False)
+        fields.update(
+            (field, value)
+            for field in ("publisher", "language", "description")
+            if clean_text(value := metadata.get(field))
+        )
+        return fields
 
     def update_audio_chapters(self, db, book_id, updates):
         chapters = {
@@ -765,6 +866,7 @@ class Books:
         extract_cover: bool = True,
         remote=None,
         repair=False,
+        repair_metadata=None,
         grouped_discs=False,
         combine_books=(),
     ):
@@ -1133,35 +1235,11 @@ class Books:
                         stamp,
                     ),
                 )
-                if repair or narrators:
+                if not repair and narrators:
                     book = db.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
-                    protected = set(json.loads(book["locked_fields_json"])) | set(
-                        json.loads(book["overrides_json"])
-                    )
-                    fields = (
-                        {"narrators_json": json.dumps(narrators, ensure_ascii=False)}
-                        if narrators
-                        else {}
-                    )
-                    if repair and not book["has_ebook"]:
-                        fields |= {
-                            "title": title,
-                            "authors_json": json.dumps(authors, ensure_ascii=False),
-                        }
-                    if not repair and book["narrators_json"] != "[]":
-                        fields.pop("narrators_json", None)
-                    fields = {
-                        key: value
-                        for key, value in fields.items()
-                        if key.removesuffix("_json") not in protected
-                    }
-                    if "title" in fields:
-                        fields["sort_title"] = normalize(title)
-                    if fields:
-                        assignments = ",".join(f"{key}=?" for key in fields)
-                        db.execute(
-                            f"UPDATE books SET {assignments} WHERE id=?",  # nosec B608
-                            (*fields.values(), book_id),
+                    if book["narrators_json"] == "[]":
+                        self.write_metadata_fields(
+                            db, book, {"narrators_json": json.dumps(narrators, ensure_ascii=False)}
                         )
                 db.execute(
                     """INSERT INTO book_audiobooks(id,book_id,is_multi_file,total_duration_ms,chapter_count,
@@ -1280,7 +1358,74 @@ class Books:
                 logger.warning(
                     "Failed to save embedded cover for audiobook %s", book_id, exc_info=True
                 )
+        if repair_metadata is not None:
+            repair_metadata[book_id] = {
+                "title": title or title_default,
+                "authors_json": json.dumps(authors, ensure_ascii=False),
+                "narrators_json": json.dumps(narrators, ensure_ascii=False),
+            }
         return book_id
+
+    @staticmethod
+    def write_metadata_fields(db, book, fields):
+        protected = set(json.loads(book["locked_fields_json"])) | set(
+            json.loads(book["overrides_json"] or "{}")
+        )
+        fields = {
+            key: value
+            for key, value in fields.items()
+            if key not in protected and key.removesuffix("_json") not in protected
+        }
+        if "title" in fields and "sort_title" not in protected:
+            fields["sort_title"] = normalize(fields["title"]) or fields["title"]
+        if fields:
+            columns = ",".join(f"{key}=?" for key in fields)
+            db.execute(
+                f"UPDATE books SET {columns} WHERE id=?",  # nosec B608
+                (*fields.values(), book["id"]),
+            )
+
+    def repair_metadata(
+        self, library, book_id, audio_fields, ebook_fields, folders, *, restore_chapters=False
+    ):
+        managed = Path(library["managed_root"])
+        with self.database.connect(write=True) as db:
+            book = db.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone()
+            ebook = db.execute("SELECT * FROM book_ebooks WHERE book_id=?", (book_id,)).fetchone()
+            # A failed carrier repair leaves the previous metadata intact.
+            if book is None or (book["has_audiobook"] and audio_fields is None):
+                return 0
+            if ebook and ebook_fields is None:
+                metadata = {}
+                if ebook["format"] == "epub":
+                    with open_source(managed, Path(ebook["managed_path"])) as stream:
+                        metadata = read_epub_metadata(stream)
+                fallback = (
+                    Path(ebook["source_path"]).stem
+                    if ebook["source_path"]
+                    else (audio_fields or book)["title"]
+                )
+                ebook_fields = self.ebook_metadata_fields(metadata, fallback)
+            fields = dict.fromkeys(key for key in BOOK_TEXT if key not in {"title", "sort_title"})
+            fields.update(series_index=None, published_year=None, title=book["title"])
+            fields.update(dict.fromkeys(BOOK_ARRAY.values(), "[]"))
+            fields.update(audio_fields or {})
+            fields.update(ebook_fields or {})
+            self.write_metadata_fields(db, book, fields)
+
+        for (root, folder), defaults in sorted(folders.items()):
+            self.directory_metadata(library, book_id, root, folder.relative_to(root), defaults)
+        return sum(
+            restore_book(
+                self.database,
+                managed,
+                book_id,
+                root,
+                folder.relative_to(root),
+                restore_chapters=restore_chapters,
+            )
+            for root, folder in sorted(folders)
+        )
 
     def directory_metadata(self, library, book_id, root, folder, defaults=None):
         metadata = dict(defaults or {})
@@ -1396,26 +1541,11 @@ class Books:
         if fields:
             with self.database.connect(write=True) as db:
                 book = db.execute(
-                    "SELECT locked_fields_json, overrides_json FROM books WHERE id=?", (book_id,)
+                    "SELECT id, locked_fields_json, overrides_json FROM books WHERE id=?",
+                    (book_id,),
                 ).fetchone()
-                if book is None:
-                    return
-                locked = set(json.loads(book["locked_fields_json"])) | set(
-                    json.loads(book["overrides_json"] or "{}")
-                )
-                fields = {
-                    key: value
-                    for key, value in fields.items()
-                    if key not in locked and key.removesuffix("_json") not in locked
-                }
-                if "title" in fields:
-                    fields["sort_title"] = normalize(fields["title"])
-                if fields:
-                    columns = ",".join(f"{key}=?" for key in fields)
-                    db.execute(
-                        f"UPDATE books SET {columns} WHERE id=?",  # nosec B608
-                        (*fields.values(), book_id),
-                    )
+                if book is not None:
+                    self.write_metadata_fields(db, book, fields)
 
     def apply_import_metadata(self, library, book_id, root, folder):
         directory = root / folder
@@ -1714,10 +1844,19 @@ class Books:
                 row[0]
                 for row in db.execute(
                     """SELECT f.source_path FROM book_audiobook_files f JOIN books b ON b.id=f.book_id
-                   WHERE b.library_id=? AND f.book_id<>?""",
+                   WHERE b.library_id=? AND f.book_id<>? AND f.source_path IS NOT NULL""",
                     (identity, book_id),
                 )
             }
+
+            other_ebooks = [
+                Path(row[0])
+                for row in db.execute(
+                    """SELECT e.source_path FROM book_ebooks e JOIN books b ON b.id=e.book_id
+                       WHERE b.library_id=? AND b.id<>? AND e.source_path IS NOT NULL""",
+                    (identity, book_id),
+                )
+            ]
 
         def source(path):
             match = next((root for root in roots if path.is_relative_to(root)), None)
@@ -1726,6 +1865,7 @@ class Books:
             return match
 
         metadata_folders = []
+        repair_audio, repair_ebooks = {}, {}
         audio_relatives = []
         patterns = json.loads(library["ignore_patterns_json"])
         if audio:
@@ -1765,6 +1905,7 @@ class Books:
                 folder.name,
                 book_id=book_id,
                 repair=True,
+                repair_metadata=repair_audio,
                 extract_cover=False,
                 grouped_discs=any(file.parent != folder for file in files),
             )
@@ -1788,29 +1929,102 @@ class Books:
                     ebook["source_path"],
                     book_id,
                     extract_cover=False,
-                    repair=True,
+                    repair_metadata=repair_ebooks,
                 )
 
-        for root, folder in metadata_folders:
-            relative = folder.relative_to(root)
-            parent = folder.parent if folder.parent != root else None
-            series = _series_volume(folder, parent=parent) if folder != root else None
-            defaults = {"series_name": series[0], "series_index": series[1]} if series else {}
-            self.directory_metadata(library, book_id, root, relative, defaults)
+        ebook_paths = [Path(ebook["source_path"])] if ebook and ebook["source_path"] else []
+        candidates = set(metadata_folders)
+        for root, _ in metadata_folders:
+            candidates.update(
+                (root, _audio_folder(root, path.parent))
+                for path in map(Path, other_audio)
+                if path.is_relative_to(root) and not ignored_path(path.relative_to(root), patterns)
+            )
+            candidates.update(
+                (root, path.parent)
+                for path in other_ebooks
+                if path.is_relative_to(root) and not ignored_path(path.relative_to(root), patterns)
+            )
+        volumes, series_by_parent = _series_layout(candidates)
+        folders = {
+            (root, folder): _series_defaults(
+                root,
+                folder,
+                volumes,
+                series_by_parent,
+                (path for path in ebook_paths if path.parent == folder),
+            )
+            for root, folder in metadata_folders
+        }
+        self.repair_metadata(
+            library, book_id, repair_audio.get(book_id), repair_ebooks.get(book_id), folders
+        )
         if metadata_folders:
             root, folder = metadata_folders[0]
             self._apply_folder_cover(
                 managed, book_id, root, folder.relative_to(root), patterns=patterns, refresh=True
             )
-            paths = [Path(ebook["source_path"])] if ebook and ebook["source_path"] else []
             self._apply_embedded_cover(
                 managed,
                 book_id,
                 root,
                 audio_relatives,
-                [path for path in paths if path.is_relative_to(root)],
+                [path for path in ebook_paths if path.is_relative_to(root)],
             )
         export_books(self.database, managed, identity, book_id)
+
+    @staticmethod
+    def requeue_removed_txt(db, library, ebook):
+        if ebook["format"] != "txt" or not ebook["source_path"]:
+            return False
+        path = Path(ebook["source_path"])
+        roots = [
+            Path(row[0])
+            for row in db.execute(
+                "SELECT root FROM book_library_sources WHERE library_id=?", (library["id"],)
+            )
+        ]
+        root = max(
+            (root for root in roots if path.is_relative_to(root)),
+            key=lambda p: len(p.parts),
+            default=None,
+        )
+        if root is None:
+            return False
+        relative = path.relative_to(root)
+        patterns = json.loads(library["ignore_patterns_json"])
+        if (
+            not relative.parts
+            or any(part.startswith(".") for part in relative.parts)
+            or path.name.casefold() in METADATA_TEXT_NAMES
+            or ignored_path(relative, patterns)
+        ):
+            return False
+        try:
+            stat, preview, cleaned = _skipped_txt_preview(root, relative)
+        except OSError:
+            return False
+        _, restricted = _source_layout(root, BOOK_AUDIO_SUFFIXES, patterns, start=path.parent)
+        if _scan_txt(root, path, (), restricted):
+            return False
+        db.execute(
+            SKIPPED_TXT_UPSERT,
+            (
+                uuid4().hex,
+                library["id"],
+                ebook["book_id"],
+                str(root),
+                str(path),
+                relative.as_posix(),
+                stat.st_size,
+                stat.st_mtime_ns,
+                preview,
+                cleaned,
+                time.time(),
+                True,
+            ),
+        )
+        return True
 
     def _update_skipped_files(
         self, library_id, previous, skipped_files, scanned_roots, ebook_sources, audio_sources
@@ -1830,16 +2044,9 @@ class Books:
         for root, path in skipped_files:
             relative = path.relative_to(root)
             try:
-                with open_source(root, relative) as stream:
-                    stat = os.fstat(stream.fileno())
-                    data = stream.read(TXT_SCAN_BYTES)
+                stat, preview, cleaned = _skipped_txt_preview(root, relative)
             except OSError:
                 continue
-            decoded = ""
-            with suppress(ValueError):
-                decoded = decode_text(data)[0]
-            preview = decoded[:800]
-            cleaned = cleaned_preview(decoded)[:800]
             candidates = owners.get(path.parent, set()) | owners.get(
                 _audio_folder(root, path.parent), set()
             )
@@ -1856,6 +2063,7 @@ class Books:
                     preview,
                     cleaned,
                     time.time(),
+                    False,
                 )
             )
             seen.add(str(path))
@@ -1875,18 +2083,7 @@ class Books:
                 )
             }
             db.executemany(
-                """INSERT INTO book_scan_skipped_files
-                   (id,library_id,book_id,source_root,source_path,relative_path,file_size,source_mtime_ns,
-                    reason,status,preview_text,cleaned_preview,updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,'txt_admission','pending',?,?,?)
-                   ON CONFLICT(library_id,source_path) DO UPDATE SET
-                       book_id=excluded.book_id, file_size=excluded.file_size,
-                       source_mtime_ns=excluded.source_mtime_ns, status='pending',
-                       preview_text=excluded.preview_text, cleaned_preview=excluded.cleaned_preview,
-                       updated_at=excluded.updated_at
-                   WHERE book_scan_skipped_files.file_size<>excluded.file_size
-                      OR book_scan_skipped_files.source_mtime_ns<>excluded.source_mtime_ns
-                      OR (book_scan_skipped_files.status='pending' AND book_scan_skipped_files.book_id IS NOT excluded.book_id)""",
+                SKIPPED_TXT_UPSERT,
                 [
                     row
                     for row in rows
@@ -2049,40 +2246,12 @@ class Books:
                                 0
                             ].extend(audio)
 
-                volumes = {
-                    (root, directory): series
-                    for root, directory in folder_items
-                    if directory != root
-                    and (
-                        series := _series_volume(
-                            directory,
-                            parent=directory.parent if directory.parent != root else None,
-                        )
-                    )
-                }
-                # Fallback for numbered sibling folders (e.g. "01 七星鲁王宫", "02 秦岭神树") under a shared series parent.
-                numbered_by_parent: dict[tuple[Path, Path], list[tuple[Path, int]]] = {}
-                for root, directory in folder_items:
-                    if (
-                        directory == root
-                        or directory.parent == root
-                        or (root, directory) in volumes
-                    ):
-                        continue
-                    normalized_name = unicodedata.normalize("NFKC", directory.name).strip()
-                    if sibling_match := re.match(
-                        r"([1-9]\d{0,2}|0[1-9]\d?)[\s._·-]+.+", normalized_name
-                    ):
-                        numbered_by_parent.setdefault((root, directory.parent), []).append(
-                            (directory, int(sibling_match[1]))
-                        )
-                for (root, parent), items in numbered_by_parent.items():
-                    if len(items) >= 2:
-                        for directory, idx in items:
-                            volumes[root, directory] = (parent.name.strip(), idx)
-                series_by_parent: dict[tuple[Path, Path], set[str]] = {}
-                for (root, directory), series in volumes.items():
-                    series_by_parent.setdefault((root, directory.parent), set()).add(series[0])
+                volumes, series_by_parent = _series_layout(folder_items)
+                repair_audio = {} if repair else None
+                repair_ebooks = {} if repair else None
+                repair_folders = {}
+                existing_audio_books = set(audio_sources.values()) if repair else set()
+                failed_metadata = set()
 
                 managed_root = Path(library["managed_root"])
                 for (source_root, directory), (audio, ebooks) in folder_items.items():
@@ -2126,6 +2295,7 @@ class Books:
                                 allow_auto_pair=len(ebooks) == 0,
                                 extract_cover=False,
                                 repair=repair,
+                                repair_metadata=repair_audio,
                                 combine_books=retired,
                                 grouped_discs=any(
                                     (source_root / rel).parent != directory for rel in audio
@@ -2149,6 +2319,7 @@ class Books:
                         ) as exc:
                             record_failure(exc)
                             imported.update(dir_audio_books)
+                            failed_metadata.update(dir_audio_books)
                             if retired:
                                 audio_book = None
                     elif audio_book is not None:
@@ -2181,7 +2352,7 @@ class Books:
                                     target_book,
                                     allow_auto_pair=(target_book is None and len(ebooks) == 1),
                                     extract_cover=False,
-                                    repair=repair,
+                                    repair_metadata=repair_ebooks,
                                 )
                             imported.add(book_id)
                             ebook_sources[key_str] = book_id
@@ -2199,34 +2370,24 @@ class Books:
                             SourceChangedError,
                         ) as exc:
                             record_failure(exc)
+                            if existing_ebook is not None:
+                                failed_metadata.add(existing_ebook)
 
                     for book_id in imported:
                         if book_id in newly_paired:
                             updated += 1
-                        defaults = {}
-                        if series := volumes.get((source_root, directory)):
-                            defaults = {"series_name": series[0], "series_index": series[1]}
-                        else:
-                            parent_series = series_by_parent.get((source_root, directory), set())
-                            for path in ebooks:
-                                if ebook_sources.get(str(path)) != book_id:
-                                    continue
-                                stem_key = normalize(path.stem)
-                                matched_series = next(
-                                    (
-                                        name
-                                        for name in parent_series
-                                        if stem_key == normalize(name)
-                                        or (
-                                            directory != source_root
-                                            and stem_key.startswith(normalize(name))
-                                        )
-                                    ),
-                                    None,
-                                )
-                                if matched_series:
-                                    defaults = {"series_name": matched_series}
-                                    break
+                        defaults = _series_defaults(
+                            source_root,
+                            directory,
+                            volumes,
+                            series_by_parent,
+                            (path for path in ebooks if ebook_sources.get(str(path)) == book_id),
+                        )
+                        if repair:
+                            repair_folders.setdefault(book_id, {})[source_root, directory] = (
+                                defaults
+                            )
+                            continue
                         self.directory_metadata(library, book_id, source_root, dir_rel, defaults)
                         if restore_book(
                             self.database,
@@ -2243,8 +2404,6 @@ class Books:
                         self._apply_embedded_cover(
                             managed_root, book_id, source_root, audio, ebooks
                         )
-                        if repair:
-                            export_books(self.database, managed_root, identity, book_id)
                     publish_progress()
 
                 self._update_skipped_files(
@@ -2253,13 +2412,16 @@ class Books:
 
                 if repair:
                     with self.database.connect(scoped=False) as db:
-                        managed_txt = db.execute(
-                            """SELECT e.book_id,e.managed_path,e.link_mode FROM book_ebooks e
+                        managed_ebooks = db.execute(
+                            """SELECT e.book_id,e.managed_path,e.link_mode,e.format FROM book_ebooks e
                                JOIN books b ON b.id=e.book_id
-                               WHERE b.library_id=? AND e.format='txt' AND e.source_path IS NULL""",
+                               WHERE b.library_id=? AND e.source_path IS NULL""",
                             (identity,),
                         ).fetchall()
-                    for entry in managed_txt:
+                    for entry in managed_ebooks:
+                        repair_folders.setdefault(entry["book_id"], {})
+                        if entry["format"] != "txt":
+                            continue
                         scanned += 1
                         try:
                             path = Path(entry["managed_path"])
@@ -2271,13 +2433,40 @@ class Books:
                                     entry["link_mode"],
                                     book_id=entry["book_id"],
                                     extract_cover=False,
-                                    repair=True,
+                                    repair_metadata=repair_ebooks,
                                 )
                             updated += 1
-                            export_books(self.database, managed_root, identity, entry["book_id"])
                         except (OSError, ValueError, HTTPException) as exc:
                             record_failure(exc)
+                            failed_metadata.add(entry["book_id"])
                         publish_progress()
+                    for book_id, folders in repair_folders.items():
+                        if book_id in failed_metadata:
+                            continue
+                        try:
+                            sidecars_applied += self.repair_metadata(
+                                library,
+                                book_id,
+                                repair_audio.get(book_id),
+                                repair_ebooks.get(book_id),
+                                folders,
+                                restore_chapters=book_id not in existing_audio_books,
+                            )
+                            for source_root, directory in sorted(folders):
+                                audio, ebooks = folder_items[source_root, directory]
+                                self._apply_folder_cover(
+                                    managed_root,
+                                    book_id,
+                                    source_root,
+                                    directory.relative_to(source_root),
+                                    patterns=patterns,
+                                )
+                                self._apply_embedded_cover(
+                                    managed_root, book_id, source_root, audio, ebooks
+                                )
+                            export_books(self.database, managed_root, identity, book_id)
+                        except (OSError, ValueError, HTTPException) as exc:
+                            record_failure(exc)
 
                 # Recover untracked book folders inside managed_root that already carry .wildstring/.
                 if managed_root.is_dir() and not managed_root.is_symlink():

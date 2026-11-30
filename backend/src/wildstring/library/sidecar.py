@@ -1087,11 +1087,15 @@ def restore_book(database, library_root, book_id, source_root, folder, *, restor
                 continue
             if key not in protected and clean_text(manifest.get(key)):
                 fields[key] = manifest[key]
-        if "title" in fields:
-            fields["sort_title"] = normalize(fields["title"])
+        if "title" in fields and "sort_title" not in protected:
+            fields["sort_title"] = normalize(fields["title"]) or fields["title"]
         for key, column in BOOK_ARRAY.items():
             value = manifest.get(key)
-            if key not in protected and isinstance(value, list) and all(map(clean_text, value)):
+            if (
+                {key, column}.isdisjoint(protected)
+                and isinstance(value, list)
+                and all(map(clean_text, value))
+            ):
                 fields[column] = json.dumps(value, ensure_ascii=False)
         for key in ("series_index", "published_year"):
             value = manifest.get(key)
