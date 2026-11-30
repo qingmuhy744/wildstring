@@ -278,9 +278,8 @@ export function MusicUploader({
       <input
         ref={folderInputRef}
         type="file"
-        // @ts-expect-error webkitdirectory is standard in Chromium/Safari/Firefox
         webkitdirectory=""
-        directory=""
+        {...({ directory: '' } as { directory?: string })}
         multiple
         style={{ display: 'none' }}
         onChange={(e) => {
