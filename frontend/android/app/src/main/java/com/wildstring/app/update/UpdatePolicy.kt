@@ -1,8 +1,11 @@
 package com.wildstring.app.update
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
-import com.wildstring.app.AppLanguage
-import com.wildstring.app.R
+import com.google.gson.JsonPrimitive
 import java.io.File
 import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -12,60 +15,124 @@ data class AppRelease(val version: String, val tag: String, val notes: String, v
 data class PackageIdentity(val name: String, val versionCode: Long, val versionName: String, val certificates: Set<String>)
 class UpdateFailure(val reason: String) : Exception(reason)
 
-/** Only this repository's universal, stable, release-signed APK is an update candidate. */
+enum class UpdateChannel { Stable, Beta, Alpha }
+
+/** Update candidates are universal release APKs published by the official repository. */
 object UpdatePolicy {
     const val REPOSITORY = "https://github.com/qingmuhy744/wildstring"
     const val LATEST = "https://api.github.com/repos/qingmuhy744/wildstring/releases/latest"
+    const val RELEASES = "https://api.github.com/repos/qingmuhy744/wildstring/releases?per_page=30"
     const val MAX_APK = 200L * 1024 * 1024
-    const val MAX_METADATA = 1024L * 1024
-    private val versionPattern = Regex("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$")
-    private val installedPattern = Regex("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-(dev|alpha|beta|rc)\\.(0|[1-9][0-9]{0,8}))?$")
-    fun version(value: String): List<Int> {
-        if (!versionPattern.matches(value)) throw UpdateFailure("release_invalid")
-        return value.split('.').map(String::toInt)
+    const val MAX_METADATA = 2L * 1024 * 1024
+    const val MAX_CHECKSUMS = 128L * 1024
+
+    private enum class Stage(val channel: UpdateChannel?) {
+        Dev(null), Alpha(UpdateChannel.Alpha), Beta(UpdateChannel.Beta), Rc(UpdateChannel.Beta), Stable(UpdateChannel.Stable)
     }
-    private fun installedVersion(value: String): Pair<List<Int>, Boolean> {
-        val match = installedPattern.matchEntire(value) ?: throw UpdateFailure("release_invalid")
-        val numbers = listOf(match.groupValues[1].toInt(), match.groupValues[2].toInt(), match.groupValues[3].toInt())
-        return numbers to match.groupValues[4].isNotEmpty()
+
+    private const val NUMBER = "(0|[1-9][0-9]*)"
+    private val versionPattern = Regex("$NUMBER\\.$NUMBER\\.$NUMBER(?:-(dev|alpha|beta|rc)\\.$NUMBER)?")
+    private val digestPattern = Regex("sha256:[a-fA-F0-9]{64}")
+    private val numberOrder = compareBy<String>({ it.length }, { it })
+
+    private data class Version(val major: String, val minor: String, val patch: String, val stage: Stage, val serial: String) : Comparable<Version> {
+        override fun compareTo(other: Version): Int =
+            compareValuesBy(this, other, numberOrder, Version::major).takeIf { it != 0 }
+                ?: compareValuesBy(this, other, numberOrder, Version::minor).takeIf { it != 0 }
+                ?: compareValuesBy(this, other, numberOrder, Version::patch).takeIf { it != 0 }
+                ?: stage.compareTo(other.stage).takeIf { it != 0 }
+                ?: numberOrder.compare(serial, other.serial)
     }
-    fun isNewer(next: String, current: String): Boolean {
-        val a = version(next)
-        val (b, currentIsPrerelease) = installedVersion(current)
-        for (i in 0..2) if (a[i] != b[i]) return a[i] > b[i]
-        return currentIsPrerelease
+
+    private fun parse(version: String): Version? {
+        val (major, minor, patch, label, serial) = versionPattern.matchEntire(version)?.destructured ?: return null
+        val stage = when (label) {
+            "dev" -> Stage.Dev
+            "alpha" -> Stage.Alpha
+            "beta" -> Stage.Beta
+            "rc" -> Stage.Rc
+            else -> Stage.Stable
+        }
+        return Version(major, minor, patch, stage, serial)
     }
-    fun release(json: String): AppRelease {
-        try {
-            val root = JsonParser.parseString(json).asJsonObject
-            if (root["draft"].asBoolean || root["prerelease"].asBoolean) throw UpdateFailure("release_unstable")
-            val tag = root["tag_name"].asString
-            if (!tag.startsWith("v")) throw UpdateFailure("release_invalid")
-            val value = tag.substring(1); version(value)
-            val assets = root["assets"].asJsonArray
-            fun asset(name: String, maximum: Long): ReleaseAsset {
-                val matching = assets.map { it.asJsonObject }.filter { it["name"].asString == name }
-                if (matching.size != 1) throw UpdateFailure("asset_missing")
-                val item = matching.single(); val size = item["size"].asLong
-                val url = item["browser_download_url"].asString
-                if (size !in 1..maximum || item["state"]?.asString != "uploaded" || url != "$REPOSITORY/releases/download/$tag/$name") throw UpdateFailure("asset_invalid")
-                val digest = item["digest"]?.takeUnless { it.isJsonNull }?.asString
-                if (digest != null && !Regex("sha256:[a-fA-F0-9]{64}").matches(digest)) throw UpdateFailure("asset_invalid")
-                return ReleaseAsset(name, url, size, digest?.removePrefix("sha256:")?.lowercase())
+
+    fun defaultChannel(versionName: String): UpdateChannel {
+        val version = parse(versionName) ?: return UpdateChannel.Stable
+        return version.stage.channel ?: UpdateChannel.Alpha
+    }
+
+    fun accepts(channel: UpdateChannel, version: String): Boolean =
+        parse(version)?.stage?.channel?.let { it <= channel } ?: false
+
+    fun isNewer(next: String, current: String): Boolean =
+        (parse(next) ?: throw UpdateFailure("release_invalid")) > (parse(current) ?: throw UpdateFailure("release_invalid"))
+
+    private fun JsonObject.stringField(name: String): String? =
+        (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.asString
+
+    private fun assetUrl(tag: String, name: String) = "$REPOSITORY/releases/download/$tag/$name"
+
+    fun selectRelease(json: String, channel: UpdateChannel, installed: String): AppRelease? {
+        val current = parse(installed) ?: throw UpdateFailure("release_invalid")
+        val root = try {
+            JsonParser.parseString(json)
+        } catch (_: JsonParseException) {
+            throw UpdateFailure("release_invalid")
+        }
+        val stable = channel == UpdateChannel.Stable
+        val releases: Iterable<JsonElement> = when {
+            stable && root.isJsonObject -> listOf(root)
+            !stable && root.isJsonArray -> root.asJsonArray
+            else -> throw UpdateFailure("release_invalid")
+        }
+
+        var foundNewer = false
+        var selected: AppRelease? = null
+        var selectedVersion = current
+        for (element in releases) {
+            val release = element as? JsonObject ?: continue
+            val tag = release.stringField("tag_name").orEmpty()
+            val name = tag.removePrefix("v")
+            val version = if (tag.startsWith("v")) parse(name) else null
+            val minimumChannel = version?.stage?.channel
+            if (version == null || minimumChannel == null || minimumChannel > channel ||
+                release["draft"] != JsonPrimitive(false) || release["prerelease"] != JsonPrimitive(version.stage != Stage.Stable)
+            ) {
+                if (stable) throw UpdateFailure("release_invalid")
+                continue
             }
-            return AppRelease(value, tag, root["body"]?.takeUnless { it.isJsonNull }?.asString?.take(16000) ?: AppLanguage.string(R.string.upd_pol_no_release_notes),
-                asset("wildstring-$value-release.apk", MAX_APK), asset("SHA256SUMS", 128 * 1024))
-        } catch (error: UpdateFailure) { throw error }
-        catch (_: Exception) { throw UpdateFailure("release_invalid") }
+            if (version <= selectedVersion) continue
+            foundNewer = true
+            val assets = release["assets"]?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
+            val apk = readAsset(assets, tag, "wildstring-$name-release.apk", MAX_APK) ?: continue
+            val checksums = readAsset(assets, tag, "SHA256SUMS", MAX_CHECKSUMS) ?: continue
+            selected = AppRelease(name, tag, release.stringField("body").orEmpty().take(16000), apk, checksums)
+            selectedVersion = version
+        }
+        if (foundNewer && selected == null) throw UpdateFailure("asset_missing")
+        return selected
     }
+
+    private fun readAsset(assets: JsonArray, tag: String, name: String, maximum: Long): ReleaseAsset? {
+        val item = assets.filterIsInstance<JsonObject>().singleOrNull { it.stringField("name") == name } ?: return null
+        val size = (item["size"] as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toLongOrNull() ?: return null
+        val url = item.stringField("browser_download_url") ?: return null
+        if (size !in 1..maximum || item.stringField("state") != "uploaded" || url != assetUrl(tag, name)) return null
+        val digest = item["digest"]?.takeUnless { it.isJsonNull }
+        if (digest != null && (digest !is JsonPrimitive || !digest.isString || !digestPattern.matches(digest.asString))) return null
+        return ReleaseAsset(name, url, size, digest?.asString?.removePrefix("sha256:")?.lowercase())
+    }
+
     fun allowedUrl(value: String, asset: ReleaseAsset?): Boolean {
+        if (asset == null) return value == LATEST || value == RELEASES
         val url = value.toHttpUrlOrNull() ?: return false
         if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null) return false
-        if (asset == null) return value == LATEST
         val original = asset.url.toHttpUrlOrNull() ?: return false
         val tag = original.pathSegments.getOrNull(4) ?: return false
         val releaseVersion = tag.removePrefix("v")
-        if (!tag.startsWith("v") || !versionPattern.matches(releaseVersion) || asset.name !in setOf("SHA256SUMS", "wildstring-$releaseVersion-release.apk") || asset.url != "$REPOSITORY/releases/download/$tag/${asset.name}") return false
+        if (!tag.startsWith("v") || !accepts(UpdateChannel.Alpha, releaseVersion) ||
+            asset.name !in setOf("SHA256SUMS", "wildstring-$releaseVersion-release.apk") || asset.url != assetUrl(tag, asset.name)
+        ) return false
         if (url.host == "github.com") return value == asset.url
         return url.host in setOf("release-assets.githubusercontent.com", "github-releases.githubusercontent.com", "objects.githubusercontent.com")
     }

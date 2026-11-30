@@ -272,6 +272,11 @@
     <string name="update_permission">请允许此应用安装更新，返回后再次点击“安装更新”。</string>
     <string name="update_system_confirm">请在系统安装界面确认更新。</string>
     <string name="update_browser_failed">无法打开浏览器，请使用其他浏览器访问项目仓库。</string>
+    <string name="update_title">应用更新</string>
+    <string name="update_channel">更新频道</string>
+    <string name="update_channel_stable">Stable · 正式版</string>
+    <string name="update_channel_beta">Beta · 测试版</string>
+    <string name="update_channel_alpha">Alpha · 早期测试版</string>
     <string name="update_checking">正在检查更新…</string>
     <string name="update_check">检查更新</string>
     <string name="update_verifying">正在校验安装包…</string>
@@ -279,12 +284,11 @@
     <string name="update_install">安装更新</string>
     <string name="update_view_release">查看版本与下载</string>
     <string name="update_repository">GitHub 仓库</string>
-    <string name="update_auto_hint">启动时每天最多自动检查两次，不自动下载。更新与音乐服务器独立；安装仍需系统确认。</string>
     <string name="update_debug_hint">当前是调试包，不能覆盖正式包。请从项目仓库安装正式版本。</string>
     <string name="update_confirm_download">确认下载</string>
     <string name="later">稍后</string>
     <string name="update_available_version">发现 %1$s · 当前 %2$s</string>
-    <string name="update_current_version">当前 %1$s · GitHub 最新稳定版</string>
+    <string name="update_current_version">当前版本 %1$s</string>
     <string name="update_progress">下载更新：%1$d / %2$d KB</string>
     <string name="update_release_title">发现新版本 %1$s</string>
     <string name="update_download_hint">安装包约 %1$s MB，下载前请留意流量。完成 SHA-256、包名、签名和版本校验后，由你确认安装。</string>
@@ -950,7 +954,7 @@
     <string name="agent_ws_view_result">查看结果</string>
     <string name="agent_ws_web_manage_hint">巡检、任务计划和模型连接请在网页端管理。</string>
     <string name="agent_ws_your_connections">你的模型连接</string>
-    <string name="app_upd_already_latest">已经是最新稳定版本。</string>
+    <string name="app_upd_already_latest">当前频道没有更新的版本。</string>
     <string name="app_upd_asset_missing">最新版本暂未提供完整 Android 安装包，请稍后重试。</string>
     <string name="app_upd_cancelling_download">正在取消下载…</string>
     <string name="app_upd_cannot_start_download">无法启动更新下载，请回到前台后重试。</string>

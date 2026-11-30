@@ -99,3 +99,37 @@
   border-color: var(--accent-text);
   color: var(--text);
 }
+
+.book-intake-batch {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.book-intake-batch .book-intake-actions button {
+  flex: 0 0 auto;
+}
+
+.book-intake-batch-result {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.book-intake-selectable {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  border-block-start: 1px solid var(--border);
+}
+
+.book-intake-selectable > label {
+  display: grid;
+  place-items: center;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+
+.book-intake-selectable > .book-intake-file {
+  border-block-start: 0;
+  min-inline-size: 0;
+}

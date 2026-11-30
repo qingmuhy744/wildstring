@@ -2578,6 +2578,16 @@
     "saveBeforeTrackChanges": "请先保存章节更改，再修改音轨。",
     "timeRemaining": "剩余 {{time}}",
     "intake": {
+      "batch": {
+        "selected": "已选 {{count}} 项",
+        "selectPage": "全选本页",
+        "clear": "清空",
+        "selectItem": "选择 {{path}}",
+        "ignore": "批量忽略",
+        "absorb_description": "批量吸收为简介",
+        "import_ebook": "批量导入为电子书",
+        "result": "成功 {{succeeded}} 项 · 跳过 {{skipped}} 项 · 失败 {{failed}} 项"
+      },
       "heading": "待确认文件",
       "headingCount": "待确认文件（{{count}} 项待处理）",
       "filter": "状态",
@@ -2617,7 +2627,41 @@
       "ignoreHint": "每行一条 glob，例如 *.nfo"
     },
     "bookActions": "书目操作",
-    "libraryActions": "书库操作",
+    "dangerActions": "危险操作",
+    "storageAndMigration": "存储与迁移",
+    "currentManagedRoot": "当前托管目录",
+    "currentStorage": "当前存储模式",
+    "targetStorage": "目标存储模式",
+    "targetManagedRoot": "新托管目录",
+    "scanFailures": "失败 {{count}} 项",
+    "batch": {
+      "manage": "批量管理",
+      "done": "完成选择",
+      "selected": "已选 {{count}} 本",
+      "selectCurrent": "全选当前",
+      "clear": "清空选择",
+      "metadata": "编辑元数据",
+      "mark_complete": "标记已读",
+      "clear_progress": "清空进度",
+      "removeEbook": "移除电子书",
+      "removeAudiobook": "移除有声书",
+      "delete": "删除",
+      "commaSeparated": "用逗号分隔",
+      "tagsMode": "标签操作",
+      "tags": {
+        "replace": "替换标签",
+        "add": "追加标签",
+        "remove": "移除标签"
+      },
+      "confirm": {
+        "delete": "删除所选 {{count}} 本书及其托管文件？只读导入源会保留。",
+        "removeEbook": "处理所选 {{count}} 本书，移除双载体书目的电子书及阅读记录？有声书和只读导入源会保留，单载体书目会跳过。",
+        "removeAudiobook": "处理所选 {{count}} 本书，移除双载体书目的有声书及收听记录？电子书和只读导入源会保留，单载体书目会跳过。"
+      },
+      "unconfirmed": "{{count}} 本结果未确认，请刷新书架查看。",
+      "result": "成功 {{succeeded}} 本 · 跳过 {{skipped}} 本 · 失败 {{failed}} 本",
+      "requeued": "回流 {{count}} 个文件"
+    },
     "deleteBook": "删除书目",
     "rescanBook": "重新扫描",
     "confirmDeleteBook": "删除《{{title}}》？仅移除书库记录与托管副本，保留导入源文件。",

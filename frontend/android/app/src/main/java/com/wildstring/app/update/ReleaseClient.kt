@@ -42,12 +42,15 @@ class ReleaseClient internal constructor(private val client: OkHttpClient = publ
         throw UpdateFailure("unsafe_download_url")
     }
     data class Metadata(val body: String?, val etag: String?)
-    fun latest(etag: String?): Metadata = open(UpdatePolicy.LATEST, etag = etag).use { response ->
-        if (response.code == 304) return@use Metadata(null, response.header("ETag") ?: etag)
-        requireResponse(response)
-        Metadata(read(response, UpdatePolicy.MAX_METADATA).toString(Charsets.UTF_8), response.header("ETag"))
+    fun metadata(channel: UpdateChannel, etag: String?): Metadata {
+        val endpoint = if (channel == UpdateChannel.Stable) UpdatePolicy.LATEST else UpdatePolicy.RELEASES
+        return open(endpoint, etag = etag).use { response ->
+            if (response.code == 304) return@use Metadata(null, response.header("ETag") ?: etag)
+            requireResponse(response)
+            Metadata(read(response, UpdatePolicy.MAX_METADATA).toString(Charsets.UTF_8), response.header("ETag"))
+        }
     }
-    fun checksums(asset: ReleaseAsset): String = open(asset.url, asset).use { response -> requireResponse(response); read(response, 128 * 1024).toString(Charsets.UTF_8) }
+    fun checksums(asset: ReleaseAsset): String = open(asset.url, asset).use { response -> requireResponse(response); read(response, UpdatePolicy.MAX_CHECKSUMS).toString(Charsets.UTF_8) }
     fun download(asset: ReleaseAsset, destination: File, progress: (Long, Long) -> Unit) {
         open(asset.url, asset).use { response ->
             requireResponse(response)

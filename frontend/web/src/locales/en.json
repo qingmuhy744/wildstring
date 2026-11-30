@@ -2578,6 +2578,16 @@
     "saveBeforeTrackChanges": "Save your chapter changes to edit tracks.",
     "timeRemaining": "{{time}} left",
     "intake": {
+      "batch": {
+        "selected": "{{count}} selected",
+        "selectPage": "Select this page",
+        "clear": "Clear",
+        "selectItem": "Select {{path}}",
+        "ignore": "Ignore selected",
+        "absorb_description": "Use selected as descriptions",
+        "import_ebook": "Import selected as ebooks",
+        "result": "{{succeeded}} succeeded · {{skipped}} skipped · {{failed}} failed"
+      },
       "heading": "Skipped files",
       "headingCount": "Skipped files ({{count}} pending)",
       "filter": "Status",
@@ -2617,7 +2627,41 @@
       "ignoreHint": "One glob per line, e.g. *.nfo"
     },
     "bookActions": "Book actions",
-    "libraryActions": "Library actions",
+    "dangerActions": "Danger zone",
+    "storageAndMigration": "Storage & migration",
+    "currentManagedRoot": "Current managed directory",
+    "currentStorage": "Current storage mode",
+    "targetStorage": "Target storage mode",
+    "targetManagedRoot": "New managed directory",
+    "scanFailures": "{{count}} failed",
+    "batch": {
+      "manage": "Manage books",
+      "done": "Done selecting",
+      "selected": "{{count}} selected",
+      "selectCurrent": "Select current books",
+      "clear": "Clear selection",
+      "metadata": "Edit metadata",
+      "mark_complete": "Mark as read",
+      "clear_progress": "Clear progress",
+      "removeEbook": "Remove ebooks",
+      "removeAudiobook": "Remove audiobooks",
+      "delete": "Delete",
+      "commaSeparated": "Separate with commas",
+      "tagsMode": "Tag action",
+      "tags": {
+        "replace": "Replace tags",
+        "add": "Add tags",
+        "remove": "Remove tags"
+      },
+      "confirm": {
+        "delete": "Delete the {{count}} selected books and their managed files? Read-only source files will be kept.",
+        "removeEbook": "Remove ebooks and reading history from dual-format books in this selection of {{count}}? Audiobooks and read-only sources will be kept. Single-format books will be skipped.",
+        "removeAudiobook": "Remove audiobooks and listening history from dual-format books in this selection of {{count}}? Ebooks and read-only sources will be kept. Single-format books will be skipped."
+      },
+      "unconfirmed": "{{count}} unconfirmed. Refresh the shelf to check their status.",
+      "result": "{{succeeded}} succeeded · {{skipped}} skipped · {{failed}} failed",
+      "requeued": "{{count}} files returned for review"
+    },
     "deleteBook": "Delete book",
     "rescanBook": "Rescan book",
     "confirmDeleteBook": "Delete “{{title}}”? This removes its library record and managed copies. Imported source files are kept.",
