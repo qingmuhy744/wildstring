@@ -363,7 +363,7 @@ def test_upload_scanning_portable_metadata_and_personal_checkpoints(
         assert "session_id" not in manifest_text and "user_id" not in manifest_text
 
 
-def sample_epub(with_audio=False):
+def sample_epub(with_audio=False, *, extra_metadata=""):
     from io import BytesIO
     from zipfile import ZipFile
 
@@ -376,7 +376,8 @@ def sample_epub(with_audio=False):
         )
         archive.writestr(
             "OEBPS/book.opf",
-            "<package><metadata><title>Portable EPUB</title><creator>Reader</creator></metadata>"
+            "<package><metadata><title>Portable EPUB</title><creator>Reader</creator>"
+            f"{extra_metadata}</metadata>"
             '<manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>'
             '<item id="toc" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
             '</manifest><spine><itemref idref="one"/></spine></package>',
@@ -2963,3 +2964,344 @@ def test_audiobook_chapter_and_track_management(
         assert (
             drive.status_code == 409 and drive.json()["detail"] == "remote_storage_local_operation"
         )
+
+
+def save_dual_carrier_state(client, path, block_index):
+    session = {"session_id": "dual-carrier-state", "device_id": "fixture", "sequence": 1}
+    for kind, position in (
+        ("reading", {"spine_index": 0, "block_index": block_index, "char_offset": 1}),
+        ("listening", {"chapter_index": 0, "chapter_position_ms": 120}),
+    ):
+        saved = client.put(
+            f"{path}/{kind}-progress",
+            headers=HEADERS,
+            json=session | position | {"base_version": 0},
+        )
+        assert saved.status_code == 200, saved.text
+    for bookmark in (
+        {"kind": "ebook", "spine_index": 0, "block_index": block_index, "char_offset": 1},
+        {"kind": "audio", "chapter_index": 0, "position_ms": 70},
+    ):
+        saved = client.post(path + "/bookmarks", headers=HEADERS, json=bookmark)
+        assert saved.status_code == 201, saved.text
+    saved = client.post(
+        path + "/annotations",
+        headers=HEADERS,
+        json={
+            "spine_index": 0,
+            "start_block_index": block_index,
+            "start_char_offset": 0,
+            "end_block_index": block_index,
+            "end_char_offset": 2,
+            "selected_text": "Vi" if block_index else "这份",
+            "color": "sage",
+        },
+    )
+    assert saved.status_code == 201, saved.text
+
+
+@pytest.mark.parametrize("operation", ["repair", "rescan"])
+def test_repair_recomputes_unprotected_metadata_for_both_carrier_folders(
+    settings, authenticated_client, tmp_path, operation
+):
+    from hashlib import sha256
+    from shutil import copyfile
+
+    source = tmp_path / "book-source"
+    audio_dir = source / "猎魔人全八卷" / "第一卷"
+    ebook_dir = source / "电子书"
+    audio_dir.mkdir(parents=True)
+    ebook_dir.mkdir()
+    audio_path = audio_dir / "Part.mp3"
+    copyfile(Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3", audio_path)
+    epub_bytes = sample_epub(
+        extra_metadata="<publisher>EPUB Press</publisher><language>fr</language>"
+        "<description>Valid EPUB description.</description>"
+    )
+    (ebook_dir / "Portable.epub").write_bytes(epub_bytes)
+    (audio_dir / "metadata.json").write_text(
+        json.dumps(
+            {
+                "authors": [audio_dir.parent.name],
+                "description": "Bilibili VXCode Swarm Transcoder 5.1",
+                "publisher": "External Press",
+                "publishedYear": "1999",
+            }
+        )
+    )
+    portable = ebook_dir / ".wildstring" / "manifest.json"
+    portable.parent.mkdir()
+    portable.write_text(
+        json.dumps(
+            {
+                "schema": "wildstring.sidecar.book.v1",
+                "ebook": {"format": "epub", "sha256": sha256(epub_bytes).hexdigest()},
+                "tags": ["Portable tag"],
+            }
+        )
+    )
+    database = Database(settings.data_dir)
+
+    with authenticated_client(settings) as owner:
+        owner.app.state.management.stop()
+        library = create_library(owner, "Metadata repair", source_roots=[str(source)])
+        base = f"/api/v1/book-libraries/{library['id']}"
+        scanned = owner.post(base + "/scan", headers=HEADERS)
+        assert scanned.json()["added_books"] == 2, scanned.text
+        books = owner.get("/api/v1/books").json()["items"]
+        audio = next(book for book in books if book["has_audiobook"])
+        ebook = next(book for book in books if book["has_ebook"])
+        book_id = audio["id"]
+        path = f"/api/v1/books/{book_id}"
+        paired = owner.post(path + "/pair", headers=HEADERS, json={"other_book_id": ebook["id"]})
+        assert paired.status_code == 200, paired.text
+        chapter = owner.patch(
+            path + "/audiobook/chapters/0",
+            headers=HEADERS,
+            json={"title": "Edited chapter", "section_title": "Edited section", "hidden": True},
+        )
+        assert chapter.status_code == 200, chapter.text
+        music = owner.get("/api/v1/libraries").json()[0]["id"]
+        guest, user_id = listener(owner, [music])
+        grant = owner.put(base + f"/access/{user_id}", headers=HEADERS, json={"granted": True})
+        assert grant.status_code == 200
+        for account in (owner, guest):
+            save_dual_carrier_state(account, path, block_index=1)
+        manifest_path = Path(library["managed_root"]) / book_id / ".wildstring" / "manifest.json"
+        endpoint = base + "/repair" if operation == "repair" else path + "/rescan"
+
+        for mode, publisher, year in (
+            ("sanitized", "External Press", 1999),
+            ("off", "EPUB Press", None),
+        ):
+            if mode == "off":
+                updated = owner.put(
+                    base,
+                    headers=HEADERS,
+                    json={
+                        "name": library["name"],
+                        "version": library["version"],
+                        "source_roots": [str(source)],
+                        "external_metadata_mode": mode,
+                    },
+                )
+                assert updated.status_code == 200, updated.text
+            with database.connect(write=True) as db:
+                db.execute(
+                    """UPDATE books SET title='Old title',sort_title='old',subtitle='Locked subtitle',
+                       authors_json=?,narrators_json='["Old narrator"]',publisher='Old publisher',
+                       description='Bilibili VXCode Swarm Transcoder 5.1',language='old',
+                       published_year=1980,isbn10='manual ISBN',isbn13='old',tags_json='["old"]',
+                       series_name='old series',series_index=99,
+                       locked_fields_json='["subtitle"]',overrides_json='{"isbn10":"manual ISBN"}'
+                       WHERE id=?""",
+                    (json.dumps([audio_dir.parent.name]), book_id),
+                )
+            repaired = owner.post(endpoint, headers=HEADERS)
+            assert repaired.status_code == 200, repaired.text
+            if operation == "repair":
+                assert repaired.json()["status"] == "completed", repaired.text
+
+            detail = owner.get(path).json()
+            expected = {
+                "title": "Portable EPUB",
+                "subtitle": "Locked subtitle",
+                "authors": ["Reader"],
+                "narrators": [],
+                "series_name": audio_dir.parent.name,
+                "series_index": 1,
+                "publisher": publisher,
+                "language": "fr",
+                "description": "Valid EPUB description.",
+                "published_year": year,
+                "isbn10": "manual ISBN",
+                "isbn13": None,
+                "tags": ["Portable tag"],
+            }
+            assert {key: detail[key] for key in expected} == expected
+            with database.connect() as db:
+                assert (
+                    db.execute("SELECT sort_title FROM books WHERE id=?", (book_id,)).fetchone()[0]
+                    == "portable epub"
+                )
+            chapter = owner.get(path + "/audiobook").json()["chapters"][0]
+            assert (chapter["title"], chapter["section_title"], chapter["hidden"]) == (
+                "Edited chapter",
+                "Edited section",
+                True,
+            )
+            for account in (owner, guest):
+                assert account.get(path + "/reading-progress").json()["char_offset"] == 1
+                assert (
+                    account.get(path + "/listening-progress").json()["chapter_position_ms"] == 120
+                )
+                bookmarks = account.get(path + "/bookmarks").json()["items"]
+                assert {item["kind"] for item in bookmarks} == {"ebook", "audio"}
+                assert len(account.get(path + "/annotations").json()["items"]) == 1
+            manifest = json.loads(manifest_path.read_text())
+            assert manifest["audiobook"]["chapters"][0]["title"] == "Edited chapter"
+            assert {key: manifest.get(key) for key in expected} == expected
+
+
+@pytest.mark.parametrize("carrier", ["ebook", "audiobook"])
+def test_remove_carrier_preserves_other_format_and_requeues_source_txt(
+    settings, authenticated_client, tmp_path, carrier
+):
+    from hashlib import sha256
+    from io import BytesIO
+    from shutil import copyfile
+
+    from PIL import Image
+
+    source = tmp_path / "book-source"
+    source.mkdir()
+    audio_path = source / "01.mp3"
+    copyfile(Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3", audio_path)
+    text_path = source / "内容简介.txt"
+    text_path.write_text("这份短文本应作为简介。\n\n请于试听后24小时内删除")
+    sources = {path: sha256(path.read_bytes()).digest() for path in (audio_path, text_path)}
+    with authenticated_client(settings) as owner:
+        owner.app.state.management.stop()
+        library = create_library(owner, "Carrier removal", source_roots=[str(source)])
+        base = f"/api/v1/book-libraries/{library['id']}"
+        scan = owner.post(base + "/scan", headers=HEADERS)
+        assert scan.json()["added_books"] == 1, scan.text
+        (book,) = owner.get("/api/v1/books").json()["items"]
+        book_id = book["id"]
+        path = f"/api/v1/books/{book_id}"
+        (item,) = owner.get(base + "/skipped-files", headers=HEADERS).json()["items"]
+        resolve = owner.post(
+            f"{base}/skipped-files/{item['id']}/resolve",
+            headers=HEADERS,
+            json={"action": "import_ebook", "book_id": book_id},
+        )
+        assert resolve.status_code == 200, resolve.text
+        updated = owner.patch(path + "/metadata", headers=HEADERS, json={"title": "Manual title"})
+        assert updated.status_code == 200, updated.text
+        image = BytesIO()
+        Image.new("RGB", (24, 24), "orange").save(image, "JPEG")
+        cover = owner.post(
+            path + "/cover",
+            headers=HEADERS,
+            files={"file": ("cover.jpg", image.getvalue(), "image/jpeg")},
+        )
+        assert cover.status_code in {200, 201}, cover.text
+
+        music = owner.get("/api/v1/libraries").json()[0]["id"]
+        guest, user_id = listener(owner, [music])
+        grant = owner.put(base + f"/access/{user_id}", headers=HEADERS, json={"granted": True})
+        assert grant.status_code == 200
+        for account in (owner, guest):
+            save_dual_carrier_state(account, path, block_index=0)
+        endpoint = path + f"/carriers/{carrier}"
+        credentials = {"username": "test-book-librarian", "password": "library-test-password"}
+        created = owner.post(
+            "/api/v1/manage/users",
+            headers=HEADERS,
+            json=credentials | {"profile": "librarian", "library_ids": [music]},
+        )
+        assert created.status_code == 201, created.text
+        librarian = TestClient(owner.app)
+        logged_in = librarian.post("/api/v1/auth/login", headers=HEADERS, json=credentials)
+        assert logged_in.status_code == 200
+        unauthorized = librarian.delete(endpoint, headers=HEADERS)
+        forbidden = guest.delete(endpoint, headers=HEADERS)
+        missing_client = owner.delete(endpoint)
+        assert (unauthorized.status_code, forbidden.status_code, missing_client.status_code) == (
+            404,
+            403,
+            403,
+        )
+
+        root = Path(library["managed_root"])
+        database = Database(settings.data_dir)
+        with database.connect(scoped=False) as db:
+            ebook = db.execute("SELECT * FROM book_ebooks WHERE book_id=?", (book_id,)).fetchone()
+            audio = db.execute(
+                "SELECT * FROM book_audiobook_files WHERE book_id=?", (book_id,)
+            ).fetchone()
+        ebook_path = root / ebook["managed_path"]
+        audio_copy = root / audio["managed_path"]
+        cache = settings.data_dir / "book_cache" / ebook["cache_key"]
+        assert ebook_path.is_file() and audio_copy.is_file() and cache.is_dir()
+
+        # A source alias in a managed slot fails before any records or cache are removed.
+        target = ebook_path if carrier == "ebook" else audio_copy
+        saved = target.with_suffix(".saved")
+        target.rename(saved)
+        target.symlink_to(text_path if carrier == "ebook" else audio_path)
+        rejected = owner.delete(endpoint, headers=HEADERS)
+        assert rejected.status_code == 409 and rejected.json() == {
+            "detail": "book_managed_path_conflict"
+        }
+        assert owner.get(path).json()["has_ebook"] and owner.get(path).json()["has_audiobook"]
+        assert cache.is_dir()
+        target.unlink()
+        saved.rename(target)
+
+        result = owner.delete(endpoint, headers=HEADERS)
+        assert result.status_code == 200, result.text
+        assert result.json() == {
+            "id": book_id,
+            "removed_carrier": carrier,
+            "requeued_skipped": carrier == "ebook",
+        }
+        for account in (owner, guest):
+            detail = account.get(path).json()
+            assert (
+                detail["id"] == book_id
+                and detail["title"] == "Manual title"
+                and detail["has_cover"]
+            )
+            bookmarks = account.get(path + "/bookmarks").json()["items"]
+            if carrier == "ebook":
+                assert detail["has_audiobook"] and not detail["has_ebook"]
+                assert detail["listening_progress"]["chapter_position_ms"] == 120
+                assert detail["reading_progress"] is None
+                assert [(b["kind"], b["position_ms"]) for b in bookmarks] == [("audio", 70)]
+            else:
+                assert detail["has_ebook"] and not detail["has_audiobook"]
+                assert account.get(path + "/reading-progress").json()["char_offset"] == 1
+                assert detail["listening_progress"] is None
+                assert [(b["kind"], b["char_offset"]) for b in bookmarks] == [("ebook", 1)]
+                assert len(account.get(path + "/annotations").json()["items"]) == 1
+
+        assert ebook_path.exists() == cache.exists() == (carrier == "audiobook")
+        assert audio_copy.exists() == (carrier == "ebook")
+        manifest = json.loads((root / book_id / ".wildstring" / "manifest.json").read_text())
+        assert carrier not in manifest
+        assert ("audiobook" if carrier == "ebook" else "ebook") in manifest
+        assert manifest["title"] == "Manual title" and manifest["locked_fields"] == ["title"]
+        assert {file: sha256(file.read_bytes()).digest() for file in sources} == sources
+        repeated = owner.delete(endpoint, headers=HEADERS)
+        assert repeated.status_code == 409
+        assert repeated.json() == {"detail": "book_carrier_removal_invalid"}
+        with database.connect(scoped=False) as db:
+            book = db.execute("SELECT pair_key FROM books WHERE id=?", (book_id,)).fetchone()
+            assert book["pair_key"] is None
+            for table in (
+                ("book_ebooks", "book_ebook_chapters", "book_annotations", "book_reading_progress")
+                if carrier == "ebook"
+                else (
+                    "book_audiobooks",
+                    "book_audiobook_files",
+                    "book_audiobook_chapters",
+                    "book_listening_progress",
+                )
+            ):
+                assert not db.execute(
+                    f"SELECT 1 FROM {table} WHERE book_id=?",
+                    (book_id,),  # nosec B608
+                ).fetchone()
+            if carrier == "ebook":
+                pending = db.execute(
+                    """SELECT status,book_id,preview_text,cleaned_preview
+                       FROM book_scan_skipped_files WHERE id=?""",
+                    (item["id"],),
+                ).fetchone()
+                assert tuple(pending) == (
+                    "pending",
+                    book_id,
+                    text_path.read_text(),
+                    "这份短文本应作为简介。",
+                )

@@ -588,3 +588,68 @@ def test_review_regressions_unreadable_root_cache_replacement_and_mismatch(cloud
         mismatch.status_code == 409
         and mismatch.json()["detail"] == "remote_storage_account_mismatch"
     )
+
+
+@pytest.mark.parametrize("carrier", ["ebook", "audiobook"])
+def test_remove_one_drive_book_carrier_retires_only_its_index_and_cache(cloud, settings, carrier):
+    owner, remote, _ = cloud
+    item = bind(owner, account(owner))
+    remote.folder("books", "Books")
+    remote.folder("story", "Story", "books")
+    ebook_bytes = sample_epub()
+    audio_bytes = media("playback.mp3", "Portable EPUB", book_author="Reader")
+    remote.file("epub", "Portable.epub", "story", ebook_bytes)
+    remote.file("part1", "01.mp3", "story", audio_bytes)
+    remote.file("part2", "02.mp3", "story", audio_bytes)
+    action, _ = library(owner, item, "books", folder_id="books", cache_max_mb=16)
+    result = ok(post(owner, "sync", **action))
+    assert result["counts"]["added"] == 3
+    (book,) = ok(owner.get("/api/v1/books"))["items"]
+    assert book["has_ebook"] and book["has_audiobook"]
+    base = f"/api/v1/books/{book['id']}"
+    cache = owner.app.state.remote_storage.cache
+    library_id = action["library_id"]
+    with cache.db.connect(scoped=False) as db:
+        refs = db.execute(
+            "SELECT * FROM remote_media_objects WHERE collection='books' AND library_id=?",
+            (library_id,),
+        ).fetchall()
+        ebook_key = db.execute(
+            "SELECT cache_key FROM book_ebooks WHERE book_id=?", (book["id"],)
+        ).fetchone()[0]
+    ebook_cache = settings.data_dir / "book_cache" / ebook_key
+    assert ebook_cache.is_dir()
+    for ref in refs:
+        with cache.writer(ref) as cached:
+            cached.write(remote.content[ref["remote_file_id"]])
+    with cache.db.connect(scoped=False) as db:
+        filenames = {
+            row["cache_key"]: row["filename"]
+            for row in db.execute("SELECT cache_key, filename FROM remote_media_cache")
+        }
+
+    removed = ok(owner.delete(f"{base}/carriers/{carrier}", headers=HEADERS))
+    assert removed == {"id": book["id"], "removed_carrier": carrier, "requeued_skipped": False}
+    removed_kind = "book_ebook" if carrier == "ebook" else "book_audiobook_file"
+    kept = {cache.key(ref) for ref in refs if ref["entity_kind"] != removed_kind}
+    with cache.db.connect(scoped=False) as db:
+        remaining = db.execute(
+            "SELECT * FROM remote_media_objects WHERE collection='books' AND library_id=?",
+            (library_id,),
+        ).fetchall()
+        assert {cache.key(ref) for ref in remaining} == kept
+        assert {row[0] for row in db.execute("SELECT cache_key FROM remote_media_cache")} == kept
+    assert {path.name for path in cache.root.iterdir()} == {filenames[key] for key in kept}
+    assert ebook_cache.exists() == (carrier == "audiobook")
+    assert remote.content["epub"] == ebook_bytes
+    assert remote.content["part1"] == remote.content["part2"] == audio_bytes
+    detail = ok(owner.get(base))
+    assert detail["id"] == book["id"]
+    assert detail["has_ebook"] == (carrier == "audiobook")
+    assert detail["has_audiobook"] == (carrier == "ebook")
+    if carrier == "ebook":
+        assert owner.get(base + "/audiobook/files/1/stream").content == audio_bytes
+        assert owner.get(base + "/ebook/download").status_code == 404
+    else:
+        assert owner.get(base + "/ebook/download").content == ebook_bytes
+        assert owner.get(base + "/audiobook/files/1/stream").status_code == 404
