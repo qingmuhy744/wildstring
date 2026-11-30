@@ -272,6 +272,11 @@
     <string name="update_permission">Allow this app to install updates, then return and tap Install update again.</string>
     <string name="update_system_confirm">Confirm the update in the system installer.</string>
     <string name="update_browser_failed">Cannot open the browser. Open the project repository in another browser.</string>
+    <string name="update_title">App updates</string>
+    <string name="update_channel">Update channel</string>
+    <string name="update_channel_stable">Stable</string>
+    <string name="update_channel_beta">Beta</string>
+    <string name="update_channel_alpha">Alpha</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_check">Check for updates</string>
     <string name="update_verifying">Verifying the package…</string>
@@ -279,12 +284,11 @@
     <string name="update_install">Install update</string>
     <string name="update_view_release">View release and download</string>
     <string name="update_repository">GitHub repository</string>
-    <string name="update_auto_hint">Checks at launch at most twice a day, without automatic downloads. Updates are independent of your music server; installation requires system confirmation.</string>
     <string name="update_debug_hint">This is a development build. Install the official release from the project repository.</string>
     <string name="update_confirm_download">Download update</string>
     <string name="later">Later</string>
     <string name="update_available_version">Available %1$s · Current %2$s</string>
-    <string name="update_current_version">Current %1$s · Latest stable release on GitHub</string>
+    <string name="update_current_version">Current version %1$s</string>
     <string name="update_progress">Downloading update: %1$d / %2$d KB</string>
     <string name="update_release_title">Update available: %1$s</string>
     <string name="update_download_hint">Download size: about %1$s MB. The checksum, package, signature and version are verified before you confirm installation.</string>
@@ -950,7 +954,7 @@
     <string name="agent_ws_view_result">View result</string>
     <string name="agent_ws_web_manage_hint">Please manage inspections, task schedules, and model connections on the web.</string>
     <string name="agent_ws_your_connections">Your model connections</string>
-    <string name="app_upd_already_latest">Already on the latest stable version.</string>
+    <string name="app_upd_already_latest">No newer version in this channel.</string>
     <string name="app_upd_asset_missing">The latest release does not include a complete Android package yet. Please try again later.</string>
     <string name="app_upd_cancelling_download">Cancelling download…</string>
     <string name="app_upd_cannot_start_download">Unable to start update download. Please return to the foreground and try again.</string>

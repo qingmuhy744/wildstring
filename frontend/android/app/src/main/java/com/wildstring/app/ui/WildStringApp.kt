@@ -96,6 +96,9 @@ import coil.compose.AsyncImage
 import com.wildstring.app.BuildConfig
 import com.wildstring.app.R
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
+import com.wildstring.app.update.AppUpdater
+import com.wildstring.app.update.UpdatePrompt
+import com.wildstring.app.update.UpdateSettingsDialog
 import com.wildstring.app.data.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -250,7 +253,7 @@ fun WildStringApp(model: MusicViewModel) {
                         LibraryApp(model, state)
                     }
                 } }
-                com.wildstring.app.update.UpdatePrompt()
+                if (state.connected) UpdatePrompt()
                 LaunchedEffect(state.playing, state.handoff?.version) {
                     if (state.playing && state.current != null && state.handoff != null) model.dismissHandoff()
                 }
@@ -363,12 +366,20 @@ fun WildStringApp(model: MusicViewModel) {
 }
 
 @Composable
-fun ConnectionScreen(state: MusicState, connect: (String, String, String, Boolean) -> Unit, routes: List<com.wildstring.app.data.ServerRoute> = emptyList(), manageServers: () -> Unit = {}) {
+@OptIn(ExperimentalLayoutApi::class)
+internal fun ConnectionScreen(
+    state: MusicState,
+    connect: (String, String, String, Boolean) -> Unit,
+    routes: List<ServerRoute> = emptyList(),
+    updater: AppUpdater = AppUpdater.get(LocalContext.current),
+    manageServers: () -> Unit = {},
+) {
     var server by rememberSaveable(state.serverSelection) { mutableStateOf(state.server) }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var localHttp by rememberSaveable { mutableStateOf(state.localHttp) }
     var insecureHttpWarning by rememberSaveable { mutableStateOf(false) }
+    var updates by rememberSaveable { mutableStateOf(false) }
     fun submit() {
         if (server.trim().startsWith("http://", ignoreCase = true) && !localHttp) {
             insecureHttpWarning = true
@@ -377,11 +388,22 @@ fun ConnectionScreen(state: MusicState, connect: (String, String, String, Boolea
         }
     }
     Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.size(48.dp), tint = Color.Unspecified)
             Text(stringResource(R.string.brand_name), fontSize = 32.sp, fontWeight = FontWeight.Medium)
             Text(stringResource(R.string.connect_collection), color = Muted)
-            TextButton(manageServers, Modifier.testTag("connection-servers")) { Icon(Icons.Default.Dns, null); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.settings_servers)) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(manageServers, Modifier.heightIn(min = 48.dp).testTag("connection-servers")) {
+                    Icon(Icons.Default.Dns, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.servers))
+                }
+                TextButton({ updates = true }, Modifier.heightIn(min = 48.dp).testTag("connection-app-updates")) {
+                    Icon(Icons.Default.Update, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.update_title))
+                }
+            }
             if (routes.size > 1) {
                 Text(stringResource(R.string.ws_app_choose_saved_route), style = MaterialTheme.typography.bodySmall)
                 routes.forEach { route -> TextButton({ server = route.url; localHttp = route.allowHttp; password = "" }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
@@ -401,6 +423,10 @@ fun ConnectionScreen(state: MusicState, connect: (String, String, String, Boolea
             }
             Text(stringResource(R.string.connection_protocol_hint), color = Muted, fontSize = 12.sp)
         }
+    }
+    if (!state.connected) {
+        if (updates) UpdateSettingsDialog(updater) { updates = false }
+        else UpdatePrompt(updater)
     }
     if (insecureHttpWarning) AlertDialog(
         onDismissRequest = { insecureHttpWarning = false },
