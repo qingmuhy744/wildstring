@@ -227,7 +227,7 @@ jobs:
           {
             echo "### Browser screenshots"
             echo
-            echo "${count} screenshots (desktop and mobile, light and dark) for visual review: [browser-visual-evidence](${ARTIFACT_URL})"
+            echo "${count} screenshots (desktop-first with mobile smoke, light and dark) for visual review: [browser-visual-evidence](${ARTIFACT_URL})"
             echo
             echo "Download: \`gh run download ${RUN_ID} -n browser-visual-evidence -D <empty-dir>\`"
           } >> "$GITHUB_STEP_SUMMARY"

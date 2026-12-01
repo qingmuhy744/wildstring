@@ -33,12 +33,12 @@ make scan SCAN_ARGS=--full
 
 ```sh
 make check                 # 提交前静态检查
-make test-affected        # 当前改动影响的后端与 Web 回归
-make test-affected-desktop # 较快的桌面浏览器回归
+make test-affected        # 受影响的后端、Web 桌面与匹配的手机冒烟用例
+make test-affected-desktop # 受影响的后端与 Web 桌面用例
 make ci                   # 全量后端、Web 与构建检查
 ```
 
-原生端、容器和发布验收按 `AGENTS.md` §3 选择对应命令。浏览器测试使用隔离数据库与合成曲库，不读取个人音乐或运行数据；失败产物写入已忽略的 `artifacts/`。
+原生端、容器和发布验收按 `AGENTS.md` §3 选择对应命令。Web 浏览器测试以 Playwright `desktop` 项目为主，`mobile` 项目只运行窄屏布局、MCP OAuth 授权和基础播放的兜底冒烟。浏览器测试使用隔离数据库与合成曲库，不读取个人音乐或运行数据；失败产物写入已忽略的 `artifacts/`。
 
 修改依赖后同步对应锁文件：Python 使用 `uv lock --project backend`，Web 在 `frontend/web` 更新 npm 锁文件，Android 使用 `make android-locks`。Gradle 跨平台校验的补充步骤见 `AGENTS.md` §4。
 

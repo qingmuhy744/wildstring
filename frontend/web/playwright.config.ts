@@ -22,7 +22,13 @@ export default defineConfig({
       name: 'desktop',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1360, height: 900 } },
     },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    {
+      name: 'mobile',
+      use: { ...devices['Pixel 7'] },
+      // Web is desktop-first (Android/iOS cover phone daily use); keep mobile
+      // coverage to fallback smoke flows (narrow layout, OAuth, core playback).
+      testMatch: ['mobile-title-and-errors.spec.ts', 'mcp-oauth.spec.ts', 'playback.spec.ts'],
+    },
   ],
   webServer: {
     command: process.env.WILDSTRING_WEB_TEST_SERVER || 'make web-test-server',
