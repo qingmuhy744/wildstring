@@ -15,8 +15,10 @@ test('全屏播放控件对齐、模式图标易点击，空白点击不收起�
   expect(bounds.width).toBeGreaterThanOrEqual(44);
   expect(bounds.height).toBeGreaterThanOrEqual(44);
   const icon = (await mode.locator('svg').boundingBox())!;
-  expect(icon.width).toBeGreaterThanOrEqual(24);
-  expect(icon.height).toBeGreaterThanOrEqual(24);
+  expect(icon.width).toBeGreaterThanOrEqual(20);
+  expect(icon.height).toBeGreaterThanOrEqual(20);
+  expect(icon.width).toBeLessThanOrEqual(22);
+  expect(icon.height).toBeLessThanOrEqual(22);
   const blank = (await player.locator('.lyric-scroll').boundingBox())!;
   await page.mouse.click(blank.x + 2, blank.y + 2);
   await expect(player.getByRole('list', { name: '歌词', exact: true })).toBeVisible();
