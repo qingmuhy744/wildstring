@@ -29,7 +29,7 @@ LIBRARY_FIELDS = (
 BOOK_FIELDS = (
     "b.id, b.library_id, b.title, b.subtitle, b.authors_json, "
     "b.cover_path, b.has_ebook, b.has_audiobook, b.narrators_json, "
-    "b.series_name, b.series_index, b.description, "
+    "b.series_name, b.series_index, b.description, b.metadata_version, "
     """(SELECT json_object('format',e.format,'spine_count',e.spine_count,'total_chars',e.total_chars,
        'chapter_count',(SELECT CASE WHEN COUNT(CASE WHEN c.level>0 THEN 1 END)>0
                            THEN COUNT(CASE WHEN c.level>0 THEN 1 END) ELSE COUNT(*) END
@@ -48,6 +48,9 @@ def public_book(row):
         item[key] = json.loads(item.pop(f"{key}_json"))
     if "tags_json" in item:
         item["tags"] = json.loads(item.pop("tags_json"))
+    for key in ("locked_fields", "overrides"):
+        if f"{key}_json" in item:
+            item[key] = json.loads(item.pop(f"{key}_json"))
     item["has_cover"] = bool(item.pop("cover_path", None))
     item["has_ebook"] = bool(item["has_ebook"])
     item["has_audiobook"] = bool(item["has_audiobook"])
@@ -527,7 +530,8 @@ def router(
         with database.connect(scoped=False) as db:
             row = db.execute(
                 f"""SELECT {BOOK_FIELDS}, {BOOK_PROGRESS_FIELDS}, b.publisher,
-                         b.published_year, b.language, b.isbn10, b.isbn13, b.tags_json
+                         b.published_year, b.language, b.isbn10, b.isbn13, b.tags_json,
+                         b.locked_fields_json, b.overrides_json
                 FROM books b JOIN book_libraries l ON l.id=b.library_id
                 {BOOK_PROGRESS_JOINS}
                 WHERE b.id=? AND {VISIBLE}""",  # nosec B608

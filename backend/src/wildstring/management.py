@@ -8,7 +8,7 @@ import re
 import shutil
 import sqlite3
 import time
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
@@ -44,6 +44,10 @@ from wildstring.server_settings import ServerSettings
 from wildstring.task_notifications import management_result
 
 logger = logging.getLogger(__name__)
+
+
+def _album_membership(track_ids):
+    return hashlib.sha256(json.dumps(sorted(track_ids)).encode()).hexdigest()
 
 
 class JobRequest(BaseModel):
@@ -93,7 +97,7 @@ class FolderMetadataUpdate(BaseModel):
 class AlbumMetadataUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     album_id: str = Field(min_length=1, max_length=128)
-    tracks: list[FolderTrackUpdate] | None = None
+    tracks: list[FolderTrackUpdate] | None = Field(default=None, min_length=1)
     overrides: Overrides
 
 
@@ -293,23 +297,35 @@ class Management:
             "offset": offset,
         }
 
+    @staticmethod
+    def _folder_path_filter(folder):
+        if folder == ".":
+            return " AND instr(t.path, '/')=0", ()
+        # The binary range selects the directory prefix using the library/path index.
+        # Reject descendants after restricting the range.
+        return (
+            " AND t.path>=? AND t.path<? AND instr(substr(t.path, ?), '/')=0",
+            (folder + "/", folder + "0", len(folder) + 2),
+        )
+
     def metadata_folders(self, limit=100, offset=0, folder=None):
         """Group managed tracks by their relative parent folder for batch editing."""
         library_id = self.repository.library_id()
+        path_filter, paths = self._folder_path_filter(folder) if folder is not None else ("", ())
         with self.database.connect() as connection:
             rows = connection.execute(
-                """SELECT t.id,t.path,t.title,t.album,t.album_artists,t.artists,t.track_number,
+                f"""SELECT t.id,t.path,t.title,t.album,t.album_artists,t.artists,t.track_number,
                 t.disc_number,m.version,m.observed,m.overrides
                 FROM tracks t JOIN track_metadata m ON m.track_id=t.id
-                WHERE t.library_id=? AND t.status='available' ORDER BY t.path,t.id""",
-                (library_id,),
+                WHERE t.library_id=? AND t.status='available'{path_filter}
+                ORDER BY t.path,t.id""",  # nosec B608
+                (library_id, *paths),
             ).fetchall()
         grouped = {}
         for row in rows:
             parent = PurePosixPath(row["path"]).parent.as_posix()
-            if folder is not None and parent != folder:
-                continue
-            current = json.loads(row["observed"]) | json.loads(row["overrides"])
+            overrides = json.loads(row["overrides"])
+            current = json.loads(row["observed"]) | overrides
             item = {
                 "track_id": row["id"],
                 "title": row["title"],
@@ -320,6 +336,7 @@ class Management:
                 "disc_number": row["disc_number"],
                 "metadata_version": row["version"],
                 "metadata": current,
+                "overrides": overrides,
             }
             group = grouped.setdefault(
                 parent,
@@ -355,16 +372,35 @@ class Management:
         }
 
     def update_metadata_folder(self, body, *, user_id="admin"):
-        group = self.metadata_folders(folder=body.folder)
-        if group is None:
-            raise HTTPException(404, "folder_not_found")
         requested = {item.track_id: item.version for item in body.tracks}
-        available = {item["track_id"]: item for item in group["tracks"]}
-        if set(requested) - set(available):
-            raise HTTPException(409, "folder_membership_changed")
         editor = MetadataEditor(self.repository)
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            library_id = self.repository.library_id()
+            path_filter, paths = self._folder_path_filter(body.folder)
+            where = (
+                " FROM tracks t JOIN track_metadata m ON m.track_id=t.id"
+                " WHERE t.library_id=? AND t.status='available'" + path_filter
+            )
+            placeholders = ",".join("?" for _ in requested)
+            available = {
+                row["id"]
+                for row in connection.execute(
+                    f"SELECT t.id{where} AND t.id IN ({placeholders})",  # nosec B608
+                    (library_id, *paths, *requested),
+                )
+            }
+            if available != requested.keys():
+                if (
+                    not available
+                    and connection.execute(
+                        f"SELECT 1{where} LIMIT 1",
+                        (library_id, *paths),  # nosec B608
+                    ).fetchone()
+                    is None
+                ):
+                    raise HTTPException(404, "folder_not_found")
+                raise HTTPException(409, "folder_membership_changed")
             for track_id, version_number in requested.items():
                 editor.save_in_transaction(
                     connection,
@@ -375,15 +411,16 @@ class Management:
                     merge=True,
                 )
         refresh_music_tracks(self.repository, requested)
+        updated_group = self.metadata_folders(folder=body.folder)
         return {
             "folder": body.folder,
             "updated": len(requested),
-            "album_variants": self.metadata_folders(folder=body.folder)["album_variants"],
+            "album_variants": updated_group["album_variants"] if updated_group else [],
         }
 
-    def metadata_album(self, album_id):
+    def metadata_album(self, album_id, *, db=None):
         library_id = self.repository.library_id()
-        with self.database.connect() as connection:
+        with nullcontext(db) if db is not None else self.database.connect() as connection:
             rows = connection.execute(
                 """SELECT t.id,t.path,t.title,t.album,t.album_artists,t.artists,t.track_number,
                 t.disc_number,t.has_cover,m.version,m.observed,m.overrides,a.filename AS custom_cover
@@ -411,7 +448,8 @@ class Management:
         disc_total = 1
 
         for row in rows:
-            current = json.loads(row["observed"]) | json.loads(row["overrides"])
+            overrides = json.loads(row["overrides"])
+            current = json.loads(row["observed"]) | overrides
             if row["has_cover"] and cover_track_id is None:
                 cover_track_id = row["id"]
             if row["custom_cover"]:
@@ -446,6 +484,7 @@ class Management:
                     "disc_number": row["disc_number"],
                     "metadata_version": row["version"],
                     "metadata": current,
+                    "overrides": overrides,
                     "has_cover": bool(row["has_cover"]),
                     "custom_cover": row["custom_cover"],
                 }
@@ -468,6 +507,7 @@ class Management:
 
         return {
             "album_id": album_id,
+            "membership": _album_membership(row["id"] for row in rows),
             "primary_title": primary_title,
             "primary_artists": primary_artists,
             "cover_track_id": cover_track_id,
@@ -486,8 +526,29 @@ class Management:
             "warning": len(albums) > 1 or len(album_artists) > 1,
         }
 
+    def _available_album_tracks(self, connection, album_id):
+        return connection.execute(
+            "SELECT id,path FROM tracks WHERE album_id=? AND library_id=? AND status='available'",
+            (album_id, self.repository.library_id()),
+        ).fetchall()
+
+    def _album_tracks_for_cover(self, connection, album_id, expected_membership):
+        tracks = self._available_album_tracks(connection, album_id)
+        if expected_membership is not None and expected_membership != _album_membership(
+            track["id"] for track in tracks
+        ):
+            raise HTTPException(409, "album_membership_changed")
+        if not tracks:
+            raise HTTPException(404, "album_not_found")
+        return tracks
+
     def update_album_cover(
-        self, album_id: str, file_bytes: bytes, filename: str, save_sidecar: bool = True
+        self,
+        album_id: str,
+        file_bytes: bytes,
+        filename: str,
+        save_sidecar: bool = True,
+        expected_membership: str | None = None,
     ):
         if len(file_bytes) > MAX_COVER_BYTES:
             raise HTTPException(413, "cover_too_large")
@@ -501,27 +562,21 @@ class Management:
         if assets.thumbnail(jpeg_bytes, 320) is None:
             raise HTTPException(422, "invalid_cover_image")
 
-        artwork_folder = self.database.path.parent / "artwork"
-        artwork_folder.mkdir(parents=True, exist_ok=True)
         key = hashlib.sha256(jpeg_bytes).hexdigest()
-        with NamedTemporaryFile(dir=artwork_folder, delete=False) as stream:
-            temp_path = Path(stream.name)
-            try:
-                stream.write(jpeg_bytes)
-                stream.flush()
-                os.fsync(stream.fileno())
-                temp_path.replace(artwork_folder / key)
-            finally:
-                temp_path.unlink(missing_ok=True)
-
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            tracks = connection.execute(
-                "SELECT id, path FROM tracks WHERE album_id=? AND library_id=? AND status='available'",
-                (album_id, self.repository.library_id()),
-            ).fetchall()
-            if not tracks:
-                raise HTTPException(404, "album_not_found")
+            tracks = self._album_tracks_for_cover(connection, album_id, expected_membership)
+            artwork_folder = self.database.path.parent / "artwork"
+            artwork_folder.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=artwork_folder, delete=False) as stream:
+                temp_path = Path(stream.name)
+                try:
+                    stream.write(jpeg_bytes)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    temp_path.replace(artwork_folder / key)
+                finally:
+                    temp_path.unlink(missing_ok=True)
 
             for track in tracks:
                 connection.execute(
@@ -541,15 +596,10 @@ class Management:
 
         return {"album_id": album_id, "image_sha256": key, "tracks_updated": len(tracks)}
 
-    def remove_album_cover(self, album_id: str):
+    def remove_album_cover(self, album_id: str, expected_membership: str | None = None):
         assets = TrackAssets(self.repository)
         with self.database.connect() as connection:
-            tracks = connection.execute(
-                "SELECT id FROM tracks WHERE album_id=? AND library_id=? AND status='available'",
-                (album_id, self.repository.library_id()),
-            ).fetchall()
-        if not tracks:
-            raise HTTPException(404, "album_not_found")
+            tracks = self._available_album_tracks(connection, album_id)
         has_local: dict[str, int] = {}
         for track in tracks:
             try:
@@ -559,12 +609,7 @@ class Management:
 
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            tracks = connection.execute(
-                "SELECT id FROM tracks WHERE album_id=? AND library_id=? AND status='available'",
-                (album_id, self.repository.library_id()),
-            ).fetchall()
-            if not tracks:
-                raise HTTPException(404, "album_not_found")
+            tracks = self._album_tracks_for_cover(connection, album_id, expected_membership)
             for track in tracks:
                 tid = track["id"]
                 connection.execute("DELETE FROM artwork_choices WHERE track_id=?", (tid,))
@@ -809,19 +854,20 @@ class Management:
         return {"id": identity, "status": "purged"}
 
     def update_metadata_album(self, body, *, user_id="admin"):
-        group = self.metadata_album(body.album_id)
-        if group is None:
-            raise HTTPException(404, "album_not_found")
-        if body.tracks is None:
-            requested = {item["track_id"]: item["metadata_version"] for item in group["tracks"]}
-        else:
-            requested = {item.track_id: item.version for item in body.tracks}
-            available = {item["track_id"]: item for item in group["tracks"]}
-            if set(requested) - set(available):
-                raise HTTPException(409, "album_membership_changed")
         editor = MetadataEditor(self.repository)
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
+            group = self.metadata_album(body.album_id, db=connection)
+            if group is None:
+                raise HTTPException(404, "album_not_found")
+            available = {item["track_id"]: item["metadata_version"] for item in group["tracks"]}
+            requested = (
+                available
+                if body.tracks is None
+                else {item.track_id: item.version for item in body.tracks}
+            )
+            if set(requested) - set(available):
+                raise HTTPException(409, "album_membership_changed")
             for track_id, version_number in requested.items():
                 editor.save_in_transaction(
                     connection,
@@ -831,13 +877,29 @@ class Management:
                     source="album-batch",
                     merge=True,
                 )
-            first_track_id = next(iter(requested.keys()))
-            new_album_row = connection.execute(
-                "SELECT album_id FROM tracks WHERE id=?", (first_track_id,)
-            ).fetchone()
-            new_album_id = new_album_row["album_id"] if new_album_row else body.album_id
+            album_ids = [
+                row["album_id"]
+                for row in connection.execute(
+                    """SELECT t.album_id FROM json_each(?) AS requested
+                    JOIN tracks t ON t.id=requested.value
+                    GROUP BY t.album_id ORDER BY min(requested.key)""",
+                    (json.dumps(list(requested)),),
+                )
+            ]
+            destination_track_count = None
+            destination_membership = None
+            if len(album_ids) == 1:
+                destination = self._available_album_tracks(connection, album_ids[0])
+                destination_track_count = len(destination)
+                destination_membership = _album_membership(track["id"] for track in destination)
         refresh_music_tracks(self.repository, requested)
-        return {"album_id": new_album_id, "updated": len(requested)}
+        return {
+            "album_id": album_ids[0],
+            "album_ids": album_ids,
+            "destination_track_count": destination_track_count,
+            "destination_membership": destination_membership,
+            "updated": len(requested),
+        }
 
     def link(self, job_id, *, import_id=None, scan_id=None):
         with self.database.connect(write=True) as connection:
@@ -1587,6 +1649,7 @@ def management_router(service, auth):
         album_id: str,
         file: Annotated[UploadFile, File()],
         save_sidecar: Annotated[bool, Form()] = True,
+        expected_membership: Annotated[str | None, Form()] = None,
     ):
         buffer = bytearray()
         while chunk := await file.read(64 * 1024):
@@ -1599,6 +1662,7 @@ def management_router(service, auth):
             bytes(buffer),
             filename=file.filename or "cover.jpg",
             save_sidecar=save_sidecar,
+            expected_membership=expected_membership,
         )
 
     @router.delete(
@@ -1608,8 +1672,10 @@ def management_router(service, auth):
             Depends(auth.require_permission("metadata:write")),
         ],
     )
-    def remove_album_cover(album_id: str):
-        return service.remove_album_cover(album_id)
+    def remove_album_cover(
+        album_id: str, expected_membership: Annotated[str | None, Query()] = None
+    ):
+        return service.remove_album_cover(album_id, expected_membership)
 
     @router.get("/tracks/{track_id}/metadata")
     def metadata(track_id: str):

@@ -86,15 +86,24 @@ test('元数据预览、版本冲突、重扫保留、撤销与当前音频连�
     const saved = await (await page.request.get(endpoint)).json();
     await page.request.put(endpoint, {
       headers,
-      data: { version: saved.version, overrides: saved.overrides },
+      data: { version: saved.version, overrides: { ...saved.overrides, title: '服务器的新标题' } },
     });
     await dialog.getByLabel('歌名', { exact: true }).fill('过期页面的修改');
     await dialog.getByRole('button', { name: '预览修改', exact: true }).click();
     await dialog.getByRole('button', { name: '保存修改', exact: true }).click();
-    await expect(dialog.getByRole('alert')).toContainText('这首歌的信息已变化');
-    await dialog.getByRole('button', { name: '重新读取', exact: true }).click();
-    await expect(dialog.getByLabel('歌名', { exact: true })).toHaveValue(edited);
+    await expect(dialog.getByRole('alert')).toContainText('服务器上的信息已变化');
+    await expect(dialog.getByText('服务器的新标题', { exact: true })).toBeVisible();
+    page.once('dialog', (confirm) => confirm.accept());
+    await dialog.getByRole('button', { name: '放弃草稿载入最新', exact: true }).click();
+    await expect(dialog.getByRole('textbox', { name: '歌名', exact: true })).toHaveValue(
+      '服务器的新标题',
+    );
     await dialog.getByRole('button', { name: '关闭歌曲编辑', exact: true }).click();
+    const newer = await (await page.request.get(endpoint)).json();
+    await page.request.put(endpoint, {
+      headers,
+      data: { version: newer.version, overrides: saved.overrides },
+    });
     await manage(page, info.project.name === 'mobile');
     await page.getByLabel('重新读取全部标签').check();
     await page.getByRole('button', { name: '扫描曲库', exact: true }).click();

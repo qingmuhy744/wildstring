@@ -117,6 +117,9 @@ def test_restricted_books_require_a_book_grant_and_hide_paths(settings, authenti
             "id": "private-book",
             "library_id": library_id,
             "title": "Private",
+            "metadata_version": 1,
+            "locked_fields": [],
+            "overrides": {},
             "subtitle": None,
             "authors": [],
             "narrators": [],
@@ -2069,7 +2072,13 @@ def test_book_management_permissions_and_personal_progress(
     (other / "Other.txt").write_text("另一册。")
 
     with authenticated_client(settings) as owner:
-        lib = create_library(owner, "Manage books", source_roots=[str(root)], default_access="all")
+        lib = create_library(
+            owner,
+            "Manage books",
+            source_roots=[str(root)],
+            paused_source_roots=[str(root)],
+            default_access="all",
+        )
         base = f"/api/v1/book-libraries/{lib['id']}"
         assert owner.post(base + "/scan", headers=HEADERS).status_code == 200
         books = owner.get("/api/v1/books", params={"library_id": lib["id"]}).json()["items"]
@@ -2144,12 +2153,31 @@ def test_book_management_permissions_and_personal_progress(
         assert guest.get(path).json()["progress_status"] == "unread"
         assert len(guest.get(path + "/bookmarks").json()["items"]) == 1
         assert len(guest.get(path + "/annotations").json()["items"]) == 1
+        assert guest.get(path).json()["metadata_version"] == record["metadata_version"]
 
         assert (
             librarian.patch(
-                path + "/metadata", headers=HEADERS, json={"title": "Edited"}
+                path + "/metadata",
+                headers=HEADERS,
+                json={"title": "Edited", "metadata_version": record["metadata_version"]},
             ).status_code
             == 200
+        )
+        assert owner.get(path).json()["metadata_version"] == record["metadata_version"] + 1
+        stale = librarian.patch(
+            path + "/metadata",
+            headers=HEADERS,
+            json={"title": "Stale", "metadata_version": record["metadata_version"]},
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == "book_metadata_version_conflict"
+        assert (
+            librarian.patch(
+                path + "/metadata",
+                headers=HEADERS,
+                json={"metadata_version": None, "title": "Null"},
+            ).status_code
+            == 422
         )
         assert (
             librarian.patch(
@@ -2179,6 +2207,7 @@ def test_book_management_permissions_and_personal_progress(
             ).status_code
             == 200
         )
+        assert owner.get(path).json()["metadata_version"] == record["metadata_version"] + 1
         shutil.copyfile(audio, folder / "01.mp3")
         (folder / "desc.txt").write_text("新简介。")
         (other / "desc.txt").write_text("别的书不受影响。")
@@ -2186,6 +2215,7 @@ def test_book_management_permissions_and_personal_progress(
         assert result.status_code == 200, result.text
         assert librarian.get(path).json()["title"] == "Edited"
         assert librarian.get(path).json()["description"] == "新简介。"
+        assert librarian.get(path).json()["metadata_version"] == record["metadata_version"] + 2
         assert not owner.get(f"/api/v1/books/{other_book['id']}").json()["description"]
         chapters = librarian.get(path + "/audiobook").json()["chapters"]
         assert len(chapters) == 2 and chapters[1]["title"] == "Retain this title"
@@ -2676,7 +2706,7 @@ def test_audiobook_schema_66_preserves_existing_rows(settings):
         db.execute("INSERT INTO book_audiobook_chapters VALUES ('old',0,0,'Original',0,100,0,100)")
     database.initialize()
     with database.connect(write=True) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 66
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert db.execute(
             "SELECT title,section_title,hidden FROM book_audiobook_chapters"
         ).fetchone()[:] == ("Original", None, 0)
@@ -3308,3 +3338,59 @@ def test_remove_carrier_preserves_other_format_and_requeues_source_txt(
                     text_path.read_text(),
                     "这份短文本应作为简介。",
                 )
+
+
+def test_book_metadata_schema_67_migrates_existing_rows(settings):
+    from wildstring.books.schema import migrate_book_metadata_version
+
+    database = Database(settings.data_dir)
+    database.initialize()
+    with database.connect(write=True) as db:
+        db.execute("DROP TRIGGER books_metadata_revision")
+        db.execute("ALTER TABLE books DROP COLUMN metadata_version")
+        db.execute("PRAGMA user_version = 66")
+        db.execute(
+            """INSERT INTO book_libraries(id,name,managed_root,created_at,updated_at)
+               VALUES ('legacy','Legacy','/legacy-books',1,1)"""
+        )
+        db.execute(
+            """INSERT INTO books(id,library_id,title,sort_title,managed_dir,created_at,updated_at)
+               VALUES ('old','legacy','Old','old','old',1,1)"""
+        )
+    database.initialize()
+    with database.connect(write=True) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("SELECT title,metadata_version FROM books").fetchone()[:] == ("Old", 1)
+        db.execute("UPDATE books SET locked_fields_json=? WHERE id='old'", (json.dumps(["title"]),))
+        assert db.execute("SELECT metadata_version FROM books").fetchone()[0] == 2
+    with database.connect(write=True) as db:
+        migrate_book_metadata_version(db)
+        assert db.execute("SELECT metadata_version FROM books").fetchone()[0] == 2
+
+
+def test_empty_book_metadata_patch_checks_version_without_export(
+    settings, authenticated_client, monkeypatch
+):
+    with authenticated_client(settings) as client:
+        library = create_library(client, "Empty PATCH")
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.execute(
+                """INSERT INTO books(id,library_id,title,sort_title,managed_dir,
+                   created_at,updated_at,metadata_version) VALUES ('revision',?,'Story','story','story',1,1,2)""",
+                (library["id"],),
+            )
+
+        def unexpected_export(*args):
+            pytest.fail("Empty PATCH exported the sidecar")
+
+        monkeypatch.setattr("wildstring.books.metadata.export_books", unexpected_export)
+        path = "/api/v1/books/revision/metadata"
+        current = client.get(path).json()
+        for body in ({}, {"metadata_version": 2}):
+            response = client.patch(path, headers=HEADERS, json=body)
+            assert response.status_code == 200
+            assert response.json() == current
+        stale = client.patch(path, headers=HEADERS, json={"metadata_version": 1})
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == "book_metadata_version_conflict"
+        assert client.get(path).json()["metadata_version"] == 2

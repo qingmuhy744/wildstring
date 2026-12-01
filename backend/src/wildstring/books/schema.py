@@ -97,6 +97,7 @@ TABLES = (
         pair_key TEXT,
         overrides_json TEXT NOT NULL DEFAULT '{}',
         locked_fields_json TEXT NOT NULL DEFAULT '[]',
+        metadata_version INTEGER NOT NULL DEFAULT 1,
         created_at REAL NOT NULL,
         updated_at REAL NOT NULL,
         UNIQUE(library_id,managed_dir)
@@ -289,4 +290,32 @@ def migrate_audiobook_chapters(db):
                DEFAULT 0 CHECK(hidden IN (0,1))"""
         )
     db.execute("PRAGMA user_version = 66")
+    db.commit()
+
+
+def migrate_book_metadata_version(db):
+    db.execute("BEGIN IMMEDIATE")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(books)")}
+    if "metadata_version" not in columns:
+        db.execute("ALTER TABLE books ADD COLUMN metadata_version INTEGER NOT NULL DEFAULT 1")
+    # Scan, repair, pairing and sidecar imports share the same revision rule.
+    db.execute(
+        """CREATE TRIGGER IF NOT EXISTS books_metadata_revision AFTER UPDATE ON books
+           WHEN NEW.metadata_version = OLD.metadata_version AND (
+               NEW.title IS NOT OLD.title OR NEW.subtitle IS NOT OLD.subtitle
+               OR NEW.authors_json IS NOT OLD.authors_json
+               OR NEW.narrators_json IS NOT OLD.narrators_json
+               OR NEW.series_name IS NOT OLD.series_name OR NEW.series_index IS NOT OLD.series_index
+               OR NEW.publisher IS NOT OLD.publisher OR NEW.published_year IS NOT OLD.published_year
+               OR NEW.language IS NOT OLD.language OR NEW.isbn10 IS NOT OLD.isbn10
+               OR NEW.isbn13 IS NOT OLD.isbn13 OR NEW.description IS NOT OLD.description
+               OR NEW.tags_json IS NOT OLD.tags_json OR NEW.cover_hash IS NOT OLD.cover_hash
+               OR NEW.overrides_json IS NOT OLD.overrides_json
+               OR NEW.locked_fields_json IS NOT OLD.locked_fields_json
+           )
+           BEGIN
+               UPDATE books SET metadata_version=OLD.metadata_version+1 WHERE id=NEW.id;
+           END"""
+    )
+    db.execute("PRAGMA user_version = 67")
     db.commit()

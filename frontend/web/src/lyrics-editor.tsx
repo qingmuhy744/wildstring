@@ -2,9 +2,10 @@ import { useTranslation } from 'react-i18next';
 import { usePlaybackPosition } from './playback-state';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useRef, useState } from 'react';
-import { api, time, type Lyrics, type Track } from './api';
+import { api, NetworkError, time, type Lyrics, type Track } from './api';
 import type { Player } from './player';
 import { OnlineLyrics } from './source-plugins';
+import { needsRecovery, RecoveryPanel, type Recovery } from './edit-recovery';
 
 type Line = Lyrics['lines'][number];
 interface Record {
@@ -12,7 +13,9 @@ interface Record {
   version: number;
   file_version: string;
   override: string | null;
+  observed: Lyrics;
   observed_text: string;
+  selected_candidate: string | null;
   text: string;
   effective: Lyrics;
 }
@@ -47,6 +50,13 @@ export function LyricsEditor({
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
   const [mode, setMode] = useState<'text' | 'timing' | 'preview'>('text');
+  const [reloading, setReloading] = useState(false);
+  const formBusy = busy || reloading;
+  const [previewFrom, setPreviewFrom] = useState<'text' | 'timing'>('text');
+  const [serverPreview, setServerPreview] = useState(false);
+  const [recovery, setRecovery] = useState<Recovery<Record>>();
+  const [checkAgain, setCheckAgain] = useState<() => void>();
+  const latest = recovery?.kind === 'conflict' ? recovery.latest : undefined;
   const [lines, setLines] = useState<Line[]>([]),
     [selected, setSelected] = useState(0),
     [preview, setPreview] = useState<Lyrics | null>(null);
@@ -58,43 +68,55 @@ export function LyricsEditor({
   const position = usePlaybackPosition(player.position, active && mine);
   const endpoint = `/manage/tracks/${encodeURIComponent(track.id)}/lyrics`;
   const allTimed = lines.length > 0 && lines.every((line) => line.time_ms !== null);
+  const validTiming =
+    allTimed &&
+    !lines.some((line, index) => index > 0 && line.time_ms! < lines[index - 1].time_ms!);
   const request = useRef<AbortController | null>(null);
+  function loadRecord(result: Record) {
+    setRecord(result);
+    setText(result.text);
+    setRestore(false);
+    setMode('text');
+    setLines([]);
+    setSelected(0);
+    setHistory([]);
+    setPreview(null);
+    setRecovery(undefined);
+    setCheckAgain(undefined);
+    setServerPreview(false);
+    setError('');
+  }
   async function load() {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setError('');
+    setReloading(true);
     try {
       const result = await api<Record>(endpoint, { signal: controller.signal });
-      if (!controller.signal.aborted) {
-        setRecord(result);
-        setText(result.text);
-        setRestore(false);
-        setMode('text');
-        setLines([]);
-        setHistory([]);
-        setPreview(null);
-      }
+      if (!controller.signal.aborted) loadRecord(result);
     } catch (reason) {
       if (!controller.signal.aborted)
         setError(reason instanceof Error ? reason.message : t('lyricsEditor.loadError'));
+    } finally {
+      if (!controller.signal.aborted) setReloading(false);
     }
   }
   useEffect(() => {
     if (active && !record) void load();
-    return () => {
-      request.current?.abort();
-    };
   }, [active, track.id]);
+  useEffect(() => () => request.current?.abort(), [track.id]);
   useEffect(() => {
-    if (mode === 'timing') selectedRow.current?.scrollIntoView({ block: 'nearest' });
-  }, [selected, mode]);
-  const content = mode === 'timing' ? lrc(lines) : text;
+    if (mode === 'timing' && !serverPreview)
+      selectedRow.current?.scrollIntoView({ block: 'nearest' });
+  }, [selected, mode, serverPreview]);
+  const timingDraft = mode === 'timing' || (mode === 'preview' && previewFrom === 'timing');
+  const content = timingDraft ? lrc(lines) : text;
   const dirty =
     !!record &&
     (restore
-      ? record.override !== null
-      : text !== record.text || (mode === 'timing' && history.length > 0));
+      ? record.override !== null || record.selected_candidate != null
+      : text !== record.text || (timingDraft && history.length > 0));
   useEffect(() => onEditState({ dirty, busy }), [dirty, busy, onEditState]);
   function change(next: Line[], target: number) {
     setHistory((items) => [...items.slice(-19), { lines, selected }]);
@@ -107,6 +129,9 @@ export function LyricsEditor({
   function stamp() {
     const audio = player.audio.current;
     if (
+      formBusy ||
+      recovery?.kind === 'unchecked' ||
+      serverPreview ||
       !mine ||
       !audio ||
       audio.paused ||
@@ -183,26 +208,78 @@ export function LyricsEditor({
           body: JSON.stringify({ text: restore ? null : content }),
         }),
       );
+      if (mode !== 'preview') setPreviewFrom(mode);
       setMode('preview');
-      if (!restore) setText(content);
     });
   }
-  async function save() {
-    if (!record) return;
-    await perform(async () => {
-      const result = await api<Record>(endpoint, {
-        method: 'PUT',
-        body: JSON.stringify({
-          version: record.version,
-          file_version: record.file_version,
-          text: restore ? null : text,
-        }),
-      });
+  async function save(base: Record) {
+    const desired = restore
+      ? null
+      : (mode === 'preview' && previewFrom === 'timing' ? lrc(lines) : content).replace(
+          /\r\n?/g,
+          '\n',
+        );
+    function finish(result: Record) {
       setRecord(result);
       setText(result.text);
       setPreview(result.effective);
+      setRestore(false);
+      setRecovery(undefined);
+      setCheckAgain(undefined);
+      setServerPreview(false);
+      setHistory([]);
+      setMode('preview');
+      setPreviewFrom('text');
       setNotice(t('lyricsEditor.savedNotice'));
       window.dispatchEvent(new CustomEvent('wildstring:lyrics-updated', { detail: track.id }));
+    }
+    async function inspect(uncertain: boolean) {
+      let current: Record;
+      try {
+        current = await api<Record>(endpoint);
+      } catch {
+        setRecovery({ kind: 'unchecked' });
+        setCheckAgain(() => () => void perform(() => inspect(uncertain)));
+        return;
+      }
+      setCheckAgain(undefined);
+      const sameFile = current.file_version === base.file_version;
+      if (
+        sameFile &&
+        current.override === desired &&
+        (desired !== null ||
+          (current.selected_candidate == null &&
+            JSON.stringify(current.effective) === JSON.stringify(current.observed)))
+      ) {
+        finish(current);
+        return;
+      }
+      if (uncertain && sameFile && current.version === base.version) {
+        setRecovery(latest ? { kind: 'conflict', latest: current } : undefined);
+        setError(t('editRecovery.retry'));
+        return;
+      }
+      if (mode === 'preview') setMode(previewFrom);
+      setServerPreview(false);
+      setRecovery({ kind: 'conflict', latest: current });
+    }
+    await perform(async () => {
+      let result: Record;
+      try {
+        result = await api<Record>(endpoint, {
+          method: 'PUT',
+          body: JSON.stringify({
+            version: base.version,
+            file_version: base.file_version,
+            text: desired,
+          }),
+        });
+      } catch (reason) {
+        if (!needsRecovery(reason, 'lyrics_version_conflict')) throw reason;
+        await inspect(reason instanceof NetworkError);
+        return;
+      }
+      finish(result);
     });
   }
   function exportLrc() {
@@ -243,6 +320,8 @@ export function LyricsEditor({
         const target = event.target as HTMLElement;
         if (
           active &&
+          !serverPreview &&
+          !target.closest('.edit-recovery') &&
           mode === 'timing' &&
           event.code === 'Space' &&
           !event.nativeEvent.isComposing &&
@@ -261,309 +340,390 @@ export function LyricsEditor({
         </p>
       ) : (
         <>
-          <div className="lyrics-edit-heading">
-            <div>
-              <h3>
-                {mode === 'timing'
-                  ? t('lyricsEditor.modeTimingTitle')
-                  : mode === 'preview'
-                    ? t('lyricsEditor.modePreviewTitle')
-                    : t('lyricsEditor.modeTextTitle')}
-              </h3>
-              <p className="muted">
-                {mode === 'timing'
-                  ? t('lyricsEditor.modeTimingHelp')
-                  : t('lyricsEditor.modeTextHelp')}
-              </p>
-            </div>
-            <span className="metadata-source">
-              {record.override !== null
-                ? t('lyricsEditor.sourceManual')
-                : t('lyricsEditor.sourceFile')}
-            </span>
-          </div>
-          <div className="lyric-editor-player">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={play}
-              aria-label={
-                mine && player.playing
-                  ? t('lyricsEditor.pauseTrackAria')
-                  : t('lyricsEditor.playTrackAria')
-              }
-            >
-              {mine && player.playing ? t('lyricsEditor.pauseLabel') : t('lyricsEditor.playLabel')}
-            </button>
-            <span>
-              {time(mine ? position : 0)} /{' '}
-              {time(mine ? player.duration : track.duration_ms / 1000)}
-            </span>
-            <input
-              type="range"
-              aria-label={t('lyricsEditor.progressAria')}
-              min={0}
-              max={mine ? player.duration || 0 : 0}
-              step={0.01}
-              value={mine ? position : 0}
-              disabled={!mine || !player.duration}
-              onChange={(event) => player.seek(Number(event.target.value))}
-            />
-          </div>
-          {mine && player.error && (
-            <p className="error" role="alert">
-              {player.error}
-            </p>
-          )}
-          {mode === 'text' && (
-            <label className="metadata-field">
-              {t('lyricsEditor.fieldContent')}
-              <textarea
-                aria-label={t('lyricsEditor.fieldContent')}
-                rows={11}
-                maxLength={524288}
-                value={text}
-                onChange={(event) => {
-                  setText(event.target.value);
-                  setRestore(false);
-                  setLines([]);
-                  setHistory([]);
-                  setPreview(null);
-                  setNotice('');
-                }}
-                placeholder={t('lyricsEditor.contentPlaceholder')}
-              />
-            </label>
-          )}
-          {mode === 'timing' && (
-            <div
-              ref={workspace}
-              className="lyric-timing-workspace"
-              tabIndex={0}
-              aria-label={t('lyricsEditor.timingWorkspaceAria')}
-            >
-              <div className="lyric-cue" aria-live="polite">
-                <small>{t('lyricsEditor.currentLine')}</small>
-                <p>{selected > 0 ? lines[selected - 1].text || '♪' : t('lyricsEditor.introCue')}</p>
-                <small>{t('lyricsEditor.nextLine')}</small>
-                <p className="lyric-cue-next">
-                  {lines[selected]?.text ||
-                    (selected >= lines.length ? t('lyricsEditor.allCompleted') : '♪')}
+          <div hidden={serverPreview} inert={formBusy || recovery?.kind === 'unchecked'}>
+            <div className="lyrics-edit-heading">
+              <div>
+                <h3>
+                  {mode === 'timing'
+                    ? t('lyricsEditor.modeTimingTitle')
+                    : mode === 'preview'
+                      ? t('lyricsEditor.modePreviewTitle')
+                      : t('lyricsEditor.modeTextTitle')}
+                </h3>
+                <p className="muted">
+                  {mode === 'timing'
+                    ? t('lyricsEditor.modeTimingHelp')
+                    : t('lyricsEditor.modeTextHelp')}
                 </p>
               </div>
-              <div className="lyric-timing-actions">
-                <button
-                  className="primary"
-                  disabled={
-                    busy || !mine || !player.playing || player.buffering || selected >= lines.length
-                  }
-                  onClick={stamp}
-                >
-                  {t('lyricsEditor.stampNext')}
-                </button>
-                <button
-                  disabled={!history.length || busy}
-                  onClick={() => {
-                    const previous = history.at(-1)!;
-                    setLines(previous.lines);
-                    setSelected(previous.selected);
-                    setHistory((items) => items.slice(0, -1));
-                    setError('');
+              <span className="metadata-source">
+                {record.override !== null
+                  ? t('lyricsEditor.sourceManual')
+                  : t('lyricsEditor.sourceFile')}
+              </span>
+            </div>
+            <div className="lyric-editor-player">
+              <button
+                type="button"
+                disabled={formBusy}
+                onClick={play}
+                aria-label={
+                  mine && player.playing
+                    ? t('lyricsEditor.pauseTrackAria')
+                    : t('lyricsEditor.playTrackAria')
+                }
+              >
+                {mine && player.playing
+                  ? t('lyricsEditor.pauseLabel')
+                  : t('lyricsEditor.playLabel')}
+              </button>
+              <span>
+                {time(mine ? position : 0)} /{' '}
+                {time(mine ? player.duration : track.duration_ms / 1000)}
+              </span>
+              <input
+                type="range"
+                aria-label={t('lyricsEditor.progressAria')}
+                min={0}
+                max={mine ? player.duration || 0 : 0}
+                step={0.01}
+                value={mine ? position : 0}
+                disabled={!mine || !player.duration}
+                onChange={(event) => player.seek(Number(event.target.value))}
+              />
+            </div>
+            {mine && player.error && (
+              <p className="error" role="alert">
+                {player.error}
+              </p>
+            )}
+            {mode === 'text' && (
+              <label className="metadata-field">
+                {t('lyricsEditor.fieldContent')}
+                <textarea
+                  aria-label={t('lyricsEditor.fieldContent')}
+                  rows={11}
+                  maxLength={524288}
+                  value={text}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    setRestore(false);
+                    setLines([]);
+                    setHistory([]);
+                    setPreview(null);
+                    setNotice('');
                   }}
-                >
-                  {t('lyricsEditor.undoStamp')}
-                </button>
-                <span role="status">
-                  {t('lyricsEditor.markedCount', {
-                    timed: lines.filter((line) => line.time_ms !== null).length,
-                    total: lines.length,
-                  })}
-                </span>
-              </div>
-              <ol className="lyric-timing-lines" aria-label={t('lyricsEditor.timingLinesAria')}>
-                {lines.map((line, index) => (
-                  <li
-                    key={index}
-                    ref={index === selected ? selectedRow : null}
-                    className={index === selected ? 'timing-current' : ''}
+                  placeholder={t('lyricsEditor.contentPlaceholder')}
+                />
+              </label>
+            )}
+            {mode === 'timing' && (
+              <div
+                ref={workspace}
+                className="lyric-timing-workspace"
+                tabIndex={0}
+                aria-label={t('lyricsEditor.timingWorkspaceAria')}
+              >
+                <div className="lyric-cue" aria-live="polite">
+                  <small>{t('lyricsEditor.currentLine')}</small>
+                  <p>
+                    {selected > 0 ? lines[selected - 1].text || '♪' : t('lyricsEditor.introCue')}
+                  </p>
+                  <small>{t('lyricsEditor.nextLine')}</small>
+                  <p className="lyric-cue-next">
+                    {lines[selected]?.text ||
+                      (selected >= lines.length ? t('lyricsEditor.allCompleted') : '♪')}
+                  </p>
+                </div>
+                <div className="lyric-timing-actions">
+                  <button
+                    className="primary"
+                    disabled={
+                      busy ||
+                      !mine ||
+                      !player.playing ||
+                      player.buffering ||
+                      selected >= lines.length
+                    }
+                    onClick={stamp}
                   >
-                    <button
-                      className="lyric-select"
-                      aria-current={index === selected ? 'step' : undefined}
-                      aria-label={t('lyricsEditor.selectLineAria', {
-                        index: index + 1,
-                        text: line.text || t('lyricsEditor.interlude'),
-                      })}
-                      onClick={() => setSelected(index)}
+                    {t('lyricsEditor.stampNext')}
+                  </button>
+                  <button
+                    disabled={!history.length || busy}
+                    onClick={() => {
+                      const previous = history.at(-1)!;
+                      setLines(previous.lines);
+                      setSelected(previous.selected);
+                      setHistory((items) => items.slice(0, -1));
+                      setError('');
+                    }}
+                  >
+                    {t('lyricsEditor.undoStamp')}
+                  </button>
+                  <span role="status">
+                    {t('lyricsEditor.markedCount', {
+                      timed: lines.filter((line) => line.time_ms !== null).length,
+                      total: lines.length,
+                    })}
+                  </span>
+                </div>
+                <ol className="lyric-timing-lines" aria-label={t('lyricsEditor.timingLinesAria')}>
+                  {lines.map((line, index) => (
+                    <li
+                      key={index}
+                      ref={index === selected ? selectedRow : null}
+                      className={index === selected ? 'timing-current' : ''}
                     >
-                      <small>{String(index + 1).padStart(2, '0')}</small>
-                      <span>{line.text || '♪'}</span>
-                    </button>
+                      <button
+                        className="lyric-select"
+                        aria-current={index === selected ? 'step' : undefined}
+                        aria-label={t('lyricsEditor.selectLineAria', {
+                          index: index + 1,
+                          text: line.text || t('lyricsEditor.interlude'),
+                        })}
+                        onClick={() => setSelected(index)}
+                      >
+                        <small>{String(index + 1).padStart(2, '0')}</small>
+                        <span>{line.text || '♪'}</span>
+                      </button>
+                      <input
+                        type="number"
+                        aria-label={t('lyricsEditor.lineTimeAria', { index: index + 1 })}
+                        min={0}
+                        step={0.01}
+                        placeholder={t('lyricsEditor.unmarked')}
+                        value={line.time_ms === null ? '' : line.time_ms / 1000}
+                        onChange={(event) => {
+                          const raw = event.target.value,
+                            value = raw === '' ? null : Math.round(Number(raw) * 1000);
+                          if (value !== null && (!Number.isFinite(value) || value < 0)) return;
+                          change(
+                            lines.map((item, i) =>
+                              i === index ? { ...item, time_ms: value } : item,
+                            ),
+                            selected,
+                          );
+                        }}
+                      />
+                      <button
+                        className="text-button"
+                        aria-label={t('lyricsEditor.previewLineAria', { index: index + 1 })}
+                        disabled={!mine || !player.duration || line.time_ms === null}
+                        onClick={() => {
+                          player.seek(line.time_ms! / 1000);
+                          if (!player.playing) player.toggle();
+                        }}
+                      >
+                        {t('lyricsEditor.previewLine')}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+                <div className="lyric-shift">
+                  <label>
+                    <HelpLabel hint="lyricOffset">{t('lyricsEditor.shiftLabel')}</HelpLabel>
                     <input
                       type="number"
-                      aria-label={t('lyricsEditor.lineTimeAria', { index: index + 1 })}
-                      min={0}
-                      step={0.01}
-                      placeholder={t('lyricsEditor.unmarked')}
-                      value={line.time_ms === null ? '' : line.time_ms / 1000}
-                      onChange={(event) => {
-                        const raw = event.target.value,
-                          value = raw === '' ? null : Math.round(Number(raw) * 1000);
-                        if (value !== null && (!Number.isFinite(value) || value < 0)) return;
-                        change(
-                          lines.map((item, i) =>
-                            i === index ? { ...item, time_ms: value } : item,
-                          ),
-                          selected,
-                        );
-                      }}
+                      step={0.1}
+                      value={shift}
+                      onChange={(event) => setShift(event.target.value)}
                     />
-                    <button
-                      className="text-button"
-                      aria-label={t('lyricsEditor.previewLineAria', { index: index + 1 })}
-                      disabled={!mine || !player.duration || line.time_ms === null}
-                      onClick={() => {
-                        player.seek(line.time_ms! / 1000);
-                        if (!player.playing) player.toggle();
-                      }}
-                    >
-                      {t('lyricsEditor.previewLine')}
-                    </button>
-                  </li>
-                ))}
-              </ol>
-              <div className="lyric-shift">
-                <label>
-                  <HelpLabel hint="lyricOffset">{t('lyricsEditor.shiftLabel')}</HelpLabel>
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={shift}
-                    onChange={(event) => setShift(event.target.value)}
-                  />
-                </label>
-                <button
-                  disabled={!lines.some((line) => line.time_ms !== null) || busy}
-                  onClick={() => {
-                    const offset = Number(shift) * 1000;
-                    if (
-                      !Number.isFinite(offset) ||
-                      lines.some((line) => line.time_ms !== null && line.time_ms + offset < 0)
-                    ) {
-                      setError(t('lyricsEditor.negativeTimeError'));
-                      return;
-                    }
-                    change(
-                      lines.map((line) => ({
-                        ...line,
-                        time_ms: line.time_ms === null ? null : Math.round(line.time_ms + offset),
-                      })),
-                      selected,
-                    );
-                  }}
-                >
-                  {t('lyricsEditor.applyShift')}
-                </button>
+                  </label>
+                  <button
+                    disabled={!lines.some((line) => line.time_ms !== null) || busy}
+                    onClick={() => {
+                      const offset = Number(shift) * 1000;
+                      if (
+                        !Number.isFinite(offset) ||
+                        lines.some((line) => line.time_ms !== null && line.time_ms + offset < 0)
+                      ) {
+                        setError(t('lyricsEditor.negativeTimeError'));
+                        return;
+                      }
+                      change(
+                        lines.map((line) => ({
+                          ...line,
+                          time_ms: line.time_ms === null ? null : Math.round(line.time_ms + offset),
+                        })),
+                        selected,
+                      );
+                    }}
+                  >
+                    {t('lyricsEditor.applyShift')}
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
-          {mode === 'preview' && (
-            <div className="lyric-edit-preview" aria-label={t('lyricsEditor.previewAria')}>
-              <p className="muted">
-                {restore
-                  ? t('lyricsEditor.previewRestore')
-                  : preview?.kind === 'synced'
-                    ? t('lyricsEditor.previewSynced')
-                    : preview?.kind === 'plain'
-                      ? t('lyricsEditor.previewPlain')
-                      : t('lyricsEditor.previewEmpty')}
+            )}
+            {mode === 'preview' && (
+              <div className="lyric-edit-preview" aria-label={t('lyricsEditor.previewAria')}>
+                <p className="muted">
+                  {restore
+                    ? t('lyricsEditor.previewRestore')
+                    : preview?.kind === 'synced'
+                      ? t('lyricsEditor.previewSynced')
+                      : preview?.kind === 'plain'
+                        ? t('lyricsEditor.previewPlain')
+                        : t('lyricsEditor.previewEmpty')}
+                </p>
+                <ol>
+                  {preview?.lines.map((line, index) => (
+                    <li key={index} className={index === activeLine ? 'timing-current' : ''}>
+                      <span>{line.time_ms === null ? '—' : time(line.time_ms / 1000)}</span>
+                      <p>{line.text || '♪'}</p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {error && (
+              <p className="error" role="alert">
+                {error}{' '}
+                {!recovery && (
+                  <button
+                    className="text-button"
+                    disabled={formBusy}
+                    onClick={() => {
+                      if (window.confirm(t('common.discardUnsavedChanges'))) void load();
+                    }}
+                  >
+                    {t('lyricsEditor.reloadLyrics')}
+                  </button>
+                )}
               </p>
-              <ol>
-                {preview?.lines.map((line, index) => (
-                  <li key={index} className={index === activeLine ? 'timing-current' : ''}>
-                    <span>{line.time_ms === null ? '—' : time(line.time_ms / 1000)}</span>
-                    <p>{line.text || '♪'}</p>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-          {error && (
-            <p className="error" role="alert">
-              {error}{' '}
-              <button className="text-button" disabled={busy} onClick={() => void load()}>
-                {t('lyricsEditor.reloadLyrics')}
-              </button>
-            </p>
-          )}
-          {notice && (
-            <p className="ai-status" role="status" aria-label={t('lyricsEditor.statusAria')}>
-              {notice}
-            </p>
-          )}
-          <div className="editor-footer lyric-editor-footer">
-            <button
-              disabled={busy}
-              onClick={() => {
-                if (mode === 'timing' && allTimed) setText(lrc(lines));
-                setMode('text');
-                setError('');
-              }}
-            >
-              {t('lyricsEditor.textEditMode')}
-            </button>
-            <button disabled={busy || !text.trim()} onClick={prepare}>
-              {t('lyricsEditor.timingMode')}
-            </button>
-            {mode === 'text' && (
+            )}
+            {notice && (
+              <p className="ai-status" role="status" aria-label={t('lyricsEditor.statusAria')}>
+                {notice}
+              </p>
+            )}
+            <div className="editor-footer lyric-editor-footer">
               <button
-                className="text-button"
-                disabled={busy}
+                disabled={formBusy}
                 onClick={() => {
-                  setText(record.observed_text);
-                  setRestore(true);
-                  setLines([]);
-                  setHistory([]);
-                  setNotice('');
+                  if (timingDraft && allTimed) setText(content);
+                  setMode('text');
+                  setError('');
                 }}
               >
-                {t('lyricsEditor.restoreFileLyrics')}
+                {t('lyricsEditor.textEditMode')}
               </button>
-            )}
-            {mode === 'preview' && preview?.kind === 'synced' && (
-              <button disabled={busy} onClick={exportLrc}>
-                {t('lyricsEditor.exportLrc')}
+              <button disabled={formBusy || !text.trim()} onClick={prepare}>
+                {t('lyricsEditor.timingMode')}
               </button>
-            )}
-            <button
-              className="primary"
-              disabled={
-                busy ||
-                (mode === 'timing' &&
-                  (!allTimed ||
-                    lines.some(
-                      (line, index) => index > 0 && line.time_ms! < lines[index - 1].time_ms!,
-                    )))
-              }
-              onClick={() => (mode === 'preview' ? void save() : checkPreview())}
-            >
-              {busy
-                ? t('lyricsEditor.processing')
-                : mode === 'preview'
-                  ? t('lyricsEditor.saveLyrics')
-                  : t('lyricsEditor.previewLyrics')}
-            </button>
+              {mode === 'text' && (
+                <button
+                  className="text-button"
+                  disabled={formBusy}
+                  onClick={() => {
+                    setText((latest ?? record).observed_text);
+                    setRestore(true);
+                    setLines([]);
+                    setHistory([]);
+                    setNotice('');
+                  }}
+                >
+                  {t('lyricsEditor.restoreFileLyrics')}
+                </button>
+              )}
+              {mode === 'preview' && preview?.kind === 'synced' && (
+                <button disabled={formBusy} onClick={exportLrc}>
+                  {t('lyricsEditor.exportLrc')}
+                </button>
+              )}
+              <button
+                className="primary"
+                disabled={formBusy || !!recovery || (mode === 'timing' && !validTiming)}
+                onClick={() => (mode === 'preview' ? void save(record) : checkPreview())}
+              >
+                {busy
+                  ? t('lyricsEditor.processing')
+                  : mode === 'preview'
+                    ? t('lyricsEditor.saveLyrics')
+                    : t('lyricsEditor.previewLyrics')}
+              </button>
+            </div>
           </div>
+          {recovery && (
+            <RecoveryPanel
+              busy={formBusy}
+              onCheck={checkAgain}
+              message={
+                latest
+                  ? t(
+                      latest.file_version === record.file_version
+                        ? 'editRecovery.lyricsChanged'
+                        : 'editRecovery.fileChanged',
+                    )
+                  : undefined
+              }
+            >
+              {latest && (
+                <>
+                  {serverPreview && (
+                    <pre
+                      className="edit-recovery-lyrics"
+                      tabIndex={0}
+                      aria-label={t('editRecovery.server')}
+                    >
+                      {latest.text || t('editRecovery.empty')}
+                    </pre>
+                  )}
+                  {restore && (
+                    <div>
+                      <strong>{t('editRecovery.applyFileLyrics')}</strong>
+                      <pre className="edit-recovery-lyrics" tabIndex={0}>
+                        {latest.observed_text || t('editRecovery.empty')}
+                      </pre>
+                    </div>
+                  )}
+                  <div className="edit-recovery-actions">
+                    <button
+                      type="button"
+                      disabled={formBusy}
+                      onClick={() => setServerPreview(!serverPreview)}
+                    >
+                      {t(serverPreview ? 'editRecovery.backToLyrics' : 'editRecovery.viewLyrics')}
+                    </button>
+                    {!serverPreview && (
+                      <>
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={formBusy || (mode === 'timing' && !validTiming)}
+                          onClick={() => void save(latest)}
+                        >
+                          {t(restore ? 'editRecovery.applyFileLyrics' : 'editRecovery.saveLyrics')}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={formBusy}
+                          onClick={() => {
+                            if (window.confirm(t('common.discardUnsavedChanges')))
+                              loadRecord(latest);
+                          }}
+                        >
+                          {t('editRecovery.discard')}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+            </RecoveryPanel>
+          )}
         </>
       )}
-      <OnlineLyrics
-        trackId={track.id}
-        track={track}
-        player={player}
-        applied={() => {
-          void load();
-        }}
-      />
+      {!recovery && !reloading && (
+        <OnlineLyrics
+          trackId={track.id}
+          track={track}
+          player={player}
+          applied={() => {
+            void load();
+          }}
+        />
+      )}
     </section>
   );
 }

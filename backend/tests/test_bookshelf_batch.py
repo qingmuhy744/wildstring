@@ -124,6 +124,9 @@ def test_batch_permissions_visibility_metadata_and_personal_progress(
 
         assert metadata(first)["tags"] == ["first", "old", "new"]
         assert metadata(second)["tags"] == ["old", "new"]
+        assert metadata(first)["metadata_version"] == 3
+        assert metadata(second)["metadata_version"] == 2
+        assert metadata(hidden)["metadata_version"] == 1
         assert metadata(hidden)["authors"] == []
         assert books(
             editor, "metadata", first, second, metadata={"tags": ["old"], "tags_mode": "remove"}

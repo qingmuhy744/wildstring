@@ -126,6 +126,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   }
 
   let response: Response;
+  let payload: string;
   try {
     response = await fetch(`/api/v1${path}`, {
       ...options,
@@ -141,6 +142,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
         ...options.headers,
       },
     });
+    payload = response.status === 204 ? '' : await response.text();
   } catch (err: any) {
     if (timedOut) {
       throw new NetworkError(i18n.t('api.networkTimeout'));
@@ -170,7 +172,12 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   if (expectedOwner !== libraryUser()) throw new DOMException('Account changed', 'AbortError');
   observeLibraryAccess(response.headers.get('X-Wildstring-Library-Access'), expectedOwner);
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
+    let body;
+    try {
+      body = JSON.parse(payload);
+    } catch {
+      body = {};
+    }
     if (expectedOwner !== libraryUser()) throw new DOMException('Account changed', 'AbortError');
     if (response.status === 401 && path !== '/auth/login') {
       window.dispatchEvent(new Event('wildstring:unauthorized'));
@@ -208,7 +215,7 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
           : undefined;
     throw new ApiError(response.status, message, code, traceId, retryAfter, body.detail);
   }
-  const value = response.status === 204 ? (undefined as T) : await response.json();
+  const value = response.status === 204 ? (undefined as T) : JSON.parse(payload);
   if (expectedOwner !== libraryUser()) throw new DOMException('Account changed', 'AbortError');
   return value;
 }
@@ -254,12 +261,14 @@ export interface AlbumMetadataTrack {
   disc_number: number | null;
   metadata_version: number;
   metadata: Record<string, unknown>;
+  overrides: Record<string, unknown>;
   has_cover: boolean;
   custom_cover?: string | null;
 }
 
 export interface AlbumMetadataRecord {
   album_id: string;
+  membership: string;
   primary_title: string;
   primary_artists: string[];
   cover_track_id: string;

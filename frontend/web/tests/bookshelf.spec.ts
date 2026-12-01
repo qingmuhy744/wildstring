@@ -810,6 +810,27 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   // Heavy library governance, storage migration and portable manifest export live in Management Center -> Bookshelf.
   await manageTab(page, '书库与存储');
   const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
+  let showMembers: () => void;
+  const waitForMembers = new Promise<void>((resolve) => {
+    showMembers = resolve;
+  });
+  await page.route(
+    '**/api/v1/manage/users',
+    async (route) => {
+      await waitForMembers;
+      await route.fulfill({
+        json: {
+          items: Array.from({ length: 16 }, (_, index) => ({
+            id: `storage-member-${index}`,
+            username: `存储测试成员 ${index}`,
+            profile: 'listener',
+            enabled: true,
+          })),
+        },
+      });
+    },
+    { times: 1 },
+  );
   await panel.getByRole('button', { name, exact: true }).click();
   await page.route(`**/api/v1/book-libraries/${id}/migrations`, async (route) => {
     if (route.request().method() !== 'POST') {
@@ -818,12 +839,19 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
     }
     await route.fulfill({ status: 422, json: { detail: 'hardlink_cross_device' } });
   });
-  await panel.getByLabel('目标存储模式').selectOption('hardlink');
-  await expect(panel.getByText('/audiobooks/source', { exact: false })).toBeVisible();
-  await panel.getByRole('button', { name: '迁移书库存储', exact: true }).click();
   const error = panel.getByRole('alert');
-  await expect(error).toContainText('同一挂载卷');
-  await expect(error).toContainText('两个独立 bind mount');
+  try {
+    await panel.getByLabel('目标存储模式').selectOption('hardlink');
+    await expect(panel.getByText('/audiobooks/source', { exact: false })).toBeVisible();
+    await panel.getByRole('button', { name: '迁移书库存储', exact: true }).click();
+    await expect(error).toContainText('同一挂载卷');
+    await expect(error).toContainText('两个独立 bind mount');
+    await expect(error).toBeInViewport();
+  } finally {
+    showMembers!();
+  }
+  await expect(panel.getByRole('checkbox', { name: '存储测试成员 15' })).toBeAttached();
+  await expect(error).toBeFocused();
   await expect(error).toBeInViewport();
   await error.evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await page.screenshot({ scale: 'css', path: info.outputPath('storage-cross-mount.png') });
@@ -1579,7 +1607,9 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     expect(conflict.request().postDataJSON().version).toBe(latest.version - 1);
     await expect(panel.getByRole('alert')).toHaveText(/书库配置已变化/);
     await expect(rules).toHaveValue('*.nfo.txt\nlocal-draft.txt');
-    await panel.getByRole('button', { name: '重新读取配置', exact: true }).click();
+    await expect(panel.locator('.edit-recovery')).toContainText('Release.txt');
+    page.once('dialog', (confirm) => confirm.accept());
+    await panel.getByRole('button', { name: '放弃草稿，载入最新配置', exact: true }).click();
     await expect(rules).toHaveValue('*.nfo.txt\nRelease.txt');
     await panel.getByRole('button', { name: '取消', exact: true }).click();
     await queue.getByLabel('状态').selectOption('ignored');

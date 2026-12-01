@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, api, time } from './api';
+import { ApiError, api, NetworkError, time } from './api';
 import {
   batchCounts,
   BookBatchDialog,
@@ -25,6 +25,15 @@ import {
 } from './book-reader';
 import { Icon } from './icons';
 import './bookshelf.css';
+import {
+  conflictGroups,
+  FieldChoices,
+  needsRecovery,
+  RecoveryPanel,
+  sameValue,
+  type Choices,
+  type Values,
+} from './edit-recovery';
 
 interface Library {
   id: string;
@@ -94,25 +103,67 @@ const otherMetadata = [
 const arrayMetadata = new Set(['authors', 'narrators', 'tags']);
 const numberMetadata = new Set(['series_index', 'published_year']);
 type MetadataField = (typeof coreMetadata)[number] | (typeof otherMetadata)[number];
+type BookDraft = Partial<Record<MetadataField, string>>;
+type BookRecovery =
+  | { kind: 'unchecked' }
+  | { kind: 'conflict'; latest: Book; base: Book; groups: string[][]; candidate: boolean };
 
 function metadataText(book: Book, field: MetadataField) {
   const value = book[field];
   return Array.isArray(value) ? value.join(', ') : String(value ?? '');
 }
 
+function bookDraftChanges(base: Book, draft: BookDraft): Values {
+  const changes: Values = {};
+  for (const field of [...coreMetadata, ...otherMetadata]) {
+    const next = draft[field]?.trim();
+    if (next === undefined || next === metadataText(base, field).trim()) continue;
+    changes[field] = arrayMetadata.has(field)
+      ? next
+          .split(/[,，、]/)
+          .map((part) => part.trim())
+          .filter(Boolean)
+      : numberMetadata.has(field) && next
+        ? Number(next)
+        : next || null;
+  }
+  return changes;
+}
+
+function changedBookFields(base: Book, latest: Book) {
+  return [...coreMetadata, ...otherMetadata].filter(
+    (key) =>
+      !sameValue(base[key], latest[key]) ||
+      !sameValue(base.overrides?.[key], latest.overrides?.[key]) ||
+      base.locked_fields?.includes(key) !== latest.locked_fields?.includes(key),
+  );
+}
+
+function bookFieldSatisfied(book: Book, key: string, value: unknown) {
+  return (
+    Object.hasOwn(book.overrides ?? {}, key) &&
+    sameValue(book.overrides?.[key], value) &&
+    !!book.locked_fields?.includes(key)
+  );
+}
+const bookLinkedFields = [['series_name', 'series_index']];
+
 function BookMetadataForm({
   book,
   pending,
-  onTitle,
+  recovery,
+  draft,
+  setDraft,
   onSave,
 }: {
   book: Book;
   pending: boolean;
-  onTitle: (title: string) => void;
-  onSave: (changes: Partial<Book>) => void;
+  recovery: ReactNode;
+  draft: BookDraft;
+  setDraft: (draft: BookDraft) => void;
+  onSave: (changes: Values) => void;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState<Partial<Record<MetadataField, string>>>({});
   function fieldInput(field: MetadataField) {
     return (
       <label className="book-edit-field" key={field}>
@@ -136,7 +187,6 @@ function BookMetadataForm({
             onChange={(event) => {
               const value = event.target.value;
               setDraft({ ...draft, [field]: value });
-              if (field === 'title') onTitle(value);
             }}
           />
         )}
@@ -148,35 +198,27 @@ function BookMetadataForm({
       className="book-edit-row book-edit-row-stack"
       onSubmit={(event) => {
         event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        const changes: Partial<Book> = {};
-        for (const field of [...coreMetadata, ...otherMetadata]) {
-          const next = String(data.get(field) ?? '').trim();
-          if (!(field in draft) || next === metadataText(book, field).trim()) continue;
-          Object.assign(changes, {
-            [field]: arrayMetadata.has(field)
-              ? next
-                  .split(/[,，、]/)
-                  .map((part) => part.trim())
-                  .filter(Boolean)
-              : numberMetadata.has(field) && next
-                ? Number(next)
-                : next || null,
-          });
-        }
+        if (pending || recovery) return;
+        const changes = bookDraftChanges(book, draft);
         if (Object.keys(changes).length) onSave(changes);
       }}
     >
-      <div className="book-metadata-grid">{coreMetadata.map(fieldInput)}</div>
+      <div className="book-metadata-grid" inert={pending || !!recovery}>
+        {coreMetadata.map(fieldInput)}
+      </div>
       <details className="book-metadata-more">
         <summary>{t('bookshelf.moreMetadata')}</summary>
-        <div className="book-metadata-grid">{otherMetadata.map(fieldInput)}</div>
+        <div className="book-metadata-grid" inert={pending || !!recovery}>
+          {otherMetadata.map(fieldInput)}
+        </div>
       </details>
-      <div className="book-edit-row-actions">
-        <button type="submit" disabled={pending}>
-          {t('bookshelf.save')}
-        </button>
-      </div>
+      {recovery || (
+        <div className="book-edit-row-actions">
+          <button type="submit" disabled={pending}>
+            {t('bookshelf.save')}
+          </button>
+        </div>
+      )}
     </form>
   );
 }
@@ -247,7 +289,26 @@ export function Bookshelf({
   const [rescanRevision, setRescanRevision] = useState(0);
   const [routeAttempt, retryRoute] = useState(0);
   const [showBookEdit, setShowBookEdit] = useState(false);
-  const [titleDraft, setTitleDraft] = useState('');
+  const [bookEditBase, setBookEditBase] = useState<Book | null>(null);
+  const [bookDraft, updateBookDraft] = useState<BookDraft>({});
+  const bookDraftRef = useRef<BookDraft>({});
+  function setBookDraft(draft: BookDraft) {
+    bookDraftRef.current = draft;
+    updateBookDraft(draft);
+  }
+  const [bookPending, setBookPending] = useState(false);
+  const bookEditSession = useRef<{ id: string; controller: AbortController } | undefined>(
+    undefined,
+  );
+  const dirtyBookFields = bookEditBase
+    ? Object.keys(bookDraftChanges(bookEditBase, bookDraft))
+    : [];
+  const [bookRecovery, setBookRecovery] = useState<BookRecovery>();
+  const [bookChoices, setBookChoices] = useState<Choices>({});
+  const [bookIntent, setBookIntent] = useState<Values>({});
+  const [checkBookAgain, setCheckBookAgain] = useState<() => void>();
+  const [bookEditError, setBookEditError] = useState('');
+  const bookConflict = bookRecovery?.kind === 'conflict' ? bookRecovery : undefined;
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [enabledSources, setEnabledSources] = useState<MetadataSource[]>([]);
   const [checkedSources, setCheckedSources] = useState<string[]>(['itunes', 'openlibrary']);
@@ -298,13 +359,12 @@ export function Bookshelf({
       loadMoreController.current?.abort();
       detailRequest.current?.abort();
       curationRequest.current?.abort();
+      const session = bookEditSession.current;
+      bookEditSession.current = undefined;
+      session?.controller.abort();
     },
     [],
   );
-
-  useEffect(() => {
-    setTitleDraft(selected?.title || '');
-  }, [selected?.id, selected?.title]);
 
   const seriesName = selected?.series_name;
   useEffect(() => {
@@ -346,7 +406,7 @@ export function Bookshelf({
     setSelected(focusedBook);
     setReading(false);
     setInitialSpine(null);
-    setShowBookEdit(false);
+    endBookEdit();
     onFocusBookHandled?.();
   }, [focusedBook, onFocusBookHandled]);
 
@@ -530,6 +590,7 @@ export function Bookshelf({
       if (identity && identity === openReaderBook.current) return;
       leaveReading();
       if (!identity) return;
+      endBookEdit();
       const request = new AbortController();
       readerRequest.current = request;
       void api<Book>(`/books/${identity}`, { signal: request.signal })
@@ -596,6 +657,203 @@ export function Bookshelf({
       reportError((cause as Error).message);
     } finally {
       setPending(false);
+    }
+  }
+
+  function endBookEdit() {
+    bookEditSession.current?.controller.abort();
+    bookEditSession.current = undefined;
+    setShowBookEdit(false);
+    setBookEditBase(null);
+    setBookDraft({});
+    setBookPending(false);
+    setBookRecovery(undefined);
+    setBookChoices({});
+    setCheckBookAgain(undefined);
+    setBookEditError('');
+    setCandidates(null);
+  }
+
+  function resetBookEdit(book: Book, clearDraft: boolean) {
+    setBookEditBase(book);
+    if (clearDraft) setBookDraft({});
+    setBookRecovery(undefined);
+    setBookChoices({});
+    setCheckBookAgain(undefined);
+    setBookEditError('');
+    setCandidates(null);
+  }
+
+  function showBookConflict(
+    base: Book,
+    latest: Book,
+    intent: Values,
+    groups: string[][],
+    candidate: boolean,
+  ) {
+    setBookIntent(intent);
+    setBookChoices({});
+    setBookRecovery({ kind: 'conflict', latest, base, groups, candidate });
+  }
+
+  function advanceCandidateBase(base: Book, result: Book, applied: Values, submitted: BookDraft) {
+    const draft = bookDraftRef.current;
+    const intent = bookDraftChanges(base, draft);
+    for (const key of Object.keys(applied) as MetadataField[]) {
+      if (draft[key] === submitted[key]) delete intent[key];
+    }
+    const remainingDraft = Object.fromEntries(
+      Object.keys(intent).map((key) => [key, draft[key as MetadataField]]),
+    );
+    const groups = conflictGroups(
+      Object.keys(intent),
+      changedBookFields(base, result),
+      bookLinkedFields,
+    );
+    resetBookEdit(result, false);
+    setBookDraft(remainingDraft);
+    if (groups.length) showBookConflict(base, result, intent, groups, false);
+  }
+
+  async function openBookEdit(book: Book) {
+    endBookEdit();
+    const session = { id: book.id, controller: new AbortController() };
+    bookEditSession.current = session;
+    setBookPending(true);
+    setError('');
+    try {
+      const base =
+        book.overrides || !canEdit
+          ? book
+          : await api<Book>(`/books/${book.id}`, {
+              signal: session.controller.signal,
+            });
+      if (bookEditSession.current !== session) return;
+      resetBookEdit(base, true);
+      setShowBookEdit(true);
+    } catch (reason) {
+      if (bookEditSession.current === session) setError((reason as Error).message);
+    } finally {
+      if (bookEditSession.current === session) setBookPending(false);
+    }
+  }
+
+  async function saveBookMetadata(base: Book, values: Values, automatic = true, candidate = false) {
+    const session = bookEditSession.current;
+    if (!session || session.id !== base.id) return;
+    const formBase = bookEditBase ?? base;
+    const submitted = bookDraftRef.current;
+    const signal = session.controller.signal;
+    const active = () => bookEditSession.current === session;
+    const stopPending = () => {
+      if (active()) setBookPending(false);
+    };
+    setBookPending(true);
+    setBookEditError('');
+    const path = `/books/${encodeURIComponent(base.id)}`;
+    const reportError = (reason: unknown) => {
+      if (active())
+        setBookEditError(reason instanceof Error ? reason.message : t('common.actionError'));
+    };
+    function finish(result: Book, applied: Values) {
+      if (!active()) return;
+      setSelected((current) => {
+        if (current?.id !== base.id) return current;
+        const fields = Object.fromEntries(
+          [...coreMetadata, ...otherMetadata].map((key) => [key, result[key]]),
+        );
+        return {
+          ...current,
+          ...fields,
+          metadata_version: result.metadata_version,
+          locked_fields: result.locked_fields,
+          overrides: result.overrides,
+        };
+      });
+      refreshDetail(base.id);
+      if (candidate) {
+        advanceCandidateBase(formBase, result, applied, submitted);
+      } else {
+        resetBookEdit(result, true);
+      }
+      refresh((value) => value + 1);
+    }
+    async function patch(attempt: Book, intent: Values) {
+      const response = await api<Partial<Book>>(`${path}/metadata`, {
+        method: 'PATCH',
+        signal,
+        body: JSON.stringify({ ...intent, metadata_version: attempt.metadata_version }),
+      });
+      finish(
+        {
+          ...attempt,
+          ...response,
+          overrides: { ...attempt.overrides, ...intent },
+        },
+        intent,
+      );
+    }
+    async function inspect(attempt: Book, intent: Values, uncertain: boolean, mayMerge: boolean) {
+      let current: Book;
+      try {
+        current = await api<Book>(path, { signal });
+      } catch {
+        if (!active()) return;
+        setBookRecovery({ kind: 'unchecked' });
+        setCheckBookAgain(() => () => {
+          if (!active()) return;
+          setBookPending(true);
+          setBookEditError('');
+          void inspect(attempt, intent, uncertain, mayMerge)
+            .catch(reportError)
+            .finally(stopPending);
+        });
+        return;
+      }
+      if (!active()) return;
+      setCheckBookAgain(undefined);
+      const keys = Object.keys(intent);
+      const remote = changedBookFields(attempt, current);
+      const groups = conflictGroups(keys, remote, bookLinkedFields);
+      const matches = (key: string) => bookFieldSatisfied(current, key, intent[key]);
+      if (keys.every(matches) && !conflictGroups(keys, remote, bookLinkedFields, matches).length) {
+        finish(current, intent);
+        return;
+      }
+      const comparisons = conflictGroups(
+        keys,
+        changedBookFields(base, current),
+        bookLinkedFields,
+        matches,
+      );
+      if (uncertain && current.metadata_version === attempt.metadata_version) {
+        if (attempt === bookEditBase && !bookConflict) setBookRecovery(undefined);
+        else showBookConflict(base, current, intent, comparisons, candidate);
+        setBookEditError(t('editRecovery.retry'));
+        return;
+      }
+      if (mayMerge && !groups.length) {
+        await writePatch(current, intent, false);
+        return;
+      }
+      showBookConflict(base, current, intent, comparisons, candidate);
+    }
+    async function writePatch(attempt: Book, intent: Values, mayMerge: boolean) {
+      try {
+        await patch(attempt, intent);
+      } catch (reason) {
+        if (!active()) return;
+        if (!needsRecovery(reason, 'book_metadata_version_conflict')) throw reason;
+        await inspect(attempt, intent, reason instanceof NetworkError, mayMerge);
+      }
+    }
+    try {
+      if (Object.keys(values).length) await writePatch(base, values, automatic);
+      else finish(base, values);
+    } catch (reason) {
+      reportError(reason);
+    } finally {
+      stopPending();
     }
   }
 
@@ -845,7 +1103,7 @@ export function Bookshelf({
     setReading(false);
     setInitialSpine(null);
     setListening(false);
-    setShowBookEdit(false);
+    endBookEdit();
     setOpenActions(null);
     setStaleNotice('');
     setSelected(book);
@@ -1217,7 +1475,17 @@ export function Bookshelf({
                   <button
                     type="button"
                     aria-expanded={showBookEdit}
-                    onClick={() => setShowBookEdit(!showBookEdit)}
+                    disabled={pending || bookPending}
+                    onClick={() => {
+                      if (!showBookEdit) {
+                        void openBookEdit(selected);
+                      } else if (
+                        (!bookRecovery && !dirtyBookFields.length) ||
+                        window.confirm(t('common.discardUnsavedChanges'))
+                      ) {
+                        endBookEdit();
+                      }
+                    }}
                   >
                     {t('bookshelf.editBook')}
                   </button>
@@ -1348,22 +1616,96 @@ export function Bookshelf({
           {showBookEdit && (canEdit || canUpload) && (
             <div className="book-edit-panel">
               {canManage && bookActions(selected, 'manage')}
-              {canEdit && (
+              {canEdit && bookEditBase?.id === selected.id && (
                 <BookMetadataForm
-                  key={selected.id}
-                  book={selected}
-                  pending={pending}
-                  onTitle={setTitleDraft}
-                  onSave={(changes) =>
-                    void write(async () => {
-                      await api(`/books/${selected.id}/metadata`, {
-                        method: 'PATCH',
-                        body: JSON.stringify(changes),
-                      });
-                      setSelected({ ...selected, ...changes });
-                    })
+                  book={bookEditBase}
+                  pending={pending || bookPending}
+                  draft={bookDraft}
+                  setDraft={setBookDraft}
+                  onSave={(changes) => void saveBookMetadata(bookEditBase, changes)}
+                  recovery={
+                    bookRecovery && (
+                      <RecoveryPanel busy={pending || bookPending} onCheck={checkBookAgain}>
+                        {bookConflict && (
+                          <>
+                            <FieldChoices
+                              busy={pending || bookPending}
+                              groups={bookConflict.groups}
+                              label={(key) => t(`bookshelf.field.${key}`)}
+                              mine={(key) =>
+                                Object.hasOwn(bookIntent, key)
+                                  ? bookIntent[key]
+                                  : bookConflict.base[key as MetadataField]
+                              }
+                              server={(key) => bookConflict.latest[key as MetadataField]}
+                              choices={bookChoices}
+                              onChoice={(key, choice) =>
+                                setBookChoices({ ...bookChoices, [key]: choice })
+                              }
+                            />
+                            <div className="edit-recovery-actions">
+                              <button
+                                type="button"
+                                className="primary"
+                                disabled={
+                                  pending ||
+                                  bookPending ||
+                                  bookConflict.groups.some((group) => !bookChoices[group[0]])
+                                }
+                                onClick={() => {
+                                  const serverFields = bookConflict.groups
+                                    .filter((group) => bookChoices[group[0]] === 'server')
+                                    .flat();
+                                  const mine = Object.fromEntries(
+                                    Object.entries(bookIntent).filter(
+                                      ([key]) => !serverFields.includes(key),
+                                    ),
+                                  );
+                                  for (const group of bookConflict.groups.filter(
+                                    (group) => group.length > 1 && bookChoices[group[0]] === 'mine',
+                                  )) {
+                                    for (const key of group) {
+                                      if (!Object.hasOwn(mine, key))
+                                        mine[key] = bookConflict.base[key as MetadataField] ?? null;
+                                    }
+                                  }
+                                  void saveBookMetadata(
+                                    bookConflict.latest,
+                                    mine,
+                                    false,
+                                    bookConflict.candidate,
+                                  );
+                                }}
+                              >
+                                {t('editRecovery.save')}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={pending || bookPending}
+                                onClick={() => {
+                                  if (!window.confirm(t('common.discardUnsavedChanges'))) return;
+                                  setSelected(bookConflict.latest);
+                                  if (bookConflict.candidate) {
+                                    advanceCandidateBase(bookEditBase, bookConflict.latest, {}, {});
+                                  } else {
+                                    resetBookEdit(bookConflict.latest, true);
+                                  }
+                                }}
+                              >
+                                {t('editRecovery.discard')}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </RecoveryPanel>
+                    )
                   }
                 />
+              )}
+              {bookEditError && (
+                <p className="error" role="alert">
+                  {bookEditError}
+                </p>
               )}
               {canEdit && (
                 <div className="book-edit-row book-edit-row-stack">
@@ -1395,23 +1737,37 @@ export function Bookshelf({
                     </div>
                     <button
                       type="button"
-                      disabled={pending || !checkedSources.length}
-                      onClick={() =>
-                        void write(async () => {
+                      disabled={pending || bookPending || !checkedSources.length}
+                      onClick={async () => {
+                        const session = bookEditSession.current;
+                        if (!session) return;
+                        setBookPending(true);
+                        setBookEditError('');
+                        try {
                           const selectedIds = enabledSources
                             .map((item) => item.id)
                             .filter((id) => checkedSources.includes(id));
-                          const query = titleDraft.trim();
+                          const query = (
+                            bookDraft.title ??
+                            bookEditBase?.title ??
+                            selected.title
+                          ).trim();
                           const qs = new URLSearchParams({
                             sources: selectedIds.join(','),
                             ...(query ? { q: query } : {}),
                           });
                           const result = await api<{ items: Candidate[] }>(
-                            `/books/${selected.id}/metadata/search?${qs.toString()}`,
+                            `/books/${session.id}/metadata/search?${qs.toString()}`,
+                            { signal: session.controller.signal },
                           );
-                          setCandidates(result.items);
-                        })
-                      }
+                          if (bookEditSession.current === session) setCandidates(result.items);
+                        } catch (reason) {
+                          if (bookEditSession.current === session)
+                            setBookEditError((reason as Error).message);
+                        } finally {
+                          if (bookEditSession.current === session) setBookPending(false);
+                        }
+                      }}
                     >
                       {t('bookshelf.search')}
                     </button>
@@ -1425,17 +1781,18 @@ export function Bookshelf({
                         >
                           <button
                             type="button"
-                            disabled={pending}
-                            onClick={() =>
-                              void write(async () => {
-                                await api(`/books/${selected.id}/metadata`, {
-                                  method: 'PATCH',
-                                  body: JSON.stringify(candidate.fields),
-                                });
-                                setSelected(await api<Book>(`/books/${selected.id}`));
-                                setCandidates(null);
-                              })
-                            }
+                            disabled={pending || bookPending || !!bookRecovery || !bookEditBase}
+                            onClick={() => {
+                              if (!bookEditBase) return;
+                              if (
+                                dirtyBookFields.some((key) =>
+                                  Object.hasOwn(candidate.fields, key),
+                                ) &&
+                                !window.confirm(t('editRecovery.replaceCandidateFields'))
+                              )
+                                return;
+                              void saveBookMetadata(bookEditBase, candidate.fields, true, true);
+                            }}
                           >
                             <div className="bookshelf-card-body">
                               <strong>{candidate.fields.title}</strong>

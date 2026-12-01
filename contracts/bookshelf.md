@@ -10,13 +10,19 @@
 
 `POST /api/v1/book-libraries` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, default_access?, auto_pair?}`，`PUT /api/v1/book-libraries/{library_id}` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, default_access?, auto_pair?, external_metadata_mode?, ignore_patterns?, version}` 更新书库名称、默认访问策略、自动配对、扫描来源与每条目录的 `watch_enabled` 自动监听开关（变更 `managed_root` 或 `storage_mode` 需走存储迁移并返回 409 `library_migration_required`）。后台监听循环按 `watch_enabled=1` 目录的文件快照变化自动增量扫描入库，未开启监听的目录仅在手动扫描时纳入。来源可以留空，默认开启自动配对。省略托管目录时使用服务端运行目录下的 `books/<library_id>`。自定义绝对目录须可写且为空，来源须为现存绝对目录。书库与音乐库的托管目录、扫描来源、已保留的迁移目录，以及运行数据、播客和 Web 目录按[共享存储边界](storage-and-podcast-resources.md)校验。硬链接预检和现有库的显式模式迁移使用共享存储契约。
 
+Web 书库配置编辑固定开窗版本。遇版本冲突或响应丢失时重新读取配置并保留草稿。读取结果用于显示名称、访问、自动配对、侧车、忽略规则与来源监听差异。所有者确认后按最新版本覆盖保存，也可以明确放弃草稿后载入最新配置。读取失败时可重新检查，目标已删除时返回列表。
+
 `GET /api/v1/book-libraries/{library_id}/access` 由所有者查看书库的默认策略与当前明确授权账号列表；`PUT /api/v1/book-libraries/{library_id}/access/{user_id}` 由所有者用 `{granted: true|false}` 保存或收回单个账号的明确授权。操作幂等。建库和授权写请求沿用客户端标头检查。撤销明确授权后，公开库的访问仍由库策略提供。
 
 `GET /api/v1/books` 支持按 `library_id`、`q`（书名、副标题、作者、演播者、系列）、`series_name`（系列名）、`format`（`ebook` / `audiobook` / `audio`）、`progress_status`（`unread` / `in_progress` / `finished`）过滤，并按 `limit`、`offset` 分页，返回 `items`、`total` 与 `has_more`。默认先显示近期继续阅读或收听的书籍，按系列筛选时先显示无卷号条目，再按 `series_index` 升序排列。系列可以同时包含全本电子书和分卷有声书。
 
-列表和 `GET /api/v1/books/{book_id}` 均返回书目标题、副标题、`authors`、`narrators`、`series_name`、`series_index`、`description`、封面及载体状态。只读 `ebook_summary` 提供 `format`、`chapter_count`、`spine_count`、`total_chars`，`audiobook_summary` 提供 `total_duration_ms`、`chapter_count`、`codec_summary`。无对应载体或简介时相应值为 `null`。详情另含出版社、年份、语言、ISBN 和标签字段。书库筛选或单本请求中，无权访问与不存在均返回 404。响应不暴露服务器物理路径，音乐库选择标头不影响书库访问。
+列表和 `GET /api/v1/books/{book_id}` 均返回独立的 `metadata_version`、书目标题、副标题、`authors`、`narrators`、`series_name`、`series_index`、`description`、封面及载体状态。只读 `ebook_summary` 提供 `format`、`chapter_count`、`spine_count`、`total_chars`，`audiobook_summary` 提供 `total_duration_ms`、`chapter_count`、`codec_summary`。无对应载体或简介时相应值为 `null`。详情另含出版社、年份、语言、ISBN、标签、`overrides` 和 `locked_fields`。书库筛选或单本请求中，无权访问与不存在均返回 404。响应不暴露服务器物理路径，音乐库选择标头不影响书库访问。
 
 `PATCH /api/v1/books/{book_id}/metadata` 支持编辑书名、作者、演播、系列、卷号、简介、副标题、出版社、年份、语言、ISBN-10、ISBN-13 和标签。Web 与 Android 默认将后七项收进「更多信息」。用户保存的字段进入覆盖和锁定记录，支持通过托管目录便携侧车导出。显式清空的可空锁定项在侧车中保存为 `null`。
+
+书目版本从 1 开始，记录元数据、人工覆盖和锁定字段的写入，以及扫描、修复、配对或便携侧车引起的相应变化。个人进度、书签和批注使用各自的状态，书目元数据版本不变。PATCH 可附 `metadata_version`，在同一写事务内校验，失配返回 409 `book_metadata_version_conflict`。省略版本的旧调用方继续使用现有写入规则。Web 手工编辑和在线候选应用携带开窗版本，失败后通过详情只读核对。独立字段最多自动合并一次，系列名与卷号成组确认。同字段冲突逐组选择后保存，无冲突的草稿字段继续保留。候选应用保留未提交的其他字段。候选与手工草稿重叠时先确认。空 PATCH 仍校验指定的版本，版本和侧车保持原值。
+
+候选应用成功后，Web 对照手工草稿的原基线与服务端新值。剩余草稿与远端变更重叠时立即展示差异，用户选择后才提交手工修改。放弃手工草稿时，已保存的候选字段继续生效。
 
 所有角色具备 `books:read`，仍需实际书库授权。所有者和曲库管理员具备书籍编辑、上传（含上传或更换封面）、书库管理和元数据搜刮能力，资料编辑员具备编辑和搜刮能力。涉及服务器路径注册、账号授予书库访问权限和存储模式迁移的操作由所有者执行。读写与删除自己的进度、书签和批注沿用 `personal:read`、`personal:write`。
 

@@ -4,12 +4,13 @@ from PIL import Image
 from test_personal_library import music
 from test_providers import HEADERS
 
+from wildstring.database import Database
 from wildstring.library.scanner import scan_library
 
 
-def _sample_cover():
+def _sample_cover(color=(255, 0, 0)):
     buf = io.BytesIO()
-    img = Image.new("RGB", (100, 100), color=(255, 0, 0))
+    img = Image.new("RGB", (100, 100), color=color)
     img.save(buf, format="JPEG")
     return buf.getvalue()
 
@@ -51,13 +52,18 @@ def test_album_management_metadata_and_cover(settings, authenticated_client):
             },
         )
         assert update_res.status_code == 200
-        assert update_res.json()["updated"] == 2
 
         # 重新获取新 album_id 下的元数据，并核验 update 接口返回的 album_id 已同步更新
         new_albums = client.get("/api/v1/albums").json()["items"]
         new_album_id = new_albums[0]["id"]
-        assert update_res.json()["album_id"] == new_album_id
         updated_data = client.get(f"/api/v1/manage/metadata/albums?album_id={new_album_id}").json()
+        assert update_res.json() == {
+            "album_id": new_album_id,
+            "album_ids": [new_album_id],
+            "destination_track_count": 2,
+            "destination_membership": updated_data["membership"],
+            "updated": 2,
+        }
         assert updated_data["primary_title"] == "新长征路上的摇滚 (特别版)"
         assert updated_data["label"] == "中国旅游声像出版社"
         assert updated_data["catalog_number"] == "CS-001"
@@ -95,6 +101,141 @@ def test_album_management_metadata_and_cover(settings, authenticated_client):
         assert del_res.status_code == 200
         after_del = client.get(f"/api/v1/manage/metadata/albums?album_id={new_album_id}").json()
         assert after_del["has_custom_cover"] is False
+
+
+def test_album_update_reports_split_and_expanded_destinations(settings, authenticated_client):
+    music(settings, "Disc 1/01.flac", ["艺人"], ["艺人"], album="多碟专辑")
+    music(settings, "Disc 2/02.flac", ["艺人"], ["艺人"], album="多碟专辑")
+    music(settings, "Disc 3/03.flac", ["艺人"], ["艺人"], album="既有专辑")
+    scan_library(settings)
+    with authenticated_client(settings) as client:
+        endpoint = "/api/v1/manage/metadata/albums"
+        albums = {
+            item["title"]: item["id"] for item in client.get("/api/v1/albums").json()["items"]
+        }
+        original = client.get(endpoint, params={"album_id": albums["多碟专辑"]}).json()
+        tracks = [
+            {"track_id": item["track_id"], "version": item["metadata_version"]}
+            for item in original["tracks"]
+        ]
+        split = client.put(
+            endpoint,
+            headers=HEADERS,
+            json={
+                "album_id": original["album_id"],
+                "tracks": tracks,
+                "overrides": {"album_artists": []},
+            },
+        )
+        assert split.status_code == 200, split.text
+        result = split.json()
+        assert result["updated"] == 2
+        assert len(set(result["album_ids"])) == 2
+        assert result["album_id"] == result["album_ids"][0]
+        assert result["destination_track_count"] is None
+        assert result["destination_membership"] is None
+        for album_id, expected in zip(result["album_ids"], tracks, strict=True):
+            detail = client.get(endpoint, params={"album_id": album_id}).json()
+            assert [track["track_id"] for track in detail["tracks"]] == [expected["track_id"]]
+        merged = client.put(
+            endpoint,
+            headers=HEADERS,
+            json={
+                "album_id": result["album_id"],
+                "overrides": {"album": "既有专辑", "album_artists": ["艺人"]},
+            },
+        )
+        assert merged.status_code == 200, merged.text
+        assert merged.json() == {
+            "album_id": albums["既有专辑"],
+            "album_ids": [albums["既有专辑"]],
+            "destination_track_count": 2,
+            "destination_membership": client.get(
+                endpoint, params={"album_id": albums["既有专辑"]}
+            ).json()["membership"],
+            "updated": 1,
+        }
+
+
+def test_album_cover_write_checks_membership_without_side_effects(settings, authenticated_client):
+    music(settings, "Disc 1/01.flac", ["艺人"], ["艺人"], album="封面目标")
+    music(settings, "Disc 2/02.flac", ["艺人"], ["艺人"], album="另一专辑")
+    scan_library(settings)
+    database = Database(settings.data_dir)
+
+    def cover_state():
+        with database.connect() as db:
+            rows = db.execute(
+                """SELECT t.id,t.has_cover,m.version,a.filename,a.version
+                FROM tracks t JOIN track_metadata m ON m.track_id=t.id
+                LEFT JOIN artwork_choices a ON a.track_id=t.id ORDER BY t.id"""
+            ).fetchall()
+        files = {
+            path: path.read_bytes()
+            for path in settings.library_dir.rglob("*")
+            if path.is_file() and (path.suffix == ".jpg" or ".wildstring" in path.parts)
+        }
+        return list(map(tuple, rows)), files
+
+    with authenticated_client(settings) as client:
+        endpoint = "/api/v1/manage/metadata/albums"
+        albums = {
+            item["title"]: item["id"] for item in client.get("/api/v1/albums").json()["items"]
+        }
+        album_id = albums["封面目标"]
+        cover_path = f"/api/v1/manage/albums/{album_id}/cover"
+        params = {"album_id": album_id}
+        old_membership = client.get(endpoint, params=params).json()["membership"]
+        legacy = client.post(
+            cover_path,
+            headers=HEADERS,
+            files={"file": ("old.jpg", _sample_cover(), "image/jpeg")},
+            data={"save_sidecar": "true"},
+        )
+        assert legacy.status_code == 200, legacy.text
+        moved = client.put(
+            endpoint,
+            headers=HEADERS,
+            json={"album_id": albums["另一专辑"], "overrides": {"album": "封面目标"}},
+        )
+        assert moved.status_code == 200, moved.text
+        latest = client.get(endpoint, params=params).json()
+        membership = latest["membership"]
+        assert membership == moved.json()["destination_membership"]
+        assert membership != old_membership
+        assert len(latest["tracks"]) == 2
+        before = cover_state()
+        assert any(path.name == "cover.jpg" for path in before[1])
+        replacement = {"file": ("new.jpg", _sample_cover((0, 0, 255)), "image/jpeg")}
+        stale_upload = client.post(
+            cover_path,
+            headers=HEADERS,
+            files=replacement,
+            data={"save_sidecar": "true", "expected_membership": old_membership},
+        )
+        assert stale_upload.status_code == 409
+        assert stale_upload.json()["detail"] == "album_membership_changed"
+        assert cover_state() == before
+        stale_delete = client.delete(
+            cover_path, headers=HEADERS, params={"expected_membership": old_membership}
+        )
+        assert stale_delete.status_code == 409
+        assert stale_delete.json()["detail"] == "album_membership_changed"
+        assert cover_state() == before
+        upload = client.post(
+            cover_path,
+            headers=HEADERS,
+            files=replacement,
+            data={"save_sidecar": "true", "expected_membership": membership},
+        )
+        assert upload.status_code == 200, upload.text
+        assert upload.json()["tracks_updated"] == 2
+        assert all(row[3] == upload.json()["image_sha256"] for row in cover_state()[0])
+        delete = client.delete(
+            cover_path, headers=HEADERS, params={"expected_membership": membership}
+        )
+        assert delete.status_code == 200, delete.text
+        assert all(row[3] is None for row in cover_state()[0])
 
 
 def test_album_update_with_null_and_empty_fields(settings, authenticated_client):

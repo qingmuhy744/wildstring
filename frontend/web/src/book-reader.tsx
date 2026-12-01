@@ -16,6 +16,9 @@ import { AudioChapterDrawer } from './book-chapter-list';
 export interface Book {
   id: string;
   library_id: string;
+  metadata_version: number;
+  locked_fields?: string[];
+  overrides?: Record<string, unknown>;
   title: string;
   subtitle?: string;
   authors?: string[];
