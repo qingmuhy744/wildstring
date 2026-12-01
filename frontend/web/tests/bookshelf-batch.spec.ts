@@ -68,7 +68,7 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     libraryPath = prefix;
     await manageTab(page, '书库与存储');
     const panel = page.getByRole('region', { name: '书库与存储配置' });
-    await panel.getByRole('button', { name, exact: false }).click();
+    await panel.getByRole('button', { name, exact: true }).click();
     const sections = panel.locator('.book-library-section');
     await expect(sections.locator(':scope > h3')).toHaveText([
       '扫描与便携清单',
@@ -77,8 +77,8 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
       '危险操作',
     ]);
     const storage = panel.getByRole('region', { name: '存储与迁移' });
-    await expect(storage.locator('dl')).toContainText(library.managed_root);
-    await expect(storage.locator('dl')).toContainText('硬链接');
+    await expect(panel.locator('.library-overview')).toContainText(library.managed_root);
+    await expect(panel.locator('.library-overview')).toContainText('硬链接');
     await expect(storage.getByLabel('目标存储模式')).toHaveValue('hardlink');
     const migration = storage.getByRole('button', { name: '迁移书库存储', exact: true });
     await expect(migration).toBeDisabled();
@@ -86,12 +86,7 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     await expect(migration).toBeEnabled();
     await storage.getByLabel('目标存储模式').selectOption('hardlink');
     await expect(sections.last().getByRole('button', { name: '删除书库' })).toBeVisible();
-    await capture(
-      page,
-      info,
-      'storage',
-      '.book-library-section:has(.book-library-current-storage)',
-    );
+    await capture(page, info, 'storage', '.book-library-section:has(.book-migration-mode)');
 
     const scans = sections.first();
     const repaired = page.waitForResponse((response) =>
@@ -240,10 +235,10 @@ test('书库设置、书架和待确认文件的批量操作', async ({ page, is
     }
 
     await manageTab(page, '书库与存储');
-    await panel.getByRole('button', { name, exact: false }).click();
+    await panel.getByRole('button', { name, exact: true }).click();
     await storage.getByLabel('目标存储模式').selectOption('copy');
     await migration.click();
-    await expect(storage.locator('dl')).toContainText('独立副本', { timeout: 15000 });
+    await expect(panel.locator('.library-overview')).toContainText('独立副本', { timeout: 15000 });
     await expect(storage.getByLabel('目标存储模式')).toHaveValue('copy');
     await expect(migration).toBeDisabled();
   } finally {

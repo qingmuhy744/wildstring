@@ -6,7 +6,7 @@
 
 每个书库有独立托管根目录、库级存储模式、访问设置和自动配对选项。扫描来源统一保存在 `book_library_sources`，每个目录一条，拥有稳定来源 ID 和独立监听开关。配置删除不应删除源文件。
 
-`GET /api/v1/book-libraries` 返回可访问书库的 ID、名称、存储模式、访问策略（`default_access`）、自动配对状态、外部侧车策略 `external_metadata_mode`、扫描忽略规则 `ignore_patterns` 和版本；仅当调用者为 `owner` 时额外返回 `managed_root` 与每条扫描来源 `{id, root, watch_enabled}`，不向普通成员暴露服务器物理路径。所有者可访问全部书库，其他已登录账号可以访问 `default_access=all` 的库和明确授权的 `restricted` 库。默认访问策略为 `restricted`。
+`GET /api/v1/book-libraries` 返回可访问书库的 ID、名称、存储模式、访问策略（`default_access`）、自动配对状态、外部侧车策略 `external_metadata_mode`、扫描忽略规则 `ignore_patterns` 和版本；仅当调用者为 `owner` 时额外返回 `managed_root` 与每条扫描来源 `{id, root, watch_enabled}`。曲库管理员收到来源数量 `source_count`，用于确定是否显示手动扫描操作。普通成员不接收服务器物理路径。所有者可访问全部书库，其他已登录账号可以访问 `default_access=all` 的库和明确授权的 `restricted` 库。默认访问策略为 `restricted`。
 
 `POST /api/v1/book-libraries` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, default_access?, auto_pair?}`，`PUT /api/v1/book-libraries/{library_id}` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, default_access?, auto_pair?, external_metadata_mode?, ignore_patterns?, version}` 更新书库名称、默认访问策略、自动配对、扫描来源与每条目录的 `watch_enabled` 自动监听开关（变更 `managed_root` 或 `storage_mode` 需走存储迁移并返回 409 `library_migration_required`）。后台监听循环按 `watch_enabled=1` 目录的文件快照变化自动增量扫描入库，未开启监听的目录仅在手动扫描时纳入。来源可以留空，默认开启自动配对。省略托管目录时使用服务端运行目录下的 `books/<library_id>`。自定义绝对目录须可写且为空，来源须为现存绝对目录。书库与音乐库的托管目录、扫描来源、已保留的迁移目录，以及运行数据、播客和 Web 目录按[共享存储边界](storage-and-podcast-resources.md)校验。硬链接预检和现有库的显式模式迁移使用共享存储契约。
 
@@ -21,6 +21,8 @@
 所有角色具备 `books:read`，仍需实际书库授权。所有者和曲库管理员具备书籍编辑、上传（含上传或更换封面）、书库管理和元数据搜刮能力，资料编辑员具备编辑和搜刮能力。涉及服务器路径注册、账号授予书库访问权限和存储模式迁移的操作由所有者执行。读写与删除自己的进度、书签和批注沿用 `personal:read`、`personal:write`。
 
 ### 管理书目与书库
+
+Web「管理中心 → 书架 → 书库与存储」默认显示库列表。卡片进入管理详情，更多操作按钮与桌面右键共用快捷菜单。所有者在独立页内表单新建或编辑，创建和保存后回到目标库的详情。创建后由用户决定是否扫描。详情提供库概览、扫描与待确认文件或 Drive 同步、成员授权、迁移及删除。使用「在书架中打开」按目标库筛选书目，空库也保留当前筛选。
 
 `DELETE /api/v1/books/{book_id}` 和 `POST /api/v1/books/{book_id}/rescan` 需要 `books:manage_libraries`、实际书库访问授权和客户端标头。所有者和曲库管理员可用该入口及配对拆分。资料编辑员可编辑元数据及章节标题。删除书目返回 204，级联删除账号进度、书签和批注，清理托管副本、电子书缓存，以及 Drive 的服务端索引和本机热缓存。保留导入源与 Drive 原文件，后续扫描可再次导入。
 

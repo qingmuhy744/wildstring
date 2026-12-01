@@ -302,15 +302,18 @@ export function createDriveLibrary(
   auto_pair = true,
 ) {
   if (!draft.account_id) throw new Error(errorCodeMessage('remote_storage_auth_required'));
-  return post<{ id: string }>(endpoints.libraries, {
-    ...draft,
-    name,
-    collection,
-    default_access,
-    auto_pair,
-    folder_id: draft.folder_id.trim() || null,
-    cache_max_mb: Number(draft.cache_max_mb),
-  });
+  return post<{ id: string; storage_backend: 'gdrive'; remote: DriveBinding }>(
+    endpoints.libraries,
+    {
+      ...draft,
+      name,
+      collection,
+      default_access,
+      auto_pair,
+      folder_id: draft.folder_id.trim() || null,
+      cache_max_mb: Number(draft.cache_max_mb),
+    },
+  );
 }
 
 export function DriveFields({

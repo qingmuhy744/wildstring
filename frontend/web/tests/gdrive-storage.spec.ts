@@ -1,5 +1,5 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
-import { audio, manageTab, section, test } from './helpers';
+import { audio, manageTab, test } from './helpers';
 
 test.skip(
   process.env.WILDSTRING_TEST_GDRIVE !== '1',
@@ -85,6 +85,7 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
 
   const music = page.getByRole('region', { name: '音乐库配置', exact: true });
   const musicName = `我的云端音乐 ${info.project.name}`;
+  await music.getByRole('button', { name: '新建音乐库', exact: true }).click();
   await music.getByLabel('存储后端').selectOption('gdrive');
   await music.getByLabel('Google Drive 账号').selectOption({ label: accountName });
   await music.getByLabel('Drive 文件夹 ID').fill('cloud-music');
@@ -97,8 +98,11 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   await expect(musicControls.getByText('同步完成。')).toBeVisible();
   await expect(musicControls.getByText(/^最近同步/)).toBeVisible();
 
-  await section(page, '全部歌曲');
-  await page.getByLabel('选择音乐库', { exact: true }).selectOption({ label: musicName });
+  await expect(music.getByRole('button', { name: '立即扫描', exact: true })).toHaveCount(0);
+  await music.getByRole('button', { name: '在音乐中打开', exact: true }).click();
+  await expect(page.getByLabel('选择音乐库', { exact: true }).locator('option:checked')).toHaveText(
+    musicName,
+  );
   await page.getByRole('button', { name: '播放 云端测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
   const streamURL = new URL((await audio(page)).source);
@@ -107,7 +111,7 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   expect((await page.request.get(streamURL.href)).ok()).toBeTruthy();
 
   await manageTab(page, '存储与曲库');
-  await music.getByRole('button', { name: new RegExp(musicName) }).click();
+  await music.getByRole('button', { name: musicName, exact: true }).click();
   await expect(musicControls.getByRole('button', { name: '清理缓存' })).toBeEnabled();
   await musicControls.scrollIntoViewIfNeeded();
   await visual(page, info, 'music');
@@ -120,6 +124,7 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   const books = page.getByRole('region', { name: '书库与存储配置', exact: true });
   const bookName = `我的云端书库 ${info.project.name}`;
   await manageTab(page, '书库与存储');
+  await books.getByRole('button', { name: '新建书库', exact: true }).click();
   await books.getByLabel('存储后端').selectOption('gdrive');
   await books.getByLabel('Google Drive 账号').selectOption({ label: accountName });
   await books.getByLabel('Drive 文件夹 ID').fill('cloud-books');
@@ -131,10 +136,11 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
   await bookControls.scrollIntoViewIfNeeded();
   await visual(page, info, 'books');
 
-  await section(page, '书架');
-  const [bookLibraryId] = await page
-    .getByLabel('书库', { exact: true })
-    .selectOption({ label: bookName });
+  await expect(books.getByRole('button', { name: '立即扫描', exact: true })).toHaveCount(0);
+  await books.getByRole('button', { name: '在书架中打开', exact: true }).click();
+  const selectedBookLibrary = page.getByLabel('书库', { exact: true });
+  await expect(selectedBookLibrary.locator('option:checked')).toHaveText(bookName);
+  const bookLibraryId = await selectedBookLibrary.inputValue();
   await page
     .locator('.bookshelf-grid')
     .getByRole('button', { name: /云端读本/ })
@@ -164,13 +170,13 @@ test('Google Drive 绑定、建库、同步、缓存和同源播放与阅读', a
     .toBeGreaterThan(0);
 
   await manageTab(page, '书库与存储');
-  await books.getByRole('button', { name: new RegExp(bookName) }).click();
+  await books.getByRole('button', { name: bookName, exact: true }).click();
   await expect(bookControls.getByRole('button', { name: '清理缓存' })).toBeEnabled();
   await bookControls.getByRole('button', { name: '清理缓存' }).click();
   await expect(bookControls.getByText('当前占用 0 MB')).toBeVisible();
 
   await manageTab(page, '存储与曲库');
-  await music.getByRole('button', { name: new RegExp(musicName) }).click();
+  await music.getByRole('button', { name: musicName, exact: true }).click();
   await page.route(
     '**/api/v1/remote-storage/sync',
     (route) =>

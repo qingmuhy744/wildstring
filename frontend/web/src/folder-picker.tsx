@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { Icon } from './icons';
 import { DialogCloseButton } from './dialog-close';
 
@@ -12,6 +12,12 @@ type FolderListing = {
   can_create?: boolean;
   creation_blocked_reason?: 'read_only_source' | 'not_writable' | null;
 };
+
+export function parentFolder(path?: string) {
+  if (!path || path === '/') return undefined;
+  const trimmed = path.replace(/\/+$/, '');
+  return trimmed.slice(0, trimmed.lastIndexOf('/')) || '/';
+}
 
 export function FolderPicker({
   title,
@@ -36,27 +42,44 @@ export function FolderPicker({
   const [folderName, setFolderName] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<'ancestorOpened' | 'createdNotice' | null>(null);
   const load = useCallback(
-    async (next?: string) => {
+    async (next?: string, findAncestor = false) => {
       request.current?.abort();
       const controller = new AbortController();
       request.current = controller;
       const revision = pathRevision.current;
       setBusy(true);
       setError('');
+      setListing(null);
       setShowCreate(false);
       setFolderName('');
       setCreateError('');
-      setNotice('');
+      setNotice(null);
       try {
-        const value = await api<FolderListing>(
-          `/libraries/folders${next ? `?path=${encodeURIComponent(next)}` : ''}`,
-          { signal: controller.signal },
-        );
-        if (controller.signal.aborted) return;
-        setListing(value);
-        if (pathRevision.current === revision) setPath(value.path || '');
+        let candidate = next;
+        while (!controller.signal.aborted) {
+          try {
+            const value = await api<FolderListing>(
+              `/libraries/folders${candidate ? `?path=${encodeURIComponent(candidate)}` : ''}`,
+              { signal: controller.signal },
+            );
+            if (controller.signal.aborted) return;
+            setListing(value);
+            if (pathRevision.current === revision) setPath(value.path || '');
+            if (candidate !== next) setNotice('ancestorOpened');
+            break;
+          } catch (reason) {
+            const parent =
+              findAncestor &&
+              reason instanceof ApiError &&
+              reason.status === 404 &&
+              reason.code === 'folder_not_found' &&
+              parentFolder(candidate);
+            if (!parent) throw reason;
+            candidate = parent;
+          }
+        }
       } catch (reason) {
         if (!controller.signal.aborted)
           setError(reason instanceof Error ? reason.message : t('folderPicker.readFailed'));
@@ -68,7 +91,7 @@ export function FolderPicker({
   );
   useEffect(() => {
     dialog.current?.showModal();
-    void load(initialPath || undefined);
+    void load(initialPath || undefined, true);
     return () => {
       request.current?.abort();
     };
@@ -81,7 +104,7 @@ export function FolderPicker({
     request.current = controller;
     setCreating(true);
     setCreateError('');
-    setNotice('');
+    setNotice(null);
     try {
       const value = await api<FolderListing>('/libraries/folders', {
         method: 'POST',
@@ -93,7 +116,7 @@ export function FolderPicker({
       setPath(value.path || '');
       setShowCreate(false);
       setFolderName('');
-      setNotice(t('folderPicker.createdNotice'));
+      setNotice('createdNotice');
     } catch (reason) {
       if (!controller.signal.aborted)
         setCreateError(reason instanceof Error ? reason.message : t('folderPicker.createFailed'));
@@ -160,7 +183,7 @@ export function FolderPicker({
             onClick={() => {
               setShowCreate(true);
               setCreateError('');
-              setNotice('');
+              setNotice(null);
             }}
           >
             <Icon name="add" /> {t('folderPicker.newFolder')}
@@ -227,8 +250,13 @@ export function FolderPicker({
           </form>
         )}
         {notice && (
-          <p className="folder-picker-notice" role="status">
-            {notice}
+          <p
+            className={
+              notice === 'ancestorOpened' ? 'folder-picker-ancestor' : 'folder-picker-notice'
+            }
+            role="status"
+          >
+            {t(`folderPicker.${notice}`)}
           </p>
         )}
         {error && <p role="alert">{error}</p>}

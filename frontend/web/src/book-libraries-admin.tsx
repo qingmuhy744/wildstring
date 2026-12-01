@@ -2,7 +2,8 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
 import { BookIntakeQueue } from './book-intake';
-import { FolderPicker } from './folder-picker';
+import { FolderPicker, parentFolder } from './folder-picker';
+import { LibraryManagementCard } from './library-management-card';
 import {
   createDriveLibrary,
   defaultDriveDraft,
@@ -11,6 +12,7 @@ import {
   StorageBackendField,
   type DriveBinding,
 } from './remote-storage';
+import { useLibraryList } from './use-library-list';
 import './music-libraries.css';
 
 interface BookLibrarySource {
@@ -32,6 +34,7 @@ interface BookLibrary {
   version: number;
   managed_root?: string;
   sources?: BookLibrarySource[];
+  source_count?: number;
 }
 
 interface MemberUser {
@@ -73,12 +76,33 @@ interface ScanJob {
   error_message?: string | null;
 }
 
-export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
+async function readBookLibraries(signal: AbortSignal) {
+  return (await api<{ items: BookLibrary[] }>('/book-libraries', { signal })).items;
+}
+
+export function BookLibraryManager({
+  canOwner,
+  onOpenLibrary,
+}: {
+  canOwner: boolean;
+  onOpenLibrary: (id: string) => void;
+}) {
   const { t } = useTranslation();
   const id = useId();
-  const [libraries, setLibraries] = useState<BookLibrary[]>([]);
+  const {
+    libraries,
+    load: loadLibraries,
+    loading,
+    readError,
+    updateLibraries,
+  } = useLibraryList(readBookLibraries);
+  const [editBase, setEditBase] = useState<BookLibrary>();
+  const [reloadingEdit, setReloadingEdit] = useState(false);
+  const editSession = useRef(0);
+  const [view, setView] = useState<'list' | 'create' | 'detail' | 'edit'>('list');
+  const viewTitle = useRef<HTMLHeadingElement>(null);
+  const sectionTitle = useRef<HTMLHeadingElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selectedIdRef = useRef<string | null>(null);
   const [name, setName] = useState('');
   const [defaultAccess, setDefaultAccess] = useState<'restricted' | 'all'>('restricted');
   const [autoPair, setAutoPair] = useState(true);
@@ -105,19 +129,38 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
   const [error, setError] = useState('');
   const [migrationError, setMigrationError] = useState('');
   const [busy, setBusy] = useState(false);
+  const formLocked = busy || reloadingEdit;
 
   const selected = libraries.find((item) => item.id === selectedId) ?? null;
   const migrationChanged =
     !!selected && (migrateMode !== selected.storage_mode || !!migrateRoot.trim());
+  const detailId = view === 'detail' ? selectedId : null;
+  const editing = editBase;
   const currentMode = selected?.storage_mode;
   const currentRoot = selected?.managed_root;
   const activeJob = jobs.find((job) => job.status === 'queued' || job.status === 'running') ?? null;
 
-  const populateForm = useCallback((library: BookLibrary | null) => {
-    selectedIdRef.current = library?.id ?? null;
-    setSelectedId(selectedIdRef.current);
+  const show = useCallback((next: typeof view, library?: BookLibrary) => {
+    editSession.current += 1;
+    setEditBase(next === 'edit' ? library : undefined);
+    setReloadingEdit(false);
+    setPicker(null);
+    if (next === 'list') sectionTitle.current?.focus();
+    setView(next);
+    setSelectedId(library?.id ?? null);
     setScanJob(null);
     setScanFailures(null);
+    setJobs([]);
+    setMembers([]);
+    setGrantedIds(new Set());
+    setMigrateMode(library?.storage_mode ?? 'copy');
+    setMigrateRoot('');
+    setExported(null);
+    setError('');
+    setMigrationError('');
+    setNotice('');
+    if (next !== 'create' && next !== 'edit') return;
+
     setBackend(library?.storage_backend || 'local');
     setDrive(defaultDriveDraft);
     setName(library?.name || '');
@@ -131,45 +174,28 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
     );
     setManagedRoot('');
     setStorageMode(library?.storage_mode || 'copy');
-    setMigrateMode(library?.storage_mode ?? 'copy');
-    setMigrateRoot('');
-    setExported(null);
-    setError('');
-    setMigrationError('');
-    setNotice('');
-  }, []);
-
-  const loadLibraries = useCallback(
-    async (focusId?: string | null) => {
-      const result = await api<{ items: BookLibrary[] }>('/book-libraries');
-      setLibraries(result.items);
-      const nextId = focusId === undefined ? selectedId : focusId;
-      if (nextId) {
-        const match = result.items.find((item) => item.id === nextId) ?? null;
-        if (match) populateForm(match);
-        else populateForm(null);
-      }
-      return result.items;
-    },
-    [populateForm, selectedId],
-  );
-
-  useEffect(() => {
-    void api<{ items: BookLibrary[] }>('/book-libraries')
-      .then((result) => setLibraries(result.items))
-      .catch((cause: Error) => setError(cause.message));
   }, []);
 
   useEffect(() => {
-    if (!canOwner || !selectedId) {
-      setJobs([]);
-      setMembers([]);
-      setGrantedIds(new Set());
-      return;
+    if (selectedId && !selected) {
+      show('list');
+      setNotice(t('libraryLifecycle.libraryUnavailable'));
     }
+  }, [selected, selectedId, show, t]);
+
+  useEffect(() => {
+    void loadLibraries();
+  }, [loadLibraries]);
+
+  useEffect(() => {
+    if (view !== 'list') viewTitle.current?.focus();
+  }, [view, selectedId]);
+
+  useEffect(() => {
+    if (!canOwner || !detailId) return;
     const controller = new AbortController();
     const loadMigrations = () =>
-      void api<{ items: MigrationJob[] }>(`/book-libraries/${selectedId}/migrations`, {
+      void api<{ items: MigrationJob[] }>(`/book-libraries/${detailId}/migrations`, {
         signal: controller.signal,
       })
         .then(async (result) => {
@@ -180,13 +206,12 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
             (latest.target_root !== currentRoot ||
               (latest.target_storage_mode && latest.target_storage_mode !== currentMode))
           ) {
-            const refreshed = await api<{ items: BookLibrary[] }>('/book-libraries', {
-              signal: controller.signal,
+            await loadLibraries((items) => {
+              if (controller.signal.aborted) return;
+              const library = items.find((item) => item.id === detailId);
+              if (library) setMigrateMode(library.storage_mode);
             });
             if (controller.signal.aborted) return;
-            setLibraries(refreshed.items);
-            const library = refreshed.items.find((item) => item.id === selectedId);
-            if (library) setMigrateMode(library.storage_mode);
           }
           setJobs(result.items);
         })
@@ -195,16 +220,18 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
         });
     void Promise.all([
       api<{ items: MemberUser[] }>('/manage/users', { signal: controller.signal }),
-      api<{ user_ids: string[] }>(`/book-libraries/${selectedId}/access`, {
+      api<{ user_ids: string[] }>(`/book-libraries/${detailId}/access`, {
         signal: controller.signal,
       }),
     ])
       .then(([userList, grants]) => {
+        if (controller.signal.aborted) return;
         setMembers(userList.items.filter((member) => member.profile !== 'owner'));
         setGrantedIds(new Set(grants.user_ids));
       })
-      .catch(() => undefined);
-    setJobs([]);
+      .catch((cause: Error) => {
+        if (!controller.signal.aborted) setError(cause.message);
+      });
     if (selected?.storage_backend !== 'gdrive') loadMigrations();
     const timer =
       selected?.storage_backend === 'gdrive' ? undefined : window.setInterval(loadMigrations, 2500);
@@ -212,15 +239,15 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [canOwner, selectedId, selected?.storage_backend, currentMode, currentRoot]);
+  }, [canOwner, detailId, selected?.storage_backend, currentMode, currentRoot, loadLibraries]);
 
   useEffect(() => {
-    if (!selectedId || selected?.storage_backend === 'gdrive') return;
+    if (!detailId || selected?.storage_backend === 'gdrive') return;
     const request = new AbortController();
     let timer: number | undefined;
     async function poll() {
       try {
-        const result = await api<{ items: ScanJob[] }>(`/book-libraries/${selectedId}/scans`, {
+        const result = await api<{ items: ScanJob[] }>(`/book-libraries/${detailId}/scans`, {
           signal: request.signal,
         });
         if (request.signal.aborted) return;
@@ -236,7 +263,7 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [selectedId, selected?.storage_backend, scanPending]);
+  }, [detailId, selected?.storage_backend, scanPending]);
 
   const parsedSources = folders
     .split('\n')
@@ -250,11 +277,26 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
     setError('');
     setNotice('');
     try {
-      const saved =
-        !selected && backend === 'gdrive'
-          ? await createDriveLibrary(drive, name, 'books', defaultAccess === 'all', autoPair)
-          : await api<BookLibrary>(`/book-libraries${selected ? `/${selected.id}` : ''}`, {
-              method: selected ? 'PUT' : 'POST',
+      const saved: BookLibrary =
+        !editing && backend === 'gdrive'
+          ? {
+              ...(await createDriveLibrary(
+                drive,
+                name,
+                'books',
+                defaultAccess === 'all',
+                autoPair,
+              )),
+              name: name.trim(),
+              default_access: defaultAccess,
+              auto_pair: autoPair,
+              storage_mode: 'copy',
+              external_metadata_mode: 'sanitized',
+              ignore_patterns: [],
+              version: 1,
+            }
+          : await api<BookLibrary>(`/book-libraries${editing ? `/${editing.id}` : ''}`, {
+              method: editing ? 'PUT' : 'POST',
               body: JSON.stringify({
                 name,
                 default_access: defaultAccess,
@@ -270,12 +312,16 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
                   : {}),
                 source_roots: parsedSources,
                 paused_source_roots: paused.filter((root) => parsedSources.includes(root)),
-                ...(!selected && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
-                ...(selected ? { version: selected.version } : { storage_mode: storageMode }),
+                ...(!editing && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
+                ...(editing ? { version: editing.version } : { storage_mode: storageMode }),
               }),
             });
-      await loadLibraries(saved.id);
-      setNotice(t('bookshelf.savedNotice'));
+      updateLibraries((items) =>
+        editing ? items.map((item) => (item.id === saved.id ? saved : item)) : [...items, saved],
+      );
+      show('detail', saved);
+      setNotice(editing ? t('bookshelf.savedNotice') : t('bookshelf.createdNotice'));
+      if (!editing) await loadLibraries();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('common.actionError'));
     } finally {
@@ -283,15 +329,14 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
     }
   }
 
-  async function deleteLibrary() {
-    if (!selected || !window.confirm(t('bookshelf.confirmDeleteLibrary', { name: selected.name })))
-      return;
+  async function deleteLibrary(library: BookLibrary) {
+    if (!window.confirm(t('bookshelf.confirmDeleteLibrary', { name: library.name }))) return;
     setBusy(true);
     setError('');
     try {
-      await api(`/book-libraries/${selected.id}`, { method: 'DELETE' });
-      populateForm(null);
-      await loadLibraries(null);
+      await api(`/book-libraries/${library.id}`, { method: 'DELETE' });
+      updateLibraries((items) => items.filter((item) => item.id !== library.id));
+      show('list');
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -299,24 +344,22 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
     }
   }
 
-  async function runScan(repair = false) {
-    if (!selected) return;
+  async function runScan(library: BookLibrary, repair = false) {
+    if (view !== 'detail') show('detail', library);
     setBusy(true);
     setScanPending(true);
     setError('');
     setNotice('');
     try {
       const result = await api<ScanJob & { errors: number }>(
-        `/book-libraries/${selected.id}/${repair ? 'repair' : 'scan'}`,
+        `/book-libraries/${library.id}/${repair ? 'repair' : 'scan'}`,
         {
           method: 'POST',
           timeoutMs: 0,
         },
       );
-      if (selectedIdRef.current === selected.id) {
-        setScanJob(result);
-        setScanFailures({ id: result.id, count: result.errors });
-      }
+      setScanJob(result);
+      setScanFailures({ id: result.id, count: result.errors });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('common.actionError'));
     } finally {
@@ -345,6 +388,7 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
 
   async function toggleGrant(member: MemberUser, granted: boolean) {
     if (!selected) return;
+    setBusy(true);
     setGrantedIds((prev) => {
       const next = new Set(prev);
       if (granted) next.add(member.id);
@@ -365,6 +409,8 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
         return rollback;
       });
       setError(cause instanceof Error ? cause.message : t('common.actionError'));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -387,7 +433,7 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
         `/book-libraries/${selected.id}/migrations`,
       );
       setJobs(refreshed.items);
-      await loadLibraries(selected.id);
+      await loadLibraries();
     } catch (cause) {
       setMigrationError(cause instanceof Error ? cause.message : t('common.actionError'));
     } finally {
@@ -412,6 +458,11 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
     }
   }
 
+  const sourceCount = (library: BookLibrary) =>
+    library.sources?.length ?? library.source_count ?? 0;
+  const canScan = (library: BookLibrary) =>
+    library.storage_backend !== 'gdrive' && sourceCount(library) > 0;
+
   return (
     <section
       className="management-card music-library-manager"
@@ -422,56 +473,110 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
       }}
       aria-label={t('bookshelf.configAria')}
     >
-      <h2>{t('bookshelf.configAria')}</h2>
-      <p className="muted">{t('bookshelf.configDescription')}</p>
-      {error && (
+      <header className="library-management-header">
+        <h2 tabIndex={-1} ref={sectionTitle}>
+          {t('bookshelf.configAria')}
+        </h2>
+        {view === 'list' && canOwner && (
+          <button
+            type="button"
+            className="primary"
+            disabled={busy || loading}
+            onClick={() => show('create')}
+          >
+            {t('bookshelf.newLibrary')}
+          </button>
+        )}
+      </header>
+      {readError && (
+        <div className="library-read-error">
+          <p role="alert" className="error">
+            {readError}
+          </p>
+          <button type="button" disabled={busy} onClick={() => void loadLibraries()}>
+            {t('musicLibraries.reloadConfig')}
+          </button>
+        </div>
+      )}
+      {error && view !== 'create' && view !== 'edit' && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-      <div className="music-library-list">
-        {libraries.map((item) => (
-          <button
-            type="button"
-            key={item.id}
-            aria-pressed={selectedId === item.id}
-            onClick={() => populateForm(item)}
-            disabled={busy}
-          >
-            <strong>{item.name}</strong>
-            <span>
-              {item.storage_backend === 'gdrive'
-                ? 'Google Drive'
-                : t('bookshelf.librarySummary', {
-                    count: item.sources?.length ?? 0,
-                    mode: t(
-                      item.storage_mode === 'hardlink' ? 'bookshelf.hardlink' : 'bookshelf.copy',
-                    ),
-                    access: t(
-                      item.default_access === 'all' ? 'bookshelf.shared' : 'bookshelf.restricted',
-                    ),
-                  })}
-            </span>
-          </button>
+      {view === 'list' &&
+        (loading && libraries.length === 0 ? (
+          <p role="status">{t('libraryLifecycle.loading')}</p>
+        ) : libraries.length > 0 ? (
+          <div className="music-library-list">
+            {libraries.map((item) => (
+              <LibraryManagementCard
+                key={item.id}
+                name={item.name}
+                summary={[
+                  item.storage_backend === 'gdrive'
+                    ? 'Google Drive'
+                    : t('libraryLifecycle.sources', { count: sourceCount(item) }),
+                  item.storage_backend !== 'gdrive' && t(`bookshelf.${item.storage_mode}`),
+                  t(item.default_access === 'all' ? 'bookshelf.shared' : 'bookshelf.restricted'),
+                ].filter((label): label is string => typeof label === 'string')}
+                disabled={busy}
+                onOpen={() => show('detail', item)}
+                actions={[
+                  {
+                    label: t('libraryLifecycle.details'),
+                    icon: 'info',
+                    run: () => show('detail', item),
+                  },
+                  {
+                    label: t('libraryLifecycle.openBooks'),
+                    icon: 'book',
+                    run: () => onOpenLibrary(item.id),
+                  },
+                  ...(canOwner
+                    ? [
+                        {
+                          label: t('libraryLifecycle.edit'),
+                          icon: 'edit' as const,
+                          run: () => show('edit', item),
+                        },
+                      ]
+                    : []),
+                  ...(canScan(item)
+                    ? [
+                        {
+                          label: t('libraryLifecycle.scan'),
+                          icon: 'refresh' as const,
+                          run: () => void runScan(item),
+                        },
+                      ]
+                    : []),
+                  ...(canOwner
+                    ? [
+                        {
+                          label: t('bookshelf.deleteLibrary'),
+                          icon: 'remove' as const,
+                          danger: true,
+                          run: () => void deleteLibrary(item),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            ))}
+          </div>
+        ) : (
+          !readError && (
+            <p className="management-empty">
+              {t(canOwner ? 'libraryLifecycle.noBooks' : 'bookshelf.noPermission')}
+            </p>
+          )
         ))}
-        {canOwner && (
-          <button
-            type="button"
-            aria-pressed={selectedId === null}
-            onClick={() => populateForm(null)}
-            disabled={busy}
-          >
-            {t('bookshelf.newLibrary')}
-          </button>
-        )}
-      </div>
-
-      {canOwner && (
+      {canOwner && (view === 'create' || editing) && (
         <form onSubmit={(event) => void saveLibrary(event)}>
-          <h3>
-            {selected
-              ? t('bookshelf.editLibraryTitle', { name: selected.name })
+          <h3 tabIndex={-1} ref={viewTitle}>
+            {editing
+              ? t('bookshelf.editLibraryTitle', { name: editing.name })
               : t('bookshelf.create')}
           </h3>
           <label htmlFor={`${id}-name`}>{t('bookshelf.name')}</label>
@@ -481,13 +586,13 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
             onChange={(event) => setName(event.target.value)}
             required
             maxLength={100}
-            disabled={busy}
+            disabled={formLocked}
           />
           <label htmlFor={`${id}-access`}>{t('bookshelf.access')}</label>
           <select
             id={`${id}-access`}
             value={defaultAccess}
-            disabled={busy}
+            disabled={formLocked}
             onChange={(event) => setDefaultAccess(event.target.value as 'restricted' | 'all')}
           >
             <option value="restricted">{t('bookshelf.restricted')}</option>
@@ -497,16 +602,16 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
             <input
               type="checkbox"
               checked={autoPair}
-              disabled={busy}
+              disabled={formLocked}
               onChange={(event) => setAutoPair(event.target.checked)}
             />
             <span>{t('bookshelf.autoPairCheckbox')}</span>
           </label>
-          {!selected && (
-            <StorageBackendField value={backend} onChange={setBackend} disabled={busy} />
+          {!editing && (
+            <StorageBackendField value={backend} onChange={setBackend} disabled={formLocked} />
           )}
-          {!selected && backend === 'gdrive' && (
-            <DriveFields draft={drive} onChange={setDrive} disabled={busy} />
+          {!editing && backend === 'gdrive' && (
+            <DriveFields draft={drive} onChange={setDrive} disabled={formLocked} />
           )}
           {backend === 'local' && (
             <>
@@ -518,7 +623,7 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
                 onChange={(event) =>
                   setMetadataMode(event.target.value as BookLibrary['external_metadata_mode'])
                 }
-                disabled={busy}
+                disabled={formLocked}
               >
                 <option value="sanitized">{t('bookshelf.intake.sanitized')}</option>
                 <option value="off">{t('bookshelf.intake.off')}</option>
@@ -530,11 +635,11 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
                 onChange={(event) => setIgnoreRules(event.target.value)}
                 placeholder={t('bookshelf.intake.ignoreHint')}
                 rows={3}
-                disabled={busy}
+                disabled={formLocked}
               />
               <div className="library-folder-heading">
                 <label htmlFor={`${id}-sources`}>{t('bookshelf.sources')}</label>
-                <button type="button" disabled={busy} onClick={() => setPicker('source')}>
+                <button type="button" disabled={formLocked} onClick={() => setPicker('source')}>
                   {t('musicLibraries.browseSourceFolders')}
                 </button>
               </div>
@@ -543,10 +648,10 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
                 value={folders}
                 onChange={(event) => setFolders(event.target.value)}
                 rows={3}
-                disabled={busy}
+                disabled={formLocked}
               />
               {parsedSources.length > 0 && (
-                <fieldset disabled={busy}>
+                <fieldset disabled={formLocked}>
                   <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
                   {parsedSources.map((root, index) => (
                     <label className="music-library-grant-option" key={`${root}:${index}`}>
@@ -567,13 +672,13 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
                   <p className="muted">{t('bookshelf.watchFoldersHint')}</p>
                 </fieldset>
               )}
-              {!selected && (
+              {!editing && (
                 <>
                   <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
                   <select
                     id={`${id}-mode`}
                     value={storageMode}
-                    disabled={busy}
+                    disabled={formLocked}
                     onChange={(event) => setStorageMode(event.target.value as 'copy' | 'hardlink')}
                   >
                     <option value="copy">{t('bookshelf.copy')}</option>
@@ -588,9 +693,9 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
                     value={managedRoot}
                     onChange={(event) => setManagedRoot(event.target.value)}
                     placeholder={t('musicLibraries.managedDirPlaceholder')}
-                    disabled={busy}
+                    disabled={formLocked}
                   />
-                  <button type="button" disabled={busy} onClick={() => setPicker('managed')}>
+                  <button type="button" disabled={formLocked} onClick={() => setPicker('managed')}>
                     {t('musicLibraries.browseManagedDir')}
                   </button>
                   <p className="muted">{t('bookshelf.managedDirHint')}</p>
@@ -598,12 +703,38 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
               )}
             </>
           )}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
           <div className="music-library-actions">
-            <button type="submit" className="primary" disabled={busy}>
-              {selected ? t('bookshelf.saveLibrary') : t('bookshelf.create')}
+            <button type="submit" className="primary" disabled={formLocked}>
+              {editing ? t('bookshelf.saveLibrary') : t('bookshelf.create')}
             </button>
-            {selected && (
-              <button type="button" disabled={busy} onClick={() => void loadLibraries(selected.id)}>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => show(editing && selected ? 'detail' : 'list', selected ?? undefined)}
+            >
+              {t('common.cancel')}
+            </button>
+            {editing && error && (
+              <button
+                type="button"
+                disabled={formLocked || loading}
+                onClick={() => {
+                  const session = editSession.current;
+                  setReloadingEdit(true);
+                  void loadLibraries((items) => {
+                    if (editSession.current !== session) return;
+                    const latest = items.find((item) => item.id === editing.id);
+                    if (latest) show('edit', latest);
+                  }).finally(() => {
+                    if (editSession.current === session) setReloadingEdit(false);
+                  });
+                }}
+              >
                 {t('musicLibraries.reloadConfig')}
               </button>
             )}
@@ -611,213 +742,264 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
         </form>
       )}
 
-      {selected && (
-        <div className={selected.remote ? undefined : 'library-storage book-library-storage'}>
-          {selected.remote && canOwner && (
-            <DriveLibraryControls
-              key={selected.id}
-              binding={selected.remote}
-              refresh={async () => {
-                const result = await api<{ items: BookLibrary[] }>('/book-libraries');
-                setLibraries(result.items);
-              }}
-            />
-          )}
-          {!canOwner && selected.storage_backend === 'gdrive' && (
-            <p className="muted">{t('drive.ownerMaintenance')}</p>
-          )}
-          {selected.storage_backend !== 'gdrive' && (
-            <section className="book-library-section" aria-labelledby={`${id}-maintenance`}>
-              <h3 id={`${id}-maintenance`}>{t('bookshelf.maintenanceTitle')}</h3>
-              {scanJob && (
-                <p className="book-scan-status tnum" role="status">
-                  {t(`bookshelf.scanStatus.${scanJob.status}`)} ·{' '}
-                  {t('bookshelf.scanCounts', {
-                    files: scanJob.scanned_files,
-                    added: scanJob.added_books,
-                    updated: scanJob.updated_books,
-                  })}
-                  {scanFailures?.id === scanJob.id && scanFailures.count > 0 && (
-                    <> · {t('bookshelf.scanFailures', { count: scanFailures.count })}</>
-                  )}
-                  {scanJob.error_message && scanJob.status !== 'running' && (
-                    <span> · {errorCodeMessage(scanJob.error_message)}</span>
-                  )}
-                </p>
-              )}
-              <div className="music-library-actions">
-                <button
-                  type="button"
-                  disabled={busy || !!activeJob || scanJob?.status === 'running'}
-                  onClick={() => void runScan()}
-                >
-                  {t('bookshelf.scan')}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || !!activeJob || scanJob?.status === 'running'}
-                  onClick={() => void runScan(true)}
-                >
-                  {t('bookshelf.repair')}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || !!activeJob}
-                  onClick={() => void exportSidecars()}
-                >
-                  {t('bookshelf.export')}
-                </button>
-                {exported !== null && (
-                  <span role="status">{t('bookshelf.exported', { count: exported })}</span>
-                )}
-              </div>
-              <BookIntakeQueue
-                key={selected.id}
-                libraryId={selected.id}
-                updateKey={`${selected.version}:${scanJob?.id}:${scanJob?.status}`}
-                onResolved={({ add_pattern }) => {
-                  if (add_pattern && canOwner) {
-                    void api<{ items: BookLibrary[] }>('/book-libraries')
-                      .then(({ items }) => {
-                        setLibraries(items);
-                        const saved = items.find((library) => library.id === selected.id);
-                        if (saved && selectedIdRef.current === saved.id) {
-                          setIgnoreRules((draft) =>
-                            draft === selected.ignore_patterns.join('\n')
-                              ? saved.ignore_patterns.join('\n')
-                              : draft,
-                          );
-                        }
-                      })
-                      .catch((cause: Error) => setError(cause.message));
-                  }
-                }}
-              />
-            </section>
-          )}
-          {canOwner && (
-            <section className="book-library-section" aria-labelledby={`${id}-access`}>
-              <h3 id={`${id}-access`}>{t('bookshelf.memberAccess')}</h3>
-              <p className="muted">
-                {t(
-                  selected.default_access === 'all'
-                    ? 'bookshelf.memberAccessSharedHint'
-                    : 'bookshelf.memberAccessRestrictedHint',
-                )}
-              </p>
-              {members.length ? (
-                <ul className="book-admin-access-list">
-                  {members.map((member) => (
-                    <li key={member.id}>
-                      <label className="music-library-grant-option">
-                        <input
-                          type="checkbox"
-                          checked={grantedIds.has(member.id)}
-                          disabled={busy}
-                          onChange={(event) =>
-                            void toggleGrant(member, event.currentTarget.checked)
-                          }
-                        />
-                        <span>{member.username}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted">{t('bookshelf.noMembers')}</p>
-              )}
-            </section>
-          )}
-          {canOwner && selected.storage_backend !== 'gdrive' && (
-            <section className="book-library-section" aria-labelledby={`${id}-storage`}>
-              <h3 id={`${id}-storage`}>{t('bookshelf.storageAndMigration')}</h3>
-              <dl className="book-library-current-storage">
-                <dt>{t('bookshelf.currentManagedRoot')}</dt>
-                <dd className="storage-path">{selected.managed_root}</dd>
-                <dt>{t('bookshelf.currentStorage')}</dt>
-                <dd>{t(`bookshelf.${selected.storage_mode}`)}</dd>
-              </dl>
-              <form onSubmit={(event) => void startMigration(event)}>
-                <label htmlFor={`${id}-migrate-mode`}>{t('bookshelf.targetStorage')}</label>
-                <select
-                  id={`${id}-migrate-mode`}
-                  className="book-migration-mode"
-                  value={migrateMode}
-                  disabled={busy || !!activeJob}
-                  onChange={(event) => setMigrateMode(event.target.value as 'copy' | 'hardlink')}
-                >
-                  <option value="copy">{t('bookshelf.copy')}</option>
-                  <option value="hardlink">{t('bookshelf.hardlink')}</option>
-                </select>
-                {migrateMode === 'hardlink' && migrationChanged && (
-                  <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
-                )}
-                <label htmlFor={`${id}-migrate-root`}>{t('bookshelf.targetManagedRoot')}</label>
-                <input
-                  id={`${id}-migrate-root`}
-                  value={migrateRoot}
-                  onChange={(event) => setMigrateRoot(event.target.value)}
-                  placeholder={t('libraryStorage.newManagedDirPlaceholder')}
-                  disabled={busy || !!activeJob}
-                />
-                <button
-                  type="button"
-                  disabled={busy || !!activeJob}
-                  onClick={() => setPicker('migrate')}
-                >
-                  {t('libraryStorage.browseMigrationTarget')}
-                </button>
-                {migrationError && (
-                  <p role="alert" className="error">
-                    {migrationError}
-                  </p>
-                )}
-                <button type="submit" disabled={busy || !!activeJob || !migrationChanged}>
-                  {t('bookshelf.migrate')}
-                </button>
-              </form>
-
-              {jobs.map((job) => (
-                <div key={job.id} className="library-migration-status" role="status">
-                  <strong>{t(`bookshelf.job.${job.status}`)}</strong>
-                  <p className="storage-path">{job.target_root}</p>
-                  {(job.status === 'queued' || job.status === 'running') && (
-                    <progress max={Math.max(job.total_bytes, 1)} value={job.copied_bytes} />
-                  )}
-                  <p>
-                    {t('bookshelf.relinked', { count: job.relinked_files })} ·{' '}
-                    {t('bookshelf.estimate', { bytes: job.reclaimed_bytes.toLocaleString() })} ·{' '}
-                    {t('bookshelf.retained', { count: job.kept_standalone_files })} ·{' '}
-                    {t('bookshelf.exported', { count: job.sidecars_written })}
-                  </p>
-                  {job.error && <p>{t(`errors.${job.error}`, { defaultValue: job.error })}</p>}
-                  {job.status === 'failed' && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void retryMigration(job.id)}
-                    >
-                      {t('bookshelf.retry')}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </section>
-          )}
-          {canOwner && (
-            <section className="book-library-section" aria-labelledby={`${id}-danger`}>
-              <h3 id={`${id}-danger`}>{t('bookshelf.dangerActions')}</h3>
+      {view === 'detail' && selected && (
+        <>
+          <button type="button" disabled={busy} onClick={() => show('list')}>
+            {t('libraryLifecycle.back')}
+          </button>
+          <h3 className="library-detail-title" tabIndex={-1} ref={viewTitle}>
+            {selected.name}
+          </h3>
+          <div className="music-library-actions">
+            {canScan(selected) && (
               <button
                 type="button"
-                className="danger"
+                className="primary"
                 disabled={busy || !!activeJob || scanJob?.status === 'running'}
-                onClick={() => void deleteLibrary()}
+                onClick={() => void runScan(selected)}
               >
-                {t('bookshelf.deleteLibrary')}
+                {t('libraryLifecycle.scan')}
               </button>
-            </section>
-          )}
-        </div>
+            )}
+            <button type="button" onClick={() => onOpenLibrary(selected.id)}>
+              {t('libraryLifecycle.openBooks')}
+            </button>
+            {canOwner && (
+              <button type="button" disabled={busy} onClick={() => show('edit', selected)}>
+                {t('libraryLifecycle.edit')}
+              </button>
+            )}
+          </div>
+          <dl className="library-overview">
+            <dt>{t('bookshelf.access')}</dt>
+            <dd>
+              {t(selected.default_access === 'all' ? 'bookshelf.shared' : 'bookshelf.restricted')}
+            </dd>
+            <dt>{t('libraryLifecycle.autoPair')}</dt>
+            <dd>{t(selected.auto_pair ? 'libraryLifecycle.on' : 'libraryLifecycle.off')}</dd>
+            {selected.storage_backend === 'gdrive' ? (
+              <>
+                <dt>Google Drive</dt>
+                <dd>{selected.remote?.root_folder_name ?? 'Google Drive'}</dd>
+              </>
+            ) : (
+              <>
+                <dt>{t('libraryLifecycle.sourceFolders')}</dt>
+                <dd>
+                  {selected.sources?.length ? (
+                    <ul className="library-overview-paths">
+                      {selected.sources.map((source) => (
+                        <li key={source.id}>{source.root}</li>
+                      ))}
+                    </ul>
+                  ) : sourceCount(selected) > 0 ? (
+                    t('libraryLifecycle.sources', { count: sourceCount(selected) })
+                  ) : (
+                    t('libraryLifecycle.noSources')
+                  )}
+                </dd>
+                {selected.managed_root && (
+                  <>
+                    <dt>{t('bookshelf.currentManagedRoot')}</dt>
+                    <dd className="storage-path">{selected.managed_root}</dd>
+                  </>
+                )}
+                <dt>{t('bookshelf.currentStorage')}</dt>
+                <dd>{t(`bookshelf.${selected.storage_mode}`)}</dd>
+                <dt>{t('bookshelf.intake.metadataMode')}</dt>
+                <dd>
+                  {t(
+                    selected.external_metadata_mode === 'off'
+                      ? 'bookshelf.intake.off'
+                      : 'bookshelf.intake.sanitized',
+                  )}
+                </dd>
+              </>
+            )}
+          </dl>
+          <div
+            className={
+              selected.storage_backend === 'gdrive'
+                ? 'book-library-storage'
+                : 'library-storage book-library-storage'
+            }
+          >
+            {selected.remote && canOwner && (
+              <DriveLibraryControls
+                key={selected.id}
+                binding={selected.remote}
+                refresh={loadLibraries}
+              />
+            )}
+            {!canOwner && selected.storage_backend === 'gdrive' && (
+              <p className="muted">{t('drive.ownerMaintenance')}</p>
+            )}
+            {selected.storage_backend !== 'gdrive' && (
+              <section className="book-library-section" aria-labelledby={`${id}-maintenance`}>
+                <h3 id={`${id}-maintenance`}>{t('bookshelf.maintenanceTitle')}</h3>
+                {scanJob && (
+                  <p className="book-scan-status tnum" role="status">
+                    {t(`bookshelf.scanStatus.${scanJob.status}`)} ·{' '}
+                    {t('bookshelf.scanCounts', {
+                      files: scanJob.scanned_files,
+                      added: scanJob.added_books,
+                      updated: scanJob.updated_books,
+                    })}
+                    {scanFailures?.id === scanJob.id && scanFailures.count > 0 && (
+                      <> · {t('bookshelf.scanFailures', { count: scanFailures.count })}</>
+                    )}
+                    {scanJob.error_message && scanJob.status !== 'running' && (
+                      <span> · {errorCodeMessage(scanJob.error_message)}</span>
+                    )}
+                  </p>
+                )}
+                <div className="music-library-actions">
+                  <button
+                    type="button"
+                    disabled={busy || !!activeJob || scanJob?.status === 'running'}
+                    onClick={() => void runScan(selected, true)}
+                  >
+                    {t('bookshelf.repair')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !!activeJob}
+                    onClick={() => void exportSidecars()}
+                  >
+                    {t('bookshelf.export')}
+                  </button>
+                  {exported !== null && (
+                    <span role="status">{t('bookshelf.exported', { count: exported })}</span>
+                  )}
+                </div>
+                <BookIntakeQueue
+                  key={selected.id}
+                  libraryId={selected.id}
+                  updateKey={`${selected.version}:${scanJob?.id}:${scanJob?.status}`}
+                  onResolved={({ add_pattern }) => {
+                    if (add_pattern && canOwner) void loadLibraries();
+                  }}
+                />
+              </section>
+            )}
+            {canOwner && (
+              <section className="book-library-section" aria-labelledby={`${id}-access`}>
+                <h3 id={`${id}-access`}>{t('bookshelf.memberAccess')}</h3>
+                <p className="muted">
+                  {t(
+                    selected.default_access === 'all'
+                      ? 'bookshelf.memberAccessSharedHint'
+                      : 'bookshelf.memberAccessRestrictedHint',
+                  )}
+                </p>
+                {members.length ? (
+                  <ul className="book-admin-access-list">
+                    {members.map((member) => (
+                      <li key={member.id}>
+                        <label className="music-library-grant-option">
+                          <input
+                            type="checkbox"
+                            checked={grantedIds.has(member.id)}
+                            disabled={busy}
+                            onChange={(event) =>
+                              void toggleGrant(member, event.currentTarget.checked)
+                            }
+                          />
+                          <span>{member.username}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">{t('bookshelf.noMembers')}</p>
+                )}
+              </section>
+            )}
+            {canOwner && selected.storage_backend !== 'gdrive' && (
+              <section className="book-library-section" aria-labelledby={`${id}-storage`}>
+                <h3 id={`${id}-storage`}>{t('bookshelf.storageAndMigration')}</h3>
+                <form onSubmit={(event) => void startMigration(event)}>
+                  <label htmlFor={`${id}-migrate-mode`}>{t('bookshelf.targetStorage')}</label>
+                  <select
+                    id={`${id}-migrate-mode`}
+                    className="book-migration-mode"
+                    value={migrateMode}
+                    disabled={busy || !!activeJob}
+                    onChange={(event) => setMigrateMode(event.target.value as 'copy' | 'hardlink')}
+                  >
+                    <option value="copy">{t('bookshelf.copy')}</option>
+                    <option value="hardlink">{t('bookshelf.hardlink')}</option>
+                  </select>
+                  {migrateMode === 'hardlink' && migrationChanged && (
+                    <p className="muted">{t('bookshelf.hardlinkMountHint')}</p>
+                  )}
+                  <label htmlFor={`${id}-migrate-root`}>{t('bookshelf.targetManagedRoot')}</label>
+                  <input
+                    id={`${id}-migrate-root`}
+                    value={migrateRoot}
+                    onChange={(event) => setMigrateRoot(event.target.value)}
+                    placeholder={t('libraryStorage.newManagedDirPlaceholder')}
+                    disabled={busy || !!activeJob}
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || !!activeJob}
+                    onClick={() => setPicker('migrate')}
+                  >
+                    {t('libraryStorage.browseMigrationTarget')}
+                  </button>
+                  {migrationError && (
+                    <p role="alert" className="error">
+                      {migrationError}
+                    </p>
+                  )}
+                  <button type="submit" disabled={busy || !!activeJob || !migrationChanged}>
+                    {t('bookshelf.migrate')}
+                  </button>
+                </form>
+
+                {jobs.map((job) => (
+                  <div key={job.id} className="library-migration-status" role="status">
+                    <strong>{t(`bookshelf.job.${job.status}`)}</strong>
+                    <p className="storage-path">{job.target_root}</p>
+                    {(job.status === 'queued' || job.status === 'running') && (
+                      <progress max={Math.max(job.total_bytes, 1)} value={job.copied_bytes} />
+                    )}
+                    <p>
+                      {t('bookshelf.relinked', { count: job.relinked_files })} ·{' '}
+                      {t('bookshelf.estimate', { bytes: job.reclaimed_bytes.toLocaleString() })} ·{' '}
+                      {t('bookshelf.retained', { count: job.kept_standalone_files })} ·{' '}
+                      {t('bookshelf.exported', { count: job.sidecars_written })}
+                    </p>
+                    {job.error && <p>{t(`errors.${job.error}`, { defaultValue: job.error })}</p>}
+                    {job.status === 'failed' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void retryMigration(job.id)}
+                      >
+                        {t('bookshelf.retry')}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </section>
+            )}
+            {canOwner && (
+              <section className="book-library-section" aria-labelledby={`${id}-danger`}>
+                <h3 id={`${id}-danger`}>{t('bookshelf.dangerActions')}</h3>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy || !!activeJob || scanJob?.status === 'running'}
+                  onClick={() => void deleteLibrary(selected)}
+                >
+                  {t('bookshelf.deleteLibrary')}
+                </button>
+              </section>
+            )}
+          </div>
+        </>
       )}
 
       {picker && (
@@ -829,20 +1011,19 @@ export function BookLibraryManager({ canOwner }: { canOwner: boolean }) {
                 ? t('musicLibraries.pickerManagedTitle')
                 : t('libraryStorage.selectTargetTitle')
           }
+          initialPath={
+            picker === 'source'
+              ? parsedSources.at(-1)
+              : picker === 'managed'
+                ? managedRoot.trim()
+                : migrateRoot.trim() || parentFolder(selected?.managed_root)
+          }
           onClose={() => setPicker(null)}
           onSelect={(path) => {
             if (picker === 'source') {
-              setFolders((value) =>
-                [
-                  ...new Set([
-                    ...value
-                      .split('\n')
-                      .map((item) => item.trim())
-                      .filter(Boolean),
-                    path,
-                  ]),
-                ].join('\n'),
-              );
+              if (!parsedSources.includes(path)) {
+                setFolders(folders + (folders && !folders.endsWith('\n') ? '\n' : '') + path);
+              }
             } else if (picker === 'managed') {
               setManagedRoot(path);
             } else {

@@ -148,6 +148,7 @@ test('所有者创建多来源库、分配权限、停用时保留配置', async
   ).json();
   const panel = await manage(page);
   const name = `书房音乐-${info.project.name}`;
+  await panel.getByRole('button', { name: '新建音乐库', exact: true }).click();
   await panel.getByLabel('库名称', { exact: true }).fill(name);
   // Instance-wide configuration no longer shares a page with current-library controls.
   await expect(page.locator('.management').getByLabel('选择音乐库', { exact: true })).toHaveCount(
@@ -155,9 +156,15 @@ test('所有者创建多来源库、分配权限、停用时保留配置', async
   );
   await panel
     .getByLabel('源文件夹，每行一个', { exact: true })
-    .fill(libraries.flatMap((item) => item.sources.map((source) => source.root)).join('\n'));
+    .fill(
+      [...new Set(libraries.flatMap((item) => item.sources.map((source) => source.root)))].join(
+        '\n',
+      ),
+    );
   await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
-  await expect(panel.getByRole('status')).toContainText('音乐库已保存');
+  await expect(panel.getByRole('status').filter({ hasText: '音乐库已创建。' })).toHaveText(
+    '音乐库已创建。',
+  );
   const saved = (await (await page.request.get('/api/v1/libraries')).json()).find(
     (item: Library) => item.name === name,
   );
@@ -204,7 +211,8 @@ test('所有者创建多来源库、分配权限、停用时保留配置', async
       path: `../../artifacts/music-libraries-${theme}-${info.project.name}.png`,
     });
   }
-  await panel.locator('.music-library-list button').filter({ hasText: name }).click();
+  await panel.getByRole('button', { name: name, exact: true }).click();
+  await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
   expect(
     (
       await page.request.put(`/api/v1/libraries/${saved.id}`, {
@@ -220,9 +228,20 @@ test('所有者创建多来源库、分配权限、停用时保留配置', async
   await panel.getByLabel('库名称', { exact: true }).fill('本地尚未保存的名称');
   await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('音乐库配置已变化');
+  await expect(panel.getByLabel('库名称', { exact: true })).toHaveValue('本地尚未保存的名称');
   await panel.getByRole('button', { name: '重新读取配置', exact: true }).click();
   await expect(panel.getByLabel('库名称', { exact: true })).toHaveValue(`${name}-其他编辑`);
+  await panel.getByRole('button', { name: '取消', exact: true }).click();
   await panel.getByRole('button', { name: '停用并保留音乐', exact: true }).click();
+  await expect(panel.getByRole('button', { name: '在音乐中打开', exact: true })).toBeDisabled();
+  await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
+  await panel.getByLabel('库名称', { exact: true }).fill(`${name}-停用后编辑`);
+  await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
+  await expect(
+    panel.getByRole('heading', { name: `${name}-停用后编辑`, exact: true }),
+  ).toBeFocused();
+  await expect(panel.getByRole('button', { name: '在音乐中打开', exact: true })).toBeDisabled();
+  await panel.getByRole('button', { name: '返回库列表', exact: true }).click();
   await expect(panel.locator('.music-library-list')).toContainText('已停用');
   expect(
     (await (await page.request.get('/api/v1/libraries?include_disabled=true')).json()).find(
@@ -322,6 +341,7 @@ test('网页配置监听、自定义音乐保存位置并提交迁移', async ({
   const base = primary.managed_root.slice(0, primary.managed_root.lastIndexOf('/'));
   const name = `存储设置-${info.project.name}`;
   const panel = await manage(page);
+  await panel.getByRole('button', { name: '新建音乐库', exact: true }).click();
   await panel.getByLabel('库名称', { exact: true }).fill(name);
   await panel.getByLabel('源文件夹，每行一个', { exact: true }).fill(primary.sources[0].root);
   await panel
@@ -329,8 +349,9 @@ test('网页配置监听、自定义音乐保存位置并提交迁移', async ({
     .fill(`${base}/custom-${info.project.name}`);
   await panel.getByRole('checkbox', { name: primary.sources[0].root, exact: true }).uncheck();
   await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
-  await expect(panel.getByRole('status')).toContainText('音乐库已保存');
-  await panel.locator('.music-library-list button').filter({ hasText: name }).click();
+  await expect(panel.getByRole('status').filter({ hasText: '音乐库已创建。' })).toHaveText(
+    '音乐库已创建。',
+  );
   const storage = panel.getByLabel(`${name}的存储设置`, { exact: true });
   await expect(storage.getByLabel('检查间隔（秒）', { exact: true })).toBeVisible();
   await storage.getByLabel('定期检查监听文件夹', { exact: true }).check();
@@ -449,6 +470,7 @@ test('默认授权、服务器目录选择和账号授权行保持清晰', async
   const libraries = await owner(page);
   const panel = await manage(page);
   const primary = libraries.find((library) => library.is_default)!;
+  await panel.getByRole('button', { name: '新建音乐库', exact: true }).click();
   await panel.getByRole('button', { name: '浏览添加来源', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '选择音乐来源文件夹', exact: true });
   await expect(picker.getByRole('button', { name: /音乐来源（只读）/ })).toBeVisible();
@@ -474,8 +496,10 @@ test('默认授权、服务器目录选择和账号授权行保持清晰', async
   await expect(panel.getByLabel('源文件夹，每行一个', { exact: true })).toHaveValue(
     primary.sources[0].root,
   );
-  const second = libraries.find((library) => !library.is_default)!;
-  await panel.locator('.music-library-list button').filter({ hasText: second.name }).click();
+  const second = libraries.find((library) => library.name === '古典测试库')!;
+  await panel.getByRole('button', { name: '取消', exact: true }).click();
+  await panel.getByRole('button', { name: second.name, exact: true }).click();
+  await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
   await panel.getByRole('checkbox', { name: '新用户默认可访问此库', exact: true }).check();
   await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
   await expect(panel.getByRole('status')).toContainText('音乐库已保存');
@@ -522,6 +546,7 @@ test('目录选择器新建文件夹、拒绝重名并直接选用新目录', as
   };
   const parent = primary.managed_root.slice(0, primary.managed_root.lastIndexOf('/'));
   const panel = await manage(page);
+  await panel.getByRole('button', { name: '新建音乐库', exact: true }).click();
   await panel.getByRole('button', { name: '浏览保存位置', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '选择音乐保存位置', exact: true });
   await expect(picker.getByRole('button', { name: '新建文件夹', exact: true })).toBeDisabled();

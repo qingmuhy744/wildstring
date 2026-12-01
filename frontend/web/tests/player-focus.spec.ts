@@ -1,5 +1,27 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { mkdir } from 'node:fs/promises';
 import { login, manageTab } from './helpers';
+
+async function expectFocusAbovePlayer(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const focused = document.activeElement as HTMLElement;
+        const rect = focused.getBoundingClientRect();
+        const player = document.querySelector('.player')!.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2,
+        );
+        return {
+          abovePlayer: rect.bottom <= player.top,
+          belowViewportTop: rect.top >= 0,
+          hitFocusedControl: focused.contains(hit),
+        };
+      }),
+    )
+    .toEqual({ abovePlayer: true, belowViewportTop: true, hitFocusedControl: true });
+}
 
 for (const theme of ['light', 'dark'] as const) {
   test(`固定播放栏为管理表单的正反向键盘焦点留出空间（${theme}）`, async ({ page }, info) => {
@@ -10,14 +32,24 @@ for (const theme of ['light', 'dark'] as const) {
     await page.locator('.player').getByRole('button', { name: '暂停', exact: true }).click();
 
     const name = `焦点回归书库 ${info.project.name} ${theme} ${Date.now()}`;
+    const source = info.outputPath('focus-source');
+    await mkdir(source, { recursive: true });
+    const headers = { 'X-Wildstring-Client': 'web' };
+    const member = `focus-member-${info.project.name}-${theme}`;
+    const account = await page.request.post('/api/v1/manage/users', {
+      headers,
+      data: { username: member, password: 'disposable-focus-password', library_ids: [] },
+    });
+    expect(account.status()).toBe(201);
     const created = await page.request.post('/api/v1/book-libraries', {
-      headers: { 'X-Wildstring-Client': 'web' },
-      data: { name },
+      headers,
+      data: { name, source_roots: [source], paused_source_roots: [source] },
     });
     expect(created.status()).toBe(201);
     await manageTab(page, '书库与存储');
     const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
-    await panel.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+    await panel.getByRole('button', { name: name, exact: true }).click();
+    await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
     await panel.getByRole('textbox', { name: '名称', exact: true }).focus();
 
     for (const key of ['Tab', 'Shift+Tab']) {
@@ -27,31 +59,49 @@ for (const theme of ['light', 'dark'] as const) {
           element.contains(document.activeElement),
         );
         if (!focusedInPanel) break;
-        await expect
-          .poll(async () =>
-            page.evaluate(() => {
-              const focused = document.activeElement as HTMLElement;
-              const rect = focused.getBoundingClientRect();
-              const player = document.querySelector('.player')!.getBoundingClientRect();
-              const hit = document.elementFromPoint(
-                rect.left + rect.width / 2,
-                rect.top + rect.height / 2,
-              );
-              return {
-                abovePlayer: rect.bottom <= player.top,
-                belowViewportTop: rect.top >= 0,
-                coveredByPlayer: !!hit?.closest('.player'),
-              };
-            }),
-          )
-          .toEqual({ abovePlayer: true, belowViewportTop: true, coveredByPlayer: false });
+        await expectFocusAbovePlayer(page);
         inspected++;
         await page.keyboard.press(key);
       }
       expect(inspected).toBeGreaterThanOrEqual(8);
       if (key === 'Tab') await page.keyboard.press('Shift+Tab');
     }
-    await panel.getByRole('button', { name: '迁移书库存储', exact: true }).focus();
-    await page.screenshot({ path: info.outputPath(`management-focus-${theme}.png`) });
+    await expect(page.getByText(/^已准备 \d+ 首歌曲$/)).toHaveCount(0);
+    await panel.getByRole('button', { name: '取消', exact: true }).focus();
+    await page.screenshot({
+      path: info.outputPath(`management-focus-${theme}.png`),
+      scale: 'css',
+    });
+    await panel.getByRole('button', { name: '取消', exact: true }).click();
+
+    await panel.getByLabel('新托管目录').fill(`${source}-target`);
+    const first = panel.getByRole('button', { name: '立即扫描', exact: true });
+    const last = panel.getByRole('button', { name: '删除书库', exact: true });
+    const grant = panel.getByRole('checkbox', { name: member, exact: true });
+    const migrate = panel.getByRole('button', { name: '迁移书库存储', exact: true });
+    await expect(grant).toBeVisible();
+    for (const [key, start, end] of [
+      ['Tab', first, last],
+      ['Shift+Tab', last, first],
+    ] as const) {
+      await start.focus();
+      const visited = new Set<string>();
+      for (let index = 0; index < 60; index++) {
+        await expectFocusAbovePlayer(page);
+        if (await grant.evaluate((node) => node === document.activeElement)) visited.add('grant');
+        if (await migrate.evaluate((node) => node === document.activeElement))
+          visited.add('migrate');
+        if (await end.evaluate((node) => node === document.activeElement)) {
+          visited.add('end');
+          break;
+        }
+        await page.keyboard.press(key);
+      }
+      expect([...visited].sort()).toEqual(['end', 'grant', 'migrate']);
+    }
+    await page.screenshot({
+      path: info.outputPath(`books-detail-focus-${theme}.png`),
+      scale: 'css',
+    });
   });
 }

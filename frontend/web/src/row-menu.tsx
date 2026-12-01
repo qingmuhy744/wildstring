@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
+
+const menuOpened = 'wildstring:row-menu-opened';
 
 type Action = {
   label: string;
@@ -26,9 +28,12 @@ export function RowMenu({
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
-  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const [position, setPosition] = useState<{ x: number; y: number; alignRight?: boolean } | null>(
+    null,
+  );
   const menu = useRef<HTMLDivElement>(null),
     trigger = useRef<HTMLButtonElement>(null),
+    opener = useRef<HTMLElement | null>(null),
     timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     origin = useRef({ x: 0, y: 0 }),
     held = useRef(false);
@@ -37,68 +42,112 @@ export function RowMenu({
     timer.current = null;
   };
   useEffect(() => cancelHold, []);
+
+  function openMenu(next: NonNullable<typeof position>, from: HTMLElement | null) {
+    document.dispatchEvent(new CustomEvent(menuOpened, { detail: trigger.current }));
+    opener.current = from;
+    setPosition(next);
+  }
+
+  useLayoutEffect(() => {
+    const element = menu.current;
+    if (!position || !element) return;
+    const place = () => {
+      const { width, height } = element.getBoundingClientRect();
+      const left = position.x - (position.alignRight ? width : 0);
+      element.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+      element.style.top = `${Math.max(8, Math.min(position.y, window.innerHeight - height - 8))}px`;
+    };
+    place();
+    element
+      .querySelector<HTMLButtonElement>('button:not(:disabled)')
+      ?.focus({ preventScroll: true });
+    const resizeObserver = new ResizeObserver(place);
+    resizeObserver.observe(element);
+    return () => resizeObserver.disconnect();
+  }, [position]);
+
   useEffect(() => {
     if (!position) return;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    menu.current
-      ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
-      ?.focus({ preventScroll: true });
+    const close = () => setPosition(null);
+    const isInsideMenu = (target: EventTarget | null) =>
+      target instanceof Node && menu.current?.contains(target);
     const outside = (event: PointerEvent) => {
-      if (
-        !menu.current?.contains(event.target as Node) &&
-        !trigger.current?.contains(event.target as Node)
-      )
-        setPosition(null);
+      if (!isInsideMenu(event.target) && !trigger.current?.contains(event.target as Node)) close();
+    };
+    const scrollOutside = (event: Event) => {
+      if (!isInsideMenu(event.target)) close();
+    };
+    const otherMenuOpened = (event: Event) => {
+      if ((event as CustomEvent).detail !== trigger.current) close();
     };
     const keyboard = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' || event.key === 'Tab') {
-        if (event.key === 'Escape') event.preventDefault();
-        setPosition(null);
-      }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        opener.current?.focus({ preventScroll: true });
+        close();
+      } else if (event.key === 'Tab') {
+        // Let the browser continue sequential focus from the opener in the page.
+        opener.current?.focus({ preventScroll: true });
+        close();
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
         const buttons = [
           ...(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') || []),
         ];
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-        buttons[
-          (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
-        ]?.focus();
+        const next =
+          event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? buttons.length - 1
+              : (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[next]?.focus();
       }
     };
-    const close = () => setPosition(null);
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', keyboard);
+    document.addEventListener(menuOpened, otherMenuOpened);
     window.addEventListener('resize', close);
-    // Scroll events can finish after the trigger was brought into view. Close on
-    // a user's next scroll gesture rather than that pending programmatic scroll.
-    window.addEventListener('wheel', close, { passive: true });
-    window.addEventListener('touchmove', close, { passive: true });
+    window.addEventListener('wheel', scrollOutside, { passive: true });
+    window.addEventListener('touchmove', scrollOutside, { passive: true });
     return () => {
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('keydown', keyboard);
+      document.removeEventListener(menuOpened, otherMenuOpened);
       window.removeEventListener('resize', close);
-      window.removeEventListener('wheel', close);
-      window.removeEventListener('touchmove', close);
-      if (previous?.isConnected) previous.focus({ preventScroll: true });
+      window.removeEventListener('wheel', scrollOutside);
+      window.removeEventListener('touchmove', scrollOutside);
     };
   }, [position]);
+
   return (
     <div
       className={`row-with-menu ${className}`}
       onContextMenu={(event) => {
-        if (disabled) return;
+        if (disabled || menu.current?.contains(event.target as Node)) return;
         event.preventDefault();
-        setPosition({ x: event.clientX, y: event.clientY });
+        const focused = document.activeElement;
+        openMenu(
+          { x: event.clientX, y: event.clientY },
+          focused instanceof HTMLElement && event.currentTarget.contains(focused)
+            ? focused
+            : trigger.current,
+        );
       }}
       onPointerDown={(event) => {
-        if (disabled || event.pointerType === 'mouse') return;
+        if (
+          disabled ||
+          event.pointerType === 'mouse' ||
+          menu.current?.contains(event.target as Node)
+        )
+          return;
         cancelHold();
         held.current = false;
         origin.current = { x: event.clientX, y: event.clientY };
         timer.current = setTimeout(() => {
           held.current = true;
-          setPosition(origin.current);
+          openMenu(origin.current, trigger.current);
         }, 500);
       }}
       onPointerMove={(event) => {
@@ -126,7 +175,12 @@ export function RowMenu({
         disabled={disabled}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
-          setPosition(position ? null : { x: rect.right - 216, y: rect.bottom + 4 });
+          if (position) {
+            opener.current?.focus({ preventScroll: true });
+            setPosition(null);
+          } else {
+            openMenu({ x: rect.right, y: rect.bottom + 4, alignRight: true }, event.currentTarget);
+          }
         }}
       >
         <Icon name="more" />
@@ -138,19 +192,17 @@ export function RowMenu({
             role="menu"
             aria-label={t('common.actions', { label })}
             className="row-action-menu"
-            style={{
-              left: Math.max(8, Math.min(position.x, window.innerWidth - 224)),
-              top: Math.max(8, Math.min(position.y, window.innerHeight - actions.length * 44 - 24)),
-            }}
           >
             {actions.map((action) => (
               <button
                 key={action.label}
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 className={action.danger ? 'destructive' : ''}
                 disabled={action.disabled}
                 onClick={() => {
+                  opener.current?.focus({ preventScroll: true });
                   setPosition(null);
                   action.run();
                 }}

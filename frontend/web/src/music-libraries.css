@@ -38,6 +38,12 @@
   gap: 0.7rem;
   margin-top: 1.5rem;
 }
+.music-library-manager > form {
+  margin-top: 0;
+}
+.music-library-manager > form > h3 {
+  margin: 0 0 4px;
+}
 .music-library-manager input:not([type='checkbox']),
 .music-library-manager select,
 .music-library-manager textarea {
@@ -49,22 +55,131 @@
   color: var(--text);
   background: var(--surface-input);
 }
+.library-management-header,
+.library-read-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.library-management-header h2,
+.library-read-error p {
+  margin: 0;
+}
+.library-read-error p {
+  flex: 1 1 16rem;
+}
+.music-library-manager button,
+.server-folder-picker nav button {
+  min-height: 44px;
+}
 .music-library-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 0.7rem;
-  margin-top: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
 }
-.music-library-list button {
+.library-management-card {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-input);
+}
+.library-management-card:hover {
+  background: var(--surface-subtle);
+}
+.library-management-card:hover,
+.library-management-card:focus-within,
+.library-management-card:has([aria-expanded='true']) {
+  border-color: var(--accent);
+}
+.library-management-card .library-card-open {
+  flex: 1;
+  align-self: stretch;
   display: grid;
-  gap: 0.35rem;
-  padding: 1rem;
-  text-align: left;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  overflow-wrap: anywhere;
 }
-.music-library-list span,
+.music-library-manager .library-management-card .library-card-open:hover {
+  background: transparent;
+}
+.library-card-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.library-card-summary,
 .music-library-manager .muted {
+  color: var(--muted);
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+}
+.library-management-card .row-menu-trigger {
+  min-width: 44px;
+  margin: 6px;
+  border-radius: 8px;
+}
+.music-library-manager .library-management-card .row-menu-trigger:hover,
+.library-management-card .row-menu-trigger[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.library-detail-title {
+  margin: 16px 0 12px;
+}
+.library-detail-title,
+.music-library-manager :is(form h3, [role='status'], [role='alert']) {
+  overflow-wrap: anywhere;
+}
+.library-detail-title + .music-library-actions {
+  margin-bottom: 16px;
+}
+.library-overview {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px 16px;
+  padding: 14px 16px;
+  margin: 0 0 16px;
+  border-radius: 14px;
+  background: var(--surface-input);
+  overflow-wrap: anywhere;
+}
+.library-overview dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.library-overview dd {
+  margin: 0;
+  min-width: 0;
+}
+.library-overview-paths {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+@media (max-width: 600px) {
+  .library-overview {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .library-overview dt:not(:first-child) {
+    margin-top: 8px;
+  }
 }
 .book-admin-access-list {
   display: flex;
@@ -238,6 +353,10 @@
   color: var(--success);
   font-size: 13px;
 }
+.folder-picker-ancestor {
+  color: var(--muted);
+  font-size: 13px;
+}
 .folder-picker-hint {
   color: var(--muted);
   font-size: 12px;
@@ -253,6 +372,10 @@
 }
 .server-folder-picker nav button {
   flex-shrink: 0;
+  min-width: 44px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   padding: 6px 10px;
   font-size: 12px;
@@ -266,6 +389,7 @@
 }
 .folder-picker-list > button {
   display: flex;
+  min-height: 44px;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -297,7 +421,7 @@
 .folder-picker-list small {
   margin-top: 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .server-folder-picker footer {
   display: grid;
@@ -448,20 +572,6 @@
 .book-scan-status {
   overflow-wrap: anywhere;
   white-space: normal;
-}
-
-.book-library-current-storage {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
-  gap: 0.5rem 0.75rem;
-  max-width: 100%;
-}
-.book-library-current-storage dt {
-  color: var(--muted);
-}
-.book-library-current-storage dd {
-  margin: 0;
 }
 
 .music-library-manager select.book-migration-mode {

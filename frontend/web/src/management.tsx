@@ -222,6 +222,8 @@ export function Management({
   onRefresh,
   onOpenConnections,
   onViewPodcast,
+  onOpenMusicLibrary,
+  onOpenBookLibrary,
   profile,
   initialAction,
   initialTab = 'home',
@@ -234,6 +236,8 @@ export function Management({
   onRefresh: () => void;
   onOpenConnections: () => void;
   onViewPodcast: (podcastId: string) => void;
+  onOpenMusicLibrary: (id: string) => void;
+  onOpenBookLibrary: (id: string) => void;
   profile: User['profile'];
   initialAction?: { type: 'metadata-center'; batchId?: string } | null;
   initialTab?: ManagementTab;
@@ -834,8 +838,8 @@ export function Management({
               )}
               {tab === 'libraries' && canOwner && (
                 <>
+                  <MusicLibraryManager onOpenLibrary={onOpenMusicLibrary} />
                   <DriveAccounts />
-                  <MusicLibraryManager />
                 </>
               )}
               {tab === 'programmes' && canPodcastAdmin && (
@@ -846,7 +850,9 @@ export function Management({
               {tab === 'identity' && canPodcastAdmin && <PodcastIdentityAdmin />}
               {tab === 'resources' && canOwner && <PodcastResourceManager />}
               {tab === 'downloads' && canPodcastAdmin && <PodcastDownloadManager />}
-              {tab === 'book-libraries' && canImport && <BookLibraryManager canOwner={canOwner} />}
+              {tab === 'book-libraries' && canImport && (
+                <BookLibraryManager canOwner={canOwner} onOpenLibrary={onOpenBookLibrary} />
+              )}
               {tab === 'book-metadata' && canImport && <BookMetadataSourcesAdmin />}
               {tab === 'providers' && canOwner && <ProviderSettings />}
               {tab === 'models' && canOwner && (

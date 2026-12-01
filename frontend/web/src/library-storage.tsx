@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
-import { FolderPicker } from './folder-picker';
+import { FolderPicker, parentFolder } from './folder-picker';
 import type { MusicLibrary } from './music-libraries';
 import { approvedBinding, RebindReview, type RebindItem } from './music-rebind';
 
@@ -371,6 +371,7 @@ export function LibraryStorage({
       {picking && (
         <FolderPicker
           title={t('libraryStorage.selectTargetTitle')}
+          initialPath={target.trim() || parentFolder(library.managed_root)}
           onClose={() => setPicking(false)}
           onSelect={(path) => {
             setTarget(path);
