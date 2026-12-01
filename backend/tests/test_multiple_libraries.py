@@ -653,6 +653,88 @@ def test_new_account_defaults_are_configurable_without_changing_existing_grants(
     other.close()
 
 
+def test_music_folder_picker_shortcuts_follow_purpose_and_existing_dirs(
+    settings, authenticated_client, tmp_path, monkeypatch
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    music_managed = settings.data_dir / "libraries"
+    with authenticated_client(settings) as client:
+        endpoint = "/api/v1/libraries/folders"
+
+        def locations(purpose=None):
+            response = client.get(endpoint, params={"purpose": purpose} if purpose else {})
+            assert response.status_code == 200, response.text
+            items = response.json()["items"]
+            assert all(item["name"] and item["path"] for item in items)
+            return [(item["kind"], item["path"]) for item in items]
+
+        root = ("server_root", "/")
+        common = [("home", str(home)), root]
+        storage = ("managed_storage", str(settings.library_dir.parent))
+        assert locations("music_source") == common
+        assert locations("music_managed") == [storage, *common]
+        assert locations() == [storage, root]
+        assert not settings.music_dir.exists()
+        assert not music_managed.exists()
+        assert client.get(endpoint, params={"purpose": "invalid"}).status_code == 422
+
+        settings.music_dir.mkdir()
+        music_managed.mkdir()
+        source = ("music_source", str(settings.music_dir))
+        managed = ("music_managed_root", str(music_managed))
+        assert locations("music_source") == [source, *common]
+        assert locations("music_managed") == [managed, *common]
+        assert locations() == [source, managed, root]
+
+        monkeypatch.setenv("HOME", str(settings.music_dir))
+        assert locations("music_source") == [source, root]
+
+
+@pytest.mark.parametrize("relative_parent", [".", "nested"])
+def test_music_managed_picker_omits_runtime_fallback(
+    settings, authenticated_client, monkeypatch, relative_parent
+):
+    settings.library_dir = settings.data_dir / relative_parent / "default-library"
+    monkeypatch.setenv("HOME", str(settings.data_dir))
+    with authenticated_client(settings) as client:
+        endpoint = "/api/v1/libraries/folders"
+        response = client.get(endpoint, params={"purpose": "music_managed"})
+        assert response.status_code == 200, response.text
+        assert [item["path"] for item in response.json()["items"]] == ["/"]
+        legacy = client.get(endpoint)
+        assert legacy.status_code == 200, legacy.text
+        assert [(item["kind"], item["path"]) for item in legacy.json()["items"]] == [
+            ("managed_storage", str(settings.library_dir.parent)),
+            ("server_root", "/"),
+        ]
+        assert not (settings.data_dir / "libraries").exists()
+
+
+def test_folder_picker_skips_unreadable_shortcuts(
+    settings, authenticated_client, tmp_path, monkeypatch
+):
+    from wildstring.library import folders
+
+    settings.music_dir.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    with authenticated_client(settings) as client:
+        access = folders.os.access
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                folders.os,
+                "access",
+                lambda path, mode: path not in (settings.music_dir, home) and access(path, mode),
+            )
+            for purpose in ("music_source", "book_source"):
+                response = client.get("/api/v1/libraries/folders", params={"purpose": purpose})
+                assert response.status_code == 200, response.text
+                assert [item["kind"] for item in response.json()["items"]] == ["server_root"]
+
+
 def test_folder_picker_is_owner_only_and_never_returns_files_or_aliases(catalog, tmp_path):
     client, _, _, _, source = catalog
     (source / "专辑").mkdir()
@@ -768,7 +850,9 @@ def test_folder_creation_keeps_all_configured_sources_read_only(catalog, setting
     nested.mkdir()
     for source in (settings.music_dir, second_source, nested):
         before = set(source.iterdir())
-        listing = client.get("/api/v1/libraries/folders", params={"path": str(source)}).json()
+        listing = client.get(
+            "/api/v1/libraries/folders", params={"path": str(source), "purpose": "music_managed"}
+        ).json()
         assert listing["can_create"] is False
         assert listing["creation_blocked_reason"] == "read_only_source"
         response = client.post(

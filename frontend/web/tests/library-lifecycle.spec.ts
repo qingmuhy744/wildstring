@@ -89,6 +89,36 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   await create.click();
   await expect(draft).toHaveValue('');
   await draft.fill(name);
+  let releaseFolders!: () => void;
+  const pendingFolders = new Promise<void>((resolve) => (releaseFolders = resolve));
+  await page.route(
+    folders,
+    async (route) => {
+      await pendingFolders;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const sourcePicker = page.getByRole('dialog', { name: '选择书库来源文件夹', exact: true });
+  try {
+    await panel.getByRole('button', { name: '浏览添加来源', exact: true }).click();
+    await expect(sourcePicker.getByRole('status')).toHaveText('正在读取目录…');
+    await capture(page, info, 'books-picker-loading', sourcePicker);
+  } finally {
+    releaseFolders();
+  }
+  await expect(sourcePicker.getByRole('button', { name: /^服务器根目录/ })).toBeVisible();
+  await expect(sourcePicker.getByRole('button', { name: /^默认音乐来源（只读）/ })).toHaveCount(0);
+  await capture(page, info, 'books-picker-source', sourcePicker);
+  await sourcePicker.getByRole('button', { name: '取消', exact: true }).click();
+
+  await panel.getByRole('button', { name: '浏览保存位置', exact: true }).click();
+  const managedPicker = page.getByRole('dialog', { name: '选择书库托管目录', exact: true });
+  await expect(managedPicker.getByRole('button', { name: /^服务器根目录/ })).toBeVisible();
+  await expect(managedPicker.getByRole('button', { name: /^默认音乐来源（只读）/ })).toHaveCount(0);
+  await capture(page, info, 'books-picker-managed', managedPicker);
+  await managedPicker.getByRole('button', { name: '取消', exact: true }).click();
+
   await panel.getByLabel('扫描来源，每行一个').fill(source);
   await panel.getByRole('checkbox', { name: source, exact: true }).uncheck();
   await capture(page, info, 'books-create', panel);
@@ -137,6 +167,9 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   await expect(picker.getByLabel('服务器目录路径')).toHaveValue(dirname(saved.managed_root));
   await expect(picker.getByRole('button', { name: '选择此文件夹' })).toBeEnabled();
   await capture(page, info, 'books-picker-parent', picker);
+  await picker.getByRole('button', { name: '常用位置' }).click();
+  await expect(picker.getByRole('button', { name: /^书库托管目录/ })).toBeVisible();
+  await capture(page, info, 'books-picker-migrate', picker);
   await picker.getByRole('button', { name: '取消', exact: true }).click();
   await expect(migrate).toHaveValue('');
 
@@ -351,11 +384,18 @@ test('音乐库详情保持浏览范围，目录只在初始 404 回退，显式
 
   await storage.fill(primary.sources[0].root);
   await browseManaged.click();
-  await expect(managedPicker.getByText('音乐来源保持只读')).toBeVisible();
+  await expect(managedPicker.getByText('导入来源保持只读')).toBeVisible();
   await expect(managedPicker.getByRole('button', { name: '新建文件夹' })).toBeDisabled();
   expect(requests).toHaveLength(7);
   await cancelPicker.click();
   page.off('request', observe);
+
+  await storage.clear();
+  await browseManaged.click();
+  await expect(managedPicker.getByRole('button', { name: /^服务器根目录/ })).toBeVisible();
+  await expect(managedPicker.getByRole('button', { name: /^默认音乐来源（只读）/ })).toHaveCount(0);
+  await capture(page, info, 'music-picker-managed', managedPicker);
+  await cancelPicker.click();
 
   await storage.fill(managed);
   await capture(page, info, 'music-create', panel);
@@ -386,6 +426,10 @@ test('音乐库详情保持浏览范围，目录只在初始 404 回退，显式
   const migratePicker = page.getByRole('dialog', { name: '选择迁移目标目录' });
   await expect(migratePicker.getByLabel('服务器目录路径')).toHaveValue(root);
   await expect(migratePicker.getByRole('button', { name: '选择此文件夹' })).toBeEnabled();
+  await migratePicker.getByRole('button', { name: '常用位置' }).click();
+  await expect(migratePicker.getByRole('button', { name: /^服务器根目录/ })).toBeVisible();
+  await expect(migratePicker.getByRole('button', { name: /^默认音乐来源（只读）/ })).toHaveCount(0);
+  await capture(page, info, 'music-picker-migrate', migratePicker);
   await migratePicker.getByRole('button', { name: '取消', exact: true }).click();
   await expect(panel.getByLabel('新的音乐保存位置')).toHaveValue('');
 

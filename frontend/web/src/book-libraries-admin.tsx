@@ -1139,11 +1139,12 @@ export function BookLibraryManager({
 
       {picker && (
         <FolderPicker
+          purpose={picker === 'source' ? 'book_source' : 'book_managed'}
           title={
             picker === 'source'
-              ? t('musicLibraries.pickerSourceTitle')
+              ? t('bookshelf.pickerSourceTitle')
               : picker === 'managed'
-                ? t('musicLibraries.pickerManagedTitle')
+                ? t('bookshelf.pickerManagedTitle')
                 : t('libraryStorage.selectTargetTitle')
           }
           initialPath={
