@@ -466,6 +466,20 @@ for (const kind of ['book', 'music'] as const) {
       exact: true,
     });
     const draft = panel.getByRole('textbox', { name: books ? '名称' : '库名称', exact: true });
+    let releaseScans: (() => void) | undefined;
+    if (books) {
+      const holdScans = new Promise<void>((resolve) => {
+        releaseScans = resolve;
+      });
+      await page.route(
+        `**/api/v1/book-libraries/${id}/scans`,
+        async (route) => {
+          await holdScans;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+    }
     await panel.getByRole('button', { name, exact: true }).click();
     if (books) {
       let releaseBg!: () => void;
@@ -493,7 +507,17 @@ for (const kind of ['book', 'music'] as const) {
       try {
         const queue = panel.getByRole('region', { name: /^待确认文件/ });
         await queue.locator('details summary').first().click();
-        await queue.getByRole('button', { name: '忽略所有同名文件' }).click();
+        const ignoreButton = queue.getByRole('button', { name: '忽略所有同名文件' });
+        await expect(ignoreButton).toBeVisible();
+        const intakeRefreshed = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'GET' &&
+            new URL(response.url()).pathname === `/api/v1/book-libraries/${id}/skipped-files`,
+        );
+        releaseScans?.();
+        await intakeRefreshed;
+        await expect(ignoreButton).toBeVisible();
+        await ignoreButton.click();
         await bgStarted;
         await edit.click();
         await draft.fill('本地草稿');
@@ -506,6 +530,7 @@ for (const kind of ['book', 'music'] as const) {
         });
         expect(concurrent.status()).toBe(200);
       } finally {
+        releaseScans?.();
         releaseBg();
       }
       const bgItems = (await (await bgRefreshed).json()).items;

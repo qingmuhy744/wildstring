@@ -305,7 +305,6 @@ export function BookIntakeQueue({
   useEffect(() => {
     const request = new AbortController();
     setLoading(true);
-    setSelected([]);
     setError('');
     const params = new URLSearchParams({
       status: filter,
@@ -320,6 +319,11 @@ export function BookIntakeQueue({
           setOffset(Math.max(0, Math.floor((result.total - 1) / pageSize) * pageSize));
         } else {
           setPage(result);
+          setSelected((current) =>
+            current.filter((selectedId) =>
+              result.items.some((item) => item.id === selectedId && item.status === 'pending'),
+            ),
+          );
           setLoading(false);
         }
       })
@@ -370,8 +374,9 @@ export function BookIntakeQueue({
   }
 
   if (detail && !page?.pending_count) return null;
-  const pendingItems =
-    !detail && !loading ? (page?.items.filter((item) => item.status === 'pending') ?? []) : [];
+  const pendingItems = !detail
+    ? (page?.items.filter((item) => item.status === 'pending') ?? [])
+    : [];
 
   const heading = t('bookshelf.intake.heading');
   const body = (
@@ -426,51 +431,54 @@ export function BookIntakeQueue({
           </div>
         </div>
       )}
-      {loading ? (
+      {loading && !page ? (
         <p role="status">{t('bookshelf.loading')}</p>
       ) : page && !page.items.length && !error ? (
         <p className="muted">{t('bookshelf.intake.empty')}</p>
       ) : null}
-      {!loading &&
-        page?.items.map((item) => {
-          const row = (
-            <SkippedFileRow
-              key={item.id}
-              item={item}
-              libraryId={libraryId}
-              detail={detail}
-              busy={busy}
-              resolve={(resolution) => resolve(item, resolution)}
-            />
-          );
-          if (detail || item.status !== 'pending') return row;
-          return (
-            <div className="book-intake-selectable" key={item.id}>
-              <label>
-                <input
-                  type="checkbox"
-                  aria-label={t('bookshelf.intake.batch.selectItem', { path: item.relative_path })}
-                  checked={selected.includes(item.id)}
-                  disabled={busy}
-                  onChange={(event) =>
-                    setSelected(
-                      event.target.checked
-                        ? [...selected, item.id]
-                        : selected.filter((id) => id !== item.id),
-                    )
-                  }
-                />
-              </label>
-              {row}
-            </div>
-          );
-        })}
-      {!loading && page && page.total > pageSize && (
+      {page?.items.map((item) => {
+        const row = (
+          <SkippedFileRow
+            key={item.id}
+            item={item}
+            libraryId={libraryId}
+            detail={detail}
+            busy={busy}
+            resolve={(resolution) => resolve(item, resolution)}
+          />
+        );
+        if (detail || item.status !== 'pending') return row;
+        return (
+          <div className="book-intake-selectable" key={item.id}>
+            <label>
+              <input
+                type="checkbox"
+                aria-label={t('bookshelf.intake.batch.selectItem', { path: item.relative_path })}
+                checked={selected.includes(item.id)}
+                disabled={busy}
+                onChange={(event) =>
+                  setSelected(
+                    event.target.checked
+                      ? [...selected, item.id]
+                      : selected.filter((id) => id !== item.id),
+                  )
+                }
+              />
+            </label>
+            {row}
+          </div>
+        );
+      })}
+      {page && page.total > pageSize && (
         <div className="book-intake-actions tnum">
           <button
             type="button"
-            disabled={!offset || busy}
-            onClick={() => setOffset(offset - pageSize)}
+            disabled={!offset || busy || loading}
+            onClick={() => {
+              setPage(null);
+              setSelected([]);
+              setOffset(offset - pageSize);
+            }}
           >
             {t('bookshelf.intake.previous')}
           </button>
@@ -479,8 +487,12 @@ export function BookIntakeQueue({
           </span>
           <button
             type="button"
-            disabled={offset + pageSize >= page.total || busy}
-            onClick={() => setOffset(offset + pageSize)}
+            disabled={offset + pageSize >= page.total || busy || loading}
+            onClick={() => {
+              setPage(null);
+              setSelected([]);
+              setOffset(offset + pageSize);
+            }}
           >
             {t('bookshelf.intake.next')}
           </button>
@@ -510,6 +522,7 @@ export function BookIntakeQueue({
             onChange={(event) => {
               setFilter(event.target.value as Filter);
               setPage(null);
+              setSelected([]);
               setOffset(0);
             }}
           >
