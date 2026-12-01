@@ -1211,9 +1211,6 @@ private fun BookDetailScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     }
 
-                    val numberStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
-                    val largestIndex = if (showAudio) displayedAudioChapters?.lastOrNull()?.index else ebookChapters?.lastOrNull()?.index
-                    val numberWidth = chapterNumberWidth((largestIndex ?: 0) + 1, numberStyle)
                     if (showAudio) {
                         val list = displayedAudioChapters
                         if (list == null && audioListError) {
