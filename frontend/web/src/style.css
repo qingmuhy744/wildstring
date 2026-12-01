@@ -3245,7 +3245,7 @@ textarea {
 .folder-metadata-editor .metadata-field {
   margin-top: 16px;
 }
-.folder-metadata-editor .primary {
+.folder-metadata-editor > .primary {
   margin-top: 18px;
 }
 .folder-metadata-more {
@@ -5626,7 +5626,11 @@ dialog.scroll-dialog[open] {
     background 0.2s;
 }
 
-.album-cover-dropzone:hover {
+.album-cover-dropzone[aria-disabled='true'] {
+  cursor: default;
+}
+
+.album-cover-dropzone:not([aria-disabled='true']):hover {
   border-color: var(--accent);
   background: rgba(0, 0, 0, 0.3);
 }

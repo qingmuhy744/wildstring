@@ -229,7 +229,9 @@ test('所有者创建多来源库、分配权限、停用时保留配置', async
   await panel.getByRole('button', { name: '保存音乐库', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('音乐库配置已变化');
   await expect(panel.getByLabel('库名称', { exact: true })).toHaveValue('本地尚未保存的名称');
-  await panel.getByRole('button', { name: '重新读取配置', exact: true }).click();
+  await expect(panel.locator('.edit-recovery')).toContainText(`${name}-其他编辑`);
+  page.once('dialog', (confirm) => confirm.accept());
+  await panel.getByRole('button', { name: '放弃草稿，载入最新配置', exact: true }).click();
   await expect(panel.getByLabel('库名称', { exact: true })).toHaveValue(`${name}-其他编辑`);
   await panel.getByRole('button', { name: '取消', exact: true }).click();
   await panel.getByRole('button', { name: '停用并保留音乐', exact: true }).click();

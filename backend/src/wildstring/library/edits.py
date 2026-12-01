@@ -239,7 +239,7 @@ class MetadataEditor:
     def read(self, track_id):
         with self.repository.database.connect() as connection:
             row = connection.execute(
-                """SELECT m.*, t.path FROM track_metadata m
+                """SELECT m.*, t.path, t.album_id FROM track_metadata m
                 JOIN tracks t ON t.id=m.track_id WHERE t.id=? AND t.library_id=?""",
                 (track_id, self.repository.library_id()),
             ).fetchone()
@@ -267,6 +267,7 @@ class MetadataEditor:
         return {
             "track_id": track_id,
             "path": row["path"],
+            "album_id": row["album_id"],
             "source_path": source_row["source_path"] if source_row else None,
             "source_filename": Path(source_path).name,
             "source_stem": clean_stem,

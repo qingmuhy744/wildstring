@@ -10,6 +10,8 @@
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
 - 播客暂停恢复在 Web、Android、macOS、iOS 统一：主动恢复有界读取最新书签，自动音频恢复保留本机位置，失权或结束未确认时不自动改待播／开后继。规则与实际验收见[单集进度契约](../../contracts/podcast-progress.md)及[0.8.20 说明](../releases/v0.8.20.md)。
 
+- Schema 67 为书目元数据和锁定字段增加独立版本，个人进度与标注继续独立同步。接口见[书架契约](../../contracts/bookshelf.md)。
+
 ## 定位
 
 野弦是 **AI native 的自托管音乐与播客播放器**，覆盖 Python 后端及 React Web、Android（Kotlin / Compose / Media3）、macOS（SwiftUI / AppKit）、iOS（SwiftUI）四端客户端。AI 主线围绕 **自然语言找歌、生成歌单、受控整理草案与 MCP 扩展**。

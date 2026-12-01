@@ -1,10 +1,59 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, type AlbumMetadataRecord } from './api';
+import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
 import { DefaultArtwork } from './default-artwork';
 import { Icon } from './icons';
 import { DialogCloseButton } from './dialog-close';
 import { splitMultiValue } from './metadata-parser';
 import { useTranslation } from 'react-i18next';
+import {
+  FieldComparison,
+  matchesOverrides,
+  needsRecovery,
+  readTrackOverrides,
+  RecoveryPanel,
+  sameValue,
+  trackChanges,
+  TrackChanges,
+  type Recovery,
+  type Values,
+} from './edit-recovery';
+
+const labels = {
+  album: 'albumEditor.fieldAlbum',
+  album_artists: 'albumEditor.fieldAlbumArtist',
+  release_date: 'albumEditor.fieldReleaseDate',
+  original_date: 'albumEditor.fieldOriginalDate',
+  genres: 'albumEditor.fieldGenre',
+  label: 'albumEditor.fieldLabel',
+  catalog_number: 'albumEditor.fieldCatalogNumber',
+  disc_total: 'albumEditor.fieldDiscTotal',
+  description: 'albumEditor.fieldDescription',
+} as const;
+
+const albumPath = '/manage/metadata/albums';
+const readAlbum = (id: string) =>
+  api<AlbumMetadataRecord>(`${albumPath}?album_id=${encodeURIComponent(id)}`);
+
+type CoverTarget = Pick<AlbumMetadataRecord, 'membership' | 'has_custom_cover'> &
+  Partial<Pick<AlbumMetadataRecord, 'tracks' | 'discs'>>;
+type CoverScope =
+  | { kind: 'split' }
+  | { kind: 'confirm'; count: number; changed?: true }
+  | { kind: 'recheck'; target: string };
+
+function valuesFrom(record: AlbumMetadataRecord, fallback = '') {
+  return {
+    album: record.primary_title || fallback,
+    album_artists: record.primary_artists.join(', '),
+    release_date: record.release_date || '',
+    original_date: record.original_date || '',
+    genres: record.genres.join(', '),
+    label: record.label || '',
+    catalog_number: record.catalog_number || '',
+    disc_total: record.disc_total || record.discs.length || 1,
+    description: record.description || '',
+  };
+}
 
 export function AlbumEditor({
   albumId,
@@ -24,6 +73,12 @@ export function AlbumEditor({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [recovery, setRecovery] = useState<Recovery<AlbumMetadataRecord | null>>();
+  const [checkAgain, setCheckAgain] = useState<() => void>();
+  const [savedAlbumId, setSavedAlbumId] = useState<string>();
+  const [coverRetry, setCoverRetry] = useState(false);
+  const [coverScope, setCoverScope] = useState<CoverScope>();
+  const [coverTarget, setCoverTarget] = useState<CoverTarget>();
 
   // FLAC 元数据字段
   const [title, setTitle] = useState(initialTitle || '');
@@ -42,6 +97,13 @@ export function AlbumEditor({
   const [previewCoverUrl, setPreviewCoverUrl] = useState<string | null>(null);
   const [saveSidecar, setSaveSidecar] = useState(false);
   const [coverDeleted, setCoverDeleted] = useState(false);
+  const coverReadOnly = coverScope?.kind === 'split';
+  const coverTracks = coverTarget?.tracks ?? record?.tracks;
+  const coverDiscs = coverTarget?.discs ?? record?.discs;
+  const tracksAreEarlier =
+    coverReadOnly ||
+    coverScope?.kind === 'recheck' ||
+    (coverScope?.kind === 'confirm' && !coverScope.changed);
   const [existingFailed, setExistingFailed] = useState(false);
 
   useEffect(() => {
@@ -53,19 +115,10 @@ export function AlbumEditor({
     let active = true;
     setLoading(true);
     setError('');
-    api<AlbumMetadataRecord>(`/manage/metadata/albums?album_id=${encodeURIComponent(albumId)}`)
+    readAlbum(albumId)
       .then((data) => {
         if (!active) return;
-        setRecord(data);
-        setTitle(data.primary_title || initialTitle || '');
-        setAlbumArtists(data.primary_artists.join(', '));
-        setReleaseDate(data.release_date || '');
-        setOriginalDate(data.original_date || '');
-        setGenres(data.genres ? data.genres.join(', ') : '');
-        setLabel(data.label || '');
-        setCatalogNumber(data.catalog_number || '');
-        setDiscTotal(data.disc_total || (data.discs ? data.discs.length : 1));
-        setDescription(data.description || '');
+        loadRecord(data);
         setLoading(false);
       })
       .catch((err) => {
@@ -78,8 +131,34 @@ export function AlbumEditor({
     };
   }, [albumId, initialTitle]);
 
+  function loadRecord(data: AlbumMetadataRecord) {
+    const values = valuesFrom(data, initialTitle);
+    setRecord(data);
+    setTitle(values.album);
+    setAlbumArtists(values.album_artists);
+    setReleaseDate(values.release_date);
+    setOriginalDate(values.original_date);
+    setGenres(values.genres);
+    setLabel(values.label);
+    setCatalogNumber(values.catalog_number);
+    setDiscTotal(values.disc_total);
+    setDescription(values.description);
+    setRecovery(undefined);
+    setCheckAgain(undefined);
+    setExistingFailed(false);
+    setError('');
+  }
+
+  useEffect(
+    () => () => {
+      if (previewCoverUrl) URL.revokeObjectURL(previewCoverUrl);
+    },
+    [previewCoverUrl],
+  );
+
   // 处理选择图片
   const handleFileSelect = (file: File) => {
+    if (coverReadOnly || saving || recovery?.kind === 'unchecked') return;
     if (!file.type.startsWith('image/')) {
       setError(t('albumEditor.invalidImageType'));
       return;
@@ -93,6 +172,7 @@ export function AlbumEditor({
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    if (coverReadOnly) return;
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       handleFileSelect(e.dataTransfer.files[0]);
     }
@@ -103,20 +183,16 @@ export function AlbumEditor({
   };
 
   const handleRemoveCover = () => {
+    if (coverReadOnly) return;
     setNewCoverFile(null);
-    if (previewCoverUrl) {
-      URL.revokeObjectURL(previewCoverUrl);
-      setPreviewCoverUrl(null);
-    }
+    setPreviewCoverUrl(null);
     setCoverDeleted(true);
   };
 
   const handleCancelNewCover = () => {
+    if (coverReadOnly) return;
     setNewCoverFile(null);
-    if (previewCoverUrl) {
-      URL.revokeObjectURL(previewCoverUrl);
-      setPreviewCoverUrl(null);
-    }
+    setPreviewCoverUrl(null);
     setCoverDeleted(false);
   };
 
@@ -130,12 +206,13 @@ export function AlbumEditor({
       ? `/api/v1/tracks/${record.cover_track_id}/cover?size=768&t=${record.tracks[0]?.metadata_version || 1}`
       : null;
 
-  function closeEditor() {
+  async function closeEditor() {
     if (saving) return;
     const changed =
       newCoverFile ||
       coverDeleted ||
-      (record &&
+      (!savedAlbumId &&
+        record &&
         (title !== (record.primary_title || initialTitle || '') ||
           albumArtists !== record.primary_artists.join(', ') ||
           releaseDate !== (record.release_date || '') ||
@@ -145,73 +222,259 @@ export function AlbumEditor({
           catalogNumber !== (record.catalog_number || '') ||
           discTotal !== (record.disc_total || record.discs?.length || 1) ||
           description !== (record.description || '')));
-    if (!changed || window.confirm(t('common.discardUnsavedChanges'))) onClose();
+    if (changed && !window.confirm(t('common.discardUnsavedChanges'))) return;
+    if (savedAlbumId) {
+      setSaving(true);
+      try {
+        await onSaved(savedAlbumId);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : t('albumEditor.saveFailed'));
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    onClose();
   }
 
-  const handleSave = async () => {
-    if (!title.trim()) {
+  const originalValues = record && valuesFrom(record, initialTitle);
+  const draft: Values = {
+    album: title,
+    album_artists: albumArtists,
+    release_date: releaseDate,
+    original_date: originalDate,
+    genres,
+    label,
+    catalog_number: catalogNumber,
+    disc_total: discTotal,
+    description,
+  };
+  const overrides = Object.fromEntries(
+    Object.entries(draft).flatMap<[string, unknown]>(([key, value]) => {
+      if (!originalValues || sameValue((originalValues as Values)[key], value)) return [];
+      if (typeof value === 'number') return [[key, value > 0 ? value : null]];
+      const text = String(value).trim();
+      return [
+        [
+          key,
+          key === 'album_artists' || key === 'genres'
+            ? splitMultiValue(text)
+            : text || (key === 'description' ? '' : null),
+        ],
+      ];
+    }),
+  ) as Values;
+  const latest = recovery?.kind === 'conflict' ? recovery.latest : undefined;
+  const changes =
+    record && latest !== undefined ? trackChanges(record.tracks, latest?.tracks ?? []) : undefined;
+  const conflictFields = Object.keys(overrides).flatMap((key) => {
+    const different =
+      changes?.changed.filter((track) => {
+        const before = record!.tracks.find((item) => item.track_id === track.track_id)!;
+        return (
+          !sameValue(before.metadata[key], track.metadata[key]) ||
+          !sameValue(before.overrides[key], track.overrides[key])
+        );
+      }) ?? [];
+    return different.length ? [{ key, tracks: different }] : [];
+  });
+
+  async function checkCoverScope(target: string) {
+    setCoverRetry(false);
+    try {
+      const latest = await readAlbum(target);
+      setCoverTarget(latest);
+      setCoverScope({ kind: 'confirm', count: latest.tracks.length, changed: true });
+    } catch (reason) {
+      setCoverScope({ kind: 'recheck', target });
+      setError(
+        t(
+          reason instanceof ApiError && reason.status === 404
+            ? 'editRecovery.coverAlbumMissing'
+            : 'editRecovery.coverScopeUnavailable',
+        ),
+      );
+    }
+  }
+
+  async function saveCover(target: string, snapshot: CoverTarget | null, metadataSaved: boolean) {
+    const path = `/manage/albums/${encodeURIComponent(target)}/cover`;
+    try {
+      if (coverDeleted && snapshot?.has_custom_cover) {
+        const query = new URLSearchParams({ expected_membership: snapshot.membership });
+        await api(`${path}?${query}`, { method: 'DELETE' });
+        setCoverDeleted(false);
+      }
+      if (newCoverFile && snapshot) {
+        const form = new FormData();
+        form.append('file', newCoverFile);
+        form.append('save_sidecar', String(saveSidecar));
+        form.append('expected_membership', snapshot.membership);
+        await api(path, {
+          method: 'POST',
+          body: form,
+        });
+        setNewCoverFile(null);
+      }
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.code === 'album_membership_changed') {
+        await checkCoverScope(target);
+        return;
+      }
+      setCoverRetry(metadataSaved);
+      throw reason;
+    }
+    setCoverRetry(false);
+    await onSaved(target);
+    onClose();
+  }
+
+  async function save(base: AlbumMetadataRecord, tracks = base.tracks) {
+    if (coverReadOnly) return;
+    if (!title.trim() && Object.hasOwn(overrides, 'album') && !savedAlbumId) {
       setError(t('albumEditor.titleRequired'));
       return;
     }
     setSaving(true);
     setError('');
-
+    const pendingCover = newCoverFile || (coverDeleted && base.has_custom_cover);
+    function markCommitted(id: string, snapshot: CoverTarget | null) {
+      setSavedAlbumId(id);
+      setCoverTarget(snapshot ?? undefined);
+      setRecovery(undefined);
+      setCheckAgain(undefined);
+    }
+    async function committed(id: string, snapshot: CoverTarget | null) {
+      markCommitted(id, snapshot);
+      await saveCover(id, snapshot, true);
+    }
+    async function inspect(uncertain: boolean) {
+      let current: AlbumMetadataRecord | null;
+      let confirmed: AlbumMetadataRecord | undefined;
+      try {
+        const readCurrentAlbum = async (id: string) =>
+          readAlbum(id).catch((reason) => {
+            if (reason instanceof ApiError && reason.code === 'album_not_found') return null;
+            throw reason;
+          });
+        current = await readCurrentAlbum(base.album_id);
+        const matching = new Map(current?.tracks.map((track) => [track.track_id, track]));
+        const checked = await Promise.all(
+          tracks.map(async ({ track_id }) => {
+            const found = matching.get(track_id);
+            if (found) return { album_id: base.album_id, overrides: found.overrides };
+            return readTrackOverrides(track_id);
+          }),
+        );
+        const uniqueId = checked[0]?.album_id;
+        if (uniqueId && checked.every((track) => track?.album_id === uniqueId)) {
+          const destination =
+            current?.album_id === uniqueId ? current : await readCurrentAlbum(uniqueId);
+          if (!current) current = destination;
+          const ids = new Set(destination?.tracks.map((track) => track.track_id));
+          const retained = tracks.every((track) => ids.has(track.track_id));
+          const coverScopeConfirmed = !pendingCover || ids.size === tracks.length;
+          if (
+            uncertain &&
+            destination &&
+            retained &&
+            coverScopeConfirmed &&
+            checked.every((track) => track && matchesOverrides(track.overrides, overrides))
+          ) {
+            confirmed = destination;
+          }
+        }
+      } catch {
+        setRecovery({ kind: 'unchecked' });
+        setCheckAgain(() => () => {
+          setSaving(true);
+          setError('');
+          void inspect(uncertain)
+            .catch(reportError)
+            .finally(() => setSaving(false));
+        });
+        return;
+      }
+      setCheckAgain(undefined);
+      if (confirmed) {
+        await committed(confirmed.album_id, confirmed);
+        return;
+      }
+      const delta = trackChanges(base.tracks, current?.tracks ?? []);
+      if (uncertain && !delta.changed.length && !delta.added.length && !delta.removed.length) {
+        setRecovery(base === record ? undefined : { kind: 'conflict', latest: current });
+        setError(t('editRecovery.retry'));
+        return;
+      }
+      setRecovery({ kind: 'conflict', latest: current });
+    }
+    function reportError(reason: unknown) {
+      setError(reason instanceof Error ? reason.message : t('albumEditor.saveFailed'));
+    }
     try {
-      const parsedArtists = splitMultiValue(albumArtists);
-      const parsedGenres = genres ? splitMultiValue(genres) : null;
-
-      // 1. 提交元数据更改
-      const overrides: Record<string, unknown> = {
-        album: title.trim(),
-        album_artists: parsedArtists,
-        genres: parsedGenres && parsedGenres.length > 0 ? parsedGenres : [],
-        description: description.trim(),
-        label: label.trim() || null,
-        catalog_number: catalogNumber.trim() || null,
-        disc_total: discTotal > 0 ? discTotal : null,
-        release_date: releaseDate.trim() || null,
-        original_date: originalDate.trim() || null,
+      if (coverScope?.kind === 'recheck') {
+        await checkCoverScope(coverScope.target);
+        return;
+      }
+      if (coverScope?.kind === 'confirm' || savedAlbumId || !Object.keys(overrides).length) {
+        setCoverScope(undefined);
+        await saveCover(savedAlbumId ?? base.album_id, coverTarget ?? base, !!savedAlbumId);
+        return;
+      }
+      let result: {
+        album_id: string;
+        album_ids: string[];
+        destination_track_count: number | null;
+        destination_membership: string | null;
       };
-
-      let targetAlbumId = albumId;
-      const res = await api<{ album_id: string; updated: number }>('/manage/metadata/albums', {
-        method: 'PUT',
-        body: JSON.stringify({
-          album_id: albumId,
-          overrides,
-        }),
-      });
-      if (res?.album_id) {
-        targetAlbumId = res.album_id;
-      }
-
-      // 2. 如果标记清除自定义封面
-      if (coverDeleted && record?.has_custom_cover) {
-        await api(`/manage/albums/${encodeURIComponent(targetAlbumId)}/cover`, {
-          method: 'DELETE',
+      try {
+        result = await api<typeof result>(albumPath, {
+          method: 'PUT',
+          body: JSON.stringify({
+            album_id: base.album_id,
+            tracks: tracks.map(({ track_id, metadata_version }) => ({
+              track_id,
+              version: metadata_version,
+            })),
+            overrides,
+          }),
         });
+      } catch (reason) {
+        if (
+          !needsRecovery(
+            reason,
+            'metadata_version_conflict',
+            'album_membership_changed',
+            'album_not_found',
+          )
+        )
+          throw reason;
+        await inspect(reason instanceof NetworkError);
+        return;
       }
-
-      // 3. 如果选了新封面文件
-      if (newCoverFile) {
-        const formData = new FormData();
-        formData.append('file', newCoverFile);
-        formData.append('save_sidecar', saveSidecar ? 'true' : 'false');
-        await api(`/manage/albums/${encodeURIComponent(targetAlbumId)}/cover`, {
-          method: 'POST',
-          body: formData,
-        });
+      const destination =
+        result.destination_membership === null
+          ? null
+          : { membership: result.destination_membership, has_custom_cover: base.has_custom_cover };
+      if (
+        pendingCover &&
+        (result.album_ids.length !== 1 || result.destination_track_count !== tracks.length)
+      ) {
+        markCommitted(result.album_id, destination);
+        setCoverScope(
+          result.album_ids.length === 1 && result.destination_track_count !== null
+            ? { kind: 'confirm', count: result.destination_track_count }
+            : { kind: 'split' },
+        );
+      } else {
+        await committed(result.album_id, destination);
       }
-
-      await onSaved(targetAlbumId);
-      onClose();
-    } catch (err: unknown) {
-      const errorObj = err as { message?: string };
-      setError(errorObj.message || t('albumEditor.saveFailed'));
+    } catch (reason) {
+      reportError(reason);
     } finally {
       setSaving(false);
     }
-  };
+  }
 
   return (
     <dialog
@@ -244,7 +507,7 @@ export function AlbumEditor({
           </div>
         ) : (
           record && (
-            <div className="album-editor-content">
+            <div className="album-editor-content" inert={saving || recovery?.kind === 'unchecked'}>
               {record?.warning && (
                 <div className="album-warning-banner" role="alert">
                   <Icon name="info" />
@@ -258,9 +521,10 @@ export function AlbumEditor({
                   <span className="metadata-field-label">{t('albumEditor.coverLabel')}</span>
                   <div
                     className="album-cover-dropzone"
+                    aria-disabled={coverReadOnly || undefined}
                     onDrop={handleDrop}
                     onDragOver={handleDragOver}
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={coverReadOnly ? undefined : () => fileInputRef.current?.click()}
                   >
                     {previewCoverUrl ? (
                       <img
@@ -279,17 +543,20 @@ export function AlbumEditor({
                       <DefaultArtwork
                         title={title || record?.primary_title || initialTitle}
                         artist={albumArtists}
-                        interactive
+                        interactive={!coverReadOnly}
                       />
                     )}
-                    <div className="cover-hover-overlay">
-                      <span>{t('albumEditor.coverDropHint')}</span>
-                    </div>
+                    {!coverReadOnly && (
+                      <div className="cover-hover-overlay">
+                        <span>{t('albumEditor.coverDropHint')}</span>
+                      </div>
+                    )}
                   </div>
 
                   <input
                     ref={fileInputRef}
                     type="file"
+                    disabled={coverReadOnly}
                     accept="image/jpeg,image/png,image/webp"
                     style={{ display: 'none' }}
                     onChange={(e) => {
@@ -303,7 +570,7 @@ export function AlbumEditor({
                     <button
                       type="button"
                       className="text-button"
-                      disabled={saving}
+                      disabled={saving || coverReadOnly}
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <Icon name="download" />
@@ -316,7 +583,7 @@ export function AlbumEditor({
                       <button
                         type="button"
                         className="text-button"
-                        disabled={saving}
+                        disabled={saving || coverReadOnly}
                         onClick={handleCancelNewCover}
                       >
                         {t('albumEditor.cancelNewCover')}
@@ -327,7 +594,7 @@ export function AlbumEditor({
                       <button
                         type="button"
                         className="text-button danger-text"
-                        disabled={saving}
+                        disabled={saving || coverReadOnly}
                         onClick={handleRemoveCover}
                       >
                         <Icon name="remove" /> {t('albumEditor.removeCover')}
@@ -338,6 +605,7 @@ export function AlbumEditor({
                   <label className="sidecar-checkbox-label">
                     <input
                       type="checkbox"
+                      disabled={coverReadOnly}
                       checked={saveSidecar}
                       onChange={(e) => setSaveSidecar(e.target.checked)}
                     />
@@ -347,7 +615,7 @@ export function AlbumEditor({
                 </div>
 
                 {/* 右侧：FLAC 元数据表单 */}
-                <div className="album-fields-column">
+                <div className="album-fields-column" inert={!!savedAlbumId || !!coverScope}>
                   <label className="metadata-field">
                     <span className="metadata-field-label">{t('albumEditor.fieldAlbum')}</span>
                     <input
@@ -491,15 +759,17 @@ export function AlbumEditor({
               </div>
 
               {/* 包含曲目预览 */}
-              {record?.tracks && record.tracks.length > 0 && (
+              {coverTracks && coverTracks.length > 0 && (
                 <div className="album-tracks-summary">
                   <span className="metadata-field-label">
-                    {record.discs && record.discs.length > 1
-                      ? t('albumEditor.tracksSummaryMulti', {
-                          count: record.tracks.length,
-                          discs: record.discs.length,
-                        })
-                      : t('albumEditor.tracksSummary', { count: record.tracks.length })}
+                    {tracksAreEarlier
+                      ? t('albumEditor.earlierTracksSummary', { count: coverTracks.length })
+                      : coverDiscs && coverDiscs.length > 1
+                        ? t('albumEditor.tracksSummaryMulti', {
+                            count: coverTracks.length,
+                            discs: coverDiscs.length,
+                          })
+                        : t('albumEditor.tracksSummary', { count: coverTracks.length })}
                   </span>
                   <div className="album-tracks-table-wrap">
                     <table className="album-tracks-table">
@@ -512,7 +782,7 @@ export function AlbumEditor({
                         </tr>
                       </thead>
                       <tbody>
-                        {record.tracks.map((t) => (
+                        {coverTracks.map((t) => (
                           <tr key={t.track_id}>
                             <td className="muted">{t.disc_number || 1}</td>
                             <td className="muted">{t.track_number ?? '-'}</td>
@@ -528,19 +798,114 @@ export function AlbumEditor({
             </div>
           )
         )}
+        {recovery && (
+          <RecoveryPanel
+            busy={saving}
+            onCheck={checkAgain}
+            message={
+              changes
+                ? t(latest ? 'editRecovery.tracksChanged' : 'editRecovery.noTracks')
+                : undefined
+            }
+          >
+            {changes && (
+              <>
+                <TrackChanges changes={changes} />
+                {conflictFields.map(({ key, tracks }) => (
+                  <FieldComparison
+                    key={key}
+                    label={t(labels[key as keyof typeof labels])}
+                    mine={overrides[key]}
+                    server={tracks.map((track) => {
+                      const value = track.metadata[key];
+                      const text = Array.isArray(value) ? value.join(' / ') : value;
+                      return `${track.title} · ${text || t('editRecovery.empty')}`;
+                    })}
+                  />
+                ))}
+                <div className="edit-recovery-actions">
+                  {latest && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={saving || !changes.retained.length}
+                        onClick={() => void save(latest, changes.retained)}
+                      >
+                        {t('editRecovery.keepTracks')}
+                      </button>
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={saving}
+                        onClick={() => void save(latest)}
+                      >
+                        {t('editRecovery.includeTracks')}
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      if (!window.confirm(t('common.discardUnsavedChanges'))) return;
+                      if (!latest) {
+                        onClose();
+                        return;
+                      }
+                      loadRecord(latest);
+                      handleCancelNewCover();
+                    }}
+                  >
+                    {t('editRecovery.discard')}
+                  </button>
+                </div>
+              </>
+            )}
+          </RecoveryPanel>
+        )}
       </div>
-      <div className="editor-footer scroll-dialog-footer">
+      <div
+        className={`editor-footer scroll-dialog-footer${coverScope !== undefined ? ' album-cover-scope' : ''}`}
+      >
+        {(coverRetry || coverReadOnly || coverScope?.kind === 'confirm') && (
+          <p role="status" className="album-cover-retry">
+            {coverReadOnly
+              ? t('editRecovery.coverSplit')
+              : coverScope?.kind === 'confirm'
+                ? t(
+                    coverScope.changed
+                      ? 'editRecovery.coverMembershipChanged'
+                      : 'editRecovery.coverExpanded',
+                  )
+                : t('editRecovery.metadataSaved')}
+          </p>
+        )}
         {error && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
         <button type="button" className="text-button" disabled={saving} onClick={closeEditor}>
-          {t('albumEditor.cancel')}
+          {coverReadOnly ? t('common.close') : t('albumEditor.cancel')}
         </button>
-        <button type="button" className="primary" disabled={saving || !record} onClick={handleSave}>
-          {saving ? t('albumEditor.saving') : t('albumEditor.save')}
-        </button>
+        {!recovery && !coverReadOnly && (
+          <button
+            type="button"
+            className="primary"
+            disabled={saving || !record}
+            onClick={() => record && void save(record)}
+          >
+            {saving
+              ? t('albumEditor.saving')
+              : coverScope?.kind === 'confirm'
+                ? t('editRecovery.applyCoverToAll', { count: coverScope.count })
+                : coverScope?.kind === 'recheck'
+                  ? t('editRecovery.check')
+                  : coverRetry
+                    ? t('editRecovery.coverRetry')
+                    : t('albumEditor.save')}
+          </button>
+        )}
       </div>
     </dialog>
   );

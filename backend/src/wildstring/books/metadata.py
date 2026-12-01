@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from wildstring.books.access import book_record
 from wildstring.books.providers import BookProviders, Provider
@@ -54,6 +54,17 @@ class MetadataFields(BaseModel):
 
 class MetadataUpdate(MetadataFields):
     locked_fields: list[BookField] | None = Field(default=None, max_length=32)
+
+
+class VersionedMetadataUpdate(MetadataUpdate):
+    metadata_version: int | None = Field(default=None, ge=1, strict=True)
+
+    @field_validator("metadata_version")
+    @classmethod
+    def version_if_supplied(cls, value: int | None) -> int:
+        if value is None:
+            raise ValueError("metadata_version must be an integer")
+        return value
 
 
 class ChapterUpdate(BaseModel):
@@ -128,7 +139,7 @@ def write_metadata(db, book, values, locks=None):
     fields["updated_at"] = time.time()
     assignments = ",".join(f"{key}=?" for key in fields)
     db.execute(
-        f"UPDATE books SET {assignments} WHERE id=?",  # nosec B608
+        f"UPDATE books SET {assignments},metadata_version=metadata_version+1 WHERE id=?",  # nosec B608
         (*fields.values(), book["id"]),
     )
 
@@ -166,7 +177,8 @@ def router(
     @router.get("/books/{book_id}/metadata")
     def get_metadata(book_id: str, user: read):
         with database.connect(scoped=False) as db:
-            return public_metadata(book_record(db, book_id, user))
+            book = book_record(db, book_id, user)
+            return public_metadata(book) | {"metadata_version": book["metadata_version"]}
 
     @router.get("/books/{book_id}/metadata/search")
     def search(
@@ -198,10 +210,10 @@ def router(
         return {"items": providers.search_many(chosen, term, user["id"])}
 
     @router.patch("/books/{book_id}/metadata", dependencies=[Depends(auth.require_client)])
-    def update(book_id: str, user: edit, body: MetadataUpdate):
+    def update(book_id: str, user: edit, body: VersionedMetadataUpdate):
         with database.connect(scoped=False) as db:
             book = book_record(db, book_id, user)
-        values = body.model_dump(exclude_unset=True)
+        values = body.model_dump(exclude_unset=True, exclude={"metadata_version"})
         locks = values.pop("locked_fields", None)
         if values.get("title") is None:
             values.pop("title", None)
@@ -210,6 +222,13 @@ def router(
             with database.connect(write=True) as db:
                 db.execute("BEGIN IMMEDIATE")
                 book = book_record(db, target_book_id, user)
+                if (
+                    body.metadata_version is not None
+                    and body.metadata_version != book["metadata_version"]
+                ):
+                    raise HTTPException(409, "book_metadata_version_conflict")
+                if not values and locks is None:
+                    return public_metadata(book) | {"metadata_version": book["metadata_version"]}
                 write_metadata(db, book, values, locks)
             export_books(database, Path(book["managed_root"]), book["library_id"], book["id"])
         record_event(

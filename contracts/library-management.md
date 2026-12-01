@@ -25,12 +25,14 @@
 
 ## 单曲编辑
 
-- `GET /tracks/{id}/metadata`：返回 `{track_id, version, observed, overrides, effective}`。
+- `GET /tracks/{id}/metadata`：返回 `{track_id, album_id, version, observed, overrides, effective}`。
 - `PUT /tracks/{id}/metadata`：提交 `{version, overrides}`；`overrides` 为完整的人工覆盖集合，移除键即恢复该字段的文件观测值。
 - 可编辑字段为 `title`、`artists`、`album`、`album_artists`、`track_number`、`disc_number`。艺人使用真实字符串数组，网页每行一位，不切分 AC/DC 等名称。空艺人数组、空专辑/编号允许明确清除；编号为 1–99999 整数或 null，标题不能为空。
 - 版本冲突返回 409，未知/跨库 ID 返回 404，未知字段或错误类型返回 422。编辑版本在人工保存或文件观测值变化时递增，未变化的全量重扫不制造冲突。
 
 文件观测值与人工覆盖分别保存；事务中更新 `tracks` 的生效字段、搜索文本和专辑 ID，因此歌曲、艺人、专辑、收藏与普通/规则歌单查询共用生效值。重扫更新观测值再应用覆盖，保留曲目 ID、收藏/歌单引用和收听记录。变更艺人/专辑名称可能改变其派生聚合 ID，不改变歌曲 ID。
+
+Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保存响应丢失时，只读核对最新值并保留草稿。覆盖键的存在与否区分手填同值与恢复文件值。文件观测值变化后恢复文件值需要确认。独立字段无重叠时最多按最新版本自动合并一次，保留未编辑的覆盖键。有序多值字段整体比较。专辑与专辑艺人、碟号与总碟数、曲号与总曲数分别成组确认。选择服务器值时，同一草稿中无冲突的修改继续保存。重新载入最新值需要明确放弃草稿。
 
 首批预览和保存只更新数据库；编辑当前歌曲仅刷新播放器显示，不重新设置音频源。导入源原件始终只读；托管副本已支持显式单曲重组织，音频内嵌标签写回仍未实现。已增加独立保存的歌词编辑与网页逐行打点，见 [歌词编辑接口](lyrics-editing.md)。批量数据库编辑、专辑封面上传与来源候选已实现，见下节及 [元数据来源](metadata-providers.md)。
 
@@ -38,8 +40,9 @@
 
 以下路径均位于 `/api/v1/manage`，写入需 `metadata:write` 与客户端标识：
 
-- `PUT /metadata/folders`、`PUT /metadata/albums`：按文件夹或专辑批量更新元数据。每首曲目只合并请求显式提交的字段，其余手工覆盖及字段来源继续保留。字段与版本由输入模型校验。
-- `POST /albums/{album_id}/cover`：上传专辑封面，自动刷新 `.wildstring/` 便携封面，支持可选 `save_sidecar` 额外向专辑根目录写入传统 `cover.jpg`；`DELETE` 同路径移除覆盖封面。它不等于向音频内嵌标签写图。
+- `PUT /metadata/folders`、`PUT /metadata/albums`：按文件夹或专辑批量更新元数据。每首曲目只合并请求显式提交的字段，其余手工覆盖及字段来源继续保留。读取选定目录或专辑返回每曲版本及实际覆盖键。事务内校验成员与版本，任一曲目失配则整批回滚。Web 按开窗时选定的曲目快照提交。发生冲突时对比变动、移出和新增曲目，用户可选择仍在该组内的原曲目或最新曲目集合。响应丢失时核对目标覆盖键与曲目成员。目录核对要求全部目标仍在原目录，专辑核对要求全部目标属于同一张专辑。封面自动续写还要求该专辑的成员与请求目标完全一致。明确冲突由用户确认范围。专辑只提交改过的字段，单独换封面跳过元数据请求；元数据成功后封面步骤失败时，使用返回的专辑 ID 重试封面。
+- 专辑元数据读取返回可用曲目 ID 集合的指纹 `membership`。写入成功返回 `updated`、第一首请求曲目所在的 `album_id` 及按请求顺序去重的 `album_ids`。只有一个目标专辑时，同时返回事务内计算的 `destination_track_count` 与 `destination_membership`。拆分时两者为 `null`。目标唯一且成员数等于本次提交数时，Web 可自动续写封面。拆分后须在各专辑分别设置封面。合并扩大范围时，须确认对目标专辑全部曲目应用封面变更。
+- `POST /albums/{album_id}/cover` 上传专辑封面并刷新 `.wildstring/` 便携封面。可用 `save_sidecar` 额外写入传统 `cover.jpg`。`DELETE` 同路径移除覆盖封面。Web 上传时通过表单、删除时通过查询参数传入已确认的 `expected_membership`。写事务内若指纹失配，返回 409 `album_membership_changed`，封面记录、版本和侧车保持原值。Web 保留草稿并只读核对，用户重新确认最新范围后才再次写入。省略指纹时沿用原写入规则。
 - `GET /tracks/{track_id}/file-info`（以及面向普通有权限曲库访客的 `GET /api/v1/tracks/{track_id}/file-info`）：读取源文件名（`source_filename`）、当前托管库相对路径（`path`）、建议路径（`suggested_path`）、对齐状态（`in_sync`、`file_exists`）及格式大小信息；宿主机物理路径字段（`absolute_path`、`full_path`、`library_root`、`source_path`）仅对 `owner` 返回真实值，其余角色（`librarian`、`editor`、`listener`）统一返回 `null`。
 - `POST /tracks/{track_id}/reorganize-file`：显式重组织单曲托管文件，在扫描锁下移动音频及同名附属文件，保留曲目 ID 并更新路径映射；路径不变时返回 `already_organized`。
 

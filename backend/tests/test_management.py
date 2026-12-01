@@ -192,6 +192,21 @@ def test_folder_metadata_batch_updates_all_members_and_keeps_versions(
             == 200
         )
         edited["metadata_version"] += 1
+        stale = client.put(
+            "/api/v1/manage/metadata/folders",
+            headers=HEADERS,
+            json={
+                "folder": folder,
+                "tracks": [
+                    {"track_id": item["track_id"], "version": item["metadata_version"] + index}
+                    for index, item in enumerate(detail["tracks"])
+                ],
+                "overrides": {"album": "不得部分写入"},
+            },
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == "metadata_version_conflict"
+        assert client.get(metadata).json()["overrides"] == {"title": "单曲手工标题"}
         response = client.put(
             "/api/v1/manage/metadata/folders",
             headers=HEADERS,
@@ -223,6 +238,24 @@ def test_album_metadata_batch_updates_shared_fields(settings, authenticated_clie
         detail = client.get("/api/v1/manage/metadata/albums", params={"album_id": album["id"]})
         assert detail.status_code == 200, detail.text
         payload = detail.json()
+        first, last = payload["tracks"]
+        first_path = f"/api/v1/manage/tracks/{first['track_id']}/metadata"
+        snapshot = client.get(first_path).json()
+        rejected = client.put(
+            "/api/v1/manage/metadata/albums",
+            headers=HEADERS,
+            json={
+                "album_id": album["id"],
+                "tracks": [
+                    {"track_id": first["track_id"], "version": first["metadata_version"]},
+                    {"track_id": last["track_id"], "version": last["metadata_version"] + 1},
+                ],
+                "overrides": {"album": "不得部分写入"},
+            },
+        )
+        assert rejected.status_code == 409
+        assert rejected.json()["detail"] == "metadata_version_conflict"
+        assert client.get(first_path).json() == snapshot
         edited = payload["tracks"][0]
         metadata = f"/api/v1/manage/tracks/{edited['track_id']}/metadata"
         assert (
@@ -441,3 +474,34 @@ def test_preferences_versioning_and_failed_import(settings, authenticated_client
         )
     with authenticated_client(settings) as client:
         assert client.get("/api/v1/manage/overview").json()["preferences"]["name"] == "我的摇滚收藏"
+
+
+def test_folder_batch_rejects_moved_tracks_and_excludes_nested_folders(
+    settings, authenticated_client
+):
+    for path in ("资料%/一.flac", "资料%/二.flac", "资料%/子/三.flac", "资料X/四.flac"):
+        music(settings, path, ["甲"], ["甲"], album="原专辑")
+    scan_library(settings)
+    endpoint = "/api/v1/manage/metadata/folders"
+    with authenticated_client(settings) as client:
+        initial = client.get(endpoint, params={"folder": "资料%"}).json()
+        assert len(initial["tracks"]) == 2
+        moved, retained = initial["tracks"]
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.execute("UPDATE tracks SET path=? WHERE id=?", ("别处/一.flac", moved["track_id"]))
+        body = {
+            "folder": "资料%",
+            "overrides": {"album": "批量新专辑"},
+            "tracks": [
+                {"track_id": track["track_id"], "version": track["metadata_version"]}
+                for track in (retained, moved)
+            ],
+        }
+        rejected = client.put(endpoint, headers=HEADERS, json=body)
+        assert rejected.status_code == 409
+        assert rejected.json()["detail"] == "folder_membership_changed"
+        current = client.get(endpoint, params={"folder": "资料%"}).json()
+        assert current["tracks"] == [retained]
+        missing = client.put(endpoint, headers=HEADERS, json=body | {"folder": "空目录"})
+        assert missing.status_code == 404
+        assert missing.json()["detail"] == "folder_not_found"

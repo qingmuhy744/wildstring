@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, errorCodeMessage } from './api';
+import { api, errorCodeMessage, NetworkError } from './api';
 import { BookIntakeQueue } from './book-intake';
 import { FolderPicker, parentFolder } from './folder-picker';
 import { LibraryManagementCard } from './library-management-card';
@@ -14,6 +14,8 @@ import {
 } from './remote-storage';
 import { useLibraryList } from './use-library-list';
 import './music-libraries.css';
+import { FieldComparison, needsRecovery, RecoveryPanel, sameValue } from './edit-recovery';
+import { sourceStates, useLibraryEditRecovery } from './library-edit-recovery';
 
 interface BookLibrarySource {
   id: string;
@@ -97,8 +99,14 @@ export function BookLibraryManager({
     updateLibraries,
   } = useLibraryList(readBookLibraries);
   const [editBase, setEditBase] = useState<BookLibrary>();
-  const [reloadingEdit, setReloadingEdit] = useState(false);
-  const editSession = useRef(0);
+  const {
+    latest,
+    recovery,
+    checking,
+    checkAgain,
+    reset: resetRecovery,
+    inspect,
+  } = useLibraryEditRecovery(readBookLibraries);
   const [view, setView] = useState<'list' | 'create' | 'detail' | 'edit'>('list');
   const viewTitle = useRef<HTMLHeadingElement>(null);
   const sectionTitle = useRef<HTMLHeadingElement>(null);
@@ -128,8 +136,9 @@ export function BookLibraryManager({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [migrationError, setMigrationError] = useState('');
+  const migrationAlert = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
-  const formLocked = busy || reloadingEdit;
+  const formLocked = busy || checking || recovery?.kind === 'unchecked';
 
   const selected = libraries.find((item) => item.id === selectedId) ?? null;
   const migrationChanged =
@@ -140,41 +149,57 @@ export function BookLibraryManager({
   const currentRoot = selected?.managed_root;
   const activeJob = jobs.find((job) => job.status === 'queued' || job.status === 'running') ?? null;
 
-  const show = useCallback((next: typeof view, library?: BookLibrary) => {
-    editSession.current += 1;
-    setEditBase(next === 'edit' ? library : undefined);
-    setReloadingEdit(false);
-    setPicker(null);
-    if (next === 'list') sectionTitle.current?.focus();
-    setView(next);
-    setSelectedId(library?.id ?? null);
-    setScanJob(null);
-    setScanFailures(null);
-    setJobs([]);
-    setMembers([]);
-    setGrantedIds(new Set());
-    setMigrateMode(library?.storage_mode ?? 'copy');
-    setMigrateRoot('');
-    setExported(null);
-    setError('');
-    setMigrationError('');
-    setNotice('');
-    if (next !== 'create' && next !== 'edit') return;
+  useEffect(() => {
+    if (!migrationError) return;
+    const alert = migrationAlert.current;
+    alert?.focus({ preventScroll: true });
+    alert?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }, [migrationError]);
 
-    setBackend(library?.storage_backend || 'local');
-    setDrive(defaultDriveDraft);
-    setName(library?.name || '');
-    setDefaultAccess(library?.default_access || 'restricted');
-    setAutoPair(library?.auto_pair ?? true);
-    setMetadataMode(library?.external_metadata_mode ?? 'sanitized');
-    setIgnoreRules(library?.ignore_patterns?.join('\n') ?? '');
-    setFolders(library?.sources?.map((src) => src.root).join('\n') || '');
-    setPaused(
-      library?.sources?.filter((src) => src.watch_enabled === 0).map((src) => src.root) || [],
-    );
-    setManagedRoot('');
-    setStorageMode(library?.storage_mode || 'copy');
-  }, []);
+  useEffect(() => {
+    const alert = migrationAlert.current;
+    if (alert && document.activeElement === alert) {
+      alert.scrollIntoView({ block: 'center', behavior: 'instant' });
+    }
+  }, [members.length]);
+
+  const show = useCallback(
+    (next: typeof view, library?: BookLibrary) => {
+      resetRecovery();
+      setEditBase(next === 'edit' ? library : undefined);
+      setPicker(null);
+      if (next === 'list') sectionTitle.current?.focus();
+      setView(next);
+      setSelectedId(library?.id ?? null);
+      setScanJob(null);
+      setScanFailures(null);
+      setJobs([]);
+      setMembers([]);
+      setGrantedIds(new Set());
+      setMigrateMode(library?.storage_mode ?? 'copy');
+      setMigrateRoot('');
+      setExported(null);
+      setError('');
+      setMigrationError('');
+      setNotice('');
+      if (next !== 'create' && next !== 'edit') return;
+
+      setBackend(library?.storage_backend || 'local');
+      setDrive(defaultDriveDraft);
+      setName(library?.name || '');
+      setDefaultAccess(library?.default_access || 'restricted');
+      setAutoPair(library?.auto_pair ?? true);
+      setMetadataMode(library?.external_metadata_mode ?? 'sanitized');
+      setIgnoreRules(library?.ignore_patterns?.join('\n') ?? '');
+      setFolders(library?.sources?.map((src) => src.root).join('\n') || '');
+      setPaused(
+        library?.sources?.filter((src) => src.watch_enabled === 0).map((src) => src.root) || [],
+      );
+      setManagedRoot('');
+      setStorageMode(library?.storage_mode || 'copy');
+    },
+    [resetRecovery],
+  );
 
   useEffect(() => {
     if (selectedId && !selected) {
@@ -270,15 +295,50 @@ export function BookLibraryManager({
     .map((line) => line.trim())
     .filter(Boolean);
 
-  async function saveLibrary(event: FormEvent) {
-    event.preventDefault();
+  const draftSources = sourceStates(
+    parsedSources.map((root) => ({
+      root,
+      watch_enabled: paused.includes(root) ? 0 : 1,
+    })),
+  );
+  const sourceLabels = (sources: ReturnType<typeof sourceStates>) =>
+    sources.map(
+      ({ root, watching }) =>
+        `${root} · ${t(watching ? 'editRecovery.watchOn' : 'editRecovery.watchOff')}`,
+    );
+  const rules = ignoreRules
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const config = (current: BookLibrary) => [
+    current.name,
+    current.default_access,
+    current.auto_pair,
+    ...(backend === 'local' ? [current.external_metadata_mode, current.ignore_patterns] : []),
+    ...sourceLabels(sourceStates(current.sources ?? [])),
+  ];
+  async function saveLibrary(base = editing) {
     if (!canOwner) return;
     setBusy(true);
     setError('');
     setNotice('');
+    const done = (saved: BookLibrary) => {
+      updateLibraries((items) =>
+        base ? items.map((item) => (item.id === saved.id ? saved : item)) : [...items, saved],
+      );
+      show('detail', saved);
+      setNotice(base ? t('bookshelf.savedNotice') : t('bookshelf.createdNotice'));
+    };
+    const desired = [
+      name.trim(),
+      defaultAccess,
+      autoPair,
+      ...(backend === 'local' ? [metadataMode, rules] : []),
+      ...sourceLabels(draftSources),
+    ];
     try {
       const saved: BookLibrary =
-        !editing && backend === 'gdrive'
+        !base && backend === 'gdrive'
           ? {
               ...(await createDriveLibrary(
                 drive,
@@ -295,8 +355,8 @@ export function BookLibraryManager({
               ignore_patterns: [],
               version: 1,
             }
-          : await api<BookLibrary>(`/book-libraries${editing ? `/${editing.id}` : ''}`, {
-              method: editing ? 'PUT' : 'POST',
+          : await api<BookLibrary>(`/book-libraries${base ? `/${base.id}` : ''}`, {
+              method: base ? 'PUT' : 'POST',
               body: JSON.stringify({
                 name,
                 default_access: defaultAccess,
@@ -312,18 +372,29 @@ export function BookLibraryManager({
                   : {}),
                 source_roots: parsedSources,
                 paused_source_roots: paused.filter((root) => parsedSources.includes(root)),
-                ...(!editing && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
-                ...(editing ? { version: editing.version } : { storage_mode: storageMode }),
+                ...(!base && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
+                ...(base ? { version: base.version } : { storage_mode: storageMode }),
               }),
             });
-      updateLibraries((items) =>
-        editing ? items.map((item) => (item.id === saved.id ? saved : item)) : [...items, saved],
-      );
-      show('detail', saved);
-      setNotice(editing ? t('bookshelf.savedNotice') : t('bookshelf.createdNotice'));
-      if (!editing) await loadLibraries();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('common.actionError'));
+      done(saved);
+      if (!base) await loadLibraries();
+    } catch (reason) {
+      if (base && needsRecovery(reason, 'library_version_conflict', 'book_library_not_found')) {
+        void inspect(
+          base,
+          reason instanceof NetworkError,
+          (current) => sameValue(config(current), desired),
+          updateLibraries,
+          () => {
+            show('list');
+            setNotice(t('libraryLifecycle.libraryUnavailable'));
+          },
+          done,
+          () => setError(t('editRecovery.retry')),
+        );
+      } else {
+        setError((reason as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -573,7 +644,12 @@ export function BookLibraryManager({
           )
         ))}
       {canOwner && (view === 'create' || editing) && (
-        <form onSubmit={(event) => void saveLibrary(event)}>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!recovery && !formLocked) void saveLibrary();
+          }}
+        >
           <h3 tabIndex={-1} ref={viewTitle}>
             {editing
               ? t('bookshelf.editLibraryTitle', { name: editing.name })
@@ -708,10 +784,88 @@ export function BookLibraryManager({
               {error}
             </p>
           )}
+          {recovery && (
+            <RecoveryPanel
+              busy={busy || checking}
+              onCheck={checkAgain}
+              message={latest ? t('editRecovery.bookConfig') : undefined}
+            >
+              {latest && (
+                <>
+                  {[
+                    [t('bookshelf.name'), name.trim(), latest.name],
+                    [
+                      t('editRecovery.access'),
+                      t(defaultAccess === 'all' ? 'editRecovery.all' : 'editRecovery.restricted'),
+                      t(
+                        latest.default_access === 'all'
+                          ? 'editRecovery.all'
+                          : 'editRecovery.restricted',
+                      ),
+                    ],
+                    [
+                      t('editRecovery.autoPair'),
+                      t(autoPair ? 'editRecovery.on' : 'editRecovery.off'),
+                      t(latest.auto_pair ? 'editRecovery.on' : 'editRecovery.off'),
+                    ],
+                    ...(backend === 'local'
+                      ? [
+                          [
+                            t('editRecovery.external'),
+                            t(metadataMode === 'off' ? 'editRecovery.off' : 'editRecovery.on'),
+                            t(
+                              latest.external_metadata_mode === 'off'
+                                ? 'editRecovery.off'
+                                : 'editRecovery.on',
+                            ),
+                          ],
+                          [t('editRecovery.ignore'), rules, latest.ignore_patterns],
+                        ]
+                      : []),
+                    [
+                      t('editRecovery.sources'),
+                      sourceLabels(draftSources),
+                      sourceLabels(sourceStates(latest.sources ?? [])),
+                    ],
+                  ]
+                    .filter(([, mine, server]) => !sameValue(mine, server))
+                    .map(([label, mine, server]) => (
+                      <FieldComparison
+                        key={String(label)}
+                        label={String(label)}
+                        mine={mine}
+                        server={server}
+                      />
+                    ))}
+                  <div className="edit-recovery-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={formLocked}
+                      onClick={() => void saveLibrary(latest)}
+                    >
+                      {t('editRecovery.overwrite')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={formLocked}
+                      onClick={() => {
+                        if (window.confirm(t('common.discardUnsavedChanges'))) show('edit', latest);
+                      }}
+                    >
+                      {t('editRecovery.discardConfig')}
+                    </button>
+                  </div>
+                </>
+              )}
+            </RecoveryPanel>
+          )}
           <div className="music-library-actions">
-            <button type="submit" className="primary" disabled={formLocked}>
-              {editing ? t('bookshelf.saveLibrary') : t('bookshelf.create')}
-            </button>
+            {!recovery && (
+              <button type="submit" className="primary" disabled={formLocked}>
+                {editing ? t('bookshelf.saveLibrary') : t('bookshelf.create')}
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -719,25 +873,6 @@ export function BookLibraryManager({
             >
               {t('common.cancel')}
             </button>
-            {editing && error && (
-              <button
-                type="button"
-                disabled={formLocked || loading}
-                onClick={() => {
-                  const session = editSession.current;
-                  setReloadingEdit(true);
-                  void loadLibraries((items) => {
-                    if (editSession.current !== session) return;
-                    const latest = items.find((item) => item.id === editing.id);
-                    if (latest) show('edit', latest);
-                  }).finally(() => {
-                    if (editSession.current === session) setReloadingEdit(false);
-                  });
-                }}
-              >
-                {t('musicLibraries.reloadConfig')}
-              </button>
-            )}
           </div>
         </form>
       )}
@@ -949,7 +1084,7 @@ export function BookLibraryManager({
                     {t('libraryStorage.browseMigrationTarget')}
                   </button>
                   {migrationError && (
-                    <p role="alert" className="error">
+                    <p ref={migrationAlert} role="alert" className="error" tabIndex={-1}>
                       {migrationError}
                     </p>
                   )}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api } from './api';
+import { api, NetworkError } from './api';
 import { selectLibrary, selectedLibrary } from './library-context';
 import { LibraryStorage } from './library-storage';
 import { FolderPicker } from './folder-picker';
@@ -16,6 +16,8 @@ import {
 } from './remote-storage';
 import { useLibraryList } from './use-library-list';
 import './music-libraries.css';
+import { FieldComparison, needsRecovery, RecoveryPanel, sameValue } from './edit-recovery';
+import { sourceStates, useLibraryEditRecovery } from './library-edit-recovery';
 
 export interface MusicLibrary {
   id: string;
@@ -122,8 +124,17 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
   const { libraries, load, loading, readError, updateLibraries } =
     useLibraryList(readMusicLibraries);
   const [editBase, setEditBase] = useState<MusicLibrary>();
-  const [reloadingEdit, setReloadingEdit] = useState(false);
-  const editSession = useRef(0);
+  const {
+    latest,
+    recovery,
+    checking,
+    checkAgain,
+    reset: resetRecovery,
+    inspect,
+  } = useLibraryEditRecovery(readMusicLibraries);
+  const [statusChoice, setEnabledChoice] = useState<{ version: number; enabled: boolean }>();
+  const enabledChoice =
+    statusChoice?.version === latest?.version ? statusChoice?.enabled : undefined;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<'list' | 'create' | 'detail' | 'edit'>('list');
   const viewTitle = useRef<HTMLHeadingElement>(null);
@@ -140,7 +151,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
   const [defaultAccess, setDefaultAccess] = useState(false);
   const [picker, setPicker] = useState<'source' | 'managed' | null>(null);
   const [busy, setBusy] = useState(false);
-  const formLocked = busy || reloadingEdit;
+  const formLocked = busy || checking || recovery?.kind === 'unchecked';
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const parsedSources = folders
@@ -159,26 +170,29 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
     if (view !== 'list') viewTitle.current?.focus();
   }, [view, selectedId]);
 
-  const show = useCallback((next: typeof view, item?: MusicLibrary) => {
-    editSession.current += 1;
-    setEditBase(next === 'edit' ? item : undefined);
-    setReloadingEdit(false);
-    setPicker(null);
-    if (next === 'list') sectionTitle.current?.focus();
-    setView(next);
-    setSelectedId(item?.id ?? null);
-    setError('');
-    setNotice('');
-    if (next !== 'create' && next !== 'edit') return;
-    setBackend(item?.storage_backend || 'local');
-    setDrive(defaultDriveDraft);
-    setName(item?.name || '');
-    setDefaultAccess(item?.default_access ?? item?.is_default ?? false);
-    setFolders(item?.sources?.map((s) => s.root).join('\n') || '');
-    setPaused(item?.sources?.filter((s) => s.watch_enabled === 0).map((s) => s.root) || []);
-    setManagedRoot('');
-    setStorageMode(item?.storage_mode || 'copy');
-  }, []);
+  const show = useCallback(
+    (next: typeof view, item?: MusicLibrary) => {
+      resetRecovery();
+      setEnabledChoice(undefined);
+      setEditBase(next === 'edit' ? item : undefined);
+      setPicker(null);
+      if (next === 'list') sectionTitle.current?.focus();
+      setView(next);
+      setSelectedId(item?.id ?? null);
+      setError('');
+      setNotice('');
+      if (next !== 'create' && next !== 'edit') return;
+      setBackend(item?.storage_backend || 'local');
+      setDrive(defaultDriveDraft);
+      setName(item?.name || '');
+      setDefaultAccess(item?.default_access ?? item?.is_default ?? false);
+      setFolders(item?.sources?.map((s) => s.root).join('\n') || '');
+      setPaused(item?.sources?.filter((s) => s.watch_enabled === 0).map((s) => s.root) || []);
+      setManagedRoot('');
+      setStorageMode(item?.storage_mode || 'copy');
+    },
+    [resetRecovery],
+  );
 
   useEffect(() => {
     if (selectedId && !selected) {
@@ -196,12 +210,37 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
     window.dispatchEvent(new Event('wildstring:libraries-updated'));
   }
 
-  async function save() {
+  const enabledChanged = !!latest && latest.enabled !== editing?.enabled;
+  const editedEnabled = enabledChoice ?? editing?.enabled ?? true;
+  const draftSources = sourceStates(
+    parsedSources.map((root) => ({
+      root,
+      watch_enabled: paused.includes(root) ? 0 : 1,
+    })),
+  );
+  const sourceLabels = (sources: ReturnType<typeof sourceStates>) =>
+    sources.map(
+      ({ root, watching }) =>
+        `${root} · ${t(watching ? 'editRecovery.watchOn' : 'editRecovery.watchOff')}`,
+    );
+  const config = (current: MusicLibrary) => [
+    current.name,
+    current.default_access ?? current.is_default,
+    current.enabled,
+    ...sourceLabels(sourceStates(current.sources ?? [])),
+  ];
+  async function save(base = editing) {
     setBusy(true);
     setError('');
+    const done = (saved: MusicLibrary) => {
+      updateLibrary(saved);
+      show('detail', saved);
+      setNotice(base ? t('musicLibraries.savedNotice') : t('musicLibraries.createdNotice'));
+    };
+    const desired = [name.trim(), defaultAccess, editedEnabled, ...sourceLabels(draftSources)];
     try {
       const saved: MusicLibrary =
-        !editing && backend === 'gdrive'
+        !base && backend === 'gdrive'
           ? {
               ...(await createDriveLibrary(drive, name, 'music', defaultAccess)),
               name: name.trim(),
@@ -210,25 +249,38 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               default_access: defaultAccess,
               version: 1,
             }
-          : await api<MusicLibrary>(`/libraries${editing ? `/${editing.id}` : ''}`, {
-              method: editing ? 'PUT' : 'POST',
+          : await api<MusicLibrary>(`/libraries${base ? `/${base.id}` : ''}`, {
+              method: base ? 'PUT' : 'POST',
               body: JSON.stringify({
                 name,
                 default_access: defaultAccess,
                 source_roots: parsedSources,
                 paused_source_roots: paused.filter((root) => parsedSources.includes(root)),
-                ...(!editing && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
-                ...(editing
-                  ? { version: editing.version, enabled: editing.enabled }
+                ...(!base && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
+                ...(base
+                  ? { version: base.version, enabled: editedEnabled }
                   : { storage_mode: storageMode }),
               }),
             });
-      updateLibrary(saved);
-      show('detail', saved);
-      setNotice(editing ? t('musicLibraries.savedNotice') : t('musicLibraries.createdNotice'));
-      if (!editing) await load();
+      done(saved);
+      if (!base) await load();
     } catch (reason) {
-      setError((reason as Error).message);
+      if (base && needsRecovery(reason, 'library_version_conflict', 'library_not_found')) {
+        void inspect(
+          base,
+          reason instanceof NetworkError,
+          (current) => sameValue(config(current), desired),
+          updateLibraries,
+          () => {
+            show('list');
+            setNotice(t('libraryLifecycle.libraryUnavailable'));
+          },
+          done,
+          () => setError(t('editRecovery.retry')),
+        );
+      } else {
+        setError((reason as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -384,7 +436,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void save();
+            if (!recovery && !formLocked) void save();
           }}
         >
           <h3 tabIndex={-1} ref={viewTitle}>
@@ -484,10 +536,92 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               {error}
             </p>
           )}
+          {recovery && (
+            <RecoveryPanel
+              busy={busy || checking}
+              onCheck={checkAgain}
+              message={latest ? t('editRecovery.musicConfig') : undefined}
+            >
+              {latest && (
+                <>
+                  {[
+                    [t('musicLibraries.libraryName'), name.trim(), latest.name],
+                    [
+                      t('editRecovery.access'),
+                      t(defaultAccess ? 'editRecovery.all' : 'editRecovery.restricted'),
+                      t(
+                        (latest.default_access ?? latest.is_default)
+                          ? 'editRecovery.all'
+                          : 'editRecovery.restricted',
+                      ),
+                    ],
+                    [
+                      t('editRecovery.status'),
+                      t(editedEnabled ? 'editRecovery.enabled' : 'editRecovery.disabled'),
+                      t(latest.enabled ? 'editRecovery.enabled' : 'editRecovery.disabled'),
+                    ],
+                    [
+                      t('editRecovery.sources'),
+                      sourceLabels(draftSources),
+                      sourceLabels(sourceStates(latest.sources ?? [])),
+                    ],
+                  ]
+                    .filter(([, mine, server]) => !sameValue(mine, server))
+                    .map(([label, mine, server]) => (
+                      <FieldComparison
+                        key={String(label)}
+                        label={String(label)}
+                        mine={mine}
+                        server={server}
+                      />
+                    ))}
+                  {enabledChanged && (
+                    <fieldset>
+                      <legend>{t('editRecovery.confirmEnabled')}</legend>
+                      <div className="edit-recovery-actions">
+                        {[true, false].map((enabled) => (
+                          <button
+                            key={String(enabled)}
+                            type="button"
+                            disabled={formLocked}
+                            aria-pressed={enabledChoice === enabled}
+                            onClick={() => setEnabledChoice({ version: latest.version, enabled })}
+                          >
+                            {t(enabled ? 'editRecovery.enabled' : 'editRecovery.disabled')}
+                          </button>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
+                  <div className="edit-recovery-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={formLocked || (enabledChanged && enabledChoice === undefined)}
+                      onClick={() => void save(latest)}
+                    >
+                      {t('editRecovery.overwrite')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={formLocked}
+                      onClick={() => {
+                        if (window.confirm(t('common.discardUnsavedChanges'))) show('edit', latest);
+                      }}
+                    >
+                      {t('editRecovery.discardConfig')}
+                    </button>
+                  </div>
+                </>
+              )}
+            </RecoveryPanel>
+          )}
           <div className="music-library-actions">
-            <button type="submit" className="primary" disabled={formLocked}>
-              {busy ? t('musicLibraries.saving') : t('musicLibraries.saveLibrary')}
-            </button>
+            {!recovery && (
+              <button type="submit" className="primary" disabled={formLocked}>
+                {busy ? t('musicLibraries.saving') : t('musicLibraries.saveLibrary')}
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -495,25 +629,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
             >
               {t('common.cancel')}
             </button>
-            {editing && error && (
-              <button
-                type="button"
-                disabled={formLocked || loading}
-                onClick={() => {
-                  const session = editSession.current;
-                  setReloadingEdit(true);
-                  void load((items) => {
-                    if (editSession.current !== session) return;
-                    const latest = items.find((item) => item.id === editing.id);
-                    if (latest) show('edit', latest);
-                  }).finally(() => {
-                    if (editSession.current === session) setReloadingEdit(false);
-                  });
-                }}
-              >
-                {t('musicLibraries.reloadConfig')}
-              </button>
-            )}
           </div>
         </form>
       )}

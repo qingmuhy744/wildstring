@@ -461,7 +461,6 @@ for (const kind of ['book', 'music'] as const) {
     const panel = page.getByRole('region', { name: books ? '书库与存储配置' : '音乐库配置' });
     const edit = panel.getByRole('button', { name: '编辑配置', exact: true });
     const back = panel.getByRole('button', { name: '返回库列表', exact: true });
-    const reload = panel.getByRole('button', { name: '重新读取配置', exact: true });
     const saveButton = panel.getByRole('button', {
       name: books ? '保存书库' : '保存音乐库',
       exact: true,
@@ -536,16 +535,6 @@ for (const kind of ['book', 'music'] as const) {
     const saved = page.waitForResponse(
       (resp) => resp.url().endsWith(`${endpoint}/${id}`) && resp.request().method() === 'PUT',
     );
-    await saveButton.click();
-    const rejected = await saved;
-    expect(rejected.status()).toBe(409);
-    expect(rejected.request().postDataJSON()).toMatchObject({
-      version,
-      ...(!books ? { enabled: true } : {}),
-    });
-    await expect(panel.getByRole('alert')).toHaveText(/配置已变化/);
-    await expect(draft).toHaveValue('本地草稿');
-
     let release!: () => void;
     const hold = new Promise<void>((resolve) => {
       release = resolve;
@@ -554,41 +543,38 @@ for (const kind of ['book', 'music'] as const) {
     const beganReading = new Promise<void>((resolve) => {
       began = resolve;
     });
-    const refreshed = page.waitForResponse(
-      (response) =>
-        response.url().includes(books ? '/book-libraries' : '/libraries?include_disabled=true') &&
-        response.request().method() === 'GET' &&
-        new URL(response.url()).pathname === endpoint,
-    );
     await page.route(
       list,
       async (route) => {
         const response = await route.fetch();
         began();
         await hold;
-        await route.fulfill({ response });
+        await route.fulfill({ response }).catch(() => {});
       },
       { times: 1 },
     );
     try {
-      await reload.click();
+      await saveButton.click();
+      const rejected = await saved;
+      expect(rejected.status()).toBe(409);
+      expect(rejected.request().postDataJSON()).toMatchObject({
+        version,
+        ...(!books ? { enabled: true } : {}),
+      });
       await beganReading;
+      await expect(draft).toHaveValue('本地草稿');
       await expect(draft).toBeDisabled();
       await expect(saveButton).toBeDisabled();
-      await expect(panel.getByRole('button', { name: '取消', exact: true })).toBeEnabled();
-      await panel.getByRole('button', { name: '取消', exact: true }).click();
+      const cancel = panel.getByRole('button', { name: '取消', exact: true });
+      await expect(cancel).toBeEnabled();
+      await cancel.click();
       await back.click();
       await panel.getByRole('button', { name: otherName, exact: true }).click();
       await expect(panel.getByRole('heading', { name: otherName, exact: true })).toBeFocused();
     } finally {
       release();
     }
-    await (await refreshed).finished();
-    await expect(panel.getByRole('heading', { name: otherName, exact: true })).toBeFocused();
     await expect(draft).toHaveCount(0);
-    await back.click();
-    await expect(panel.getByRole('button', { name: serverName, exact: true })).toBeVisible();
-    await panel.getByRole('button', { name: otherName, exact: true }).click();
 
     const currentList = await (
       await page.request.get(books ? endpoint : `${endpoint}?include_disabled=true`)
@@ -601,8 +587,6 @@ for (const kind of ['book', 'music'] as const) {
         (route) => route.fulfill({ status: 409, json: { detail: 'library_version_conflict' } }),
         { times: 1 },
       );
-      await panel.getByRole('button', { name: '保存书库', exact: true }).click();
-      await expect(panel.getByRole('alert')).toHaveText(/配置已变化/);
     }
     await page.route(
       list,
@@ -615,7 +599,7 @@ for (const kind of ['book', 'music'] as const) {
       { times: 1 },
     );
     if (books) {
-      await reload.click();
+      await panel.getByRole('button', { name: '保存书库', exact: true }).click();
     } else {
       await page.evaluate(() =>
         window.dispatchEvent(new Event('wildstring:drive-account-changed')),

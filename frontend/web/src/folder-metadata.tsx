@@ -1,6 +1,16 @@
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
-import { api } from './api';
+import { api, NetworkError } from './api';
+import {
+  matchesOverrides,
+  needsRecovery,
+  RecoveryPanel,
+  trackChanges,
+  TrackChanges,
+  type Recovery,
+  type Values,
+} from './edit-recovery';
+import { splitMultiValue } from './metadata-parser';
 
 type FolderSummary = {
   folder: string;
@@ -17,12 +27,14 @@ type FolderTrack = {
   album_artists: string[];
   track_number: number | null;
   disc_number: number | null;
+  overrides: Values;
 };
 type FolderDetail = FolderSummary & { tracks: FolderTrack[] };
 
 export function FolderMetadataEditor({ onChanged }: { onChanged: () => void }) {
   const { t } = useTranslation();
   const [folders, setFolders] = useState<FolderSummary[]>([]);
+  const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<FolderDetail | null>(null);
   const [album, setAlbum] = useState('');
   const [artists, setArtists] = useState('');
@@ -32,6 +44,8 @@ export function FolderMetadataEditor({ onChanged }: { onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [recovery, setRecovery] = useState<Recovery<FolderDetail | null>>();
+  const [checkAgain, setCheckAgain] = useState<() => void>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -42,20 +56,41 @@ export function FolderMetadataEditor({ onChanged }: { onChanged: () => void }) {
       .catch((reason) => {
         if (!controller.signal.aborted)
           setError(reason instanceof Error ? reason.message : t('folderMetadata.loadFoldersError'));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, []);
 
+  function loadDetail(detail: FolderDetail | null) {
+    setRecovery(undefined);
+    setCheckAgain(undefined);
+    setSelected(detail);
+    setAlbum(detail?.album_variants[0] || '');
+    setArtists(detail?.album_artist_variants.join(' / ') || '');
+  }
+
+  function readFolder(folder: string) {
+    return api<FolderDetail | null>(
+      `/manage/metadata/folders?folder=${encodeURIComponent(folder)}`,
+    );
+  }
+
   async function open(folder: string) {
+    if (
+      selected &&
+      (recovery ||
+        album !== (selected.album_variants[0] || '') ||
+        artists !== selected.album_artist_variants.join(' / ')) &&
+      !window.confirm(t('common.discardUnsavedChanges'))
+    )
+      return;
     setBusy(true);
     setError('');
     try {
-      const detail = await api<FolderDetail>(
-        `/manage/metadata/folders?folder=${encodeURIComponent(folder)}`,
-      );
-      setSelected(detail);
-      setAlbum(detail.album_variants[0] || '');
-      setArtists(detail.album_artist_variants.join(' / '));
+      const detail = await readFolder(folder);
+      loadDetail(detail);
       setMessage('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('folderMetadata.loadTracksError'));
@@ -64,39 +99,97 @@ export function FolderMetadataEditor({ onChanged }: { onChanged: () => void }) {
     }
   }
 
-  async function apply() {
-    if (!selected || (!album.trim() && !artists.trim())) return;
+  async function apply(base: FolderDetail, tracks = base.tracks) {
+    if (!tracks.length || (!album.trim() && !artists.trim())) return;
     setBusy(true);
     setError('');
     setMessage('');
-    const overrides: Record<string, unknown> = {};
-    if (album.trim()) overrides.album = album.trim();
-    if (artists.trim())
-      overrides.album_artists = artists
-        .split(/[/,，、]/)
-        .map((item) => item.trim())
-        .filter(Boolean);
-    try {
-      const result = await api<{ updated: number }>('/manage/metadata/folders', {
-        method: 'PUT',
-        body: JSON.stringify({
-          folder: selected.folder,
-          tracks: selected.tracks.map((track) => ({
-            track_id: track.track_id,
-            version: track.metadata_version,
-          })),
-          overrides,
-        }),
-      });
-      setMessage(t('folderMetadata.updatedNotice', { count: result.updated }));
-      await open(selected.folder);
+    const overrides: Values = {
+      ...(album.trim() ? { album: album.trim() } : {}),
+      ...(artists.trim() ? { album_artists: splitMultiValue(artists) } : {}),
+    };
+    function complete(detail: FolderDetail | null, count: number) {
+      loadDetail(detail);
+      setMessage(t('folderMetadata.updatedNotice', { count }));
       onChanged();
+    }
+    async function inspect(uncertain: boolean) {
+      let detail: FolderDetail | null;
+      try {
+        detail = await readFolder(base.folder);
+      } catch {
+        setRecovery({ kind: 'unchecked' });
+        setCheckAgain(() => () => {
+          setBusy(true);
+          void inspect(uncertain).finally(() => setBusy(false));
+        });
+        return;
+      }
+      setCheckAgain(undefined);
+      const current = new Map(detail?.tracks.map((track) => [track.track_id, track]));
+      if (
+        uncertain &&
+        tracks.every(({ track_id }) => {
+          const track = current.get(track_id);
+          return track && matchesOverrides(track.overrides, overrides);
+        })
+      ) {
+        complete(detail, tracks.length);
+        return;
+      }
+      const changes = trackChanges(base.tracks, detail?.tracks ?? []);
+      if (
+        uncertain &&
+        !changes.changed.length &&
+        !changes.added.length &&
+        !changes.removed.length
+      ) {
+        setRecovery(base === selected ? undefined : { kind: 'conflict', latest: detail });
+        setError(t('editRecovery.retry'));
+        return;
+      }
+      setRecovery({ kind: 'conflict', latest: detail });
+    }
+    try {
+      let result: { updated: number };
+      try {
+        result = await api<typeof result>('/manage/metadata/folders', {
+          method: 'PUT',
+          body: JSON.stringify({
+            folder: base.folder,
+            tracks: tracks.map(({ track_id, metadata_version }) => ({
+              track_id,
+              version: metadata_version,
+            })),
+            overrides,
+          }),
+        });
+      } catch (reason) {
+        if (
+          !needsRecovery(
+            reason,
+            'metadata_version_conflict',
+            'folder_membership_changed',
+            'folder_not_found',
+          )
+        )
+          throw reason;
+        await inspect(reason instanceof NetworkError);
+        return;
+      }
+      const refreshed = await readFolder(base.folder).catch(() => null);
+      complete(refreshed, result.updated);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t('folderMetadata.updateFailed'));
     } finally {
       setBusy(false);
     }
   }
+  const latest = recovery?.kind === 'conflict' ? recovery.latest : undefined;
+  const changes =
+    selected && latest !== undefined
+      ? trackChanges(selected.tracks, latest?.tracks ?? [])
+      : undefined;
 
   const filteredFolders = folders.filter((item) => {
     const haystack = `${item.folder} ${item.album_variants.join(' ')} ${item.album_artist_variants.join(' ')}`;
@@ -116,7 +209,7 @@ export function FolderMetadataEditor({ onChanged }: { onChanged: () => void }) {
           <p className="muted">{t('folderMetadata.headingMuted')}</p>
         </div>
       </div>
-      {error && (
+      {!selected && error && (
         <p className="error" role="alert">
           {error}
         </p>
@@ -126,8 +219,12 @@ export function FolderMetadataEditor({ onChanged }: { onChanged: () => void }) {
           {message}
         </p>
       )}
-      {!folders.length ? (
-        <p className="muted">{t('folderMetadata.noFolders')}</p>
+      {loading ? (
+        <p className="muted" role="status">
+          {t('editRecovery.loadingFolders')}
+        </p>
+      ) : !folders.length ? (
+        !error && <p className="muted">{t('folderMetadata.noFolders')}</p>
       ) : (
         <>
           <div className="folder-metadata-summary" aria-label={t('folderMetadata.overviewAria')}>
@@ -245,6 +342,7 @@ export function FolderMetadataEditor({ onChanged }: { onChanged: () => void }) {
                   <label className="metadata-field">
                     <span>{t('folderMetadata.fieldAlbum')}</span>
                     <input
+                      disabled={busy || recovery?.kind === 'unchecked'}
                       value={album}
                       onChange={(event) => setAlbum(event.target.value)}
                       maxLength={1000}
@@ -253,18 +351,74 @@ export function FolderMetadataEditor({ onChanged }: { onChanged: () => void }) {
                   <label className="metadata-field">
                     <span>{t('folderMetadata.fieldAlbumArtists')}</span>
                     <input
+                      disabled={busy || recovery?.kind === 'unchecked'}
                       value={artists}
                       onChange={(event) => setArtists(event.target.value)}
                       maxLength={1000}
                     />
                   </label>
-                  <button
-                    className="primary"
-                    disabled={busy || (!album.trim() && !artists.trim())}
-                    onClick={() => void apply()}
-                  >
-                    {busy ? t('folderMetadata.updating') : t('folderMetadata.applyToGroup')}
-                  </button>
+                  {error && (
+                    <p className="error" role="alert">
+                      {error}
+                    </p>
+                  )}
+                  {recovery ? (
+                    <RecoveryPanel
+                      busy={busy}
+                      onCheck={checkAgain}
+                      message={
+                        changes
+                          ? t(latest ? 'editRecovery.tracksChanged' : 'editRecovery.noTracks')
+                          : undefined
+                      }
+                    >
+                      {changes && (
+                        <>
+                          <TrackChanges changes={changes} />
+                          <div className="edit-recovery-actions">
+                            {latest && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy || !changes.retained.length}
+                                  onClick={() => void apply(latest, changes.retained)}
+                                >
+                                  {t('editRecovery.keepTracks')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="primary"
+                                  disabled={busy}
+                                  onClick={() => void apply(latest)}
+                                >
+                                  {t('editRecovery.includeTracks')}
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                if (!window.confirm(t('common.discardUnsavedChanges'))) return;
+                                loadDetail(latest ?? null);
+                                setError('');
+                              }}
+                            >
+                              {t('editRecovery.discard')}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </RecoveryPanel>
+                  ) : (
+                    <button
+                      className="primary"
+                      disabled={busy || (!album.trim() && !artists.trim())}
+                      onClick={() => void apply(selected)}
+                    >
+                      {busy ? t('folderMetadata.updating') : t('folderMetadata.applyToGroup')}
+                    </button>
+                  )}
                 </>
               ) : (
                 <div className="folder-metadata-editor-empty">

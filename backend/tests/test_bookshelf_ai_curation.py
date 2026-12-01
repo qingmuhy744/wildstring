@@ -203,6 +203,7 @@ def test_curate_atomic_metadata_chapters_files_and_idempotency(shelf):
     with service.database.connect() as db:
         record = db.execute("SELECT * FROM books WHERE id=?", (book["id"],)).fetchone()
         assert record["sort_title"] == "tidal history"
+        assert record["metadata_version"] == book["metadata_version"] + 1
         assert json.loads(record["locked_fields_json"]) == ["description", "title"]
         assert json.loads(record["overrides_json"])["description"] == "A record of the coast."
         patterns = db.execute(
