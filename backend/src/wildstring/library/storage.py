@@ -142,18 +142,18 @@ class LibraryStorage:
                 return StorageDestination(target, target)
             runtime = self.settings.data_dir.resolve()
             managed_parent = runtime / collection
-            if runtime.is_relative_to(target) or (
-                target.is_relative_to(runtime) and not target.is_relative_to(managed_parent)
+            if (
+                runtime.is_relative_to(target)
+                or target == managed_parent
+                or (target.is_relative_to(runtime) and not target.is_relative_to(managed_parent))
             ):
-                raise ValueError
-            if target == managed_parent:
-                raise ValueError
+                raise HTTPException(422, f"library_target_runtime_{collection}")
             if any(overlapping(target, root) for root in self.reserved_roots()):
                 raise ValueError
+            if any(overlapping(target, Path(root).resolve()) for root in sources):
+                raise HTTPException(422, "library_target_overlaps_source")
             with self.database.connect() as db:
                 self.available(db, target)
-            if any(overlapping(target, Path(root).resolve()) for root in sources):
-                raise ValueError
             if target.exists() and (not target.is_dir() or any(target.iterdir())):
                 raise HTTPException(409, "library_target_not_empty")
             parent = target

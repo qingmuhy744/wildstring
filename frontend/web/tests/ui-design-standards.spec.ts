@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { login, podcastCatalog } from './helpers';
 
 async function setTheme(page: Page, theme: 'light' | 'dark') {
@@ -13,6 +13,17 @@ async function expectReadableText(label: Locator, minimumSize: number) {
   await expect(label).toBeVisible();
   const size = await label.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
   expect(size, `font size for ${await label.innerText()}`).toBeGreaterThanOrEqual(minimumSize);
+}
+
+async function tokenColor(target: Locator, token: string) {
+  return target.evaluate((element, cssVar) => {
+    const sample = document.createElement('span');
+    sample.style.color = getComputedStyle(element).getPropertyValue(cssVar);
+    element.append(sample);
+    const resolved = getComputedStyle(sample).color;
+    sample.remove();
+    return resolved;
+  }, token);
 }
 
 async function expectBottomPlayButton(page: Page, isMobile: boolean) {
@@ -46,6 +57,60 @@ async function expectBottomPlayButton(page: Page, isMobile: boolean) {
       .toMatchObject({ actual: (await colors(true)).tokens, hoveredNow: true });
     await page.mouse.move(1, 1);
   }
+}
+
+async function expectEmptyPlayerControls(page: Page, isMobile: boolean, info: TestInfo) {
+  const player = page.locator('.player');
+  const transport = player.locator('.transport-buttons');
+  const play = player.locator('.play-button');
+  const mode = player.locator('.playback-mode');
+  await expect(play).toBeDisabled();
+  await expect(play).toHaveCSS('opacity', '0.35');
+  await expect(mode.locator('.ui-icon')).toHaveCSS('width', '17px');
+  await expect(player.locator('.transport-track-button svg').first()).toHaveCSS('width', '20px');
+
+  const centers = await Promise.all([transport.boundingBox(), play.boundingBox()]);
+  expect(centers[0] && centers[1]).toBeTruthy();
+  const containerCenter = centers[0]!.x + centers[0]!.width / 2;
+  const playCenter = centers[1]!.x + centers[1]!.width / 2;
+  expect(Math.abs(playCenter - containerCenter)).toBeLessThanOrEqual(1);
+
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    const accent = await tokenColor(play, '--accent');
+    const onAccent = await tokenColor(play, '--on-accent');
+    await expect(play).toHaveCSS('background-color', accent);
+    await expect(play).toHaveCSS('color', onAccent);
+    await expect(mode).toHaveCSS('color', await tokenColor(mode, '--muted'));
+
+    if (!isMobile) {
+      const box = (await play.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await expect.poll(() => play.evaluate((el) => el.matches(':hover'))).toBe(true);
+      await expect(play).toHaveCSS('background-color', accent);
+      await expect(play).toHaveCSS('color', onAccent);
+      await page.screenshot({
+        path: info.outputPath(`player-empty-hover-${theme}.png`),
+        animations: 'disabled',
+      });
+      await page.mouse.move(1, 1);
+    } else {
+      await page.screenshot({
+        path: info.outputPath(`player-empty-${theme}.png`),
+        animations: 'disabled',
+      });
+    }
+  }
+
+  await mode.click();
+  await expect(mode).toHaveAttribute('data-active', 'true');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await expect(mode).toHaveCSS('color', await tokenColor(mode, '--accent-text'));
+  }
+  for (let step = 0; step < 3; step++) await mode.click();
+  await expect(mode).not.toHaveAttribute('data-active', 'true');
+  if (!isMobile) await page.mouse.move(1, 1);
 }
 
 async function expectContrast(label: Locator) {
@@ -107,6 +172,7 @@ async function expectContrast(label: Locator) {
 test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({ page, isMobile }, info) => {
   if (isMobile) await page.setViewportSize({ width: 390, height: 900 });
   await login(page);
+  await expectEmptyPlayerControls(page, isMobile, info);
   const table = page.getByRole('table', { name: '歌曲列表' });
   const track = table.getByRole('row').nth(1);
   const title = track.locator('.track-title strong');

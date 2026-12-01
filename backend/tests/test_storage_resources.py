@@ -443,6 +443,38 @@ def test_storage_rejects_overlap_nonempty_paths_and_direct_root_changes(
             response.status_code == 409
             and response.json()["detail"] == "library_migration_required"
         )
+        fresh_source = tmp_path / "fresh-music-source"
+        fresh_source.mkdir()
+        runtime_other = settings.data_dir / "other" / "managed"
+        for call_response in (
+            client.post(
+                "/api/v1/libraries",
+                headers=HEADERS,
+                json={
+                    "name": "bad-runtime",
+                    "source_roots": [str(fresh_source)],
+                    "managed_root": str(runtime_other),
+                },
+            ),
+            client.post(
+                f"/api/v1/libraries/{library['id']}/migrations",
+                headers=HEADERS,
+                json={"version": library["version"], "managed_root": str(runtime_other)},
+            ),
+        ):
+            assert call_response.status_code == 422
+            assert call_response.json()["detail"] == "library_target_runtime_libraries"
+        self_overlap = client.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={
+                "name": "bad-overlap",
+                "source_roots": [str(fresh_source)],
+                "managed_root": str(fresh_source / "nested"),
+            },
+        )
+        assert self_overlap.status_code == 422
+        assert self_overlap.json()["detail"] == "library_target_overlaps_source"
 
 
 @pytest.mark.parametrize("profile", [None, "listener", "editor", "librarian", "owner"])
