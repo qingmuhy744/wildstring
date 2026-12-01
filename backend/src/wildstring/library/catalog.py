@@ -7,7 +7,12 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from wildstring.library.folders import FolderCreate, FolderPurpose, browse_folders, create_folder
+from wildstring.library.folders import (
+    FolderCreate,
+    browse_folders,
+    common_folder_listing,
+    create_folder,
+)
 from wildstring.library.fs import normalize_absolute_path, registered_source_paths
 from wildstring.library.import_files import HardlinkError, validate_hardlink_capability
 from wildstring.library.metadata import SUPPORTED_SUFFIXES
@@ -20,6 +25,8 @@ from wildstring.library.storage import (
     busy,
     overlapping,
 )
+
+FolderPurpose = Literal["music_source", "music_managed", "book_source", "book_managed"]
 
 
 def normalize_source_roots(values: list[str]) -> list[Path]:
@@ -319,7 +326,9 @@ class LibraryCatalog:
             path: Annotated[str | None, Query(max_length=4096)] = None,
             purpose: FolderPurpose | None = None,
         ):
-            return browse_folders(self.settings, self.database, path, purpose=purpose)
+            if path is None:
+                return common_folder_listing(self.settings, purpose)
+            return browse_folders(self.settings, self.database, path)
 
         @router.post(
             "/folders",
