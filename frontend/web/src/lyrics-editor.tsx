@@ -714,7 +714,7 @@ export function LyricsEditor({
           )}
         </>
       )}
-      {!recovery && !reloading && (
+      <div hidden={!!recovery} inert={reloading}>
         <OnlineLyrics
           trackId={track.id}
           track={track}
@@ -723,7 +723,7 @@ export function LyricsEditor({
             void load();
           }}
         />
-      )}
+      </div>
     </section>
   );
 }
