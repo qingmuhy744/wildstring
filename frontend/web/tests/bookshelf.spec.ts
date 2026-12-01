@@ -757,7 +757,12 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   await login(page);
   const headers = { 'X-Wildstring-Client': 'web' };
   const name = `存储边界 ${info.project.name} ${Date.now()}`;
-  const library = await page.request.post('/api/v1/book-libraries', { headers, data: { name } });
+  const source = info.outputPath('source');
+  await mkdir(source, { recursive: true });
+  const library = await page.request.post('/api/v1/book-libraries', {
+    headers,
+    data: { name, source_roots: [source], paused_source_roots: [source] },
+  });
   expect(library.status()).toBe(201);
   const id = (await library.json()).id;
 
@@ -784,7 +789,7 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   release!();
   await page.getByLabel('书库', { exact: true }).selectOption(id);
   await expect(page.getByText('没有匹配的书籍')).toBeVisible();
-  await expect(page.getByRole('button', { name: '扫描来源' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '立即扫描' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '迁移书库存储' })).toHaveCount(0);
 
   // Foreground bookshelf provides one-step direct ebook upload without any hardlink/library setup UI.
@@ -805,7 +810,7 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   // Heavy library governance, storage migration and portable manifest export live in Management Center -> Bookshelf.
   await manageTab(page, '书库与存储');
   const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
-  await panel.getByRole('button', { name, exact: false }).click();
+  await panel.getByRole('button', { name, exact: true }).click();
   await page.route(`**/api/v1/book-libraries/${id}/migrations`, async (route) => {
     if (route.request().method() !== 'POST') {
       await route.continue();
@@ -835,7 +840,7 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
       json: { detail: 'scan_busy' },
     }),
   );
-  await panel.getByRole('button', { name: '扫描来源', exact: true }).click();
+  await panel.getByRole('button', { name: '立即扫描', exact: true }).click();
   await expect(panel.getByText('书库正在扫描，完成后重试。', { exact: false })).toContainText(
     trace,
   );
@@ -1047,7 +1052,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     expect(userRes.status()).toBe(201);
     await manageTab(page, '书库与存储');
     const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
-    await panel.getByRole('button', { name: title, exact: false }).click();
+    await panel.getByRole('button', { name: title, exact: true }).click();
     const memberCheck = panel.getByLabel(visitorCreds.username);
     await memberCheck.scrollIntoViewIfNeeded();
     await Promise.all([
@@ -1429,13 +1434,13 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
   expect((await page.request.get(`/api/v1/books/${id}`)).status()).toBe(404);
   await manageTab(page, '书库与存储');
   const library = page.getByRole('region', { name: '书库与存储配置' });
-  await library.getByRole('button', { name: title, exact: false }).click();
+  await library.getByRole('button', { name: title, exact: true }).click();
   page.once('dialog', async (dialog) => {
     expect(dialog.message()).toContain('导入源文件会保留');
     await dialog.accept();
   });
   await library.getByRole('button', { name: '删除书库', exact: true }).click();
-  await expect(library.getByRole('button', { name: title, exact: false })).toHaveCount(0);
+  await expect(library.getByRole('button', { name: title, exact: true })).toHaveCount(0);
 });
 
 test('书架导入治理：配置、待确认文件和单书快捷处置', async ({ page, isMobile }, info) => {
@@ -1503,7 +1508,9 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
 
     await manageTab(page, '书库与存储');
     const panel = page.getByRole('region', { name: '书库与存储配置', exact: true });
-    await panel.getByRole('button', { name, exact: false }).click();
+    await panel.getByRole('button', { name, exact: true }).click();
+    await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
+    await capture('policy', '.music-library-manager form');
     const mode = panel.getByLabel('外部侧车兼容');
     const rules = panel.getByLabel('扫描忽略规则');
     await mode.selectOption('off');
@@ -1516,16 +1523,16 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     const [off] = await save();
     expect((await off.json()).external_metadata_mode).toBe('off');
     expect((await off.json()).ignore_patterns).toEqual(['*.nfo.txt']);
+    await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
     await mode.selectOption('sanitized');
     const [sanitized] = await save();
     expect((await sanitized.json()).external_metadata_mode).toBe('sanitized');
-    await capture('policy', '.music-library-manager form');
 
     const queue = panel.getByRole('region', { name: /^待确认文件/ });
     await expect(queue.getByText('此状态下没有文件')).toBeVisible();
     await Promise.all([
       page.waitForResponse((res) => res.url().endsWith(`${base}/scan`) && res.status() === 200),
-      panel.getByRole('button', { name: '扫描来源', exact: true }).click(),
+      panel.getByRole('button', { name: '立即扫描', exact: true }).click(),
     ]);
     await expect(queue.getByRole('heading')).toHaveText('待确认文件（5 项待处理）');
     const longFile = queue.locator('details').filter({ hasText: long });
@@ -1542,9 +1549,39 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
 
     const release = queue.locator('details').filter({ hasText: `${title}/Release.txt` });
     await release.locator('summary').click();
-    await release.getByRole('button', { name: '忽略所有同名文件' }).click();
-    await expect(queue.getByRole('heading')).toHaveText('待确认文件（2 项待处理）');
+    let allowList!: () => void;
+    const listHold = new Promise<void>((resolve) => {
+      allowList = resolve;
+    });
+    const refreshed = page.waitForResponse((res) => res.url().endsWith('/api/v1/book-libraries'));
+    await page.route(
+      '**/api/v1/book-libraries',
+      async (route) => {
+        const response = await route.fetch();
+        await listHold;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    try {
+      await release.getByRole('button', { name: '忽略所有同名文件' }).click();
+      await expect(queue.getByRole('heading')).toHaveText('待确认文件（2 项待处理）');
+      await panel.getByRole('button', { name: '编辑配置', exact: true }).click();
+      await expect(rules).toHaveValue('*.nfo.txt');
+      await rules.fill('*.nfo.txt\nlocal-draft.txt');
+    } finally {
+      allowList();
+    }
+    const list = await (await refreshed).json();
+    const latest = list.items.find((library: { id: string }) => library.id === id);
+    const [conflict] = await save();
+    expect(conflict.status()).toBe(409);
+    expect(conflict.request().postDataJSON().version).toBe(latest.version - 1);
+    await expect(panel.getByRole('alert')).toHaveText(/书库配置已变化/);
+    await expect(rules).toHaveValue('*.nfo.txt\nlocal-draft.txt');
+    await panel.getByRole('button', { name: '重新读取配置', exact: true }).click();
     await expect(rules).toHaveValue('*.nfo.txt\nRelease.txt');
+    await panel.getByRole('button', { name: '取消', exact: true }).click();
     await queue.getByLabel('状态').selectOption('ignored');
     await expect(queue.locator('details')).toHaveCount(2);
     await expect(queue.getByText('北岸手记/RELEASE.TXT', { exact: true })).toBeVisible();

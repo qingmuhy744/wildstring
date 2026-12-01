@@ -2,7 +2,7 @@ import { trackUnavailableReason } from './api';
 import { useTranslation } from 'react-i18next';
 import { readPreference, writePreference } from './user-preferences';
 import { CatalogSortControl, useCatalogSorting } from './catalog-sort';
-import { bindLibraryUser, selectedLibrary } from './library-context';
+import { bindLibraryUser, selectLibrary, selectedLibrary } from './library-context';
 import { LibrarySwitcher } from './music-libraries';
 import {
   Suspense,
@@ -373,6 +373,10 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     hasDriveCallback() ? 'libraries' : 'home',
   );
   const [focusPodcastId, setFocusPodcastId] = useState<string | null>(null);
+  const [bookLibraryTarget, setBookLibraryTarget] = useState<{
+    id: string;
+    revision: number;
+  } | null>(null);
   const [focusedAudioBook, setFocusedAudioBook] = useState<Book | null>(null);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [metadataRefresh, setMetadataRefresh] = useState<RefreshTarget | null>(null);
@@ -800,6 +804,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     if (target === 'devices') return openPersonalSettings('downloads');
     if (!Object.hasOwn(labels, target)) return;
     if (target !== 'books' && readingBookId()) window.history.replaceState(null, '', '/');
+    if (target !== 'books') setBookLibraryTarget(null);
     setAccountOpen(false);
     try {
       writePreference('wildstring:active_view', target);
@@ -1290,6 +1295,16 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               setFocusPodcastId(id);
               switchView('podcasts');
             }}
+            onOpenMusicLibrary={(id) => {
+              setFocusPodcastId(null);
+              selectLibrary(id);
+              switchView('tracks');
+            }}
+            onOpenBookLibrary={(id) => {
+              setFocusPodcastId(null);
+              setBookLibraryTarget((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
+              switchView('books');
+            }}
             profile={profile}
             initialAction={managementAction}
           />
@@ -1438,7 +1453,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           >
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
-                key={currentUser.id}
+                key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
+                initialLibraryId={bookLibraryTarget?.id}
                 owner={currentUser.profile === 'owner'}
                 canEdit={['owner', 'librarian', 'editor'].includes(currentUser.profile)}
                 canManage={['owner', 'librarian'].includes(currentUser.profile)}

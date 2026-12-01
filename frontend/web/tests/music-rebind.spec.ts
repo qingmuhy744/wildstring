@@ -120,7 +120,7 @@ test('单曲重绑和批量迁移共用预览，确认后保留原曲目', async
 
     await manageTab(page, '存储与曲库');
     const panel = page.getByRole('region', { name: '音乐库配置', exact: true });
-    await panel.locator('.music-library-list button').filter({ hasText: name }).click();
+    await panel.getByRole('button', { name, exact: true }).click();
     const storage = panel.getByLabel(`${name}的存储设置`, { exact: true });
     await storage
       .locator('select')

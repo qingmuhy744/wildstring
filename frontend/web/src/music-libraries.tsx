@@ -1,9 +1,10 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { selectLibrary, selectedLibrary } from './library-context';
 import { LibraryStorage } from './library-storage';
 import { FolderPicker } from './folder-picker';
+import { LibraryManagementCard } from './library-management-card';
 import {
   createDriveLibrary,
   defaultDriveDraft,
@@ -13,6 +14,7 @@ import {
   StorageBackendField,
   type DriveBinding,
 } from './remote-storage';
+import { useLibraryList } from './use-library-list';
 import './music-libraries.css';
 
 export interface MusicLibrary {
@@ -110,11 +112,24 @@ export function LibrarySwitcher({
   );
 }
 
-export function MusicLibraryManager() {
+function readMusicLibraries(signal: AbortSignal) {
+  return api<MusicLibrary[]>('/libraries?include_disabled=true', { signal });
+}
+
+export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: string) => void }) {
   const { t } = useTranslation();
   const id = useId();
-  const [libraries, setLibraries] = useState<MusicLibrary[]>([]);
-  const [editing, setEditing] = useState<MusicLibrary | null>(null);
+  const { libraries, load, loading, readError, updateLibraries } =
+    useLibraryList(readMusicLibraries);
+  const [editBase, setEditBase] = useState<MusicLibrary>();
+  const [reloadingEdit, setReloadingEdit] = useState(false);
+  const editSession = useRef(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [view, setView] = useState<'list' | 'create' | 'detail' | 'edit'>('list');
+  const viewTitle = useRef<HTMLHeadingElement>(null);
+  const sectionTitle = useRef<HTMLHeadingElement>(null);
+  const selected = libraries.find((item) => item.id === selectedId);
+  const editing = editBase;
   const [name, setName] = useState('');
   const [folders, setFolders] = useState('');
   const [paused, setPaused] = useState<string[]>([]);
@@ -125,28 +140,36 @@ export function MusicLibraryManager() {
   const [defaultAccess, setDefaultAccess] = useState(false);
   const [picker, setPicker] = useState<'source' | 'managed' | null>(null);
   const [busy, setBusy] = useState(false);
+  const formLocked = busy || reloadingEdit;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  async function load() {
-    const items = await api<MusicLibrary[]>('/libraries?include_disabled=true');
-    setLibraries(items);
-    return items;
-  }
+  const parsedSources = folders
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
   useEffect(() => {
-    const refresh = () =>
-      void load()
-        .then((items) =>
-          setEditing((selected) =>
-            selected ? items.find((item) => item.id === selected.id) || null : null,
-          ),
-        )
-        .catch((reason: Error) => setError(reason.message));
+    const refresh = () => void load();
     refresh();
     window.addEventListener(driveAccountChanged, refresh);
     return () => window.removeEventListener(driveAccountChanged, refresh);
-  }, []);
-  function edit(item: MusicLibrary | null) {
-    setEditing(item);
+  }, [load]);
+
+  useEffect(() => {
+    if (view !== 'list') viewTitle.current?.focus();
+  }, [view, selectedId]);
+
+  const show = useCallback((next: typeof view, item?: MusicLibrary) => {
+    editSession.current += 1;
+    setEditBase(next === 'edit' ? item : undefined);
+    setReloadingEdit(false);
+    setPicker(null);
+    if (next === 'list') sectionTitle.current?.focus();
+    setView(next);
+    setSelectedId(item?.id ?? null);
+    setError('');
+    setNotice('');
+    if (next !== 'create' && next !== 'edit') return;
     setBackend(item?.storage_backend || 'local');
     setDrive(defaultDriveDraft);
     setName(item?.name || '');
@@ -155,153 +178,264 @@ export function MusicLibraryManager() {
     setPaused(item?.sources?.filter((s) => s.watch_enabled === 0).map((s) => s.root) || []);
     setManagedRoot('');
     setStorageMode(item?.storage_mode || 'copy');
-    setError('');
-    setNotice('');
+  }, []);
+
+  useEffect(() => {
+    if (selectedId && !selected) {
+      show('list');
+      setNotice(t('libraryLifecycle.libraryUnavailable'));
+    }
+  }, [selected, selectedId, show, t]);
+
+  function updateLibrary(saved: MusicLibrary) {
+    updateLibraries((items) =>
+      items.some((item) => item.id === saved.id)
+        ? items.map((item) => (item.id === saved.id ? saved : item))
+        : [...items, saved],
+    );
+    window.dispatchEvent(new Event('wildstring:libraries-updated'));
   }
-  async function save(enabled = true) {
+
+  async function save() {
+    setBusy(true);
+    setError('');
+    try {
+      const saved: MusicLibrary =
+        !editing && backend === 'gdrive'
+          ? {
+              ...(await createDriveLibrary(drive, name, 'music', defaultAccess)),
+              name: name.trim(),
+              enabled: true,
+              is_default: false,
+              default_access: defaultAccess,
+              version: 1,
+            }
+          : await api<MusicLibrary>(`/libraries${editing ? `/${editing.id}` : ''}`, {
+              method: editing ? 'PUT' : 'POST',
+              body: JSON.stringify({
+                name,
+                default_access: defaultAccess,
+                source_roots: parsedSources,
+                paused_source_roots: paused.filter((root) => parsedSources.includes(root)),
+                ...(!editing && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
+                ...(editing
+                  ? { version: editing.version, enabled: editing.enabled }
+                  : { storage_mode: storageMode }),
+              }),
+            });
+      updateLibrary(saved);
+      show('detail', saved);
+      setNotice(editing ? t('musicLibraries.savedNotice') : t('musicLibraries.createdNotice'));
+      if (!editing) await load();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleEnabled(item: MusicLibrary) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      if (!editing && backend === 'gdrive') {
-        const created = await createDriveLibrary(drive, name, 'music', defaultAccess);
-        const items = await load();
-        edit(items.find((item) => item.id === created.id) || null);
-      } else {
-        await api(`/libraries${editing ? `/${editing.id}` : ''}`, {
-          method: editing ? 'PUT' : 'POST',
+      updateLibrary(
+        await api<MusicLibrary>(`/libraries/${item.id}`, {
+          method: 'PUT',
           body: JSON.stringify({
-            name,
-            default_access: defaultAccess,
-            source_roots: folders
-              .split('\n')
-              .map((s) => s.trim())
-              .filter(Boolean),
-            paused_source_roots: paused.filter((root) =>
-              folders
-                .split('\n')
-                .map((s) => s.trim())
-                .includes(root),
-            ),
-            ...(!editing && managedRoot.trim() ? { managed_root: managedRoot.trim() } : {}),
-            ...(editing ? { version: editing.version, enabled } : { storage_mode: storageMode }),
+            name: item.name,
+            source_roots: item.sources?.map((source) => source.root) ?? [],
+            version: item.version,
+            enabled: !item.enabled,
           }),
-        });
-        edit(null);
-        await load();
-      }
+        }),
+      );
       setNotice(t('musicLibraries.savedNotice'));
-      window.dispatchEvent(new Event('wildstring:libraries-updated'));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('musicLibraries.saveFailed'));
+      setError((reason as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  async function reread() {
-    const identity = editing?.id;
-    if (!identity) return;
+
+  async function scan(item: MusicLibrary) {
+    show('detail', item);
     setBusy(true);
     try {
-      const items = await load();
-      edit(items.find((item) => item.id === identity) || null);
+      await api('/manage/jobs', {
+        method: 'POST',
+        headers: { 'X-Wildstring-Library': item.id },
+        body: JSON.stringify({ kind: 'scan', full: false }),
+      });
+      setNotice(t('libraryLifecycle.scanQueued'));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('musicLibraries.loadFailed'));
+      setError((reason as Error).message);
     } finally {
       setBusy(false);
     }
   }
+
+  const canScan = (item: MusicLibrary) =>
+    item.enabled && item.storage_backend !== 'gdrive' && !!item.sources?.length;
+  const toggleLabel = (item: MusicLibrary) =>
+    t(item.enabled ? 'musicLibraries.disableLibrary' : 'musicLibraries.enableLibrary');
+
   return (
     <section
       className="management-card music-library-manager"
       aria-label={t('musicLibraries.configAria')}
     >
-      <h2>{t('musicLibraries.configAria')}</h2>
-      <p className="muted">{t('musicLibraries.configDescription')}</p>
-      {error && (
+      <header className="library-management-header">
+        <h2 tabIndex={-1} ref={sectionTitle}>
+          {t('musicLibraries.configAria')}
+        </h2>
+        {view === 'list' && (
+          <button
+            type="button"
+            className="primary"
+            disabled={busy || loading}
+            onClick={() => show('create')}
+          >
+            {t('musicLibraries.newLibrary')}
+          </button>
+        )}
+      </header>
+      {readError && (
+        <div className="library-read-error">
+          <p role="alert" className="error">
+            {readError}
+          </p>
+          <button type="button" disabled={busy} onClick={() => void load()}>
+            {t('musicLibraries.reloadConfig')}
+          </button>
+        </div>
+      )}
+      {error && view !== 'create' && view !== 'edit' && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-      <div className="music-library-list">
-        {libraries.map((item) => (
-          <button type="button" key={item.id} onClick={() => edit(item)} disabled={busy}>
-            <strong>{item.name}</strong>
-            <span>
-              {item.storage_backend === 'gdrive'
-                ? 'Google Drive'
-                : t('musicLibraries.sourcesCount', {
-                    count: item.sources?.length || 0,
-                    status: item.enabled
-                      ? t('musicLibraries.statusEnabled')
-                      : t('musicLibraries.statusDisabled'),
-                  })}
-              {item.is_default ? t('musicLibraries.defaultTag') : ''}
-            </span>
-          </button>
+      {view === 'list' &&
+        (loading && libraries.length === 0 ? (
+          <p role="status">{t('libraryLifecycle.loading')}</p>
+        ) : libraries.length > 0 ? (
+          <div className="music-library-list">
+            {libraries.map((item) => (
+              <LibraryManagementCard
+                key={item.id}
+                name={item.name}
+                summary={[
+                  item.storage_backend === 'gdrive'
+                    ? 'Google Drive'
+                    : t('libraryLifecycle.sources', { count: item.sources?.length ?? 0 }),
+                  item.storage_backend !== 'gdrive' &&
+                    t(`bookshelf.${item.storage_mode ?? 'copy'}`),
+                  t(
+                    item.enabled ? 'musicLibraries.statusEnabled' : 'musicLibraries.statusDisabled',
+                  ),
+                  item.is_default && t('libraryLifecycle.defaultLibrary'),
+                ].filter((label): label is string => typeof label === 'string')}
+                disabled={busy}
+                onOpen={() => show('detail', item)}
+                actions={[
+                  {
+                    label: t('libraryLifecycle.details'),
+                    icon: 'info',
+                    run: () => show('detail', item),
+                  },
+                  {
+                    label: t('libraryLifecycle.openMusic'),
+                    icon: 'music',
+                    disabled: !item.enabled,
+                    run: () => onOpenLibrary(item.id),
+                  },
+                  {
+                    label: t('libraryLifecycle.edit'),
+                    icon: 'edit',
+                    run: () => show('edit', item),
+                  },
+                  ...(canScan(item)
+                    ? [
+                        {
+                          label: t('libraryLifecycle.scan'),
+                          icon: 'refresh' as const,
+                          run: () => void scan(item),
+                        },
+                      ]
+                    : []),
+                  ...(!item.is_default
+                    ? [
+                        {
+                          label: toggleLabel(item),
+                          icon: 'select' as const,
+                          run: () => void toggleEnabled(item),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            ))}
+          </div>
+        ) : (
+          !readError && <p className="management-empty">{t('libraryLifecycle.noMusic')}</p>
         ))}
-        <button type="button" onClick={() => edit(null)} disabled={busy}>
-          {t('musicLibraries.newLibrary')}
-        </button>
-      </div>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
-        <h3>
-          {editing
-            ? t('musicLibraries.editLibraryTitle', { name: editing.name })
-            : t('musicLibraries.createLibraryTitle')}
-        </h3>
-        <label htmlFor={`${id}-name`}>{t('musicLibraries.libraryName')}</label>
-        <input
-          id={`${id}-name`}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          required
-          maxLength={100}
-          disabled={busy}
-        />
-        <label className="music-library-grant-option">
+      {(view === 'create' || editing) && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <h3 tabIndex={-1} ref={viewTitle}>
+            {editing
+              ? t('musicLibraries.editLibraryTitle', { name: editing.name })
+              : t('musicLibraries.newLibrary')}
+          </h3>
+          <label htmlFor={`${id}-name`}>{t('musicLibraries.libraryName')}</label>
           <input
-            type="checkbox"
-            checked={defaultAccess}
-            disabled={busy}
-            onChange={(event) => setDefaultAccess(event.target.checked)}
+            id={`${id}-name`}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            maxLength={100}
+            disabled={formLocked}
           />
-          <span>{t('musicLibraries.defaultAccessCheckbox')}</span>
-        </label>
-        <p className="muted">{t('musicLibraries.defaultAccessHint')}</p>
-        {!editing && <StorageBackendField value={backend} onChange={setBackend} disabled={busy} />}
-        {!editing && backend === 'gdrive' && (
-          <DriveFields draft={drive} onChange={setDrive} disabled={busy} />
-        )}
-        {backend === 'local' && (
-          <>
-            <div className="library-folder-heading">
-              <label htmlFor={`${id}-folders`}>{t('musicLibraries.sourceFoldersLabel')}</label>
-              <button type="button" disabled={busy} onClick={() => setPicker('source')}>
-                {t('musicLibraries.browseSourceFolders')}
-              </button>
-            </div>
-            <textarea
-              id={`${id}-folders`}
-              value={folders}
-              onChange={(event) => setFolders(event.target.value)}
-              required
-              rows={4}
-              disabled={busy}
+          <label className="music-library-grant-option">
+            <input
+              type="checkbox"
+              checked={defaultAccess}
+              disabled={formLocked}
+              onChange={(event) => setDefaultAccess(event.target.checked)}
             />
-            <fieldset disabled={busy}>
-              <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
-              {folders
-                .split('\n')
-                .map((s) => s.trim())
-                .filter(Boolean)
-                .map((root, index) => (
+            <span>{t('musicLibraries.defaultAccessCheckbox')}</span>
+          </label>
+          <p className="muted">{t('musicLibraries.defaultAccessHint')}</p>
+          {!editing && (
+            <StorageBackendField value={backend} onChange={setBackend} disabled={formLocked} />
+          )}
+          {!editing && backend === 'gdrive' && (
+            <DriveFields draft={drive} onChange={setDrive} disabled={formLocked} />
+          )}
+          {backend === 'local' && (
+            <>
+              <div className="library-folder-heading">
+                <label htmlFor={`${id}-folders`}>{t('musicLibraries.sourceFoldersLabel')}</label>
+                <button type="button" disabled={formLocked} onClick={() => setPicker('source')}>
+                  {t('musicLibraries.browseSourceFolders')}
+                </button>
+              </div>
+              <textarea
+                id={`${id}-folders`}
+                value={folders}
+                onChange={(event) => setFolders(event.target.value)}
+                required
+                rows={4}
+                disabled={formLocked}
+              />
+              <fieldset disabled={formLocked}>
+                <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
+                {parsedSources.map((root, index) => (
                   <label className="music-library-grant-option" key={`${root}:${index}`}>
                     <input
                       type="checkbox"
@@ -315,54 +449,74 @@ export function MusicLibraryManager() {
                     <span className="storage-path">{root}</span>
                   </label>
                 ))}
-              <p className="muted">{t('musicLibraries.watchFoldersHint')}</p>
-            </fieldset>
-            {!editing && (
-              <>
-                <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
-                <select
-                  id={`${id}-mode`}
-                  value={storageMode}
-                  disabled={busy}
-                  onChange={(event) => setStorageMode(event.target.value as 'copy' | 'hardlink')}
-                >
-                  <option value="copy">{t('bookshelf.copy')}</option>
-                  <option value="hardlink">{t('bookshelf.hardlink')}</option>
-                </select>
-                <label htmlFor={`${id}-managed`}>{t('musicLibraries.managedDirLabel')}</label>
-                <input
-                  id={`${id}-managed`}
-                  value={managedRoot}
-                  onChange={(e) => setManagedRoot(e.target.value)}
-                  placeholder={t('musicLibraries.managedDirPlaceholder')}
-                  disabled={busy}
-                />
-                <button type="button" disabled={busy} onClick={() => setPicker('managed')}>
-                  {t('musicLibraries.browseManagedDir')}
-                </button>
-                <p className="muted">{t('musicLibraries.managedDirHint')}</p>
-              </>
+                <p className="muted">{t('musicLibraries.watchFoldersHint')}</p>
+              </fieldset>
+              {!editing && (
+                <>
+                  <label htmlFor={`${id}-mode`}>{t('bookshelf.storage')}</label>
+                  <select
+                    id={`${id}-mode`}
+                    value={storageMode}
+                    disabled={formLocked}
+                    onChange={(event) => setStorageMode(event.target.value as 'copy' | 'hardlink')}
+                  >
+                    <option value="copy">{t('bookshelf.copy')}</option>
+                    <option value="hardlink">{t('bookshelf.hardlink')}</option>
+                  </select>
+                  <label htmlFor={`${id}-managed`}>{t('musicLibraries.managedDirLabel')}</label>
+                  <input
+                    id={`${id}-managed`}
+                    value={managedRoot}
+                    onChange={(e) => setManagedRoot(e.target.value)}
+                    placeholder={t('musicLibraries.managedDirPlaceholder')}
+                    disabled={formLocked}
+                  />
+                  <button type="button" disabled={formLocked} onClick={() => setPicker('managed')}>
+                    {t('musicLibraries.browseManagedDir')}
+                  </button>
+                  <p className="muted">{t('musicLibraries.managedDirHint')}</p>
+                </>
+              )}
+            </>
+          )}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <div className="music-library-actions">
+            <button type="submit" className="primary" disabled={formLocked}>
+              {busy ? t('musicLibraries.saving') : t('musicLibraries.saveLibrary')}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => show(editing && selected ? 'detail' : 'list', selected ?? undefined)}
+            >
+              {t('common.cancel')}
+            </button>
+            {editing && error && (
+              <button
+                type="button"
+                disabled={formLocked || loading}
+                onClick={() => {
+                  const session = editSession.current;
+                  setReloadingEdit(true);
+                  void load((items) => {
+                    if (editSession.current !== session) return;
+                    const latest = items.find((item) => item.id === editing.id);
+                    if (latest) show('edit', latest);
+                  }).finally(() => {
+                    if (editSession.current === session) setReloadingEdit(false);
+                  });
+                }}
+              >
+                {t('musicLibraries.reloadConfig')}
+              </button>
             )}
-          </>
-        )}
-        <div className="music-library-actions">
-          <button type="submit" disabled={busy}>
-            {busy ? t('musicLibraries.saving') : t('musicLibraries.saveLibrary')}
-          </button>
-          {editing && !editing.is_default && (
-            <button type="button" disabled={busy} onClick={() => void save(!editing.enabled)}>
-              {editing.enabled
-                ? t('musicLibraries.disableLibrary')
-                : t('musicLibraries.enableLibrary')}
-            </button>
-          )}
-          {editing && (
-            <button type="button" disabled={busy} onClick={() => void reread()}>
-              {t('musicLibraries.reloadConfig')}
-            </button>
-          )}
-        </div>
-      </form>
+          </div>
+        </form>
+      )}
       {picker && (
         <FolderPicker
           title={
@@ -370,36 +524,94 @@ export function MusicLibraryManager() {
               ? t('musicLibraries.pickerSourceTitle')
               : t('musicLibraries.pickerManagedTitle')
           }
+          initialPath={picker === 'source' ? parsedSources.at(-1) : managedRoot.trim()}
           onClose={() => setPicker(null)}
           onSelect={(path) => {
-            if (picker === 'source')
-              setFolders((value) =>
-                [
-                  ...new Set([
-                    ...value
-                      .split('\n')
-                      .map((item) => item.trim())
-                      .filter(Boolean),
-                    path,
-                  ]),
-                ].join('\n'),
-              );
-            else setManagedRoot(path);
+            if (picker === 'source') {
+              if (!parsedSources.includes(path)) {
+                setFolders(folders + (folders && !folders.endsWith('\n') ? '\n' : '') + path);
+              }
+            } else setManagedRoot(path);
             setPicker(null);
           }}
         />
       )}
-      {editing?.remote ? (
-        <DriveLibraryControls
-          key={editing.id}
-          binding={editing.remote}
-          refresh={async () => {
-            const items = await load();
-            setEditing(items.find((item) => item.id === editing.id) || null);
-          }}
-        />
-      ) : (
-        editing && <LibraryStorage library={editing} onChanged={reread} />
+      {view === 'detail' && selected && (
+        <>
+          <button type="button" disabled={busy} onClick={() => show('list')}>
+            {t('libraryLifecycle.back')}
+          </button>
+          <h3 className="library-detail-title" tabIndex={-1} ref={viewTitle}>
+            {selected.name}
+          </h3>
+          <div className="music-library-actions">
+            {canScan(selected) && (
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => void scan(selected)}
+              >
+                {t('libraryLifecycle.scan')}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!selected.enabled || busy}
+              onClick={() => onOpenLibrary(selected.id)}
+            >
+              {t('libraryLifecycle.openMusic')}
+            </button>
+            <button type="button" disabled={busy} onClick={() => show('edit', selected)}>
+              {t('libraryLifecycle.edit')}
+            </button>
+          </div>
+          <dl className="library-overview">
+            <dt>{t('libraryLifecycle.state')}</dt>
+            <dd>
+              {t(
+                selected.enabled ? 'musicLibraries.statusEnabled' : 'musicLibraries.statusDisabled',
+              )}
+            </dd>
+            <dt>{t('libraryLifecycle.defaultMusicAccess')}</dt>
+            <dd>{t(selected.default_access ? 'libraryLifecycle.on' : 'libraryLifecycle.off')}</dd>
+            {selected.remote ? (
+              <>
+                <dt>Google Drive</dt>
+                <dd>{selected.remote.root_folder_name}</dd>
+              </>
+            ) : (
+              <>
+                <dt>{t('libraryLifecycle.sourceFolders')}</dt>
+                <dd>
+                  {selected.sources?.length ? (
+                    <ul className="library-overview-paths">
+                      {selected.sources.map((source) => (
+                        <li key={source.id}>{source.root}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    t('libraryLifecycle.noSources')
+                  )}
+                </dd>
+                <dt>{t('bookshelf.managedRoot')}</dt>
+                <dd className="storage-path">{selected.managed_root}</dd>
+                <dt>{t('bookshelf.storage')}</dt>
+                <dd>{t(`bookshelf.${selected.storage_mode ?? 'copy'}`)}</dd>
+              </>
+            )}
+          </dl>
+          {selected.remote ? (
+            <DriveLibraryControls key={selected.id} binding={selected.remote} refresh={load} />
+          ) : (
+            <LibraryStorage key={selected.id} library={selected} onChanged={load} />
+          )}
+          {!selected.is_default && (
+            <button type="button" disabled={busy} onClick={() => void toggleEnabled(selected)}>
+              {toggleLabel(selected)}
+            </button>
+          )}
+        </>
       )}
     </section>
   );

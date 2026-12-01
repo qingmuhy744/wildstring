@@ -191,6 +191,7 @@ export function Bookshelf({
   canManage,
   canUpload,
   audioSession,
+  initialLibraryId = '',
   focusedBook,
   onFocusBookHandled,
   onConnections,
@@ -200,12 +201,13 @@ export function Bookshelf({
   canManage: boolean;
   canUpload: boolean;
   audioSession: BookAudioSession;
+  initialLibraryId?: string;
   focusedBook?: Book | null;
   onFocusBookHandled?: () => void;
   onConnections: () => void;
 }) {
   const { t } = useTranslation();
-  const [libraryId, setLibraryId] = useState('');
+  const [libraryId, setLibraryId] = useState(initialLibraryId);
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [books, setBooks] = useState<Book[] | null>(null);
   const [hasMore, setHasMore] = useState(false);

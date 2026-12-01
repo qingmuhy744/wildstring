@@ -171,6 +171,11 @@ def router(
     def list_libraries(user: book_reader):
         is_owner = user["profile"] == "owner"
         fields = f"{LIBRARY_FIELDS}, l.managed_root" if is_owner else LIBRARY_FIELDS
+        if user["profile"] == "librarian":
+            fields += (
+                ", (SELECT COUNT(*) FROM book_library_sources s WHERE s.library_id=l.id)"
+                " AS source_count"
+            )
         with database.connect(scoped=False) as db:
             rows = db.execute(
                 f"SELECT {fields} FROM book_libraries l WHERE {VISIBLE}"  # nosec B608

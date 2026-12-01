@@ -192,8 +192,11 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
           ? body.message
           : '';
     const friendlyRaw = rawMessage && !isCodeLike(rawMessage) ? rawMessage : '';
+    const bookEndpoint = /^\/(?:books|book-libraries)\//.test(path);
     const messageCode =
-      code === 'scan_busy' && /^\/(?:books|book-libraries)\//.test(path) ? 'book_scan_busy' : code;
+      bookEndpoint && (code === 'scan_busy' || code === 'library_version_conflict')
+        ? `book_${code}`
+        : code;
     const message = codeMessage(messageCode) || friendlyRaw || i18n.t('api.requestFailed');
     const retryHeader = Number(response.headers.get('Retry-After'));
     const retryBody = Number(body.detail?.retry_after);

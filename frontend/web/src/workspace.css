@@ -710,6 +710,8 @@
   color: var(--muted);
 }
 .row-action-menu {
+  overscroll-behavior: contain;
+  max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
   position: fixed;
@@ -734,6 +736,7 @@
   border-radius: 8px;
   background: transparent;
   text-align: left;
+  overflow-wrap: anywhere;
   color: inherit;
 }
 .row-action-menu button:hover,

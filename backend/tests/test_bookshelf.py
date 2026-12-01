@@ -2580,10 +2580,12 @@ def test_book_intake_queue_resolution_and_watch(
     ("profile", "expected"), [("editor", 403), ("listener", 403), ("librarian", 200)]
 )
 def test_book_intake_queue_requires_capability_and_library_grant(
-    settings, authenticated_client, profile, expected
+    settings, authenticated_client, profile, expected, tmp_path
 ):
     with authenticated_client(settings) as owner:
-        library = create_library(owner, "Intake access")
+        source = tmp_path / "intake-source"
+        source.mkdir()
+        library = create_library(owner, "Intake access", source_roots=[str(source)])
         base = f"/api/v1/book-libraries/{library['id']}"
         music = owner.get("/api/v1/libraries").json()[0]["id"]
         member, identity = listener(owner, [music], profile=profile)
@@ -2603,6 +2605,7 @@ def test_book_intake_queue_requires_capability_and_library_grant(
         assert denied.status_code == (404 if profile == "librarian" else 403)
         if profile == "librarian":
             (visible,) = member.get("/api/v1/book-libraries").json()["items"]
+            assert visible["source_count"] == 1
             assert visible["ignore_patterns"] == []
             assert visible["external_metadata_mode"] == "sanitized"
             assert {"managed_root", "sources"}.isdisjoint(visible)
