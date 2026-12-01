@@ -10,7 +10,6 @@ import sqlite3
 import subprocess
 import threading
 import time
-from contextlib import ExitStack
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -804,55 +803,57 @@ class AACResponse(Response):
                 if entry.error.startswith("remote_storage_"):
                     raise drive_http_error(DriveError(entry.error, retry_after=entry.retry_after))
                 raise HTTPException(503, entry.error)
-            with ExitStack() as stack:
-                with self.service.lock:
-                    if entry.complete:
-                        info = entry.final.stat()
-                        record = {
-                            "path": entry.final.name,
-                            "size_bytes": info.st_size,
-                            "mtime_ns": info.st_mtime_ns,
-                            "format": "m4a",
-                        }
-                        cached = AudioResponse(
-                            self.service.root,
-                            record,
-                            self.request,
-                            headers={**self.output_headers, "X-Wildstring-Cache": "hit"},
-                        )
-                        source = None
-                    else:
-                        cached = None
-                        source = stack.enter_context(
-                            open_source(self.service.root, Path(entry.path.name))
-                        )
-                if cached:
+            self.service.lock.acquire()
+            locked = True
+            try:
+                if entry.complete:
+                    info = entry.final.stat()
+                    record = {
+                        "path": entry.final.name,
+                        "size_bytes": info.st_size,
+                        "mtime_ns": info.st_mtime_ns,
+                        "format": "m4a",
+                    }
+                    cached = AudioResponse(
+                        self.service.root,
+                        record,
+                        self.request,
+                        headers={**self.output_headers, "X-Wildstring-Cache": "hit"},
+                    )
+                    self.service.lock.release()
+                    locked = False
                     await cached(scope, receive, send)
                     return
+                with open_source(self.service.root, Path(entry.path.name)) as source:
+                    self.service.lock.release()
+                    locked = False
 
-                async def chunks():
-                    while True:
-                        # Observe completion BEFORE reading: EOF can race the final write.
-                        # If the writer finishes after an empty read, read again next turn.
-                        finished = entry.done.is_set()
-                        chunk = await anyio.to_thread.run_sync(source.read, 64 * 1024)
-                        if chunk:
-                            yield chunk
-                        elif finished:
-                            if entry.error:
-                                raise OSError("Transcoding interrupted")
-                            break
-                        else:
-                            await anyio.sleep(0.03)
+                    async def chunks():
+                        while True:
+                            # Observe completion BEFORE reading: EOF can race the final write.
+                            # If the writer finishes after an empty read, read again next turn.
+                            finished = entry.done.is_set()
+                            chunk = await anyio.to_thread.run_sync(source.read, 64 * 1024)
+                            if chunk:
+                                yield chunk
+                            elif finished:
+                                if entry.error:
+                                    raise OSError("Transcoding interrupted")
+                                break
+                            else:
+                                await anyio.sleep(0.03)
 
-                await StreamingResponse(
-                    chunks(),
-                    media_type="audio/mp4",
-                    headers={
-                        **self.output_headers,
-                        "Accept-Ranges": "none",
-                        "X-Wildstring-Cache": "encoding",
-                    },
-                )(scope, receive, send)
+                    await StreamingResponse(
+                        chunks(),
+                        media_type="audio/mp4",
+                        headers={
+                            **self.output_headers,
+                            "Accept-Ranges": "none",
+                            "X-Wildstring-Cache": "encoding",
+                        },
+                    )(scope, receive, send)
+            finally:
+                if locked:
+                    self.service.lock.release()
         finally:
             self.service.release(entry)
