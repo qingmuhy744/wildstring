@@ -50,15 +50,23 @@ def directory_path(value):
     return directory
 
 
+def is_browsable(path: Path) -> bool:
+    return (
+        path.is_dir()
+        and not any(part.is_symlink() for part in (path, *path.parents))
+        and os.access(path, os.R_OK | os.X_OK)
+    )
+
+
 def common_locations(settings, purpose: FolderPurpose | None):
-    data_dir = settings.data_dir
-    music_dir = settings.music_dir
+    data_dir = settings.data_dir.resolve()
+    music_dir = settings.music_dir.resolve()
     candidates = []
     if purpose in (None, "music_source"):
         candidates.append(("music_source", "默认音乐来源（只读）", music_dir))
     if purpose in (None, "music_managed"):
         music_managed = data_dir / "libraries"
-        if music_managed.is_dir():
+        if is_browsable(music_managed):
             candidates.append(("music_managed_root", "音乐库托管目录", music_managed))
         else:
             storage = settings.library_dir.resolve().parent
@@ -77,9 +85,13 @@ def common_locations(settings, purpose: FolderPurpose | None):
 
     items = {}
     for kind, name, path in candidates:
-        if kind != "server_root" and path == music_dir and purpose not in (None, "music_source"):
+        if (
+            kind != "server_root"
+            and purpose not in (None, "music_source")
+            and path.is_relative_to(music_dir)
+        ):
             continue
-        if path not in items and path.is_dir() and os.access(path, os.R_OK | os.X_OK):
+        if path not in items and is_browsable(path):
             items[path] = {"kind": kind, "name": name, "path": str(path)}
     return list(items.values())
 

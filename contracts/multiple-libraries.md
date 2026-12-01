@@ -24,7 +24,7 @@ Web 音乐库配置保存遇版本冲突或响应丢失时，先只读核对并�
 
 `GET /api/v1/libraries/folders?path=绝对路径` 仅所有者可用，只返回服务器子目录、当前路径和上级路径，不读取文件内容。子目录条目包含 `name` 和 `path`，浏览时不列出隐藏目录、符号链接，拒绝穿越、链接和非目录路径。响应中的 `can_create` 和 `creation_blocked_reason` 说明当前目录是否允许新建。选择目录不创建、不移动文件；Docker 只可见容器内挂载路径。
 
-省略 `path` 时返回常用位置。可选参数 `purpose` 接受 `music_source`、`music_managed`、`book_source`、`book_managed`，其他值返回 422。快捷条目包含非空 `name`、`path` 和供客户端本地化的 `kind`（`music_source`、`music_managed_root`、`book_managed_root`、`managed_storage`、`home`、`server_root`）。目录必须存在且可读，同一路径只显示一次。按用途列出对应来源或托管目录，以及可用的用户主目录和服务器根目录。音乐托管目录尚未创建时，可列出运行数据目录之外的配置存储位置。省略 `purpose` 时兼容旧客户端，依次列出可用的默认音乐来源、音乐库托管目录或配置存储位置、书库托管目录及服务器根目录。
+省略 `path` 时返回常用位置。可选参数 `purpose` 接受 `music_source`、`music_managed`、`book_source`、`book_managed`，其他值返回 422。快捷条目包含非空 `name`、`path` 和供客户端本地化的 `kind`（`music_source`、`music_managed_root`、`book_managed_root`、`managed_storage`、`home`、`server_root`）。目录必须存在且可读，路径各层均不得为符号链接，同一路径只显示一次。按用途列出对应来源或托管目录，以及可用的用户主目录和服务器根目录。书库来源和两种托管用途均排除默认音乐来源及其子目录。音乐托管目录无法浏览时，可列出运行数据目录之外的配置存储位置。省略 `purpose` 时兼容旧客户端，依次列出可用的默认音乐来源、音乐库托管目录或配置存储位置、书库托管目录及服务器根目录。
 
 Web 目录选择器从最后一条非空扫描来源或已填写的托管目录打开。迁移目标字段为空时从当前托管目录的父目录打开。首次定位遇到 404 `folder_not_found` 时，逐级浏览上级目录，找到后提示回退。手动打开路径直接显示该次结果。表单字段只有确认选择时才写回。导入源内的相对路径浏览使用独立接口。
 
