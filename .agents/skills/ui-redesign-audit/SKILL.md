@@ -17,7 +17,7 @@ In-place audit for existing screens in `frontend/web`, `frontend/macos`, `fronte
 ## Checklist
 
 1. **De-noising** — Remove slogans, vague subheaders, helper paragraphs and repeated counts or badges. If a screen needs explanation to be understood, fix the layout. Never remove Loading, Empty, Error or insufficient-permission states; each needs calm copy stating what failed and what to do next.
-2. **Alignment** — Baseline-align side-by-side items; optically center play triangles and icons beside text; action groups wrap as whole controls at 390px and at the desktop minimum; destructive actions stay in `⋯` menus, never next to primary playback buttons.
+2. **Alignment** — Baseline-align side-by-side items; optically center play triangles and icons beside text; action groups wrap as whole controls at narrow desktop widths (and 390px on native phones or fallback Web flows); destructive actions stay in `⋯` menus, never next to primary playback buttons.
 3. **Radius & surface** — Follow `DESIGN.md` radii and `inner = outer − gap`; use spacing, hairlines and surface tone instead of heavy shadows; no single-sided card borders (except the playing-row accent indicator).
 4. **Typography** — Tabular numerals for every time, index, counter and audio spec (`tabular-nums`, `.monospacedDigit()`, `tnum`); the three font roles from `DESIGN.md`; no weight 900 or italics; `text-wrap: balance` on headings, `pretty` on body copy.
 5. **Color & state** — Palette tokens only; no pure black or cold blue/purple gradients. Emphasis belongs to what is playing or in progress; completed podcast episodes are muted with a checkmark and `已听完`, no progress bar.

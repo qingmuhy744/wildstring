@@ -277,7 +277,7 @@ test-affected: ## Detect stale test assertions and run backend/Web tests affecte
 test-affected-desktop: ## Fast local run of affected backend tests and desktop Playwright specs
 	$(RUN) python scripts/test_affected.py --fail-on-stale --run --desktop-only
 
-test-web: build-web ## Test login, search, playback and mobile UI with an isolated fixture library
+test-web: build-web ## Run the desktop suite and mobile fallback smoke tests with an isolated fixture library
 	npm --prefix frontend/web run test $(if $(WEB_TEST_ARGS),-- $(WEB_TEST_ARGS))
 
 .PHONY: test-podcast-web
@@ -285,7 +285,7 @@ test-web: build-web ## Test login, search, playback and mobile UI with an isolat
 test-podcast-publishers: ## Verify shared podcast publisher assignments and account isolation
 	$(RUN) pytest -c backend/pyproject.toml backend/tests/test_podcast_publishers.py backend/tests/test_podcasts.py backend/tests/test_podcast_progress.py
 
-test-publisher-web: build-web ## Verify publisher confirmation, correction and browsing on desktop/mobile
+test-publisher-web: build-web ## Verify publisher confirmation, correction and browsing on desktop
 	WILDSTRING_TEST_PODCAST=1 WILDSTRING_TEST_PUBLISHERS=1 npm --prefix frontend/web run test -- podcast-publishers.spec.ts $(WEB_TEST_ARGS)
 
 .PHONY: test-storage test-multiple-libraries test-libraries-web
