@@ -4,10 +4,21 @@ import { api, ApiError } from './api';
 import { Icon } from './icons';
 import { DialogCloseButton } from './dialog-close';
 
+export type FolderPickerPurpose = 'music_source' | 'music_managed' | 'book_source' | 'book_managed';
+
+const ROOT_KIND_LABELS = new Map([
+  ['music_source', 'folderPicker.rootMusicSource'],
+  ['music_managed_root', 'folderPicker.rootMusicManaged'],
+  ['book_managed_root', 'folderPicker.rootBookManaged'],
+  ['managed_storage', 'folderPicker.rootManagedStorage'],
+  ['home', 'folderPicker.rootHome'],
+  ['server_root', 'folderPicker.rootServerRoot'],
+]);
+
 type FolderListing = {
   path: string | null;
   parent: string | null;
-  items: { name: string; path: string }[];
+  items: { kind?: string; name: string; path: string }[];
   truncated: boolean;
   can_create?: boolean;
   creation_blocked_reason?: 'read_only_source' | 'not_writable' | null;
@@ -22,11 +33,13 @@ export function parentFolder(path?: string) {
 export function FolderPicker({
   title,
   initialPath = '',
+  purpose,
   onSelect,
   onClose,
 }: {
   title: string;
   initialPath?: string;
+  purpose?: FolderPickerPurpose;
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
@@ -60,9 +73,15 @@ export function FolderPicker({
         let candidate = next;
         while (!controller.signal.aborted) {
           try {
+            const params = new URLSearchParams();
+            if (candidate) params.set('path', candidate);
+            if (purpose) params.set('purpose', purpose);
+            const query = params.toString();
             const value = await api<FolderListing>(
-              `/libraries/folders${candidate ? `?path=${encodeURIComponent(candidate)}` : ''}`,
-              { signal: controller.signal },
+              `/libraries/folders${query ? `?${query}` : ''}`,
+              {
+                signal: controller.signal,
+              },
             );
             if (controller.signal.aborted) return;
             setListing(value);
@@ -87,7 +106,7 @@ export function FolderPicker({
         if (!controller.signal.aborted) setBusy(false);
       }
     },
-    [t],
+    [purpose, t],
   );
   useEffect(() => {
     dialog.current?.showModal();
@@ -273,24 +292,19 @@ export function FolderPicker({
                   <span className="folder-entry-label">{t('folderPicker.parentFolder')}</span>
                 </button>
               )}
-              {listing?.items.map((item) => (
-                <button type="button" key={item.path} onClick={() => void load(item.path)}>
-                  <Icon name="folder" />
-                  <span className="folder-entry-label">
-                    <strong>
-                      {item.name === '音乐来源（只读）'
-                        ? t('folderPicker.rootMusicSource')
-                        : item.name === '托管存储位置'
-                          ? t('folderPicker.rootManagedStorage')
-                          : item.name === '服务器根目录'
-                            ? t('folderPicker.rootServerRoot')
-                            : item.name}
-                    </strong>
-                    <small>{item.path}</small>
-                  </span>
-                  <Icon name="chevron" />
-                </button>
-              ))}
+              {listing?.items.map((item) => {
+                const label = item.kind && ROOT_KIND_LABELS.get(item.kind);
+                return (
+                  <button type="button" key={item.path} onClick={() => void load(item.path)}>
+                    <Icon name="folder" />
+                    <span className="folder-entry-label">
+                      <strong>{label ? t(label) : item.name}</strong>
+                      <small>{item.path}</small>
+                    </span>
+                    <Icon name="chevron" />
+                  </button>
+                );
+              })}
               {listing?.items.length === 0 && (
                 <p className="muted">{t('folderPicker.noSubfolders')}</p>
               )}

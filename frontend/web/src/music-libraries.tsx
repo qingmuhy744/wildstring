@@ -634,6 +634,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
       )}
       {picker && (
         <FolderPicker
+          purpose={picker === 'source' ? 'music_source' : 'music_managed'}
           title={
             picker === 'source'
               ? t('musicLibraries.pickerSourceTitle')

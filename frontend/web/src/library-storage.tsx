@@ -370,6 +370,7 @@ export function LibraryStorage({
       </form>
       {picking && (
         <FolderPicker
+          purpose="music_managed"
           title={t('libraryStorage.selectTargetTitle')}
           initialPath={target.trim() || parentFolder(library.managed_root)}
           onClose={() => setPicking(false)}

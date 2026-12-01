@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from wildstring.library.folders import FolderCreate, browse_folders, create_folder
+from wildstring.library.folders import FolderCreate, FolderPurpose, browse_folders, create_folder
 from wildstring.library.fs import normalize_absolute_path, registered_source_paths
 from wildstring.library.import_files import HardlinkError, validate_hardlink_capability
 from wildstring.library.metadata import SUPPORTED_SUFFIXES
@@ -311,8 +311,11 @@ class LibraryCatalog:
         storage = LibraryStorage(self)
 
         @router.get("/folders", dependencies=[Depends(auth.require_owner)])
-        def folders(path: Annotated[str | None, Query(max_length=4096)] = None):
-            return browse_folders(self.settings, self.database, path)
+        def folders(
+            path: Annotated[str | None, Query(max_length=4096)] = None,
+            purpose: FolderPurpose | None = None,
+        ):
+            return browse_folders(self.settings, self.database, path, purpose=purpose)
 
         @router.post(
             "/folders",

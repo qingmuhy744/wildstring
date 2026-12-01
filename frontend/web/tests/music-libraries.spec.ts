@@ -468,19 +468,20 @@ test('个人保存复用共享音频，管理员预览后清理零引用', async
   await leaveSettings(page);
 });
 
-test('默认授权、服务器目录选择和账号授权行保持清晰', async ({ page }, info) => {
+test('默认授权、服务器目录选择和账号授权行保持清晰', async ({ page, isMobile }, info) => {
+  if (isMobile) await page.setViewportSize({ width: 390, height: 900 });
   const libraries = await owner(page);
   const panel = await manage(page);
   const primary = libraries.find((library) => library.is_default)!;
   await panel.getByRole('button', { name: '新建音乐库', exact: true }).click();
   await panel.getByRole('button', { name: '浏览添加来源', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '选择音乐来源文件夹', exact: true });
-  await expect(picker.getByRole('button', { name: /音乐来源（只读）/ })).toBeVisible();
-  await picker.getByLabel('服务器目录路径', { exact: true }).fill(primary.sources[0].root);
-  await picker.getByRole('button', { name: '打开路径', exact: true }).click();
+  const defaultSource = picker.getByRole('button', { name: /^默认音乐来源（只读）/ });
+  await expect(defaultSource).toBeVisible();
+  await defaultSource.click();
   await expect(picker.getByRole('button', { name: '选择此文件夹', exact: true })).toBeEnabled();
   await expect(picker.getByRole('button', { name: '新建文件夹', exact: true })).toBeDisabled();
-  await expect(picker).toContainText('音乐来源保持只读');
+  await expect(picker).toContainText('导入来源保持只读');
   await expect(picker).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {
@@ -551,6 +552,8 @@ test('目录选择器新建文件夹、拒绝重名并直接选用新目录', as
   await panel.getByRole('button', { name: '新建音乐库', exact: true }).click();
   await panel.getByRole('button', { name: '浏览保存位置', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '选择音乐保存位置', exact: true });
+  await expect(picker.getByRole('button', { name: /^服务器根目录/ })).toBeVisible();
+  await expect(picker.getByRole('button', { name: /^默认音乐来源（只读）/ })).toHaveCount(0);
   await expect(picker.getByRole('button', { name: '新建文件夹', exact: true })).toBeDisabled();
   await picker.getByLabel('服务器目录路径', { exact: true }).fill(parent);
   await picker.getByRole('button', { name: '打开路径', exact: true }).click();

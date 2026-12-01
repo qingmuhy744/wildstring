@@ -18,6 +18,54 @@ def create_library(client, name, **fields):
     return response.json()
 
 
+def test_book_picker_shortcuts_and_source_protection(
+    settings, authenticated_client, tmp_path, monkeypatch
+):
+    settings.music_dir.mkdir()
+    source = tmp_path / "books-source"
+    source.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    managed = settings.data_dir / "books"
+    endpoint = "/api/v1/libraries/folders"
+    with authenticated_client(settings) as client:
+
+        def locations(purpose):
+            response = client.get(endpoint, params={"purpose": purpose})
+            assert response.status_code == 200, response.text
+            return [(item["kind"], item["path"]) for item in response.json()["items"]]
+
+        common = [("home", str(home)), ("server_root", "/")]
+        assert locations("book_source") == common
+        assert locations("book_managed") == common
+        assert not managed.exists()
+        create_library(client, "Reading", source_roots=[str(source)])
+        assert locations("book_source") == common
+        assert locations("book_managed") == [("book_managed_root", str(managed)), *common]
+
+        legacy = client.get(endpoint)
+        assert legacy.status_code == 200, legacy.text
+        assert [item["kind"] for item in legacy.json()["items"]] == [
+            "music_source",
+            "managed_storage",
+            "book_managed_root",
+            "server_root",
+        ]
+        listing = client.get(endpoint, params={"purpose": "book_source", "path": str(source)})
+        assert listing.status_code == 200, listing.text
+        assert listing.json()["can_create"] is False
+        assert listing.json()["creation_blocked_reason"] == "read_only_source"
+        response = client.post(
+            endpoint,
+            headers=HEADERS,
+            json={"parent_path": str(source), "name": "must-not-create"},
+        )
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"] == "folder_source_read_only"
+        assert not (source / "must-not-create").exists()
+
+
 def test_book_library_sources_have_one_row_per_directory(settings, authenticated_client, tmp_path):
     sources = [tmp_path / "source-one", tmp_path / "source-two"]
     for source in sources:
