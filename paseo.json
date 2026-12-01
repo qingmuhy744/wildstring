@@ -1,0 +1,32 @@
+{
+  "worktree": {
+    "setup": [
+      "make env",
+      "UV_CACHE_DIR=\"${HOME}/.cache/uv\" uv sync --locked --project backend --extra community-sources",
+      "npm --prefix frontend/web ci --prefer-offline"
+    ]
+  },
+  "scripts": {
+    "app": {
+      "type": "service",
+      "command": "make build-web && WILDSTRING_PORT=\"${PASEO_PORT:-18780}\" make dev"
+    },
+    "dev-api": {
+      "type": "service",
+      "command": "WILDSTRING_PORT=\"${PASEO_PORT:-18780}\" make dev"
+    },
+    "dev-web": {
+      "type": "service",
+      "command": "npm --prefix frontend/web run dev -- --host 127.0.0.1 --port \"${PASEO_PORT:-18781}\""
+    },
+    "check": {
+      "command": "make check"
+    },
+    "test-fast": {
+      "command": "make test-affected-desktop"
+    },
+    "test-affected": {
+      "command": "make test-affected"
+    }
+  }
+}
