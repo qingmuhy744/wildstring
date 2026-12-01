@@ -712,6 +712,46 @@ def test_music_managed_picker_omits_runtime_fallback(
         assert not (settings.data_dir / "libraries").exists()
 
 
+def test_folder_picker_skips_symlinked_managed_shortcuts(settings, authenticated_client, tmp_path):
+    target = tmp_path / "other-storage"
+    target.mkdir()
+    endpoint = "/api/v1/libraries/folders"
+    with authenticated_client(settings) as client:
+        for directory in ("libraries", "books"):
+            (settings.data_dir / directory).symlink_to(target, target_is_directory=True)
+
+        for purpose in (None, "music_managed", "book_managed"):
+            response = client.get(endpoint, params={"purpose": purpose} if purpose else {})
+            assert response.status_code == 200, response.text
+            kinds = {item["kind"] for item in response.json()["items"]}
+            assert kinds.isdisjoint({"music_managed_root", "book_managed_root"})
+            if purpose != "book_managed":
+                assert "managed_storage" in kinds
+
+
+def test_folder_picker_skips_home_within_music_source(
+    settings, authenticated_client, tmp_path, monkeypatch
+):
+    home = tmp_path / "home"
+    settings.music_dir = home / "music-source"
+    nested_home = settings.music_dir / "nested-home"
+    nested_home.mkdir(parents=True)
+    endpoint = "/api/v1/libraries/folders"
+    with authenticated_client(settings) as client:
+        for purpose in ("book_source", "music_managed", "book_managed"):
+            monkeypatch.setenv("HOME", str(nested_home))
+            response = client.get(endpoint, params={"purpose": purpose})
+            assert response.status_code == 200, response.text
+            assert all(item["kind"] != "home" for item in response.json()["items"])
+
+            monkeypatch.setenv("HOME", str(home))
+            response = client.get(endpoint, params={"purpose": purpose})
+            assert response.status_code == 200, response.text
+            assert ("home", str(home)) in [
+                (item["kind"], item["path"]) for item in response.json()["items"]
+            ]
+
+
 def test_folder_picker_skips_unreadable_shortcuts(
     settings, authenticated_client, tmp_path, monkeypatch
 ):
