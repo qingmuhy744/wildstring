@@ -1303,7 +1303,7 @@
   background: color-mix(in srgb, var(--paper-ink) 10%, transparent);
 }
 .fullscreen-player[data-player-kind='podcast']
-  button:not(.retro-screen):not(.play-button):not(.retro-keys button):hover {
+  button:not(.retro-screen):not(.play-button):not(.retro-keys button):where(:not(:disabled)):hover {
   background-color: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .fullscreen-player[data-player-kind='podcast']

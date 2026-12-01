@@ -177,6 +177,34 @@ def test_book_and_music_storage_boundaries_include_migration_reservations(
         )
         assert book_into_music.status_code == 422
         assert book_into_music.json()["detail"] == "library_target_invalid"
+        fresh_book_source = tmp_path / "fresh-book-source"
+        fresh_book_source.mkdir()
+        for runtime_target in (
+            settings.data_dir / "dev-audiobooks" / "managed",
+            settings.data_dir / "books",
+        ):
+            book_in_runtime = client.post(
+                book_endpoint,
+                headers=HEADERS,
+                json={
+                    "name": "BadRuntime",
+                    "source_roots": [str(fresh_book_source)],
+                    "managed_root": str(runtime_target),
+                },
+            )
+            assert book_in_runtime.status_code == 422
+            assert book_in_runtime.json()["detail"] == "library_target_runtime_books"
+        book_overlaps_own_source = client.post(
+            book_endpoint,
+            headers=HEADERS,
+            json={
+                "name": "BadSelfOverlap",
+                "source_roots": [str(fresh_book_source)],
+                "managed_root": str(fresh_book_source / "nested"),
+            },
+        )
+        assert book_overlaps_own_source.status_code == 422
+        assert book_overlaps_own_source.json()["detail"] == "library_target_overlaps_source"
         source_into_music = client.post(
             book_endpoint,
             headers=HEADERS,

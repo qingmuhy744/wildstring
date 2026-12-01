@@ -2243,7 +2243,9 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
           <PodcastSkipButton player={player} seconds={15} direction="backward" />
         ) : (
           <button
+            type="button"
             className="icon-button playback-mode"
+            data-active={player.mode !== 'sequential' ? 'true' : undefined}
             aria-label={t('playerPage.playbackModeAria', { mode: modeNames[player.mode] })}
             data-help={t('playerPage.playbackModeAria', { mode: modeNames[player.mode] })}
             onClick={() => {
