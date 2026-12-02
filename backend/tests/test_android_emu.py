@@ -20,7 +20,7 @@ if str(ROOT / "scripts") not in sys.path:
 import android_emu  # noqa: E402
 
 
-def _make_fake_sdk(tmp_path: Path) -> Path:
+def _make_fake_sdk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     sdk_dir = tmp_path / "sdk"
     emu_bin = sdk_dir / "emulator" / "emulator"
     adb_bin = sdk_dir / "platform-tools" / "adb"
@@ -30,6 +30,12 @@ def _make_fake_sdk(tmp_path: Path) -> Path:
     adb_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     emu_bin.chmod(0o755)
     adb_bin.chmod(0o755)
+    # Container test /tmp mounts can be noexec, so inspect mode bits directly for fake binaries.
+    monkeypatch.setattr(
+        android_emu,
+        "is_executable_file",
+        lambda path: path.is_file() and bool(path.stat().st_mode & 0o111),
+    )
     return sdk_dir
 
 
@@ -367,7 +373,7 @@ def test_renderer_fast_fail_cleans_process_group_and_falls_back_once(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    sdk_dir = _make_fake_sdk(tmp_path)
+    sdk_dir = _make_fake_sdk(tmp_path, monkeypatch)
     log_dir = tmp_path / "logs"
 
     monkeypatch.setenv("PATH", "/usr/bin")
@@ -458,7 +464,7 @@ def test_config_or_lock_error_fails_without_fallback(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    sdk_dir = _make_fake_sdk(tmp_path)
+    sdk_dir = _make_fake_sdk(tmp_path, monkeypatch)
     log_dir = tmp_path / "logs"
 
     monkeypatch.setattr(
@@ -506,7 +512,7 @@ def test_occupied_port_after_cleanup_aborts_without_retrying_swangle(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    sdk_dir = _make_fake_sdk(tmp_path)
+    sdk_dir = _make_fake_sdk(tmp_path, monkeypatch)
     log_dir = tmp_path / "logs"
 
     monkeypatch.setattr(
@@ -555,7 +561,7 @@ def test_existing_instance_reuse_mismatch_and_port_conflict(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    sdk_dir = _make_fake_sdk(tmp_path)
+    sdk_dir = _make_fake_sdk(tmp_path, monkeypatch)
     log_dir = tmp_path / "logs"
 
     monkeypatch.setattr(
@@ -609,7 +615,7 @@ def test_missing_avd_in_list_avds_fails_before_spawn(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    sdk_dir = _make_fake_sdk(tmp_path)
+    sdk_dir = _make_fake_sdk(tmp_path, monkeypatch)
     log_dir = tmp_path / "logs"
 
     monkeypatch.setattr(
@@ -627,7 +633,7 @@ def test_missing_avd_in_list_avds_fails_before_spawn(
 
     rc = android_emu.run_launcher(_make_args(sdk_dir, log_dir, avd="wildstring-phone"))
     assert rc == 1
-    assert "not found" in capsys.readouterr().err
+    assert "AVD 'wildstring-phone' not found" in capsys.readouterr().err
 
 
 def test_build_attempt_env_scrubs_display_vars_only_for_linux_headless_swangle() -> None:
