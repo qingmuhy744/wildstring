@@ -79,7 +79,7 @@ make android-emu-stop     # 停止本机运行中的所有 Android 模拟器
 
 - **渲染模式（`ANDROID_EMU_GPU`，默认 `auto`）**：支持 `auto` / `host` / `swangle`。
   - **Ubuntu（`auto`）**：当本机可访问 NVIDIA 设备及 Vulkan/EGL 清单，且存在本地 `DISPLAY`（或唯一同 UID 的 `Xorg` 会话）并通过 X11 握手探测时，自动使用 `-gpu host` 锁定 NVIDIA 独显，并在失败时单次回退至 `swangle`；不满足条件时直接使用 `swangle`。纯 SSH 若未命中自动拾取（如多会话），可显式传入 `DISPLAY=:1 XAUTHORITY=/run/user/$(id -u)/gdm/Xauthority make android-emu`。
-  - **macOS（`auto`）**：首版在完成 Apple Silicon 实机验证前默认使用 `swangle`；在 M 系列 Mac 上可用 `make android-emu ANDROID_EMU_GPU=host` 显式试跑 Metal 硬件加速。
+  - **macOS（`auto`）**：Apple Silicon 优先用 `host`（Metal），启动尝试失败并清理后会回退一次 `swangle`。Intel Mac 默认用 `swangle`。可用 `ANDROID_EMU_GPU=swangle` 显式选择软件渲染。
 - **开窗与快照**：默认无头后台启动并传 `-no-snapshot`；本机桌面弹窗查看可追加 `ANDROID_EMU_WINDOW=1`。
 - **单实例切换与截图对齐**：若目标端口已有同名 AVD 在运行会直接复用（不会更改已运行实例的 GPU 模式）；如需仅重启单台实例切换渲染模式，执行 `adb -s emulator-5566 emu kill`（平板为 `emulator-5568`）。另 `scripts/agent_shot.sh` 会复用第一台在线设备，如需生成对齐 CI 的 `swangle` 截图，请先停掉 `host` 实例或显式以 `ANDROID_EMU_GPU=swangle` 启动。
 
