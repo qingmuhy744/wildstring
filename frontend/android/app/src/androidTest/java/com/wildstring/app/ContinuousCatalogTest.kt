@@ -436,9 +436,11 @@ class ContinuousCatalogTest {
                 compose.waitUntil(10_000) { vm.state.value.query == "许嵩" && !vm.state.value.loading }
                 compose.onNodeWithTag("catalog-search").assertTextEquals("许嵩").assertIsFocused()
                 compose.waitUntil(5_000) {
-                    androidx.core.view.ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
-                        ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+                    val insets = androidx.core.view.ViewCompat.getRootWindowInsets(compose.activity.window.decorView)
+                    val ime = androidx.core.view.WindowInsetsCompat.Type.ime()
+                    insets?.isVisible(ime) == true && insets.getInsets(ime).bottom > 0
                 }
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("alphabet-rail").fetchSemanticsNodes().isEmpty() }
                 compose.onNodeWithTag("alphabet-rail").assertDoesNotExist()
                 capture("chinese-search-editor.png")
                 compose.onNodeWithTag("catalog-search").performImeAction()

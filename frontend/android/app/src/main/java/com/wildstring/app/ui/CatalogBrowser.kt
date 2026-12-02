@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.wildstring.app.ui
 
 import com.wildstring.app.R
@@ -73,7 +73,7 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
     val playlistsById = remember(state.playlists) { state.playlists.associateBy { it.id } }
     val groups = state.browseIndex?.groups.orEmpty()
     // The keyboard leaves too little height for 28 readable letter targets.
-    val indexed = groups.isNotEmpty() && WindowInsets.ime.getBottom(LocalDensity.current) == 0
+    val indexed = groups.isNotEmpty() && !WindowInsets.isImeVisible && WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val albumGrid = state.kind == "albums"
     var jumpJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(tabReselections, state.tab) {
