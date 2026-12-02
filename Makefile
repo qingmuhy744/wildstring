@@ -129,37 +129,20 @@ android-instrumented-test: ## Run native UI tests one class per process with cla
 ANDROID_EMU_AVD ?= wildstring-phone
 ANDROID_EMU_PORT ?= 5566
 ANDROID_EMU_WINDOW ?= 0
+ANDROID_EMU_GPU ?= auto
+ANDROID_EMU_CORES ?= 4
+ANDROID_EMU_TIMEOUT ?= 180
 
 .PHONY: android-emu android-emu-pad android-emu-stop
-android-emu: ## Start/reuse Phone emulator (headless, 4 cores) and install debug APK
-	@set -euo pipefail; \
-	sdk="$(ANDROID_SDK_DIR)"; \
-	emu="$$sdk/emulator/emulator"; adb="$$sdk/platform-tools/adb"; \
-	test -x "$$emu" || { echo "Android emulator not found under ANDROID_SDK_DIR (got '$$sdk')" >&2; exit 1; }; \
-	test -x "$$adb" || { echo "adb not found under ANDROID_SDK_DIR (got '$$sdk')" >&2; exit 1; }; \
-	serial="emulator-$(ANDROID_EMU_PORT)"; \
-	"$$adb" start-server; \
-	if ! "$$adb" devices | awk 'NR > 1 && $$2 == "device" { print $$1 }' | grep -qx "$$serial"; then \
-		test -f "$$HOME/.android/avd/$(ANDROID_EMU_AVD).avd/config.ini" || { echo "AVD $(ANDROID_EMU_AVD) not found in $$HOME/.android/avd/" >&2; exit 1; }; \
-		echo "Starting AVD $(ANDROID_EMU_AVD) on $$serial (window=$(ANDROID_EMU_WINDOW))..."; \
-		nohup "$$emu" -avd "$(ANDROID_EMU_AVD)" -port "$(ANDROID_EMU_PORT)" -cores 4 \
-			-gpu swangle -no-snapshot -no-boot-anim -no-metrics \
-			$(if $(filter 1,$(ANDROID_EMU_WINDOW)),,-no-window) \
-			>"/tmp/$(ANDROID_EMU_AVD).log" 2>&1 & \
-		"$$adb" -s "$$serial" wait-for-device; \
-		deadline=$$((SECONDS + 180)); \
-		while [ "$$SECONDS" -lt "$$deadline" ]; do \
-			if [ "$$("$$adb" -s "$$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && \
-				"$$adb" -s "$$serial" shell am get-started-user-state 0 2>/dev/null | tr -d '\r' | grep -qx RUNNING_UNLOCKED && \
-				"$$adb" -s "$$serial" shell pm path android >/dev/null 2>&1; then \
-				break; \
-			fi; \
-			sleep 2; \
-		done; \
-		"$$adb" -s "$$serial" shell pm path android >/dev/null 2>&1 || { echo "AVD $(ANDROID_EMU_AVD) did not become ready within 180s; see /tmp/$(ANDROID_EMU_AVD).log" >&2; exit 1; }; \
-		"$$adb" -s "$$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true; \
-		"$$adb" -s "$$serial" shell input keyevent 82 >/dev/null 2>&1 || true; \
-	fi
+android-emu: ## Start/reuse Phone emulator (headless, auto GPU, 4 cores) and install debug APK
+	@$(PYTHON) scripts/android_emu.py \
+		--sdk-dir "$(ANDROID_SDK_DIR)" \
+		--avd "$(ANDROID_EMU_AVD)" \
+		--port "$(ANDROID_EMU_PORT)" \
+		--gpu "$(ANDROID_EMU_GPU)" \
+		--window "$(ANDROID_EMU_WINDOW)" \
+		--cores "$(ANDROID_EMU_CORES)" \
+		--timeout "$(ANDROID_EMU_TIMEOUT)"
 	$(ANDROID) :app:assembleDebug
 	@"$(ANDROID_SDK_DIR)/platform-tools/adb" -s "emulator-$(ANDROID_EMU_PORT)" install -r -t -g frontend/android/app/build/outputs/apk/debug/app-debug.apk
 	@"$(ANDROID_SDK_DIR)/platform-tools/adb" -s "emulator-$(ANDROID_EMU_PORT)" shell am start -n com.wildstring.app.dev/com.wildstring.app.MainActivity
