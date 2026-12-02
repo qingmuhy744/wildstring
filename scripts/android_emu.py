@@ -754,6 +754,11 @@ def _make_log_path(log_dir: Path, avd: str, gpu: str, attempt: int) -> Path:
     return log_dir / f"wildstring-emu-{avd}-{stamp}-{pid}-try{attempt}-{gpu}.log"
 
 
+def is_executable_file(path: Path) -> bool:
+    """Return True when path is an existing executable file."""
+    return path.is_file() and os.access(path, os.X_OK)
+
+
 def run_launcher(args: argparse.Namespace) -> int:
     """Validate inputs, reuse or launch emulator, and handle bounded fallback."""
     if not args.sdk_dir or not args.avd or args.port is None:
@@ -771,12 +776,12 @@ def run_launcher(args: argparse.Namespace) -> int:
     sdk_dir = Path(args.sdk_dir)
     emulator_bin = sdk_dir / "emulator" / "emulator"
     adb_bin = sdk_dir / "platform-tools" / "adb"
-    if not (emulator_bin.is_file() and os.access(emulator_bin, os.X_OK)):
+    if not is_executable_file(emulator_bin):
         print(
             f"Android emulator not found under ANDROID_SDK_DIR (got '{sdk_dir}')", file=sys.stderr
         )
         return 1
-    if not (adb_bin.is_file() and os.access(adb_bin, os.X_OK)):
+    if not is_executable_file(adb_bin):
         print(f"adb not found under ANDROID_SDK_DIR (got '{sdk_dir}')", file=sys.stderr)
         return 1
 
