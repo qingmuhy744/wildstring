@@ -75,12 +75,12 @@ def _create_fake_xorg(
 
     x11_dir = tmp_path / "x11"
     x11_dir.mkdir(parents=True)
-    for sock_name in sockets:
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            sock.bind(str(x11_dir / sock_name))
-        finally:
-            sock.close()
+    # macOS pytest temporary paths can exceed the Unix socket address limit.
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.chdir(x11_dir)
+        for sock_name in sockets:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.bind(sock_name)
     return proc_root, x11_dir, auth_file
 
 
@@ -231,16 +231,29 @@ def test_linux_auto_missing_nvidia_or_non_local_display(monkeypatch: pytest.Monk
     assert "non-local" in remote.reason
 
 
-def test_macos_auto_and_explicit_host() -> None:
-    auto_plan = android_emu.resolve_gpu_plan("auto", platform="darwin", base_env={})
-    assert auto_plan.selected_gpu == "swangle"
-    assert auto_plan.allow_fallback is False
-    assert auto_plan.env_overrides == {}
+@pytest.mark.parametrize(
+    ("architecture", "requested", "selected", "fallback"),
+    [
+        ("arm64", "auto", "host", True),
+        ("x86_64", "auto", "swangle", False),
+        ("arm64", "host", "host", False),
+        ("arm64", "swangle", "swangle", False),
+    ],
+)
+def test_macos_gpu_plan(
+    monkeypatch: pytest.MonkeyPatch,
+    architecture: str,
+    requested: str,
+    selected: str,
+    fallback: bool,
+) -> None:
+    monkeypatch.setattr(android_emu, "machine", lambda: architecture)
 
-    host_plan = android_emu.resolve_gpu_plan("host", platform="darwin", base_env={})
-    assert host_plan.selected_gpu == "host"
-    assert host_plan.allow_fallback is False
-    assert host_plan.env_overrides == {}
+    plan = android_emu.resolve_gpu_plan(requested, platform="darwin", base_env={})
+
+    assert plan.selected_gpu == selected
+    assert plan.allow_fallback is fallback
+    assert plan.env_overrides == {}
 
 
 def test_explicit_swangle_and_linux_host(monkeypatch: pytest.MonkeyPatch) -> None:

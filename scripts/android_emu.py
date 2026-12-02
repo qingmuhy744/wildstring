@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from platform import machine
 
 NVIDIA_DEVICE = Path("/dev/nvidia0")
 NVIDIA_VULKAN_ICD = Path("/usr/share/vulkan/icd.d/nvidia_icd.json")
@@ -260,12 +261,20 @@ def resolve_gpu_plan(
 
     # requested_gpu == "auto"
     if platform == "darwin":
+        if machine() == "arm64":
+            return GpuPlan(
+                requested_gpu="auto",
+                selected_gpu="host",
+                env_overrides={},
+                allow_fallback=True,
+                reason="Apple Silicon Metal",
+            )
         return GpuPlan(
             requested_gpu="auto",
             selected_gpu="swangle",
             env_overrides={},
             allow_fallback=False,
-            reason="macOS auto defaults to swangle (pass ANDROID_EMU_GPU=host to test Metal)",
+            reason="non-arm64 macOS defaults to swangle",
         )
 
     if not platform.startswith("linux"):
