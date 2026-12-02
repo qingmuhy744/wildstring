@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -34,6 +35,8 @@ NVIDIA_ENV_DEFAULTS: dict[str, str] = {
 }
 HEADLESS_SWANGLE_UNSET_VARS: tuple[str, ...] = ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY")
 
+# Benign upstream warnings such as "Your GPU cannot be used for hardware rendering"
+# are intentionally excluded so RTX 5060 and similar drivers do not false-fail.
 FATAL_RENDERER_MARKERS: tuple[str, ...] = ("Could not start renderer",)
 CONFIG_OR_LOCK_MARKERS: tuple[str, ...] = (
     "PANIC: Unknown AVD name",
@@ -41,7 +44,6 @@ CONFIG_OR_LOCK_MARKERS: tuple[str, ...] = (
     "cannot acquire lock",
     "failed to lock",
 )
-IGNORED_GPU_WARNINGS: tuple[str, ...] = ("Your GPU cannot be used for hardware rendering",)
 
 LOCAL_DISPLAY_RE = re.compile(r"^:[0-9]+(?:\.[0-9]+)?$")
 XORG_DISPLAY_ARG_RE = re.compile(r"^:([0-9]+)$")
@@ -506,13 +508,11 @@ def terminate_process_group(proc: subprocess.Popen[bytes], port: int) -> bool:
     """Terminate the launched emulator process group and verify ports are released."""
     pgid = proc.pid
     if proc.poll() is None:
-        try:
+        with suppress(OSError):
             if os.name == "posix":
                 os.killpg(pgid, signal.SIGTERM)
             else:
                 proc.terminate()
-        except OSError:
-            pass
         term_deadline = time.monotonic() + 5.0
         while time.monotonic() < term_deadline:
             if proc.poll() is not None and not is_process_group_alive(pgid):
@@ -520,24 +520,18 @@ def terminate_process_group(proc: subprocess.Popen[bytes], port: int) -> bool:
             time.sleep(0.2)
 
     if proc.poll() is None or is_process_group_alive(pgid):
-        try:
+        with suppress(OSError):
             if os.name == "posix":
                 os.killpg(pgid, signal.SIGKILL)
             else:
                 proc.kill()
-        except OSError:
-            pass
 
     if proc.poll() is None:
-        try:
+        with suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=3.0)
-        except subprocess.TimeoutExpired:
-            pass
     else:
-        try:
+        with suppress(subprocess.SubprocessError):
             proc.wait(timeout=1.0)
-        except subprocess.SubprocessError:
-            pass
 
     release_deadline = time.monotonic() + 5.0
     while time.monotonic() < release_deadline:
