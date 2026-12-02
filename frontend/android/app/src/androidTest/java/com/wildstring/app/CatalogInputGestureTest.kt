@@ -72,7 +72,13 @@ class CatalogInputGestureTest {
     private fun awaitKeyboard(view: View, visible: Boolean) {
         compose.waitUntil(10_000) {
             compose.runOnIdle {
-                ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == visible
+                val insets = ViewCompat.getRootWindowInsets(view) ?: return@runOnIdle false
+                val ime = WindowInsetsCompat.Type.ime()
+                if (visible) {
+                    insets.isVisible(ime) && insets.getInsets(ime).bottom > 0
+                } else {
+                    !insets.isVisible(ime) && insets.getInsets(ime).bottom == 0
+                }
             }
         }
     }
@@ -85,9 +91,11 @@ class CatalogInputGestureTest {
             CatalogSearch(query) { query = it }
         } }
         compose.onNodeWithTag("catalog-search").performClick()
+        awaitKeyboard(inputView, visible = true)
         val connection = compose.runOnIdle { requireNotNull(inputView.onCreateInputConnection(EditorInfo())) }
         compose.runOnIdle { connection.setComposingText("许嵩", 1) }
         compose.onNodeWithTag("catalog-search").performImeAction()
+        awaitKeyboard(inputView, visible = false)
         compose.runOnIdle { assertEquals("许嵩", query) }
         compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
         compose.onNodeWithTag("catalog-search").performTextInput("Rock")
