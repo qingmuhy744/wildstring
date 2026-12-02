@@ -74,6 +74,6 @@ Release 正文记录容器 manifest 摘要。首次推送后需要核对 GHCR �
 
 用户从 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) 直接下载 APK，无需解压 Actions artifact。Android 8.0 起可安装；默认使用系统信任的 HTTPS；客户端可逐线路显式允许 HTTP，但服务器 `https_only` 策略仍会拒绝 HTTP API／MCP 请求，见 [连接契约](../contracts/server-connections.md)。后续同一包名、同一发布密钥并递增 versionCode 后可覆盖升级。
 
-开发测试包从 **Actions → Android APK → Artifacts → wildstring-android-debug** 下载并解压，附件包含 APK、校验和与 Dev 公开证书指纹。切换到固定签名之前的临时签名 Dev 包通常需先卸载一次；卸载会清除该 Dev 应用的本机数据，之后的固定签名包可覆盖安装。Dev 签名不代替正式发布签名。实施与验收见 [Dev 签名方案](plans/android-dev-signing.md)。
+开发测试包从 **Actions → Android APK → Artifacts → wildstring-android-debug** 下载并解压，附件包含 APK、校验和与 Dev 公开证书指纹。切换到固定签名之前的临时签名 Dev 包通常需先卸载一次；卸载会清除该 Dev 应用的本机数据，之后的固定签名包可覆盖安装。Dev 签名不代替正式发布签名。历史实施与验收见 [Dev 签名方案](https://github.com/qingmuhy744/wildstring/blob/5211e884a567c7f8dbf2815fd919d6358a828ace/docs/plans/android-dev-signing.md)。
 
 手机和平板截图由 `UiAutomation.takeScreenshot()` 写入 AGP `additionalTestOutputDir`，测试卸载前取回；对应报告保留 14 天。发布 APK 的安装检查另外上传真实连接页截图。夹具只存在于独立测试 APK 中。模拟器通过不代表真机省电、后台兼容和全部音频编码均已验收。

@@ -22,7 +22,7 @@
 
 ## 电台书架与存储扩展
 
-[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库；当前实现方案状态见[电台自托管书架方案](../plans/self-hosted-bookshelf.md)。
+[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对；macOS 与 iOS 原生书架界面留待后续批次。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.3](../releases/v0.9.0-alpha.3.md) 发布说明。
 
 ## 首版范围与验收
 
