@@ -105,12 +105,14 @@ export function BookAlignmentNotice({
   onAlign,
   onDismiss,
   disabled,
+  dismissLabel,
 }: {
   source: 'reading' | 'listening';
   progress: CarrierProgress;
   onAlign: () => void;
   onDismiss: () => void;
   disabled?: boolean;
+  dismissLabel?: string;
 }) {
   const { t } = useTranslation();
   return (
@@ -126,7 +128,7 @@ export function BookAlignmentNotice({
           {t('bookshelf.alignJump')}
         </button>
         <button type="button" onClick={onDismiss}>
-          {t('bookshelf.alignIgnore')}
+          {dismissLabel ?? t('bookshelf.alignIgnore')}
         </button>
       </div>
     </div>
@@ -290,6 +292,7 @@ function useCheckpoint<T>(
     (fields: T, completed = false, onSaved?: () => void) => {
       const current = session.current;
       if (!path || !current.ready || current.blocked) return;
+      const onCommit = commit.current;
       const sequence = ++current.sequence;
       const intent = current.intent;
       current.intent = 'resume';
@@ -309,7 +312,7 @@ function useCheckpoint<T>(
             }),
           });
           current.version = value.version;
-          commit.current?.();
+          onCommit?.();
           if (session.current === current) {
             setError((previous) => (previous?.kind === 'save' ? null : previous));
             onSaved?.();
@@ -1908,11 +1911,12 @@ export function audioRemainingMs(chapters: AudioChapter[], index: number, positi
 
 interface AudioAlignment {
   position: number;
-  onSaved: () => void;
+  onSaved?: () => void;
 }
 
 export interface BookAudioSession {
   book: Book | null;
+  savedProgress: { bookId: string } | null;
   chapters: AudioChapter[] | null;
   current: AudioChapter | undefined;
   audioReady: boolean;
@@ -1964,6 +1968,7 @@ export function useBookAudioSession({
 }): BookAudioSession {
   const audio = useRef<HTMLAudioElement>(null);
   const [book, setBook] = useState<Book | null>(null);
+  const [savedProgress, setSavedProgress] = useState<{ bookId: string } | null>(null);
   const [chapters, setChapters] = useState<AudioChapter[] | null>(null);
   const [index, setIndex] = useState(0);
   const [rate, setRate] = useState(1);
@@ -2000,6 +2005,9 @@ export function useBookAudioSession({
     },
     book?.listening_progress?.completed ? 'restart' : 'resume',
     restartRevision,
+    () => {
+      if (book) setSavedProgress({ bookId: book.id });
+    },
   );
 
   useEffect(() => {
@@ -2026,6 +2034,7 @@ export function useBookAudioSession({
     setTimer(0);
     setManualStart(false);
     setBook(null);
+    setSavedProgress(null);
     setChapters(null);
   }, [userId]);
 
@@ -2267,6 +2276,7 @@ export function useBookAudioSession({
 
   return {
     book,
+    savedProgress,
     chapters,
     current,
     audioReady,

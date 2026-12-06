@@ -437,6 +437,9 @@ class BookshelfRealBackendTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithTag("book-audio-player").fetchSemanticsNodes().isEmpty()
             }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText(uiString(R.string.books_continue_listening_action)).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText(uiString(R.string.books_back)).performClick()
             compose.onNodeWithTag("nav-search").performClick()
             compose.onNodeWithTag("book-mini-player").assertIsDisplayed()

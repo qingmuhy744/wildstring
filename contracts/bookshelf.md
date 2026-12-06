@@ -153,7 +153,7 @@ Web 提供双栏章节与音轨管理器，窄屏使用「章节 / 音轨」标�
 
 书目列表和详情返回同一份账号级状态。没有已存档的载体时，对应摘要为 `null`。`progress_status` 为 `unread`、`in_progress` 或 `finished`，`resume_kind` 为最近进行中的 `reading`、`listening` 或 `null`。阅读摘要 `reading_progress` 包含 `spine_index`、`chapter_title`、`overall_ratio`、`completed`、`updated_at`。有声摘要 `listening_progress` 包含 `chapter_index`、`chapter_title`、`chapter_position_ms`、`book_position_ms`、`total_duration_ms`、`overall_ratio`、`playback_rate`、`completed`、`updated_at`。
 
-Web 在另一个载体有较新且明显不同的位置时提供对齐操作。按章节标题或序号匹配，匹配不到的情况下按全书比例估算。用户选择跳转时写入目标载体的新进度。
+Web 在另一个载体有较新且明显不同的位置时提供对齐操作。详情打开后，收听操作在用户点击时才展示选择。按章节标题或序号匹配，匹配不到的情况下按全书比例估算。用户选择跳转时写入目标载体的新进度。
 
 批注颜色支持 `amber`、`terracotta`、`sage`、`stone` 和六位十六进制色 `#rrggbb`。服务端将十六进制颜色保存为小写，拒绝其他写法。客户端编辑既有批注时默认保留其颜色。Android 选中文字后在选区旁显示复制、四色高亮和写批注操作。
 

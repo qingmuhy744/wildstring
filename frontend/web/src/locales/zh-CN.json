@@ -2842,6 +2842,7 @@
     "alignReading": "电子书已读到「{{chapter}}」（约 {{percent}}%）",
     "alignListening": "有声书已听到「{{chapter}}」（约 {{percent}}%）",
     "alignJump": "跳到对应位置",
+    "keepListeningPosition": "沿用收听进度",
     "alignIgnore": "忽略",
     "customColor": "自定义高亮颜色",
     "applyCustomColor": "应用自定义颜色",

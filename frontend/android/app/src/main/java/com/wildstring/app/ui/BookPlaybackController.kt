@@ -477,6 +477,7 @@ internal class BookPlaybackController(
         if (
             !forceReload &&
             !current.syncConflict &&
+            book.listeningProgress?.completed != true &&
             current.book?.id == book.id &&
             !current.loading &&
             current.error == null &&
@@ -511,7 +512,7 @@ internal class BookPlaybackController(
                 if (epoch != loadEpoch || profile != repository.session.cacheScope()) return@launch
                 if (chapters.isEmpty()) throw IOException("No audiobook chapters")
 
-                val intent = if (book.progressStatus == "finished") "restart" else "resume"
+                val intent = if (book.listeningProgress?.completed == true) "restart" else "resume"
                 val sync = BookSync(repository, book.id, "listening", initialIntent = intent)
                 val checkpoint = sync.load()
                 if (epoch != loadEpoch || profile != repository.session.cacheScope()) return@launch
@@ -519,11 +520,11 @@ internal class BookPlaybackController(
                     repository.bookSyncConflict.value = null
                 }
 
-                val initialChapter = if (checkpoint.version == 0) chapters.nextAudioChapter(-1)?.index else null
+                val initialChapter = if (checkpoint.version == 0 || intent == "restart") chapters.nextAudioChapter(-1)?.index else null
                 val startIndex = (targetChapterIndex ?: initialChapter ?: checkpoint.chapter).coerceIn(0, chapters.lastIndex)
                 val startChapter = chapters[startIndex]
                 val maxDur = startChapter.resolvedDurationMs
-                val startPosMs = if (targetChapterIndex != null) 0L else checkpoint.position.coerceIn(0L, maxDur)
+                val startPosMs = if (targetChapterIndex != null || intent == "restart") 0L else checkpoint.position.coerceIn(0L, maxDur)
                 val resolvedSpeed = BOOK_PLAYBACK_RATES.minByOrNull {
                     abs(it - (if (checkpoint.speed > 0f) checkpoint.speed else 1f))
                 } ?: 1f
