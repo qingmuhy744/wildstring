@@ -57,6 +57,8 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   await expect(page.locator('.podcast-card')).toHaveCount(1);
   await page.getByRole('button', { name: '← 返回电台列表', exact: true }).click();
+  await expect(page).toHaveURL('/?view=podcasts');
+  await expect(page.locator('.podcast-meta-card')).toHaveCount(0);
   await open(page, 'publisher-second', '同出品方节目测试');
   await page.getByRole('button', { name: '确认出品方', exact: true }).click();
   await dialog.getByLabel('选择出品方', { exact: true }).selectOption(publisher.id);
@@ -75,6 +77,18 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await page.screenshot({ path: `../../artifacts/publisher-${theme}-${info.project.name}.png` });
   }
+  const detailUrl = '**/api/v1/podcasts/publisher-second';
+  await page.route(detailUrl, () => {});
+  const detailRequested = page.waitForRequest(detailUrl);
+  await page.locator('.podcast-card').filter({ hasText: '同出品方节目测试' }).click();
+  const pendingDetail = await detailRequested;
+  const detailCanceled = page.waitForEvent('requestfailed', (request) => request === pendingDetail);
+  await page.getByRole('button', { name: `← 返回${name}`, exact: true }).click();
+  await detailCanceled;
+  await page.unroute(detailUrl);
+  await expect(page).toHaveURL(`/?view=podcasts&publisher=${publisher.id}`);
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expect(page.locator('.podcast-meta-card')).toHaveCount(0);
   await open(page, 'publisher-second', '同出品方节目测试');
   await page.getByRole('button', { name: '修改出品方归属', exact: true }).click();
   await page.screenshot({ path: `../../artifacts/publisher-editor-dark-${info.project.name}.png` });
