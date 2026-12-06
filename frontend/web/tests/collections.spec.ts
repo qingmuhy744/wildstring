@@ -335,3 +335,48 @@ test('播客加载失败提供重试，成功空列表才显示空状态', async
   await expect(station.getByRole('alert')).toHaveCount(0);
   await expect(station.locator('.podcasts-empty-state')).toBeVisible();
 });
+
+test('提交搜索和专辑详情加载各写入一条历史', async ({ page }) => {
+  await login(page);
+  const initialUrl = page.url();
+  const historyLength = () => page.evaluate(() => history.length);
+  const initialLength = await historyLength();
+  await page.getByRole('searchbox', { name: '搜索曲库', exact: true }).fill('晴天');
+  await page.getByRole('button', { name: '搜索', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]q=/);
+  await expect(page.getByRole('table')).toContainText('晴天测试曲');
+  expect(await historyLength()).toBe(initialLength + 1);
+  const searchUrl = page.url();
+
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const albumDetails = /\/api\/v1\/albums\/[^?]+\?include_unavailable=true$/;
+  await page.route(
+    albumDetails,
+    async (route) => {
+      const response = await route.fetch();
+      await pending;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const fetched = page.waitForResponse(albumDetails);
+  try {
+    await page.getByRole('button', { name: '查看所属专辑 合成测试专辑', exact: true }).click();
+    await expect(page).toHaveURL(/[?&]album=/);
+    expect(await historyLength()).toBe(initialLength + 2);
+  } finally {
+    release();
+  }
+  expect((await fetched).ok()).toBe(true);
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
+  expect(await historyLength()).toBe(initialLength + 2);
+  await page.goBack();
+  await expect(page).toHaveURL(searchUrl);
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
+  await page.goBack();
+  await expect(page).toHaveURL(initialUrl);
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
+});

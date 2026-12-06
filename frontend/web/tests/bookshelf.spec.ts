@@ -242,6 +242,11 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
     await reader.getByLabel('自定义高亮颜色').fill('#892543');
     await reader.getByRole('button', { name: '保存', exact: true }).click();
     await expect(reader.locator('mark[data-color="#892543"]')).toHaveText('午后正文。');
+    const detailReads: string[] = [];
+    await page.route(`**${prefix}`, (route) => {
+      if (route.request().method() === 'GET') detailReads.push(route.request().url());
+      return route.continue();
+    });
     await reader.getByRole('button', { name: '下一章' }).click();
     await expect(reader.getByRole('article')).toContainText('夜间正文。');
     await expect
@@ -250,6 +255,8 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
           (await (await page.request.get(prefix + '/reading-progress')).json()).spine_index,
       )
       .toBe(2);
+    expect(detailReads).toHaveLength(0);
+    await page.unroute(`**${prefix}`);
     await reader.getByRole('button', { name: '返回书籍' }).click();
     const audioHint = page.locator('.book-align-notice');
     await expect(audioHint).toHaveCount(0);
@@ -2102,4 +2109,68 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
   } finally {
     await rm(source, { recursive: true, force: true });
   }
+});
+
+test('混合返回历史依次恢复书架、设置、节目和出版方', async ({ page }, info) => {
+  await login(page);
+  const title = `混合历史 ${info.project.name}`;
+  const { id } = await uploadReaderFixture(page, title);
+  const publisher = { id: 'history-publisher', name: '历史测试出品方' };
+  const show = {
+    id: 'history-show',
+    title: '历史测试节目',
+    author: '测试',
+    description: '',
+    cover_url: '',
+    total_episodes: 0,
+    downloaded_episodes: 0,
+    unplayed_episodes: 0,
+    followed: true,
+    publisher,
+  };
+  await page.route('**/api/v1/podcasts?followed=true', (route) => route.fulfill({ json: [show] }));
+  await page.route('**/api/v1/podcasts/history-show', (route) =>
+    route.fulfill({ json: { podcast: show, episodes: [] } }),
+  );
+  await page.route('**/api/v1/podcasts/publishers/history-publisher', (route) =>
+    route.fulfill({ json: { publisher, podcasts: [show] } }),
+  );
+
+  await section(page, '书架');
+  await expect(page).toHaveURL(/\/\?view=books$/);
+  const book = page.locator('.bookshelf-grid').getByRole('button', { name: new RegExp(title) });
+  await book.click();
+  const detailUrl = new RegExp(`/\\?view=books&book=${id}$`);
+  await expect(page).toHaveURL(detailUrl);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await page.getByRole('button', { name: '个人设置', exact: true }).click();
+  await expect(page).toHaveURL(/\/\?view=books&settings=1$/);
+  await expect(page.getByRole('heading', { name: '个人设置' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(detailUrl);
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/\?view=books$/);
+  await expect(book).toBeVisible();
+
+  await section(page, '播客');
+  await expect(page).toHaveURL(/\/\?view=podcasts$/);
+  const showCard = page.locator('.podcast-card').filter({ hasText: show.title });
+  await showCard.click();
+  await expect(page).toHaveURL(/\/\?view=podcasts&show=history-show$/);
+  const showHeading = page
+    .locator('.podcast-meta-card')
+    .getByRole('heading', { name: show.title, exact: true });
+  await expect(showHeading).toBeVisible();
+  await page.getByRole('button', { name: publisher.name, exact: true }).click();
+  await expect(page).toHaveURL(/\/\?view=podcasts&publisher=history-publisher$/);
+  await expect(page.locator('.podcast-publisher-page')).toBeVisible();
+  await expect(showHeading).toBeHidden();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/\?view=podcasts&show=history-show$/);
+  await expect(showHeading).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/\?view=podcasts$/);
+  await expect(showCard).toBeVisible();
+  await expect(page.locator('.app-shell')).toBeVisible();
 });

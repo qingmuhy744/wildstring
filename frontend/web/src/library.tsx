@@ -816,7 +816,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     if (previous) window.history.pushState(state, '', catalogPath);
     else window.history.replaceState({ ...state, workspaceDetail: false }, '');
     catalogEntry.current = entry;
-  });
+  }, [catalogPath, album, managementTab, settingsLocation, navigation, user.id]);
   useEffect(() => {
     // The list restores its own scroll after the catalog window has rendered.
     const previousRestoration = window.history.scrollRestoration;
