@@ -268,11 +268,11 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   await expect(migrate).toHaveCount(0);
   await expect(panel.getByText(source, { exact: true })).toHaveCount(0);
   await capture(page, info, 'books-librarian', panel);
-  await page.route(bookList, (route) => route.fulfill({ json: { items: [] } }), { times: 1 });
+  await page.route(bookList, (route) => route.fulfill({ json: { items: [] } }));
   await page.reload();
-  await manageTab(page, '书库与存储');
   await expect(panel.getByText('当前账号没有可访问的书库，请联系所有者授权。')).toBeVisible();
   await capture(page, info, 'books-no-access', panel);
+  await page.unroute(bookList);
 });
 
 test('音乐库详情保持浏览范围，目录只在初始 404 回退，显式跳转选中目标库', async ({

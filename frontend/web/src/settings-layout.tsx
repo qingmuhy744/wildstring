@@ -13,6 +13,7 @@ export function SettingsLayout({
   title,
   categories,
   selected,
+  showCategoryHeading = true,
   onSelect,
   onBack,
   children,
@@ -20,6 +21,7 @@ export function SettingsLayout({
   title: string;
   categories: SettingsCategory[];
   selected: string | null;
+  showCategoryHeading?: boolean;
   onSelect: (id: string | null) => void;
   onBack: () => void;
   children: ReactNode;
@@ -79,9 +81,11 @@ export function SettingsLayout({
             ))}
           </nav>
           <section className="settings-content" aria-label={category.label}>
-            <header className="settings-content-heading">
-              <h2>{category.label}</h2>
-            </header>
+            {showCategoryHeading && (
+              <header className="settings-content-heading">
+                <h2>{category.label}</h2>
+              </header>
+            )}
             {children}
           </section>
         </div>

@@ -189,12 +189,14 @@ data class BookAnnotationSyncEntity(val owner: String, val bookId: String, val a
 
 @Dao
 interface BookshelfDao {
-    @Query("SELECT * FROM bookshelf_books WHERE owner = :owner ORDER BY bookId")
+    @Query("SELECT * FROM bookshelf_books WHERE owner = :owner ORDER BY rowid")
     suspend fun books(owner: String): List<BookEntity>
     @Query("DELETE FROM bookshelf_books WHERE owner = :owner")
     suspend fun clearBooks(owner: String)
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveBooks(books: List<BookEntity>)
+    @Query("UPDATE bookshelf_books SET payload = :payload WHERE owner = :owner AND bookId = :bookId")
+    suspend fun updateBook(owner: String, bookId: String, payload: String)
     @Transaction
     suspend fun replaceBooks(owner: String, books: List<BookEntity>) {
         clearBooks(owner)

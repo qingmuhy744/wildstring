@@ -26,10 +26,7 @@ async function clean(page: Page, prefix: string) {
       });
 }
 async function tab(page: Page, name: string) {
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name, exact: true })
-    .click();
+  await section(page, name === '歌曲' ? '全部歌曲' : name);
 }
 async function create(page: Page, name: string, smart = false) {
   await tab(page, '歌单');
@@ -50,7 +47,10 @@ test('艺人入口、歌曲与专辑交集、播放和手机布局', async ({ pa
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
   await expect(page.getByRole('table')).toContainText('晴天测试曲');
   await expect(page.getByRole('table')).not.toContainText('夜晚测试曲');
-  await tab(page, '专辑');
+  await page
+    .getByRole('group', { name: '曲库显示方式' })
+    .getByRole('button', { name: '专辑', exact: true })
+    .click();
   const album = page.getByRole('button', { name: '打开专辑 合成测试专辑', exact: true });
   await expect(album).toContainText('1 首');
   await album.click();
@@ -321,4 +321,17 @@ test('浏览器返回和前进保留曲库工作区', async ({ page }) => {
   await page.goForward();
   await expect(page).toHaveURL(/[?&]album=/);
   await expect(page.locator('.library.is-album')).toBeVisible();
+});
+
+test('播客加载失败提供重试，成功空列表才显示空状态', async ({ page }) => {
+  await login(page);
+  await page.route('**/api/v1/podcasts?followed=true', (route) => route.abort('failed'));
+  await section(page, '播客');
+  const station = page.locator('.podcasts-page');
+  await expect(station.getByRole('alert')).toContainText('订阅列表未能加载');
+  await expect(station.locator('.podcasts-empty-state')).toHaveCount(0);
+  await page.unroute('**/api/v1/podcasts?followed=true');
+  await station.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(station.getByRole('alert')).toHaveCount(0);
+  await expect(station.locator('.podcasts-empty-state')).toBeVisible();
 });

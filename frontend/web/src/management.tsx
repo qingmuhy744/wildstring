@@ -511,6 +511,7 @@ export function Management({
         title={t('management.title')}
         categories={groups}
         selected={group?.id ?? null}
+        showCategoryHeading={false}
         onSelect={(id) => setTab(id ? groups.find((item) => item.id === id)!.tabs[0].id : 'home')}
         onBack={onBack}
       >

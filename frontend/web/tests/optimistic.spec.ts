@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { login, manageTab, personalCategory, test } from './helpers';
+import { login, manageTab, personalCategory, test, section } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
 
 test('收藏在响应前反馈，失败回退，阻止重复提交并可重试', async ({ page }) => {
@@ -77,10 +77,7 @@ test('歌单移除即时显示，延迟失败恢复原顺序', async ({ page }, 
   });
   try {
     await page.getByRole('button', { name: /刷新曲库/ }).click();
-    await page
-      .getByRole('group', { name: '曲库显示方式' })
-      .getByRole('button', { name: '歌单', exact: true })
-      .click();
+    await section(page, '歌单');
     await page.getByRole('button', { name: `打开歌单 ${list.name}`, exact: true }).click();
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
     await page.route(`**/api/v1/playlists/${list.id}/tracks/**`, async (route) => {

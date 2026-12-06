@@ -383,9 +383,14 @@
   min-height: 40px;
   display: grid;
   place-items: center;
-  background: #181614bb;
-  color: #f6ecda;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 50%;
+}
+.playlist-tile .playlist-menu-trigger:hover {
+  background: var(--nav-active);
+  color: var(--text);
 }
 .playlist-context {
   position: fixed;

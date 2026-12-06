@@ -69,12 +69,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 
-private val PRESET_FEEDS = listOf(
-    "声东击西" to "https://etw.fm/rss",
-    "疯投圈" to "https://crazy.capital/feed",
-    "NPR News" to "https://feeds.npr.org/500005/podcast.xml",
-)
-
 private fun podcastDescription(raw: String): String =
     HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT)
         .toString()
@@ -127,7 +121,6 @@ fun PodcastChannelPage(
     }
     val detailLoading = browser.owner != owner || (selectedId != null &&
         (selectedId !in browser.loadedDetails || selectedId in browser.loadingDetails))
-    var showSubscribeDialog by remember(owner) { mutableStateOf(false) }
     var exploring by remember(owner) { mutableStateOf(false) }
     var showQueueSheet by remember(owner) { mutableStateOf(false) }
     var autoDownloadPodcast by remember(owner) { mutableStateOf<PodcastSummary?>(null) }
@@ -176,7 +169,6 @@ fun PodcastChannelPage(
                                 loading = loading,
                                 loadError = browser.listError.takeIf { browser.owner == owner },
                                 onSelect = { vm.openPodcast(it.id) },
-                                onAddClick = { exploring = true },
                                 onExplore = { exploring = true },
                                 onRefreshAll = {
                                     vm.podcastBrowser.reloadList(synchronize = false)
@@ -310,26 +302,6 @@ fun PodcastChannelPage(
                 vm.podcastBrowser.reloadList(synchronize = false)
                 vm.openPodcast(id)
             }
-        }
-        if (showSubscribeDialog) {
-            SubscribePodcastDialog(
-                onDismiss = { showSubscribeDialog = false },
-                onConfirm = { url ->
-                    showSubscribeDialog = false
-                    scope.launch {
-                        try {
-                            val detail = vm.repository.subscribePodcast(url)
-                            if (owner != vm.repository.session.cacheScope()) return@launch
-                            vm.podcastBrowser.remember(detail)
-                            vm.openPodcast(detail.podcast.id)
-                            vm.notify(AppLanguage.string(R.string.pod_scr_added_and_followed, detail.podcast.title))
-                        } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) {
-                            vm.notify(AppLanguage.string(R.string.pod_scr_subscribe_failed, friendlyError(e)))
-                        }
-                    }
-                },
-            )
         }
         if (showQueueSheet) {
             PodcastUnifiedQueueSheet(
@@ -839,7 +811,6 @@ private fun PodcastListView(
     loading: Boolean,
     loadError: String?,
     onSelect: (PodcastSummary) -> Unit,
-    onAddClick: () -> Unit,
     onExplore: () -> Unit,
     onRefreshAll: () -> Unit,
     onDelete: (PodcastSummary) -> Unit,
@@ -860,9 +831,9 @@ private fun PodcastListView(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            FilledTonalIconButton(
+            if (podcasts.isNotEmpty() || loading || loadError != null) FilledTonalIconButton(
                 onClick = onExplore,
-                modifier = Modifier.size(40.dp).testTag("podcast-open-explore"),
+                modifier = Modifier.size(48.dp).testTag("podcast-open-explore"),
             ) {
                 Icon(
                     if (canAdd) Icons.Default.Add else Icons.Default.Search,
@@ -897,7 +868,7 @@ private fun PodcastListView(
                 if (podcasts.isEmpty() && !loading && loadError == null) item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.pod_scr_no_followed_shows_yet))
-                        TextButton(onExplore) { Text(if (canAdd) stringResource(R.string.pod_scr_explore_or_add) else stringResource(R.string.pod_scr_explore_trending)) }
+                        TextButton(onExplore, Modifier.testTag("podcast-open-explore")) { Text(if (canAdd) stringResource(R.string.pod_scr_explore_or_add) else stringResource(R.string.pod_scr_explore_trending)) }
                     }
                 }
                 items(podcasts, key = { it.id }) { podcast ->
@@ -1712,61 +1683,4 @@ private fun formatDuration(seconds: Int): String {
     } else {
         String.format("%02d:%02d", m, s)
     }
-}
-
-@Composable
-private fun SubscribePodcastDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    var url by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.pod_scr_subscribe_dialog_title)) },
-        text = {
-            Column {
-                Text(stringResource(R.string.pod_scr_subscribe_dialog_hint), style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text(stringResource(R.string.pod_scr_rss_address_label)) },
-                    placeholder = { Text("https://example.com/feed.xml") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = stringResource(R.string.pod_scr_quick_add_featured),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PRESET_FEEDS.forEach { (name, presetUrl) ->
-                        SuggestionChip(
-                            onClick = { url = presetUrl },
-                            label = { Text(name, fontSize = 12.sp) },
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(url.trim()) },
-                enabled = url.isNotBlank(),
-            ) {
-                Text(stringResource(R.string.pod_scr_subscribe_btn))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.pod_scr_cancel_btn))
-            }
-        },
-    )
 }

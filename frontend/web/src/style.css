@@ -2600,10 +2600,10 @@ textarea {
   display: block;
 }
 .favorite-button {
-  color: #9eaa8d;
+  color: var(--muted);
 }
 .favorite-button.is-loved {
-  color: #e98a6d;
+  color: var(--accent-text);
 }
 .favorite-button.is-loved svg {
   fill: currentColor;
@@ -4632,6 +4632,17 @@ textarea {
   color: #fff3dfaa;
   border-color: #fff4de20;
 }
+.playback-mode-label {
+  display: none;
+}
+@media (min-width: 1101px) {
+  .player .playback-mode-label {
+    display: block;
+    font-size: 12px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+}
 .transport-buttons .playback-mode {
   color: var(--muted);
 }
@@ -5052,14 +5063,14 @@ textarea {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  scrollbar-color: var(--muted) transparent;
   padding-right: 2px;
 }
 .sidebar-navigation::-webkit-scrollbar {
   width: 4px;
 }
 .sidebar-navigation::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--muted);
   border-radius: 4px;
 }
 .sidebar > .brand,

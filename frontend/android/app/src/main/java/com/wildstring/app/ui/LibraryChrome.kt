@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.dp
     }
     val actions: @Composable RowScope.() -> Unit = {
         assistant?.let { open ->
-            IconButton(open, Modifier.testTag("nav-assistant")) {
-                Icon(Icons.Default.AutoAwesome, stringResource(R.string.nav_assistant))
+            TextButton(open, Modifier.heightIn(min = 48.dp).testTag("nav-assistant")) {
+                Text(stringResource(R.string.nav_assistant), maxLines = 1)
             }
         }
         notifications?.let { open -> IconButton(open, Modifier.testTag("open-notifications")) {

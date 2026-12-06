@@ -1,4 +1,4 @@
-import { pushWorkspaceDetail } from './workspace-history';
+import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api, NetworkError, time } from './api';
@@ -612,7 +612,7 @@ export function Bookshelf({
       if (readerId && readerId === openReaderBook.current) return;
       const wasReading = openReaderBook.current;
       leaveReading();
-      if (identity === wasReading) return;
+      if (wasReading && identity === wasReading) return;
       if (!identity) {
         setSelected((current) => {
           returnFocusBook.current = current?.id ?? null;
@@ -654,9 +654,11 @@ export function Bookshelf({
     };
     route();
     window.addEventListener('popstate', route);
+    window.addEventListener(workspaceLocationChanged, route);
     return () => {
       readerRequest.current?.abort();
       window.removeEventListener('popstate', route);
+      window.removeEventListener(workspaceLocationChanged, route);
     };
   }, [routeAttempt, t]);
 
@@ -1347,6 +1349,47 @@ export function Bookshelf({
     setAlignmentPrompt('');
   }
 
+  const readAction = selected?.has_ebook ? (
+    <button
+      key="read"
+      ref={readActionRef}
+      type="button"
+      className={listeningPrimary ? undefined : 'primary'}
+      aria-pressed={reading}
+      onClick={() => enterReading(selected, readingProgress?.completed ? 0 : null)}
+    >
+      {t(
+        readingProgress?.completed
+          ? 'bookshelf.readAgain'
+          : readingProgress
+            ? 'bookshelf.continueReading'
+            : 'bookshelf.read',
+      )}
+    </button>
+  ) : null;
+  const listenAction = selected?.has_audiobook ? (
+    <button
+      key="listen"
+      type="button"
+      className={listeningPrimary ? 'primary' : undefined}
+      aria-pressed={isSelectedPlaying}
+      onClick={() => {
+        if (canAlignAudio && !isSelectedAudioLoaded) setAlignmentPrompt(alignmentKey);
+        else playBook(selected);
+      }}
+    >
+      {t(
+        isSelectedPlaying
+          ? 'bookshelf.pauseListening'
+          : savedListeningProgress?.completed
+            ? 'bookshelf.listenAgain'
+            : savedListeningProgress || isSelectedAudioLoaded
+              ? 'bookshelf.continueListening'
+              : 'bookshelf.listen',
+      )}
+    </button>
+  ) : null;
+
   const pairableBooks = selected
     ? (pairCandidates ?? books ?? []).filter(
         (book) =>
@@ -1484,46 +1527,7 @@ export function Bookshelf({
               )}
               {selectedMeta && <p className="book-detail-meta">{selectedMeta}</p>}
               <nav className="book-detail-actions" aria-label={t('bookshelf.title')}>
-                {selected.has_ebook && (
-                  <button
-                    ref={readActionRef}
-                    type="button"
-                    className={listeningPrimary ? undefined : 'primary'}
-                    aria-pressed={reading}
-                    onClick={() => enterReading(selected, readingProgress?.completed ? 0 : null)}
-                  >
-                    {t(
-                      readingProgress?.completed
-                        ? 'bookshelf.readAgain'
-                        : readingProgress
-                          ? 'bookshelf.continueReading'
-                          : 'bookshelf.read',
-                    )}
-                  </button>
-                )}
-                {selected.has_audiobook && (
-                  <button
-                    type="button"
-                    className={listeningPrimary ? 'primary' : undefined}
-                    aria-pressed={isSelectedPlaying}
-                    onClick={() => {
-                      if (canAlignAudio && !isSelectedAudioLoaded) setAlignmentPrompt(alignmentKey);
-                      else playBook(selected);
-                    }}
-                  >
-                    {t(
-                      isSelectedPlaying
-                        ? 'bookshelf.pauseListening'
-                        : isSelectedAudioLoaded
-                          ? 'bookshelf.continueListening'
-                          : savedListeningProgress?.completed
-                            ? 'bookshelf.listenAgain'
-                            : savedListeningProgress
-                              ? 'bookshelf.continueListening'
-                              : 'bookshelf.listen',
-                    )}
-                  </button>
-                )}
+                {listeningPrimary ? [listenAction, readAction] : [readAction, listenAction]}
                 {selected.has_ebook && (
                   <a
                     className="book-action-link"

@@ -414,7 +414,7 @@ internal fun BookshelfScreen(
             books = books?.map { if (it.id == bookId) updated else it }
             vm.bookPlayback.refreshBookSummary(updated)
             if (owner != null) {
-                repository.database.books().saveBooks(listOf(BookEntity(owner, updated.id, gson.toJson(updated))))
+                repository.database.books().updateBook(owner, updated.id, gson.toJson(updated))
             }
         }
     }
@@ -985,16 +985,12 @@ private fun BookDetailScreen(
                     else -> R.string.books_listen
                 }
                 if (book.hasEbook || book.hasAudiobook || canEdit || canUpload) {
-                    Row(
+                    FlowRow(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val actionModifier = if (isPad) {
-                            Modifier.widthIn(min = 136.dp).height(48.dp)
-                        } else {
-                            Modifier.weight(1f).height(48.dp)
-                        }
+                        val actionModifier = Modifier.heightIn(min = 48.dp)
                         val listeningPrimary = book.hasAudiobook && (!book.hasEbook || book.resumeKind == "listening")
                         val carrierOrder = if (listeningPrimary) listOf(false, true) else listOf(true, false)
                         carrierOrder.forEach { reading ->
@@ -1012,7 +1008,7 @@ private fun BookDetailScreen(
                                         null, Modifier.size(18.dp),
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(if (reading) readLabel else listenLabel), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    Text(stringResource(if (reading) readLabel else listenLabel))
                                 }
                             }
                         }
@@ -1042,7 +1038,7 @@ private fun BookDetailScreen(
                                     }
                                 }
                             } else {
-                                val editModifier = (if (!book.hasEbook && !book.hasAudiobook) Modifier.weight(1f) else Modifier.size(48.dp))
+                                val editModifier = Modifier.size(48.dp)
                                     .focusProperties { canFocus = false }
                                     .testTag("books-edit-toggle")
                                 if (showEdit) {
@@ -1098,7 +1094,7 @@ private fun BookDetailScreen(
             onDismissRequest = { confirmDelete = false },
             title = { Text(stringResource(R.string.books_delete_book)) },
             text = { Text(stringResource(R.string.books_delete_book_confirm, book.title)) },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.books_close)) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = false; onAction(BookAction.Delete) }) {
                     Text(stringResource(R.string.books_delete_book), color = MaterialTheme.colorScheme.error)
