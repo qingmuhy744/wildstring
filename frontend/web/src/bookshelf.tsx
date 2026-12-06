@@ -238,6 +238,7 @@ export function Bookshelf({
   focusedBook,
   onFocusBookHandled,
   onConnections,
+  onNotice,
 }: {
   owner: boolean;
   canEdit: boolean;
@@ -248,6 +249,7 @@ export function Bookshelf({
   focusedBook?: Book | null;
   onFocusBookHandled?: () => void;
   onConnections: () => void;
+  onNotice: (message: string) => void;
 }) {
   const { t } = useTranslation();
   const [libraryId, setLibraryId] = useState(initialLibraryId);
@@ -976,7 +978,7 @@ export function Bookshelf({
         if (unconfirmed) {
           parts.push(t('bookshelf.batch.unconfirmed', { count: unconfirmed }));
         }
-        setStaleNotice(parts.join(' · '));
+        onNotice(parts.join(' · '));
       },
       metadata ? setBatchError : setError,
     );
@@ -1039,7 +1041,7 @@ export function Bookshelf({
       setSelected((item) => (item?.id === book.id ? { ...item, ...changes } : item));
       refreshDetail(book.id);
       setCurationRevision((value) => value + 1);
-      setStaleNotice(
+      onNotice(
         t(
           requeued_skipped
             ? 'bookshelf.ebookRemovedAndRequeued'
@@ -1161,7 +1163,7 @@ export function Bookshelf({
   function curationApplied(book: Book) {
     refreshDetail(book.id);
     setCurationRevision((value) => value + 1);
-    setStaleNotice(t('bookCuration.updated'));
+    onNotice(t('bookCuration.updated'));
     if (!book.has_audiobook) return;
     curationRequest.current?.abort();
     const request = new AbortController();

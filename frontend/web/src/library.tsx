@@ -1573,11 +1573,13 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 focusedBook={focusedAudioBook}
                 onFocusBookHandled={() => setFocusedAudioBook(null)}
                 onConnections={openModelConnections}
+                onNotice={setNotice}
               />
             )}
             {(view === 'podcasts' || !!focusPodcastId) && (
               <PodcastsPage
                 userId={currentUser.id}
+                onNotice={setNotice}
                 canEditPublishers={canManage}
                 canManageSources={canImport}
                 canManageResources={currentUser.profile === 'owner'}

@@ -358,6 +358,8 @@
     <string name="connect_collection">连接自己的音乐收藏</string>
     <string name="password">密码</string>
     <string name="connect_sign_in">连接并登录</string>
+    <string name="connection_fields_required">填写服务器地址和账号后可连接。</string>
+    <string name="connection_allow_http_hint">仅在信任本地服务器时使用，请勾选允许 HTTP 后连接。</string>
     <string name="connection_protocol_hint">未填写协议时默认使用 HTTPS；\nHTTP 仅在你明确确认风险后使用。</string>
     <string name="http_warning_title">使用未加密 HTTP？</string>
     <string name="http_warning_message">账号密码、播放记录和音频会以明文传输。请只在你信任的网络中使用；公网 HTTP 也不会被自动阻挡，但风险由你确认。</string>

@@ -171,22 +171,6 @@
   filter: brightness(1.1);
 }
 
-.podcasts-toast {
-  position: fixed;
-  bottom: 80px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: rgba(17, 24, 39, 0.95);
-  border: 1px solid var(--border-color, #374151);
-  color: #fff;
-  padding: 0.6rem 1.2rem;
-  border-radius: 999px;
-  font-size: 0.875rem;
-  z-index: 9999;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
-  animation: fadeIn 0.2s ease-out;
-}
-
 /* Grid & Cards */
 .podcasts-grid {
   display: grid;

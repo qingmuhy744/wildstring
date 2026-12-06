@@ -185,7 +185,7 @@ import kotlinx.coroutines.launch
                     Button({ busy = true; error = null; scope.launch {
                         try { manager.add(name, url, http, username, password); name = ""; url = "" }
                         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                        catch (failure: Exception) { error = failure.message ?: AppLanguage.string(R.string.srv_scr_save_failed) }
+                        catch (failure: Exception) { error = com.wildstring.app.data.friendlyError(failure) }
                         finally { busy = false; password = "" }
                     } }, enabled = !busy && name.isNotBlank() && url.isNotBlank() && password.isNotBlank()) { Text(if (busy) stringResource(R.string.srv_scr_verifying) else stringResource(R.string.srv_scr_verify_and_save)) }
                     (error ?: message)?.let { Text(it, color = MaterialTheme.colorScheme.error) }

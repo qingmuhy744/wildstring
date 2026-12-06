@@ -905,6 +905,11 @@ export function BookLibraryManager({
               </button>
             )}
           </div>
+          {(busy || activeJob || scanJob?.status === 'running') && (
+            <p role="status" className="muted">
+              {t('bookshelf.waitForLibraryTask')}
+            </p>
+          )}
           <dl className="library-overview">
             <dt>{t('bookshelf.access')}</dt>
             <dd>

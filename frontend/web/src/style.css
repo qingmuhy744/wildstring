@@ -1145,17 +1145,15 @@ a {
   bottom: 132px;
   left: 50%;
   transform: translateX(-50%);
-  background: #e3dcc7;
-  color: #2b2621;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
   z-index: 7;
   border-radius: 7px;
   padding: 12px 20px;
-  box-shadow: 0 6px 25px #0004;
   font-size: 12px;
   max-width: 90vw;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 @keyframes spin {
   to {

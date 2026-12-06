@@ -1264,6 +1264,10 @@ class MusicViewModel @Inject constructor(
         catch (e: Exception) { mutable.update { it.copy(error = friendlyError(e)) } }
         finally { mutable.update { it.copy(collecting = false) } }
     }
+    fun clearConnectionError() {
+        mutable.update { if (it.connected || it.error == null) it else it.copy(error = null) }
+    }
+
     fun notify(message: String) { mutable.update { it.copy(mutationMessage = message) } }
     fun acknowledgeMessage(message: String) { mutable.update { if (it.mutationMessage == message) it.copy(mutationMessage = null) else it } }
     fun pausePlayback() { controller?.pause() }

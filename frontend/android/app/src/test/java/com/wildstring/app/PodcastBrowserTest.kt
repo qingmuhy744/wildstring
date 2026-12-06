@@ -26,6 +26,19 @@ class PodcastBrowserTest {
         override fun close() { scope.cancel() }
     }
 
+    @Test fun failedInitialListIsDistinctFromAnEmptySuccessfulRetry() {
+        Fixture().use { f ->
+            f.list = { throw IOException("offline") }
+            f.browser.ensureList()
+            assertTrue(f.browser.state.value.podcasts.isEmpty())
+            assertNotNull(f.browser.state.value.listError)
+            f.list = { emptyList() }
+            f.browser.reloadList()
+            assertTrue(f.browser.state.value.podcasts.isEmpty())
+            assertNull(f.browser.state.value.listError)
+        }
+    }
+
     @Test fun returningFromPlayerUsesExistingListAndEpisodesWithoutNetworkOrSourceRefresh() {
         Fixture().use { f ->
             f.list = { listOf(podcast) }; f.read = { detail() }
@@ -76,7 +89,7 @@ class PodcastBrowserTest {
             f.read = { detail() }; f.browser.ensureDetail("show")
             f.refresh = { throw IOException("offline") }
             f.browser.refresh("show")
-            assertNotNull(f.browser.state.value.message)
+            assertNotNull(f.browser.state.value.detailErrors["show"])
             assertEquals(detail(), f.browser.state.value.details["show"])
             assertTrue(f.browser.state.value.loadingDetails.isEmpty())
             f.browser.ensureDetail("show")
