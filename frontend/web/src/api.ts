@@ -88,7 +88,7 @@ export class NetworkError extends TypeError {
 }
 
 // Error-code messages live in locales/*.json under `errors`.
-const codeMessage = (code: string | undefined): string =>
+export const localizedErrorCodeMessage = (code: string | undefined): string =>
   code && /^[a-z0-9_]+$/.test(code) && i18n.exists(`errors.${code}`)
     ? i18n.t(`errors.${code}`)
     : '';
@@ -96,7 +96,8 @@ const codeMessage = (code: string | undefined): string =>
 const isCodeLike = (str: string) => /^[a-z0-9_-]+$/i.test(str);
 
 export const errorCodeMessage = (code: string) =>
-  codeMessage(code) || (code && !isCodeLike(code) ? code : i18n.t('api.actionFailed'));
+  localizedErrorCodeMessage(code) ||
+  (code && !isCodeLike(code) ? code : i18n.t('api.actionFailed'));
 
 export interface ApiOptions extends RequestInit {
   timeoutMs?: number;
@@ -204,7 +205,8 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
       bookEndpoint && (code === 'scan_busy' || code === 'library_version_conflict')
         ? `book_${code}`
         : code;
-    const message = codeMessage(messageCode) || friendlyRaw || i18n.t('api.requestFailed');
+    const message =
+      localizedErrorCodeMessage(messageCode) || friendlyRaw || i18n.t('api.requestFailed');
     const retryHeader = Number(response.headers.get('Retry-After'));
     const retryBody = Number(body.detail?.retry_after);
     const retryAfter =

@@ -14,7 +14,7 @@ import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { setEpisodeCompleted, type EpisodeProgress } from './podcast-progress';
-import { api, ApiError, type Track } from './api';
+import { api, ApiError, localizedErrorCodeMessage, type Track } from './api';
 import { Icon } from './icons';
 import { rememberPodcastCover } from './cover';
 import { cleanPodcastDescription, renderPodcastDescription } from './podcast-description';
@@ -211,9 +211,7 @@ function loadError(
   return {
     message: forbidden
       ? forbiddenMessage
-      : cause instanceof ApiError
-        ? cause.message
-        : retryMessage,
+      : (cause instanceof ApiError && localizedErrorCodeMessage(cause.code)) || retryMessage,
     forbidden,
   };
 }
