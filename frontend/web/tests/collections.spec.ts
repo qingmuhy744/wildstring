@@ -325,10 +325,14 @@ test('浏览器返回和前进保留曲库工作区', async ({ page }) => {
 
 test('播客加载失败提供重试，成功空列表才显示空状态', async ({ page }) => {
   await login(page);
-  await page.route('**/api/v1/podcasts?followed=true', (route) => route.abort('failed'));
+  const rawDetail = 'Upstream database at internal-host:5432 gave an unexpected response';
+  await page.route('**/api/v1/podcasts?followed=true', (route) =>
+    route.fulfill({ status: 500, json: { detail: rawDetail } }),
+  );
   await section(page, '播客');
   const station = page.locator('.podcasts-page');
   await expect(station.getByRole('alert')).toContainText('订阅列表未能加载');
+  await expect(station.getByRole('alert')).not.toContainText(rawDetail);
   await expect(station.locator('.podcasts-empty-state')).toHaveCount(0);
   await page.unroute('**/api/v1/podcasts?followed=true');
   await station.getByRole('button', { name: '重试', exact: true }).click();
