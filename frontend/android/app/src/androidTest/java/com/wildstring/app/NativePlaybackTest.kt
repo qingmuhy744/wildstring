@@ -306,6 +306,25 @@ class NativePlaybackTest {
         assertTrue(session.requests.filter { it.path?.contains("/auth/login") == true }.all { it.getHeader("X-Wildstring-Client") == "android" })
     }
 
+    @Test fun favoriteFailureIsVisibleInThePlayerAndAboveCollapsedPlayback() = withPlayback("favorite-feedback") { session ->
+        val vm = session.vm
+        val text = uiString(R.string.vm_favorite_not_saved, uiString(R.string.repo_server_unavailable))
+        val feedback = compose.onNode(hasAnyAncestor(hasTestTag("mutation-feedback")) and hasText(text))
+        compose.onNodeWithTag("player-phone").assertIsDisplayed()
+        compose.onNodeWithContentDescription(uiString(R.string.favorite_add)).performClick()
+        compose.waitUntil(10_000) { feedback.isDisplayed() }
+        capture("favorite-feedback-fullscreen.png")
+
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        val mini = compose.onNodeWithTag("mini-player-open")
+        compose.waitUntil(10_000) { mini.isDisplayed() && feedback.isDisplayed() }
+        val nav = compose.onNodeWithTag("bottom-navigation")
+        assertTrue(feedback.getBoundsInRoot().bottom <= mini.getBoundsInRoot().top)
+        assertTrue(feedback.getBoundsInRoot().bottom <= nav.getBoundsInRoot().top)
+        capture("favorite-feedback-above-bottom-bars.png")
+        assertFalse(vm.state.value.current!!.loved)
+    }
+
     /** One display change for every tablet check: the record and tape styles, then lyrics. */
     @Test fun tabletLayoutKeepsStylesLyricsAndPosition() = withPlayback("tablet") { session ->
         val vm = session.vm
@@ -760,6 +779,7 @@ class NativePlaybackTest {
                 if (path.endsWith("/stream")) {
                     return audioStreamFixture(request, audio, "audio/mpeg", "\"fixture-v1\"")
                 }
+                if (path.endsWith("/favorite")) return json("{}").setResponseCode(503)
                 if (path.endsWith("/cover")) return MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
                 if (path.endsWith("/lyrics")) return json("""{"kind":"synced","source":"sidecar_lrc","lines":[{"time_ms":0,"text":"来自测试接口的歌词"},{"time_ms":5000,"text":"下一行测试歌词"}]}""")
                 if (path.endsWith("/listening")) return json("""{"accepted_ms":5000}""")
