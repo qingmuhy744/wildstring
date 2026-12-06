@@ -490,6 +490,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var playerFromSettings by rememberSaveable { mutableStateOf(false) }
     var lyrics by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
+    var catalogBottomPx by remember { mutableIntStateOf(0) }
+    var settingsBottomPx by remember { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
     val bookState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     var bookDetailReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
@@ -777,16 +779,18 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             ) {
             if (target == "settings") savedPages.SaveableStateProvider("settings") { SettingsScreen(vm, wide = rail && safeWidth >= 840.dp, bottomBar = {
                 val showBookInSettings = bookState.book != null && (state.bookBarActive || state.current == null) && !state.playing && !state.buffering
-                if (showBookInSettings) {
-                    BookMiniPlayer(
-                        vm = vm,
-                        bookState = bookState,
-                        includeBottomInset = true,
-                        onChapters = { settings = false; bookExpanded = true; bookChaptersOpen = true },
-                        expand = { settings = false; bookExpanded = true; bookChaptersOpen = false },
-                    )
-                } else {
-                    MiniPlayer(vm, state, onQueue = { queue = true }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
+                Box(Modifier.onSizeChanged { settingsBottomPx = it.height }) {
+                    if (showBookInSettings) {
+                        BookMiniPlayer(
+                            vm = vm,
+                            bookState = bookState,
+                            includeBottomInset = true,
+                            onChapters = { settings = false; bookExpanded = true; bookChaptersOpen = true },
+                            expand = { settings = false; bookExpanded = true; bookChaptersOpen = false },
+                        )
+                    } else {
+                        MiniPlayer(vm, state, onQueue = { queue = true }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
+                    }
                 }
             }) { settings = false } }
             else {
@@ -873,6 +877,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             if (!readingBook) {
                                 val showBottomNav = !rail && state.tab != "assistant"
                                 Surface(
+                                    modifier = Modifier.onSizeChanged { catalogBottomPx = it.height },
                                     color = if (showBookMini || showMiniPlayer || showBottomNav) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
                                     tonalElevation = 0.dp,
                                 ) {
@@ -1268,9 +1273,26 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         }
     }
     val playerFeedback = ((expanded && state.current != null) || (bookExpanded && bookState.book != null)) && !settings
-    val feedbackAbovePlayer = playerFeedback || state.current != null || bookState.book != null
-    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = if (feedbackAbovePlayer) Alignment.TopCenter else Alignment.BottomCenter) {
-        SnackbarHost(mutationSnackbar, Modifier.padding(horizontal = 16.dp, vertical = if (feedbackAbovePlayer) 64.dp else 16.dp).testTag("mutation-feedback"))
+    val density = LocalDensity.current
+    val bottomInsetPx = WindowInsets.safeDrawing.getBottom(density)
+    val barsPx = when {
+        settings -> settingsBottomPx
+        state.tab == "books" && state.readingBook -> 0
+        else -> catalogBottomPx
+    }
+    val extraBottom = with(density) { (barsPx - bottomInsetPx).coerceAtLeast(0).toDp() }
+    Box(
+        Modifier.fillMaxSize().safeDrawingPadding(),
+        contentAlignment = if (playerFeedback) Alignment.TopCenter else Alignment.BottomCenter,
+    ) {
+        SnackbarHost(
+            mutationSnackbar,
+            Modifier.padding(
+                start = 16.dp, end = 16.dp,
+                top = if (playerFeedback) 64.dp else 0.dp,
+                bottom = if (playerFeedback) 0.dp else extraBottom + 16.dp,
+            ).testTag("mutation-feedback"),
+        )
     }
     fun openFeatureAction(target: String, params: JsonObject?) {
         val batchId = params?.text("batch_id")?.takeIf { it.isNotBlank() }
