@@ -205,7 +205,7 @@ class MusicViewModel @Inject constructor(
         } }
         controllerFuture.addListener({
             runCatching { controllerFuture.get() }.onSuccess { c -> controller = c; c.addListener(playerListener); rebuildQueue(); refreshPlayer() }
-                .onFailure { mutable.update { it.copy(error = AppLanguage.string(R.string.vm_player_connection_failed)) } }
+                .onFailure { notify(AppLanguage.string(R.string.vm_player_connection_failed)) }
         }, ContextCompat.getMainExecutor(context))
         viewModelScope.launch { repository.session.invalidations.collect { selection ->
             yield()
@@ -727,7 +727,6 @@ class MusicViewModel @Inject constructor(
     fun cancelAlbumNavigation() { albumNavigationJob?.cancel() }
     fun openTrackAlbum(track: Track, fromPlayer: Boolean = false, onOpened: () -> Unit = {}) {
         albumNavigationJob?.cancel()
-        mutable.update { it.copy(error = null) }
         albumNavigationJob = viewModelScope.launch {
             val owner = repository.session.cacheScope()
             val generation = authGeneration
@@ -739,7 +738,7 @@ class MusicViewModel @Inject constructor(
                 if (generation != authGeneration || catalogGeneration != loadGeneration) return@launch
                 val id = current.albumId?.takeIf { it.isNotBlank() }
                 if (id == null) {
-                    mutable.update { it.copy(error = AppLanguage.string(R.string.vm_cannot_read_album)) }
+                    notify(AppLanguage.string(R.string.vm_cannot_read_album))
                     return@launch
                 }
                 // Open the whole album, clearing any artist/playlist/search constraints.
@@ -758,7 +757,7 @@ class MusicViewModel @Inject constructor(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (generation == authGeneration && catalogGeneration == loadGeneration && owner == repository.session.cacheScope())
-                    mutable.update { it.copy(error = friendlyError(e)) }
+                    notify(friendlyError(e))
             }
         }
     }
@@ -773,7 +772,7 @@ class MusicViewModel @Inject constructor(
                     ?: result.items.firstOrNull { it.name.equals(query, ignoreCase = true) }
                     ?: result.items.singleOrNull()
                 if (item == null) {
-                    mutable.update { it.copy(error = AppLanguage.string(R.string.vm_artist_not_found, query)) }
+                    notify(AppLanguage.string(R.string.vm_artist_not_found, query))
                     return@launch
                 }
                 open(query().copy(kind = "albums", role = "artist", albumFilter = null, collection = "artists", collectionId = item.id, title = item.name, query = "", offset = 0, playlist = null))
@@ -781,7 +780,7 @@ class MusicViewModel @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                mutable.update { it.copy(error = friendlyError(error)) }
+                notify(friendlyError(error))
             }
         }
     }
@@ -1001,7 +1000,7 @@ class MusicViewModel @Inject constructor(
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (epoch == localPlaybackEpoch && owner == repository.session.cacheScope())
-                    mutable.update { it.copy(error = friendlyError(error)) }
+                    notify(friendlyError(error))
             }
         }
     }
@@ -1012,7 +1011,7 @@ class MusicViewModel @Inject constructor(
         val selected = index ?: tracks.indexOfFirst { it.isAvailable }.takeIf { it >= 0 } ?: 0
         val target = tracks.getOrNull(selected) ?: return false
         if (!target.isAvailable) {
-            mutable.update { it.copy(error = AppLanguage.string(R.string.vm_track_unavailable_format, target.title, target.unavailableReason.orEmpty())) }
+            notify(AppLanguage.string(R.string.vm_track_unavailable_format, target.title, target.unavailableReason.orEmpty()))
             return false
         }
         val index = tracks.take(selected).count { it.isAvailable }
@@ -1064,7 +1063,7 @@ class MusicViewModel @Inject constructor(
         } catch (e: Exception) {
             if (previous.isNotEmpty()) { c.setMediaItems(previous.take(100), 0, 0); previous.drop(100).chunked(100).forEach { c.addMediaItems(it) }; c.seekTo(previousIndex, position); c.prepare(); c.playWhenReady = previousAutoplay }
             else c.clearMediaItems()
-            mutable.update { it.copy(error = AppLanguage.string(R.string.vm_queue_update_failed)) }
+            notify(AppLanguage.string(R.string.vm_queue_update_failed))
             return false
         }
     }
@@ -1150,7 +1149,7 @@ class MusicViewModel @Inject constructor(
                     onStarted()
                 }
             } catch (error: CancellationException) { throw error }
-            catch (error: Exception) { mutable.update { it.copy(error = friendlyError(error), mutationMessage = null) } }
+            catch (error: Exception) { notify(friendlyError(error)) }
             finally { if (isActive) mutable.update { it.copy(collecting = false, preparingTrackId = null) } }
         }
     }
@@ -1193,7 +1192,7 @@ class MusicViewModel @Inject constructor(
                 OfflineDownloads.ManualEnqueue.Unchanged -> Unit
             }
         } catch (error: CancellationException) { throw error }
-        catch (error: Exception) { mutable.update { it.copy(error = friendlyError(error), mutationMessage = null) } }
+        catch (error: Exception) { notify(friendlyError(error)) }
         finally { offlineRequestLock.unlock() }
     }
 
@@ -1261,7 +1260,7 @@ class MusicViewModel @Inject constructor(
         val owner = repository.session.cacheScope()
         try { if (owner != null) requestOffline(repository.collectionTracks(query()), owner) }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { mutable.update { it.copy(error = friendlyError(e)) } }
+        catch (e: Exception) { notify(friendlyError(e)) }
         finally { mutable.update { it.copy(collecting = false) } }
     }
     fun clearConnectionError() {
@@ -1345,7 +1344,7 @@ class MusicViewModel @Inject constructor(
         } catch (error: CancellationException) { throw error }
         catch (error: Exception) {
             if (owner != null && owner == repository.session.cacheScope()) {
-                mutable.update { it.copy(error = friendlyError(error)) }
+                notify(friendlyError(error))
                 onComplete(false)
             }
         }
@@ -1370,13 +1369,13 @@ class MusicViewModel @Inject constructor(
 
     private fun applyQueue(c: MediaController, tracks: List<Track>, next: Boolean, items: List<MediaItem>): Boolean {
         if (tracks.isEmpty()) {
-            mutable.update { it.copy(error = AppLanguage.string(R.string.vm_no_playable_tracks_rescan)) }
+            notify(AppLanguage.string(R.string.vm_no_playable_tracks_rescan))
             return false
         }
         val music = tracks.any { !it.isPodcast }
         val limit = if (music) MUSIC_QUEUE_LIMIT else PODCAST_QUEUE_LIMIT
         if (c.mediaItemCount + tracks.size > limit) {
-            mutable.update { it.copy(error = AppLanguage.string(if (music) R.string.music_queue_capacity else R.string.vm_queue_limit_exceeded)) }
+            notify(AppLanguage.string(if (music) R.string.music_queue_capacity else R.string.vm_queue_limit_exceeded))
             return false
         }
         if (c.mediaItemCount == 0) {
@@ -1403,7 +1402,7 @@ class MusicViewModel @Inject constructor(
         val c = controller ?: return
         if ((0 until c.mediaItemCount).any { c.getMediaItemAt(it).mediaId == item.mediaId }) return
         if (c.mediaItemCount >= MUSIC_QUEUE_LIMIT && podcastEpisodeId(item.mediaMetadata.extras?.getString("track_id")) == null) {
-            mutable.update { it.copy(error = AppLanguage.string(R.string.music_queue_capacity)) }
+            notify(AppLanguage.string(R.string.music_queue_capacity))
             return
         }
         localPlaybackEpoch++
@@ -1441,7 +1440,7 @@ class MusicViewModel @Inject constructor(
         catch (e: Exception) {
             if (generation == authGeneration && profile == repository.session.cacheScope()) {
                 showFavorite(previous)
-                mutable.update { it.copy(error = AppLanguage.string(R.string.vm_favorite_not_saved, friendlyError(e))) }
+                notify(AppLanguage.string(R.string.vm_favorite_not_saved, friendlyError(e)))
             }
         }
         finally {
@@ -1465,7 +1464,7 @@ class MusicViewModel @Inject constructor(
             }
         }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (generation == authGeneration && profile == repository.session.cacheScope()) mutable.update { it.copy(mutationMessage = null, error = friendlyError(e)) } }
+        catch (e: Exception) { if (generation == authGeneration && profile == repository.session.cacheScope()) notify(friendlyError(e)) }
         finally { playlistJobs.remove("create") }
     }
     suspend fun createPlaylistAndAdd(name: String, tracks: List<Track>) {
@@ -1494,7 +1493,7 @@ class MusicViewModel @Inject constructor(
             if (generation == authGeneration && profile == repository.session.cacheScope()) { apply(updated); invalidateCatalog() }
         }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (generation == authGeneration && profile == repository.session.cacheScope()) { apply(playlist); mutable.update { it.copy(error = AppLanguage.string(R.string.vm_playlist_not_saved, friendlyError(e))) } } }
+        catch (e: Exception) { if (generation == authGeneration && profile == repository.session.cacheScope()) { apply(playlist); notify(AppLanguage.string(R.string.vm_playlist_not_saved, friendlyError(e))) } }
         finally { playlistJobs.remove(playlist.id) }
     }
     suspend fun playlistsForAdd(): List<Playlist> {
@@ -1546,7 +1545,7 @@ class MusicViewModel @Inject constructor(
             }
         }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { if (generation == authGeneration && profile == repository.session.cacheScope()) mutable.update { it.copy(mutationMessage = null, error = friendlyError(e)) } }
+        catch (e: Exception) { if (generation == authGeneration && profile == repository.session.cacheScope()) notify(friendlyError(e)) }
         finally { playlistJobs.remove(playlist.id) }
     }
     private fun rebuildQueue() {

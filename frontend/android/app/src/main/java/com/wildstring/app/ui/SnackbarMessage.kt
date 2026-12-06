@@ -1,5 +1,5 @@
 package com.wildstring.app.ui
 
-/** Temporary action results take priority over a podcast queue sync notice. */
-internal fun nextSnackbarMessage(mutationMessage: String?, syncError: String?): String? =
-    mutationMessage ?: syncError
+/** Catalog and connection errors stay with their own retry controls. */
+internal fun nextSnackbarMessage(state: MusicState, syncError: String?): String? =
+    state.mutationMessage ?: syncError

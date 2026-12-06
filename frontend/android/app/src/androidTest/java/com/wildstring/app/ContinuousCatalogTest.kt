@@ -499,7 +499,7 @@ class ContinuousCatalogTest {
                 assertEquals(queue, vm.state.value.queue.map { it.entryId })
                 failAlbum.set(true)
                 compose.onNodeWithTag("player-album").performClick()
-                compose.waitUntil(10_000) { vm.state.value.error != null }
+                compose.waitUntil(10_000) { vm.state.value.mutationMessage != null }
                 compose.onNodeWithTag("player-phone").assertIsDisplayed()
                 assertEquals(queue, vm.state.value.queue.map { it.entryId })
                 capture("player-album-origin.png")

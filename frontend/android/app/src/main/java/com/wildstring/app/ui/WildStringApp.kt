@@ -631,7 +631,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val podcastRetry = stringResource(R.string.podcast_sync_retry)
     val syncError = podcastCloud.syncError.takeUnless { state.tab == "podcast" }
     LaunchedEffect(state.mutationMessage, syncError) {
-        val message = nextSnackbarMessage(state.mutationMessage, syncError)
+        val message = nextSnackbarMessage(state, syncError)
         if (message != null) {
             try {
                 if (syncError != null && message == syncError) {

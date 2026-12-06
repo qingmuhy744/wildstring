@@ -243,7 +243,7 @@ class MobileCompletionTest {
                 val oldEntry = compose.runOnIdle { vm.controller!!.currentMediaItem!!.mediaId }
                 fixture.failPage.set(true)
                 compose.onNodeWithTag("catalog-play-all").performClick()
-                compose.waitUntil(15_000) { !vm.state.value.collecting && vm.state.value.error != null }
+                compose.waitUntil(15_000) { !vm.state.value.collecting && vm.state.value.mutationMessage != null }
                 assertEquals(oldEntry, compose.runOnIdle { vm.controller!!.currentMediaItem!!.mediaId })
                 assertEquals(1, compose.runOnIdle { vm.controller!!.mediaItemCount }); assertFalse(compose.runOnIdle { vm.controller!!.playWhenReady })
                 fixture.failPage.set(false)
