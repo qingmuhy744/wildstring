@@ -399,6 +399,7 @@ private fun BookPlayerControlsPane(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .clickable { onOpenBook(book.id) }
+                .testTag("book-player-open-detail")
                 .padding(horizontal = 8.dp, vertical = 2.dp),
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Medium,

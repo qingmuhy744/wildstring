@@ -39,7 +39,7 @@ export function SettingsLayout({
           onClick={() => (category ? onSelect(null) : onBack())}
         >
           <span aria-hidden="true">←</span>{' '}
-          {category ? t('settings.backCategories') : t('settings.backMusic')}
+          {category ? t('settings.backCategories') : t('settings.backWorkspace')}
         </button>
         <div className="settings-page-heading">
           <div>

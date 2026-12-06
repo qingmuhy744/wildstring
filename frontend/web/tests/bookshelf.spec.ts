@@ -75,7 +75,7 @@ test('从详情点阅读后返回书籍，迟到详情响应不会重开阅读�
     await expect(reader).toHaveCount(0);
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
     await expect(page.getByRole('button', { name: /^(继续)?阅读$/ })).toBeFocused();
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(new RegExp(`[?&]book=${id}(?:&|$)`));
     await expect
       .poll(async () => {
         const response = await page.request.get(`/api/v1/books/${id}`);
@@ -529,7 +529,7 @@ test('Esc 先关闭阅读面板，退出聚焦原书并丢弃迟到的路由请�
   await expect(appearance).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(reader).not.toBeVisible();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(new RegExp(`[?&]book=${id}(?:&|$)`));
   await expect(page.getByRole('button', { name: /^(继续)?阅读$/ })).toBeFocused();
   await page.getByRole('button', { name: '返回书架', exact: true }).click();
   await expect(card).toBeFocused();
@@ -544,11 +544,11 @@ test('Esc 先关闭阅读面板，退出聚焦原书并丢弃迟到的路由请�
   });
   try {
     const requested = page.waitForRequest((request) => request.url().endsWith(details));
-    await page.evaluate(() => history.forward());
+    await page.evaluate(() => history.go(2));
     const oldRequest = await requested;
     const canceled = page.waitForEvent('requestfailed', (request) => request === oldRequest);
-    await page.evaluate(() => history.back());
-    await expect(page).toHaveURL(/\/$/);
+    await page.evaluate(() => history.go(-2));
+    await expect(page).not.toHaveURL(/[?&]book=/);
     release();
     expect((await canceled).failure()?.errorText).toContain('ERR_ABORTED');
     await expect(reader).not.toBeVisible();

@@ -478,6 +478,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var queue by rememberSaveable { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     val bookState by vm.bookPlayback.state.collectAsStateWithLifecycle()
+    var bookDetailReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
     var bookExpanded by rememberSaveable { mutableStateOf(false) }
     var bookChaptersOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(bookState.book?.id) {
@@ -650,6 +651,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         vm.navigate(target)
     }
     fun selectTab(tab: String) {
+        bookDetailReturnTab = null
         val currentTab = vm.state.value.tab
         if (tab == "assistant" && currentTab != "assistant") assistantReturnTab = currentTab
         else if (tab != "assistant") assistantReturnTab = null
@@ -905,6 +907,10 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     BookshelfScreen(
                                         vm = vm,
                                         suppressSystemBars = bookExpanded,
+                                        onCloseDetail = {
+                                            bookDetailReturnTab?.let(vm::navigate)
+                                            bookDetailReturnTab = null
+                                        },
                                         onExpandBookPlayer = { bookExpanded = true; bookChaptersOpen = false },
                                     )
                                 }
@@ -1094,6 +1100,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     onOpenBook = { bookId ->
                         bookExpanded = false
                         bookChaptersOpen = false
+                        if (state.tab != "books") bookDetailReturnTab = state.tab
                         vm.openBookDetail(bookId)
                     },
                 )

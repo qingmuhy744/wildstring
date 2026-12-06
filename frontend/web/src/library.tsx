@@ -197,6 +197,8 @@ type CatalogLocation = {
   scroll: number;
   playerOpen: boolean;
   queueOpen: boolean;
+  managementTab: ManagementTab;
+  settingsLocation: { section: PersonalSection | null; assistantTab?: AssistantSettingsTab };
 };
 
 function closeCollectionMenu(button: HTMLButtonElement) {
@@ -251,7 +253,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     assistantTab: AssistantSettingsTab = 'connections',
   ) {
     navigationRequest.current?.abort();
-    if (readingBookId()) window.history.replaceState(null, '', '/');
+    captureCatalogScroll();
     setSettingsLocation({ section, assistantTab });
     setConnectionSettingsRevision((value) => value + 1);
     setAccountOpen(true);
@@ -265,7 +267,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   }
   function openManagement(tab: ManagementTab = 'home') {
     navigationRequest.current?.abort();
-    if (readingBookId()) window.history.replaceState(null, '', '/');
+    captureCatalogScroll();
     setAccountOpen(false);
     setManageOpen(true);
     setManagementTab(tab);
@@ -275,6 +277,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   }
   const [view, setView] = useState<View>(() => {
     if (readingBookId()) return 'books';
+    const workspace = new URLSearchParams(location.search).get('view');
+    if (workspace && Object.hasOwn(labels, workspace)) return workspace as View;
     try {
       const saved = readPreference('wildstring:active_view');
       if (saved && Object.hasOwn(labels, saved)) {
@@ -382,7 +386,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   const [metadataRefresh, setMetadataRefresh] = useState<RefreshTarget | null>(null);
   const [metadataReviewBatch, setMetadataReviewBatch] = useState<string | null>(null);
   useEffect(() => {
-    if (manageOpen) window.scrollTo({ top: 0 });
+    if (manageOpen && scrollToRestore.current === null) window.scrollTo({ top: 0 });
   }, [manageOpen]);
   const refreshLibrary = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
@@ -737,8 +741,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     const timer = setTimeout(() => setNotice(''), 2500);
     return () => clearTimeout(timer);
   }, [notice]);
-  function rememberLocation() {
-    const location: CatalogLocation = {
+  function catalogLocation(): CatalogLocation {
+    return {
       view,
       manageOpen,
       accountOpen,
@@ -752,7 +756,106 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       scroll: window.scrollY,
       playerOpen: lyricsOpen,
       queueOpen,
+      managementTab,
+      settingsLocation,
     };
+  }
+  const catalogEntry = useRef<{ route: string; id: number; hasBack: boolean } | null>(null);
+  const restoringCatalog = useRef(false);
+  const catalogRoute = new URLSearchParams({ view });
+  if (manageOpen) catalogRoute.set('manage', '1');
+  if (accountOpen) catalogRoute.set('settings', '1');
+  if (album) catalogRoute.set('album', album.id);
+  if (selectedArtist) catalogRoute.set('artist', selectedArtist.id);
+  if (playlist) catalogRoute.set('playlist', playlist.id);
+  if (query) catalogRoute.set('q', query);
+  const catalogPath = `/?${catalogRoute}`;
+  function captureCatalogScroll() {
+    const entry = window.history.state?.catalog;
+    if (!entry) return;
+    window.history.replaceState(
+      { ...window.history.state, catalog: { ...entry, location: catalogLocation(), navigation } },
+      '',
+    );
+  }
+  useLayoutEffect(() => {
+    const existing = window.history.state?.catalog;
+    if (!catalogEntry.current && existing?.userId === user.id) {
+      catalogEntry.current = existing;
+      restoringCatalog.current = true;
+      restoreLocation(existing.location);
+      setNavigation(existing.navigation);
+      return;
+    }
+    const previous = catalogEntry.current;
+    if (restoringCatalog.current) {
+      restoringCatalog.current = false;
+      if (scrollToRestore.current !== null) {
+        repositionList(() =>
+          window.scrollTo({ top: scrollToRestore.current ?? 0, behavior: 'instant' }),
+        );
+        scrollToRestore.current = null;
+      }
+      return;
+    }
+    if (previous?.route === catalogPath) {
+      if (
+        existing?.id === previous.id &&
+        existing.location.album?.track_count !== album?.track_count &&
+        album
+      ) {
+        window.history.replaceState(
+          {
+            ...window.history.state,
+            catalog: { ...existing, location: catalogLocation(), navigation },
+          },
+          '',
+        );
+      }
+      return;
+    }
+    const entry = {
+      route: catalogPath,
+      id: performance.timeOrigin + performance.now(),
+      hasBack: previous !== null,
+    };
+    const state = {
+      catalog: { ...entry, userId: user.id, location: catalogLocation(), navigation },
+    };
+    if (previous) window.history.pushState(state, '', catalogPath);
+    else window.history.replaceState({ ...window.history.state, ...state }, '');
+    catalogEntry.current = entry;
+  });
+  useEffect(() => {
+    const restore = (event: PopStateEvent) => {
+      const entry = event.state?.catalog;
+      if (entry?.userId !== user.id || entry.id === catalogEntry.current?.id) return;
+      catalogEntry.current = entry;
+      restoringCatalog.current = true;
+      navigationRequest.current?.abort();
+      collectionRequest.current?.abort();
+      setCollectionBusy(false);
+      setFocusPodcastId(null);
+      setBookLibraryTarget(null);
+      setManagementAction(null);
+      setNotificationsOpen(false);
+      restoreLocation(entry.location);
+      setNavigation(entry.navigation);
+    };
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [user.id]);
+  function closeSettingsWorkspace() {
+    if (window.history.state?.catalog?.hasBack) window.history.back();
+    else {
+      setManageOpen(false);
+      setAccountOpen(false);
+    }
+    setManagementAction(null);
+  }
+  function rememberLocation() {
+    captureCatalogScroll();
+    const location = catalogLocation();
     setNavigation((items) => [...items, location]);
     return location;
   }
@@ -760,6 +863,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setView(previous.view);
     setManageOpen(previous.manageOpen);
     setAccountOpen(previous.accountOpen);
+    setManagementTab(previous.managementTab);
+    setSettingsLocation(previous.settingsLocation);
     setAlbumLoading(false);
     setAlbum(previous.album);
     setSelectedArtist(previous.selectedArtist);
@@ -774,6 +879,10 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     scrollToRestore.current = previous.scroll;
   }
   function backToLocation() {
+    if (window.history.state?.catalog?.hasBack) {
+      window.history.back();
+      return;
+    }
     const previous = navigation.at(-1);
     if (!previous) {
       if (album) {
@@ -803,7 +912,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     if (target === 'assistant-settings') return openPersonalSettings('assistant');
     if (target === 'devices') return openPersonalSettings('downloads');
     if (!Object.hasOwn(labels, target)) return;
-    if (target !== 'books' && readingBookId()) window.history.replaceState(null, '', '/');
+    captureCatalogScroll();
     if (target !== 'books') setBookLibraryTarget(null);
     setAccountOpen(false);
     try {
@@ -933,8 +1042,11 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         // from the player need the player dialog restored so the message is
         // visible there instead of being hidden behind the album view.
         navigationRequest.current?.abort();
-        setNavigation((items) => items.slice(0, -1));
-        restoreLocation(previousLocation);
+        if (window.history.state?.catalog?.hasBack) window.history.back();
+        else {
+          setNavigation((items) => items.slice(0, -1));
+          restoreLocation(previousLocation);
+        }
         setNotice(t('library.albumGone'));
       }
     } finally {
@@ -944,6 +1056,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   function search(event: FormEvent) {
     event.preventDefault();
     navigationRequest.current?.abort();
+    captureCatalogScroll();
     setNavigation([]);
     setError('');
     window.scrollTo(0, 0);
@@ -1281,10 +1394,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               setManagementAction(null);
             }}
             revision={revision}
-            onBack={() => {
-              setManageOpen(false);
-              setManagementAction(null);
-            }}
+            onBack={closeSettingsWorkspace}
             onEdit={setEditingTrack}
             onChanged={refreshLibrary}
             onRefresh={() =>
@@ -1317,7 +1427,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             initialSection={settingsLocation.section}
             initialAssistantTab={settingsLocation.assistantTab}
             onUserChange={setCurrentUser}
-            onBack={() => setAccountOpen(false)}
+            onBack={closeSettingsWorkspace}
             onPodcasts={() => switchView('podcasts')}
           />
         )}

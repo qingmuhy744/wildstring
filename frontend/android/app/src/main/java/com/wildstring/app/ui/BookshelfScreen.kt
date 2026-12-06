@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -144,6 +145,7 @@ internal fun BookshelfScreen(
     vm: MusicViewModel,
     suppressSystemBars: Boolean = false,
     onExpandBookPlayer: () -> Unit = {},
+    onCloseDetail: () -> Unit = {},
 ) {
     val repository = vm.repository
     val vmState by vm.state.collectAsStateWithLifecycle()
@@ -163,6 +165,7 @@ internal fun BookshelfScreen(
     }
     DisposableEffect(coverLoader) { onDispose { coverLoader.shutdown() } }
 
+    val gridState = key(owner) { rememberLazyGridState() }
     var books by remember(owner) { mutableStateOf<List<BookSummary>?>(null) }
     var bookLibraries by remember(owner) { mutableStateOf<List<BookLibrary>>(emptyList()) }
     var selectedId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
@@ -393,14 +396,13 @@ internal fun BookshelfScreen(
         }
     }
 
-    BackHandler(selected != null) {
-        if (reading) {
-            reading = false
-            initialSpine = null
-        } else {
-            selectedId = null
-        }
+    fun closeDetail() {
+        selectedId = null
+        initialSpine = null
+        actionError = null
+        onCloseDetail()
     }
+    BackHandler(selectedId != null && !reading) { closeDetail() }
 
     val book = selected
     if (book != null && reading) {
@@ -444,10 +446,7 @@ internal fun BookshelfScreen(
                         coverRevision = coverRev,
                         actionError = actionError,
                         onClearError = { actionError = null },
-                        onBack = {
-                            selectedId = null
-                            initialSpine = null
-                        },
+                        onBack = ::closeDetail,
                         onRead = { spineIndex ->
                             initialSpine = spineIndex
                             reading = true
@@ -672,6 +671,7 @@ internal fun BookshelfScreen(
                 } else if (visible != null) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(260.dp),
+                        state = gridState,
                         modifier = Modifier.weight(1f).fillMaxWidth().testTag("books-grid"),
                         contentPadding = PaddingValues(bottom = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2794,8 +2794,13 @@ private fun BookReading(
                         } else null,
                     )
 
-                    BackHandler(immersive) { immersive = false }
-                    BackHandler(showTools) { showTools = false }
+                    BackHandler {
+                        when {
+                            showPanel -> showPanel = false
+                            showTools -> showTools = false
+                            else -> onBack()
+                        }
+                    }
 
                 val panelTitle = when (panelMode) {
                     PanelMode.CONTENTS -> stringResource(R.string.books_contents)
