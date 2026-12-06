@@ -1,5 +1,6 @@
 package com.wildstring.app
 
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import com.wildstring.app.data.Track
@@ -61,7 +62,9 @@ class OptimisticActionsTest {
                 gate.countDown()
                 compose.waitUntil(5000) { !vm.state.value.pendingFavorites.contains(track.id) }
                 assertFalse(vm.repository.knownTracks[track.id]!!.loved)
-                assertTrue(vm.state.value.error!!.contains(uiString(R.string.vm_favorite_not_saved, "").substringBefore("，").substringBefore(",")))
+                val feedback = uiString(R.string.vm_favorite_not_saved, uiString(R.string.repo_server_unavailable))
+                compose.onNode(hasAnyAncestor(hasTestTag("mutation-feedback")) and hasText(feedback)).assertIsDisplayed()
+                assertNull(vm.state.value.error)
                 assertEquals(1, server.requestCount.let { count ->
                     (0 until count).mapNotNull { server.takeRequest(1, TimeUnit.SECONDS) }.count { it.path!!.contains("/favorite") }
                 })
