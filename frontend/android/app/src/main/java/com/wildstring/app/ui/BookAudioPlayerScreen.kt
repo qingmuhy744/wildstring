@@ -131,6 +131,7 @@ internal fun BookAudioPlayerScreen(
     val durationMs = bookState.durationMs.takeIf { it > 0L } ?: bookState.activeChapter?.resolvedDurationMs ?: 0L
     val feedback = LocalTactileFeedback.current
     var sleepDialog by remember { mutableStateOf(false) }
+    var confirmStop by remember { mutableStateOf(false) }
     var speedMenuOpen by remember { mutableStateOf(false) }
 
     BackHandler(true) {
@@ -180,13 +181,10 @@ internal fun BookAudioPlayerScreen(
                     )
                 }
                 IconButton(
-                    onClick = tactile {
-                        vm.bookPlayback.stopAndClose()
-                        onDismiss()
-                    },
+                    onClick = tactile { confirmStop = true },
                     modifier = Modifier.testTag("book-audio-stop"),
                 ) {
-                    Icon(Icons.Default.Close, stringResource(R.string.books_stop_listening))
+                    Icon(Icons.Default.Stop, stringResource(R.string.books_stop_listening))
                 }
             }
 
@@ -327,6 +325,22 @@ internal fun BookAudioPlayerScreen(
         }
     }
 
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text(stringResource(R.string.books_stop_listening)) },
+            text = { Text(stringResource(R.string.books_stop_listening_confirm)) },
+            dismissButton = { TextButton({ confirmStop = false }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = {
+                TextButton({
+                    confirmStop = false
+                    vm.bookPlayback.stopAndClose()
+                    onDismiss()
+                }) { Text(stringResource(R.string.books_stop_listening)) }
+            },
+        )
+    }
+
     if (sleepDialog) {
         AlertDialog(
             onDismissRequest = { sleepDialog = false },
@@ -460,7 +474,7 @@ private fun BookPlayerControlsPane(
         }
     }
 
-    if (activeChapter != null) {
+    if (activeChapter != null && bookState.chapters.any { it.index > bookState.index && !it.hidden }) {
         BookAudioRemaining(bookState.chapters.remainingAudioMs(bookState.index, scrubMs?.toLong() ?: positionMs))
     }
 

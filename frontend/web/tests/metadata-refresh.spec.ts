@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, login, manageTab, test } from './helpers';
+import { audio, login, manageTab, test, section } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function management(page: Page, mobile: boolean) {
@@ -63,8 +63,6 @@ test('元数据来源可拖动或用键盘排序，保存后保留且密钥不�
     expect(saved.acoustid_configured).toBe(true);
     expect(saved.acoustid_api_key).toBeUndefined();
     await page.reload();
-    await management(page, info.project.name === 'mobile');
-    await manageTab(page, '数据源');
     await expect(list.locator('li').first()).toContainText('Last.fm');
     await page.screenshot({
       path: `../../artifacts/metadata-provider-settings-${info.project.name}.png`,
@@ -154,10 +152,7 @@ test('歌曲、专辑、曲库手动更新先反馈再入队，保持当前音�
   await page.emulateMedia({ colorScheme: 'light' });
   await dialog.getByRole('button', { name: '完成', exact: true }).click();
 
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name: '专辑', exact: true })
-    .click();
+  await section(page, '专辑');
   await page.getByRole('button', { name: '打开专辑 合成测试专辑', exact: true }).click();
   await page.getByLabel('集合更多操作', { exact: true }).click();
   await page.getByRole('button', { name: '更新专辑元数据', exact: true }).click();

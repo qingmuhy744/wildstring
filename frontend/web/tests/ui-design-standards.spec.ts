@@ -181,7 +181,11 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
   await page.mouse.move(1, 1);
 
   const player = page.locator('.player');
-  const selectedView = page.locator('.view-switch').getByRole('button', { name: '歌曲' });
+  const selectedView = isMobile
+    ? page.getByRole('combobox', { name: '浏览方式' })
+    : page
+        .getByRole('navigation', { name: '主导航' })
+        .getByRole('button', { name: '全部歌曲', exact: true });
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectBottomPlayButton(page, isMobile);
@@ -190,7 +194,8 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
     await expectReadableText(player.getByRole('button', { name: '播放队列' }).locator('small'), 11);
     await expectContrast(title);
     await expectContrast(track.locator('time'));
-    await expect(selectedView).toHaveAttribute('aria-pressed', 'true');
+    if (isMobile) await expect(selectedView).toHaveValue('tracks');
+    else await expect(selectedView).toHaveAttribute('aria-current', 'page');
     await selectedView.hover();
     await expectContrast(selectedView);
     await page.mouse.move(1, 1);

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, test } from './helpers';
+import { audio, test, section } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_BROWSE_LIBRARY !== '1', '独立的连续浏览曲库夹具');
 
@@ -12,10 +12,7 @@ async function login(page: Page) {
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(51);
 }
 async function tab(page: Page, name: string) {
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name, exact: true })
-    .click();
+  await section(page, name === '歌曲' ? '全部歌曲' : name);
 }
 
 test('真实拼音索引：远跳未加载的 Z、向前补载、列表去重及从所点位置建立队列', async ({ page }) => {

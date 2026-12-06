@@ -184,6 +184,8 @@ test('导入任务关闭页面继续处理、持久历史与逐文件错误', as
       .locator(`details[data-job-id="${id}"]`),
   ).toHaveAttribute('open', '');
   await page.reload();
+  await expect(page.locator('.management')).toBeVisible();
+  await leaveSettings(page);
   await expect(page.getByRole('table')).toBeVisible();
   await manage(page, info.project.name === 'mobile');
   await manageTab(page, '任务记录');

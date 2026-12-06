@@ -74,10 +74,7 @@ test('歌曲菜单图标与文字对齐，深浅色及窄屏保持控件可达',
 
 test('从艺人歌曲打开完整所属专辑，清除艺人与搜索限制', async ({ page }) => {
   await login(page);
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name: '艺人', exact: true })
-    .click();
+  await section(page, '艺人');
   await page.getByRole('button', { name: '查看艺人 客席测试', exact: true }).click();
   await expect(page.getByRole('table').getByRole('row')).toHaveCount(2);
   const target = (await (await page.request.get('/api/v1/tracks')).json()).items.find(

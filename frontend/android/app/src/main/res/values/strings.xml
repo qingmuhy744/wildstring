@@ -1421,11 +1421,9 @@
     <string name="pod_qpol_sync_retry_detail">%1$s. %2$s You can retry.</string>
     <string name="pod_qpol_sync_retry_empty">%1$s. You can retry.</string>
     <string name="pod_scr_add_show">Add show</string>
-    <string name="pod_scr_added_and_followed">Added and followed: %1$s</string>
     <string name="pod_scr_auto_download">Auto-download</string>
     <string name="pod_scr_auto_saved">Auto-saved</string>
     <string name="pod_scr_back">Back</string>
-    <string name="pod_scr_cancel_btn">Cancel</string>
     <string name="pod_scr_cancel_personal_save">Remove personal save</string>
     <string name="pod_scr_close">Close</string>
     <string name="pod_scr_close_btn">Close</string>
@@ -1478,12 +1476,10 @@
     <string name="pod_scr_playback_cached">Cached</string>
     <string name="pod_scr_pub_date">Published: %1$s</string>
     <string name="pod_scr_publisher_saved">Publisher assignment saved</string>
-    <string name="pod_scr_quick_add_featured">Or quickly add featured podcasts:</string>
     <string name="pod_scr_refresh_episodes">Refresh episode list</string>
     <string name="pod_scr_refresh_subscriptions">Refresh podcast subscriptions</string>
     <string name="pod_scr_remove_action">Remove</string>
     <string name="pod_scr_remove_from_queue">Remove from queue</string>
-    <string name="pod_scr_rss_address_label">RSS feed URL</string>
     <string name="pod_scr_save_to_server">Save to server</string>
     <string name="pod_scr_saved">Saved</string>
     <string name="pod_scr_saved_preparing">Saved, preparing server audio</string>
@@ -1491,10 +1487,6 @@
     <string name="pod_scr_server_no_shows">No shows on this server</string>
     <string name="pod_scr_sort_latest">Newest first</string>
     <string name="pod_scr_sort_oldest">Oldest first</string>
-    <string name="pod_scr_subscribe_btn">Subscribe</string>
-    <string name="pod_scr_subscribe_dialog_hint">Enter the show RSS feed URL to follow. Existing shows are reused; your follow and progress are saved separately.</string>
-    <string name="pod_scr_subscribe_dialog_title">Add RSS and follow</string>
-    <string name="pod_scr_subscribe_failed">Subscription failed: %1$s</string>
     <string name="pod_scr_total_episodes">%1$d episodes total</string>
     <string name="pod_scr_unfollow_show">Unfollow</string>
     <string name="pod_scr_unknown_creator">Unknown creator</string>
@@ -1608,6 +1600,7 @@
     <string name="repo_rate_limited">Too many attempts. Please try again in one minute.</string>
     <string name="repo_request_failed_code">Server request not completed (%1$d). Please try again.</string>
     <string name="repo_server_forbidden">Server rejected the request. Please check server version and permissions.</string>
+    <string name="repo_server_unavailable">The server is temporarily unavailable. Try again shortly.</string>
     <string name="repo_server_unavailable_init_admin">Service temporarily unavailable. Please make sure the administrator has been initialized on the server.</string>
     <string name="repo_session_changed">Session has changed.</string>
     <string name="repo_ssl_failed">HTTPS certificate verification failed. Please check the server certificate.</string>
@@ -1961,6 +1954,7 @@
     <string name="books_sync_conflict">Reading position updated on another device. Reload before syncing.</string>
     <string name="books_audio_sync_conflict">Listening position updated on another device. Sync is paused.</string>
     <string name="books_resume_from_server">Resume from server</string>
+    <string name="books_stop_listening_confirm">This removes the audiobook from the mini player.</string>
     <string name="books_stop_listening">Stop audiobook</string>
     <string name="books_all_chapter_sections">All</string>
     <string name="books_ungrouped_chapters">Ungrouped</string>

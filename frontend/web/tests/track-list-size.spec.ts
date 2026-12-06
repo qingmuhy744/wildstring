@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audio, login, personalCategory, leaveSettings } from './helpers';
+import { audio, login, personalCategory, leaveSettings, section } from './helpers';
 
 const KEY = 'wildstring:user-preferences:admin:wildstring:track-list-size';
 async function settings(page: Page) {
@@ -15,10 +15,7 @@ async function choose(page: Page, value: string) {
   await leaveSettings(page);
 }
 async function tab(page: Page, name: string) {
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name, exact: true })
-    .click();
+  await section(page, name === '歌曲' ? '全部歌曲' : name);
 }
 async function geometry(page: Page) {
   return page
@@ -269,5 +266,7 @@ test('存储不可用时仍即时切换，改变大小不会将滚动位置重�
   const again = await settings(page);
   await expect(again.getByLabel('歌曲列表大小', { exact: true })).toHaveValue('large');
   await page.reload();
+  await expect(page.getByRole('region', { name: '个人设置', exact: true })).toBeVisible();
+  await leaveSettings(page);
   await expect(page.getByRole('table')).toHaveAttribute('data-list-size', 'medium');
 });

@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { audio, login, test } from './helpers';
+import { audio, login, test, section } from './helpers';
 
 test('登录、中文搜索、空结果与退出', async ({ page }) => {
   await login(page);
@@ -105,10 +105,7 @@ test('歌曲与专辑切换、真实封面和专辑曲号顺序', async ({ page 
   await expect
     .poll(() => cover.evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBeGreaterThan(0);
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name: '专辑', exact: true })
-    .click();
+  await section(page, '专辑');
   const album = page.getByRole('button', { name: '打开专辑 合成测试专辑', exact: true });
   await expect(album).toBeVisible();
   await expect(album).toContainText('2 首');
@@ -122,10 +119,7 @@ test('歌曲与专辑切换、真实封面和专辑曲号顺序', async ({ page 
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
   await expect(page.getByRole('region', { name: '音乐播放器' })).toContainText('晴天测试曲');
   await page.getByRole('button', { name: '返回专辑', exact: false }).click();
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name: '歌曲', exact: true })
-    .click();
+  await section(page, '全部歌曲');
   await expect(page.getByRole('table').getByRole('row').nth(1)).toContainText('晴天测试曲');
   expect((await audio(page)).paused).toBe(false);
 });

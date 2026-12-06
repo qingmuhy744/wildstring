@@ -2129,7 +2129,7 @@ export function PlayerBar({
                   )}
                 </div>
               ) : (
-                <small>{current ? artist(current) : t('playerPage.emptyTrackArtist')}</small>
+                current && <small>{artist(current)}</small>
               )}
             </div>
             {current && <span className="format">{current.format.toUpperCase()}</span>}
@@ -2270,6 +2270,9 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
                       : 'sequential'
               }
             />
+            <span className="playback-mode-label" aria-hidden="true">
+              {modeNames[player.mode]}
+            </span>
           </button>
         )}
         <button

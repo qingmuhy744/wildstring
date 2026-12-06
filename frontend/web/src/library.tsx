@@ -54,6 +54,7 @@ import { MetadataReviewDialog } from './metadata-review';
 import { LyricScanDialog } from './lyric-scans';
 import { TrackFileInfoDialog } from './track-file-info-dialog';
 import { PodcastsPage } from './podcasts';
+import { resetWorkspaceDetail } from './workspace-history';
 import { Bookshelf, readingBookId } from './bookshelf';
 import { BookAudioElement, useBookAudioSession, type Book } from './book-reader';
 import { ThemeToggleCompact } from './theme';
@@ -184,6 +185,7 @@ const viewIcons: Record<
 };
 
 type CatalogLocation = {
+  entryId?: number;
   view: View;
   manageOpen: boolean;
   accountOpen: boolean;
@@ -743,6 +745,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   }, [notice]);
   function catalogLocation(): CatalogLocation {
     return {
+      entryId: catalogEntry.current?.id,
       view,
       manageOpen,
       accountOpen,
@@ -790,27 +793,15 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     const previous = catalogEntry.current;
     if (restoringCatalog.current) {
       restoringCatalog.current = false;
-      if (scrollToRestore.current !== null) {
-        repositionList(() =>
-          window.scrollTo({ top: scrollToRestore.current ?? 0, behavior: 'instant' }),
-        );
-        scrollToRestore.current = null;
-      }
       return;
     }
     if (previous?.route === catalogPath) {
       if (
         existing?.id === previous.id &&
-        existing.location.album?.track_count !== album?.track_count &&
-        album
+        ((album && existing.location.album?.track_count !== album.track_count) ||
+          (manageOpen && existing.location.managementTab !== managementTab))
       ) {
-        window.history.replaceState(
-          {
-            ...window.history.state,
-            catalog: { ...existing, location: catalogLocation(), navigation },
-          },
-          '',
-        );
+        captureCatalogScroll();
       }
       return;
     }
@@ -823,10 +814,13 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       catalog: { ...entry, userId: user.id, location: catalogLocation(), navigation },
     };
     if (previous) window.history.pushState(state, '', catalogPath);
-    else window.history.replaceState({ ...window.history.state, ...state }, '');
+    else window.history.replaceState({ ...state, workspaceDetail: false }, '');
     catalogEntry.current = entry;
   });
   useEffect(() => {
+    // The list restores its own scroll after the catalog window has rendered.
+    const previousRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
     const restore = (event: PopStateEvent) => {
       const entry = event.state?.catalog;
       if (entry?.userId !== user.id || entry.id === catalogEntry.current?.id) return;
@@ -843,7 +837,10 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       setNavigation(entry.navigation);
     };
     window.addEventListener('popstate', restore);
-    return () => window.removeEventListener('popstate', restore);
+    return () => {
+      window.removeEventListener('popstate', restore);
+      window.history.scrollRestoration = previousRestoration;
+    };
   }, [user.id]);
   function closeSettingsWorkspace() {
     if (window.history.state?.catalog?.hasBack) window.history.back();
@@ -879,11 +876,15 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     scrollToRestore.current = previous.scroll;
   }
   function backToLocation() {
-    if (window.history.state?.catalog?.hasBack) {
+    const previous = navigation.at(-1);
+    if (
+      previous &&
+      previous.entryId !== catalogEntry.current?.id &&
+      catalogEntry.current?.hasBack
+    ) {
       window.history.back();
       return;
     }
-    const previous = navigation.at(-1);
     if (!previous) {
       if (album) {
         setAlbumLoading(false);
@@ -913,6 +914,13 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     if (target === 'devices') return openPersonalSettings('downloads');
     if (!Object.hasOwn(labels, target)) return;
     captureCatalogScroll();
+    if (
+      target === view &&
+      !manageOpen &&
+      !accountOpen &&
+      (target === 'books' || target === 'podcasts')
+    )
+      resetWorkspaceDetail(target);
     if (target !== 'books') setBookLibraryTarget(null);
     setAccountOpen(false);
     try {
@@ -926,7 +934,6 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setManageOpen(false);
     if (resetHistory) setNavigation([]);
     window.scrollTo(0, 0);
-    document.querySelector('.sidebar-navigation')?.scrollTo(0, 0);
     setView(target);
     setAlbumLoading(false);
     setAlbum(null);
@@ -946,12 +953,10 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     window.addEventListener('hashchange', openLink);
     return () => window.removeEventListener('hashchange', openLink);
   }, []);
-  function switchTab(target: 'tracks' | 'albums') {
-    if (selectedArtist) {
-      setArtistView(target);
-      setAlbum(null);
-      clearSearch();
-    } else switchView(target);
+  function switchArtistTab(target: 'tracks' | 'albums') {
+    setArtistView(target);
+    setAlbum(null);
+    clearSearch();
   }
   function openArtist(item: Artist) {
     rememberLocation();
@@ -1042,7 +1047,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         // from the player need the player dialog restored so the message is
         // visible there instead of being hidden behind the album view.
         navigationRequest.current?.abort();
-        if (window.history.state?.catalog?.hasBack) window.history.back();
+        if (previousLocation.entryId !== catalogEntry.current?.id) window.history.back();
         else {
           setNavigation((items) => items.slice(0, -1));
           restoreLocation(previousLocation);
@@ -1306,6 +1311,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     <button
       key={target}
       className={`nav-button ${view === target && !manageOpen && !accountOpen ? 'nav-current' : ''}`}
+      aria-current={view === target && !manageOpen && !accountOpen ? 'page' : undefined}
       onClick={() => switchView(target)}
     >
       <span className="nav-icon" aria-hidden="true">
@@ -1726,34 +1732,23 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             )}
             <div className="library-toolbar">
               <div className="toolbar-actions">
-                {!album && (
+                {selectedArtist && !album && (
                   <div
                     className="view-switch"
                     role="group"
                     aria-label={t('library.viewSwitchAria')}
                   >
                     <button
-                      aria-pressed={
-                        !artistGrid &&
-                        !playlistGrid &&
-                        !albumGrid &&
-                        (view === 'tracks' || !!selectedArtist)
-                      }
-                      onClick={() => switchTab('tracks')}
+                      aria-pressed={artistView === 'tracks'}
+                      onClick={() => switchArtistTab('tracks')}
                     >
                       {t('library.tabTracks')}
                     </button>
-                    <button aria-pressed={albumGrid || !!album} onClick={() => switchTab('albums')}>
-                      {t('library.tabAlbums')}
-                    </button>
-                    <button aria-pressed={artistGrid} onClick={() => switchView('artists')}>
-                      {t('library.tabArtists')}
-                    </button>
                     <button
-                      aria-pressed={view === 'playlists' || view === 'favorites'}
-                      onClick={() => switchView('playlists')}
+                      aria-pressed={artistView === 'albums'}
+                      onClick={() => switchArtistTab('albums')}
                     >
-                      {t('library.tabPlaylists')}
+                      {t('library.tabAlbums')}
                     </button>
                   </div>
                 )}

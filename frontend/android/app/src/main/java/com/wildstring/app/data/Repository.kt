@@ -731,7 +731,10 @@ fun friendlyError(error: Throwable): String = (when (error) {
             )
         }
         429 -> AppLanguage.string(R.string.repo_rate_limited)
-        503 -> AppLanguage.string(R.string.repo_server_unavailable_init_admin)
+        503 -> AppLanguage.string(
+            if (error.response()?.errorBody()?.string()?.contains("owner_setup_required") == true)
+                R.string.repo_server_unavailable_init_admin else R.string.repo_server_unavailable,
+        )
         else -> AppLanguage.string(R.string.repo_request_failed_code, error.code())
     }
     is javax.net.ssl.SSLException -> AppLanguage.string(R.string.repo_ssl_failed)

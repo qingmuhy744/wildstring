@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, test } from './helpers';
+import { audio, test, section } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_LARGE_LIBRARY !== '1', '独立的大曲库夹具');
 
@@ -33,11 +33,7 @@ test('真实257首专辑：从第201首装入末尾57首，播完使用已有推
 
   const browse = page.getByLabel('浏览方式', { exact: true });
   if (await browse.isVisible()) await browse.selectOption({ label: '专辑' });
-  else
-    await page
-      .getByRole('group', { name: '曲库显示方式' })
-      .getByRole('button', { name: '专辑', exact: true })
-      .click();
+  else await section(page, '专辑');
   await page.getByRole('button', { name: '打开专辑 跨页连续专辑', exact: true }).click();
   await expect(page.locator('.pagination')).toHaveCount(0);
   const table = page.getByRole('table', { name: '歌曲列表' });

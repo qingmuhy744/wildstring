@@ -1,4 +1,4 @@
-import { pushWorkspaceDetail } from './workspace-history';
+import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { PodcastDownloadDialog } from './podcast-download-settings';
 import { localizeTaskError } from './podcast-downloads';
 import { PodcastCleanupCandidatesDialog, type Cleanup } from './podcast-resources';
@@ -200,6 +200,24 @@ function readEpisodeScope(userId: string): EpisodeScope {
   }
 }
 
+type PodcastLoadError = { message: string; forbidden: boolean };
+
+function loadError(
+  cause: unknown,
+  retryMessage: string,
+  forbiddenMessage: string,
+): PodcastLoadError {
+  const forbidden = cause instanceof ApiError && cause.status === 403;
+  return {
+    message: forbidden
+      ? forbiddenMessage
+      : cause instanceof ApiError
+        ? cause.message
+        : retryMessage,
+    forbidden,
+  };
+}
+
 interface ContextMenuState {
   x: number;
   y: number;
@@ -242,8 +260,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const canAddPodcast = useCanAddPodcast(userId, canManageSources);
   const [modalFeedUrl, setModalFeedUrl] = useState('');
   const [refreshingAll, setRefreshingAll] = useState(false);
-  const [listError, setListError] = useState('');
-  const [detailError, setDetailError] = useState('');
+  const [listError, setListError] = useState<PodcastLoadError | null>(null);
+  const [detailError, setDetailError] = useState<PodcastLoadError | null>(null);
   const [playbackSettings, setPlaybackSettings] = useState<PodcastPlaybackSettings | null>(null);
   const [showPlaybackSettings, setShowPlaybackSettings] = useState(false);
   const [savingPlaybackSettings, setSavingPlaybackSettings] = useState(false);
@@ -473,11 +491,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const loadPodcasts = async (background = false) => {
     try {
       if (!background) setLoading(true);
-      setListError('');
+      setListError(null);
       const res = await api<PodcastSummary[]>('/podcasts?followed=true');
       setPodcasts(res);
     } catch (e) {
-      setListError(e instanceof ApiError ? e.message : t('podcasts.loadSubscriptionsFailed'));
+      setListError(loadError(e, t('podcasts.loadSubscriptionsFailed'), t('podcasts.accessDenied')));
     } finally {
       if (!background) setLoading(false);
     }
@@ -503,15 +521,17 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       else setPublisherView(null);
       setSelectedPodcast(null);
       setSelectedDetail(null);
-      setDetailError('');
+      setDetailError(null);
       setDetailLoading(false);
       if (show) void openById(show);
     };
     restore();
     window.addEventListener('popstate', restore);
+    window.addEventListener(workspaceLocationChanged, restore);
     return () => {
       detailRequest.current?.abort();
       window.removeEventListener('popstate', restore);
+      window.removeEventListener(workspaceLocationChanged, restore);
     };
   }, []);
 
@@ -634,7 +654,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     const request = new AbortController();
     detailRequest.current = request;
     setDetailLoading(true);
-    setDetailError('');
+    setDetailError(null);
     try {
       const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`, {
         signal: request.signal,
@@ -644,7 +664,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       setSelectedPodcast(detail.podcast);
     } catch (e) {
       if (!request.signal.aborted)
-        setDetailError(e instanceof ApiError ? e.message : t('podcasts.loadEpisodeFailed'));
+        setDetailError(loadError(e, t('podcasts.loadEpisodeFailed'), t('podcasts.accessDenied')));
     } finally {
       if (!request.signal.aborted) setDetailLoading(false);
     }
@@ -1026,16 +1046,18 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     >
       {detailError && !selectedPodcast && (
         <div className="podcasts-empty" role="alert">
-          <p>{detailError}</p>
-          <button
-            type="button"
-            onClick={() => {
-              const id = new URLSearchParams(location.search).get('show');
-              if (id) void openById(id);
-            }}
-          >
-            {t('podcasts.retry')}
-          </button>
+          <p>{detailError.message}</p>
+          {!detailError.forbidden && (
+            <button
+              type="button"
+              onClick={() => {
+                const id = new URLSearchParams(location.search).get('show');
+                if (id) void openById(id);
+              }}
+            >
+              {t('podcasts.retry')}
+            </button>
+          )}
         </div>
       )}
 
@@ -1426,10 +1448,12 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
             {detailError ? (
               <div className="podcasts-empty" role="alert">
-                <p>{detailError}</p>
-                <button type="button" onClick={() => void openById(selectedPodcast.id)}>
-                  {t('podcasts.retry')}
-                </button>
+                <p>{detailError.message}</p>
+                {!detailError.forbidden && (
+                  <button type="button" onClick={() => void openById(selectedPodcast.id)}>
+                    {t('podcasts.retry')}
+                  </button>
+                )}
               </div>
             ) : detailLoading && !selectedDetail ? (
               <div className="podcasts-loading">{t('podcasts.loadingEpisodes')}</div>
@@ -1694,10 +1718,12 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         <div className="podcasts-overview">
           {!publisherView && listError && (
             <div className="podcasts-empty" role="alert">
-              <p>{listError}</p>
-              <button type="button" onClick={() => void loadPodcasts()}>
-                {t('podcasts.retry')}
-              </button>
+              <p>{listError.message}</p>
+              {!listError.forbidden && (
+                <button type="button" onClick={() => void loadPodcasts()}>
+                  {t('podcasts.retry')}
+                </button>
+              )}
             </div>
           )}
           {publisherView && visiblePodcasts.length === 0 ? (

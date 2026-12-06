@@ -4,10 +4,7 @@ import type { Playlist, Track } from '../src/api';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function playlists(page: Page) {
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name: '歌单', exact: true })
-    .click();
+  await section(page, '歌单');
 }
 async function paused(page: Page) {
   const player = page.getByRole('region', { name: '音乐播放器', exact: true });

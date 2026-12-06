@@ -157,7 +157,7 @@ import androidx.compose.ui.unit.sp
                             containerColor = colors.primary,
                             contentColor = colors.onPrimary,
                         ),
-                        modifier = Modifier.size(38.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -309,7 +309,7 @@ internal fun BookMiniPlayer(
                             containerColor = colors.primary,
                             contentColor = colors.onPrimary,
                         ),
-                        modifier = Modifier.size(38.dp).testTag("book-mini-player-toggle"),
+                        modifier = Modifier.size(48.dp).testTag("book-mini-player-toggle"),
                     ) {
                         if (bookState.loading || delayed(bookState.buffering, 300)) {
                             CircularProgressIndicator(

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { audio } from './helpers';
+import { audio, section } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_DISC_LIBRARY !== '1', '独立分碟真实曲库夹具');
 test('分碟仅作标题：连续跨碟、完整排序队列和偏好保存', async ({ page }, info) => {
@@ -9,10 +9,7 @@ test('分碟仅作标题：连续跨碟、完整排序队列和偏好保存', as
   await page.getByLabel('账号', { exact: true }).fill('admin');
   await page.getByLabel('密码', { exact: true }).fill('disposable-browser-test-password');
   await page.getByRole('button', { name: '进入曲库' }).click();
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name: '专辑', exact: true })
-    .click();
+  await section(page, '专辑');
   await page.getByLabel('列表排序').selectOption('added_at');
   await expect(page.getByRole('navigation', { name: '首字母定位' })).toHaveCount(0);
   await page.getByRole('button', { name: '打开专辑 分碟排序专辑' }).click();
@@ -70,10 +67,7 @@ test('分碟仅作标题：连续跨碟、完整排序队列和偏好保存', as
   await page.getByRole('button', { name: '切换为降序' }).click();
   await expect(page.locator('.disc-heading').first()).toContainText('DISC 02');
   await page.reload();
-  await page
-    .getByRole('group', { name: '曲库显示方式' })
-    .getByRole('button', { name: '专辑', exact: true })
-    .click();
+  await section(page, '专辑');
   await expect(page.getByLabel('列表排序')).toHaveValue('added_at');
   await page.getByRole('button', { name: '打开专辑 分碟排序专辑' }).click();
   await expect(page.getByLabel('列表排序')).toHaveValue('track_number');

@@ -397,6 +397,10 @@ class BookshelfRealBackendTest {
             }
             compose.onNodeWithContentDescription(uiString(R.string.pod_player_rewind_15)).assertHasClickAction()
             compose.onNodeWithContentDescription(uiString(R.string.pod_player_forward_30)).assertHasClickAction()
+            compose.onNodeWithTag("book-audio-stop").performClick()
+            compose.onNodeWithText(uiString(R.string.books_stop_listening_confirm)).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+            compose.onNodeWithTag("book-audio-player").assertIsDisplayed()
             capture("book-audio-player-light.png")
             compose.runOnIdle { vm.settings.appearance("dark") }
             compose.waitForIdle()

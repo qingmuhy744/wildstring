@@ -36,6 +36,48 @@ class PodcastGainTest {
         image.recycle()
     }
 
+    @Test fun unavailableSubscriptionsShowRetryBeforeTheEmptyState() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val offline = java.util.concurrent.atomic.AtomicBoolean(true)
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.requestUrl?.encodedPath == "/api/v1/podcasts" && !offline.get()) {
+                        return MockResponse().setHeader("Content-Type", "application/json").setBody("[]")
+                    }
+                    return MockResponse().setResponseCode(503)
+                }
+            }
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val serverUrl = server.url("/").toString()
+            try {
+                compose.runOnIdle {
+                    vm.repository.session.configure(serverUrl, true)
+                    vm.repository.session.write("wildstring_session=fixture; Path=/; Max-Age=3600")
+                    vm.repository.session.bindAccount(Account("offline-listener", "offline-listener", "listener"))
+                    compose.activity.setContent {
+                        MaterialTheme(colorScheme = classicLightColors) {
+                            PodcastChannelPage(vm, kotlinx.coroutines.flow.emptyFlow(), Modifier.safeDrawingPadding())
+                        }
+                    }
+                }
+                val loadError = compose.onNodeWithTag("podcast-list-error")
+                compose.waitUntil(10_000) { loadError.isDisplayed() }
+                val empty = compose.onNodeWithText(uiString(R.string.pod_scr_no_followed_shows_yet))
+                empty.assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.repo_server_unavailable), substring = true).assertExists()
+                capture("podcast-subscriptions-error")
+                offline.set(false)
+                compose.onNode(hasAnyAncestor(hasTestTag("podcast-list-error")) and hasText(uiString(R.string.retry))).performClick()
+                compose.waitUntil(10_000) { empty.isDisplayed() }
+                loadError.assertDoesNotExist()
+                capture("podcast-subscriptions-empty")
+            } finally {
+                compose.runOnIdle { vm.repository.session.invalidate() }
+            }
+        }
+    }
+
     @Test fun gainWorksInBothModesAndFollowsTheShowWithOfflineArticleErrors() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val episode = PodcastEpisode("gain-one", "gain-show", "guid", "安静的节目：长标题与本地音量补偿", audioUrl = "https://example.invalid/audio.mp3", durationSeconds = 120)
