@@ -131,7 +131,6 @@ fun PodcastChannelPage(
     var exploring by remember(owner) { mutableStateOf(false) }
     var showQueueSheet by remember(owner) { mutableStateOf(false) }
     var autoDownloadPodcast by remember(owner) { mutableStateOf<PodcastSummary?>(null) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
     var canAddPodcast by remember(owner) { mutableStateOf(false) }
     val canEditPublisher = state.account?.profile in listOf("owner", "librarian", "editor")
     val pendingCount = cloud.queue.size
@@ -153,12 +152,9 @@ fun PodcastChannelPage(
         }
     }
     LaunchedEffect(cloud.notice) {
-        cloud.notice?.let { statusMessage = it; vm.clearPodcastQueueNotice() }
+        cloud.notice?.let { vm.notify(it); vm.clearPodcastQueueNotice() }
     }
     LaunchedEffect(owner, selectedId, selectedId in browser.loadedDetails) { selectedId?.let(vm.podcastBrowser::ensureDetail) }
-    LaunchedEffect(browser.message) {
-        browser.message?.let { statusMessage = it; vm.podcastBrowser.clearMessage() }
-    }
     val pageNotice by vm.podcastProgress.pageNotice.collectAsStateWithLifecycle()
 
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -178,6 +174,7 @@ fun PodcastChannelPage(
                                 onFollow = vm::togglePodcastFollow,
                                 onAutoDownload = { autoDownloadPodcast = it },
                                 loading = loading,
+                                loadError = browser.listError.takeIf { browser.owner == owner },
                                 onSelect = { vm.openPodcast(it.id) },
                                 onAddClick = { exploring = true },
                                 onExplore = { exploring = true },
@@ -199,10 +196,10 @@ fun PodcastChannelPage(
                                         try {
                                             vm.repository.deletePodcast(p.id)
                                             if (owner == vm.repository.session.cacheScope()) vm.podcastBrowser.remove(p.id)
-                                            statusMessage = AppLanguage.string(R.string.pod_scr_deleted_show, p.title)
+                                            vm.notify(AppLanguage.string(R.string.pod_scr_deleted_show, p.title))
                                         } catch (e: CancellationException) { throw e }
                                         catch (e: Exception) {
-                                            statusMessage = AppLanguage.string(R.string.pod_scr_delete_failed, e.message.orEmpty())
+                                            vm.notify(AppLanguage.string(R.string.pod_scr_delete_failed, friendlyError(e)))
                                         }
                                     }
                                 },
@@ -222,6 +219,7 @@ fun PodcastChannelPage(
                                         detail = selectedDetail,
                                         positions = positions,
                                         loading = detailLoading,
+                                        loadError = browser.detailErrors[selectedPodcast.id].takeIf { browser.owner == owner },
                                         onBack = vm::back,
                                         onRefresh = { vm.podcastBrowser.refresh(selectedPodcast.id, synchronize = false) },
                                         onPlayEpisode = { ep ->
@@ -257,9 +255,9 @@ fun PodcastChannelPage(
                                                 current?.let { detail -> vm.podcastBrowser.remember(detail.copy(episodes = detail.episodes.map { item ->
                                                     if (item.id == episode.id) item.copy(resourceSaved = result.saved, downloadStatus = if (result.saved) (if (result.reused) "downloaded" else "queued") else item.downloadStatus) else item
                                                 })) }
-                                                statusMessage = if (!result.saved) AppLanguage.string(R.string.pod_scr_unsaved_shared_retained) else if (result.reused) AppLanguage.string(R.string.pod_scr_saved_reused) else AppLanguage.string(R.string.pod_scr_saved_preparing)
+                                                vm.notify(if (!result.saved) AppLanguage.string(R.string.pod_scr_unsaved_shared_retained) else if (result.reused) AppLanguage.string(R.string.pod_scr_saved_reused) else AppLanguage.string(R.string.pod_scr_saved_preparing))
                                             } catch (e: CancellationException) { throw e }
-                                            catch (e: Exception) { statusMessage = friendlyError(e) }
+                                            catch (e: Exception) { vm.notify(friendlyError(e)) }
                                         } },
                                         publisher = {
                                             PublisherAffiliation(vm, selectedPodcast, canEditPublisher,
@@ -271,7 +269,7 @@ fun PodcastChannelPage(
                                                 },
                                                 onSaved = { detail ->
                                                     vm.podcastBrowser.remember(detail)
-                                                    statusMessage = AppLanguage.string(R.string.pod_scr_publisher_saved)
+                                                    vm.notify(AppLanguage.string(R.string.pod_scr_publisher_saved))
                                                 })
                                         },
                                     )
@@ -303,7 +301,7 @@ fun PodcastChannelPage(
         autoDownloadPodcast?.let { podcast ->
             PodcastDownloadSettingsDialog(vm, podcast, onDismiss = { autoDownloadPodcast = null }, onSaved = {
                 vm.podcastBrowser.refresh(podcast.id, synchronize = false)
-                statusMessage = AppLanguage.string(R.string.pod_scr_download_settings_saved)
+                vm.notify(AppLanguage.string(R.string.pod_scr_download_settings_saved))
             })
         }
         if (exploring) key(owner) {
@@ -324,10 +322,10 @@ fun PodcastChannelPage(
                             if (owner != vm.repository.session.cacheScope()) return@launch
                             vm.podcastBrowser.remember(detail)
                             vm.openPodcast(detail.podcast.id)
-                            statusMessage = AppLanguage.string(R.string.pod_scr_added_and_followed, detail.podcast.title)
+                            vm.notify(AppLanguage.string(R.string.pod_scr_added_and_followed, detail.podcast.title))
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) {
-                            statusMessage = AppLanguage.string(R.string.pod_scr_subscribe_failed, e.message.orEmpty())
+                            vm.notify(AppLanguage.string(R.string.pod_scr_subscribe_failed, friendlyError(e)))
                         }
                     }
                 },
@@ -379,19 +377,7 @@ fun PodcastChannelPage(
                 )
             }
         }
-        statusMessage?.let { msg ->
-            LaunchedEffect(msg) {
-                kotlinx.coroutines.delay(2800)
-                statusMessage = null
-            }
-            Snackbar(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp, start = 16.dp, end = 16.dp),
-            ) {
-                Text(msg)
-            }
-        }
+
     }
 }
 
@@ -851,6 +837,7 @@ private fun PodcastListView(
     onFollow: (PodcastSummary) -> Unit,
     onAutoDownload: (PodcastSummary) -> Unit,
     loading: Boolean,
+    loadError: String?,
     onSelect: (PodcastSummary) -> Unit,
     onAddClick: () -> Unit,
     onExplore: () -> Unit,
@@ -904,7 +891,10 @@ private fun PodcastListView(
                         }
                     }
                 }
-                if (podcasts.isEmpty() && !loading) item {
+                if (loadError != null) item {
+                    PodcastStatusCard(loadError, onRefreshAll, stringResource(R.string.retry), tag = "podcast-list-error")
+                }
+                if (podcasts.isEmpty() && !loading && loadError == null) item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(stringResource(R.string.pod_scr_no_followed_shows_yet))
                         TextButton(onExplore) { Text(if (canAdd) stringResource(R.string.pod_scr_explore_or_add) else stringResource(R.string.pod_scr_explore_trending)) }
@@ -1092,6 +1082,7 @@ private fun PodcastDetailView(
     detail: PodcastDetail?,
     positions: Map<String, EpisodeProgress>,
     loading: Boolean,
+    loadError: String?,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onPlayEpisode: (PodcastEpisode) -> Unit,
@@ -1367,6 +1358,9 @@ private fun PodcastDetailView(
                     }
                 }
 
+                if (loadError != null) item {
+                    PodcastStatusCard(loadError, onRefresh, stringResource(R.string.retry), tag = "podcast-detail-error")
+                }
                 if (sortedEpisodes.isEmpty() && loading) {
                     items(4) {
                         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -1380,7 +1374,7 @@ private fun PodcastDetailView(
                             }
                         }
                     }
-                } else if (sortedEpisodes.isEmpty() && !loading) {
+                } else if (sortedEpisodes.isEmpty() && !loading && loadError == null) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                             Text(when (episodeScope) {

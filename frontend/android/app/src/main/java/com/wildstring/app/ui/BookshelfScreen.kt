@@ -173,6 +173,10 @@ internal fun BookshelfScreen(
     var initialSpine by rememberSaveable(owner) { mutableStateOf<Int?>(null) }
     var error by remember(owner) { mutableStateOf(false) }
     var actionError by remember(owner) { mutableStateOf<String?>(null) }
+    LaunchedEffect(actionError) {
+        actionError?.let(vm::notify)
+        actionError = null
+    }
     var filter by rememberSaveable(owner) { mutableStateOf("") }
     var libraryFilter by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var formatFilter by rememberSaveable(owner) { mutableStateOf("all") }
@@ -463,8 +467,6 @@ internal fun BookshelfScreen(
                         showEdit = showEdit,
                         onToggleEdit = { showEdit = !showEdit },
                         coverRevision = coverRev,
-                        actionError = actionError,
-                        onClearError = { actionError = null },
                         onBack = ::closeDetail,
                         onRead = { spineIndex ->
                             initialSpine = spineIndex
@@ -634,13 +636,6 @@ internal fun BookshelfScreen(
                                 )
                             }
                         }
-                    }
-                }
-
-                actionError?.let { msg ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(msg, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { actionError = null }) { Text(stringResource(R.string.books_close)) }
                     }
                 }
 
@@ -828,8 +823,6 @@ private fun BookDetailScreen(
     showEdit: Boolean,
     onToggleEdit: () -> Unit,
     coverRevision: Int,
-    actionError: String?,
-    onClearError: () -> Unit,
     onBack: () -> Unit,
     onRead: (Int?) -> Unit,
     onListen: (Int?) -> Unit,
@@ -1114,13 +1107,6 @@ private fun BookDetailScreen(
         )
 
         if (!showEdit) BookSecondaryMetadata(book)
-
-        actionError?.let { msg ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(msg, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = onClearError) { Text(stringResource(R.string.books_close)) }
-            }
-        }
 
         AnimatedVisibility(visible = showEdit && (canEdit || canUpload)) {
             BookEditCard(

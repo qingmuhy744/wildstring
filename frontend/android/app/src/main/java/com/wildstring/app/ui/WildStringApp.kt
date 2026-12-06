@@ -248,7 +248,7 @@ fun WildStringApp(model: MusicViewModel) {
                 key(state.serverSelection) { Crossfade(state.connected, animationSpec = tween(220), label = "connection") { connected ->
                     if (!connected) {
                         val routes by model.repository.session.routes.collectAsStateWithLifecycle()
-                        ConnectionScreen(state, model::connect, routes = routes) { servers = true }
+                        ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError) { servers = true }
                     } else {
                         LibraryApp(model, state)
                     }
@@ -372,6 +372,7 @@ internal fun ConnectionScreen(
     connect: (String, String, String, Boolean) -> Unit,
     routes: List<ServerRoute> = emptyList(),
     updater: AppUpdater = AppUpdater.get(LocalContext.current),
+    onEdit: () -> Unit = {},
     manageServers: () -> Unit = {},
 ) {
     var server by rememberSaveable(state.serverSelection) { mutableStateOf(state.server) }
@@ -406,11 +407,11 @@ internal fun ConnectionScreen(
             }
             if (routes.size > 1) {
                 Text(stringResource(R.string.ws_app_choose_saved_route), style = MaterialTheme.typography.bodySmall)
-                routes.forEach { route -> TextButton({ server = route.url; localHttp = route.allowHttp; password = "" }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
+                routes.forEach { route -> TextButton({ server = route.url; localHttp = route.allowHttp; password = ""; onEdit() }, enabled = !state.connecting) { Text(route.name + " · " + route.url) } }
             }
-            OutlinedTextField(server, { server = it; localHttp = false }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = !state.connecting)
-            OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.account)) }, singleLine = true, enabled = !state.connecting)
-            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), enabled = !state.connecting)
+            OutlinedTextField(server, { server = it; localHttp = false; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.server_address)) }, placeholder = { Text("music.your-domain.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), enabled = !state.connecting)
+            OutlinedTextField(username, { username = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.account)) }, singleLine = true, enabled = !state.connecting)
+            OutlinedTextField(password, { password = it; onEdit() }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.password)) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), enabled = !state.connecting)
             Row(Modifier.fillMaxWidth().clickable(enabled = !state.connecting) { localHttp = !localHttp }, verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(localHttp, { localHttp = it }, enabled = !state.connecting)
                 Spacer(Modifier.width(8.dp))
@@ -421,7 +422,13 @@ internal fun ConnectionScreen(
                 if (state.connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                 else Text(stringResource(R.string.connect_sign_in))
             }
-            Text(stringResource(R.string.connection_protocol_hint), color = Muted, fontSize = 12.sp)
+            val connectionHint = when {
+                state.connecting -> null
+                server.isBlank() || username.isBlank() -> R.string.connection_fields_required
+                server.trim().startsWith("http://", ignoreCase = true) && !localHttp -> R.string.connection_allow_http_hint
+                else -> R.string.connection_protocol_hint
+            }
+            connectionHint?.let { Text(stringResource(it), color = Muted, fontSize = 12.sp) }
         }
     }
     if (!state.connected) {
@@ -615,9 +622,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     }
     val podcastCloud by vm.podcastCloud.collectAsStateWithLifecycle()
     val podcastRetry = stringResource(R.string.podcast_sync_retry)
-    LaunchedEffect(state.error, state.mutationMessage, podcastCloud.syncError) {
-        val syncError = podcastCloud.syncError
-        val message = nextSnackbarMessage(state.error, state.mutationMessage, syncError)
+    val syncError = podcastCloud.syncError.takeUnless { state.tab == "podcast" }
+    LaunchedEffect(state.mutationMessage, syncError) {
+        val message = nextSnackbarMessage(state.mutationMessage, syncError)
         if (message != null) {
             try {
                 if (syncError != null && message == syncError) {
@@ -1004,7 +1011,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     }
                                     if (state.tab == "search" && state.kind == "discover") MobileShortcuts(discovery = true, compactWidth = rail) { feature = it }
                                     state.error?.let { ErrorMessage(it, vm::load) }
-                                    if (state.offline) Text(stringResource(R.string.catalog_offline), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp, vertical = 6.dp))
+                                    if (state.offline && state.hasContent && state.total > 0) Text(stringResource(R.string.catalog_offline), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp, vertical = 6.dp))
                                     if (state.kind == "albums") Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                                         if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                         CatalogSortControls(state, vm::sort, vm::toggleSortOrder)
@@ -1254,8 +1261,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         }
     }
     val playerFeedback = ((expanded && state.current != null) || (bookExpanded && bookState.book != null)) && !settings
-    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = if (playerFeedback) Alignment.TopCenter else Alignment.BottomCenter) {
-        SnackbarHost(mutationSnackbar, Modifier.padding(horizontal = 16.dp, vertical = if (playerFeedback) 64.dp else 16.dp).testTag("mutation-feedback"))
+    val feedbackAbovePlayer = playerFeedback || state.current != null || bookState.book != null
+    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = if (feedbackAbovePlayer) Alignment.TopCenter else Alignment.BottomCenter) {
+        SnackbarHost(mutationSnackbar, Modifier.padding(horizontal = 16.dp, vertical = if (feedbackAbovePlayer) 64.dp else 16.dp).testTag("mutation-feedback"))
     }
     fun openFeatureAction(target: String, params: JsonObject?) {
         val batchId = params?.text("batch_id")?.takeIf { it.isNotBlank() }

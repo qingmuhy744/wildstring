@@ -2064,7 +2064,7 @@ export function PlayerBar({
               onClick={onLyrics}
               disabled={!current}
               aria-label={t('playerPage.fullscreenAria')}
-              title={current ? t('playerPage.fullscreenAria') : undefined}
+              title={t(current ? 'playerPage.fullscreenAria' : 'playerPage.selectMedia')}
               aria-haspopup="dialog"
               aria-expanded={lyricsOpen}
             >
@@ -2150,7 +2150,8 @@ export function PlayerBar({
                 aria-expanded={lyricsOpen}
                 disabled={!current}
                 aria-label={t('playerPage.showLyrics')}
-                data-help={t('playerPage.viewSyncedLyrics')}
+                title={current ? undefined : t('playerPage.selectMedia')}
+                data-help={t(current ? 'playerPage.viewSyncedLyrics' : 'playerPage.selectMedia')}
               >
                 {t('playerPage.lyricsShort')}
               </button>
@@ -2236,6 +2237,11 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
   const { current, index, queue, duration } = player;
   const position = usePlaybackPosition(player.position, active);
   const podcast = !!current?.podcast_id;
+  const atQueueEnd =
+    index >= queue.length - 1 &&
+    (podcast
+      ? !podcastAutoContinues(player.podcastPreference) || player.podcastPreview.length === 0
+      : player.mode === 'sequential');
   return (
     <div className="transport">
       <div className={`transport-buttons ${podcast ? 'podcast-transport' : ''}`}>
@@ -2270,6 +2276,13 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
           className="icon-button transport-track-button"
           onClick={() => player.step(-1)}
           disabled={!current || (index <= 0 && (podcast || player.mode === 'sequential'))}
+          title={
+            !current
+              ? t('playerPage.selectMedia')
+              : index <= 0 && (podcast || player.mode === 'sequential')
+                ? t('playerPage.queueStart')
+                : undefined
+          }
           aria-label={podcast ? t('playerPage.prevEpisode') : t('playerPage.prevTrack')}
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -2283,6 +2296,7 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
             player.toggle();
           }}
           disabled={!current}
+          title={!current ? t('playerPage.selectMedia') : undefined}
           aria-label={player.wantsPlayback ? t('playerPage.pause') : t('playerPage.play')}
           aria-pressed={player.wantsPlayback}
           aria-busy={player.buffering}
@@ -2292,13 +2306,13 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
         <button
           className="icon-button transport-track-button"
           onClick={() => player.step(1)}
-          disabled={
-            !current ||
-            (index >= queue.length - 1 &&
-              (podcast
-                ? !podcastAutoContinues(player.podcastPreference) ||
-                  player.podcastPreview.length === 0
-                : player.mode === 'sequential'))
+          disabled={!current || atQueueEnd}
+          title={
+            !current
+              ? t('playerPage.selectMedia')
+              : atQueueEnd
+                ? t('playerPage.queueEnd')
+                : undefined
           }
           aria-label={podcast ? t('playerPage.nextEpisode') : t('playerPage.nextTrack')}
         >
@@ -2323,6 +2337,13 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
           step="0.1"
           value={Math.min(position, duration || 0)}
           disabled={!duration}
+          title={
+            !current
+              ? t('playerPage.selectMedia')
+              : !duration
+                ? t('playerPage.durationUnavailable')
+                : undefined
+          }
           onChange={(event) => player.seek(Number(event.target.value))}
         />
         <time>{time(duration)}</time>

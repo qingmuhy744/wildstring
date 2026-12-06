@@ -18,7 +18,8 @@ data class PodcastBrowserState(
     val details: Map<String, PodcastDetail> = emptyMap(),
     val loadedDetails: Set<String> = emptySet(),
     val loadingDetails: Set<String> = emptySet(),
-    val message: String? = null,
+    val listError: String? = null,
+    val detailErrors: Map<String, String> = emptyMap(),
 )
 
 /** Browsing data survives player navigation, while requests remain bound to one login. */
@@ -62,7 +63,7 @@ class PodcastBrowser(
         val owner = owner() ?: return
         if (mutable.value.listLoading || (!force && mutable.value.listLoaded)) return
         val epoch = generation
-        mutable.update { it.copy(listLoaded = true, listLoading = true) }
+        mutable.update { it.copy(listLoaded = true, listLoading = true, listError = null) }
         listJob = scope.launch {
             try {
                 if (synchronize && !refreshAll()) error(AppLanguage.string(R.string.pod_brw_sync_failed))
@@ -71,7 +72,7 @@ class PodcastBrowser(
                     loadedDetails = if (force) it.loadingDetails else it.loadedDetails) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (valid(owner, epoch)) mutable.update { it.copy(message = AppLanguage.string(R.string.pod_brw_fetch_failed, friendlyError(e))) }
+                if (valid(owner, epoch)) mutable.update { it.copy(listError = AppLanguage.string(R.string.pod_brw_fetch_failed, friendlyError(e))) }
             } finally {
                 if (valid(owner, epoch)) mutable.update { it.copy(listLoading = false) }
             }
@@ -91,7 +92,7 @@ class PodcastBrowser(
         val request = ++requestId
         detailRequests[id] = request
         fun active() = valid(owner, epoch) && detailRequests[id] == request
-        mutable.update { it.copy(loadedDetails = it.loadedDetails + id, loadingDetails = it.loadingDetails + id) }
+        mutable.update { it.copy(loadedDetails = it.loadedDetails + id, loadingDetails = it.loadingDetails + id, detailErrors = it.detailErrors - id) }
         detailJobs[id] = scope.launch {
             try {
                 if (!force && id !in mutable.value.details) {
@@ -102,7 +103,7 @@ class PodcastBrowser(
                 if (active()) { lastDetailFetch[id] = System.nanoTime() / 1_000_000; putDetail(detail) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (active()) mutable.update { it.copy(message = AppLanguage.string(R.string.pod_brw_episodes_failed, friendlyError(e))) }
+                if (active()) mutable.update { it.copy(detailErrors = it.detailErrors + (id to AppLanguage.string(R.string.pod_brw_episodes_failed, friendlyError(e)))) }
             } finally {
                 if (active()) {
                     mutable.update { it.copy(loadingDetails = it.loadingDetails - id) }
@@ -115,6 +116,7 @@ class PodcastBrowser(
     private fun putDetail(detail: PodcastDetail) {
         mutable.update { value -> value.copy(
             details = value.details + (detail.podcast.id to detail),
+            detailErrors = value.detailErrors - detail.podcast.id,
             podcasts = if (value.podcasts.any { it.id == detail.podcast.id })
                 value.podcasts.map { if (it.id == detail.podcast.id) detail.podcast else it }
                 else value.podcasts + detail.podcast,
@@ -133,10 +135,8 @@ class PodcastBrowser(
         owner() ?: return
         detailRequests.remove(id); detailJobs.remove(id)?.cancel()
         mutable.update { it.copy(podcasts = it.podcasts.filterNot { p -> p.id == id },
-            details = it.details - id, loadedDetails = it.loadedDetails - id, loadingDetails = it.loadingDetails - id) }
+            details = it.details - id, loadedDetails = it.loadedDetails - id, loadingDetails = it.loadingDetails - id, detailErrors = it.detailErrors - id) }
     }
-
-    fun clearMessage() { mutable.update { it.copy(message = null) } }
 
     fun followed(id: String, value: Boolean) {
         mutable.update { state -> state.copy(podcasts = state.podcasts.map { if (it.id == id) it.copy(followed = value) else it },

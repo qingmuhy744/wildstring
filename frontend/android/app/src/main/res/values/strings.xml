@@ -358,6 +358,8 @@
     <string name="connect_collection">Connect to your music collection</string>
     <string name="password">Password</string>
     <string name="connect_sign_in">Connect &amp; sign in</string>
+    <string name="connection_fields_required">Enter the server address and account to continue.</string>
+    <string name="connection_allow_http_hint">Only for a trusted local server. Select Allow HTTP to connect.</string>
     <string name="connection_protocol_hint">HTTPS is used when no protocol is specified.\nHTTP requires your explicit confirmation.</string>
     <string name="http_warning_title">Use unencrypted HTTP?</string>
     <string name="http_warning_message">Your password, listening history and audio will be sent without encryption. Only use a network you trust. Public HTTP is also allowed after you confirm this risk.</string>

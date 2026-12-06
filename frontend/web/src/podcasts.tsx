@@ -14,7 +14,7 @@ import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { setEpisodeCompleted, type EpisodeProgress } from './podcast-progress';
-import { api, type Track } from './api';
+import { api, ApiError, type Track } from './api';
 import { Icon } from './icons';
 import { rememberPodcastCover } from './cover';
 import { cleanPodcastDescription, renderPodcastDescription } from './podcast-description';
@@ -180,6 +180,7 @@ interface PodcastsProps {
   queuedEpisodeIds?: string[];
   focusPodcastId?: string | null;
   onFocusHandled?: () => void;
+  onNotice: (message: string) => void;
   onPlayTrack: (track: Track, restart?: boolean) => void;
   onQueueTrack: (track: Track, next: boolean) => void;
   onPlayQueue?: () => void;
@@ -215,6 +216,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   queuedEpisodeIds = [],
   focusPodcastId = null,
   onFocusHandled,
+  onNotice: showNotice,
   onPlayTrack,
   onQueueTrack,
   onPlayQueue,
@@ -240,7 +242,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const canAddPodcast = useCanAddPodcast(userId, canManageSources);
   const [modalFeedUrl, setModalFeedUrl] = useState('');
   const [refreshingAll, setRefreshingAll] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [listError, setListError] = useState('');
+  const [detailError, setDetailError] = useState('');
   const [playbackSettings, setPlaybackSettings] = useState<PodcastPlaybackSettings | null>(null);
   const [showPlaybackSettings, setShowPlaybackSettings] = useState(false);
   const [savingPlaybackSettings, setSavingPlaybackSettings] = useState(false);
@@ -467,18 +470,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     return list;
   }, [selectedDetail?.episodes, sortField, sortOrder, filterMode, episodeScope, searchQuery]);
 
-  const showNotice = (msg: string) => {
-    setNotice(msg);
-    setTimeout(() => setNotice(null), 3000);
-  };
-
   const loadPodcasts = async (background = false) => {
     try {
       if (!background) setLoading(true);
+      setListError('');
       const res = await api<PodcastSummary[]>('/podcasts?followed=true');
       setPodcasts(res);
     } catch (e) {
-      showNotice(e instanceof Error ? e.message : t('podcasts.loadSubscriptionsFailed'));
+      setListError(e instanceof ApiError ? e.message : t('podcasts.loadSubscriptionsFailed'));
     } finally {
       if (!background) setLoading(false);
     }
@@ -504,6 +503,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       else setPublisherView(null);
       setSelectedPodcast(null);
       setSelectedDetail(null);
+      setDetailError('');
       setDetailLoading(false);
       if (show) void openById(show);
     };
@@ -634,6 +634,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     const request = new AbortController();
     detailRequest.current = request;
     setDetailLoading(true);
+    setDetailError('');
     try {
       const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`, {
         signal: request.signal,
@@ -643,7 +644,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       setSelectedPodcast(detail.podcast);
     } catch (e) {
       if (!request.signal.aborted)
-        showNotice(e instanceof Error ? e.message : t('podcasts.loadEpisodeFailed'));
+        setDetailError(e instanceof ApiError ? e.message : t('podcasts.loadEpisodeFailed'));
     } finally {
       if (!request.signal.aborted) setDetailLoading(false);
     }
@@ -1023,9 +1024,18 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     <div
       className={`podcasts-page${publisherView && !selectedPodcast ? ' podcast-publisher-page' : ''}`}
     >
-      {notice && (
-        <div className="podcasts-toast" role="status">
-          {notice}
+      {detailError && !selectedPodcast && (
+        <div className="podcasts-empty" role="alert">
+          <p>{detailError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              const id = new URLSearchParams(location.search).get('show');
+              if (id) void openById(id);
+            }}
+          >
+            {t('podcasts.retry')}
+          </button>
         </div>
       )}
 
@@ -1414,7 +1424,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               <p className="download-records-note">{t('podcasts.savedScopeNote')}</p>
             )}
 
-            {detailLoading && !selectedDetail ? (
+            {detailError ? (
+              <div className="podcasts-empty" role="alert">
+                <p>{detailError}</p>
+                <button type="button" onClick={() => void openById(selectedPodcast.id)}>
+                  {t('podcasts.retry')}
+                </button>
+              </div>
+            ) : detailLoading && !selectedDetail ? (
               <div className="podcasts-loading">{t('podcasts.loadingEpisodes')}</div>
             ) : displayedEpisodes.length === 0 ? (
               <div className="podcasts-empty">
@@ -1675,11 +1692,19 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         </div>
       ) : (
         <div className="podcasts-overview">
+          {!publisherView && listError && (
+            <div className="podcasts-empty" role="alert">
+              <p>{listError}</p>
+              <button type="button" onClick={() => void loadPodcasts()}>
+                {t('podcasts.retry')}
+              </button>
+            </div>
+          )}
           {publisherView && visiblePodcasts.length === 0 ? (
             <div className="podcasts-empty-state">
               <h3>{t('podcasts.publisherEmpty')}</h3>
             </div>
-          ) : !loading && visiblePodcasts.length === 0 ? (
+          ) : !loading && !listError && !detailError && visiblePodcasts.length === 0 ? (
             <div className="podcasts-empty-state">
               <h3>{t('podcasts.emptyFollows')}</h3>
               <p>

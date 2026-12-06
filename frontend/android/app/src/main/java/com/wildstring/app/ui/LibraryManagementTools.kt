@@ -100,7 +100,7 @@ private fun OnlineMetadataMatcherCard(
                 fetchSuggestions()
                 message = if (suggestions.isEmpty()) AppLanguage.string(R.string.lib_mgmt_search_no_results) else AppLanguage.string(R.string.lib_mgmt_search_results_count, suggestions.size)
             }.onFailure {
-                message = AppLanguage.string(R.string.lib_mgmt_search_failed, it.message ?: "")
+                message = AppLanguage.string(R.string.lib_mgmt_search_failed, com.wildstring.app.data.friendlyError(it))
             }
             searching = false
         }
