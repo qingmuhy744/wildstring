@@ -382,6 +382,7 @@ internal class BookSync(
                         BookProgressSyncEntity(owner, id, kind, gson.toJson(StoredProgress(checkpoint = saved))),
                     )
                 }
+                repository.bookProgressSaved.emit(profile to id)
             } catch (cause: IOException) {
                 if (owner != null) {
                     val localSnapshot = gson.fromJson(value, BookCheckpoint::class.java).copy(version = version)

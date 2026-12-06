@@ -252,6 +252,8 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
       .toBe(2);
     await reader.getByRole('button', { name: '返回书籍' }).click();
     const audioHint = page.locator('.book-align-notice');
+    await expect(audioHint).toHaveCount(0);
+    await page.getByRole('button', { name: '继续收听', exact: true }).click();
     await expect(audioHint).toContainText('电子书已读到「第三章」');
     const audioTab = page.getByRole('tab', { name: /有声章节/ });
     const ebookTab = page.getByRole('tab', { name: /阅读目录/ });

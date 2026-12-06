@@ -396,6 +396,25 @@ internal fun BookshelfScreen(
         }
     }
 
+    LaunchedEffect(owner) {
+        repository.bookProgressSaved.collect { (profile, bookId) ->
+            if (profile != repository.session.cacheScope()) return@collect
+            val updated = try {
+                repository.api().book(bookId)
+            } catch (_: IOException) {
+                return@collect
+            } catch (_: HttpException) {
+                return@collect
+            }
+            if (profile != repository.session.cacheScope()) return@collect
+            books = books?.map { if (it.id == bookId) updated else it }
+            vm.bookPlayback.refreshBookSummary(updated)
+            if (owner != null) {
+                repository.database.books().saveBooks(listOf(BookEntity(owner, updated.id, gson.toJson(updated))))
+            }
+        }
+    }
+
     fun closeDetail() {
         selectedId = null
         initialSpine = null
@@ -983,40 +1002,24 @@ private fun BookDetailScreen(
                         } else {
                             Modifier.weight(1f).height(48.dp)
                         }
-                        if (book.hasEbook) {
-                            Button(
-                                onClick = { onRead(null) },
-                                shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                modifier = actionModifier,
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.MenuBook, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(readLabel), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        if (book.hasAudiobook) {
-                            if (book.hasEbook) {
-                                FilledTonalButton(
-                                    onClick = { onListen(null) },
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    modifier = actionModifier,
-                                ) {
-                                    Icon(Icons.Default.Headphones, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(listenLabel), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                                }
-                            } else {
+                        val listeningPrimary = book.hasAudiobook && (!book.hasEbook || book.resumeKind == "listening")
+                        val carrierOrder = if (listeningPrimary) listOf(false, true) else listOf(true, false)
+                        carrierOrder.forEach { reading ->
+                            if (if (reading) book.hasEbook else book.hasAudiobook) {
                                 Button(
-                                    onClick = { onListen(null) },
+                                    onClick = { if (reading) onRead(null) else onListen(null) },
                                     shape = RoundedCornerShape(999.dp),
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     modifier = actionModifier,
+                                    colors = if (reading != listeningPrimary) ButtonDefaults.buttonColors()
+                                        else ButtonDefaults.filledTonalButtonColors(),
                                 ) {
-                                    Icon(Icons.Default.Headphones, null, Modifier.size(18.dp))
+                                    Icon(
+                                        if (reading) Icons.AutoMirrored.Filled.MenuBook else Icons.Default.Headphones,
+                                        null, Modifier.size(18.dp),
+                                    )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(listenLabel), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    Text(stringResource(if (reading) readLabel else listenLabel), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1985,7 +1988,7 @@ private fun BookReading(
     val owner = repository.session.storageScope()
     val gson = remember { Gson() }
     val sync = remember(book.id, owner) {
-        BookSync(repository, book.id, "reading", initialIntent = if (book.progressStatus == "finished") "restart" else "resume")
+        BookSync(repository, book.id, "reading", initialIntent = if (book.readingProgress?.completed == true) "restart" else "resume")
     }
     val scope = rememberCoroutineScope()
     var manifest by remember(book.id) { mutableStateOf<BookManifest?>(null) }
