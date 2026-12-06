@@ -442,6 +442,12 @@ class BookshelfRealBackendTest {
             compose.onNodeWithTag("book-mini-player").assertIsDisplayed()
             assertTrue(compose.runOnIdle { activeController.isPlaying })
             assertTrue(compose.runOnIdle { activeController.currentMediaItem?.mediaId?.startsWith("book:") == true })
+            compose.onNodeWithTag("book-mini-player-open").performClick()
+            compose.onNodeWithTag("book-player-open-detail").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(listen).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { vm.state.value.tab == "search" }
+
 
             // Temporarily pair audiobook into Portable Pages to verify companion read+listen controls, then split back.
             compose.runOnIdle { vm.bookPlayback.stopAndClose() }

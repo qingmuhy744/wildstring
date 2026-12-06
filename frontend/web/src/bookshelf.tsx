@@ -1,3 +1,4 @@
+import { pushWorkspaceDetail } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api, NetworkError, time } from './api';
@@ -402,7 +403,7 @@ export function Bookshelf({
     readerRequest.current?.abort();
     openReaderBook.current = null;
     returnFocusBook.current = null;
-    if (readingBookId()) window.history.replaceState(null, '', '/');
+    pushWorkspaceDetail({ view: 'books', book: focusedBook.id });
     setSelected(focusedBook);
     setReading(false);
     setInitialSpine(null);
@@ -586,27 +587,42 @@ export function Bookshelf({
   useEffect(() => {
     const route = () => {
       readerRequest.current?.abort();
-      const identity = readingBookId();
-      if (identity && identity === openReaderBook.current) return;
+      const readerId = readingBookId();
+      const identity = readerId ?? new URLSearchParams(location.search).get('book');
+      if (readerId && readerId === openReaderBook.current) return;
+      const wasReading = openReaderBook.current;
       leaveReading();
-      if (!identity) return;
+      if (identity === wasReading) return;
+      if (!identity) {
+        setSelected((current) => {
+          returnFocusBook.current = current?.id ?? null;
+          return null;
+        });
+        setStaleNotice('');
+        endBookEdit();
+        return;
+      }
       endBookEdit();
       const request = new AbortController();
       readerRequest.current = request;
       void api<Book>(`/books/${identity}`, { signal: request.signal })
         .then((book) => {
-          if (request.signal.aborted || readingBookId() !== identity) return;
-          openReaderBook.current = book.has_ebook ? book.id : null;
+          if (request.signal.aborted) return;
+          openReaderBook.current = readerId && book.has_ebook ? book.id : null;
           returnFocusBook.current = null;
           setStaleNotice('');
           setError('');
           setSelected(book);
-          setReading(book.has_ebook);
+          setReading(Boolean(readerId && book.has_ebook));
         })
         .catch((cause: Error) => {
-          if (request.signal.aborted || readingBookId() !== identity) return;
+          if (request.signal.aborted) return;
           if (cause instanceof ApiError && cause.status === 404) {
-            window.history.replaceState(null, '', '/');
+            window.history.replaceState(
+              { ...window.history.state, workspaceDetail: false },
+              '',
+              '/',
+            );
             setReading(false);
             setSelected(null);
             setError('');
@@ -633,17 +649,17 @@ export function Bookshelf({
     setInitialSpine(spineIndex);
     setReading(true);
     if (readingBookId() !== book.id) {
-      window.history.pushState({ bookReader: true }, '', `/books/${book.id}/read`);
+      pushWorkspaceDetail({ book: '' }, `/books/${book.id}/read`);
     }
   }
 
   function closeReader() {
     readerRequest.current?.abort();
     leaveReading();
-    if (window.history.state?.bookReader) {
+    if (window.history.state?.workspaceDetail) {
       window.history.back();
     } else if (readingBookId()) {
-      window.history.replaceState(null, '', '/');
+      window.history.replaceState({ ...window.history.state, workspaceDetail: false }, '', '/');
     }
   }
 
@@ -1099,7 +1115,16 @@ export function Bookshelf({
     openReaderBook.current = null;
     returnFocusDetail.current = false;
     returnFocusBook.current = book ? null : (selected?.id ?? null);
-    if (readingBookId()) window.history.replaceState(null, '', '/');
+    if (book) pushWorkspaceDetail({ view: 'books', book: book.id });
+    else {
+      const url = new URL(location.href);
+      url.searchParams.delete('book');
+      window.history.replaceState(
+        { ...window.history.state, workspaceDetail: false },
+        '',
+        '/' + url.search,
+      );
+    }
     setReading(false);
     setInitialSpine(null);
     setListening(false);
@@ -1351,7 +1376,13 @@ export function Bookshelf({
       )}
       {selected && (
         <div className="book-detail-topbar">
-          <button type="button" onClick={() => changeBook(null)}>
+          <button
+            type="button"
+            onClick={() => {
+              if (window.history.state?.workspaceDetail) window.history.back();
+              else changeBook(null);
+            }}
+          >
             {t('bookshelf.back')}
           </button>
         </div>

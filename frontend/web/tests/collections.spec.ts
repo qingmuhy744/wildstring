@@ -309,3 +309,16 @@ test('实际收听累计、一次计数、暂停跳转不增加与收听视图',
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
   await expect.poll(() => sessions.size).toBe(2);
 });
+
+test('浏览器返回和前进保留曲库工作区', async ({ page }) => {
+  await login(page);
+  await section(page, '专辑');
+  const albums = page.getByRole('button', { name: /^打开专辑/ });
+  await albums.first().click();
+  await expect(page).toHaveURL(/[?&]album=/);
+  await page.goBack();
+  await expect(albums.first()).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(/[?&]album=/);
+  await expect(page.locator('.library.is-album')).toBeVisible();
+});

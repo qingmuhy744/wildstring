@@ -1,3 +1,4 @@
+import { pushWorkspaceDetail } from './workspace-history';
 import { PodcastDownloadDialog } from './podcast-download-settings';
 import { localizeTaskError } from './podcast-downloads';
 import { PodcastCleanupCandidatesDialog, type Cleanup } from './podcast-resources';
@@ -484,20 +485,35 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
 
   const lastDetailFetch = useRef(0);
+  const detailRequest = useRef<AbortController | null>(null);
   const openDetail = async (p: PodcastSummary) => {
+    pushWorkspaceDetail({ view: 'podcasts', show: p.id });
     lastDetailFetch.current = Date.now();
     setSelectedPodcast(p);
-    try {
-      setDetailLoading(true);
-      const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(p.id)}`);
-      setSelectedDetail(detail);
-      setSelectedPodcast(detail.podcast);
-    } catch (e) {
-      showNotice(e instanceof Error ? e.message : t('podcasts.loadEpisodeFailed'));
-    } finally {
-      setDetailLoading(false);
-    }
+    await openById(p.id);
   };
+
+  useEffect(() => {
+    const restore = () => {
+      const params = new URLSearchParams(location.search);
+      if (params.has('view') && params.get('view') !== 'podcasts') return;
+      detailRequest.current?.abort();
+      const show = params.get('show');
+      const publisher = params.get('publisher');
+      if (publisher) void loadPublisher(publisher);
+      else setPublisherView(null);
+      setSelectedPodcast(null);
+      setSelectedDetail(null);
+      setDetailLoading(false);
+      if (show) void openById(show);
+    };
+    restore();
+    window.addEventListener('popstate', restore);
+    return () => {
+      detailRequest.current?.abort();
+      window.removeEventListener('popstate', restore);
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedPodcast?.id) return;
@@ -547,17 +563,19 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   }
 
-  const openPublisher = async (publisher: PodcastPublisher) => {
+  async function loadPublisher(id: string) {
     try {
-      const detail = await api<PublisherDetail>(
-        `/podcasts/publishers/${encodeURIComponent(publisher.id)}`,
-      );
-      setPublisherView(detail);
-      setSelectedPodcast(null);
-      setSelectedDetail(null);
+      const detail = await api<PublisherDetail>(`/podcasts/publishers/${encodeURIComponent(id)}`);
+      if (new URLSearchParams(location.search).get('publisher') === id) setPublisherView(detail);
     } catch (reason) {
       showNotice(reason instanceof Error ? reason.message : t('podcasts.publisherShowsLoadFailed'));
     }
+  }
+  const openPublisher = (publisher: PodcastPublisher) => {
+    pushWorkspaceDetail({ view: 'podcasts', show: '', publisher: publisher.id });
+    setSelectedPodcast(null);
+    setSelectedDetail(null);
+    void loadPublisher(publisher.id);
   };
 
   const publisherSaved = (detail: PodcastDetail) => {
@@ -611,23 +629,31 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   };
 
-  const openById = async (id: string) => {
+  async function openById(id: string) {
+    detailRequest.current?.abort();
+    const request = new AbortController();
+    detailRequest.current = request;
+    setDetailLoading(true);
     try {
-      setDetailLoading(true);
-      const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`);
-      setPublisherView(null);
-      setShowSearch(false);
+      const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`, {
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
       setSelectedDetail(detail);
       setSelectedPodcast(detail.podcast);
     } catch (e) {
-      showNotice(e instanceof Error ? e.message : t('podcasts.loadEpisodeFailed'));
+      if (!request.signal.aborted)
+        showNotice(e instanceof Error ? e.message : t('podcasts.loadEpisodeFailed'));
     } finally {
-      setDetailLoading(false);
+      if (!request.signal.aborted) setDetailLoading(false);
     }
-  };
+  }
 
   useEffect(() => {
     if (!focusPodcastId) return;
+    setPublisherView(null);
+    setShowSearch(false);
+    pushWorkspaceDetail({ view: 'podcasts', show: focusPodcastId, publisher: '' });
     void openById(focusPodcastId);
     onFocusHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1010,6 +1036,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               type="button"
               className="podcast-back-btn"
               onClick={() => {
+                if (window.history.state?.workspaceDetail) {
+                  window.history.back();
+                  return;
+                }
+                const url = new URL(location.href);
+                url.searchParams.delete(selectedPodcast ? 'show' : 'publisher');
+                window.history.replaceState(window.history.state, '', url);
                 if (!selectedPodcast) setPublisherView(null);
                 setSelectedPodcast(null);
                 setSelectedDetail(null);
