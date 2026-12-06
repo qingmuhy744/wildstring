@@ -351,19 +351,39 @@ export function Bookshelf({
       });
   }
 
+  function updateProgress(
+    bookId: string,
+    progress: Pick<Book, 'reading_progress' | 'listening_progress'>,
+  ) {
+    const update = (book: Book) => {
+      if (book.id !== bookId) return book;
+      const { reading_progress: reading, listening_progress: listening } = { ...book, ...progress };
+      const readingActive = reading && !reading.completed;
+      const listeningActive = listening && !listening.completed;
+      const resume =
+        readingActive && (!listeningActive || reading.updated_at >= listening.updated_at)
+          ? 'reading'
+          : listeningActive
+            ? 'listening'
+            : null;
+      return {
+        ...book,
+        ...progress,
+        resume_kind: resume,
+        progress_status: resume
+          ? 'in_progress'
+          : reading?.completed || listening?.completed
+            ? 'finished'
+            : 'unread',
+      } satisfies Book;
+    };
+    setSelected((current) => current && update(current));
+    setBooks((current) => current?.map(update) ?? null);
+  }
+
   useEffect(() => {
     const saved = audioSession.savedProgress;
-    if (!saved) return;
-    const request = new AbortController();
-    void api<Book>(`/books/${saved.bookId}`, { signal: request.signal })
-      .then((value) => {
-        setSelected((current) => (current?.id === value.id ? value : current));
-        setBooks(
-          (current) => current?.map((book) => (book.id === value.id ? value : book)) ?? null,
-        );
-      })
-      .catch(() => {});
-    return () => request.abort();
+    if (saved) updateProgress(saved.bookId, { listening_progress: saved.progress });
   }, [audioSession.savedProgress]);
 
   useEffect(() => {
@@ -663,6 +683,7 @@ export function Bookshelf({
   }, [routeAttempt, t]);
 
   function enterReading(book: Book, spineIndex: number | null = null) {
+    setAlignmentPrompt('');
     readerRequest.current?.abort();
     detailRequest.current?.abort();
     openReaderBook.current = book.id;
@@ -1131,6 +1152,7 @@ export function Bookshelf({
   }
 
   function changeBook(book: Book | null) {
+    setAlignmentPrompt('');
     curationRequest.current?.abort();
     readerRequest.current?.abort();
     detailRequest.current?.abort();
@@ -1243,7 +1265,9 @@ export function Bookshelf({
           book={selected}
           initialSpine={initialSpine}
           onClose={closeReader}
-          onProgressSaved={() => refreshDetail(selected.id)}
+          onProgressSaved={(progress) =>
+            updateProgress(selected.id, { reading_progress: progress })
+          }
           listening={listening}
           onToggleListen={() => {
             if (!listening) audioSession.open(selected);
@@ -1298,14 +1322,13 @@ export function Bookshelf({
           updated_at: savedListeningProgress?.updated_at ?? Date.now() / 1000,
         }
       : savedListeningProgress;
-  const alignmentKey = `${selected?.id}:${readingProgress?.updated_at}`;
   const canAlignAudio =
     selected?.has_ebook &&
     selected.has_audiobook &&
     readingProgress &&
     alignmentAvailable(readingProgress, savedListeningProgress);
 
-  const showAudioAlignment = canAlignAudio && alignmentPrompt === alignmentKey;
+  const showAudioAlignment = canAlignAudio && alignmentPrompt === selected?.id;
   const listeningPrimary = Boolean(
     selected?.has_audiobook &&
     (!selected.has_ebook || selected.resume_kind === 'listening' || isSelectedPlaying),
@@ -1374,7 +1397,7 @@ export function Bookshelf({
       className={listeningPrimary ? 'primary' : undefined}
       aria-pressed={isSelectedPlaying}
       onClick={() => {
-        if (canAlignAudio && !isSelectedAudioLoaded) setAlignmentPrompt(alignmentKey);
+        if (canAlignAudio && !isSelectedAudioLoaded) setAlignmentPrompt(selected.id);
         else playBook(selected);
       }}
     >

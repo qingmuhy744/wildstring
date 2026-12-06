@@ -401,17 +401,14 @@ internal fun BookshelfScreen(
     }
 
     LaunchedEffect(owner) {
-        repository.bookProgressSaved.collect { (profile, bookId) ->
-            if (profile != repository.session.cacheScope()) return@collect
-            val updated = try {
-                repository.api().book(bookId)
-            } catch (_: IOException) {
-                return@collect
-            } catch (_: HttpException) {
-                return@collect
-            }
-            if (profile != repository.session.cacheScope()) return@collect
-            books = books?.map { if (it.id == bookId) updated else it }
+        repository.bookProgressSaved.collect { saved ->
+            if (saved.profile != repository.session.cacheScope()) return@collect
+            val current = books?.firstOrNull { it.id == saved.bookId } ?: return@collect
+            val playback = vm.bookPlayback.state.value
+            val chapterTitle = playback.takeIf { it.book?.id == saved.bookId }
+                ?.chapters?.getOrNull(saved.checkpoint.chapter)?.title
+            val updated = current.withSavedProgress(saved, chapterTitle)
+            books = books?.map { if (it.id == updated.id) updated else it }
             vm.bookPlayback.refreshBookSummary(updated)
             if (owner != null) {
                 repository.database.books().updateBook(owner, updated.id, gson.toJson(updated))

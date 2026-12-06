@@ -56,7 +56,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     private val gson = Gson()
     private val libraryPrefs = context.getSharedPreferences("music-libraries", Context.MODE_PRIVATE)
     private val bookPrefs = context.getSharedPreferences("bookshelf-prefs", Context.MODE_PRIVATE)
-    internal val bookProgressSaved = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String?, String>>(extraBufferCapacity = 1)
+    internal val bookProgressSaved = kotlinx.coroutines.flow.MutableSharedFlow<SavedBookProgress>(extraBufferCapacity = 1)
     val bookSyncConflict = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     fun bookDeviceId(): String = bookPrefs.getString("device_id", null)
         ?: java.util.UUID.randomUUID().toString().also { bookPrefs.edit().putString("device_id", it).apply() }
