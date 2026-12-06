@@ -161,6 +161,10 @@ interface Listening {
 interface Checkpoint {
   version: number;
   completed?: boolean;
+  updated_at?: number;
+  chapter_title?: string | null;
+  overall_ratio?: number;
+  book_position_ms?: number;
 }
 interface TextRun {
   text: string;
@@ -233,7 +237,7 @@ function useCheckpoint<T>(
   onLoad: (value: T & Checkpoint) => void,
   initialIntent: 'resume' | 'restart' = 'resume',
   revision = 0,
-  onCommit?: () => void,
+  onCommit?: (value: T & Checkpoint) => void,
 ) {
   const [error, setError] = useState<{
     kind: 'load' | 'save' | 'conflict';
@@ -312,7 +316,7 @@ function useCheckpoint<T>(
             }),
           });
           current.version = value.version;
-          onCommit?.();
+          onCommit?.(value);
           if (session.current === current) {
             setError((previous) => (previous?.kind === 'save' ? null : previous));
             onSaved?.();
@@ -519,7 +523,7 @@ export function BookReader({
   book: Book;
   initialSpine?: number | null;
   onClose?: () => void;
-  onProgressSaved?: () => void;
+  onProgressSaved?: (progress: NonNullable<Book['reading_progress']>) => void;
   listening?: boolean;
   onToggleListen?: () => void;
   audioSession?: BookAudioSession;
@@ -619,6 +623,9 @@ export function BookReader({
     }
   }
 
+  const initialReadingIntent = useRef<'restart' | 'resume'>(
+    book.reading_progress?.completed ? 'restart' : 'resume',
+  );
   const checkpoint = useCheckpoint<Reading>(
     prefix + '/reading-progress',
     (value) => {
@@ -639,9 +646,18 @@ export function BookReader({
         jump(value, false);
       }
     },
-    book.reading_progress?.completed ? 'restart' : 'resume',
+    initialReadingIntent.current,
     0,
-    onProgressSaved,
+    (saved) => {
+      if (saved.updated_at === undefined) return;
+      onProgressSaved?.({
+        spine_index: saved.spine_index,
+        chapter_title: saved.chapter_title ?? null,
+        overall_ratio: saved.overall_ratio ?? 0,
+        updated_at: saved.updated_at,
+        completed: Boolean(saved.completed),
+      });
+    },
   );
   saveInitialView.current = () => {
     if (loadedSpine === spine && blocks.length && checkpoint.ready && !checkpoint.started()) {
@@ -1916,7 +1932,7 @@ interface AudioAlignment {
 
 export interface BookAudioSession {
   book: Book | null;
-  savedProgress: { bookId: string } | null;
+  savedProgress: { bookId: string; progress: NonNullable<Book['listening_progress']> } | null;
   chapters: AudioChapter[] | null;
   current: AudioChapter | undefined;
   audioReady: boolean;
@@ -1968,7 +1984,7 @@ export function useBookAudioSession({
 }): BookAudioSession {
   const audio = useRef<HTMLAudioElement>(null);
   const [book, setBook] = useState<Book | null>(null);
-  const [savedProgress, setSavedProgress] = useState<{ bookId: string } | null>(null);
+  const [savedProgress, setSavedProgress] = useState<BookAudioSession['savedProgress']>(null);
   const [chapters, setChapters] = useState<AudioChapter[] | null>(null);
   const [index, setIndex] = useState(0);
   const [rate, setRate] = useState(1);
@@ -2005,8 +2021,29 @@ export function useBookAudioSession({
     },
     book?.listening_progress?.completed ? 'restart' : 'resume',
     restartRevision,
-    () => {
-      if (book) setSavedProgress({ bookId: book.id });
+    (saved) => {
+      if (!book || saved.updated_at === undefined) return;
+      const chapter = chapters?.[saved.chapter_index];
+      const total =
+        book.audiobook_summary?.total_duration_ms ??
+        chapters?.reduce((sum, item) => sum + item.duration_ms, 0) ??
+        0;
+      const position =
+        saved.book_position_ms ?? (chapter?.start_book_ms ?? 0) + saved.chapter_position_ms;
+      setSavedProgress({
+        bookId: book.id,
+        progress: {
+          chapter_index: saved.chapter_index,
+          chapter_title: chapter?.title ?? null,
+          chapter_position_ms: saved.chapter_position_ms,
+          book_position_ms: position,
+          total_duration_ms: total,
+          overall_ratio: total > 0 ? Math.min(1, position / total) : 0,
+          completed: Boolean(saved.completed),
+          playback_rate: saved.playback_rate,
+          updated_at: saved.updated_at,
+        },
+      });
     },
   );
 

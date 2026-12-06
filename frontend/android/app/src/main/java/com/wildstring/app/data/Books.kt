@@ -172,7 +172,46 @@ data class BookCheckpoint(
     @SerializedName("chapter_index") val chapter: Int = 0,
     @SerializedName("chapter_position_ms") val position: Long = 0,
     @SerializedName("playback_rate") val speed: Float = 1f,
+    @SerializedName("chapter_title") val chapterTitle: String? = null,
+    @SerializedName("overall_ratio") val overallRatio: Double = 0.0,
+    @SerializedName("book_position_ms") val bookPosition: Long = 0L,
+    @SerializedName("updated_at") val updatedAt: Double = 0.0,
+    val completed: Boolean = false,
 )
+
+internal data class SavedBookProgress(val profile: String?, val bookId: String, val kind: String, val checkpoint: BookCheckpoint)
+
+internal fun BookSummary.withSavedProgress(progress: SavedBookProgress, chapterTitle: String?): BookSummary {
+    val saved = progress.checkpoint
+    val reading = progress.kind == "reading"
+    val total = audiobookSummary?.totalDurationMs ?: 0L
+    val previousChapter = listeningProgress?.takeIf { it.chapterIndex == saved.chapter }?.chapterTitle
+    val carrier = BookCarrierProgress(
+        chapterTitle = if (reading) saved.chapterTitle else chapterTitle ?: previousChapter,
+        overallRatio = if (reading) saved.overallRatio else if (total > 0) (saved.bookPosition.toDouble() / total).coerceIn(0.0, 1.0) else 0.0,
+        completed = saved.completed,
+        chapterIndex = saved.chapter.takeUnless { reading },
+        chapterPositionMs = saved.position,
+        updatedAt = saved.updatedAt,
+    )
+    val newReading = if (reading) carrier else readingProgress
+    val newListening = if (reading) listeningProgress else carrier
+    val activeReading = newReading?.takeUnless { it.completed }
+    val activeListening = newListening?.takeUnless { it.completed }
+    val resume = when {
+        activeReading != null && (activeListening == null || activeReading.updatedAt >= activeListening.updatedAt) -> "reading"
+        activeListening != null -> "listening"
+        else -> null
+    }
+    return copy(
+        readingProgress = newReading, listeningProgress = newListening, resumeKind = resume,
+        progressStatus = when {
+            resume != null -> "in_progress"
+            newReading?.completed == true || newListening?.completed == true -> "finished"
+            else -> "unread"
+        },
+    )
+}
 
 @Entity(tableName = "bookshelf_books", primaryKeys = ["owner", "bookId"])
 data class BookEntity(val owner: String, val bookId: String, val payload: String)
@@ -384,7 +423,7 @@ internal class BookSync(
                         BookProgressSyncEntity(owner, id, kind, gson.toJson(StoredProgress(checkpoint = saved))),
                     )
                 }
-                repository.bookProgressSaved.emit(profile to id)
+                repository.bookProgressSaved.emit(SavedBookProgress(profile, id, kind, saved))
             } catch (cause: IOException) {
                 if (owner != null) {
                     val localSnapshot = gson.fromJson(value, BookCheckpoint::class.java).copy(version = version)
