@@ -628,7 +628,8 @@ export function Bookshelf({
     const route = () => {
       readerRequest.current?.abort();
       const readerId = readingBookId();
-      const identity = readerId ?? new URLSearchParams(location.search).get('book');
+      const bookId = new URLSearchParams(location.search).get('book');
+      const identity = readerId ?? (bookId && /^[a-zA-Z0-9_-]+$/.test(bookId) ? bookId : null);
       if (readerId && readerId === openReaderBook.current) return;
       const wasReading = openReaderBook.current;
       leaveReading();
@@ -645,7 +646,7 @@ export function Bookshelf({
       endBookEdit();
       const request = new AbortController();
       readerRequest.current = request;
-      void api<Book>(`/books/${identity}`, { signal: request.signal })
+      void api<Book>(`/books/${encodeURIComponent(identity)}`, { signal: request.signal })
         .then((book) => {
           if (request.signal.aborted) return;
           openReaderBook.current = readerId && book.has_ebook ? book.id : null;
