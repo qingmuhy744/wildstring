@@ -3,6 +3,7 @@
 .env
 .env.*
 !.env.example
+!.env.test.example.toml
 .venv/
 __pycache__/
 *.py[cod]

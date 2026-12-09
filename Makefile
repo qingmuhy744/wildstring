@@ -310,6 +310,28 @@ test-ai-local: build-web ## Start a persistent loopback test instance for manual
 test-ai-live: ## Probe the configured AI model using a disposable test database
 	@$(AI_TEST_RUN) python scripts/ai_test.py probe
 
+CONFIG ?= .env.test.toml
+SERVER ?=
+HOST ?=
+PORT ?=
+LOCAL_ENV_ARGS ?=
+
+.PHONY: local-env-init local-env-apply local-env-up local-env-verify local-env-reset
+local-env-init: ## Create private .env.test.toml (0600) from .env.test.example.toml
+	@$(PYTHON) scripts/local_env.py init --config "$(CONFIG)" $(if $(filter 1,$(FORCE)),--force) $(LOCAL_ENV_ARGS)
+
+local-env-apply: ## Apply TOML real media/credentials config to a running server (idempotent)
+	@$(RUN) python scripts/local_env.py apply --config "$(CONFIG)" $(if $(SERVER),--server "$(SERVER)") $(if $(filter 1,$(ALLOW_REMOTE)),--allow-remote) $(if $(filter 1,$(VERIFY)),--verify) $(if $(filter 1,$(LIVE)),--live) $(LOCAL_ENV_ARGS)
+
+local-env-up: ## Start an isolated local test server and sync/import configured real media & keys
+	@$(RUN) python scripts/local_env.py up --config "$(CONFIG)" $(if $(HOST),--host "$(HOST)") $(if $(PORT),--port "$(PORT)") $(if $(filter 1,$(ONCE)),--once) $(if $(filter 1,$(NO_SYNC)),--no-sync) $(if $(filter 1,$(VERIFY)),--verify) $(if $(filter 1,$(LIVE)),--live) $(LOCAL_ENV_ARGS)
+
+local-env-verify: ## Verify a running server matches TOML config (use LIVE=1 for external probes)
+	@$(RUN) python scripts/local_env.py verify --config "$(CONFIG)" $(if $(SERVER),--server "$(SERVER)") $(if $(filter 1,$(ALLOW_REMOTE)),--allow-remote) $(if $(filter 1,$(LIVE)),--live) $(LOCAL_ENV_ARGS)
+
+local-env-reset: ## Reset isolated test data_dir (keeps sources intact) and re-import
+	@$(RUN) python scripts/local_env.py reset --config "$(CONFIG)" $(if $(HOST),--host "$(HOST)") $(if $(PORT),--port "$(PORT)") $(if $(filter 1,$(YES)),--yes) $(if $(filter 1,$(SERVE)),--serve) $(if $(filter 1,$(NO_SYNC)),--no-sync) $(if $(filter 1,$(VERIFY)),--verify) $(if $(filter 1,$(LIVE)),--live) $(LOCAL_ENV_ARGS)
+
 shots: ## Capture screenshots through scripts/agent_shot.sh
 	bash scripts/agent_shot.sh $(ARGS)
 
