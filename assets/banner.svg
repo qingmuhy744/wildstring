@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="title">
-  <title id="title">WildString 野弦 · Personal Sound Archive 个人声音档案</title>
+  <title id="title">WildString 撒野 · Personal Sound Archive 个人声音档案</title>
   <defs>
     <clipPath id="frame"><rect width="1200" height="380" rx="20"/></clipPath>
     <linearGradient id="paper" x2="1" y2="1">
@@ -80,7 +80,7 @@
     <path d="M0 0c12-12 25 12 37 0M0 9c12-12 25 12 37 0M0 18c12-12 25 12 37 0"/>
   </g>
   <text x="70" y="180" fill="#F6EEE0" font-family="Georgia, serif" font-size="105" letter-spacing="-3">WildString</text>
-  <text x="73" y="258" fill="#F6EEE0" font-family="'Songti SC', 'Noto Serif CJK SC', serif" font-size="68" letter-spacing="5" lang="zh-CN">野弦</text>
+  <text x="73" y="258" fill="#F6EEE0" font-family="'Songti SC', 'Noto Serif CJK SC', serif" font-size="68" letter-spacing="5" lang="zh-CN">撒野</text>
   <path d="M248 207v49" stroke="#B78067" stroke-opacity=".7"/>
   <g fill="#EDB297" font-family="system-ui, 'PingFang SC', 'Noto Sans CJK SC', sans-serif" font-size="27">
     <text x="271" y="222" lang="zh-CN" letter-spacing="3">个人声音档案</text>

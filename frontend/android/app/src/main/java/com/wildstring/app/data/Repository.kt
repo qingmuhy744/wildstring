@@ -705,37 +705,54 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
 
 }
+internal fun extractHttpErrorDetail(error: HttpException): String? {
+    val source = error.response()?.errorBody()?.source() ?: return null
+    return runCatching { source.peek().readUtf8() }.getOrNull()
+}
+
+internal fun HttpException.isBookMetadataConflict(): Boolean =
+    code() == 409 && extractHttpErrorDetail(this)?.contains("book_metadata_version_conflict") == true
+
 fun friendlyError(error: Throwable): String = (when (error) {
     is AgentApiException -> error.message ?: AppLanguage.string(R.string.repo_operation_incomplete)
-    is HttpException -> when (error.code()) {
-        400 -> when {
-            error.response()?.errorBody()?.string()?.contains("current_password_incorrect") == true -> AppLanguage.string(R.string.repo_current_password_incorrect)
-            else -> AppLanguage.string(R.string.repo_access_rejected)
-        }
-        422 -> when {
-            error.response()?.errorBody()?.string()?.contains("remote_url_fake_ip") == true ->
-                AppLanguage.string(R.string.repo_fake_ip_dns_hint)
-            else -> AppLanguage.string(R.string.repo_invalid_input_server)
-        }
-        401 -> AppLanguage.string(R.string.repo_login_expired_relogin)
-        403 -> if (error.response()?.errorBody()?.string()?.contains("https_required") == true) AppLanguage.string(R.string.repo_https_only) else AppLanguage.string(R.string.repo_server_forbidden)
-        404 -> AppLanguage.string(R.string.repo_not_found)
-        409 -> {
-            val detail = error.response()?.errorBody()?.string()
-            AppLanguage.string(
+    is HttpException -> {
+        val detail = extractHttpErrorDetail(error)
+        when (error.code()) {
+            400 -> when {
+                detail?.contains("current_password_incorrect") == true -> AppLanguage.string(R.string.repo_current_password_incorrect)
+                else -> AppLanguage.string(R.string.repo_access_rejected)
+            }
+            422 -> when {
+                detail?.contains("remote_url_fake_ip") == true ->
+                    AppLanguage.string(R.string.repo_fake_ip_dns_hint)
+                else -> AppLanguage.string(R.string.repo_invalid_input_server)
+            }
+            401 -> AppLanguage.string(R.string.repo_login_expired_relogin)
+            403 -> AppLanguage.string(
                 when {
-                    detail?.contains("scan_busy") == true -> R.string.books_scan_busy
-                    detail?.contains("library_migration_busy") == true -> R.string.books_migration_busy
-                    else -> R.string.repo_content_changed
+                    detail?.contains("https_required") == true -> R.string.repo_https_only
+                    detail?.contains("book_upload_library_required") == true -> R.string.books_upload_library_required
+                    else -> R.string.repo_server_forbidden
                 },
             )
+            404 -> AppLanguage.string(R.string.repo_not_found)
+            409 -> {
+                AppLanguage.string(
+                    when {
+                        detail?.contains("book_metadata_version_conflict") == true -> R.string.books_metadata_version_conflict
+                        detail?.contains("scan_busy") == true -> R.string.books_scan_busy
+                        detail?.contains("library_migration_busy") == true -> R.string.books_migration_busy
+                        else -> R.string.repo_content_changed
+                    },
+                )
+            }
+            429 -> AppLanguage.string(R.string.repo_rate_limited)
+            503 -> AppLanguage.string(
+                if (detail?.contains("owner_setup_required") == true)
+                    R.string.repo_server_unavailable_init_admin else R.string.repo_server_unavailable,
+            )
+            else -> AppLanguage.string(R.string.repo_request_failed_code, error.code())
         }
-        429 -> AppLanguage.string(R.string.repo_rate_limited)
-        503 -> AppLanguage.string(
-            if (error.response()?.errorBody()?.string()?.contains("owner_setup_required") == true)
-                R.string.repo_server_unavailable_init_admin else R.string.repo_server_unavailable,
-        )
-        else -> AppLanguage.string(R.string.repo_request_failed_code, error.code())
     }
     is javax.net.ssl.SSLException -> AppLanguage.string(R.string.repo_ssl_failed)
     is IllegalArgumentException -> error.message ?: AppLanguage.string(R.string.repo_invalid_input)

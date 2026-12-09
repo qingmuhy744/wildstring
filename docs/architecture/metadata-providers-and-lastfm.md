@@ -1,6 +1,6 @@
 # MusicBrainz 与 Last.fm 接入设计
 
-服务端统一接入外部资料、授权、限流、缓存和后台任务；客户端只调用野弦 API。当前接口以 [联网资料契约](../../contracts/metadata-providers.md) 为准，字段语义见 [音乐标签与野弦字段映射](metadata-field-mapping.md)。
+服务端统一接入外部资料、授权、限流、缓存和后台任务；客户端只调用撒野 API。当前接口以 [联网资料契约](../../contracts/metadata-providers.md) 为准，字段语义见 [音乐标签与撒野字段映射](metadata-field-mapping.md)。
 
 ## 来源范围
 
@@ -30,7 +30,7 @@ Last.fm 响应可包含图片地址，但图片的下载、持久保存和写入
 
 API Key 的保密程度与 Secret 不同，但全部查询仍经服务端，便于缓存和配额管理。Secret、用户 session key 不下发客户端，不写普通日志；私密会话存储与数据库用户记录用引用关联，遵循仓库凭据存放约定。
 
-Last.fm 采用其[授权协议](https://www.last.fm/api/authspec)，不笼统称为标准 OAuth2。用户在 Last.fm 页面登录并授权，服务端完成换取 session key；授权请求绑定当前野弦用户并校验短时效的一次性状态，不能让回调绑定到其他用户。断开连接后停止同步并取消未发送任务；重新连接不默认补传历史记录。
+Last.fm 采用其[授权协议](https://www.last.fm/api/authspec)，不笼统称为标准 OAuth2。用户在 Last.fm 页面登录并授权，服务端完成换取 session key；授权请求绑定当前撒野用户并校验短时效的一次性状态，不能让回调绑定到其他用户。断开连接后停止同步并取消未发送任务；重新连接不默认补传历史记录。
 
 ## 元数据闭环
 

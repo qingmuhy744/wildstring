@@ -42,6 +42,7 @@ data class BookSummary(
     val tags: List<String>? = null,
     @SerializedName("ebook_summary") val ebookSummary: BookEbookSummary? = null,
     @SerializedName("audiobook_summary") val audiobookSummary: BookAudioSummary? = null,
+    @SerializedName("metadata_version") val metadataVersion: Int? = null,
 )
 data class BookCarrierProgress(
     @SerializedName("chapter_title") val chapterTitle: String?,
@@ -56,7 +57,34 @@ data class BookLibrary(
     val name: String,
     @SerializedName("storage_mode") val storageMode: String = "copy",
     @SerializedName("storage_backend") val storageBackend: String? = null,
+    @SerializedName("ebook_upload_enabled") val ebookUploadEnabled: Boolean? = null,
 )
+
+internal fun BookLibrary.isUploadWritable(): Boolean =
+    if (storageBackend == "gdrive") ebookUploadEnabled == true else storageMode == "copy"
+
+internal fun BookLibrary.canAttachEbook(): Boolean =
+    storageBackend != "gdrive" || ebookUploadEnabled == true
+
+internal sealed interface EbookUploadTarget {
+    data class Library(val library: BookLibrary) : EbookUploadTarget
+    data object OwnerAutoCreate : EbookUploadTarget
+    data object Unavailable : EbookUploadTarget
+}
+
+internal fun resolveEbookUploadTarget(
+    libraries: List<BookLibrary>,
+    selectedLibraryId: String?,
+    isOwner: Boolean,
+): EbookUploadTarget {
+    val library = libraries.firstOrNull { it.id == selectedLibraryId && it.isUploadWritable() }
+        ?: libraries.firstOrNull { it.storageBackend != "gdrive" && it.isUploadWritable() }
+    return when {
+        library != null -> EbookUploadTarget.Library(library)
+        isOwner -> EbookUploadTarget.OwnerAutoCreate
+        else -> EbookUploadTarget.Unavailable
+    }
+}
 data class BookMetadataSource(
     val id: String,
     val name: String,

@@ -458,10 +458,10 @@ class MusicViewModel @Inject constructor(
             val revoked = old.libraries.any { it.id !in allowed }
             val changed = repository.selectedLibraryId != "all" && repository.selectedLibraryId !in allowed
             if (changed) repository.selectLibrary("all")
-            fun permitted(track: Track?) = track?.let { it.isPodcast || (it.libraryId?.let(allowed::contains) ?: libraries.any(MusicLibrary::isDefault)) } ?: libraries.any(MusicLibrary::isDefault)
+            fun permitted(track: Track?) = track?.let { it.isPodcast || (it.libraryId != null && it.libraryId in allowed) } ?: false
             val forbidden = repository.knownTracks.values.filterNot(::permitted).map { it.id }.toSet()
             controller?.let { player ->
-                if (!permitted(old.current)) player.pause()
+                if (old.current != null && !permitted(old.current)) player.pause()
                 for (index in player.mediaItemCount - 1 downTo 0) {
                     val identity = player.getMediaItemAt(index).mediaId
                     if (podcastEpisodeId(identity) == null && (identity in forbidden || !permitted(repository.knownTracks[identity]))) player.removeMediaItem(index)

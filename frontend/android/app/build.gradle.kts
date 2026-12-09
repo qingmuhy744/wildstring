@@ -14,7 +14,7 @@ android {
     buildToolsVersion = "36.1.0"
     defaultConfig {
         applicationId = "com.wildstring.app"
-        manifestPlaceholders["appName"] = "野弦"
+        manifestPlaceholders["appName"] = "撒野"
         minSdk = 26
         targetSdk = 36
         versionCode = 70
@@ -38,10 +38,10 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".dev"
-            manifestPlaceholders["appName"] = "野弦 Dev"
+            manifestPlaceholders["appName"] = "撒野 Dev"
         }
         release {
-            manifestPlaceholders["appName"] = "野弦"
+            manifestPlaceholders["appName"] = "撒野"
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

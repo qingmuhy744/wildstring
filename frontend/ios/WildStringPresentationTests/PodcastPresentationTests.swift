@@ -21,7 +21,7 @@ final class PodcastPresentationTests: XCTestCase {
         let playback = PlaybackService(server: server, store: InMemoryQueueStore(), cookieHeader: { nil })
         defer { playback.shutdown() }
         let items = ["雨声与合成器", "长途列车", "微光"].map {
-            PlaybackService.Item(trackID: $0, title: $0, artist: "野弦乐队", album: "月台", streamPath: "unused", durationSeconds: 200)
+            PlaybackService.Item(trackID: $0, title: $0, artist: "撒野乐队", album: "月台", streamPath: "unused", durationSeconds: 200)
         }
         playback.play(items: items, startingAt: 0, sourceCount: 120)
         playback.pause()
@@ -138,7 +138,7 @@ final class PodcastPresentationTests: XCTestCase {
             let item = PlaybackService.Item(
                 trackID: podcast ? "podcast_ep_article-200" : "music-presentation",
                 title: podcast ? "合成播客与长标题：从一段旧磁带说起" : "长途列车",
-                artist: podcast ? "合成播客节目" : "野弦乐队",
+                artist: podcast ? "合成播客节目" : "撒野乐队",
                 streamPath: "unused", durationSeconds: 5219
             )
             playback.adopt(items: [item], startingAt: 0, position: 31, mode: "sequential")

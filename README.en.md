@@ -1,8 +1,8 @@
-# WildString (野弦)
+# WildString (撒野)
 
 [简体中文](README.md)
 
-![WildString · Personal Sound Archive / 野弦 · 个人声音档案](assets/banner.svg)
+![WildString · Personal Sound Archive / 撒野 · 个人声音档案](assets/banner.svg)
 
 **An AI-native, self-hosted music and podcast player.** Keep your music and podcasts on your own server, listen on Web, Android, macOS, or iOS, and ask the assistant to find tracks or build playlists from your library.
 
@@ -76,7 +76,7 @@ In a separate terminal, use `make admin` to set the administrator password and `
 
 ## Project and community
 
-The Chinese name **野弦** (Yě Xián) stems from a deep reverence for Chinese rock music.
+The Chinese name **撒野** (Yě Xián) stems from a deep reverence for Chinese rock music.
 
 **野 (Wild)** echoes the unrestrained, free-spirited energy of pioneers like Cui Jian.
 **弦 (String)** pays homage to the electric guitars of Tang Dynasty Band and represents the pure essence of music.

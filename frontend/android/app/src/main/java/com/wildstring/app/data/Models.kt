@@ -201,7 +201,7 @@ data class PodcastSummary(
 
 data class MusicLibrarySource(val id: String, val root: String)
 data class MusicLibrary(val id: String, val name: String, val enabled: Boolean = true,
-    @SerializedName("is_default") val isDefault: Boolean = false, val version: Int = 1,
+    val version: Int = 1,
     val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null)
 data class MusicLibraryCreate(val name: String, @SerializedName("source_roots") val sourceRoots: List<String>)
 data class MusicLibraryInput(val name: String, @SerializedName("source_roots") val sourceRoots: List<String>,

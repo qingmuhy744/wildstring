@@ -177,7 +177,7 @@ internal val playbackStyles: List<Pair<String, String>>
                             val titleSize = (side.value * .043f).coerceIn(9f, 17f).sp
                             val noteSize = (side.value * .036f).coerceIn(9f, 15f).sp
                             val rule = Color(0xFF605C4C).copy(alpha = .22f)
-                            if (side >= 180.dp) Text("野弦 / WILDSTRING", fontSize = brandSize, lineHeight = brandSize * 1.3f, color = Color(0xFF77705C), maxLines = 1)
+                            if (side >= 180.dp) Text("撒野 / WILDSTRING", fontSize = brandSize, lineHeight = brandSize * 1.3f, color = Color(0xFF77705C), maxLines = 1)
                             Text(track.title, fontSize = titleSize, lineHeight = titleSize * 1.25f, color = Color(0xFF34372C),
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (side >= 180.dp) {

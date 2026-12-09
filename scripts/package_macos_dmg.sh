@@ -42,7 +42,7 @@ mkdir -p "$(dirname "$OUT")"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$OUT"
-hdiutil create -volname "野弦" -srcfolder "$STAGE" -ov -format UDZO "$OUT"
+hdiutil create -volname "撒野" -srcfolder "$STAGE" -ov -format UDZO "$OUT"
 
 if [[ -n "${APPLE_NOTARY_APPLE_ID:-}" && -n "${APPLE_NOTARY_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
   xcrun notarytool submit "$OUT" \

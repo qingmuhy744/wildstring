@@ -24,7 +24,7 @@ extension MacAssistantTests {
             session.page = .favorites
             session.playback?.adopt(
                 items: [
-                    .init(trackID: "song-1", title: "夜晚的港湾", artist: "野弦乐队", album: "深夜频率", streamPath: "unused", durationSeconds: 248),
+                    .init(trackID: "song-1", title: "夜晚的港湾", artist: "撒野乐队", album: "深夜频率", streamPath: "unused", durationSeconds: 248),
                     .init(trackID: "song-2", title: "雨声与合成器", artist: "Lin", album: "城市漫步", streamPath: "unused", durationSeconds: 196),
                     .init(trackID: "song-3", title: "长途列车", artist: "北方电台", album: "月台", streamPath: "unused", durationSeconds: 312),
                     .init(trackID: "song-4", title: "微光", artist: "陈屿", album: "回响", streamPath: "unused", durationSeconds: 205),

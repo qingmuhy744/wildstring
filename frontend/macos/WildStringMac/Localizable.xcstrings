@@ -1469,13 +1469,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI Music Assistant"
+            "value": "WildString Assistant"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI 找歌"
+            "value": "撒野助手"
           }
         }
       }
@@ -1554,13 +1554,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default Library"
+            "value": "All Music"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认曲库"
+            "value": "全部音乐"
           }
         }
       }
@@ -2461,7 +2461,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦"
+            "value": "撒野"
           }
         }
       }
@@ -5481,13 +5481,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Music Assistant"
+            "value": "Assistant"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "音乐助手"
+            "value": "助手"
           }
         }
       }
@@ -5742,7 +5742,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦播放器"
+            "value": "撒野播放器"
           }
         }
       }
@@ -6133,7 +6133,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦"
+            "value": "撒野"
           }
         }
       }
@@ -6150,7 +6150,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦助手"
+            "value": "撒野助手"
           }
         }
       }
@@ -6858,13 +6858,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Music Assistant"
+            "value": "WildString Assistant"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "音乐助手"
+            "value": "撒野助手"
           }
         }
       }
@@ -12094,13 +12094,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Music Assistant"
+            "value": "Assistant"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "音乐助手"
+            "value": "助手"
           }
         }
       }
@@ -12196,13 +12196,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Music Assistant"
+            "value": "Open Assistant"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开音乐助手"
+            "value": "打开助手"
           }
         }
       }
@@ -13239,7 +13239,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "让野弦更合你的习惯"
+            "value": "让撒野更合你的习惯"
           }
         }
       }
@@ -14378,7 +14378,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦"
+            "value": "撒野"
           }
         }
       }
@@ -14752,7 +14752,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开野弦"
+            "value": "打开撒野"
           }
         }
       }
@@ -19716,7 +19716,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦"
+            "value": "撒野"
           }
         }
       }
@@ -19829,13 +19829,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default Library"
+            "value": "All Music"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认曲库"
+            "value": "全部音乐"
           }
         }
       }
@@ -20294,7 +20294,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "欢迎回到野弦"
+            "value": "欢迎回到撒野"
           }
         }
       }
@@ -21240,13 +21240,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Music Assistant"
+            "value": "Assistant"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "音乐助手"
+            "value": "助手"
           }
         }
       }
@@ -26703,7 +26703,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦"
+            "value": "撒野"
           }
         }
       }
