@@ -237,8 +237,6 @@ def router(
 
     @router.put("/book-libraries/{library_id}/rules", dependencies=[Depends(auth.require_client)])
     def put_rules(library_id: str, body: RuleSave, user: manage_rules, request: Request):
-        from wildstring.agent_book_curation import retire_stale_drafts
-
         with database.connect(scoped=False) as db:
             library_record(db, library_id, user)
         with books.write(library_id, operation="book_rules"), database.connect(write=True) as db:
@@ -255,9 +253,7 @@ def router(
             )
             platform = getattr(request.app.state, "agent_platform", None)
             if platform is not None:
-                retire_stale_drafts(
-                    platform, db, user["id"], None, books=[], rule_library_id=library_id
-                )
+                platform.retire_stale_book_rule_drafts(db, user["id"], library_id)
             return result
 
     @router.get("/book-libraries")
