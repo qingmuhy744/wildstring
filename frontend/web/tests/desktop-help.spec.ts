@@ -129,6 +129,7 @@ test('导入计数解释可由键盘读取，手机不增加帮助焦点', async
   });
   await login(page);
   await section(page, '管理');
+  await expect(page.locator('.music-library-switcher-management')).toBeVisible();
   const counter = page.locator('.run-counters .desktop-help-term').filter({ hasText: '附属文件' });
   await expect(counter).toHaveText('附属文件 20');
   if (info.project.name === 'mobile') {
