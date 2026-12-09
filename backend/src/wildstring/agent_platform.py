@@ -305,6 +305,11 @@ class Core:
             "note": "结构与缺失检查仅供核对；纯音乐无歌词可能正常，同名歌曲不代表重复音频。",
         }
 
+    def retire_stale_book_rule_drafts(self, db, user_id, library_id):
+        return agent_book_curation.retire_stale_drafts(
+            self, db, user_id, None, books=[], rule_library_id=library_id
+        )
+
     def check_draft_payload(self, actor, kind, payload):
         if kind == "book_rule":
             return agent_book_curation.check_rule(self, actor, payload)
