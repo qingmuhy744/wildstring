@@ -27,7 +27,7 @@ targets:
     info:
       path: WildStringMac/Info.plist
       properties:
-        CFBundleDisplayName: "野弦"
+        CFBundleDisplayName: "撒野"
         CFBundleExecutable: "$(EXECUTABLE_NAME)"
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
         CFBundleName: "$(PRODUCT_NAME)"
@@ -35,7 +35,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSMinimumSystemVersion: "14.0"
-        NSLocalNetworkUsageDescription: "用于连接您局域网中的野弦服务器。"
+        NSLocalNetworkUsageDescription: "用于连接您局域网中的撒野服务器。"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true

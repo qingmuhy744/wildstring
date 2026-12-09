@@ -265,7 +265,7 @@ extension MacAssistantTests {
             case "/api/v1/auth/status":
                 return .json(body: "{\"configured\":true,\"authenticated\":true,\"user\":\(user)}")
             case "/api/v1/libraries":
-                return .json(body: #"[{"id":"active-library","name":"Active","enabled":true,"is_default":true}]"#)
+                return .json(body: #"[{"id":"active-library","name":"Active","enabled":true}]"#)
             case "/api/v1/favorites/ids":
                 return .json(body: #"{"ids":[]}"#)
             default:

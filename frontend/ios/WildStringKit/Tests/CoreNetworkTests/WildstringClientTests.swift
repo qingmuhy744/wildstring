@@ -1300,14 +1300,14 @@ struct StubbedHTTPTests {
                 return .json(
                     status: 200,
                     body: """
-                        {"track_id":"t1","version":3,"observed":{"title":"晴天测试曲","artists":["野弦测试"],"album":"合成测试专辑","album_artists":["野弦测试"],"track_number":1,"disc_number":null,"description":""},"overrides":{},"effective":{}}
+                        {"track_id":"t1","version":3,"observed":{"title":"晴天测试曲","artists":["撒野测试"],"album":"合成测试专辑","album_artists":["撒野测试"],"track_number":1,"disc_number":null,"description":""},"overrides":{},"effective":{}}
                         """
                 )
             }
             let metadata = try await makeClient().manageMetadata(trackID: "t1")
             #expect(metadata.version == 3)
             #expect(metadata.observed.title == "晴天测试曲")
-            #expect(metadata.observed.albumArtists == ["野弦测试"])
+            #expect(metadata.observed.albumArtists == ["撒野测试"])
 
             StubURLProtocol.respond { request in
                 #expect(request.httpMethod == "PUT")

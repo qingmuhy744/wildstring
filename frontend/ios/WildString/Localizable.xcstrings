@@ -3764,13 +3764,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI Music Assistant"
+            "value": "WildString Assistant"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI 找歌"
+            "value": "撒野助手"
           }
         }
       }
@@ -4155,13 +4155,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default Library"
+            "value": "All Music"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认曲库"
+            "value": "全部音乐"
           }
         }
       }
@@ -5062,7 +5062,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦"
+            "value": "撒野"
           }
         }
       }
@@ -13766,7 +13766,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "野弦"
+            "value": "撒野"
           }
         }
       }

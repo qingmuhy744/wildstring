@@ -1,6 +1,6 @@
-# 音乐标签与野弦字段映射
+# 音乐标签与撒野字段映射
 
-目标是让 Mp3tag、MusicBrainz Picard 整理的文件能被野弦正确读取，未来写回托管副本后仍能被这些工具识别。本文定义字段互操作边界，不发布新 API，也不改变导入源只读、数据库修正先行、显式写回副本的边界；当前字段读取以 [TagReader](../../backend/src/wildstring/library/tag_fields.py) 为准。
+目标是让 Mp3tag、MusicBrainz Picard 整理的文件能被撒野正确读取，未来写回托管副本后仍能被这些工具识别。本文定义字段互操作边界，不发布新 API，也不改变导入源只读、数据库修正先行、显式写回副本的边界；当前字段读取以 [TagReader](../../backend/src/wildstring/library/tag_fields.py) 为准。
 
 ## 1. 统一语义，按格式读写
 
@@ -86,7 +86,7 @@ ARRANGER=戊
 
 这里最容易混淆的是历史字段名：文件中的 `MUSICBRAINZ_TRACKID` 通常保存 **Recording ID**，不能当作 Release Track ID。MP3 的录音 ID 使用 `UFID` 且 owner 为 `http://musicbrainz.org`，发行曲目 ID 则用 `TXXX:MusicBrainz Release Track Id`。参照 Picard 映射逐项处理，不直接靠名称猜对象。
 
-所有外部 ID 都不能代替野弦曲目 ID。同名、同录音和重复文件分别处理；姓名与外部 ID 数量不匹配时不强行按位置绑定，也不把全部词曲编人员塞进主艺人的 ID 标签。
+所有外部 ID 都不能代替撒野曲目 ID。同名、同录音和重复文件分别处理；姓名与外部 ID 数量不匹配时不强行按位置绑定，也不把全部词曲编人员塞进主艺人的 ID 标签。
 
 ## 5. 歌词、图片与非标签信息
 

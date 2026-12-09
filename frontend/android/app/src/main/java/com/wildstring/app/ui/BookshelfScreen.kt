@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -74,8 +76,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -109,8 +113,6 @@ import coil.request.ImageRequest
 import coil.size.Size
 import com.google.gson.Gson
 import com.google.gson.JsonObject
-import com.google.gson.JsonArray
-import com.google.gson.JsonNull
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.*
@@ -168,6 +170,8 @@ internal fun BookshelfScreen(
     val gridState = key(owner) { rememberLazyGridState() }
     var books by remember(owner) { mutableStateOf<List<BookSummary>?>(null) }
     var bookLibraries by remember(owner) { mutableStateOf<List<BookLibrary>>(emptyList()) }
+    var librariesLoaded by remember(owner) { mutableStateOf(false) }
+    var librariesFailed by remember(owner) { mutableStateOf(false) }
     var selectedId by rememberSaveable(owner) { mutableStateOf<String?>(null) }
     var reading by rememberSaveable(owner) { mutableStateOf(false) }
     var initialSpine by rememberSaveable(owner) { mutableStateOf<Int?>(null) }
@@ -179,6 +183,7 @@ internal fun BookshelfScreen(
     }
     var filter by rememberSaveable(owner) { mutableStateOf("") }
     var libraryFilter by rememberSaveable(owner) { mutableStateOf<String?>(null) }
+    val uploadTarget = resolveEbookUploadTarget(bookLibraries, libraryFilter, profileName == "owner")
     var formatFilter by rememberSaveable(owner) { mutableStateOf("all") }
     var statusFilter by rememberSaveable(owner) { mutableStateOf("all") }
     var reload by remember(owner) { mutableIntStateOf(0) }
@@ -309,6 +314,7 @@ internal fun BookshelfScreen(
                         part,
                         reqOwner,
                     )
+                    if (libraryFilter != library?.id) libraryFilter = null
                 }
                 reload++
             } catch (cause: CancellationException) {
@@ -363,11 +369,17 @@ internal fun BookshelfScreen(
 
     LaunchedEffect(owner, reload) {
         error = false
-        runCatching { repository.api().bookLibraries().items }.onSuccess { libs ->
-            bookLibraries = libs
-            if (libraryFilter != null && libs.none { it.id == libraryFilter }) {
+        librariesFailed = false
+        try {
+            bookLibraries = repository.api().bookLibraries().items
+            librariesLoaded = true
+            if (libraryFilter != null && bookLibraries.none { it.id == libraryFilter }) {
                 libraryFilter = null
             }
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (_: Exception) {
+            librariesFailed = true
         }
         try {
             val all = mutableListOf<BookSummary>()
@@ -460,6 +472,7 @@ internal fun BookshelfScreen(
                         managing = managingBook,
                         onAction = { actOnBook(book, it) },
                         canUpload = canUpload,
+                        canAttachEbook = bookLibraries.find { it.id == book.libraryId }?.canAttachEbook() != false,
                         uploading = uploading,
                         showEdit = showEdit,
                         onToggleEdit = { showEdit = !showEdit },
@@ -519,15 +532,13 @@ internal fun BookshelfScreen(
                     )
                     if (canUpload) {
                         FilledTonalButton(
-                            enabled = !uploading,
+                            enabled = !uploading && librariesLoaded && uploadTarget != EbookUploadTarget.Unavailable,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.heightIn(min = 48.dp).testTag("books-upload-button"),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                             onClick = {
                                 actionError = null
-                                uploadLibrary = bookLibraries.firstOrNull {
-                                    it.id == libraryFilter && it.storageMode != "hardlink"
-                                } ?: bookLibraries.firstOrNull { it.storageMode != "hardlink" }
+                                uploadLibrary = (uploadTarget as? EbookUploadTarget.Library)?.library
                                 selectEbook.launch(arrayOf("application/epub+zip", "text/plain"))
                             },
                         ) {
@@ -536,6 +547,22 @@ internal fun BookshelfScreen(
                             Text(stringResource(R.string.books_upload), maxLines = 1, softWrap = false)
                         }
                     }
+                }
+
+                if (canUpload && !librariesLoaded && librariesFailed) {
+                    Text(
+                        stringResource(R.string.books_upload_libraries_load_failed),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    TextButton(onClick = { reload++ }) { Text(stringResource(R.string.books_retry)) }
+                } else if (canUpload && librariesLoaded && uploadTarget == EbookUploadTarget.Unavailable) {
+                    Text(
+                        stringResource(R.string.books_upload_library_required),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
 
                 // Compact filter strip
@@ -816,6 +843,7 @@ private fun BookDetailScreen(
     managing: Boolean,
     onAction: (BookAction) -> Unit,
     canUpload: Boolean,
+    canAttachEbook: Boolean,
     uploading: Boolean,
     showEdit: Boolean,
     onToggleEdit: () -> Unit,
@@ -1113,6 +1141,7 @@ private fun BookDetailScreen(
                 onRescan = { onAction(BookAction.Rescan) },
                 onDelete = { confirmDelete = true },
                 canUpload = canUpload,
+                canAttachEbook = canAttachEbook,
                 uploading = uploading,
                 onPickCover = onPickCover,
                 onAttachEbook = onAttachEbook,
@@ -1322,6 +1351,7 @@ private fun BookEditCard(
     onRescan: () -> Unit,
     onDelete: () -> Unit,
     canUpload: Boolean,
+    canAttachEbook: Boolean,
     uploading: Boolean,
     onPickCover: () -> Unit,
     onAttachEbook: () -> Unit,
@@ -1330,7 +1360,13 @@ private fun BookEditCard(
 ) {
     val repository = vm.repository
     val scope = rememberCoroutineScope()
-    var titleInput by remember(book.id, book.title) { mutableStateOf(book.title) }
+    var base by remember(book.id) { mutableStateOf<BookMetadataSnapshot?>(null) }
+    var draft by remember(book.id) { mutableStateOf(emptyMap<String, String>()) }
+    var review by remember(book.id) { mutableStateOf<BookMetadataReview?>(null) }
+    var metadataError by remember(book.id) { mutableStateOf<String?>(null) }
+    var retryMetadata by remember(book.id) { mutableStateOf<(suspend () -> Unit)?>(null) }
+    var pendingCandidate by remember(book.id) { mutableStateOf<BookMetadataCandidate?>(null) }
+    val titleInput = draft["title"] ?: base?.fields?.get("title") ?: book.title
     var availableSources by remember {
         mutableStateOf(
             listOf(
@@ -1344,6 +1380,98 @@ private fun BookEditCard(
     var busy by remember { mutableStateOf(false) }
     var mergePickerOpen by remember { mutableStateOf(false) }
     var selectedMergeBook by remember(book.id) { mutableStateOf<BookSummary?>(null) }
+
+    suspend fun readMetadata() = BookMetadataSnapshot(repository.api().bookMetadata(book.id), book.metadataVersion)
+
+    suspend fun patchMetadata(payload: JsonObject) = BookMetadataSnapshot(
+        repository.api().updateBookMetadata(book.id, payload, RequestOwner(repository.session.cacheScope())),
+        payload["metadata_version"]?.asInt,
+    )
+
+    fun runMetadata(action: suspend () -> Unit) {
+        busy = true
+        metadataError = null
+        scope.launch {
+            try {
+                action()
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Exception) {
+                metadataError = friendlyError(cause)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    suspend fun loadMetadata() {
+        base = readMetadata()
+        retryMetadata = null
+    }
+
+    fun finishSave(result: BookMetadataSave) {
+        retryMetadata = null
+        when (result) {
+            is BookMetadataSave.Saved -> {
+                base = result.snapshot
+                draft = emptyMap()
+                review = null
+                onSaved()
+            }
+            is BookMetadataSave.Review -> review = result.review
+            is BookMetadataSave.RefreshFailed -> {
+                metadataError = AppLanguage.string(R.string.books_metadata_refresh_failed, friendlyError(result.error))
+                retryMetadata = { finishSave(result.retry()) }
+            }
+        }
+    }
+
+    fun advanceCandidateBase(
+        previous: BookMetadataSnapshot,
+        latest: BookMetadataSnapshot,
+        applied: Set<String> = emptySet(),
+    ) {
+        val rebased = previous.rebaseDraft(draft, latest, applied)
+        base = latest
+        draft = rebased.draft
+        review = rebased.review
+        retryMetadata = null
+    }
+
+    fun applyCandidate(candidate: BookMetadataCandidate, snapshot: BookMetadataSnapshot) {
+        runMetadata {
+            val payload = snapshot.candidateChanges(candidate.fields)
+            val result = try {
+                patchMetadata(payload)
+            } catch (cause: HttpException) {
+                if (!cause.isBookMetadataConflict()) throw cause
+                val refresh: suspend () -> Unit = {
+                    advanceCandidateBase(snapshot, readMetadata())
+                    metadataError = friendlyError(cause)
+                    onSaved()
+                }
+                retryMetadata = refresh
+                refresh()
+                return@runMetadata
+            }
+            advanceCandidateBase(snapshot, result, payload.keySet())
+            candidates = null
+            onSaved()
+        }
+    }
+
+    LaunchedEffect(book.id, canEdit) {
+        if (canEdit && base == null) {
+            try {
+                loadMetadata()
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Exception) {
+                metadataError = friendlyError(cause)
+                retryMetadata = { loadMetadata() }
+            }
+        }
+    }
 
     LaunchedEffect(book.id, canEdit) {
         if (!canEdit) return@LaunchedEffect
@@ -1390,30 +1518,67 @@ private fun BookEditCard(
             }
 
             if (canEdit) {
-                BookMetadataEditor(
-                    book,
-                    busy,
-                    onTitle = { titleInput = it },
-                    onSave = { changes ->
-                        scope.launch {
-                            busy = true
-                            try {
-                                repository.api().updateBookMetadata(
-                                    book.id, changes, RequestOwner(repository.session.cacheScope()),
-                                )
-                                onSaved()
-                            } catch (cause: CancellationException) {
-                                throw cause
-                            } catch (cause: Exception) {
-                                onReportError(friendlyError(cause))
-                            } finally {
-                                busy = false
-                            }
+                metadataError?.let { error ->
+                    Text(
+                        error,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    retryMetadata?.let { retry ->
+                        TextButton(enabled = !busy, onClick = { runMetadata(retry) }) {
+                            Text(stringResource(R.string.books_retry))
                         }
-                    },
-                    repository = repository,
-                    onReportError = onReportError,
-                )
+                    }
+                }
+                val snapshot = base
+                val comparison = review
+                if (snapshot == null) {
+                    if (metadataError == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (comparison != null) {
+                    BookMetadataConflictPanel(
+                        review = comparison,
+                        enabled = !busy && retryMetadata == null,
+                        onDiscard = {
+                            base = comparison.latest
+                            draft = emptyMap()
+                            review = null
+                            metadataError = null
+                            onSaved()
+                        },
+                        onSave = { changes ->
+                            runMetadata {
+                                finishSave(
+                                    saveBookMetadata(comparison.latest, changes, ::readMetadata, ::patchMetadata),
+                                )
+                            }
+                        },
+                    )
+                } else {
+                    BookMetadataEditor(
+                        snapshot = snapshot,
+                        draft = draft,
+                        onChange = { field, value -> draft = draft + (field to value) },
+                        enabled = !busy && retryMetadata == null,
+                        onSave = { changes ->
+                            runMetadata { finishSave(saveBookMetadata(snapshot, changes, ::readMetadata, ::patchMetadata)) }
+                        },
+                    )
+                }
+                pendingCandidate?.let { candidate ->
+                    AlertDialog(
+                        onDismissRequest = { pendingCandidate = null },
+                        text = { Text(stringResource(R.string.books_candidate_replace_draft)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                pendingCandidate = null
+                                if (snapshot != null) applyCandidate(candidate, snapshot)
+                            }) { Text(stringResource(R.string.books_candidate_apply)) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pendingCandidate = null }) { Text(stringResource(R.string.cancel)) }
+                        },
+                    )
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -1526,25 +1691,17 @@ private fun BookEditCard(
                                 ).joinToString(" · ")
                                 Surface(
                                     onClick = {
-                                        scope.launch {
-                                            busy = true
-                                            try {
-                                                repository.api().updateBookMetadata(
-                                                    book.id,
-                                                    candidate.fields,
-                                                    RequestOwner(repository.session.cacheScope()),
-                                                )
-                                                candidates = null
-                                                onSaved()
-                                            } catch (cause: CancellationException) {
-                                                throw cause
-                                            } catch (cause: Exception) {
-                                                onReportError(friendlyError(cause))
-                                            } finally {
-                                                busy = false
+                                        if (snapshot != null) {
+                                            val payload = snapshot.candidateChanges(candidate.fields)
+                                            if (snapshot.manualChanges(draft).keySet().any(payload::has)) {
+                                                pendingCandidate = candidate
+                                            } else {
+                                                applyCandidate(candidate, snapshot)
                                             }
                                         }
                                     },
+                                    enabled = snapshot?.isValidDraft(draft) == true &&
+                                        !busy && comparison == null && retryMetadata == null,
                                     shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     modifier = Modifier.fillMaxWidth(),
@@ -1567,43 +1724,37 @@ private fun BookEditCard(
             }
 
             if (canUpload) {
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val uploadActionModifier = if (isPad) {
-                        Modifier.widthIn(min = 148.dp).heightIn(min = 46.dp)
-                    } else {
-                        Modifier.weight(1f).heightIn(min = 46.dp)
-                    }
                     OutlinedButton(
                         enabled = !uploading && !busy,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = uploadActionModifier,
+                        modifier = Modifier.heightIn(min = 48.dp),
                         onClick = onPickCover,
                     ) {
-                        Text(
-                            stringResource(R.string.books_cover),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Text(stringResource(R.string.books_cover))
                     }
-                    if (!book.hasEbook) {
+                    if (!book.hasEbook && canAttachEbook) {
                         OutlinedButton(
                             enabled = !uploading && !busy,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = uploadActionModifier,
+                            modifier = Modifier.heightIn(min = 48.dp),
                             onClick = onAttachEbook,
                         ) {
-                            Text(
-                                stringResource(R.string.books_upload),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Text(stringResource(R.string.books_attach_ebook))
                         }
                     }
                 }
-
+                if (!book.hasEbook && !canAttachEbook) {
+                    Text(
+                        stringResource(R.string.books_attach_drive_unavailable),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (canManage) {
                 if (book.hasEbook && book.hasAudiobook) {
@@ -1763,54 +1914,17 @@ private val bookMetadataFields = listOf(
     "isbn13" to R.string.books_field_isbn13,
     "tags" to R.string.books_field_tags,
 )
-private val bookListMetadata = setOf("authors", "narrators", "tags")
-private val bookMetadataSeparators = Regex("[,，、]")
 
 @Composable
 private fun BookMetadataEditor(
-    book: BookSummary,
-    busy: Boolean,
-    onTitle: (String) -> Unit,
+    snapshot: BookMetadataSnapshot,
+    draft: Map<String, String>,
+    enabled: Boolean,
+    onChange: (String, String) -> Unit,
     onSave: (JsonObject) -> Unit,
-    repository: Repository,
-    onReportError: (String) -> Unit,
 ) {
-    var loaded by remember(book.id) { mutableStateOf<JsonObject?>(null) }
-    var draft by remember(book.id) { mutableStateOf(emptyMap<String, String>()) }
-    var expanded by rememberSaveable(book.id) { mutableStateOf(false) }
-    var failed by remember(book.id) { mutableStateOf(false) }
-    var attempt by remember(book.id) { mutableIntStateOf(0) }
-    LaunchedEffect(book, attempt) {
-        failed = false
-        try {
-            loaded = repository.api().bookMetadata(book.id)
-        } catch (cause: CancellationException) {
-            throw cause
-        } catch (cause: Exception) {
-            failed = true
-            onReportError(friendlyError(cause))
-        }
-    }
-    val metadata = loaded
-    if (metadata == null) {
-        if (failed) TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.books_retry)) }
-        else LinearProgressIndicator(Modifier.fillMaxWidth())
-        return
-    }
-
-    val original = bookMetadataFields.associate { (field, _) ->
-        val value = metadata.get(field)?.takeUnless { it.isJsonNull }
-        field to when {
-            value == null -> ""
-            value.isJsonArray -> value.asJsonArray.joinToString(", ") { it.asString }
-            else -> value.asString
-        }
-    }
-    val series = draft["series_index"].orEmpty().trim()
-    val year = draft["published_year"].orEmpty().trim()
-    val valid = draft.getOrDefault("title", original.getValue("title")).isNotBlank() &&
-        (series.isEmpty() || series.toDoubleOrNull()?.let { it in 0.0..9999.0 } == true) &&
-        (year.isEmpty() || year.toIntOrNull()?.let { it in 0..9999 } == true)
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val original = snapshot.fields
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         bookMetadataFields.forEachIndexed { index, (field, label) ->
@@ -1822,10 +1936,7 @@ private fun BookMetadataEditor(
             if (index < 6 || expanded) {
                 OutlinedTextField(
                     value = draft.getOrDefault(field, original.getValue(field)),
-                    onValueChange = {
-                        draft = draft + (field to it.take(4096))
-                        if (field == "title") onTitle(it)
-                    },
+                    onValueChange = { onChange(field, it.take(4096)) },
                     label = { Text(stringResource(label)) },
                     singleLine = field != "description",
                     minLines = if (field == "description") 2 else 1,
@@ -1835,32 +1946,76 @@ private fun BookMetadataEditor(
                         "published_year" -> KeyboardOptions(keyboardType = KeyboardType.Number)
                         else -> KeyboardOptions.Default
                     },
-                    enabled = !busy,
+                    enabled = enabled,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
+        val changes = if (snapshot.isValidDraft(draft)) snapshot.manualChanges(draft) else null
         Button(
-            enabled = !busy && valid && draft.isNotEmpty(),
+            enabled = enabled && changes != null && changes.size() > 0,
             modifier = Modifier.align(Alignment.End),
-            onClick = {
-                val changes = JsonObject()
-                for ((field, input) in draft) {
-                    val value = input.trim()
-                    if (value == original.getValue(field).trim()) continue
-                    when {
-                        field in bookListMetadata -> changes.add(field, JsonArray().apply {
-                            value.split(bookMetadataSeparators).map(String::trim).filter(String::isNotEmpty).forEach { add(it) }
-                        })
-                        value.isEmpty() -> changes.add(field, JsonNull.INSTANCE)
-                        field == "series_index" -> changes.addProperty(field, value.toDouble())
-                        field == "published_year" -> changes.addProperty(field, value.toInt())
-                        else -> changes.addProperty(field, value)
+            onClick = { changes?.let(onSave) },
+        ) { Text(stringResource(R.string.books_save)) }
+    }
+}
+
+@Composable
+private fun BookMetadataConflictPanel(
+    review: BookMetadataReview,
+    enabled: Boolean,
+    onDiscard: () -> Unit,
+    onSave: (JsonObject) -> Unit,
+) {
+    var choices by remember(review) { mutableStateOf(emptyMap<List<String>, Boolean>()) }
+    Text(
+        stringResource(R.string.books_metadata_version_conflict),
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    val labels = bookMetadataFields.toMap()
+    for (group in review.groups) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (useRemote in listOf(false, true)) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                        selected = choices[group] == useRemote,
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onClick = { choices = choices + (group to useRemote) },
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = choices[group] == useRemote, onClick = null, enabled = enabled)
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(if (useRemote) R.string.books_conflict_use_remote else R.string.books_conflict_keep_mine),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        for (field in group) {
+                            val value = if (useRemote || !review.changes.has(field)) {
+                                review.latest.fields.getValue(field)
+                            } else {
+                                review.changes[field].bookMetadataText()
+                            }
+                            Text(
+                                stringResource(R.string.books_conflict_field_value, stringResource(labels.getValue(field)),
+                                    value.ifEmpty { stringResource(R.string.books_conflict_empty_value) }),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
                 }
-                if (changes.size() > 0) onSave(changes)
-            },
-        ) { Text(stringResource(R.string.books_save)) }
+            }
+        }
+    }
+    Button(
+        enabled = enabled && review.groups.all(choices::containsKey),
+        onClick = { onSave(review.resolve(choices.filterValues { it }.keys)) },
+    ) { Text(stringResource(R.string.books_save)) }
+    TextButton(enabled = enabled, onClick = onDiscard) {
+        Text(stringResource(R.string.books_conflict_discard))
     }
 }
 

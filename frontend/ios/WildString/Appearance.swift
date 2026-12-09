@@ -84,7 +84,7 @@ enum Haptics {
 }
 
 extension Color {
-    /// 野弦暖橙，与 Android 主题的品牌主色一致。
+    /// 撒野暖橙，与 Android 主题的品牌主色一致。
     static let wildAccent = Color(red: 0.9137, green: 0.5412, blue: 0.4275)
 
     /// 高对比度强调文字色，参见 DESIGN.md §3。

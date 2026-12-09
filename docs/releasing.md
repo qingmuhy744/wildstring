@@ -8,7 +8,7 @@ PR 根据变更路径选择检查。Web 构建输入变更时执行镜像构建�
 
 `make dependency-audit` 审计完整 Web 和插件 npm 依赖。Web 构建链的 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) 有一项经确认的限时例外，具体版本、范围和截止时间见[审计脚本](../scripts/audit_web_dependencies.py)。CI 原样打印审计报告及例外命中提示。新增公告、受影响版本变更、进入生产依赖或到期未修复仍会阻断。确认上游补丁后更新锁文件并移除临时代码，同时将 Web 恢复为常规完整审计。
 
-`.github/workflows/android.yml` 的日常 PR / main 检查包含 Android Lint、JVM 测试、debug 与 R8 release 构建，以及设备测试源码编译。上传的 `wildstring-android-debug` 是「野弦 Dev」调试包，使用独立固定签名，可与正式版共存，同签名 Dev 包之间可覆盖安装；正式安装包从 Releases 下载。Fork / Dependabot 的无密钥构建继续检查，但不上传可安装的 Dev 附件。
+`.github/workflows/android.yml` 的日常 PR / main 检查包含 Android Lint、JVM 测试、debug 与 R8 release 构建，以及设备测试源码编译。上传的 `wildstring-android-debug` 是「撒野 Dev」调试包，使用独立固定签名，可与正式版共存，同签名 Dev 包之间可覆盖安装；正式安装包从 Releases 下载。Fork / Dependabot 的无密钥构建继续检查，但不上传可安装的 Dev 附件。
 
 完整设备回归日常在本地 Pixel 上执行，命令见 [Android 构建说明](../frontend/android/README.md)。每周定时基准、手动触发 **Android APK**（`run_emulator=true`）和符合范围的 **Release** 都可并行运行完整模拟器回归。Release 对比上一版已发布标签，覆盖 Android 代码、后端运行代码与依赖，以及设备测试夹具。设备测试使用一次性合成曲库 API，通过 `realBackend` 验证登录、认证音频串流、播放、歌词与手机和平板布局。
 

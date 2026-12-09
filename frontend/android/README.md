@@ -1,6 +1,6 @@
-# 野弦 Android
+# 撒野 Android
 
-Kotlin / Compose / Media3 原生客户端，Android 8.0（API 26）起可安装。所有曲库、封面、歌词、收藏与歌单来自用户配置的野弦实例；生产 APK 没有内置演示曲库或测试音频。测试夹具只打包到独立的 androidTest APK。
+Kotlin / Compose / Media3 原生客户端，Android 8.0（API 26）起可安装。所有曲库、封面、歌词、收藏与歌单来自用户配置的撒野实例；生产 APK 没有内置演示曲库或测试音频。测试夹具只打包到独立的 androidTest APK。
 
 源码版本与构建号见 [`app/build.gradle.kts`](app/build.gradle.kts)。正式安装包以 GitHub Releases 为准。0.6.1 起支持按线路显式放行自托管 HTTP、封面与歌词直切、歌词滑动后显式跳转及个人资料修改，当批记录见 [0.6.1 发布说明](../../docs/releases/v0.6.1.md)。
 
@@ -28,7 +28,7 @@ Kotlin / Compose / Media3 原生客户端，Android 8.0（API 26）起可安装�
 
 ## 构建
 
-日常 PR / main 的 Android CI 编译 Debug、Release 和设备测试源码，运行单元测试与 Lint，上传可与正式版共存的 `野弦 Dev`（`com.wildstring.app.dev`）Debug APK。完整模拟器回归平时在本地 Pixel 上执行，也支持在 GitHub Actions 手动按 `test_classes` 或全量 4 分片并行触发 **Android APK**（`run_emulator=true`）；打标签发版时由 **Release** 工作流按距上一版本标签的改动自动决定是否执行并行设备回归，并始终在模拟器安装验证正式签名 R8 APK。日常跳过模拟器的构建不代替设备验收。
+日常 PR / main 的 Android CI 编译 Debug、Release 和设备测试源码，运行单元测试与 Lint，上传可与正式版共存的 `撒野 Dev`（`com.wildstring.app.dev`）Debug APK。完整模拟器回归平时在本地 Pixel 上执行，也支持在 GitHub Actions 手动按 `test_classes` 或全量 4 分片并行触发 **Android APK**（`run_emulator=true`）；打标签发版时由 **Release** 工作流按距上一版本标签的改动自动决定是否执行并行设备回归，并始终在模拟器安装验证正式签名 R8 APK。日常跳过模拟器的构建不代替设备验收。
 
 可下载的 CI Dev 包使用独立固定签名，后续可覆盖升级。首次替换旧临时签名 Dev 包通常需卸载旧 Dev 一次，其本机数据会随卸载清除。Fork / Dependabot 构建没有 Dev 密钥时只做验证，不上传可安装 Dev 包。本地构建如需与 CI 同签名，设置 `ANDROID_DEV_KEYSTORE_PATH` 为备份密钥的绝对路径；密钥、指纹校验与备份约定见[CI/CD 与发布](../../docs/releasing.md)。
 
@@ -58,7 +58,7 @@ make android-locks              # 修改依赖后刷新锁与 SHA-256 校验元�
 
 ## 正式发布
 
-显示名称为「野弦」，英文名称 WildString。0.1.0 的正式包 ID 为 `com.wildstring.app`，versionCode 为 2。旧的 `dev.wildstring.app.debug` 测试包属于另一应用，无法直接覆盖；首次安装正式版需要重新连接服务端。服务端曲库不受影响。
+显示名称为「撒野」，英文名称 WildString。0.1.0 的正式包 ID 为 `com.wildstring.app`，versionCode 为 2。旧的 `dev.wildstring.app.debug` 测试包属于另一应用，无法直接覆盖；首次安装正式版需要重新连接服务端。服务端曲库不受影响。
 
 GitHub [Releases](https://github.com/qingmuhy744/wildstring/releases) 提供正式的 `wildstring-<version>-release.apk` 与校验和，实际已发布版本以该列表为准。正式包启用 R8 优化，使用固定发布签名；后续保留同一包名和密钥，以递增 versionCode 更新。私钥不进入源码、Actions 缓存或发布附件。公开证书指纹在 Release 的 `android-signing-certificate.sha256` 中。
 

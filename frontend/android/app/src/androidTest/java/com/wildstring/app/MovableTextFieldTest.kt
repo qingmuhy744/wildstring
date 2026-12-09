@@ -40,7 +40,7 @@ class MovableTextFieldTest {
         var host by mutableStateOf(0)
         var large by mutableStateOf(false)
         var shown by mutableStateOf(true)
-        var text by mutableStateOf("野弦")
+        var text by mutableStateOf("撒野")
         compose.setContent {
             val field = remember {
                 movableContentOf {
@@ -57,8 +57,8 @@ class MovableTextFieldTest {
             compose.runOnIdle { host = 1 - host; large = !large }
             compose.onNodeWithTag("moved-field").assertIsDisplayed()
             // A broken recomposer stops applying state, so prove the field still composes.
-            compose.runOnIdle { text = "野弦 $round" }
-            compose.onNodeWithTag("moved-field").assertTextEquals("野弦 $round")
+            compose.runOnIdle { text = "撒野 $round" }
+            compose.onNodeWithTag("moved-field").assertTextEquals("撒野 $round")
         }
         // Disposing runs the same detach lifecycle that crashed MainActivity's teardown.
         compose.runOnIdle { shown = false }
@@ -70,7 +70,7 @@ class MovableTextFieldTest {
         // backdrop), so the moved content recomposes at its new location while still detached.
         var host by mutableStateOf(0)
         var shown by mutableStateOf(true)
-        var text by mutableStateOf("野弦")
+        var text by mutableStateOf("撒野")
         compose.setContent {
             val field = remember {
                 movableContentOf {
@@ -87,8 +87,8 @@ class MovableTextFieldTest {
         repeat(4) { round ->
             compose.runOnIdle { host = 1 - host }
             compose.onNodeWithTag("moved-field").assertIsDisplayed()
-            compose.runOnIdle { text = "野弦 $round" }
-            compose.onNodeWithTag("moved-field").assertTextEquals("野弦 $round")
+            compose.runOnIdle { text = "撒野 $round" }
+            compose.onNodeWithTag("moved-field").assertTextEquals("撒野 $round")
         }
         compose.runOnIdle { shown = false }
         compose.waitForIdle()
@@ -101,7 +101,7 @@ class MovableTextFieldTest {
         var host by mutableStateOf(0)
         var large by mutableStateOf(false)
         var shown by mutableStateOf(true)
-        var text by mutableStateOf("野弦")
+        var text by mutableStateOf("撒野")
         compose.setContent {
             val field = remember {
                 movableContentOf {
@@ -119,8 +119,8 @@ class MovableTextFieldTest {
         repeat(6) { round ->
             compose.runOnIdle { host = 1 - host; large = !large }
             compose.onNodeWithTag("moved-field").assertIsDisplayed()
-            compose.runOnIdle { text = "野弦 $round" }
-            compose.onNodeWithTag("moved-field").assertTextEquals("野弦 $round")
+            compose.runOnIdle { text = "撒野 $round" }
+            compose.onNodeWithTag("moved-field").assertTextEquals("撒野 $round")
         }
         compose.runOnIdle { shown = false }
         compose.waitForIdle()

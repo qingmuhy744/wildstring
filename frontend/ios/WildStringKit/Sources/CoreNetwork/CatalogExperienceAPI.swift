@@ -4,12 +4,6 @@ public struct MusicLibrary: Decodable, Equatable, Sendable, Identifiable {
     public let id: String
     public let name: String
     public let enabled: Bool
-    public let isDefault: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case id, name, enabled
-        case isDefault = "is_default"
-    }
 }
 
 public struct ListeningSummary: Decodable, Equatable, Sendable {

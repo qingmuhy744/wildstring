@@ -27,7 +27,7 @@ targets:
     info:
       path: WildString/Info.plist
       properties:
-        CFBundleDisplayName: "野弦"
+        CFBundleDisplayName: "撒野"
         CFBundleExecutable: "$(EXECUTABLE_NAME)"
         CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
         CFBundleInfoDictionaryVersion: "6.0"
@@ -47,7 +47,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: "用于连接您局域网中的野弦服务器。"
+        NSLocalNetworkUsageDescription: "用于连接您局域网中的撒野服务器。"
     settings:
       base:
         DEVELOPMENT_TEAM: "${WILDSTRING_DEVELOPMENT_TEAM}"

@@ -44,7 +44,7 @@ def render_cask(version: str, sha256: str, repo: str = DEFAULT_REPO) -> str:
 
   url "https://github.com/{repo}/releases/download/v#{{version}}/{DEFAULT_ASSET}"
   name "WildString"
-  name "野弦"
+  name "撒野"
   desc "AI-native self-hosted private music and podcast player"
   homepage "https://github.com/{repo}"
 

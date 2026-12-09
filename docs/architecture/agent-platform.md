@@ -35,7 +35,7 @@ make test-agent      # 合成曲库、权限、草案、任务、通知与真实
 make test-network    # 正式请求／探测共用代理的真实 HTTP 夹具
 ```
 
-Codex 配置见 [不含秘密的示例](../../deploy/mcp.codex.toml.example)。替换绝对项目路径，将配置表合入个人 Codex 配置，让 URL／令牌通过 `env_vars` 传入，再在客户端重新载入 MCP。此配置依据 [OpenAI 官方 MCP 文档](https://learn.chatgpt.com/docs/extend/mcp)；本地启动进程与远端工具 API 是两层，不能把野弦首页 URL 当作 MCP 端点；0.5.7 原生 HTTP 使用独立的 `/mcp` 路径。
+Codex 配置见 [不含秘密的示例](../../deploy/mcp.codex.toml.example)。替换绝对项目路径，将配置表合入个人 Codex 配置，让 URL／令牌通过 `env_vars` 传入，再在客户端重新载入 MCP。此配置依据 [OpenAI 官方 MCP 文档](https://learn.chatgpt.com/docs/extend/mcp)；本地启动进程与远端工具 API 是两层，不能把撒野首页 URL 当作 MCP 端点；0.5.7 原生 HTTP 使用独立的 `/mcp` 路径。
 
 可使用的流程包括检索歌曲、检查缺项、读取与提交来源查询、生成有证据的歌单／元数据草案、应用已批准草案、检查任务及通知、按诊断编号查询日志。管理员诊断工具只接受固定参数和固定服务目标，不提供 Shell、SQL、任意 URL 或文件路径入口。
 

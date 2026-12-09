@@ -14,7 +14,7 @@
 
 ## 定位
 
-野弦是 **AI native 的自托管音乐与播客播放器**，覆盖 Python 后端及 React Web、Android（Kotlin / Compose / Media3）、macOS（SwiftUI / AppKit）、iOS（SwiftUI）四端客户端。AI 主线围绕 **自然语言找歌、生成歌单、受控整理草案与 MCP 扩展**。
+撒野是 **AI native 的自托管音乐与播客播放器**，覆盖 Python 后端及 React Web、Android（Kotlin / Compose / Media3）、macOS（SwiftUI / AppKit）、iOS（SwiftUI）四端客户端。AI 主线围绕 **自然语言找歌、生成歌单、受控整理草案与 MCP 扩展**。
 
 完整流程：挂载只读导入源 → 复制并整理到托管曲库 → 多端浏览曲库与订阅播客 → 播放与查看双语/逐字歌词 → 用自然语言或 MCP 找到真实曲目并生成整理/歌单草案 → 预览或按授权应用 → 播放。
 

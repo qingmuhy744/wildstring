@@ -10,7 +10,7 @@
 
 当前支持按标签导入托管副本、数据库覆盖、AI 建议、批量编辑与专辑封面上传；单曲文件重组织通过 `POST /api/v1/manage/tracks/{id}/reorganize-file` 显式触发。批量编辑见 [0.5.14](../releases/v0.5.14.md)，重组织见 [0.7.0](../releases/v0.7.0.md)，接口见 [管理契约](../../contracts/library-management.md)。音频标签写回尚未实现。
 
-贡献者字段边界见 [音乐标签与野弦字段映射](metadata-field-mapping.md)，联网建议、来源和 Last.fm 边界见 [MusicBrainz 与 Last.fm 接入设计](metadata-providers-and-lastfm.md) 及 [来源契约](../../contracts/metadata-providers.md)。
+贡献者字段边界见 [音乐标签与撒野字段映射](metadata-field-mapping.md)，联网建议、来源和 Last.fm 边界见 [MusicBrainz 与 Last.fm 接入设计](metadata-providers-and-lastfm.md) 及 [来源契约](../../contracts/metadata-providers.md)。
 
 ## 目标交互与执行
 
