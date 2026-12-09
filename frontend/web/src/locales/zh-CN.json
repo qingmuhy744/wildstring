@@ -475,7 +475,9 @@
     "viewDiffAria": "查看草案 {{title}}",
     "viewDraftAndResult": "查看草案与应用结果",
     "viewSource": "查看来源 ↗",
-    "viewTask": "查看任务"
+    "viewTask": "查看任务",
+    "kindBookRule": "书库系列规则",
+    "kindBookRuleShort": "系列规则"
   },
   "albumEditor": {
     "albumPlaceholder": "请输入专辑名称",
@@ -1319,7 +1321,14 @@
     "user_not_found": "账号不存在，请刷新列表。",
     "user_version_conflict": "账号已变化，请重新读取后操作。",
     "username_taken": "这个用户名已被使用。",
-    "verification_invalid": "验证码不正确或已过期，请重新发送后核对。"
+    "verification_invalid": "验证码不正确或已过期，请重新发送后核对。",
+    "book_rule_alias_invalid": "别名重复或为空，请修改后重试。",
+    "book_rule_alias_cycle": "系列别名形成循环，请修改指向。",
+    "book_rule_noise_word_invalid": "清洗词无效，请修改后重试。",
+    "book_rule_preview_stale": "书库已变化，请重新预览。",
+    "book_rule_evidence_invalid": "证据书目不可用，请重新生成草案。",
+    "book_rule_model_response_invalid": "模型返回的规则无效，请重新生成。",
+    "book_rule_library_mismatch": "草案所属书库不匹配，请重新打开草案。"
   },
   "external": {
     "all": "全部线索",
@@ -2897,7 +2906,6 @@
       "failed": "扫描失败"
     },
     "hardlinkMountHint": "在容器内使用同一挂载卷，例如 /audiobooks/source 和 /audiobooks/managed。",
-
     "chapterTitle": "章节标题",
     "status": "阅读状态",
     "allStatuses": "全部状态",
@@ -5059,5 +5067,41 @@
       "unsupported": "不支持",
       "error": "检测失败"
     }
+  },
+  "bookRules": {
+    "heading": "系列识别规则",
+    "aliases": "系列别名",
+    "alias": "别名",
+    "canonical": "规范系列名",
+    "remove": "移除",
+    "addAlias": "添加别名",
+    "words": "清洗词",
+    "word": "清洗词条",
+    "addWord": "添加清洗词",
+    "apply": "同时应用到现有未锁定书目",
+    "future": "仅用于后续扫描",
+    "preview": "预览规则",
+    "previewFirst": "先预览现有书目的变更，再保存规则。",
+    "reloaded": "已载入最新保存的规则，请核对后再保存。",
+    "repreview": "重新预览",
+    "save": "保存规则",
+    "appliedNotice_one": "规则已保存，已更新 {{count}} 本书。",
+    "appliedNotice_other": "规则已保存，已更新 {{count}} 本书。",
+    "retry": "重试",
+    "scope": "仅更新系列名称与序号。书名、侧车文件和未扫描文件均不在范围内。",
+    "protected": "锁定或人工维护 {{locked}} · 侧车保护 {{sidecar}}",
+    "empty": "没有需要变更的现有书目",
+    "ai": "让 AI 提炼规则草案",
+    "generate": "生成规则草案",
+    "noConnection": "请先在模型连接中启用一个连接。",
+    "pending": "规则草案待确认。",
+    "clean": "未发现新的规则变更。",
+    "inbox": "查看待确认草案",
+    "refresh": "刷新预览",
+    "diff": "规则变更",
+    "addedWord": "添加清洗词 · {{word}}",
+    "removedWord": "移除清洗词 · {{word}}",
+    "evidence": "证据书目 {{count}} 本",
+    "fromDraft": "从本次整理提炼库规则"
   }
 }

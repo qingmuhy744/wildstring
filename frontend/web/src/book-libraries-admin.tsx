@@ -10,6 +10,7 @@ import {
   useBookCurationBatch,
 } from './book-curation-batch';
 import { useModelConnections } from './model-connection';
+import { BookLibraryRules } from './book-library-rules';
 import { BookIntakeQueue } from './book-intake';
 import { FolderPicker, parentFolder } from './folder-picker';
 import { LibraryManagementCard } from './library-management-card';
@@ -1012,7 +1013,7 @@ export function BookLibraryManager({
               <>
                 <dt>{t('libraryLifecycle.sourceFolders')}</dt>
                 <dd>
-                  {selected.sources?.length ? (
+                  {canOwner && selected.sources?.length ? (
                     <ul className="library-overview-paths">
                       {selected.sources.map((source) => (
                         <li key={source.id}>{source.root}</li>
@@ -1024,7 +1025,7 @@ export function BookLibraryManager({
                     t('libraryLifecycle.noSources')
                   )}
                 </dd>
-                {selected.managed_root && (
+                {canOwner && selected.managed_root && (
                   <>
                     <dt>{t('bookshelf.currentManagedRoot')}</dt>
                     <dd className="storage-path">{selected.managed_root}</dd>
@@ -1043,6 +1044,23 @@ export function BookLibraryManager({
               </>
             )}
           </dl>
+          <BookLibraryRules
+            key={selected.id}
+            id={selected.id}
+            libraryVersion={selected.version}
+            busy={scanPending || scanJob?.status === 'running' || !!activeJob}
+            onOpenDrafts={onOpenDrafts}
+            onSaved={(version, appliedCount) => {
+              updateLibraries((items) =>
+                items.map((l) => (l.id === selected.id ? { ...l, version } : l)),
+              );
+              setNotice(
+                appliedCount > 0
+                  ? t('bookRules.appliedNotice', { count: appliedCount })
+                  : t('bookshelf.savedNotice'),
+              );
+            }}
+          />
           <div
             className={
               selected.storage_backend === 'gdrive'

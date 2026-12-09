@@ -475,7 +475,9 @@
     "viewDiffAria": "View draft {{title}}",
     "viewDraftAndResult": "View Draft and Application Result",
     "viewSource": "View Source ↗",
-    "viewTask": "View Task"
+    "viewTask": "View Task",
+    "kindBookRule": "Library series rules",
+    "kindBookRuleShort": "Series rules"
   },
   "albumEditor": {
     "albumPlaceholder": "Enter album name",
@@ -1319,7 +1321,14 @@
     "user_not_found": "This account doesn't exist. Refresh the list.",
     "user_version_conflict": "The account changed. Reload before continuing.",
     "username_taken": "This username is already taken.",
-    "verification_invalid": "The code is wrong or expired. Send a new one and check again."
+    "verification_invalid": "The code is wrong or expired. Send a new one and check again.",
+    "book_rule_alias_invalid": "Aliases must be unique and nonempty. Edit the conflicting alias.",
+    "book_rule_alias_cycle": "Series aliases form a cycle. Change an alias target.",
+    "book_rule_noise_word_invalid": "Edit the invalid noise word and try again.",
+    "book_rule_preview_stale": "The library has changed. Refresh the preview.",
+    "book_rule_evidence_invalid": "Evidence books are unavailable. Generate a new draft.",
+    "book_rule_model_response_invalid": "The model returned invalid rules. Generate the draft again.",
+    "book_rule_library_mismatch": "The draft belongs to a different library. Reopen the draft."
   },
   "external": {
     "all": "All clues",
@@ -2897,7 +2906,6 @@
       "failed": "Scan failed"
     },
     "hardlinkMountHint": "Use one container mount, for example /audiobooks/source and /audiobooks/managed.",
-
     "chapterTitle": "Chapter title",
     "status": "Reading status",
     "allStatuses": "All statuses",
@@ -5059,5 +5067,41 @@
       "unsupported": "Unsupported",
       "error": "Check failed"
     }
+  },
+  "bookRules": {
+    "heading": "Series recognition rules",
+    "aliases": "Series aliases",
+    "alias": "Alias",
+    "canonical": "Canonical series name",
+    "remove": "Remove",
+    "addAlias": "Add alias",
+    "words": "Noise words",
+    "word": "Noise word",
+    "addWord": "Add noise word",
+    "apply": "Apply to existing unlocked books",
+    "future": "Future scans only",
+    "preview": "Preview rules",
+    "previewFirst": "Preview the changes to existing books before saving.",
+    "reloaded": "The latest saved rules are loaded. Review them before saving.",
+    "repreview": "Preview again",
+    "save": "Save rules",
+    "appliedNotice_one": "Rules saved and applied to {{count}} book.",
+    "appliedNotice_other": "Rules saved and applied to {{count}} books.",
+    "retry": "Retry",
+    "scope": "Updates series names and numbers only. Excludes book titles, sidecars and unscanned files.",
+    "protected": "Locked or manually maintained {{locked}} · Sidecar protected {{sidecar}}",
+    "empty": "No existing books need changes.",
+    "ai": "Draft rules with AI",
+    "generate": "Generate rule draft",
+    "noConnection": "Enable a model connection to generate a draft.",
+    "pending": "Rule draft ready for review.",
+    "clean": "No new rule changes found.",
+    "inbox": "View pending drafts",
+    "refresh": "Refresh preview",
+    "diff": "Rule changes",
+    "addedWord": "Add noise word · {{word}}",
+    "removedWord": "Remove noise word · {{word}}",
+    "evidence": "Evidence books: {{count}}",
+    "fromDraft": "Derive library rules from this review"
   }
 }

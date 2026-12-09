@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
+import { BookRuleDraftPreview, GenerateRule } from './book-library-rules';
 import { Icon } from './icons';
 import { CurationDraftPreview, DraftEvidence } from './curation-drafts';
 import { BookCurationBatchDraftPreview, BookCurationDraftPreview } from './book-curation-draft';
 import { MetadataReviewDialog } from './metadata-review';
-import { api, errorCodeMessage, eventId, type User, type Track } from './api';
+import { api, ApiError, errorCodeMessage, eventId, type User, type Track } from './api';
 import type {
   AgentConnection,
   AgentDraft,
@@ -106,16 +107,19 @@ function DraftDetail({
   user,
   onUpdated,
   onApplied,
+  onGenerated,
 }: {
   draft: AgentDraft;
   user: User;
   onUpdated: (value: AgentDraft, kind: 'accept' | 'reject' | 'edit') => void | Promise<void>;
   onApplied: () => void;
+  onGenerated: (draft: AgentDraft) => void;
 }) {
   const { t } = useTranslation();
   const fields = Object.fromEntries(Object.entries(fieldKeys).map(([k, key]) => [k, t(key)]));
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
+    [ruleStale, setRuleStale] = useState(false),
     [editing, setEditing] = useState(false),
     [coverReady, setCoverReady] = useState(false),
     [name, setName] = useState(draft.title),
@@ -137,6 +141,7 @@ function DraftDetail({
         ]),
       ),
     );
+    setRuleStale(false);
     setEditing(false);
     setCoverReady(false);
     setError('');
@@ -172,7 +177,7 @@ function DraftDetail({
     setError('');
     try {
       let payload = draft.payload;
-      if (kind === 'edit') {
+      if (kind === 'edit' && draft.kind !== 'book_rule') {
         if (draft.kind === 'playlist') payload = { ...payload, name };
         else
           payload = {
@@ -205,7 +210,7 @@ function DraftDetail({
               ? { preview_digest: draft.preview_digest }
               : {}),
             ...(kind === 'accept' ? { idempotency_key: idempotency.current } : {}),
-            ...(kind === 'edit'
+            ...(kind === 'edit' && draft.kind !== 'book_rule'
               ? { payload, title: draft.kind === 'playlist' ? name : draft.title }
               : {}),
           }),
@@ -214,13 +219,26 @@ function DraftDetail({
       if (result.status === 'applied') onApplied();
       await onUpdated(result, kind);
     } catch (reason) {
-      setError(errorText(reason));
+      if (
+        draft.kind === 'book_rule' &&
+        reason instanceof ApiError &&
+        reason.code === 'book_rule_preview_stale'
+      ) {
+        setRuleStale(true);
+        setError(errorCodeMessage(reason.code));
+      } else setError(errorText(reason));
     } finally {
       setBusy(false);
     }
   }
   const bookCuration = draft.kind === 'book_curation' || draft.kind === 'book_curation_batch';
+  const ruleManager = user.profile === 'owner' || user.profile === 'librarian';
+  const sourceLibrary = draft.before?.library_id;
+  const needsRuleRefresh =
+    (ruleStale && draft.status !== 'rejected') ||
+    (draft.kind === 'book_rule' && draft.result?.reason === 'book_rule_preview_stale');
   const permitted =
+    (draft.kind === 'book_rule' && ruleManager) ||
     draft.kind === 'playlist' ||
     user.profile === 'owner' ||
     (bookCuration && user.profile !== 'listener');
@@ -241,6 +259,7 @@ function DraftDetail({
                 lyrics: t('agentWorkbench.kindLyrics'),
                 cover: t('agentWorkbench.kindCover'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
+                book_rule: t('agentWorkbench.kindBookRule'),
                 book_curation: t('agentWorkbench.kindBookCuration'),
                 book_curation_batch: t('bookCurationBatch.kind'),
               }[draft.kind]
@@ -271,6 +290,12 @@ function DraftDetail({
                 : t('agentWorkbench.statusPending')}
         </p>
       )}
+      {bookCuration &&
+        draft.status === 'applied' &&
+        ruleManager &&
+        typeof sourceLibrary === 'string' && (
+          <GenerateRule libraryId={sourceLibrary} sourceId={draft.id} onDraft={onGenerated} />
+        )}
       {draft.kind === 'playlist' ? (
         <>
           <p>
@@ -340,6 +365,8 @@ function DraftDetail({
               ))}
           </ol>
         </>
+      ) : draft.kind === 'book_rule' ? (
+        <BookRuleDraftPreview draft={draft} />
       ) : draft.kind === 'book_curation_batch' ? (
         <BookCurationBatchDraftPreview draft={draft} />
       ) : bookCuration ? (
@@ -434,9 +461,22 @@ function DraftDetail({
           {t('agentWorkbench.intakeNote', { source: String(draft.before?.source_path || '') })}
         </p>
       )}
-      {!bookCuration && <DraftEvidence evidence={draft.evidence} />}
+      {!bookCuration && draft.kind !== 'book_rule' && <DraftEvidence evidence={draft.evidence} />}
       <DiagnosticId id={draft.trace_id} />
-      {draft.status !== 'applied' && draft.status !== 'rejected' && (
+      {needsRuleRefresh && permitted && (
+        <div className="workspace-actions">
+          <button disabled={busy} onClick={() => void action('edit')}>
+            {t('bookRules.refresh')}
+          </button>
+          <button
+            disabled={busy || draft.status === 'rejected'}
+            onClick={() => void action('reject')}
+          >
+            {t('agentWorkbench.rejectDraft')}
+          </button>
+        </div>
+      )}
+      {!needsRuleRefresh && draft.status !== 'applied' && draft.status !== 'rejected' && (
         <div className="workspace-actions">
           {editing ? (
             <>
@@ -449,17 +489,19 @@ function DraftDetail({
             </>
           ) : (
             <>
-              <button
-                disabled={
-                  busy ||
-                  !permitted ||
-                  bookCuration ||
-                  ['lyrics', 'cover', 'metadata_batch'].includes(draft.kind)
-                }
-                onClick={() => setEditing(true)}
-              >
-                {t('agentWorkbench.editDraft')}
-              </button>
+              {draft.kind !== 'book_rule' && (
+                <button
+                  disabled={
+                    busy ||
+                    !permitted ||
+                    bookCuration ||
+                    ['lyrics', 'cover', 'metadata_batch'].includes(draft.kind)
+                  }
+                  onClick={() => setEditing(true)}
+                >
+                  {t('agentWorkbench.editDraft')}
+                </button>
+              )}
               <button
                 className="primary"
                 disabled={
@@ -472,7 +514,7 @@ function DraftDetail({
                 {busy ? t('agentWorkbench.applying') : t('agentWorkbench.acceptAndApply')}
               </button>
               <button
-                disabled={busy || (bookCuration && !permitted)}
+                disabled={busy || ((bookCuration || draft.kind === 'book_rule') && !permitted)}
                 onClick={() => void action('reject')}
               >
                 {t('agentWorkbench.rejectDraft')}
@@ -758,6 +800,11 @@ export function Drafts({
             key={selected.id}
             draft={selected}
             user={user}
+            onGenerated={(draft) => {
+              setFilter('pending');
+              setOffset(0);
+              void handleDraftUpdated(draft, 'edit');
+            }}
             onUpdated={handleDraftUpdated}
             onApplied={onChanged}
           />
@@ -792,6 +839,7 @@ export function Drafts({
                       lyrics: t('agentWorkbench.kindLyricsShort'),
                       cover: t('agentWorkbench.kindCoverShort'),
                       metadata_batch: t('agentWorkbench.kindMetadataBatchShort'),
+                      book_rule: t('agentWorkbench.kindBookRuleShort'),
                       book_curation: t('agentWorkbench.kindBookCurationShort'),
                       book_curation_batch: t('bookCurationBatch.kind'),
                     }[draft.kind]
