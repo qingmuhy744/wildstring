@@ -28,8 +28,8 @@ REPLACEMENTS = {
     "pac-proxy-agent": "@wildstring/no-pac",
 }
 DEPENDENCY_OVERRIDES = {
-    "kugou": {"axios": "^1.21.0", "pako": "^3.0.3"},
-    "netease": {"axios": "^1.21.0"},
+    "kugou": {"axios": "^1.22.0", "pako": "^3.0.3"},
+    "netease": {"axios": "^1.22.0"},
 }
 REQUIRE = re.compile(r"require\(['\"]([^'\"]+)['\"]\)")
 UNSUPPORTED = {"module/register_checktoken_v2.js", "module/register_checktoken_v3.js"}
