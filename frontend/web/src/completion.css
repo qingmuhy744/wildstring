@@ -1,6 +1,7 @@
 .completion-page {
   padding: 36px 0 70px;
-  max-width: 1080px;
+  --page-max-width: 1080px;
+  max-width: var(--page-max-width);
   margin: auto;
 }
 .completion-page h1 {
@@ -230,12 +231,12 @@
 
 [data-theme='light'] .mobile-section,
 [data-theme='light'] .sleep-popover select {
-  background: #fffdf8;
+  background-color: #fffdf8;
   color: #2a2b25;
   border-color: var(--border);
 }
 [data-theme='light'] select {
-  background: #fffdf8;
+  background-color: #fffdf8;
   color: #2a2b25;
 }
 @media (min-width: 761px) {

@@ -6,7 +6,7 @@
 
 每个书库有独立托管根目录、库级存储模式、访问设置和自动配对选项。扫描来源统一保存在 `book_library_sources`，每个目录一条，拥有稳定来源 ID 和独立监听开关。配置删除不应删除源文件。
 
-`GET /api/v1/book-libraries` 返回可访问书库的 ID、名称、存储模式、访问策略（`default_access`）、自动配对状态、外部侧车策略 `external_metadata_mode`、扫描忽略规则 `ignore_patterns` 和版本；仅当调用者为 `owner` 时额外返回 `managed_root` 与每条扫描来源 `{id, root, watch_enabled}`。曲库管理员收到来源数量 `source_count`，用于确定是否显示手动扫描操作。普通成员不接收服务器物理路径。所有者可访问全部书库，其他已登录账号可以访问 `default_access=all` 的库和明确授权的 `restricted` 库。默认访问策略为 `restricted`。
+`GET /api/v1/book-libraries` 返回可访问书库的 ID、名称、存储模式、访问策略（`default_access`）、自动配对状态、外部侧车策略 `external_metadata_mode`、扫描忽略规则 `ignore_patterns` 和版本；仅当调用者为 `owner` 时额外返回 `managed_root` 与每条扫描来源 `{id, root, watch_enabled}`。曲库管理员收到来源数量 `source_count`，用于确定是否显示手动扫描操作。仅具备 `books:manage_libraries` 权限的所有者和曲库管理员收到 `pending_skipped_count`，统计该库状态为 `pending` 的扫描待确认文件。普通成员不接收服务器物理路径。所有者可访问全部书库，其他已登录账号可以访问 `default_access=all` 的库和明确授权的 `restricted` 库。默认访问策略为 `restricted`。
 
 `POST /api/v1/book-libraries` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, default_access?, auto_pair?}`，`PUT /api/v1/book-libraries/{library_id}` 由所有者提交 `{name, source_roots?, paused_source_roots?, managed_root?, storage_mode?, default_access?, auto_pair?, external_metadata_mode?, ignore_patterns?, version}` 更新书库名称、默认访问策略、自动配对、扫描来源与每条目录的 `watch_enabled` 自动监听开关（变更 `managed_root` 或 `storage_mode` 需走存储迁移并返回 409 `library_migration_required`）。后台监听循环按 `watch_enabled=1` 目录的文件快照变化自动增量扫描入库，未开启监听的目录仅在手动扫描时纳入。来源可以留空，默认开启自动配对。省略托管目录时使用服务端运行目录下的 `books/<library_id>`。自定义绝对目录须可写且为空，来源须为现存绝对目录。书库与音乐库的托管目录、扫描来源、已保留的迁移目录，以及运行数据、播客和 Web 目录按[共享存储边界](storage-and-podcast-resources.md)校验。硬链接预检和现有库的显式模式迁移使用共享存储契约。
 
@@ -60,7 +60,7 @@ Web 书架可对已加载的当前筛选结果多选。Shift 点击选中区间�
 
 ### 本地扫描与修复
 
-`DISC`、`CD1`、`CD2`、`Disc 01` 等纯分盘目录归并到上层书目目录，使用上层书名、封面和书目资料。多文件音频在所有盘号、轨号组合有效且唯一时按盘轨排序，盘号优先读标签，其次来自目录，未分盘按第一盘处理。整组有缺轨号或重复盘轨时按相对路径自然排序。中文标签尝试保守恢复 UTF-8 或 GB18030 误解码，明显损坏时使用可读文件名或目录名。作者和演播分别读取明确角色标签及目录资料。
+`DISC`、`CD1`、`CD2`、`Disc 01` 及带副标题的分盘目录（如 `CD01 七星鲁王宫`、`Disc 2 - 深入`、`DISC - Bonus`，不含无编号无分隔的普通书名如 `Disc World`、`CD2015`）归并到上层书目目录，使用上层书名、封面和书目资料；直接位于书库根目录（`source_root`）下的 `CD1/` 等目录保持各自成书，不向根目录折叠。Google Drive 书库按云端父目录归属，不执行本地分盘折叠与系列推断；本地来源目录整体移动或改名不会自动删除旧书记录。多文件音频在所有盘号、轨号组合有效且唯一时按盘轨排序，盘号优先读标签，其次来自目录，未分盘按第一盘处理。整组有缺轨号或重复盘轨时按相对路径自然排序。中文标签尝试保守恢复 UTF-8 或 GB18030 误解码，明显损坏时使用可读文件名或目录名。作者和演播分别读取明确角色标签及目录资料。
 
 多文件有声书中，无内嵌章节的音轨若共享同一清洗、归一化后的非空标题标签，且组内文件名主干不同，默认章名取各自的文件名主干。唯一标题标签和内嵌章名继续保留。
 
@@ -83,7 +83,7 @@ Web 书架可对已加载的当前筛选结果多选。Shift 点击选中区间�
 
 - `POST /api/v1/book-libraries/{library_id}/skipped-files/batch-resolve` 接收 `{item_ids, action}`，接受 1–100 个 ID，重复 ID 按首次出现位置去重，拒绝额外字段。仅限本地书库，书库写锁内逐项处置。`ignore` 忽略所选项，`absorb_description` 使用自动关联的同库书目与清洗预览（为空时用原文预览），`import_ebook` 复用大小和修改时间校验并导入独立电子书，应用目录元数据并导出侧车。已处置、无关联书目、简介无效分别跳过，原因为 `already_resolved`、`book_required`、`description_invalid`。响应为 `{action, total, succeeded, skipped, failed}`，跳过和失败项包含 `{item_id, reason}`。
 
-Web 管理中心可维护规则并按状态查看、预览和处置文件，可多选当前页待处理项进行批量处置。具备书库管理权限的账号在有该书待处理项时可从单书详情直接处置。
+Web「整理 → 待确认文件」汇总可访问的本地书库队列，书架在当前筛选范围内有待确认文件时提供直达入口。Web 管理中心可维护规则并按状态查看、预览和处置文件，可多选当前页待处理项进行批量处置。具备书库管理权限的账号在有该书待处理项时可从单书详情直接处置。
 
 本地封面依次匹配 `cover`、`folder`、`front`、实际目录名和书名，文件名与图片扩展名均忽略大小写，并跳过隐藏文件和符号链接。扫描封面的上限为 64 MiB 与 8000 万像素，按 EXIF 方向缩放至 1600×1600 以内。HTTP 封面上传及 EPUB 图片上限为 8 MiB 与 2400 万像素。
 
@@ -158,3 +158,13 @@ Web 在另一个载体有较新且明显不同的位置时提供对齐操作。�
 批注颜色支持 `amber`、`terracotta`、`sage`、`stone` 和六位十六进制色 `#rrggbb`。服务端将十六进制颜色保存为小写，拒绝其他写法。客户端编辑既有批注时默认保留其颜色。Android 选中文字后在选区旁显示复制、四色高亮和写批注操作。
 
 读取和写入取当前认证账号。阅读与听书进度分别使用 `reading-progress` 与 `listening-progress` 子路径。写入携带 `session_id`、`device_id`、`base_version`、`sequence`、`intent` 及对应位置；阅读已完成后再开新会话重读时可使用 `intent="restart"` 重置完成标记。阅读位置使用章节、块和字符偏移（支持零块空章节），有声书位置使用章节和章内毫秒数，服务端计算书内毫秒数，并记录倍速。新会话匹配基准版本才接管，当前会话按递增序号保存，过期会话写入返回 409 并附当前状态。同步原则见[播客进度契约](podcast-progress.md)。书签与批注支持创建和删除（`DELETE /bookmarks/{id}`、`DELETE /annotations/{id}`），按账号持久化，均不进入[便携侧车](wildstring-sidecar.md)。
+
+## 系列聚合与扫描疑点
+
+`GET /api/v1/books/series` 接受与书目列表相同的过滤与分页参数。匹配范围内所有非空系列均返回摘要，包括只有一册的系列。系列按最近阅读或收听时间降序（无进度排在最后），再按系列名的大小写折叠值升序。摘要包含 `book_count`、载体、作者、演播者、进度、`latest_progress_at`、前三册的 `sample_titles`、`has_cover` 和 `cover_book_id`。样本与封面选择按全集在前、卷号升序、标题和 ID 排列。无封面时 `has_cover=false`、`cover_book_id=null`。
+
+`GET /api/v1/books` 默认平铺。传入 `group_by_series=true` 且未指定 `series_name` 时，在分页前将同名（忽略大小写）且匹配至少两册的系列合并为 `entry_kind="series"` 摘要，其余条目为 `{"entry_kind":"book","book":{...}}`。此时 `total` 和 `has_more` 基于合并结果。指定 `series_name` 时返回平铺成员，按无卷号、卷号升序、`sort_title`、ID 排列。
+
+本地扫描可穿透单目录外壳。自动分卷识别要求同一来源、同一父目录及清理后同名的至少两个不同卷号。匹配系列名的全集 TXT 可以作为无卷号成员。扫描响应新增 `affected_book_ids`（本次受影响书目 ID 去重排序）和 `ai_candidate_count`（以这些书为种子筛查，最多 30 条）。本次无变化时计数为 0。疑点来自标题噪音、署名缺失、未归入已有系列的候选、待确认文件和同目录互补载体。筛查全程在本地执行，不调用模型。
+
+Web 有声书播放器默认开启「系列连播」（偏好键 `wildstring:book-series-autoplay`）。末章自然播完时，仅当存在同书库、含音频载体、`series_index` 严格大于当前且唯一最小、演播者集合归一化完全一致的系列成员时才自动切换到下一册继续播放；其余情况静默停在末章结尾。

@@ -43,14 +43,18 @@ class ExternalRecommendations:
         english = is_english_user(repository)
         details = json.loads(row["details"])
         items = json.loads(row["items"])
-        with repository.database.connect() as connection:
-            records = list(
-                connection.execute(
-                    "SELECT external_id,action,item FROM recommendation_external_feedback WHERE user_id=? AND library_id=?",
-                    (repository.database.user_id, repository.library_id()),
+        library_id = repository.library_id()
+        if library_id is None:
+            records = []
+        else:
+            with repository.database.connect() as connection:
+                records = list(
+                    connection.execute(
+                        "SELECT external_id,action,item FROM recommendation_external_feedback WHERE user_id=? AND library_id=?",
+                        (repository.database.user_id, library_id),
+                    )
                 )
-            )
-            feedback = {entry["external_id"]: entry["action"] for entry in records}
+        feedback = {entry["external_id"]: entry["action"] for entry in records}
         present = {item["external_id"] for item in items}
         items.extend(
             json.loads(entry["item"])
@@ -170,7 +174,11 @@ class ExternalRecommendations:
                 },
             )
             return finish(empty | saved | {"status": "disabled"})
-        library_id = repository.library_id(create=True)
+        library_id = repository.library_id()
+        if library_id is None:
+            if refresh:
+                raise HTTPException(409, "music_library_required")
+            return finish(empty | {"status": "empty"})
         with repository.database.connect() as connection:
             old = connection.execute(
                 "SELECT * FROM recommendation_external WHERE user_id=? AND library_id=?",
@@ -455,17 +463,20 @@ class ExternalRecommendations:
             raise HTTPException(502, "ai_invalid_external_selection") from None
 
     def external_feedback(self, repository, body):
+        library_id = repository.library_id()
+        if library_id is None:
+            raise HTTPException(404, "external_recommendation_not_found")
         with repository.database.connect(write=True) as connection:
             row = connection.execute(
                 "SELECT items FROM recommendation_external WHERE user_id=? AND library_id=?",
-                (repository.database.user_id, repository.library_id()),
+                (repository.database.user_id, library_id),
             ).fetchone()
             entries = (
                 {item["external_id"]: item for item in json.loads(row["items"])} if row else {}
             )
             previous = connection.execute(
                 "SELECT item FROM recommendation_external_feedback WHERE user_id=? AND library_id=? AND external_id=?",
-                (repository.database.user_id, repository.library_id(), body.external_id),
+                (repository.database.user_id, library_id, body.external_id),
             ).fetchone()
             item = entries.get(body.external_id) or (
                 json.loads(previous["item"]) if previous else None
@@ -475,20 +486,20 @@ class ExternalRecommendations:
             if body.action == "clear":
                 connection.execute(
                     "DELETE FROM recommendation_external_feedback WHERE user_id=? AND library_id=? AND external_id=?",
-                    (repository.database.user_id, repository.library_id(), body.external_id),
+                    (repository.database.user_id, library_id, body.external_id),
                 )
             else:
                 if previous is None:
                     size = connection.execute(
                         "SELECT count(*) FROM recommendation_external_feedback WHERE user_id=? AND library_id=?",
-                        (repository.database.user_id, repository.library_id()),
+                        (repository.database.user_id, library_id),
                     ).fetchone()[0]
                     if size >= 5000:
                         raise HTTPException(409, "external_feedback_limit_reached")
                 if body.action == "want":
                     size = connection.execute(
                         "SELECT count(*) FROM recommendation_external_feedback WHERE user_id=? AND library_id=? AND action='want' AND external_id<>?",
-                        (repository.database.user_id, repository.library_id(), body.external_id),
+                        (repository.database.user_id, library_id, body.external_id),
                     ).fetchone()[0]
                     if size >= 500:
                         raise HTTPException(409, "external_wanted_limit_reached")
@@ -496,7 +507,7 @@ class ExternalRecommendations:
                     "INSERT INTO recommendation_external_feedback VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,library_id,external_id) DO UPDATE SET action=excluded.action,updated_at=excluded.updated_at,item=excluded.item",
                     (
                         repository.database.user_id,
-                        repository.library_id(),
+                        library_id,
                         body.external_id,
                         body.action,
                         now(),

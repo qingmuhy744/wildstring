@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from wildstring.agent_models import Input
 from wildstring.agent_music_models import Identifier
@@ -78,6 +78,11 @@ class BookCurationPayload(Input):
     chapters: list[IndexedChapterUpdate] = Field(default_factory=list, max_length=5000)
     skipped_files: list[BookSkippedResolutionDraft] = Field(default_factory=list, max_length=64)
 
+    @field_validator("chapters", "skipped_files", mode="before")
+    @classmethod
+    def empty_list(cls, value):
+        return [] if value is None else value
+
     @model_validator(mode="after")
     def changes(self):
         fields = self.metadata.model_fields_set if self.metadata is not None else set()
@@ -101,3 +106,32 @@ class GenerateBookCuration(Input):
     instructions: str | None = Field(default=None, max_length=1000)
     max_calls: int = Field(default=4, ge=1, le=8)
     locale: Literal["zh", "en"] | None = None
+
+
+class BookCurationBatchPayload(Input):
+    items: list[BookCurationPayload] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def unique_targets(self):
+        if len({item.book_id for item in self.items}) != len(self.items):
+            raise ValueError("Duplicate book ID")
+        skipped_ids = [change.item_id for item in self.items for change in item.skipped_files]
+        if len(set(skipped_ids)) != len(skipped_ids):
+            raise ValueError("Duplicate skipped item")
+        return self
+
+
+class CurateBatchRequest(Input):
+    mode: Literal["scan", "selection"]
+    book_ids: list[Identifier] = Field(default_factory=list, max_length=50)
+    seed_book_ids: list[Identifier] = Field(default_factory=list)
+    connection_id: Identifier | None = None
+    max_calls: int = Field(default=8, ge=1, le=24)
+    instructions: str | None = Field(default=None, max_length=1000)
+    locale: Literal["zh-CN", "zh", "en"] = "zh-CN"
+
+    @model_validator(mode="after")
+    def selection_requires_books(self):
+        if self.mode == "selection" and not self.book_ids:
+            raise ValueError("Select at least one book")
+        return self

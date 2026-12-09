@@ -1,19 +1,20 @@
 # 多库、个人关注和共享内容
 
-多库沿用同一个数据库和账号会话；导入源只读，音乐复制到各库的托管目录。旧库、曲目、歌单和进度 ID 保留。
+多库沿用同一个数据库和账号会话；全新空实例以 0 个音乐库冷启动（不预建默认音乐库），`WILDSTRING_MUSIC_DIR` 仅作只读目录快捷入口，导入源只读，音乐按各库设置复制或硬链接到托管目录。升级实例无损保留旧库、曲目、歌单和进度。
 
 ## 曲库与授权
 
 `GET /api/v1/libraries` 返回当前用户获授权且启用的库。所有者可访问所有库。
-`POST /api/v1/libraries`、`PUT /api/v1/libraries/{id}` 仅所有者可调用，写入要求客户端标头。
-配置体为 `{name,source_roots:[绝对目录]}`，修改另携带 `version`，可用 `enabled` 停用库。
-新库托管目录默认由服务端生成，可指定独立可写目录；已有库切换目录必须通过显式迁移。目录不能与导入源重叠。重复、父子重叠来源拒绝配置。
-停用库或移除来源不删除托管音频。默认库保留，避免破坏旧客户端与私人记录的容器。
+`POST /api/v1/libraries`、`PUT /api/v1/libraries/{id}`、`DELETE /api/v1/libraries/{id}` 仅所有者可调用，写入要求客户端标头。
+配置体为 `{name,source_roots:[绝对目录]}`，新建可指定 `storage_mode`（`copy` 或 `hardlink`，首库也可直接自选）；修改另携带 `version`，可用 `enabled` 停用任意库（停用不删除托管文件）。`GET /api/v1/libraries` 按创建时间顺序返回结果。
+新库托管目录默认由服务端生成，可指定独立可写目录。未入库且无待整理（`intake_items`）或已导入记录、且未在迁移中的空本地库可通过 `PUT` 原地切换 `storage_mode`；已有数据的库切换 `storage_mode` 或变更 `managed_root` 必须走显式迁移（`409 library_migration_required`）。目录不能与导入源重叠。重复、父子重叠来源拒绝配置。
+`DELETE /api/v1/libraries/{id}` 成功返回 204，仅删除非忙碌且路径安全的音乐库（忙碌返回 `409 library_busy`，`managed_root` 位于保留/危险目录返回 `409 library_managed_path_conflict`）：清理该库曲目索引与关联记录、事务提交后删除托管副本或远端缓存，只读 `source_roots` 保持不动，个人歌单保留（`library_id` 置空）。Schema 与 API 已完全移除 `is_default` 与内置默认音乐库概念，所有音乐库地位完全平等。
+当实例没有可用音乐库时，播客、书架、个人歌单与播放进度、AI 连接与检索、社区数据源插件、全服诊断/转码及所有者概览/任务只读页（`library_configured: false`）均正常可用；需要目标音乐库的音乐写入返回 `409 music_library_required`。
 
 `GET/PUT /api/v1/libraries/access/{user_id}` 仅所有者可用。响应和更新分别包含
 `{version,library_ids:[id]}`；版本冲突返回 409，任一库无效则整批不写入。
-每个库有 `default_access`（新用户默认可访问）。新建库默认关闭，旧默认库迁移为开启，其他旧库为关闭；迁移和修改此开关都不改变已有用户授权。
-创建账号省略 `library_ids` 时仅授予启用且开启 `default_access` 的库；明确传入的数组优先，空数组不授权音乐库。网页创建账号预选默认库，可逐项调整。
+每个库有 `default_access`（新用户默认可访问）。新建库默认关闭；修改此开关不改变已有用户授权。
+创建账号省略 `library_ids` 时仅授予启用且开启 `default_access` 的库（全部关闭或零音乐库时为 `[]`）；明确传入的数组优先，空数组不授权音乐库。网页创建账号预选开启默认访问权限的库，可逐项调整。
 
 普通用户默认浏览全部已授权音乐，有多个可访问库时可选择浏览范围；授权和目录配置只放网页管理。
 

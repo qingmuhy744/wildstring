@@ -27,7 +27,12 @@ export default defineConfig({
       use: { ...devices['Pixel 7'] },
       // Web is desktop-first (Android/iOS cover phone daily use); keep mobile
       // coverage to fallback smoke flows (narrow layout, OAuth, core playback).
-      testMatch: ['mobile-title-and-errors.spec.ts', 'mcp-oauth.spec.ts', 'playback.spec.ts'],
+      testMatch: [
+        'mobile-title-and-errors.spec.ts',
+        'mcp-oauth.spec.ts',
+        'playback.spec.ts',
+        'organize-inbox-and-web-fixes.spec.ts',
+      ],
     },
   ],
   webServer: {

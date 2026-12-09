@@ -30,9 +30,17 @@ def test_startup_and_readiness_do_not_modify_music(settings: Settings):
 
 
 def test_missing_music_is_unready_but_process_is_alive(settings: Settings):
+    from conftest import seed_test_music_library
+
     with TestClient(create_app(settings)) as client:
         settings.library_dir.rmdir()
         assert client.get("/health").status_code == 200
+        response = client.get("/health/ready")
+        assert response.status_code == 200
+        assert response.json()["checks"]["music_directory"] == "ok"
+
+        seed_test_music_library(settings, with_source=False)
+        settings.library_dir.rmdir()
         response = client.get("/health/ready")
         assert response.status_code == 503
         assert response.json()["checks"]["music_directory"] == "unavailable"

@@ -591,3 +591,19 @@
 .book-library-section > button.danger:not(:disabled):hover {
   border-color: var(--danger);
 }
+
+.music-library-actions + .book-library-section {
+  margin-block-start: 1.5rem;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
+}
+
+.management-empty-state {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+}
+
+.management-empty-state > p {
+  margin: 0;
+}

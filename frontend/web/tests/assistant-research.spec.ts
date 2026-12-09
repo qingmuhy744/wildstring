@@ -38,7 +38,7 @@ test('回答逐步出现并渲染 Markdown，终态停止跟随且不加载外�
   await page.route('**/api/v1/agent/conversations/stream-layout-fixture', (route) =>
     route.fulfill({ json: conversation }),
   );
-  await section(page, '音乐助手');
+  await section(page, '助手');
   await page.getByRole('button', { name: '逐步回答排版', exact: true }).click();
   await expect(page.getByText('正在分析已有资料…', { exact: true })).toBeVisible();
   answer.content =
@@ -172,7 +172,7 @@ test('联网回答来源可点击、历史摘要可查看并清除', async ({ pa
   await page.route('**/api/v1/agent/conversations/research-fixture/summary', (route) =>
     route.fulfill({ json: { ok: true } }),
   );
-  await section(page, '音乐助手');
+  await section(page, '助手');
   await page.getByRole('button', { name: '发行考证夹具', exact: true }).click();
   await expect(page.getByRole('link', { name: '正式发行公告' })).toHaveAttribute(
     'href',

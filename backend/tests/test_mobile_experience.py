@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
 import pytest
+from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from test_personal_library import HEADERS, music
 from test_users import login, new_user
@@ -23,6 +24,7 @@ BASE = "/api/v1"
 
 
 def seed(settings, count=12):
+    seed_test_music_library(settings, default_access=True, with_source=False)
     paths = [
         music(settings, f"曲目{i:02}.flac", [f"艺人{i % 4}"], [], album=f"专辑{i % 5}")
         for i in range(count)
@@ -224,6 +226,7 @@ def test_daily_stable_refresh_diverse_and_default_no_network(
 def test_empty_and_tiny_libraries_date_boundary_and_preferences_cas(
     settings, authenticated_client, monkeypatch
 ):
+    seed_test_music_library(settings, default_access=True, with_source=False)
     with authenticated_client(settings) as client:
         empty = client.get(BASE + "/recommendations/daily").json()
         assert empty["items"] == [] and client.get(BASE + "/recommendations/daily").json() == empty

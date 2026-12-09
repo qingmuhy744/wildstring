@@ -128,9 +128,9 @@ test('底栏艺人和专辑可从设置跳转及返回，保持当前播放', as
   const bar = page.getByRole('region', { name: '音乐播放器', exact: true });
   const before = await audio(page);
   await section(page, '管理中心');
-  const artist = bar.getByRole('button', { name: '查看艺人 野弦测试', exact: true });
+  const artist = bar.getByRole('button', { name: '查看艺人 撒野测试', exact: true });
   await artist.click();
-  await expect(page.getByRole('heading', { name: '野弦测试', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '撒野测试', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /返回\s*管理中心/ }).click();
   await expect(page.getByRole('heading', { name: '管理中心', exact: true })).toBeVisible();
   const album = bar.getByRole('button', { name: '查看所属专辑 合成测试专辑', exact: true });

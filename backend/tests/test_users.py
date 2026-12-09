@@ -3,6 +3,7 @@
 import shutil
 from uuid import uuid4
 
+from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from test_personal_library import HEADERS, create_playlist, music
 
@@ -32,6 +33,7 @@ def login(client, username="listener", password=PASSWORD):
 
 
 def test_profiles_and_private_collections_in_every_track_view(settings, authenticated_client):
+    seed_test_music_library(settings, default_access=True, with_source=True)
     music(settings, "shared.flac", ["乐队"], ["乐队"])
     scan_library(settings)
     with authenticated_client(settings) as admin:
@@ -258,6 +260,7 @@ def test_account_validation_secrets_and_no_self_promotion(settings, authenticate
 
 
 def test_profiles_source_browser_and_safe_album_trash(settings, authenticated_client):
+    seed_test_music_library(settings, default_access=True, with_source=True)
     settings.music_dir.mkdir()
     music(settings, "库内.flac", ["曲库艺人"], ["曲库艺人"], album="待替换专辑")
     shutil.copyfile(settings.library_dir / "库内.flac", settings.music_dir / "库内.flac")

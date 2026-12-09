@@ -9,7 +9,7 @@ from pathlib import Path
 from wildstring.library.albums import album_key
 from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
 
-SCHEMA_VERSION = 67
+SCHEMA_VERSION = 69
 PODCAST_SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS podcasts (
@@ -829,6 +829,15 @@ class Database:
                 from wildstring.books.schema import migrate_book_metadata_version
 
                 migrate_book_metadata_version(connection)
+            if current < 68:
+                from wildstring.library.zero_default_schema import migrate as migrate_zero_default
+
+                migrate_zero_default(connection)
+            if current < 69:
+                from wildstring.agent_schema import migrate_run_steps
+
+                migrate_run_steps(connection)
+                connection.execute("PRAGMA user_version = 69")
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS tracks_by_album ON tracks(album_id, status)"
             )

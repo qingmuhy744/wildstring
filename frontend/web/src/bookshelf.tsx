@@ -10,6 +10,12 @@ import {
 } from './book-batch-dialog';
 import { AudioChapterList } from './book-chapter-list';
 import { BookChaptersEditor } from './book-chapters-editor';
+import {
+  BookCurationBatchDialog,
+  BookCurationBatchStatus,
+  useBookCurationBatch,
+} from './book-curation-batch';
+import { useModelConnections } from './model-connection';
 import { BookCurationAction } from './book-curation-dialog';
 import { BookIntakeQueue } from './book-intake';
 import {
@@ -36,15 +42,22 @@ import {
   type Values,
 } from './edit-recovery';
 
-interface Library {
+export interface BookLibrary {
   id: string;
   name: string;
   default_access?: 'restricted' | 'all';
   storage_mode: 'copy' | 'hardlink';
   storage_backend?: 'local' | 'gdrive';
   ebook_upload_enabled?: boolean;
+  pending_skipped_count?: number;
   version: number;
 }
+function isLibraryUploadWritable(library: BookLibrary) {
+  return library.storage_backend === 'gdrive'
+    ? library.ebook_upload_enabled === true
+    : library.storage_mode === 'copy';
+}
+
 interface Candidate {
   provider: string;
   provider_name?: string;
@@ -57,8 +70,24 @@ interface MetadataSource {
   kind: string;
   enabled: boolean;
 }
-interface BooksResponse {
-  items: Book[];
+interface SeriesSummary {
+  entry_kind: 'series';
+  series_name: string;
+  book_count: number;
+  has_cover: boolean;
+  cover_book_id: string | null;
+  has_ebook: boolean;
+  has_audiobook: boolean;
+  authors: string[];
+  narrators: string[];
+  progress_status: Book['progress_status'];
+  latest_progress_at: number | null;
+  sample_titles: string[];
+}
+type ShelfEntry = SeriesSummary | Book;
+
+interface BooksResponse<T = Book> {
+  items: T[];
   total?: number;
   has_more?: boolean;
 }
@@ -239,6 +268,8 @@ export function Bookshelf({
   onFocusBookHandled,
   onConnections,
   onNotice,
+  onOpenBookIntake,
+  onOpenDrafts,
 }: {
   owner: boolean;
   canEdit: boolean;
@@ -250,11 +281,13 @@ export function Bookshelf({
   onFocusBookHandled?: () => void;
   onConnections: () => void;
   onNotice: (message: string) => void;
+  onOpenDrafts?: () => void;
+  onOpenBookIntake?: (libraryId?: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [libraryId, setLibraryId] = useState(initialLibraryId);
-  const [libraries, setLibraries] = useState<Library[]>([]);
-  const [books, setBooks] = useState<Book[] | null>(null);
+  const [libraries, setLibraries] = useState<BookLibrary[]>([]);
+  const [books, setBooks] = useState<ShelfEntry[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [pairCandidates, setPairCandidates] = useState<Book[] | null>(null);
@@ -281,6 +314,17 @@ export function Bookshelf({
   const [loading, setLoading] = useState(true);
   const [openActions, setOpenActions] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
+  const [shelfView, setShelfView] = useState<'series' | 'flat'>('series');
+  const [seriesNameFilter, setSeriesNameFilter] = useState('');
+  const [seriesOptions, setSeriesOptions] = useState<SeriesSummary[] | null>(null);
+  const [seriesOptionsError, setSeriesOptionsError] = useState('');
+  const [seriesTotal, setSeriesTotal] = useState(0);
+  const [groupedResume, setGroupedResume] = useState<Book>();
+  const groupBySeries = !seriesNameFilter && !selecting && shelfView === 'series';
+  const { items: modelConnections } = useModelConnections();
+  const enabledConnections = modelConnections.filter((item) => item.enabled);
+  const curationBatch = useBookCurationBatch();
+  const [batchCurationOpen, setBatchCurationOpen] = useState(false);
   const [checkedBooks, setCheckedBooks] = useState<Set<string>>(new Set());
   const [batchEditing, setBatchEditing] = useState(false);
   const [batchError, setBatchError] = useState('');
@@ -341,8 +385,12 @@ export function Bookshelf({
       .then((value) => {
         if (!request.signal.aborted) {
           setSelected((current) => (current?.id === value.id ? value : current));
+          setGroupedResume((current) => (current?.id === value.id ? value : current));
           setBooks(
-            (current) => current?.map((book) => (book.id === value.id ? value : book)) ?? null,
+            (current) =>
+              current?.map((item) =>
+                !('entry_kind' in item) && item.id === value.id ? value : item,
+              ) ?? null,
           );
         }
       })
@@ -378,7 +426,12 @@ export function Bookshelf({
       } satisfies Book;
     };
     setSelected((current) => current && update(current));
-    setBooks((current) => current?.map(update) ?? null);
+    setBooks(
+      (current) => current?.map((item) => ('entry_kind' in item ? item : update(item))) ?? null,
+    );
+    setGroupedResume((current) =>
+      selected?.id === bookId ? update(selected) : current && update(current),
+    );
   }
 
   useEffect(() => {
@@ -482,9 +535,27 @@ export function Bookshelf({
 
   const selection = libraries.find((library) => library.id === libraryId);
   const selectedLibrary = libraries.find((library) => library.id === selected?.library_id);
+  const uploadTarget =
+    selection && isLibraryUploadWritable(selection)
+      ? selection
+      : libraries.find(
+          (library) => library.storage_backend !== 'gdrive' && isLibraryUploadWritable(library),
+        );
+  const canUploadToAnyTarget = Boolean(uploadTarget || owner);
+  const attachBlocked =
+    selectedLibrary?.storage_backend === 'gdrive' && !isLibraryUploadWritable(selectedLibrary);
+  const pendingCount = libraries.reduce(
+    (sum, library) =>
+      library.storage_backend !== 'gdrive' && (!libraryId || libraryId === library.id)
+        ? sum + (library.pending_skipped_count ?? 0)
+        : sum,
+    0,
+  );
 
-  function buildBooksQuery(offset: number) {
+  function buildBooksQuery(offset: number, grouped = groupBySeries) {
     const params = new URLSearchParams({ limit: String(BOOKS_PAGE_SIZE) });
+    if (seriesNameFilter) params.set('series_name', seriesNameFilter);
+    if (grouped) params.set('group_by_series', 'true');
     if (offset > 0) params.set('offset', String(offset));
     if (libraryId) params.set('library_id', libraryId);
     const trimmed = debouncedFilter.trim();
@@ -497,7 +568,7 @@ export function Bookshelf({
   useEffect(() => {
     const request = new AbortController();
     void Promise.all([
-      api<{ items: Library[] }>('/book-libraries', { signal: request.signal }),
+      api<{ items: BookLibrary[] }>('/book-libraries', { signal: request.signal }),
       canEdit || owner
         ? api<{ items: MetadataSource[] }>('/books/metadata/sources', {
             signal: request.signal,
@@ -522,19 +593,81 @@ export function Bookshelf({
   }, [canEdit, owner, revision]);
 
   useEffect(() => {
+    const request = new AbortController();
+    setSeriesOptions(null);
+    setSeriesOptionsError('');
+    void (async () => {
+      const items: SeriesSummary[] = [];
+      let more = true;
+      while (more) {
+        const query = new URLSearchParams({
+          limit: String(BOOKS_PAGE_SIZE),
+          offset: String(items.length),
+        });
+        if (libraryId) query.set('library_id', libraryId);
+        const page = await api<BooksResponse<SeriesSummary>>(`/books/series?${query}`, {
+          signal: request.signal,
+        });
+        items.push(...page.items);
+        more = Boolean(page.items.length && page.has_more);
+      }
+      if (!request.signal.aborted) setSeriesOptions(items);
+    })().catch((cause: Error) => {
+      if (!request.signal.aborted) setSeriesOptionsError(cause.message);
+    });
+    return () => request.abort();
+  }, [libraryId, revision]);
+
+  async function fetchShelf(offset: number, signal: AbortSignal) {
+    const page = await api<BooksResponse<ShelfEntry | { entry_kind: 'book'; book: Book }>>(
+      buildBooksQuery(offset),
+      { signal },
+    );
+    return {
+      ...page,
+      items: page.items.map((item) =>
+        'entry_kind' in item && item.entry_kind === 'book' ? item.book : item,
+      ),
+    };
+  }
+
+  useEffect(() => {
     loadMoreController.current?.abort();
     loadMoreController.current = null;
     const request = new AbortController();
     setLoading(true);
     setLoadingMore(false);
     setError('');
-    void api<BooksResponse>(buildBooksQuery(0), { signal: request.signal })
+    setGroupedResume(undefined);
+    void fetchShelf(0, request.signal)
       .then((nextBooks) => {
         setBooks(nextBooks.items);
+        setSeriesTotal(nextBooks.total ?? nextBooks.items.length);
+        if (
+          groupBySeries &&
+          !debouncedFilter.trim() &&
+          format === 'all' &&
+          status === 'all' &&
+          nextBooks.items.some(
+            (item) => 'entry_kind' in item && item.progress_status === 'in_progress',
+          )
+        ) {
+          void api<BooksResponse>(buildBooksQuery(0, false), { signal: request.signal })
+            .then((page) => {
+              if (!request.signal.aborted)
+                setGroupedResume(page.items.find((book) => book.resume_kind));
+            })
+            .catch(() => {
+              /* Continue to show the available shelf entries. */
+            });
+        }
         setHasMore(nextBooks.has_more ?? nextBooks.items.length === BOOKS_PAGE_SIZE);
       })
       .catch((cause: Error) => {
-        if (!request.signal.aborted) setError(cause.message);
+        if (!request.signal.aborted) {
+          setBooks(null);
+          setError(cause.message);
+        }
       })
       .finally(() => {
         if (!request.signal.aborted) {
@@ -543,7 +676,7 @@ export function Bookshelf({
         }
       });
     return () => request.abort();
-  }, [libraryId, debouncedFilter, format, status, revision]);
+  }, [libraryId, debouncedFilter, format, status, revision, groupBySeries, seriesNameFilter]);
 
   useEffect(() => {
     if (returnFocusDetail.current && !reading && selected) {
@@ -592,13 +725,13 @@ export function Bookshelf({
     setLoadingMore(true);
     setError('');
     try {
-      const next = await api<BooksResponse>(buildBooksQuery(books.length), {
-        signal: request.signal,
-      });
+      const next = await fetchShelf(books.length, request.signal);
       setBooks((prev) => {
         const current = prev || [];
-        const seen = new Set(current.map((item) => item.id));
-        return [...current, ...next.items.filter((item) => !seen.has(item.id))];
+        const key = (item: ShelfEntry) =>
+          'entry_kind' in item ? `series:${item.series_name}` : item.id;
+        const seen = new Set(current.map(key));
+        return [...current, ...next.items.filter((item) => !seen.has(key(item)))];
       });
       setHasMore(next.has_more ?? next.items.length === BOOKS_PAGE_SIZE);
     } catch (cause) {
@@ -923,7 +1056,7 @@ export function Bookshelf({
   }
 
   function selectBook(bookId: string, range: boolean) {
-    const items = books ?? [];
+    const items = visible;
     const start = items.findIndex((book) => book.id === selectionAnchor.current);
     const end = items.findIndex((book) => book.id === bookId);
     const next = new Set(checkedBooks);
@@ -971,7 +1104,7 @@ export function Bookshelf({
               ids.includes(session.book.id) &&
               (action === 'delete' ||
                 (carrier === 'audiobook' &&
-                  books?.some(
+                  visible.some(
                     (book) => book.id === session.book?.id && book.has_ebook && book.has_audiobook,
                   )))
             ) {
@@ -1032,7 +1165,9 @@ export function Bookshelf({
         },
       );
       if (action === 'delete') {
-        setBooks((items) => items?.filter((item) => item.id !== book.id) ?? null);
+        setBooks(
+          (items) => items?.filter((item) => 'entry_kind' in item || item.id !== book.id) ?? null,
+        );
         if (selected?.id === book.id) changeBook(null);
       } else if (selected?.id === book.id) {
         if (action === 'rescan') setRescanRevision((value) => value + 1);
@@ -1060,7 +1195,9 @@ export function Bookshelf({
         : { has_audiobook: false, audiobook_summary: null, listening_progress: null };
       setBooks(
         (items) =>
-          items?.map((item) => (item.id === book.id ? { ...item, ...changes } : item)) ?? null,
+          items?.map((item) =>
+            !('entry_kind' in item) && item.id === book.id ? { ...item, ...changes } : item,
+          ) ?? null,
       );
       setSelected((item) => (item?.id === book.id ? { ...item, ...changes } : item));
       refreshDetail(book.id);
@@ -1208,8 +1345,8 @@ export function Bookshelf({
   async function uploadEbookFile(file: File, attach?: Book) {
     const body = new FormData();
     body.append('file', file);
-    if (!attach && selection?.storage_mode === 'copy') {
-      body.append('library_id', selection.id);
+    if (!attach && uploadTarget) {
+      body.append('library_id', uploadTarget.id);
     }
     setUploading(true);
     try {
@@ -1218,10 +1355,9 @@ export function Bookshelf({
           attach ? `/books/${attach.id}/ebook` : '/books/upload',
           { method: 'POST', body },
         );
-        if (!attach && selection && selection.storage_mode !== 'copy') {
-          setLibraryId('');
-        }
-        changeBook(await api<Book>(`/books/${result.id}`));
+        const book = await api<Book>(`/books/${result.id}`);
+        if (!attach && libraryId && libraryId !== book.library_id) setLibraryId(book.library_id);
+        changeBook(book);
       });
     } finally {
       setUploading(false);
@@ -1237,17 +1373,34 @@ export function Bookshelf({
     });
   }
 
-  const visible = books || [];
+  const visible = (books ?? []).filter((item): item is Book => !('entry_kind' in item));
+  const checked = visible.filter((book) => checkedBooks.has(book.id));
+  const activeSeries = seriesOptions?.find((item) => item.series_name === seriesNameFilter);
+
+  function openSeries(name: string) {
+    clearBookSelection();
+    setOpenActions(null);
+    if (name) {
+      setFilter('');
+      setDebouncedFilter('');
+      setFormat('all');
+      setStatus('all');
+    }
+    setSeriesNameFilter(name);
+  }
 
   const resume =
     !debouncedFilter.trim() && format === 'all' && status === 'all'
-      ? visible.reduce<Book | undefined>((latest, book) => {
-          if (!book.resume_kind) return latest;
-          const time = (item: Book) =>
-            (item.resume_kind === 'reading' ? item.reading_progress : item.listening_progress)
-              ?.updated_at ?? 0;
-          return !latest || time(book) > time(latest) ? book : latest;
-        }, undefined)
+      ? [...visible, ...(groupedResume ? [groupedResume] : [])].reduce<Book | undefined>(
+          (latest, book) => {
+            if (!book.resume_kind) return latest;
+            const time = (item: Book) =>
+              (item.resume_kind === 'reading' ? item.reading_progress : item.listening_progress)
+                ?.updated_at ?? 0;
+            return !latest || time(book) > time(latest) ? book : latest;
+          },
+          undefined,
+        )
       : undefined;
 
   if (selected && reading) {
@@ -1415,7 +1568,7 @@ export function Bookshelf({
   ) : null;
 
   const pairableBooks = selected
-    ? (pairCandidates ?? books ?? []).filter(
+    ? (pairCandidates ?? visible).filter(
         (book) =>
           book.id !== selected.id &&
           book.library_id === selected.library_id &&
@@ -1437,9 +1590,9 @@ export function Bookshelf({
     <section className="workspace-page bookshelf" ref={shelfRef}>
       {!selected && (
         <header className="workspace-heading bookshelf-heading">
-          <h1>{t('bookshelf.title')}</h1>
+          <h1>{seriesNameFilter || t('bookshelf.title')}</h1>
           <div className="bookshelf-heading-actions">
-            {(visible.length > 0 || selecting) && (
+            {(Boolean(books?.length) || selecting) && (
               <button
                 type="button"
                 className="bookshelf-batch-toggle"
@@ -1453,7 +1606,7 @@ export function Bookshelf({
                 {t(selecting ? 'bookshelf.batch.done' : 'bookshelf.batch.manage')}
               </button>
             )}
-            {!selecting && canUpload && selection?.ebook_upload_enabled !== false && (
+            {!selecting && canUpload && (
               <>
                 <input
                   ref={uploadInputRef}
@@ -1471,7 +1624,8 @@ export function Bookshelf({
                 <button
                   type="button"
                   className="bookshelf-upload-btn"
-                  disabled={pending}
+                  disabled={pending || !canUploadToAnyTarget}
+                  aria-describedby={!canUploadToAnyTarget ? 'book-upload-unavailable' : undefined}
                   onClick={() => uploadInputRef.current?.click()}
                 >
                   {uploading ? t('bookshelf.uploading') : t('bookshelf.upload')}
@@ -1490,7 +1644,7 @@ export function Bookshelf({
               else changeBook(null);
             }}
           >
-            {t('bookshelf.back')}
+            {t(seriesNameFilter ? 'bookshelf.backToSeries' : 'bookshelf.back')}
           </button>
         </div>
       )}
@@ -1501,7 +1655,8 @@ export function Bookshelf({
             <button
               type="button"
               onClick={() => {
-                if (readingBookId()) retryRoute((value) => value + 1);
+                if (readingBookId() || new URLSearchParams(location.search).has('book'))
+                  retryRoute((value) => value + 1);
                 refresh((value) => value + 1);
               }}
             >
@@ -1511,6 +1666,19 @@ export function Bookshelf({
               {t('common.close')}
             </button>
           </span>
+        </p>
+      )}
+      {!selected && canUpload && !canUploadToAnyTarget && (
+        <p id="book-upload-unavailable" className="bookshelf-banner bookshelf-banner-notice">
+          {t('organizeIntake.uploadUnavailable')}
+        </p>
+      )}
+      {!selected && canManage && pendingCount > 0 && onOpenBookIntake && (
+        <p className="bookshelf-banner bookshelf-banner-notice">
+          <span className="tnum">{t('organizeIntake.bookNotice', { count: pendingCount })}</span>
+          <button type="button" onClick={() => onOpenBookIntake(selection?.id)}>
+            {t('organizeIntake.review')}
+          </button>
         </p>
       )}
       {staleNotice && (
@@ -1929,35 +2097,36 @@ export function Bookshelf({
                   </div>
                 </div>
               )}
-              {canUpload &&
-                selectedLibrary?.ebook_upload_enabled !== false &&
-                !selected.has_ebook && (
-                  <div className="book-edit-row">
-                    <span className="book-edit-label">{t('bookshelf.ebook')}</span>
-                    <input
-                      ref={attachEbookInputRef}
-                      className="sr-only"
-                      type="file"
-                      tabIndex={-1}
-                      aria-hidden="true"
-                      accept=".epub,.txt,application/epub+zip,text/plain"
-                      onChange={(event) => {
-                        const file = event.currentTarget.files?.[0];
-                        event.currentTarget.value = '';
-                        if (file) void uploadEbookFile(file, selected);
-                      }}
-                    />
-                    <div className="book-edit-row-actions">
-                      <button
-                        type="button"
-                        disabled={pending}
-                        onClick={() => attachEbookInputRef.current?.click()}
-                      >
-                        {uploading ? t('bookshelf.uploading') : t('bookshelf.upload')}
-                      </button>
-                    </div>
+              {canUpload && attachBlocked && !selected.has_ebook && (
+                <p className="muted">{t('organizeIntake.attachUnavailable')}</p>
+              )}
+              {canUpload && !attachBlocked && !selected.has_ebook && (
+                <div className="book-edit-row">
+                  <span className="book-edit-label">{t('bookshelf.ebook')}</span>
+                  <input
+                    ref={attachEbookInputRef}
+                    className="sr-only"
+                    type="file"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    accept=".epub,.txt,application/epub+zip,text/plain"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = '';
+                      if (file) void uploadEbookFile(file, selected);
+                    }}
+                  />
+                  <div className="book-edit-row-actions">
+                    <button
+                      type="button"
+                      disabled={pending}
+                      onClick={() => attachEbookInputRef.current?.click()}
+                    >
+                      {uploading ? t('bookshelf.uploading') : t('bookshelf.upload')}
+                    </button>
                   </div>
-                )}
+                </div>
+              )}
               {canManage &&
                 ((selected.has_ebook && selected.has_audiobook) || pairableBooks.length > 0) && (
                   <div className="book-edit-row">
@@ -2201,6 +2370,18 @@ export function Bookshelf({
               )}
             </button>
           )}
+          {seriesNameFilter && (
+            <div className="bookshelf-series-heading">
+              <button type="button" onClick={() => openSeries('')}>
+                ← {t('bookshelf.back')}
+              </button>
+              {!loading && !error && (
+                <span className="tnum muted">
+                  {t('bookshelf.seriesCount', { count: activeSeries?.book_count ?? seriesTotal })}
+                </span>
+              )}
+            </div>
+          )}
           <div className="bookshelf-controls bookshelf-filter-bar">
             <select
               aria-label={t('bookshelf.library')}
@@ -2208,6 +2389,7 @@ export function Bookshelf({
               disabled={pending}
               onChange={(event) => {
                 clearBookSelection();
+                setSeriesNameFilter('');
                 setLibraryId(event.target.value);
               }}
             >
@@ -2257,7 +2439,56 @@ export function Bookshelf({
               <option value="in_progress">{t('bookshelf.inProgress')}</option>
               <option value="finished">{t('bookshelf.finished')}</option>
             </select>
+            <select
+              aria-label={t('bookshelf.allSeries')}
+              value={seriesNameFilter}
+              disabled={pending || (!seriesOptions && !seriesNameFilter)}
+              onChange={(event) => openSeries(event.target.value)}
+            >
+              <option value="">{t('bookshelf.allSeries')}</option>
+              {seriesNameFilter && !activeSeries && (
+                <option value={seriesNameFilter}>{seriesNameFilter}</option>
+              )}
+              {seriesOptions?.map((series) => (
+                <option key={series.series_name} value={series.series_name}>
+                  {t('bookshelf.seriesOption', {
+                    name: series.series_name,
+                    count: series.book_count,
+                  })}
+                </option>
+              ))}
+            </select>
+            <div
+              className="bookshelf-view-toggle"
+              role="group"
+              aria-label={t('bookshelf.shelfView')}
+            >
+              <button
+                type="button"
+                aria-pressed={groupBySeries}
+                disabled={pending || Boolean(seriesNameFilter) || selecting}
+                onClick={() => setShelfView('series')}
+              >
+                {t('bookshelf.groupBySeries')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={!groupBySeries}
+                disabled={pending || Boolean(seriesNameFilter) || selecting}
+                onClick={() => setShelfView('flat')}
+              >
+                {t('bookshelf.flatView')}
+              </button>
+            </div>
           </div>
+          {seriesOptionsError && (
+            <div className="bookshelf-series-heading" role="alert">
+              <span>{t('bookshelf.seriesLoadError', { error: seriesOptionsError })}</span>
+              <button type="button" onClick={() => refresh((value) => value + 1)}>
+                {t('bookshelf.retry')}
+              </button>
+            </div>
+          )}
           {selecting && !loading && visible.length > 0 && (
             <div className="bookshelf-batch-bar">
               <div className="book-batch-controls">
@@ -2281,6 +2512,18 @@ export function Bookshelf({
               </div>
               <div className="bookshelf-batch-actions">
                 <div className="book-batch-controls">
+                  {canEdit && enabledConnections.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={pending || !checked.length || curationBatch.running}
+                      onClick={() => {
+                        curationBatch.clear();
+                        setBatchCurationOpen(true);
+                      }}
+                    >
+                      {t('bookCurationBatch.title')}
+                    </button>
+                  )}
                   {canEdit && (
                     <button
                       type="button"
@@ -2333,6 +2576,27 @@ export function Bookshelf({
               </div>
             </div>
           )}
+          {batchCurationOpen ? (
+            <BookCurationBatchDialog
+              books={checked}
+              connections={enabledConnections}
+              batch={curationBatch}
+              onOpenDrafts={onOpenDrafts}
+              onClose={() => setBatchCurationOpen(false)}
+            />
+          ) : (
+            (curationBatch.running || curationBatch.job || curationBatch.error) && (
+              <div className="bookshelf-banner">
+                <BookCurationBatchStatus batch={curationBatch} onOpenDrafts={onOpenDrafts} />
+                <small className="muted">{t('bookCurationBatch.refresh')}</small>
+                {!curationBatch.running && (
+                  <button type="button" onClick={curationBatch.clear}>
+                    {t('common.close')}
+                  </button>
+                )}
+              </div>
+            )
+          )}
           {batchEditing && (
             <BookBatchDialog
               count={checkedBooks.size}
@@ -2353,50 +2617,111 @@ export function Bookshelf({
                 ))}
               </ul>
             </div>
-          ) : visible.length ? (
+          ) : books?.length ? (
             <>
               <ul className="bookshelf-grid">
-                {visible.map((book) => (
-                  <li key={book.id}>
-                    <button
-                      type="button"
-                      data-book-id={book.id}
-                      role={selecting ? 'checkbox' : undefined}
-                      aria-checked={selecting ? checkedBooks.has(book.id) : undefined}
-                      disabled={selecting && pending}
-                      onClick={(event) => {
-                        if (selecting) selectBook(book.id, event.shiftKey);
-                        else changeBook(book);
-                      }}
-                    >
-                      {selecting && <span className="bookshelf-card-check" aria-hidden="true" />}
-                      <div className="bookshelf-card-cover" aria-hidden="true">
-                        {book.has_cover ? (
-                          <img src={`/api/v1/books/${book.id}/cover`} alt="" loading="lazy" />
-                        ) : (
-                          <span className="book-cover-monogram">{book.title.slice(0, 1)}</span>
-                        )}
-                      </div>
-                      <div className="bookshelf-card-body">
-                        <strong>{book.title}</strong>
-                        {book.subtitle && <span>{book.subtitle}</span>}
-                        {!!book.authors?.length && (
-                          <span className="bookshelf-card-authors">{book.authors.join(' · ')}</span>
-                        )}
-                        <small>
-                          {[
-                            book.has_ebook && t('bookshelf.ebook'),
-                            book.has_audiobook && t('bookshelf.audiobook'),
-                            progressLabel(t, book.progress_status),
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </small>
-                      </div>
-                    </button>
-                    {!selecting && bookActions(book, 'card')}
-                  </li>
-                ))}
+                {books.map((book) =>
+                  'entry_kind' in book ? (
+                    <li key={`series:${book.series_name}`}>
+                      <button
+                        type="button"
+                        className="bookshelf-series-card"
+                        aria-label={`${book.series_name} · ${t('bookshelf.seriesCount', { count: book.book_count })}`}
+                        onClick={() => openSeries(book.series_name)}
+                      >
+                        <div className="bookshelf-series-stack" aria-hidden="true">
+                          <div className="bookshelf-card-cover">
+                            {book.has_cover && book.cover_book_id ? (
+                              <img
+                                src={`/api/v1/books/${book.cover_book_id}/cover`}
+                                alt=""
+                                loading="lazy"
+                              />
+                            ) : (
+                              <span className="book-cover-monogram">
+                                {book.series_name.slice(0, 1)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="bookshelf-card-body">
+                          <strong>{book.series_name}</strong>
+                          <small className="tnum">
+                            {t('bookshelf.seriesCount', { count: book.book_count })}
+                          </small>
+                          {book.authors.length > 0 && (
+                            <small>
+                              {t('bookshelf.field.authors')} · {book.authors.join(' · ')}
+                            </small>
+                          )}
+                          {book.narrators.length > 0 && (
+                            <small>
+                              {t('bookshelf.field.narrators')} · {book.narrators.join(' · ')}
+                            </small>
+                          )}
+                          <small>
+                            {[
+                              book.has_ebook && t('bookshelf.ebook'),
+                              book.has_audiobook && t('bookshelf.audiobook'),
+                              progressLabel(t, book.progress_status),
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </small>
+                          {book.sample_titles.length > 0 && (
+                            <small>
+                              {book.sample_titles.join(
+                                i18n.language.startsWith('zh') ? '、' : ', ',
+                              )}
+                            </small>
+                          )}
+                        </div>
+                      </button>
+                    </li>
+                  ) : (
+                    <li key={book.id}>
+                      <button
+                        type="button"
+                        data-book-id={book.id}
+                        role={selecting ? 'checkbox' : undefined}
+                        aria-checked={selecting ? checkedBooks.has(book.id) : undefined}
+                        disabled={selecting && pending}
+                        onClick={(event) => {
+                          if (selecting) selectBook(book.id, event.shiftKey);
+                          else changeBook(book);
+                        }}
+                      >
+                        {selecting && <span className="bookshelf-card-check" aria-hidden="true" />}
+                        <div className="bookshelf-card-cover" aria-hidden="true">
+                          {book.has_cover ? (
+                            <img src={`/api/v1/books/${book.id}/cover`} alt="" loading="lazy" />
+                          ) : (
+                            <span className="book-cover-monogram">{book.title.slice(0, 1)}</span>
+                          )}
+                        </div>
+                        <div className="bookshelf-card-body">
+                          <strong>{book.title}</strong>
+                          {book.subtitle && <span>{book.subtitle}</span>}
+                          {!!book.authors?.length && (
+                            <span className="bookshelf-card-authors">
+                              {book.authors.join(' · ')}
+                            </span>
+                          )}
+                          <small>
+                            {[
+                              book.has_ebook && t('bookshelf.ebook'),
+                              book.has_audiobook && t('bookshelf.audiobook'),
+                              progressLabel(t, book.progress_status),
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </small>
+                        </div>
+                      </button>
+                      {!selecting && bookActions(book, 'card')}
+                    </li>
+                  ),
+                )}
               </ul>
               {hasMore && (
                 <div className="bookshelf-pagination">

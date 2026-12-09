@@ -26,23 +26,58 @@ function text(value: unknown, empty: string) {
 }
 
 export function BookCurationDraftPreview({ draft }: { draft: AgentDraft }) {
+  return (
+    <BookCurationChanges
+      payload={draft.payload}
+      before={draft.before}
+      title={draft.title}
+      evidence={draft.evidence}
+    />
+  );
+}
+
+export function BookCurationBatchDraftPreview({ draft }: { draft: AgentDraft }) {
   const { t } = useTranslation();
-  const metadata = (draft.payload.metadata ?? {}) as Record<string, unknown>;
-  const chapters = (draft.payload.chapters ?? []) as Chapter[];
-  const resolutions = (draft.payload.skipped_files ?? []) as Resolution[];
+  const items = draft.payload.items as (AgentDraft['payload'] & { book_id: string })[];
+  const before = new Map(
+    ((draft.before?.items as (Record<string, unknown> & { book_id: string })[]) ?? []).map(
+      (book) => [book.book_id, book],
+    ),
+  );
+  return (
+    <div className="book-curation-preview tnum">
+      <p className="muted">{t('bookCurationBatch.bookCount', { count: items.length })}</p>
+      {items.map((book) => (
+        <section className="book-curation-batch-book" key={book.book_id}>
+          <BookCurationChanges
+            payload={book}
+            before={before.get(book.book_id)}
+            title={book.book_id}
+          />
+        </section>
+      ))}
+      <DraftEvidence evidence={draft.evidence} />
+    </div>
+  );
+}
+
+function BookCurationChanges({
+  payload,
+  before,
+  title,
+  evidence,
+}: Pick<AgentDraft, 'payload' | 'before' | 'title'> & { evidence?: AgentDraft['evidence'] }) {
+  const { t } = useTranslation();
+  const metadata = (payload.metadata ?? {}) as Record<string, unknown>;
+  const chapters = (payload.chapters ?? []) as Chapter[];
+  const resolutions = (payload.skipped_files ?? []) as Resolution[];
   const beforeChapters = new Map(
-    ((draft.before?.chapters ?? []) as Chapter[]).map((chapter) => [
-      chapter.chapter_index,
-      chapter,
-    ]),
+    ((before?.chapters ?? []) as Chapter[]).map((chapter) => [chapter.chapter_index, chapter]),
   );
   const beforeFiles = new Map(
-    ((draft.before?.skipped_files ?? []) as SkippedFile[]).map((file) => [
-      file.id,
-      file.relative_path,
-    ]),
+    ((before?.skipped_files ?? []) as SkippedFile[]).map((file) => [file.id, file.relative_path]),
   );
-  const beforeMetadata = (draft.before?.metadata ?? {}) as Record<string, unknown>;
+  const beforeMetadata = (before?.metadata ?? {}) as Record<string, unknown>;
   const absorb = resolutions.find((resolution) => resolution.action === 'absorb_description');
   const fields = Object.entries(
     absorb ? { ...metadata, description: absorb.description } : metadata,
@@ -87,9 +122,9 @@ export function BookCurationDraftPreview({ draft }: { draft: AgentDraft }) {
   );
 
   return (
-    <div className="book-curation-preview">
+    <div className="book-curation-preview tnum">
       <div>
-        <h3>{String(draft.before?.book_title ?? draft.title)}</h3>
+        <h3>{String(before?.book_title ?? title)}</h3>
         <ul className="book-curation-counts muted tnum" aria-label={t('bookCuration.changeCounts')}>
           <li>{t('bookCuration.metadataCount', { count: fields.length })}</li>
           <li>{t('bookCuration.chapterCount', { count: chapters.length })}</li>
@@ -158,9 +193,7 @@ export function BookCurationDraftPreview({ draft }: { draft: AgentDraft }) {
           </ul>
         </section>
       )}
-      <div>
-        <DraftEvidence evidence={draft.evidence} />
-      </div>
+      {evidence && <DraftEvidence evidence={evidence} />}
     </div>
   );
 }

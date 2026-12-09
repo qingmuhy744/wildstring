@@ -1,9 +1,6 @@
 .bookshelf {
   padding-block-end: 12rem;
 }
-.bookshelf.workspace-page {
-  margin-top: 12px;
-}
 .bookshelf .bookshelf-controls button,
 .bookshelf .bookshelf-controls select,
 .bookshelf .bookshelf-controls input:not([type='range']):not([type='checkbox']),
@@ -596,6 +593,32 @@
     align-items: center;
     gap: 8px;
     font-size: 0.75rem;
+  }
+}
+.book-series-autoplay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.book-series-autoplay-toggle input[type='checkbox'],
+.book-mobile-autoplay-option input[type='checkbox'] {
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.book-mobile-autoplay-option input[type='checkbox'] {
+  justify-self: end;
+}
+@media (max-width: 760px) {
+  .player-options .book-series-autoplay-toggle {
+    display: none;
   }
 }
 
@@ -1557,4 +1580,59 @@
 
 .book-batch-dialog footer {
   justify-content: end;
+}
+
+.bookshelf-series-heading,
+.bookshelf-view-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.bookshelf-series-heading {
+  margin-block-end: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.bookshelf-grid button.bookshelf-series-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.875rem;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 6.3rem;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.bookshelf-grid button.bookshelf-series-card:hover {
+  background: var(--bg-hover);
+}
+
+.bookshelf-series-stack {
+  flex: none;
+  position: relative;
+  padding: 0 4px 4px 0;
+  isolation: isolate;
+}
+
+.bookshelf-series-stack::before {
+  position: absolute;
+  z-index: -1;
+  inset: 4px 0 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  content: '';
+}
+
+.bookshelf-heading h1 {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }

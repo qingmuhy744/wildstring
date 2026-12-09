@@ -4,6 +4,7 @@ import hashlib
 import io
 
 import pytest
+from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_assets import image
@@ -48,6 +49,7 @@ def suggestion(client):
 def test_cover_preview_uses_private_proxy_and_does_not_apply_or_modify_audio(
     settings, authenticated_client, monkeypatch
 ):
+    seed_test_music_library(settings, default_access=True, with_source=False)
     path = music(settings, "preview.flac", ["A"], ["A"])
     scan_library(settings)
     original = hashlib.sha256(path.read_bytes()).digest()
@@ -143,6 +145,7 @@ def test_cover_preview_rejects_untrusted_addresses_without_network(
 
 
 def test_cover_preview_scope_missing_and_invalid_image(settings, authenticated_client, tmp_path):
+    seed_test_music_library(settings, default_access=True, with_source=False)
     music(settings, "preview.flac", ["A"], ["A"])
     scan_library(settings)
     with authenticated_client(settings) as client:
@@ -172,7 +175,9 @@ def test_cover_preview_scope_missing_and_invalid_image(settings, authenticated_c
         # The owner may access any enabled library; this fixture still returns invalid pixels.
         assert client.get(endpoint).status_code == 502
         default = next(
-            item["id"] for item in client.get("/api/v1/libraries").json() if item["is_default"]
+            item["id"]
+            for item in client.get("/api/v1/libraries").json()
+            if item["id"] != library_id
         )
         headers = {"X-Wildstring-Client": "web"}
         assert (

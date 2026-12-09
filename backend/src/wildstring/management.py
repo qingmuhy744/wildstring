@@ -147,8 +147,7 @@ class Management:
         from wildstring.library.catalog import LibraryCatalog
 
         LibraryCatalog(self.database, self._settings).initialize()
-        self.repository.library_id(create=True)
-        info = self.settings.data_dir.stat()
+        info = self._settings.data_dir.stat()
         self.storage_identity = (info.st_dev, info.st_ino)
         # Acquire before exposing the API: FileLock otherwise may recreate a lost parent.
         try:
@@ -177,7 +176,9 @@ class Management:
         return dict(row) if row else {"name": "我的曲库", "version": 1}
 
     def update_preferences(self, body):
-        library_id = self.repository.library_id(create=True)
+        library_id = self.repository.library_id()
+        if library_id is None:
+            raise HTTPException(409, "music_library_required")
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
@@ -203,7 +204,9 @@ class Management:
         context = current_library.get()
         if (followup or body.source_id == "import") and context and context.source_id != "import":
             body = body.model_copy(update={"source_id": context.source_id})
-        library_id = self.repository.library_id(create=True)
+        library_id = self.repository.library_id()
+        if library_id is None:
+            raise HTTPException(409, "music_library_required")
         remote = self.remote_storage and self.remote_storage.binding("music", library_id)
         if remote is not None:
             if body.kind != "scan":
@@ -281,8 +284,11 @@ class Management:
         return result
 
     def jobs(self, limit=20, offset=0):
+        library_id = self.repository.library_id()
+        if library_id is None:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
         with self.database.connect() as connection:
-            parameters = (self.repository.library_id(),)
+            parameters = (library_id,)
             total = connection.execute(
                 "SELECT count(*) FROM admin_jobs WHERE library_id=?", parameters
             ).fetchone()[0]
@@ -655,12 +661,14 @@ class Management:
 
     def source_roots(self):
         library_id = self.repository.library_id()
+        if library_id is None:
+            return []
         if self.remote_storage and self.remote_storage.binding("music", library_id):
             return []
         with self.database.connect() as db:
             sources = db.execute(
                 "SELECT id,root FROM library_sources WHERE library_id=? ORDER BY id",
-                (self.repository.library_id(),),
+                (library_id,),
             ).fetchall()
         return [
             {
@@ -670,13 +678,6 @@ class Management:
                 "read_only": True,
             }
             for s in sources
-        ] or [
-            {
-                "id": "import",
-                "name": "导入目录",
-                "path": str(self.settings.music_dir),
-                "read_only": True,
-            }
         ]
 
     def source_root(self, source_id):
@@ -1265,11 +1266,6 @@ class Management:
             raise OSError("Runtime directory changed; restore it or restart the service")
 
     def overview(self, *, owner=False):
-        settings = self.settings
-        remote = self.remote_storage and self.remote_storage.binding(
-            "music", self.repository.library_id()
-        )
-
         def directory(path):
             try:
                 with os.scandir(path) as entries:
@@ -1289,17 +1285,58 @@ class Management:
                     "total_bytes": None,
                 }
 
+        library_id = self.repository.library_id()
+        base_settings = self._settings
+        deployment = {
+            "host": base_settings.host,
+            "port": base_settings.port,
+            "cookie_secure": base_settings.cookie_secure,
+            "connection_policy": ServerSettings(self.database, base_settings).read()[
+                "connection_policy"
+            ],
+            "source_readonly": True,
+            "metadata_writeback": False,
+        }
+        if library_id is None:
+            with self.database.connect() as connection:
+                schema = connection.execute("PRAGMA user_version").fetchone()[0]
+            unavailable = {
+                "path": "",
+                "available": False,
+                "free_bytes": None,
+                "total_bytes": None,
+            }
+            return {
+                "library_configured": False,
+                "active_job": None,
+                "version": get_app_version(),
+                "schema_version": schema,
+                "preferences": {"name": "", "version": 1},
+                "counts": {"tracks": 0, "size_bytes": 0, "unavailable": 0},
+                "albums": 0,
+                "artists": 0,
+                "storage_backend": "local",
+                "source": unavailable,
+                "library": unavailable,
+                "data": directory(base_settings.data_dir),
+                "last_scan": None,
+                "deployment": deployment,
+            }
+
+        settings = self.settings
+        remote = self.remote_storage and self.remote_storage.binding("music", library_id)
         with self.database.connect() as connection:
             counts = connection.execute(
                 "SELECT count(*) AS tracks, COALESCE(sum(size_bytes),0) AS size_bytes, sum(status != 'available') AS unavailable FROM tracks WHERE library_id=?",
-                (self.repository.library_id(),),
+                (library_id,),
             ).fetchone()
             schema = connection.execute("PRAGMA user_version").fetchone()[0]
             active = connection.execute(
                 "SELECT id FROM admin_jobs WHERE library_id=? AND status IN ('queued','running')",
-                (self.repository.library_id(),),
+                (library_id,),
             ).fetchone()
         return {
+            "library_configured": True,
             "active_job": active["id"] if active else None,
             "version": get_app_version(),
             "schema_version": schema,
@@ -1313,16 +1350,7 @@ class Management:
             "library": directory(settings.library_dir),
             "data": directory(settings.data_dir),
             "last_scan": next(iter(self.repository.scans(1)), None),
-            "deployment": {
-                "host": settings.host,
-                "port": settings.port,
-                "cookie_secure": settings.cookie_secure,
-                "connection_policy": ServerSettings(self.database, settings).read()[
-                    "connection_policy"
-                ],
-                "source_readonly": True,
-                "metadata_writeback": False,
-            },
+            "deployment": deployment,
         }
 
 

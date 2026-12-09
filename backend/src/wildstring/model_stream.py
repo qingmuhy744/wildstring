@@ -8,7 +8,7 @@ from urllib.request import Request
 from wildstring.outbound import OutboundError, request_bytes
 
 
-def collect(response, limit, protocol, on_text, deadline):
+def collect(response, limit, protocol, on_text, deadline, on_thought=None):
     if "text/event-stream" not in response.headers.get("Content-Type", ""):
         raw = response.read(limit + 1)
         if len(raw) > limit:
@@ -17,7 +17,7 @@ def collect(response, limit, protocol, on_text, deadline):
     message = {"role": "assistant", "content": ""}
     calls, usage = {}, None
     finish, completed, total = None, None, 0
-    text, pending = "", []
+    text, thought, pending = "", "", []
     gemini_parts, gemini_grounding, gemini_usage = [], None, None
     gemini_blocked = False
 
@@ -63,9 +63,14 @@ def collect(response, limit, protocol, on_text, deadline):
                 if not isinstance(part, dict):
                     continue
                 gemini_parts.append(part)
-                if isinstance(part.get("text"), str) and not part.get("thought"):
-                    text += part["text"]
-                    on_text(text)
+                if isinstance(part.get("text"), str):
+                    if part.get("thought"):
+                        thought += part["text"]
+                        if on_thought is not None and part["text"]:
+                            on_thought(thought)
+                    else:
+                        text += part["text"]
+                        on_text(text)
             grounding = candidate.get("groundingMetadata")
             if isinstance(grounding, dict):
                 if gemini_grounding is None:
@@ -99,6 +104,12 @@ def collect(response, limit, protocol, on_text, deadline):
         for key in ("content", "reasoning_content"):
             if isinstance(delta.get(key), str):
                 message[key] = message.get(key, "") + delta[key]
+        if (
+            on_thought is not None
+            and isinstance(delta.get("reasoning_content"), str)
+            and delta["reasoning_content"]
+        ):
+            on_thought(message["reasoning_content"])
         if delta.get("content"):
             on_text(message["content"])
         if isinstance(delta.get("extra_content"), dict):
@@ -147,7 +158,17 @@ def collect(response, limit, protocol, on_text, deadline):
 
 
 def stream_request(
-    url, *, payload, headers, timeout, proxy_mode, proxy_url, service, on_text, protocol
+    url,
+    *,
+    payload,
+    headers,
+    timeout,
+    proxy_mode,
+    proxy_url,
+    service,
+    on_text,
+    protocol,
+    on_thought=None,
 ):
     if protocol == "gemini":
         target_url = url.removesuffix(":generateContent") + ":streamGenerateContent?alt=sse"
@@ -174,10 +195,14 @@ def stream_request(
             proxy_mode=proxy_mode,
             proxy_url=proxy_url,
             service=service,
-            consume=lambda response, limit: collect(response, limit, protocol, on_text, deadline),
+            consume=lambda response, limit: collect(
+                response, limit, protocol, on_text, deadline, on_thought
+            ),
         )
         return result
     except HTTPError as error:
+        retry = error.headers.get("Retry-After") if error.headers else None
+        retry = min(int(retry), 86400) if retry and retry.isdecimal() else None
         error.close()
         raise OutboundError(
             "rate_limited"
@@ -186,6 +211,7 @@ def stream_request(
             if error.code in {401, 403}
             else "http_error",
             error.code,
+            retry,
         ) from None
     except (ValueError, UnicodeError, RecursionError, TypeError, AttributeError):
         raise OutboundError("ai_invalid_response") from None

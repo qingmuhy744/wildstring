@@ -881,7 +881,7 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
     podcast: {
       id: 'radio-second',
       title: '夜间故事测试',
-      author: '野弦测试',
+      author: '撒野测试',
       description: '',
       feed_url: 'https://example.invalid/radio-second.xml',
       cover_url: '',

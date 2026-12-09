@@ -1,5 +1,6 @@
 """Music organization through scoped tools and concrete human approvals."""
 
+from conftest import seed_test_music_library
 from test_intake import source
 from test_personal_library import HEADERS, music
 from test_source_plugins import BASE as PLUGINS
@@ -39,6 +40,7 @@ def test_new_permissions_settings_validation_and_read_only_source(
 ):
     monkeypatch.setattr(Providers, "start", lambda self: None)
     monkeypatch.setattr(Management, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=True, with_source=True)
     path = source(settings)
     before = path.read_bytes()
     music(settings, "gain.flac", ["Artist"], ["Artist"])
@@ -145,6 +147,7 @@ def test_intake_proposal_requires_human_approval_and_rejects_stale_version(
 ):
     monkeypatch.setattr(Providers, "start", lambda self: None)
     monkeypatch.setattr(Management, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=True, with_source=True)
     path = source(settings, complete=False)
     original = path.read_bytes()
     import_music(settings)

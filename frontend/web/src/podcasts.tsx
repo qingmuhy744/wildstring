@@ -3,6 +3,7 @@ import {
   resetWorkspaceDetail,
   workspaceLocationChanged,
 } from './workspace-history';
+import { copyTextToClipboard } from './clipboard';
 import { PodcastDownloadDialog } from './podcast-download-settings';
 import { localizeTaskError } from './podcast-downloads';
 import { PodcastCleanupCandidatesDialog, type Cleanup } from './podcast-resources';
@@ -16,7 +17,7 @@ import {
 } from './podcast-search';
 import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import { setEpisodeCompleted, type EpisodeProgress } from './podcast-progress';
 import { api, ApiError, localizedErrorCodeMessage, type Track } from './api';
 import { Icon } from './icons';
@@ -255,6 +256,9 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const visiblePodcasts = overviewPodcasts.filter((podcast) => podcast.followed);
   const [selectedEpisode, setSelectedEpisode] = useState<PodcastEpisode | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailTarget, setDetailTarget] = useState<string | null>(null);
+  const detailRequestSeqRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const [exploring, setExploring] = useState(false);
   const [showOpmlImport, setShowOpmlImport] = useState(false);
@@ -388,10 +392,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         if (active) setPodcasts(items);
       })
       .catch(() => {});
-    if (selectedPodcast?.id) {
+    if (selectedPodcast?.id && !detailLoading && !detailError) {
+      const seq = detailRequestSeqRef.current;
       void api<PodcastDetail>(`/podcasts/${encodeURIComponent(selectedPodcast.id)}`)
         .then((detail) => {
-          if (!active) return;
+          if (!active || seq !== detailRequestSeqRef.current) return;
           setSelectedDetail(detail);
           setSelectedPodcast(detail.podcast);
         })
@@ -504,15 +509,51 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
 
   const lastDetailFetch = useRef(0);
-  const detailRequest = useRef<AbortController | null>(null);
   const publisherRequest = useRef<AbortController | null>(null);
+  const cancelDetail = useCallback(() => {
+    detailRequestSeqRef.current += 1;
+    detailAbortRef.current?.abort();
+  }, []);
+
+  const loadDetail = useCallback(
+    async (id: string, background = false) => {
+      cancelDetail();
+      const seq = detailRequestSeqRef.current;
+      const request = new AbortController();
+      detailAbortRef.current = request;
+      lastDetailFetch.current = Date.now();
+      if (!background) {
+        setDetailError(null);
+        setDetailLoading(true);
+        setDetailTarget(id);
+      }
+      try {
+        const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`, {
+          signal: request.signal,
+        });
+        if (seq !== detailRequestSeqRef.current) return;
+        setSelectedDetail(detail);
+        setSelectedPodcast(detail.podcast);
+        setDetailError(null);
+      } catch (error) {
+        if (seq === detailRequestSeqRef.current && !background)
+          setDetailError(
+            loadError(error, t('podcasts.loadEpisodeFailed'), t('podcasts.accessDenied')),
+          );
+      } finally {
+        if (seq === detailRequestSeqRef.current && !background) setDetailLoading(false);
+      }
+    },
+    [cancelDetail, t],
+  );
 
   function clearShow() {
-    detailRequest.current?.abort();
+    cancelDetail();
+    setDetailLoading(false);
+    setDetailError(null);
+    setDetailTarget(null);
     setSelectedPodcast(null);
     setSelectedDetail(null);
-    setDetailError(null);
-    setDetailLoading(false);
   }
 
   function clearPublisher() {
@@ -525,11 +566,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     resetWorkspaceDetail('podcasts');
   }
 
-  const openDetail = async (p: PodcastSummary) => {
-    pushWorkspaceDetail({ view: 'podcasts', show: p.id });
-    lastDetailFetch.current = Date.now();
-    setSelectedPodcast(p);
-    await openById(p.id);
+  const openDetail = (podcast: PodcastSummary) => {
+    pushWorkspaceDetail({ view: 'podcasts', show: podcast.id });
+    if (selectedPodcast?.id !== podcast.id) setSelectedDetail(null);
+    setSelectedPodcast(podcast);
+    return loadDetail(podcast.id);
   };
 
   useEffect(() => {
@@ -541,41 +582,31 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       const publisher = params.get('publisher');
       if (publisher) void loadPublisher(publisher);
       else clearPublisher();
-      if (show) void openById(show);
+      if (show) void loadDetail(show);
     };
     restore();
     window.addEventListener('popstate', restore);
     window.addEventListener(workspaceLocationChanged, restore);
     return () => {
-      detailRequest.current?.abort();
+      cancelDetail();
       publisherRequest.current?.abort();
       window.removeEventListener('popstate', restore);
       window.removeEventListener(workspaceLocationChanged, restore);
     };
+    // Restore only when the workspace location changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (!selectedPodcast?.id) return;
-    let active = true;
-    const id = selectedPodcast.id;
+    const id = selectedPodcast?.id;
+    if (!id || detailLoading || detailError) return;
     const refresh = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - lastDetailFetch.current < 30000)
-        return;
-      lastDetailFetch.current = Date.now();
-      void api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`)
-        .then((detail) => {
-          if (!active) return;
-          setSelectedDetail(detail);
-          setSelectedPodcast(detail.podcast);
-        })
-        .catch(() => {});
+      if (document.visibilityState === 'visible' && Date.now() - lastDetailFetch.current >= 30000)
+        void loadDetail(id, true);
     };
     document.addEventListener('visibilitychange', refresh);
-    return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [selectedPodcast?.id]);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [selectedPodcast?.id, detailLoading, detailError, loadDetail]);
 
   async function toggleFollow(podcast: PodcastSummary) {
     if (followBusy) return;
@@ -648,17 +679,23 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
 
   const handleRefreshPodcast = async (id: string) => {
+    const inDetail = selectedPodcast?.id === id;
+    if (inDetail) cancelDetail();
+    const seq = detailRequestSeqRef.current;
     try {
-      setDetailLoading(true);
+      if (inDetail) setDetailLoading(true);
       const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}/refresh`, {
         method: 'POST',
       });
-      setSelectedDetail(detail);
+      if (inDetail && seq === detailRequestSeqRef.current) {
+        setSelectedDetail(detail);
+        setDetailError(null);
+      }
       showNotice(t('podcasts.refreshDone'));
     } catch (e) {
       showNotice(e instanceof Error ? e.message : t('podcasts.refreshFailed'));
     } finally {
-      setDetailLoading(false);
+      if (inDetail && seq === detailRequestSeqRef.current) setDetailLoading(false);
     }
   };
 
@@ -677,26 +714,15 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   };
 
-  async function openById(id: string) {
-    detailRequest.current?.abort();
-    const request = new AbortController();
-    detailRequest.current = request;
-    setDetailLoading(true);
-    setDetailError(null);
-    try {
-      const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`, {
-        signal: request.signal,
-      });
-      if (request.signal.aborted) return;
-      setSelectedDetail(detail);
-      setSelectedPodcast(detail.podcast);
-    } catch (e) {
-      if (!request.signal.aborted)
-        setDetailError(loadError(e, t('podcasts.loadEpisodeFailed'), t('podcasts.accessDenied')));
-    } finally {
-      if (!request.signal.aborted) setDetailLoading(false);
-    }
-  }
+  const openById = useCallback(
+    (id: string) => {
+      setShowSearch(false);
+      setSelectedPodcast(null);
+      setSelectedDetail(null);
+      return loadDetail(id);
+    },
+    [loadDetail],
+  );
 
   useEffect(() => {
     if (!focusPodcastId) return;
@@ -706,7 +732,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     void openById(focusPodcastId);
     onFocusHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusPodcastId]);
+  }, [focusPodcastId, openById]);
 
   const handleOpenSettings = (p: PodcastSummary, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -722,15 +748,9 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     setRetryBackoffBase(p.retry_backoff_base ?? 5);
   };
 
-  const handleCopyPath = (path: string) => {
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(path).then(
-        () => setStorageNotice(t('podcasts.pathCopied')),
-        () => setStorageNotice(t('podcasts.copyFailed')),
-      );
-    } else {
-      setStorageNotice(t('podcasts.copyUnsupported'));
-    }
+  const handleCopyPath = async (path: string) => {
+    const copied = await copyTextToClipboard(path);
+    setStorageNotice(t(copied ? 'podcasts.pathCopied' : 'podcasts.copyFailed'));
   };
 
   const loadPlaybackSettings = async () => {
@@ -1063,46 +1083,42 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     return () => window.clearTimeout(timer);
   }, [showSearch, selectedPodcast]);
 
+  const showingDetail = Boolean(selectedPodcast || detailTarget);
+  const detailFailure = detailError && detailTarget && (
+    <div className="podcasts-empty" role="alert">
+      <p>{detailError.message}</p>
+      {!detailError.forbidden && (
+        <button type="button" onClick={() => void loadDetail(detailTarget)}>
+          {t('podcasts.retry')}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
-      className={`podcasts-page${publisherView && !selectedPodcast ? ' podcast-publisher-page' : ''}`}
+      className={`podcasts-page${publisherView && !showingDetail ? ' podcast-publisher-page' : ''}`}
     >
-      {detailError && !selectedPodcast && (
-        <div className="podcasts-empty" role="alert">
-          <p>{detailError.message}</p>
-          {!detailError.forbidden && (
-            <button
-              type="button"
-              onClick={() => {
-                const id = new URLSearchParams(location.search).get('show');
-                if (id) void openById(id);
-              }}
-            >
-              {t('podcasts.retry')}
-            </button>
-          )}
-        </div>
-      )}
-
       <div className="podcasts-header">
         <div className="podcasts-header-title">
-          {selectedPodcast || publisherView ? (
+          {showingDetail || publisherView ? (
             <button
               type="button"
               className="podcast-back-btn"
               onClick={() => {
-                if (selectedPodcast && publisherView) openPublisher(publisherView.publisher);
+                if (showingDetail && publisherView) openPublisher(publisherView.publisher);
                 else returnToStationList();
+                void loadPodcasts();
               }}
             >
-              {selectedPodcast && publisherView
+              {showingDetail && publisherView
                 ? t('podcasts.backToPublisher', { name: publisherView.publisher.name })
                 : t('podcasts.backToStationList')}
             </button>
           ) : (
-            <h2>{t('podcasts.title')}</h2>
+            <h1>{t('podcasts.title')}</h1>
           )}
-          {!selectedPodcast && publisherView && (
+          {!showingDetail && publisherView && (
             <>
               <h2>{publisherView.publisher.name}</h2>
               <p className="publisher-help">
@@ -1113,7 +1129,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         </div>
 
         <div className="podcasts-actions">
-          {!selectedPodcast && canManageSources && (
+          {!showingDetail && canManageSources && (
             <button
               type="button"
               className="podcasts-action-btn"
@@ -1125,7 +1141,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               {refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
             </button>
           )}
-          {!selectedPodcast && (
+          {!showingDetail && (
             <button
               type="button"
               className="podcasts-action-btn primary"
@@ -1137,7 +1153,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               {canAddPodcast ? t('podcasts.addShow') : t('podcasts.searchShows')}
             </button>
           )}
-          {!selectedPodcast && queuedSet.size > 0 && onPlayQueue && (
+          {!showingDetail && queuedSet.size > 0 && onPlayQueue && (
             <button
               type="button"
               className="podcasts-action-btn"
@@ -1179,7 +1195,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               >
                 {t('podcasts.playbackCache')}
               </button>
-              {!selectedPodcast && canAddPodcast && (
+              {!showingDetail && canAddPodcast && (
                 <button
                   type="button"
                   className="podcasts-more-item"
@@ -1192,7 +1208,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   {t('podcasts.importOpml')}
                 </button>
               )}
-              {!selectedPodcast && (
+              {!showingDetail && (
                 <a
                   className="podcasts-more-item"
                   href={OPML_EXPORT_URL}
@@ -1208,7 +1224,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         </div>
       </div>
 
-      {!selectedPodcast && !publisherView && (
+      {!showingDetail && !publisherView && (
         <div
           className="podcast-catalog-tabs"
           role="group"
@@ -1236,7 +1252,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         </div>
       )}
 
-      {showSearch && !selectedPodcast && !publisherView ? (
+      {detailTarget && !selectedPodcast ? (
+        detailFailure || (
+          <div className="podcasts-loading" role="status">
+            {t('podcasts.loadingEpisodes')}
+          </div>
+        )
+      ) : showSearch && !selectedPodcast && !publisherView ? (
         <PodcastSearchPage
           canAdd={canAddPodcast}
           initialQuery={modalFeedUrl}
@@ -1340,6 +1362,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           </div>
 
           <div className="podcast-episodes-section">
+            {detailFailure}
             <div className="podcast-episodes-header">
               <h4>
                 {t('podcasts.episodesTitle')}
@@ -1460,17 +1483,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               <p className="download-records-note">{t('podcasts.savedScopeNote')}</p>
             )}
 
-            {detailError ? (
-              <div className="podcasts-empty" role="alert">
-                <p>{detailError.message}</p>
-                {!detailError.forbidden && (
-                  <button type="button" onClick={() => void openById(selectedPodcast.id)}>
-                    {t('podcasts.retry')}
-                  </button>
-                )}
+            {detailError ? null : detailLoading && !selectedDetail ? (
+              <div className="podcasts-loading" role="status">
+                {t('podcasts.loadingEpisodes')}
               </div>
-            ) : detailLoading && !selectedDetail ? (
-              <div className="podcasts-loading">{t('podcasts.loadingEpisodes')}</div>
             ) : displayedEpisodes.length === 0 ? (
               <div className="podcasts-empty">
                 {episodeScope === 'saved' && personalDownloadCount === 0 ? (

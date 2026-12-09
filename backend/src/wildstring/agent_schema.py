@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS agent_credentials (
  expires_at TEXT NOT NULL, revoked_at TEXT, version INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS agent_drafts (
- id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), library_id TEXT NOT NULL,
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), library_id TEXT,
  kind TEXT NOT NULL, title TEXT NOT NULL, payload TEXT NOT NULL, evidence TEXT NOT NULL,
  before_values TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', version INTEGER NOT NULL DEFAULT 1,
  approved_version INTEGER, approved_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -101,10 +101,16 @@ CREATE TABLE IF NOT EXISTS agent_runs (
  id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
  status TEXT NOT NULL, connection_id TEXT, connection_version INTEGER, error_code TEXT,
  tool_calls INTEGER NOT NULL DEFAULT 0, draft_ids TEXT NOT NULL DEFAULT '[]', trace_id TEXT NOT NULL,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL, lease_until TEXT
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, lease_until TEXT,
+ steps TEXT NOT NULL DEFAULT '[]'
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agent_conversation_busy ON agent_runs(conversation_id)
  WHERE status='running';
 PRAGMA user_version = 17;
 COMMIT;
 """
+
+
+def migrate_run_steps(connection):
+    if not any(row[1] == "steps" for row in connection.execute("PRAGMA table_info(agent_runs)")):
+        connection.execute("ALTER TABLE agent_runs ADD COLUMN steps TEXT NOT NULL DEFAULT '[]'")

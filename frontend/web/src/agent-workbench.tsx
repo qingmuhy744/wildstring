@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
 import { CurationDraftPreview, DraftEvidence } from './curation-drafts';
-import { BookCurationDraftPreview } from './book-curation-draft';
+import { BookCurationBatchDraftPreview, BookCurationDraftPreview } from './book-curation-draft';
 import { MetadataReviewDialog } from './metadata-review';
 import { api, errorCodeMessage, eventId, type User, type Track } from './api';
 import type {
@@ -109,7 +109,7 @@ function DraftDetail({
 }: {
   draft: AgentDraft;
   user: User;
-  onUpdated: (value: AgentDraft) => void;
+  onUpdated: (value: AgentDraft, kind: 'accept' | 'reject' | 'edit') => void | Promise<void>;
   onApplied: () => void;
 }) {
   const { t } = useTranslation();
@@ -211,23 +211,22 @@ function DraftDetail({
           }),
         },
       );
-      onUpdated(result);
       if (result.status === 'applied') onApplied();
+      await onUpdated(result, kind);
     } catch (reason) {
       setError(errorText(reason));
     } finally {
       setBusy(false);
     }
   }
+  const bookCuration = draft.kind === 'book_curation' || draft.kind === 'book_curation_batch';
   const permitted =
     draft.kind === 'playlist' ||
     user.profile === 'owner' ||
-    (draft.kind === 'book_curation' && user.profile !== 'listener');
+    (bookCuration && user.profile !== 'listener');
   return (
     <article
-      className={
-        draft.kind === 'book_curation' ? 'workspace-card book-curation-workbench' : 'workspace-card'
-      }
+      className={bookCuration ? 'workspace-card book-curation-workbench' : 'workspace-card'}
       aria-label={t('agentWorkbench.draftAriaLabel')}
     >
       <div className="workspace-card-head">
@@ -243,6 +242,7 @@ function DraftDetail({
                 cover: t('agentWorkbench.kindCover'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
                 book_curation: t('agentWorkbench.kindBookCuration'),
+                book_curation_batch: t('bookCurationBatch.kind'),
               }[draft.kind]
             }{' '}
             {t('agentWorkbench.draftMeta', {
@@ -254,15 +254,21 @@ function DraftDetail({
         <StateBadge state={draft.status} />
       </div>
       <WorkspaceNotice error={error} />
-      {(draft.kind !== 'book_curation' || draft.status !== 'pending') && (
+      {(!bookCuration || draft.status !== 'pending') && (
         <p className="muted">
           {draft.status === 'applied'
             ? draft.result?.application_mode === 'automatic'
               ? t('agentWorkbench.statusAppliedAuto')
               : t('agentWorkbench.statusApplied')
-            : draft.status === 'approved'
-              ? t('agentWorkbench.statusApproved')
-              : t('agentWorkbench.statusPending')}
+            : draft.status === 'rejected'
+              ? t(
+                  draft.result?.superseded_by
+                    ? 'agentWorkbench.statusSuperseded'
+                    : 'agentWorkbench.statusRejected',
+                )
+              : draft.status === 'approved'
+                ? t('agentWorkbench.statusApproved')
+                : t('agentWorkbench.statusPending')}
         </p>
       )}
       {draft.kind === 'playlist' ? (
@@ -334,7 +340,9 @@ function DraftDetail({
               ))}
           </ol>
         </>
-      ) : draft.kind === 'book_curation' ? (
+      ) : draft.kind === 'book_curation_batch' ? (
+        <BookCurationBatchDraftPreview draft={draft} />
+      ) : bookCuration ? (
         <BookCurationDraftPreview draft={draft} />
       ) : draft.kind === 'cover' || draft.kind === 'metadata_batch' ? (
         <CurationDraftPreview
@@ -426,7 +434,7 @@ function DraftDetail({
           {t('agentWorkbench.intakeNote', { source: String(draft.before?.source_path || '') })}
         </p>
       )}
-      {draft.kind !== 'book_curation' && <DraftEvidence evidence={draft.evidence} />}
+      {!bookCuration && <DraftEvidence evidence={draft.evidence} />}
       <DiagnosticId id={draft.trace_id} />
       {draft.status !== 'applied' && draft.status !== 'rejected' && (
         <div className="workspace-actions">
@@ -445,7 +453,8 @@ function DraftDetail({
                 disabled={
                   busy ||
                   !permitted ||
-                  ['lyrics', 'cover', 'metadata_batch', 'book_curation'].includes(draft.kind)
+                  bookCuration ||
+                  ['lyrics', 'cover', 'metadata_batch'].includes(draft.kind)
                 }
                 onClick={() => setEditing(true)}
               >
@@ -463,7 +472,7 @@ function DraftDetail({
                 {busy ? t('agentWorkbench.applying') : t('agentWorkbench.acceptAndApply')}
               </button>
               <button
-                disabled={busy || (draft.kind === 'book_curation' && !permitted)}
+                disabled={busy || (bookCuration && !permitted)}
                 onClick={() => void action('reject')}
               >
                 {t('agentWorkbench.rejectDraft')}
@@ -474,11 +483,7 @@ function DraftDetail({
       )}
       {!permitted && (
         <p className="muted">
-          {t(
-            draft.kind === 'book_curation'
-              ? 'bookCuration.permission'
-              : 'agentWorkbench.adminRequiredNote',
-          )}
+          {t(bookCuration ? 'bookCuration.permission' : 'agentWorkbench.adminRequiredNote')}
         </p>
       )}
       {Boolean(draft.result?.automatic_error) && (
@@ -493,7 +498,7 @@ function DraftDetail({
           {t('agentWorkbench.resultPrefix')}
           {draft.result.playlist_id
             ? t('agentWorkbench.resultPlaylistSaved')
-            : draft.result.book_id
+            : draft.result.book_id || draft.result.book_ids
               ? t('bookCuration.updated')
               : draft.result.track_id
                 ? t('agentWorkbench.resultTrackUpdated')
@@ -517,10 +522,26 @@ export function Drafts({
   const [filter, setFilter] = useState('pending'),
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<AgentDraft | null>(null),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [queueNotice, setQueueNotice] = useState(''),
+    [queueBusy, setQueueBusy] = useState(false);
+  const queueSeq = useRef(0);
+  const pendingEdgeSelection = useRef<'first' | 'last' | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      ++queueSeq.current;
+    };
+  }, []);
   const list = useWorkspaceResource<AgentPage<AgentDraft>>(
     `/agent/drafts?limit=20&offset=${offset}${filter ? `&status=${filter}` : ''}`,
   );
+  const fetchDraftPage = (targetOffset: number, targetFilter = filter) =>
+    api<AgentPage<AgentDraft>>(
+      `/agent/drafts?limit=20&offset=${targetOffset}${targetFilter ? `&status=${targetFilter}` : ''}`,
+    );
   const canReview = user.profile === 'owner' || user.profile === 'librarian';
   const metadata = useWorkspaceResource<{ total: number }>(
     canReview && filter === 'pending' ? '/agent/metadata-review/albums?limit=1' : null,
@@ -529,9 +550,16 @@ export function Drafts({
     filter === 'pending' && canReview && !metadata.error && Boolean(metadata.value?.total);
   const loading = list.loading || (filter === 'pending' && canReview && metadata.loading);
   const listError = list.error || (filter === 'pending' ? metadata.error : '');
+  const items = list.value?.items ?? [];
+  const total = list.value?.total ?? 0;
+  const selectedIndex = selected ? items.findIndex((item) => item.id === selected.id) : -1;
   useEffect(() => {
     if (!selectedId) return;
     const c = new AbortController();
+    ++queueSeq.current;
+    pendingEdgeSelection.current = null;
+    setQueueNotice('');
+    setQueueBusy(false);
     void api<AgentDraft>(`/agent/drafts/${encodeURIComponent(selectedId)}`, { signal: c.signal })
       .then(setSelected)
       .catch((reason) => {
@@ -539,12 +567,110 @@ export function Drafts({
       });
     return () => c.abort();
   }, [selectedId]);
+  useEffect(() => {
+    const edge = pendingEdgeSelection.current;
+    if (!edge || list.loading || !list.value) return;
+    pendingEdgeSelection.current = null;
+    setQueueBusy(false);
+    const loaded = list.value.items;
+    if (loaded.length > 0) {
+      setSelected(edge === 'first' ? loaded[0] : loaded[loaded.length - 1]);
+    }
+  }, [list.loading, list.value]);
+  useEffect(() => {
+    if (!list.loading && list.error && pendingEdgeSelection.current) {
+      pendingEdgeSelection.current = null;
+      setQueueBusy(false);
+    }
+  }, [list.loading, list.error]);
+  function stepDraft(delta: -1 | 1) {
+    if (!selected || selectedIndex < 0 || queueBusy) return;
+    const targetIndex = selectedIndex + delta;
+    setQueueNotice('');
+    ++queueSeq.current;
+    if (targetIndex >= 0 && targetIndex < items.length) {
+      setSelected(items[targetIndex]);
+      return;
+    }
+    if (delta > 0 && offset + items.length >= total) return;
+    if (delta < 0 && offset === 0) return;
+    pendingEdgeSelection.current = delta > 0 ? 'first' : 'last';
+    setQueueBusy(true);
+    setOffset(delta > 0 ? offset + 20 : Math.max(0, offset - 20));
+  }
+  async function handleDraftUpdated(updated: AgentDraft, kind: 'accept' | 'reject' | 'edit') {
+    const seq = ++queueSeq.current;
+    if (
+      kind === 'edit' ||
+      filter !== 'pending' ||
+      (updated.status !== 'applied' && updated.status !== 'rejected')
+    ) {
+      setQueueNotice('');
+      setSelected(updated);
+      void list.reload();
+      return;
+    }
+    const currentIndex = items.findIndex((item) => item.id === updated.id);
+    setQueueBusy(true);
+    setError('');
+    try {
+      let targetOffset = offset;
+      let fresh = await fetchDraftPage(targetOffset, 'pending');
+      if (!mountedRef.current || seq !== queueSeq.current) return;
+      if (fresh.items.length === 0 && fresh.total > 0 && targetOffset > 0) {
+        targetOffset = Math.max(0, Math.floor((fresh.total - 1) / 20) * 20);
+        fresh = await fetchDraftPage(targetOffset, 'pending');
+        if (!mountedRef.current || seq !== queueSeq.current) return;
+      }
+      if (targetOffset !== offset) {
+        setOffset(targetOffset);
+      } else {
+        list.setValue(fresh);
+      }
+      const remaining = fresh.items.filter(
+        (item) => item.id !== updated.id && item.status === 'pending',
+      );
+      const supersededCount = Array.isArray(updated.result?.superseded_draft_ids)
+        ? updated.result.superseded_draft_ids.length
+        : 0;
+      const supersededText =
+        supersededCount > 0
+          ? t('agentWorkbench.queueSupersededSuffix', { count: supersededCount })
+          : '';
+      if (remaining.length > 0) {
+        const nextIndex = currentIndex >= 0 ? Math.min(currentIndex, remaining.length - 1) : 0;
+        const nextDraft = remaining[nextIndex] ?? remaining[0];
+        setSelected(nextDraft);
+        const baseNotice = t(
+          updated.status === 'applied'
+            ? 'agentWorkbench.queueAppliedNext'
+            : 'agentWorkbench.queueRejectedNext',
+          { title: updated.title, remaining: fresh.total },
+        );
+        setQueueNotice(supersededText ? `${baseNotice} ${supersededText}` : baseNotice);
+      } else {
+        setSelected(updated);
+        setQueueNotice(supersededText);
+      }
+    } catch (reason) {
+      if (!mountedRef.current || seq !== queueSeq.current) return;
+      setSelected(updated);
+      setQueueNotice('');
+      setError(errorText(reason));
+    } finally {
+      if (mountedRef.current) setQueueBusy(false);
+    }
+  }
   return (
     <section aria-label={t('agentWorkbench.pageAriaLabel')}>
       <div className="workspace-actions organize-toolbar">
         <button
           className="text-button"
           onClick={() => {
+            ++queueSeq.current;
+            pendingEdgeSelection.current = null;
+            setQueueNotice('');
+            setQueueBusy(false);
             setFilter(filter === 'pending' ? 'history' : 'pending');
             setOffset(0);
             setSelected(null);
@@ -555,7 +681,7 @@ export function Drafts({
           )}
         </button>
         <RefreshWorkspace
-          busy={loading}
+          busy={loading || queueBusy}
           onClick={() => {
             void list.reload();
             void metadata.reload();
@@ -575,6 +701,10 @@ export function Drafts({
               key={key}
               aria-pressed={filter === key}
               onClick={() => {
+                ++queueSeq.current;
+                pendingEdgeSelection.current = null;
+                setQueueNotice('');
+                setQueueBusy(false);
                 setFilter(key);
                 setOffset(0);
                 setSelected(null);
@@ -587,17 +717,48 @@ export function Drafts({
       )}
       {selected && (
         <>
-          <button className="text-button" onClick={() => setSelected(null)}>
-            {t('agentWorkbench.backToList')}
-          </button>
+          <div className="draft-detail-nav">
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                ++queueSeq.current;
+                pendingEdgeSelection.current = null;
+                setQueueNotice('');
+                setQueueBusy(false);
+                setSelected(null);
+              }}
+            >
+              {t('agentWorkbench.backToList')}
+            </button>
+            {selectedIndex >= 0 && total > 0 && (
+              <div className="draft-detail-nav-controls">
+                <span className="draft-queue-position">
+                  {offset + selectedIndex + 1} / {total}
+                </span>
+                <button
+                  type="button"
+                  disabled={queueBusy || (offset === 0 && selectedIndex === 0)}
+                  onClick={() => stepDraft(-1)}
+                >
+                  {t('agentWorkbench.prevDraft')}
+                </button>
+                <button
+                  type="button"
+                  disabled={queueBusy || offset + selectedIndex + 1 >= total}
+                  onClick={() => stepDraft(1)}
+                >
+                  {t('agentWorkbench.nextDraft')}
+                </button>
+              </div>
+            )}
+          </div>
+          {queueNotice && <WorkspaceNotice notice={queueNotice} />}
           <DraftDetail
             key={selected.id}
             draft={selected}
             user={user}
-            onUpdated={(value) => {
-              setSelected(value);
-              void list.reload();
-            }}
+            onUpdated={handleDraftUpdated}
             onApplied={onChanged}
           />
         </>
@@ -632,6 +793,7 @@ export function Drafts({
                       cover: t('agentWorkbench.kindCoverShort'),
                       metadata_batch: t('agentWorkbench.kindMetadataBatchShort'),
                       book_curation: t('agentWorkbench.kindBookCurationShort'),
+                      book_curation_batch: t('bookCurationBatch.kind'),
                     }[draft.kind]
                   }{' '}
                   · {localDate(draft.updated_at)}
@@ -640,7 +802,13 @@ export function Drafts({
               <StateBadge state={draft.status} />
               <button
                 aria-label={t('agentWorkbench.viewDiffAria', { title: draft.title })}
-                onClick={() => setSelected(draft)}
+                onClick={() => {
+                  ++queueSeq.current;
+                  pendingEdgeSelection.current = null;
+                  setQueueNotice('');
+                  setQueueBusy(false);
+                  setSelected(draft);
+                }}
               >
                 {t('agentWorkbench.viewDiff')}
               </button>

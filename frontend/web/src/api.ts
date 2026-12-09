@@ -103,7 +103,11 @@ export interface ApiOptions extends RequestInit {
   timeoutMs?: number;
 }
 
-export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
+export async function api<T>(
+  path: string,
+  options: ApiOptions = {},
+  readStream?: (body: ReadableStream<Uint8Array>, checkAccount: () => void) => Promise<T>,
+): Promise<T> {
   const expectedOwner = libraryUser();
   const timeoutMs = options.timeoutMs ?? 20000;
   const controller = new AbortController();
@@ -143,6 +147,20 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
         ...options.headers,
       },
     });
+    if (
+      readStream &&
+      response.ok &&
+      response.body &&
+      response.headers.get('Content-Type')?.includes('text/event-stream')
+    ) {
+      const checkAccount = () => {
+        if (expectedOwner !== libraryUser())
+          throw new DOMException('Account changed', 'AbortError');
+      };
+      checkAccount();
+      observeLibraryAccess(response.headers.get('X-Wildstring-Library-Access'), expectedOwner);
+      return await readStream(response.body, checkAccount);
+    }
     payload = response.status === 204 ? '' : await response.text();
   } catch (err: any) {
     if (timedOut) {

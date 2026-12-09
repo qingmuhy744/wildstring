@@ -12,7 +12,14 @@ export interface Evidence {
 export interface AgentDraft {
   id: string;
   kind:
-    'playlist' | 'metadata' | 'intake' | 'lyrics' | 'cover' | 'metadata_batch' | 'book_curation';
+    | 'playlist'
+    | 'metadata'
+    | 'intake'
+    | 'lyrics'
+    | 'cover'
+    | 'metadata_batch'
+    | 'book_curation'
+    | 'book_curation_batch';
   title: string;
   payload: Record<string, unknown>;
   evidence: Evidence[];
@@ -25,6 +32,18 @@ export interface AgentDraft {
   updated_at: string;
   result: Record<string, unknown> | null;
   trace_id?: string;
+}
+export interface BookCurationJob {
+  job_id: string | null;
+  library_id?: string;
+  mode?: 'scan' | 'selection';
+  status: 'skipped_clean' | 'running' | 'completed' | 'failed';
+  candidate_count: number;
+  draft_ids: string[];
+  summary: string;
+  error_code?: string | null;
+  tool_calls?: number;
+  trace_id?: string | null;
 }
 export interface BookCurationRun {
   draft: AgentDraft | null;
@@ -142,7 +161,24 @@ export interface ConversationMessage {
   created_at: string;
   run_id?: string;
 }
+export interface AgentStep {
+  id: string;
+  kind: 'model' | 'tool' | 'retry' | 'draft' | 'thought';
+  status: 'running' | 'done' | 'error';
+  round?: number;
+  max_rounds?: number;
+  tool_name?: string;
+  summary?: string;
+  count?: number;
+  draft_id?: string;
+  error_code?: string;
+  elapsed_ms?: number;
+  started_at: string;
+}
 export interface AgentRun {
+  steps?: AgentStep[];
+  created_at?: string;
+  updated_at?: string;
   stage?: string | null;
   id: string;
   status: string;

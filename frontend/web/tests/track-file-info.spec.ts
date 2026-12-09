@@ -1,7 +1,8 @@
 import { expect } from '@playwright/test';
-import { login, test } from './helpers';
+import { login, simulateClipboardFallback, test } from './helpers';
 
 test('歌曲菜单打开文件属性与路径弹窗，展示相对与物理路径并支持重排', async ({ page }, info) => {
+  const pageErrors = await simulateClipboardFallback(page);
   await login(page);
   const track = (await (await page.request.get('/api/v1/tracks')).json()).items[0];
 
@@ -52,6 +53,15 @@ test('歌曲菜单打开文件属性与路径弹窗，展示相对与物理路�
   await expect(dialog).toContainText('24.30 MB');
   await expect(dialog).toContainText('原艺人/原专辑/CD01/01 - 歌曲.flac');
   await expect(dialog).toContainText('/music/原艺人/原专辑/CD01/01 - 歌曲.flac');
+
+  const copy = dialog.getByRole('button', { name: '复制', exact: true }).first();
+  await copy.click();
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-copied-text',
+    '原艺人/原专辑/CD01/01 - 歌曲.flac',
+  );
+  await expect(dialog.getByRole('button', { name: '已复制', exact: true })).toBeFocused();
+  expect(pageErrors).toEqual([]);
 
   // Shows desynced warning
   await expect(dialog).toContainText('物理路径与最新元数据未对齐');

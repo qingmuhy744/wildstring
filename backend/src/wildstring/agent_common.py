@@ -24,10 +24,27 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+class AgentInputError(HTTPException):
+    def __init__(self, failure: ValidationError):
+        super().__init__(422, "agent_invalid_input")
+        self.issues = [
+            {
+                "field": ".".join(str(part) for part in issue["loc"])[:120] or "$",
+                "type": issue["type"],
+                "message": issue["msg"][:160],
+            }
+            for issue in failure.errors(
+                include_url=False, include_input=False, include_context=False
+            )[:8]
+        ]
+
+
 def validate(model, value):
     try:
         return model.model_validate(value)
-    except (ValidationError, TypeError, ValueError):
+    except ValidationError as failure:
+        raise AgentInputError(failure) from None
+    except (TypeError, ValueError):
         raise HTTPException(422, "agent_invalid_input") from None
 
 
@@ -84,7 +101,7 @@ TOOLS = {
         {},
     ),
     "create_draft": (
-        "生成有版本和依据的草案；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员",
+        "生成有版本和依据的草案；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
         "drafts:write",
         False,
         {"kind": "string", "title": "string", "payload": "object", "evidence": "array"},

@@ -5,6 +5,7 @@ import shutil
 import wave
 from pathlib import Path
 
+from conftest import seed_test_music_library
 from mutagen.flac import FLAC
 
 from wildstring.database import Database
@@ -49,6 +50,7 @@ def test_upload_standard_audio_and_sidecar_lrc(
         album="范特西",
         tracknumber=1,
     )
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         # 1. Upload audio file
         response = client.post(
@@ -94,6 +96,7 @@ def test_upload_duplicate_detection(settings, authenticated_client, tmp_path):
     audio_bytes = create_flac_bytes(
         tmp_path, title="晴天", artist="周杰伦", album="叶惠美", tracknumber=3
     )
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         res1 = client.post(
             "/api/v1/manage/library/upload",
@@ -125,6 +128,7 @@ def test_upload_inferred_track_and_album_from_filename(settings, authenticated_c
     tags.save()
     raw_flac = temp_file.read_bytes()
 
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         # Path mimics: 草东没有派对 - 瓦合 (2023) [24bit FLAC]/01. 丑.flac
         response = client.post(
@@ -148,6 +152,7 @@ def test_upload_inferred_track_and_album_from_filename(settings, authenticated_c
 
 def test_upload_with_overrides(settings, authenticated_client, tmp_path):
     audio_bytes = create_flac_bytes(tmp_path, title="未知歌曲")
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         response = client.post(
             "/api/v1/manage/library/upload",
@@ -167,6 +172,7 @@ def test_upload_with_overrides(settings, authenticated_client, tmp_path):
 
 
 def test_upload_unsupported_format(settings, authenticated_client):
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         response = client.post(
             "/api/v1/manage/library/upload",
@@ -185,6 +191,7 @@ def test_valid_wav_direct_upload_is_rejected_without_creating_an_unindexed_file(
     with wave.open(output, "wb") as stream:
         stream.setparams((1, 2, 8_000, 0, "NONE", "not compressed"))
         stream.writeframes(b"\0\0" * 8_000)
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         response = client.post(
             "/api/v1/manage/library/upload",

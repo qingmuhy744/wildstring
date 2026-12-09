@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 
 import pytest
-from conftest import restore_v7_account_layout
+from conftest import restore_v7_account_layout, seed_test_music_library
 from mutagen.flac import FLAC
 
 from wildstring.database import Database
@@ -29,10 +29,10 @@ HEADERS = {"X-Wildstring-Client": "web"}
 def setup(settings):
     settings.music_dir.mkdir(exist_ok=True)
     settings.data_dir.mkdir(exist_ok=True)
+    seed_test_music_library(settings, with_source=True)
     database = Database(settings.data_dir)
-    database.initialize()
     repository = LibraryRepository(database, settings.library_dir)
-    repository.library_id(create=True)
+    repository.library_id()
     return Intake(settings, repository)
 
 

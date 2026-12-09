@@ -26,7 +26,7 @@ function syncDocument(language: string) {
   if (typeof document === 'undefined') return;
   const ui = uiLanguage(language);
   document.documentElement.lang = ui === 'zh' ? 'zh-CN' : 'en';
-  document.title = ui === 'zh' ? '野弦 WildString' : 'WildString';
+  document.title = ui === 'zh' ? '撒野 WildString' : 'WildString';
 }
 
 void i18n

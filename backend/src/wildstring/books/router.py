@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from wildstring.books.access import VISIBLE
@@ -59,6 +59,47 @@ def public_book(row):
     for kind in ("reading_progress", "listening_progress", "ebook_summary", "audiobook_summary"):
         item[kind] = json.loads(item[kind]) if item[kind] is not None else None
     return item
+
+
+def series_summary(rows):
+    members = [public_book(row) for row in rows]
+    statuses = {book["progress_status"] for book in members}
+    times = [
+        book[kind]["updated_at"]
+        for book in members
+        for kind in ("reading_progress", "listening_progress")
+        if book[kind]
+    ]
+    ordered = sorted(
+        members,
+        key=lambda book: (
+            book["series_index"] is not None,
+            book["series_index"] or 0,
+            (book["title"] or "").casefold(),
+            book["id"],
+        ),
+    )
+    cover = next((book for book in ordered if book["has_cover"]), None)
+    return {
+        "entry_kind": "series",
+        "series_name": members[0]["series_name"],
+        "book_count": len(members),
+        "has_cover": cover is not None,
+        "cover_book_id": cover["id"] if cover else None,
+        "has_ebook": any(book["has_ebook"] for book in members),
+        "has_audiobook": any(book["has_audiobook"] for book in members),
+        "authors": list(dict.fromkeys(author for book in members for author in book["authors"])),
+        "narrators": list(dict.fromkeys(name for book in members for name in book["narrators"])),
+        "progress_status": (
+            "in_progress"
+            if "in_progress" in statuses
+            else "finished"
+            if "finished" in statuses
+            else "unread"
+        ),
+        "latest_progress_at": max(times, default=None),
+        "sample_titles": [book["title"] for book in ordered[:3]],
+    }
 
 
 class BookLibraryInput(BaseModel):
@@ -178,6 +219,11 @@ def router(
             fields += (
                 ", (SELECT COUNT(*) FROM book_library_sources s WHERE s.library_id=l.id)"
                 " AS source_count"
+            )
+        if is_owner or user["profile"] == "librarian":
+            fields += (
+                ", (SELECT COUNT(*) FROM book_scan_skipped_files s"
+                " WHERE s.library_id=l.id AND s.status='pending') AS pending_skipped_count"
             )
         with database.connect(scoped=False) as db:
             rows = db.execute(
@@ -427,13 +473,16 @@ def router(
         return storage.retry(library_id, job_id, owner)
 
     @router.get("/books")
+    @router.get("/books/series")
     def list_books(
+        request: Request,
         user: book_reader,
         library_id: str | None = None,
         q: Annotated[str | None, Query(max_length=200)] = None,
         series_name: Annotated[str | None, Query(max_length=4096)] = None,
         format: Literal["ebook", "audiobook", "audio"] | None = None,
         progress_status: Literal["unread", "in_progress", "finished"] | None = None,
+        group_by_series: bool = False,
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
     ):
@@ -455,8 +504,8 @@ def router(
             library_id,
         ]
         if series_name is not None:
-            where_clauses.append("b.series_name=? COLLATE NOCASE")
-            params.append(series_name)
+            where_clauses.append("book_series_key(b.series_name)=?")
+            params.append(series_name.casefold())
         if normalized_format == "ebook":
             where_clauses.append("b.has_ebook=1")
         elif normalized_format == "audiobook":
@@ -490,6 +539,10 @@ def router(
             WHERE {" AND ".join(where_clauses)}
         )"""  # nosec B608
         with database.connect(scoped=False) as db:
+            if series_name is not None:
+                db.create_function(
+                    "book_series_key", 1, lambda name: name.casefold() if name else None
+                )
             if (
                 library_id is not None
                 and db.execute(
@@ -499,6 +552,50 @@ def router(
                 is None
             ):
                 raise HTTPException(404, "book_library_not_found")
+            series_only = request.url.path.endswith("/books/series")
+            if series_only or (group_by_series and series_name is None):
+                rows = db.execute(
+                    f"""{cte} SELECT * FROM catalog
+                    WHERE (? IS NULL OR progress_status=?)
+                    ORDER BY CASE WHEN ? IS NULL THEN progress_at END DESC,
+                             CASE WHEN ? IS NOT NULL THEN series_index IS NOT NULL END,
+                             CASE WHEN ? IS NOT NULL THEN series_index END, sort_title, id
+                    """,  # nosec B608
+                    (
+                        *params,
+                        progress_status,
+                        progress_status,
+                        series_name,
+                        series_name,
+                        series_name,
+                    ),
+                ).fetchall()
+                groups = {}
+                for row in rows:
+                    if row["series_name"]:
+                        groups.setdefault(row["series_name"].casefold(), []).append(row)
+                items = []
+                emitted = set()
+                for row in rows:
+                    key = (row["series_name"] or "").casefold()
+                    members = groups.get(key, [])
+                    if len(members) < (1 if series_only else 2):
+                        if not series_only:
+                            items.append({"entry_kind": "book", "book": public_book(row)})
+                    elif key not in emitted:
+                        emitted.add(key)
+                        items.append(series_summary(members))
+                if series_only:
+                    items.sort(
+                        key=lambda item: (
+                            item["latest_progress_at"] is None,
+                            -(item["latest_progress_at"] or 0),
+                            item["series_name"].casefold(),
+                        )
+                    )
+                total = len(items)
+                items = items[offset : offset + limit]
+                return {"items": items, "total": total, "has_more": offset + len(items) < total}
             total = db.execute(
                 f"{cte} SELECT COUNT(*) FROM catalog WHERE (? IS NULL OR progress_status=?)",  # nosec B608
                 (*params, progress_status, progress_status),

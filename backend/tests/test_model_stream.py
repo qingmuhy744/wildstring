@@ -28,9 +28,9 @@ def stream(*events):
     )
 
 
-def collect_events(events, protocol="chat_completions", limit=65536):
+def collect_events(events, protocol="chat_completions", limit=65536, on_thought=None):
     previews = []
-    value = collect(events, limit, protocol, previews.append, time.monotonic() + 10)
+    value = collect(events, limit, protocol, previews.append, time.monotonic() + 10, on_thought)
     return value, previews
 
 
@@ -39,6 +39,7 @@ def chunk(delta, finish=None, **extra):
 
 
 def test_chat_deltas_join_tools_and_reasoning_without_disclosing_reasoning():
+    thoughts = []
     result, previews = collect_events(
         stream(
             chunk({"reasoning_content": "private continuation"}),
@@ -62,8 +63,10 @@ def test_chat_deltas_join_tools_and_reasoning_without_disclosing_reasoning():
                 usage={"total_tokens": 42},
             ),
             "[DONE]",
-        )
+        ),
+        on_thought=thoughts.append,
     )
+    assert thoughts == ["private continuation"]
     message = parse({}, result)
     assert previews == ["找到", "找到歌曲"]
     assert message["reasoning_content"] == "private continuation"
@@ -122,6 +125,7 @@ def test_disconnected_stream_is_incomplete(protocol):
 def test_gemini_stream_filters_thoughts_preserves_signature_and_grounding(monkeypatch):
     from wildstring.model_stream import stream_request
 
+    thoughts = []
     result, previews = collect_events(
         stream(
             {
@@ -170,7 +174,9 @@ def test_gemini_stream_filters_thoughts_preserves_signature_and_grounding(monkey
             },
         ),
         "gemini",
+        on_thought=thoughts.append,
     )
+    assert thoughts == ["private thought"]
     message = parse({"options": {"protocol": "gemini"}}, result)
     assert previews == ["找到", "找到发行记录"]
     assert message["content"] == "找到发行记录"

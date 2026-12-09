@@ -117,7 +117,7 @@ export async function personalCategory(page: Page, category: string) {
     playback: '播放与歌词',
     downloads: '下载与接续',
     assistant: '助手与通知',
-    about: '关于野弦',
+    about: '关于撒野',
   };
   const root = page.locator('.personal-settings');
   if (await root.locator('.settings-content').isVisible())
@@ -189,4 +189,26 @@ export async function captureThemes(
       await target.screenshot(screenshot);
     }
   }
+}
+
+export async function simulateClipboardFallback(page: Page) {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    document.execCommand = (command) => {
+      const field = document.activeElement;
+      if (command !== 'copy' || !(field instanceof HTMLTextAreaElement) || !field.readOnly) {
+        return false;
+      }
+      const modal = document.querySelector('dialog:modal');
+      if (modal && !modal.contains(field)) return false;
+      document.documentElement.dataset.copiedText = field.value.slice(
+        field.selectionStart,
+        field.selectionEnd,
+      );
+      return document.documentElement.dataset.failCopy !== 'true';
+    };
+  });
+  return errors;
 }

@@ -2,8 +2,9 @@
 
 .library > .podcasts-page {
   width: 100%;
-  max-width: 1280px;
-  padding: 12px 0 64px;
+  --page-max-width: 1280px;
+  max-width: var(--page-max-width);
+  padding: 0 0 64px;
 }
 
 .podcasts-page {
@@ -27,7 +28,7 @@
   gap: 0.75rem;
 }
 
-.podcasts-header-title h2 {
+.podcasts-header-title :is(h1, h2) {
   margin: 0;
   font-size: 1.5rem;
   font-weight: 700;
@@ -1719,7 +1720,7 @@
 
 .podcasts-page
   :is(
-    .podcasts-header-title h2,
+    .podcasts-header-title :is(h1, h2),
     .podcast-card-title,
     .podcasts-empty-state h3,
     .podcast-meta-info h3,
@@ -3884,11 +3885,20 @@
 .podcasts-header-title {
   min-width: 0;
 }
-.podcasts-header-title h2 {
+.podcasts-header-title :is(h1, h2) {
   overflow-wrap: anywhere;
 }
 .podcasts-actions .podcasts-action-btn {
   white-space: nowrap;
+}
+@media (761px <= width <= 980px) {
+  .podcasts-header,
+  .podcasts-actions {
+    gap: 8px;
+  }
+  .podcasts-actions .podcasts-action-btn {
+    padding-inline: 10px;
+  }
 }
 @media (max-width: 760px) {
   .library > .podcasts-page {

@@ -19,7 +19,7 @@ API 默认监听 `127.0.0.1:18780`，Web 开发服务器默认监听 `127.0.0.1:
 
 ## 导入与扫描
 
-在 `.env` 将 `WILDSTRING_MUSIC_DIR` 指向只读导入源。导入源与保存数据库、托管副本的 `WILDSTRING_DATA_DIR` 是两个目录，导入不会移动或修改源文件。
+全新空实例默认以 0 个音乐库冷启动：如需管理音乐，请在网页「管理中心 → 音乐库与导入 → 存储与曲库」新建音乐库（或通过 `make local-env-*` 写入）；在 `.env` 将 `WILDSTRING_MUSIC_DIR` 指向只读导入源会作为目录选择器快捷入口，且与保存数据库、托管副本的 `WILDSTRING_DATA_DIR` 保持分离，导入不会移动或修改源文件。
 
 ```sh
 make import-music
@@ -62,6 +62,26 @@ WILDSTRING_TEST_AI_PROTOCOL=gemini
 启动时会为 `admin` 同步名为 `Local test AI` 的个人连接（以及可选的代理设置）。同名连接的地址、模型、协议、供应商、推理强度、原生搜索开关与密钥以文件为准，可以改文件后重启来轮换密钥。免密端点可留空密钥。也可以只用界面配置，省略配置文件。
 
 `make test-ai-live` 读取同一份文件，在临时数据库里运行模型连接探测。它报告当前代理模式以及文本、结构化输出、工具调用和回传的探测结果，失败时输出 `error_code` 并退出非零。此命令会调用配置的提供方，统一代理仅支持 `http://` 地址（HTTPS 请求走 `CONNECT` 隧道，不支持 `socks5://`）。`make test`、`make test-web` 与 CI 仍使用各自的临时测试数据。
+
+### 可配置真实数据测试环境
+
+除了单曲 AI 探活外，可使用手动触发的 `local-env` 工作流，通过单个被 Git 忽略的私有 TOML 配置（默认 `.env.test.toml`）批量写入真实音乐目录、真实有声书／电子书目录、AI 连接、搜索与外部元数据源 Key、代理、数据源插件、播客订阅及多角色测试账号。所有 `source_roots` 仅作为只读导入源，不会被修改或清理；各值均支持 `${VAR}` 与 `${VAR:-default}` 引用环境变量。
+
+```sh
+make local-env-init                # 由 .env.test.example.toml 生成 0600 权限的 .env.test.toml
+make local-env-apply               # 幂等写入已在运行的服务（默认 http://127.0.0.1:18780）
+make local-env-up                  # 按配置拉起独立隔离实例（默认 ./runtime/local-test，端口 18785）
+make local-env-verify              # 零额度离线校验（仅检查健康、曲目/书目数与账号配置）
+make local-env-verify LIVE=1       # 显式对 AI 连接、联网搜索、元数据源网络与插件执行在线探活
+make local-env-reset YES=1         # 仅清空隔离实例的 data_dir 并按配置重新导入
+```
+
+常用参数与注意事项：
+
+- **多套配置与指定目标**：支持传入 `CONFIG=path/to/profile.toml` 切换配置。`apply` / `verify` 默认允许本机回环、RFC1918 私网、Tailscale 网段（`100.64.0.0/10` / `fd7a:115c:a1e0::/48`）及可解析为上述内网地址的主机（如 `*.ts.net`）；如确需注入公网地址，需显式附加 `ALLOW_REMOTE=1`（或 `[target].allow_remote = true`）。
+- **独立实例与前端联调**：`local-env-up` 支持设置 `HOST=0.0.0.0` 或 Tailscale IP（亦可在 `[instance].host` 配置）供局域网／真机访问；若需 Vite 前端热更新，可另开终端运行 `WILDSTRING_PORT=18785 make dev-web`。支持 `ONCE=1`（同步完成后即退出）与 `VERIFY=1` 串联为真实数据本地冒烟测试。
+- **默认不消耗外部 API 额度**：`apply`、`up` 与默认 `verify` 只写入配置并完成本地音乐／书库导入扫描；仅当显式传入 `LIVE=1` 时才会向配置的 AI、搜索或插件发起外网探活请求。
+- **社区数据源插件前提**：如配置了 `[source_plugins]`（例如 `["netease", "qqmusic", "kugou"]`）而 `artifacts/source-plugins/` 尚无对应 ZIP，流程会直接报错退出并提示先手动执行 `make source-plugins`。
 
 ## Android 本地与远程设备调试
 

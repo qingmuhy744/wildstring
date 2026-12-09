@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from './clipboard';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { mcpClients, mcpSetup, type McpClient } from './mcp-setup';
@@ -17,10 +18,9 @@ export function McpOnboarding() {
     error = reason instanceof Error ? reason.message : t('mcpOnboarding.configError');
   }
   async function copy(value: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(value);
+    if (await copyTextToClipboard(value)) {
       setNotice(t('mcpOnboarding.copiedWithoutToken', { label }));
-    } catch {
+    } else {
       setNotice(t('mcpOnboarding.clipboardFailed'));
     }
   }

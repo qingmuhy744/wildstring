@@ -339,7 +339,7 @@
   visibility: hidden;
 }
 .retro-screen .cover:has(> .default-artwork-jacket:only-child)::after {
-  content: '野弦';
+  content: '撒野';
   position: absolute;
   inset: 6px;
   display: grid;
@@ -1510,4 +1510,22 @@
   .retro-radio *::after {
     transition: none !important;
   }
+}
+
+.newspaper-byline .stage-show-link {
+  min-height: 28px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.stage-show-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

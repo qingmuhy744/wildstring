@@ -288,3 +288,137 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
     await rm(source, { recursive: true, force: true });
   }
 });
+
+test('待确认草案支持顶部队列切换、接受后自动进下一条、自动归档同书旧草案并区分已归档文案', async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(90000);
+  if (isMobile) return;
+  const visualDir = fileURLToPath(
+    new URL('../../../artifacts/draft-queue-visual/', import.meta.url),
+  );
+  await mkdir(visualDir, { recursive: true });
+  await login(page);
+  const source = await mkdtemp(join(tmpdir(), 'wildstring-draft-queue-'));
+  const fixture = new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url);
+  const folderA = join(source, '队列测试书目甲');
+  const folderB = join(source, '队列测试书目乙');
+  const captureView = async (name: string) => {
+    for (const vp of [
+      { label: 'desktop', width: 1360, height: 900 },
+      { label: 'narrow', width: 1024, height: 720 },
+      { label: 'mobile', width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((value) => {
+          localStorage.setItem('wildstring-theme', value);
+          window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
+        }, theme);
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await page.screenshot({
+          path: join(visualDir, `${vp.label}-${theme}-${name}.png`),
+          scale: 'css',
+        });
+      }
+    }
+    await page.setViewportSize({ width: 1360, height: 900 });
+  };
+  try {
+    await Promise.all([mkdir(folderA), mkdir(folderB)]);
+    await Promise.all([
+      copyFile(fixture, join(folderA, '01.mp3')),
+      writeFile(join(folderA, 'metadata.json'), JSON.stringify({ title: '队列测试书目甲' })),
+      copyFile(fixture, join(folderB, '01.mp3')),
+      writeFile(join(folderB, 'metadata.json'), JSON.stringify({ title: '队列测试书目乙' })),
+    ]);
+    const libResp = await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: {
+        name: '草案队列测试书库',
+        source_roots: [source],
+        paused_source_roots: [source],
+      },
+    });
+    expect(libResp.status()).toBe(201);
+    const { id: libraryId } = await libResp.json();
+    const scanResp = await page.request.post(`/api/v1/book-libraries/${libraryId}/scan`, {
+      headers,
+    });
+    expect(scanResp.ok()).toBeTruthy();
+    const books = (await (await page.request.get(`/api/v1/books?library_id=${libraryId}`)).json())
+      .items as { id: string; title: string }[];
+    const bookA = books.find((b) => b.title === '队列测试书目甲')!;
+    const bookB = books.find((b) => b.title === '队列测试书目乙')!;
+
+    const createBookDraft = async (bookId: string, draftTitle: string, nextTitle: string) => {
+      const resp = await page.request.post('/api/v1/agent/drafts', {
+        headers,
+        data: {
+          kind: 'book_curation',
+          title: draftTitle,
+          payload: { book_id: bookId, metadata: { title: nextTitle } },
+          evidence: [{ source: '书目测试', summary: '测试队列连续审阅' }],
+        },
+      });
+      expect(resp.ok()).toBeTruthy();
+      return (await resp.json()) as AgentDraft;
+    };
+
+    await createBookDraft(bookB.id, '队列草案乙', '书目乙新版');
+    const olderA = await createBookDraft(bookA.id, '同书旧草案甲', '书目甲旧建议');
+    await createBookDraft(bookA.id, '同书新草案甲', '书目甲新版');
+
+    await section(page, '待确认');
+    await page.getByRole('button', { name: '查看草案 同书新草案甲', exact: true }).click();
+    const detail = page.getByRole('article', { name: '草案详情' });
+    await expect(detail).toContainText('同书新草案甲');
+    const nav = page.locator('.draft-detail-nav');
+    await expect(nav).toContainText('1 / 3');
+    const prevBtn = nav.getByRole('button', { name: '上一条', exact: true });
+    const nextBtn = nav.getByRole('button', { name: '下一条', exact: true });
+    await expect(prevBtn).toBeDisabled();
+    await expect(nextBtn).toBeEnabled();
+    await captureView('queue-nav');
+
+    await nextBtn.click();
+    await expect(detail).toContainText('同书旧草案甲');
+    await expect(nav).toContainText('2 / 3');
+    await expect(prevBtn).toBeEnabled();
+    await prevBtn.click();
+    await expect(detail).toContainText('同书新草案甲');
+    await expect(nav).toContainText('1 / 3');
+
+    await detail.getByRole('button', { name: '接受并应用', exact: true }).click();
+    await expect(detail).toContainText('队列草案乙');
+    await expect(nav).toContainText('1 / 1');
+    const queueStatus = page
+      .locator('[role="status"].workspace-notice')
+      .filter({ hasText: '已应用「同书新草案甲」' });
+    await expect(queueStatus).toContainText('还有 1 条待确认');
+    await expect(queueStatus).toContainText('已自动归档 1 条同书过期旧草案');
+    await captureView('queue-auto-advanced');
+
+    await detail.getByRole('button', { name: '拒绝草案', exact: true }).click();
+    await expect(detail).toContainText('队列草案乙');
+    await expect(detail).toContainText('此草案已拒绝。');
+    await captureView('queue-last-rejected');
+
+    await page.getByRole('button', { name: '← 返回草案列表', exact: true }).click();
+    await page.getByRole('button', { name: '处理记录', exact: true }).click();
+    await page.getByRole('button', { name: '查看草案 同书旧草案甲', exact: true }).click();
+    await expect(detail).toContainText('因同一书目已应用新草案，此旧草案已自动归档。');
+    await captureView('queue-superseded-history');
+
+    const olderResp = await (await page.request.get(`/api/v1/agent/drafts/${olderA.id}`)).json();
+    expect(olderResp.status).toBe('rejected');
+    expect(olderResp.result.reason).toBe('book_state_changed');
+  } finally {
+    await page.setViewportSize({ width: 1360, height: 900 }).catch(() => {});
+    await rm(source, { recursive: true, force: true });
+  }
+});

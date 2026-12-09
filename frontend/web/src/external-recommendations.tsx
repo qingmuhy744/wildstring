@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from './clipboard';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type Track } from './api';
@@ -196,11 +197,9 @@ export function ExternalRecommendations({
   }
   async function copy(item: ExternalSuggestion) {
     const content = `${item.artists.join(' / ')} - ${item.name}`;
-    try {
-      if (!navigator.clipboard) throw new Error('clipboard_unavailable');
-      await navigator.clipboard.writeText(content);
+    if (await copyTextToClipboard(content)) {
       if (mounted.current) setNotice(t('external.copied', { content }));
-    } catch {
+    } else {
       if (mounted.current) setError(t('external.copyError', { content }));
     }
   }

@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import type { AgentPage, Conversation } from './agent-api';
+import type { AgentPage, AgentRun, Conversation } from './agent-api';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
 import { RowMenu } from './row-menu';
+import { useAssistantSendMode } from './assistant-send-mode';
 import { AssistantMarkdown } from './assistant-markdown';
+import { AssistantSteps } from './assistant-steps';
+import { runRequest, subscribeRunEvents } from './agent-stream';
+import type { RunEvent } from './agent-stream';
 import {
   DiagnosticId,
   errorText,
@@ -24,10 +28,12 @@ export function Assistant({
   onConnections?: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const sendMode = useAssistantSendMode();
   const sessions = useWorkspaceResource<AgentPage<Conversation>>('/agent/conversations?limit=100'),
     connections = useModelConnections();
   const [selected, setSelected] = useState<string | null>(null),
     [conversation, setConversation] = useState<Conversation | null>(null),
+    [historyOpen, setHistoryOpen] = useState(true),
     [content, setContent] = useState(''),
     [connection, setConnection] = useState('local'),
     [busy, setBusy] = useState(false),
@@ -37,12 +43,18 @@ export function Assistant({
     kind: 'rename' | 'delete';
     session: Conversation;
   } | null>(null);
-  const request = useRef<AbortController | null>(null),
+  const composing = useRef(false),
+    stickToBottom = useRef(true),
+    textarea = useRef<HTMLTextAreaElement>(null),
+    mutation = useRef<AbortController | null>(null),
+    request = useRef<AbortController | null>(null),
     sequence = useRef(0),
+    cursor = useRef<{ run: string; seq: number } | null>(null),
     messages = useRef<HTMLDivElement>(null);
   useEffect(() => {
     request.current?.abort();
-    setConversation(null);
+    stickToBottom.current = true;
+    setConversation((current) => (current?.id === selected ? current : null));
     setError('');
     if (!selected) return;
     const controller = new AbortController();
@@ -50,7 +62,7 @@ export function Assistant({
     void api<Conversation>(`/agent/conversations/${selected}`, { signal: controller.signal })
       .then((value) => {
         if (!controller.signal.aborted) {
-          setConversation(value);
+          setConversation((current) => (current?.id === value.id ? current : value));
           setConnection(value.connection_id || 'local');
         }
       })
@@ -83,12 +95,63 @@ export function Assistant({
     () => () => {
       ++sequence.current;
       request.current?.abort();
+      mutation.current?.abort();
     },
     [],
   );
-  const running = conversation?.runs?.some((run) => run.status === 'running') || false;
+  const runningId = conversation?.runs?.find((run) => run.status === 'running')?.id;
+  const running = !!runningId;
+
+  function applyRunEvent(event: RunEvent) {
+    cursor.current = { run: event.run_id, seq: event.seq };
+    if (event.kind === 'run.started' || event.kind === 'run.finished') return;
+    setConversation((current) => {
+      if (!current?.runs?.some((run) => run.id === event.run_id && run.status === 'running'))
+        return current;
+      if (event.kind === 'delta') {
+        return {
+          ...current,
+          messages: current.messages?.map((message) =>
+            message.id === event.message_id ? { ...message, content: event.text } : message,
+          ),
+          runs: current.runs.map((run) =>
+            run.id === event.run_id ? { ...run, stage: event.text ? 'writing' : 'model' } : run,
+          ),
+        };
+      }
+      return {
+        ...current,
+        runs: current.runs.map((run) => {
+          if (run.id !== event.run_id) return run;
+          const steps = run.steps ?? [];
+          if (event.kind === 'thought')
+            return {
+              ...run,
+              steps: steps.map((step) =>
+                step.id === event.step_id ? { ...step, summary: event.text } : step,
+              ),
+            };
+          const next = steps.some((step) => step.id === event.step.id)
+            ? steps.map((step) => (step.id === event.step.id ? event.step : step))
+            : [...steps, event.step];
+          let stage = run.stage;
+          if (event.step.kind === 'tool')
+            stage = ['search_web', 'read_webpage'].includes(event.step.tool_name ?? '')
+              ? 'search'
+              : 'tools';
+          if (event.step.kind === 'model' && event.step.status === 'running') stage = 'model';
+          return { ...run, steps: next.slice(-48), stage };
+        }),
+      };
+    });
+  }
   useEffect(() => {
-    if (!selected || (!busy && !running)) return;
+    if (
+      !selected ||
+      (!busy && !runningId) ||
+      (busy && runningId && cursor.current?.run === runningId)
+    )
+      return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     let active: AbortController | null = null;
@@ -116,22 +179,79 @@ export function Assistant({
       }
       if (!stopped) timer = setTimeout(refresh, 650);
     };
-    timer = setTimeout(refresh, 300);
+    if (!busy && runningId) {
+      active = new AbortController();
+      const afterSeq = cursor.current?.run === runningId ? cursor.current.seq : 0;
+      void subscribeRunEvents(
+        selected,
+        runningId,
+        afterSeq,
+        (event) => {
+          if (!stopped) applyRunEvent(event);
+        },
+        active.signal,
+      )
+        .then((value) => {
+          if (stopped) return;
+          if (value?.id === selected) setConversation(value);
+          if (
+            value?.id !== selected ||
+            value.runs?.some((run) => run.id === runningId && run.status === 'running')
+          )
+            timer = setTimeout(refresh, 650);
+        })
+        .catch(() => {
+          if (!stopped) timer = setTimeout(refresh, 650);
+        });
+    } else {
+      timer = setTimeout(refresh, 300);
+    }
     return () => {
       stopped = true;
       clearTimeout(timer);
       active?.abort();
     };
-  }, [selected, busy, running]);
-  async function send() {
-    if (busy || running || !content.trim()) return;
+  }, [selected, busy, runningId]);
+  useLayoutEffect(() => {
+    const node = textarea.current;
+    if (!node || CSS.supports('field-sizing', 'content')) return;
+    let width = node.clientWidth;
+    const resize = () => {
+      node.style.height = '0px';
+      node.style.height = `${node.scrollHeight}px`;
+    };
+    resize();
+    const observer = new ResizeObserver(() => {
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      resize();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [content]);
+
+  useLayoutEffect(() => {
+    const node = messages.current;
+    if (node && stickToBottom.current && matchMedia('(min-width: 801px)').matches)
+      node.scrollTop = node.scrollHeight;
+  }, [conversation, content, running]);
+
+  async function send(retry?: AgentRun) {
+    if (
+      busy ||
+      running ||
+      (retry ? !conversation : !content.trim() || (!!selected && !conversation))
+    )
+      return;
     const text = content.trim(),
       epoch = ++sequence.current;
     setBusy(true);
+    if (!retry) stickToBottom.current = true;
     setError('');
     setNotice(t('assistant.searchingNotice'));
     const controller = new AbortController();
-    request.current = controller;
+    mutation.current = controller;
+    let accepted = false;
     try {
       let session = conversation;
       if (!session) {
@@ -144,22 +264,85 @@ export function Assistant({
         setSelected(session.id);
         setConversation(session);
       }
-      // A new conversation changes selection; use a separate controller for this run.
-      const result = await api<Conversation>(`/agent/conversations/${session.id}/messages`, {
-        method: 'POST',
-        body: JSON.stringify({
-          content: text,
-          connection_id: connection,
-          locale: i18n.language.startsWith('zh') ? 'zh' : 'en',
-        }),
-      });
+      const operation = retry ? `runs/${retry.id}/retry` : 'messages';
+      const result = await runRequest(
+        `/agent/conversations/${session.id}/${operation}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(retry ? {} : { content: text }),
+            connection_id: connection,
+            locale: i18n.language.startsWith('zh') ? 'zh' : 'en',
+          }),
+          signal: controller.signal,
+        },
+        (event) => {
+          if (epoch !== sequence.current) return;
+          applyRunEvent(event);
+          if (event.kind !== 'run.started') return;
+          accepted = true;
+          if (!retry) setContent('');
+          setConversation((current) => {
+            if (
+              current?.id !== event.conversation_id ||
+              current.runs?.some((run) => run.id === event.run_id)
+            )
+              return current;
+            const reply = {
+              id: event.message_id,
+              role: 'assistant' as const,
+              content: '',
+              run_id: event.run_id,
+              created_at: event.started_at,
+              partial: true,
+            };
+            const previous = current.messages ?? [];
+            const chat = retry
+              ? previous.map((message) =>
+                  message.run_id !== retry.id
+                    ? message
+                    : message.role === 'assistant'
+                      ? reply
+                      : { ...message, run_id: event.run_id },
+                )
+              : [
+                  ...previous,
+                  {
+                    id: `prompt-${event.run_id}`,
+                    role: 'user' as const,
+                    content: text,
+                    run_id: event.run_id,
+                    created_at: event.started_at,
+                  },
+                  reply,
+                ];
+            return {
+              ...current,
+              messages: chat,
+              runs: [
+                {
+                  id: event.run_id,
+                  status: 'running',
+                  connection_id: connection === 'local' ? null : connection,
+                  created_at: event.started_at,
+                  trace_id: event.trace_id,
+                  error_code: null,
+                  tool_calls: [],
+                  draft_ids: retry?.draft_ids ?? [],
+                },
+                ...(current.runs ?? []).filter((run) => run.id !== retry?.id),
+              ],
+            };
+          });
+        },
+      );
       if (epoch !== sequence.current) return;
       setConversation(result);
-      setContent('');
+      if (!retry) setContent('');
       setNotice('');
       void sessions.reload();
     } catch (reason) {
-      if (epoch === sequence.current) {
+      if (epoch === sequence.current && !accepted) {
         setError(errorText(reason));
         setNotice(t('assistant.interruptedNotice'));
       }
@@ -199,21 +382,36 @@ export function Assistant({
       setBusy(false);
     }
   }
-  const activeConnection = connections.items.find((item) => item.id === connection);
+  const chatMessages = conversation?.messages ?? [];
+  const runs = new Map(conversation?.runs?.map((run) => [run.id, run]));
+  const matchedRuns = new Set(chatMessages.map((message) => message.run_id));
+  const lastReply = chatMessages.filter((message) => message.role === 'assistant').at(-1);
+  const legacyRun =
+    lastReply && !lastReply.run_id
+      ? conversation?.runs?.find((run) => !matchedRuns.has(run.id))
+      : undefined;
+  const loadingChat =
+    (!!selected && !conversation && !error) || (sessions.loading && !sessions.value);
+
+  const hasHistory = !!sessions.value?.items.length;
+  const showHistory = hasHistory && historyOpen;
+  const newChat = (
+    <button
+      disabled={busy}
+      onClick={() => {
+        setSelected(null);
+        setConversation(null);
+        setError('');
+        setNotice('');
+      }}
+    >
+      {t('assistant.newChat')}
+    </button>
+  );
   return (
-    <section className="workspace-page" aria-label={t('assistant.aria')}>
-      <WorkspaceHeader title={t('assistant.title')} description={t('assistant.description')}>
-        <button
-          disabled={busy}
-          onClick={() => {
-            setSelected(null);
-            setConversation(null);
-            setError('');
-            setNotice('');
-          }}
-        >
-          {t('assistant.newChat')}
-        </button>
+    <section className="workspace-page assistant-page" aria-label={t('assistant.aria')}>
+      <WorkspaceHeader title={t('assistant.aria')}>
+        {!showHistory && newChat}
         <RefreshWorkspace
           busy={sessions.loading || busy}
           onClick={() => {
@@ -227,16 +425,21 @@ export function Assistant({
       </WorkspaceHeader>
       <WorkspaceNotice
         error={error || sessions.error || connections.error}
-        notice={notice}
+        notice={running ? '' : notice}
         unavailable={sessions.unsupported}
       />
       {!sessions.unsupported && (
-        <div
-          className={`workspace-two-column ${sessions.value?.items.length ? '' : 'no-sessions'}`}
-        >
-          {!!sessions.value?.items.length && (
-            <aside className="workspace-card">
-              <h2>{t('assistant.recent')}</h2>
+        <div className={`workspace-two-column ${showHistory ? '' : 'no-sessions'}`}>
+          {showHistory && (
+            <aside
+              className="workspace-card"
+              id="assistant-history"
+              aria-label={t('assistant.recent')}
+            >
+              <div className="assistant-history-head">
+                <h2>{t('assistant.recent')}</h2>
+                {newChat}
+              </div>
               <div className="workspace-session-list">
                 {sessions.value?.items.map((session) => (
                   <RowMenu
@@ -268,16 +471,25 @@ export function Assistant({
                     </button>
                   </RowMenu>
                 ))}
-                {!sessions.value?.items.length && (
-                  <p className="muted">{t('assistant.emptySessions')}</p>
-                )}
               </div>
             </aside>
           )}
           <div className="workspace-card">
             <div className="workspace-card-head">
+              {hasHistory && (
+                <button
+                  type="button"
+                  className="assistant-history-toggle"
+                  aria-expanded={showHistory}
+                  aria-controls={showHistory ? 'assistant-history' : undefined}
+                  onClick={() => setHistoryOpen(!historyOpen)}
+                >
+                  {t(showHistory ? 'assistant.hideHistory' : 'assistant.showHistory')}
+                </button>
+              )}
               <div className="workspace-connection-strip">
                 <ModelConnectionChoice
+                  compact
                   items={connections.items}
                   value={connection}
                   onChange={setConnection}
@@ -285,25 +497,26 @@ export function Assistant({
                   disabled={busy || connections.loading}
                   onManage={onConnections}
                 />
-                <span className="connection-subtle-hint">
-                  {activeConnection
-                    ? t('assistant.connected', { model: activeConnection.model })
-                    : connection === 'local'
-                      ? t('assistant.localMode')
-                      : t('assistant.connectionUnavailable')}
-                </span>
               </div>
               {conversation && (
                 <button
                   disabled={busy}
-                  className="text-button"
+                  className="text-button assistant-delete"
                   onClick={() => setHistoryAction({ kind: 'delete', session: conversation })}
                 >
                   {t('assistant.deleteConversation')}
                 </button>
               )}
             </div>
-            <div ref={messages} aria-busy={running}>
+            <div
+              className="assistant-messages"
+              ref={messages}
+              aria-busy={running || loadingChat}
+              onScroll={(event) => {
+                const node = event.currentTarget;
+                stickToBottom.current = node.scrollHeight - node.clientHeight - node.scrollTop <= 2;
+              }}
+            >
               {conversation?.context_summary && (
                 <details className="workspace-notice">
                   <summary>{t('assistant.summaryOpen')}</summary>
@@ -323,9 +536,9 @@ export function Assistant({
                   </button>
                 </details>
               )}
-              {!conversation?.messages?.length && (
+              {loadingChat && <p role="status">{t('common.loading')}</p>}
+              {!loadingChat && (!selected || !!conversation) && !chatMessages.length && (
                 <div className="workspace-empty-guide">
-                  <div className="workspace-empty-icon">✦</div>
                   <h3>{t('assistant.emptyTitle')}</h3>
                   <p className="muted">{t('assistant.emptyDescription')}</p>
                   <div className="workspace-prompts">
@@ -350,74 +563,91 @@ export function Assistant({
                   </div>
                 </div>
               )}
-              {conversation?.messages?.map((message) => (
-                <article className={`workspace-message ${message.role}`} key={message.id}>
-                  <small>
-                    {message.role === 'user' ? t('assistant.you') : t('assistant.brand')} ·{' '}
-                    {localDate(message.created_at)}
-                  </small>
-                  {message.partial && (
-                    <small className="assistant-generating">{t('assistant.generating')}</small>
-                  )}
-                  {message.role === 'assistant' ? (
-                    <AssistantMarkdown content={message.content} />
-                  ) : (
-                    <p>{message.content}</p>
-                  )}
-                  {!!message.sources?.length && (
-                    <ul aria-label={t('assistant.sourcesAria')}>
-                      {message.sources.map((source) => (
-                        <li key={source.id}>
-                          <a href={source.url} target="_blank" rel="noopener noreferrer">
-                            {source.title}
-                          </a>
-                          {source.published_at && (
-                            <small>
-                              {' '}
-                              · {t('assistant.sourceDate', { date: source.published_at })}
-                            </small>
+              {chatMessages.map((message) => {
+                const run =
+                  message.role === 'assistant'
+                    ? message.run_id
+                      ? runs.get(message.run_id)
+                      : message === lastReply
+                        ? legacyRun
+                        : undefined
+                    : undefined;
+                const failed = run?.status === 'failed' || run?.status === 'interrupted';
+                return (
+                  <article className={`workspace-message ${message.role}`} key={message.id}>
+                    <small>
+                      {message.role === 'user' ? t('assistant.you') : t('assistant.brand')} ·{' '}
+                      {localDate(message.created_at)}
+                    </small>
+                    {message.partial && (
+                      <small className="assistant-generating">{t('assistant.generating')}</small>
+                    )}
+                    {run && <AssistantSteps key={run.id} run={run} onDraft={onDraft} />}
+                    {message.role === 'assistant' ? (
+                      failed ? (
+                        <div role="alert">
+                          <AssistantMarkdown content={message.content} />
+                        </div>
+                      ) : (
+                        <AssistantMarkdown content={message.content} />
+                      )
+                    ) : (
+                      <p>{message.content}</p>
+                    )}
+                    {run?.status === 'running' && !run.steps?.length && (
+                      <p className="assistant-live-status" role="status">
+                        {run.stage === 'search'
+                          ? t('assistant.stageSearch')
+                          : run.stage === 'tools'
+                            ? t('assistant.stageTools')
+                            : run.stage === 'writing'
+                              ? t('assistant.stageWriting')
+                              : t('assistant.stageModel')}
+                      </p>
+                    )}
+                    {!!message.sources?.length && (
+                      <ul aria-label={t('assistant.sourcesAria')}>
+                        {message.sources.map((source) => (
+                          <li key={source.id}>
+                            <a href={source.url} target="_blank" rel="noopener noreferrer">
+                              {source.title}
+                            </a>
+                            {source.published_at && (
+                              <small>
+                                {' '}
+                                · {t('assistant.sourceDate', { date: source.published_at })}
+                              </small>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {run &&
+                      (failed || run.status === 'local_fallback' || !!run.draft_ids.length) && (
+                        <div className="assistant-run">
+                          {run.status === 'local_fallback' && (
+                            <span className="muted">{t('assistant.localFallback')}</span>
                           )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </article>
-              ))}
-              {conversation?.runs?.map((run) => (
-                <div className="workspace-run" key={run.id}>
-                  {run.status === 'local_fallback' ? (
-                    <p className="workspace-notice">{t('assistant.localFallback')}</p>
-                  ) : (
-                    <StateBadge state={run.status} />
-                  )}
-                  {(run.error_code || run.status === 'failed' || run.status === 'interrupted') && (
-                    <DiagnosticId id={run.trace_id} />
-                  )}
-                  {run.error_code && <p className="muted">{run.error_code}</p>}
-                  <div className="workspace-actions">
-                    {run.draft_ids.map((id) => (
-                      <button key={id} onClick={() => onDraft(id)}>
-                        {t('assistant.viewDraft')}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                          {failed && (
+                            <>
+                              <StateBadge state={run.status} />
+                              <DiagnosticId id={run.trace_id} />
+                              <button disabled={busy || running} onClick={() => void send(run)}>
+                                {t('assistant.retry')}
+                              </button>
+                            </>
+                          )}
+                          {run.draft_ids.map((id) => (
+                            <button key={id} onClick={() => onDraft(id)}>
+                              {t('assistant.viewDraft')}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                  </article>
+                );
+              })}
             </div>
-            {running && (
-              <p className="assistant-live-status" role="status">
-                {
-                  (
-                    {
-                      model: t('assistant.stageModel'),
-                      search: t('assistant.stageSearch'),
-                      tools: t('assistant.stageTools'),
-                      writing: t('assistant.stageWriting'),
-                    } as Record<string, string>
-                  )[conversation?.runs?.find((run) => run.status === 'running')?.stage || 'model']
-                }
-              </p>
-            )}
             <form
               className="assistant-composer"
               onSubmit={(e) => {
@@ -425,37 +655,56 @@ export function Assistant({
                 void send();
               }}
             >
-              <label>
-                <span className="sr-only">{t('assistant.messageLabel')}</span>
-                <textarea
-                  aria-label={t('assistant.messageLabel')}
-                  placeholder={t('assistant.placeholder')}
-                  required
-                  maxLength={8000}
-                  value={content}
-                  disabled={busy || running}
-                  onChange={(e) => setContent(e.target.value)}
-                  onFocus={(event) => {
-                    if (matchMedia('(max-width: 600px)').matches)
-                      event.currentTarget.scrollIntoView({ block: 'center' });
-                  }}
-                  onKeyDown={(e) => {
-                    if (
-                      e.key === 'Enter' &&
-                      (e.ctrlKey || e.metaKey) &&
-                      !e.nativeEvent.isComposing
-                    ) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                />
-              </label>
-              <button className="primary" disabled={busy || running || !content.trim()}>
+              <textarea
+                ref={textarea}
+                rows={1}
+                aria-label={t('assistant.messageLabel')}
+                placeholder={t('assistant.placeholder')}
+                required
+                maxLength={8000}
+                value={content}
+                disabled={busy || running || (!!selected && !conversation)}
+                onChange={(e) => setContent(e.target.value)}
+                onCompositionStart={() => {
+                  composing.current = true;
+                }}
+                onCompositionEnd={() => {
+                  composing.current = false;
+                }}
+                onBlur={() => {
+                  composing.current = false;
+                }}
+                onFocus={(event) => {
+                  if (matchMedia('(max-width: 600px)').matches)
+                    event.currentTarget.scrollIntoView({ block: 'center' });
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === 'Enter' &&
+                    !e.shiftKey &&
+                    !e.altKey &&
+                    (sendMode === 'enter' || e.ctrlKey || e.metaKey) &&
+                    !composing.current &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229
+                  ) {
+                    e.preventDefault();
+                    void send();
+                  }
+                }}
+              />
+              <button
+                className="primary"
+                disabled={busy || running || (!!selected && !conversation) || !content.trim()}
+              >
                 {busy ? t('assistant.processing') : t('assistant.send')}
               </button>
             </form>
-            <p className="muted">{t('assistant.keyboardHint')}</p>
+            <p className="muted assistant-keyboard-hint">
+              {t(
+                sendMode === 'enter' ? 'assistant.keyboardHint' : 'assistant.keyboardHintModified',
+              )}
+            </p>
           </div>
         </div>
       )}

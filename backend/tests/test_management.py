@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from conftest import restore_v7_account_layout
+from conftest import restore_v7_account_layout, seed_test_music_library
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from filelock import FileLock
@@ -148,19 +148,27 @@ def test_metadata_validation_permissions_and_library_isolation(settings, authent
             ).status_code
             == 200
         )
-    other = settings.model_copy(update={"library_dir": settings.data_dir / "another-library"})
-    with authenticated_client(other) as client:
+    other_root = settings.data_dir / "libraries" / "another-library"
+    other_source = settings.data_dir.parent / "another-source"
+    other_source.mkdir(exist_ok=True)
+    with authenticated_client(settings) as client:
         # Owner access follows stable library identities, regardless of the process default root.
         assert client.get(endpoint).status_code == 200
         assert (
             client.put(endpoint, headers=HEADERS, json={"version": 2, "overrides": {}}).status_code
             == 200
         )
-        selected = next(
-            library["id"]
-            for library in client.get("/api/v1/libraries").json()
-            if library["managed_root"] == str(other.library_dir)
+        created = client.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={
+                "name": "另一个库",
+                "source_roots": [str(other_source)],
+                "managed_root": str(other_root),
+            },
         )
+        assert created.status_code == 201, created.text
+        selected = created.json()["id"]
         assert (
             client.get(f"/api/v1/manage/overview?library_id={selected}").json()["counts"]["tracks"]
             == 0
@@ -326,6 +334,7 @@ def test_v5_migration_preserves_identity_and_personal_data(settings, authenticat
 
 
 def test_real_import_scan_progress_and_bytes_unchanged(settings, authenticated_client):
+    seed_test_music_library(settings, with_source=True)
     settings.music_dir.mkdir()
     source = settings.music_dir / "source.flac"
     shutil.copyfile(FIXTURE, source)
@@ -428,10 +437,15 @@ def test_concurrent_submit_and_job_isolation(settings, authenticated_client):
     with pytest.raises(HTTPException) as conflict:
         manager.submit(JobRequest(kind="import"))
     assert conflict.value.status_code == 409
-    other = settings.model_copy(update={"library_dir": settings.data_dir / "different"})
-    with authenticated_client(other) as client:
+    other = settings.model_copy(
+        update={"library_dir": settings.data_dir / "libraries" / "different"}
+    )
+    other_id = seed_test_music_library(other, name="隔离库", with_source=False)
+    with authenticated_client(settings) as client:
         assert client.get("/api/v1/manage/jobs/" + ids[0]).status_code == 200
-        assert client.get("/api/v1/manage/jobs").json()["total"] == 0
+        assert (
+            client.get("/api/v1/manage/jobs", params={"library_id": other_id}).json()["total"] == 0
+        )
         assert client.post("/api/v1/manage/jobs", json={"kind": "scan"}).status_code == 403
         assert (
             client.post(
@@ -449,6 +463,7 @@ def test_concurrent_submit_and_job_isolation(settings, authenticated_client):
 
 
 def test_preferences_versioning_and_failed_import(settings, authenticated_client):
+    seed_test_music_library(settings, with_source=True)
     with authenticated_client(settings) as client:
         body = {"name": "我的摇滚收藏", "version": 1}
         assert client.put("/api/v1/manage/preferences", json=body).status_code == 403

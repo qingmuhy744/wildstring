@@ -72,6 +72,7 @@ export function ModelConnectionChoice({
   label,
   disabled = false,
   onManage,
+  compact = false,
 }: {
   items: AgentConnection[];
   value: string;
@@ -79,15 +80,34 @@ export function ModelConnectionChoice({
   label?: string;
   disabled?: boolean;
   onManage?: () => void;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const text = label || t('modelConnection.defaultLabel');
   const selected = items.find((item) => item.id === value);
+  const budgetHint =
+    value === 'local'
+      ? t('modelConnection.localHint')
+      : selected
+        ? [
+            t('modelConnection.budget', {
+              budget: selected.daily_call_budget ?? t('modelConnection.notProvided'),
+            }),
+            selected.daily_calls_remaining != null
+              ? t('modelConnection.remaining', { count: selected.daily_calls_remaining })
+              : '',
+            selected.my_usage?.calls != null
+              ? t('modelConnection.used', { count: selected.my_usage.calls })
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : t('modelConnection.selectHint');
   return (
-    <div className="model-connection-choice">
+    <div className={compact ? 'model-connection-choice compact' : 'model-connection-choice'}>
       <div className="model-connection-label">
         <label>
-          <HelpLabel text={t('modelConnection.help')}>{text}</HelpLabel>
+          {!compact && <HelpLabel text={t('modelConnection.help')}>{text}</HelpLabel>}
           <select
             aria-label={text}
             value={value}
@@ -110,31 +130,28 @@ export function ModelConnectionChoice({
             )}
           </select>
         </label>
+        {compact &&
+          selected?.daily_calls_remaining != null &&
+          selected.daily_call_budget != null && (
+            <span
+              className="model-budget-chip"
+              title={budgetHint}
+              aria-label={budgetHint}
+              role="group"
+            >
+              {t('modelConnection.budgetCompact', {
+                remaining: selected.daily_calls_remaining,
+                budget: selected.daily_call_budget,
+              })}
+            </span>
+          )}
         {onManage && (
           <button type="button" className="text-button" onClick={onManage}>
-            {t('modelConnection.manage')}
+            {t(compact ? 'modelConnection.manageCompact' : 'modelConnection.manage')}
           </button>
         )}
       </div>
-      <p className="muted model-budget">
-        {value === 'local'
-          ? t('modelConnection.localHint')
-          : selected
-            ? [
-                t('modelConnection.budget', {
-                  budget: selected.daily_call_budget ?? t('modelConnection.notProvided'),
-                }),
-                selected.daily_calls_remaining != null
-                  ? t('modelConnection.remaining', { count: selected.daily_calls_remaining })
-                  : '',
-                selected.my_usage?.calls != null
-                  ? t('modelConnection.used', { count: selected.my_usage.calls })
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' ')
-            : t('modelConnection.selectHint')}
-      </p>
+      {!compact && <p className="muted model-budget">{budgetHint}</p>}
     </div>
   );
 }

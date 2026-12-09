@@ -1,3 +1,5 @@
+import { copyTextToClipboard } from './clipboard';
+import { setAssistantSendMode, useAssistantSendMode } from './assistant-send-mode';
 import { McpOnboarding } from './mcp-onboarding';
 import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -574,10 +576,9 @@ function OAuthConnections() {
   if (grants.unsupported && clients.unsupported) return null;
 
   async function copyText(value: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(value);
+    if (await copyTextToClipboard(value)) {
       setNotice(t('oauth.copied', { label }));
-    } catch {
+    } else {
       setError(t('oauth.copyFailed'));
     }
   }
@@ -819,10 +820,9 @@ export function ToolCredentials({ user }: { user: User }) {
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
   async function copyToken() {
-    try {
-      await navigator.clipboard.writeText(token);
+    if (await copyTextToClipboard(token)) {
       setNotice(t('agentSettings.tokenCopied'));
-    } catch {
+    } else {
       setError(t('agentSettings.tokenCopyFailed'));
     }
   }
@@ -965,19 +965,20 @@ export function ToolCredentials({ user }: { user: User }) {
 }
 export function AssistantPreferences() {
   const { t } = useTranslation();
+  const sendMode = useAssistantSendMode();
   const prefs = useWorkspaceResource<{ retention_days: number; chat_max_calls?: number }>(
     '/agent/assistant-preferences',
   );
   const edited = useRef(false);
   const [days, setDays] = useState(30),
-    [chatMaxCalls, setChatMaxCalls] = useState(4),
+    [chatMaxCalls, setChatMaxCalls] = useState(12),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
   useEffect(() => {
     if (prefs.value && !edited.current) {
       setDays(prefs.value.retention_days);
-      setChatMaxCalls(prefs.value.chat_max_calls ?? 4);
+      setChatMaxCalls(prefs.value.chat_max_calls ?? 12);
     }
   }, [prefs.value]);
   async function act(clear = false) {
@@ -1008,6 +1009,13 @@ export function AssistantPreferences() {
     <section className="workspace-card" aria-label={t('agentSettings.historyAriaLabel')}>
       <h2>{t('agentSettings.historyTitle')}</h2>
       <p className="muted">{t('agentSettings.historySubtitle')}</p>
+      <label className="assistant-send-mode">
+        <span>{t('agentSettings.sendShortcut')}</span>
+        <select value={sendMode} onChange={(event) => setAssistantSendMode(event.target.value)}>
+          <option value="enter">{t('agentSettings.sendShortcutEnter')}</option>
+          <option value="mod_enter">{t('agentSettings.sendShortcutModified')}</option>
+        </select>
+      </label>
       <WorkspaceNotice error={error || prefs.error} notice={notice} />
       <div className="workspace-inline">
         <label>
@@ -1031,7 +1039,7 @@ export function AssistantPreferences() {
             aria-label={t('agentSettings.chatMaxCallsAriaLabel')}
             type="number"
             min={1}
-            max={20}
+            max={24}
             value={chatMaxCalls}
             disabled={busy}
             onChange={(e) => {
@@ -1042,7 +1050,7 @@ export function AssistantPreferences() {
         </label>
         <button
           disabled={
-            busy || !prefs.value || days < 1 || days > 365 || chatMaxCalls < 1 || chatMaxCalls > 20
+            busy || !prefs.value || days < 1 || days > 365 || chatMaxCalls < 1 || chatMaxCalls > 24
           }
           onClick={() => void act()}
         >

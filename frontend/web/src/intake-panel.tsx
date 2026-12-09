@@ -30,7 +30,17 @@ type Item = {
 };
 type Items = { items: Item[]; total: number; limit: number; offset: number };
 
-export function IntakePanel() {
+export function IntakePanel({
+  showSettings = true,
+  libraryId,
+  onTotalChange,
+  onOpenSettings,
+}: {
+  showSettings?: boolean;
+  libraryId?: string;
+  onTotalChange?: (total: number) => void;
+  onOpenSettings?: () => void;
+}) {
   const { t } = useTranslation();
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   const [suffixText, setSuffixText] = useState('');
@@ -42,6 +52,7 @@ export function IntakePanel() {
   const [items, setItems] = useState<Items | null>(null);
   const [offset, setOffset] = useState(0),
     [tick, setTick] = useState(0);
+  const [readError, setReadError] = useState('');
   const [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [busy, setBusy] = useState(false);
@@ -54,6 +65,7 @@ export function IntakePanel() {
 
   useEffect(() => {
     const controller = new AbortController();
+    if (!showSettings) return;
     api<Preferences>('/manage/intake/settings', { signal: controller.signal })
       .then((value) => {
         setPreferences(value);
@@ -64,7 +76,7 @@ export function IntakePanel() {
           setPreferencesFeedback({ text: reason.message, error: true });
       });
     return () => controller.abort();
-  }, []);
+  }, [showSettings]);
   useEffect(() => {
     const controller = new AbortController();
     let reading = false;
@@ -74,10 +86,15 @@ export function IntakePanel() {
       try {
         const value = await api<Items>(`/manage/intake/items?limit=20&offset=${offset}`, {
           signal: controller.signal,
+          headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
         });
-        if (!controller.signal.aborted) setItems(value);
+        if (!controller.signal.aborted) {
+          setItems(value);
+          setReadError('');
+          onTotalChange?.(value.total);
+        }
       } catch (reason) {
-        if (!controller.signal.aborted) setError((reason as Error).message);
+        if (!controller.signal.aborted) setReadError((reason as Error).message);
       } finally {
         reading = false;
       }
@@ -88,7 +105,7 @@ export function IntakePanel() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [offset, tick]);
+  }, [offset, tick, onTotalChange, libraryId]);
   function edit(item: Item) {
     const data = { ...item.metadata, ...item.overrides };
     setEditing(item);
@@ -128,6 +145,7 @@ export function IntakePanel() {
     try {
       await api(`/manage/intake/items/${item.id}/${action}`, {
         method: 'POST',
+        headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
         body: JSON.stringify(body),
       });
       setEditing(null);
@@ -157,143 +175,145 @@ export function IntakePanel() {
 
   return (
     <>
-      <section className="management-card" aria-label={t('intakePanel.title')}>
-        <h2>{t('intakePanel.title')}</h2>
-        <p className="muted">{t('intakePanel.description')}</p>
-        <form
-          onInvalidCapture={(event) =>
-            (event.target as HTMLElement).closest('details')?.setAttribute('open', '')
-          }
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (!preferences) return;
-            setSavingPreferences(true);
-            setPreferencesFeedback(undefined);
-            try {
-              setPreferences(
-                await api<Preferences>('/manage/intake/settings', {
-                  method: 'PUT',
-                  body: JSON.stringify({
-                    ...preferences,
-                    ...(preferences.download_policy
-                      ? {
-                          download_policy: {
-                            ...preferences.download_policy,
-                            partial_suffixes: suffixText.split(/[,\s]+/).filter(Boolean),
-                          },
-                        }
-                      : {}),
-                  }),
-                }),
-              );
-              setPreferencesFeedback({ text: t('intakePanel.savedNotice') });
-            } catch (reason) {
-              setPreferencesFeedback({ text: (reason as Error).message, error: true });
-            } finally {
-              setSavingPreferences(false);
+      {showSettings && (
+        <section className="management-card" aria-label={t('intakePanel.title')}>
+          <h2>{t('intakePanel.title')}</h2>
+          <p className="muted">{t('intakePanel.description')}</p>
+          <form
+            onInvalidCapture={(event) =>
+              (event.target as HTMLElement).closest('details')?.setAttribute('open', '')
             }
-          }}
-        >
-          <fieldset disabled={!preferences || savingPreferences} className="intake-settings">
-            <label className="management-checkbox">
-              <input
-                type="checkbox"
-                checked={preferences?.enabled || false}
-                onChange={(event) =>
-                  setPreferences((value) => value && { ...value, enabled: event.target.checked })
-                }
-              />
-              {t('intakePanel.enableAutoImport')}
-            </label>
-            <details className="intake-advanced">
-              <summary>{t('intakePanel.advancedSettings')}</summary>
-              <div className="intake-advanced-fields">
-                <label>
-                  <HelpLabel hint="importInterval">{t('intakePanel.intervalSeconds')}</HelpLabel>
-                  <input
-                    type="number"
-                    min="15"
-                    max="86400"
-                    required
-                    value={preferences?.interval_seconds ?? 60}
-                    onChange={(event) =>
-                      setPreferences(
-                        (value) =>
-                          value && { ...value, interval_seconds: Number(event.target.value) },
-                      )
-                    }
-                  />
-                </label>
-                <label>
-                  <HelpLabel hint="importStable">{t('intakePanel.stableSeconds')}</HelpLabel>
-                  <input
-                    type="number"
-                    min="5"
-                    max="86400"
-                    required
-                    value={preferences?.stable_seconds ?? 120}
-                    onChange={(event) =>
-                      setPreferences(
-                        (value) =>
-                          value && { ...value, stable_seconds: Number(event.target.value) },
-                      )
-                    }
-                  />
-                </label>
-                {preferences?.download_policy && (
-                  <div className="intake-download-options">
-                    <label className="management-checkbox">
-                      <input
-                        type="checkbox"
-                        checked={preferences.download_policy.wait_for_album}
-                        onChange={(event) =>
-                          setPreferences((value) =>
-                            value?.download_policy
-                              ? {
-                                  ...value,
-                                  download_policy: {
-                                    ...value.download_policy,
-                                    wait_for_album: event.target.checked,
-                                  },
-                                }
-                              : value,
-                          )
-                        }
-                      />
-                      {t('intakePanel.waitForAlbum')}
-                    </label>
-                    <label>
-                      <HelpLabel hint="downloadSuffix">
-                        {t('intakePanel.downloadSuffixes')}
-                      </HelpLabel>
-                      <input
-                        required
-                        value={suffixText}
-                        maxLength={300}
-                        onChange={(event) => setSuffixText(event.target.value)}
-                      />
-                    </label>
-                    <p className="muted">{t('intakePanel.downloadNotice')}</p>
-                  </div>
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!preferences) return;
+              setSavingPreferences(true);
+              setPreferencesFeedback(undefined);
+              try {
+                setPreferences(
+                  await api<Preferences>('/manage/intake/settings', {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                      ...preferences,
+                      ...(preferences.download_policy
+                        ? {
+                            download_policy: {
+                              ...preferences.download_policy,
+                              partial_suffixes: suffixText.split(/[,\s]+/).filter(Boolean),
+                            },
+                          }
+                        : {}),
+                    }),
+                  }),
+                );
+                setPreferencesFeedback({ text: t('intakePanel.savedNotice') });
+              } catch (reason) {
+                setPreferencesFeedback({ text: (reason as Error).message, error: true });
+              } finally {
+                setSavingPreferences(false);
+              }
+            }}
+          >
+            <fieldset disabled={!preferences || savingPreferences} className="intake-settings">
+              <label className="management-checkbox">
+                <input
+                  type="checkbox"
+                  checked={preferences?.enabled || false}
+                  onChange={(event) =>
+                    setPreferences((value) => value && { ...value, enabled: event.target.checked })
+                  }
+                />
+                {t('intakePanel.enableAutoImport')}
+              </label>
+              <details className="intake-advanced">
+                <summary>{t('intakePanel.advancedSettings')}</summary>
+                <div className="intake-advanced-fields">
+                  <label>
+                    <HelpLabel hint="importInterval">{t('intakePanel.intervalSeconds')}</HelpLabel>
+                    <input
+                      type="number"
+                      min="15"
+                      max="86400"
+                      required
+                      value={preferences?.interval_seconds ?? 60}
+                      onChange={(event) =>
+                        setPreferences(
+                          (value) =>
+                            value && { ...value, interval_seconds: Number(event.target.value) },
+                        )
+                      }
+                    />
+                  </label>
+                  <label>
+                    <HelpLabel hint="importStable">{t('intakePanel.stableSeconds')}</HelpLabel>
+                    <input
+                      type="number"
+                      min="5"
+                      max="86400"
+                      required
+                      value={preferences?.stable_seconds ?? 120}
+                      onChange={(event) =>
+                        setPreferences(
+                          (value) =>
+                            value && { ...value, stable_seconds: Number(event.target.value) },
+                        )
+                      }
+                    />
+                  </label>
+                  {preferences?.download_policy && (
+                    <div className="intake-download-options">
+                      <label className="management-checkbox">
+                        <input
+                          type="checkbox"
+                          checked={preferences.download_policy.wait_for_album}
+                          onChange={(event) =>
+                            setPreferences((value) =>
+                              value?.download_policy
+                                ? {
+                                    ...value,
+                                    download_policy: {
+                                      ...value.download_policy,
+                                      wait_for_album: event.target.checked,
+                                    },
+                                  }
+                                : value,
+                            )
+                          }
+                        />
+                        {t('intakePanel.waitForAlbum')}
+                      </label>
+                      <label>
+                        <HelpLabel hint="downloadSuffix">
+                          {t('intakePanel.downloadSuffixes')}
+                        </HelpLabel>
+                        <input
+                          required
+                          value={suffixText}
+                          maxLength={300}
+                          onChange={(event) => setSuffixText(event.target.value)}
+                        />
+                      </label>
+                      <p className="muted">{t('intakePanel.downloadNotice')}</p>
+                    </div>
+                  )}
+                </div>
+              </details>
+              <div className="intake-buttons">
+                <button className="primary" aria-busy={savingPreferences}>
+                  {t(savingPreferences ? 'musicLibraries.saving' : 'intakePanel.saveSettings')}
+                </button>
+                {preferencesFeedback && (
+                  <span
+                    className={preferencesFeedback.error ? 'error' : 'muted'}
+                    role={preferencesFeedback.error ? 'alert' : 'status'}
+                  >
+                    {preferencesFeedback.text}
+                  </span>
                 )}
               </div>
-            </details>
-            <div className="intake-buttons">
-              <button className="primary" aria-busy={savingPreferences}>
-                {t(savingPreferences ? 'musicLibraries.saving' : 'intakePanel.saveSettings')}
-              </button>
-              {preferencesFeedback && (
-                <span
-                  className={preferencesFeedback.error ? 'error' : 'muted'}
-                  role={preferencesFeedback.error ? 'alert' : 'status'}
-                >
-                  {preferencesFeedback.text}
-                </span>
-              )}
-            </div>
-          </fieldset>
-        </form>
-      </section>
+            </fieldset>
+          </form>
+        </section>
+      )}
       <section className="management-card" aria-label={t('intakePanel.reviewSectionAria')}>
         <div className="management-section-heading">
           <div>
@@ -302,14 +322,19 @@ export function IntakePanel() {
             </h2>
             <p className="muted">{t('intakePanel.reviewDescription')}</p>
           </div>
-          <button disabled={busy} onClick={() => setTick((value) => value + 1)}>
-            {t('intakePanel.refreshReview')}
-          </button>
+          <div className="toolbar-actions">
+            {onOpenSettings && (
+              <button onClick={onOpenSettings}>{t('organizeIntake.settings')} ↗</button>
+            )}
+            <button disabled={busy} onClick={() => setTick((value) => value + 1)}>
+              {t('intakePanel.refreshReview')}
+            </button>
+          </div>
         </div>
         {notice && <p role="status">{notice}</p>}
-        {error && (
+        {(error || readError) && (
           <p className="error" role="alert">
-            {error}
+            {error || readError}
           </p>
         )}
         {items?.items.length === 0 && <p className="muted">{t('intakePanel.emptyList')}</p>}

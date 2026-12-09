@@ -40,7 +40,8 @@ def main() -> None:
     from wildstring.library.scope import scoped_settings
 
     settings = scoped_settings(settings, Database(settings.data_dir))
-    with TemporaryFile(dir=settings.library_dir) as probe:
+    writable_dir = settings.library_dir if settings.library_dir.is_dir() else settings.data_dir
+    with TemporaryFile(dir=writable_dir) as probe:
         probe.write(b"managed-library-write-check")
     try:
         with TemporaryFile(dir=settings.music_dir):

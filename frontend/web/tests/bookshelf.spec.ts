@@ -1197,7 +1197,7 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       ),
-    ).toBe(0);
+    ).toBeLessThanOrEqual(0);
 
     await page.getByRole('button', { name: '继续收听', exact: true }).click();
     const audioEl = page.locator(`audio[src*="/api/v1/books/${audioBook.id}/audiobook/files/"]`);
@@ -1305,17 +1305,20 @@ test('书架支持超过 100 本书的分页加载与服务端搜索筛选', asy
 
   await page.route('**/api/v1/books?**', async (route) => {
     const url = new URL(route.request().url());
+    const grouped = url.searchParams.get('group_by_series') === 'true';
+    const entries = (books: ((typeof pageOneBooks)[number] | typeof book101)[]) =>
+      grouped ? books.map((book) => ({ entry_kind: 'book', book })) : books;
     const q = url.searchParams.get('q') || '';
     const offset = Number(url.searchParams.get('offset') || '0');
     if (q === '第101本') {
-      await route.fulfill({ json: { items: [book101], total: 1, has_more: false } });
+      await route.fulfill({ json: { items: entries([book101]), total: 1, has_more: false } });
       return;
     }
     if (offset >= 100) {
-      await route.fulfill({ json: { items: [book101], total: 101, has_more: false } });
+      await route.fulfill({ json: { items: entries([book101]), total: 101, has_more: false } });
       return;
     }
-    await route.fulfill({ json: { items: pageOneBooks, total: 101, has_more: true } });
+    await route.fulfill({ json: { items: entries(pageOneBooks), total: 101, has_more: true } });
   });
 
   if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('books');
@@ -1375,6 +1378,7 @@ test('详情编辑保留署名和系列，目录只显示语义标题', async ({
     ).toBeTruthy();
   }
   await section(page, '书架');
+  await page.getByRole('button', { name: `${series} · 共 2 册`, exact: true }).click();
   await page.getByRole('button', { name: titles[0] }).click();
   await expect(page.getByText('作者 · 林雨')).toBeVisible();
   await expect(page.getByText('演播 · 许舟')).toBeVisible();

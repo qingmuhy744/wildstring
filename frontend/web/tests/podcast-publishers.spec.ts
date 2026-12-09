@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { login, section, podcastCatalog } from './helpers';
+import { captureThemes, login, section, podcastCatalog } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PUBLISHERS !== '1', 'Run make test-publisher-web.');
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -38,7 +38,7 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   await open(page, 'radio-test', '午后广播测试');
   await page.getByRole('button', { name: '确认出品方', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '出品方归属', exact: true });
-  await expect(dialog).toContainText('来源作者：野弦测试');
+  await expect(dialog).toContainText('来源作者：撒野测试');
   const name = `聚合测试-${info.project.name}`;
   await dialog.getByLabel('出品方名称', { exact: true }).fill(name);
   await page.screenshot({
@@ -89,7 +89,36 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   await expect(page).toHaveURL(`/?view=podcasts&publisher=${publisher.id}`);
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
   await expect(page.locator('.podcast-meta-card')).toHaveCount(0);
+  // Review the publisher and show headers with the same notification trigger.
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: 'system' }));
+  });
+  const bell = page.getByRole('button', { name: '通知中心', exact: true });
+  const header = page.locator('.podcasts-header');
+  const assertHeader = async (name: string) => {
+    for (const size of [
+      { width: 1360, height: 900 },
+      { width: 1024, height: 720 },
+    ]) {
+      await page.setViewportSize(size);
+      await expect(header).toHaveCSS('padding-right', '56px');
+      const bellBox = (await bell.boundingBox())!;
+      for (const action of await header.getByRole('button').all()) {
+        const box = (await action.boundingBox())!;
+        expect(box.x + box.width).toBeLessThanOrEqual(bellBox.x - 10);
+      }
+      await captureThemes(page, header, info, `context-${size.width}-${name}`, { viewport: true });
+      await bell.click();
+      const notifications = page.getByRole('region', { name: '通知中心', exact: true });
+      await expect(notifications).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('Escape');
+      await expect(notifications).toBeHidden();
+    }
+  };
+  await assertHeader('podcast-publisher');
   await open(page, 'publisher-second', '同出品方节目测试');
+  await assertHeader('podcast-detail');
+  await page.setViewportSize({ width: 1360, height: 900 });
   await page.getByRole('button', { name: '修改出品方归属', exact: true }).click();
   await page.screenshot({ path: `../../artifacts/publisher-editor-dark-${info.project.name}.png` });
   await dialog.getByLabel('选择出品方', { exact: true }).selectOption('new');

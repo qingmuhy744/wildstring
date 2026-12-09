@@ -55,13 +55,12 @@ class PlaylistStore:
             ).fetchone()[0]
         if count == 1:
             return
-        library_id = self.library.default_library_id()
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
                 "SELECT id FROM playlists WHERE user_id=? AND kind='favorites' "
-                "ORDER BY (library_id=?) DESC, created_at ASC, id ASC",
-                (self.user_id, library_id),
+                "ORDER BY created_at ASC, id ASC",
+                (self.user_id,),
             ).fetchall()
             if rows:
                 if len(rows) > 1:
@@ -72,12 +71,9 @@ class PlaylistStore:
                 return
             connection.execute(
                 """INSERT OR IGNORE INTO playlists
-                (id, library_id, name, kind, created_at, updated_at, user_id) VALUES (?, ?, '♥ 我喜欢', 'favorites', ?, ?, ?)""",
+                (id, library_id, name, kind, created_at, updated_at, user_id) VALUES (?, NULL, '♥ 我喜欢', 'favorites', ?, ?, ?)""",
                 (
-                    "favorites-"
-                    + library_id
-                    + ("" if self.user_id == "admin" else "-" + self.user_id),
-                    library_id,
+                    f"favorites-{self.user_id}",
                     now(),
                     now(),
                     self.user_id,
@@ -215,7 +211,7 @@ class PlaylistStore:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     playlist_id,
-                    self.library.default_library_id(),
+                    None,
                     body.name,
                     body.kind,
                     body.definition.model_dump_json(exclude_none=True) if body.definition else None,

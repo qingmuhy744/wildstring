@@ -2,14 +2,15 @@ import './recommendations.css';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { api, eventId, artist, time, type Playlist, type Track, type User } from './api';
+import { api, ApiError, eventId, artist, time, type Playlist, type Track, type User } from './api';
 import { Cover } from './cover';
 import { Icon } from './icons';
 import { FavoriteButton, type Favorites } from './favorites';
 import { RowMenu } from './row-menu';
 import { RecommendationLyricsDialog, RecommendationPlaylistDialog } from './recommendation-dialogs';
 import type { Player } from './player';
-import { SyncModeControl } from './playback-sync';
+import { episodeId } from './podcast-progress';
+import type { MusicLibrary } from './music-libraries';
 import { modeNames, musicWindow, type PlaybackMode } from './playback-state';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
 import { RecommendationPreferencesForm, RecommendationSources } from './recommendation-preferences';
@@ -298,7 +299,11 @@ export function Discover({
   onConnections,
   playlists,
   onOpenAlbum,
+  owner,
+  onOpenMusicLibraries,
 }: {
+  owner: boolean;
+  onOpenMusicLibraries: () => void;
   player: Player;
   favorites: Favorites;
   onSaved: (list: Playlist) => void;
@@ -309,6 +314,34 @@ export function Discover({
   const { t, i18n } = useTranslation();
   const connections = useModelConnections();
   const [section, setSection] = useState('daily');
+  const [libraryState, setLibraryState] = useState<'loading' | 'empty' | 'available' | 'error'>(
+    'loading',
+  );
+  const [libraryRevision, setLibraryRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<MusicLibrary[]>('/libraries', { signal: controller.signal })
+      .then((items) => {
+        if (!controller.signal.aborted) setLibraryState(items.length ? 'available' : 'empty');
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted)
+          setLibraryState(
+            reason instanceof ApiError && reason.status === 404 ? 'available' : 'error',
+          );
+      });
+    return () => controller.abort();
+  }, [libraryRevision]);
+  useEffect(() => {
+    const update = () => setLibraryRevision((value) => value + 1);
+    window.addEventListener('wildstring:libraries-updated', update);
+    window.addEventListener('wildstring:library-access-changed', update);
+    return () => {
+      window.removeEventListener('wildstring:libraries-updated', update);
+      window.removeEventListener('wildstring:library-access-changed', update);
+    };
+  }, []);
+
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState(new Set<string>());
   const [playlistTracks, setPlaylistTracks] = useState<Track[] | null>(null);
@@ -376,6 +409,7 @@ export function Discover({
   }
 
   useEffect(() => {
+    if (libraryState !== 'available') return;
     const controller = new AbortController();
     setError('');
     void api<Preferences>('/recommendations/preferences', { signal: controller.signal })
@@ -395,7 +429,7 @@ export function Discover({
           setError(reason instanceof Error ? reason.message : t('discover.messages.loadError'));
       });
     return () => controller.abort();
-  }, [refresh]);
+  }, [refresh, libraryState]);
   async function action(labelKey: string, fn: () => Promise<void>) {
     if (pending.current) return;
     pending.current = true;
@@ -470,6 +504,7 @@ export function Discover({
       } else
         result = await api<Discovery>('/ai/discover', {
           method: 'POST',
+          timeoutMs: 0,
           body: JSON.stringify({
             prompt,
             limit: 30,
@@ -489,6 +524,56 @@ export function Discover({
       details.open = true;
       details.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
+  }
+  const tabs = (
+    <div
+      className="discovery-sections workspace-tabs"
+      role="group"
+      aria-label={t('discover.tabs.aria')}
+    >
+      <button aria-pressed={section === 'daily'} onClick={() => setSection('daily')}>
+        {t('discover.tabs.daily')}
+      </button>
+      <button aria-pressed={section === 'rankings'} onClick={() => setSection('rankings')}>
+        {t('discover.tabs.rankings')}
+      </button>
+      <button aria-pressed={section === 'external'} onClick={() => setSection('external')}>
+        {t('discover.tabs.external')}
+      </button>
+    </div>
+  );
+  if (libraryState !== 'available') {
+    return (
+      <section className="completion-page music-discovery" aria-label={t('discover.aria')}>
+        <header className="discovery-hero">
+          <h1>{t('discover.title')}</h1>
+        </header>
+        {tabs}
+        {section === 'rankings' ? (
+          <ListeningRankings player={player} favorites={favorites} />
+        ) : libraryState === 'loading' ? (
+          <p className="workspace-empty" role="status">
+            {t('discover.daily.preparing')}
+          </p>
+        ) : libraryState === 'error' ? (
+          <p className="error" role="alert">
+            {t('organizeIntake.loadMusicFailed')}{' '}
+            <button onClick={() => setLibraryRevision((value) => value + 1)}>
+              {t('discover.reload')}
+            </button>
+          </p>
+        ) : (
+          <div className="workspace-empty">
+            <p>{t(owner ? 'organizeIntake.noMusicOwner' : 'organizeIntake.noMusicMember')}</p>
+            {owner && (
+              <button className="primary" onClick={onOpenMusicLibraries}>
+                {t('organizeIntake.manageMusic')}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+    );
   }
   return (
     <section className="completion-page music-discovery" aria-label={t('discover.aria')}>
@@ -619,21 +704,7 @@ export function Discover({
           </div>
         )}
       </details>
-      <div
-        className="discovery-sections workspace-tabs"
-        role="group"
-        aria-label={t('discover.tabs.aria')}
-      >
-        <button aria-pressed={section === 'daily'} onClick={() => setSection('daily')}>
-          {t('discover.tabs.daily')}
-        </button>
-        <button aria-pressed={section === 'rankings'} onClick={() => setSection('rankings')}>
-          {t('discover.tabs.rankings')}
-        </button>
-        <button aria-pressed={section === 'external'} onClick={() => setSection('external')}>
-          {t('discover.tabs.external')}
-        </button>
-      </div>
+      {tabs}
       <div hidden={section !== 'daily'}>
         <div className="daily-hero">
           <DailyMosaic tracks={daily?.items.slice(0, 4).map((item) => item.track) ?? []} />
@@ -685,6 +756,7 @@ export function Discover({
                   setDaily(
                     await api<Daily>('/recommendations/daily/refresh', {
                       method: 'POST',
+                      timeoutMs: 0,
                       body: JSON.stringify(
                         Array.isArray(preferences?.sources)
                           ? {
@@ -871,6 +943,12 @@ export function Devices({ player, user }: { player: Player; user: User }) {
     [busy, setBusy] = useState(''),
     [message, setMessage] = useState('');
   const request = useRef(false);
+  const containsPodcast = Boolean(
+    episodeId(player.current?.id) ||
+    player.current?.podcast_id ||
+    player.queue.some((track) => episodeId(track.id) || track.podcast_id),
+  );
+  const canShareMusicQueue = Boolean(player.current) && player.queue.length > 0 && !containsPodcast;
   const deviceId = useRef('');
   if (!deviceId.current) {
     const key = `wildstring:device:${user.id}`;
@@ -906,7 +984,6 @@ export function Devices({ player, user }: { player: Player; user: User }) {
     <section className="completion-page" aria-label={t('discoverPage.devices.ariaLabel')}>
       <h1>{t('discoverPage.devices.title')}</h1>
       <p className="muted">{t('discoverPage.devices.description')}</p>
-      <SyncModeControl userId={user.id} />
       <div className="management-card">
         <h2>{t('discoverPage.devices.sharedTitle')}</h2>
         <p>
@@ -940,7 +1017,7 @@ export function Devices({ player, user }: { player: Player; user: User }) {
             {t('discoverPage.devices.readLatest')}
           </button>
           <button
-            disabled={!!busy || !snapshot || !player.current}
+            disabled={!!busy || !snapshot || !canShareMusicQueue}
             onClick={() =>
               void run(t('discoverPage.devices.sharing'), async () => {
                 const result = await api<SharedPlayback>('/playback/state', {
@@ -996,6 +1073,7 @@ export function Devices({ player, user }: { player: Player; user: User }) {
             {t('discoverPage.devices.continueHere')}
           </button>
         </div>
+        {containsPodcast && <p className="muted">{t('organizeIntake.podcastShareHint')}</p>}
       </div>
       <p role="status">{busy || message}</p>
     </section>

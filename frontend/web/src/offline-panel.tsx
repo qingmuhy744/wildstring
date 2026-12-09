@@ -87,7 +87,9 @@ export function OfflinePanel({
   }
   return (
     <section className="completion-page offline-page" aria-label={t('offlinePanel.ariaLabel')}>
-      <h1>{t('offlinePanel.title')}</h1>
+      <header className="offline-heading">
+        <h1>{t('offlinePanel.title')}</h1>
+      </header>
       {!loading && (!error || records.length > 0) && (
         <p className="muted">
           {t('offlinePanel.storageUsage', {

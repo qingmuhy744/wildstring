@@ -35,9 +35,9 @@
 - `lyrics`：歌词候选选用草案（`{candidate_id,...}`）
 - `book_curation`：书目元数据、章节批量变更及待确认文本处置。支持 `books:write` 的账号可操作自己的草案，与当前音乐库无关。
 
-草案字段：`id,kind,title,payload,evidence,status:pending|approved|applied|rejected,version,approved_version,created_at,updated_at,result,trace_id`。`result` 为对象或 null；客户端必须接受显式 null。列表待处理（pending/approved）优先，其余按 updated_at 倒序；按 status 过滤时也按最近处理时间排列。Android 默认待处理视图，已应用/已拒绝自动进入处理记录；Web 既有已应用/已拒绝视图保留。共享曲库修改（元数据、封面、歌词、导入项）仅管理员可创建和应用。证据为 `{source,summary,url?}`，最多 20 项。元数据更新合并既有人工覆盖，不清空无关修改。
+草案字段：`id,kind,title,payload,evidence,status:pending|approved|applied|rejected,version,approved_version,created_at,updated_at,result,trace_id`。`result` 为对象或 null；客户端必须接受显式 null。列表待处理（pending/approved）优先，其余按 updated_at 倒序；按 status 过滤时也按最近处理时间排列。Android 默认待处理视图，已应用/已拒绝自动进入处理记录；Web 既有已应用/已拒绝视图保留。共享曲库修改（元数据、封面、歌词、导入项）仅管理员可创建和应用。证据为 `{source,summary,url?}`，最多 20 项。来源链接须为 HTTPS，空串和纯空白按未提供处理。`book_curation` 的 payload 仅接受 `book_id`、`state_digest`、`metadata`、`chapters`、`skipped_files`，其中两份列表传 null 按空列表处理。元数据更新合并既有人工覆盖，不清空无关修改。
 
-`PATCH /drafts/{id} {version,title?,payload?,evidence?}` 修改后回到 pending 并清除批准；已应用不可修改。`POST /drafts/{id}/approve {version}` 只能从站内 Cookie 批准当前具体版本；`POST /drafts/{id}/reject {version}`；`POST /drafts/{id}/apply {version,idempotency_key}` 返回草案（result 包含 playlist_id 或 track_id）。重复同幂等键返回原结果；其他对象版本过期 409。应用、审计、事件、站内通知一个事务。书目草案结果提供 `book_id` 和 `library_id`，批准或通过 `/accept` 接受时须传回 `preview_digest`。单书 AI 整理入口提交的草案先保留为待确认。
+`PATCH /drafts/{id} {version,title?,payload?,evidence?}` 修改后回到 pending 并清除批准；已应用不可修改。`POST /drafts/{id}/approve {version}` 只能从站内 Cookie 批准当前具体版本；`POST /drafts/{id}/reject {version}`；`POST /drafts/{id}/apply {version,idempotency_key}` 返回草案（result 包含 playlist_id 或 track_id）。重复同幂等键返回原结果；其他对象版本过期 409。应用、审计、事件、站内通知一个事务。书目草案结果提供 `book_id` 和 `library_id`，批准或通过 `/accept` 接受时须传回 `preview_digest`。单书 AI 整理入口提交的草案先保留为待确认。同一用户针对同一 `book_id` 成功应用一份 `book_curation` 草案后，同事务将本人其它 `state_digest` 已过期的 `pending`/`approved` 书目草案自动归档为 `rejected`（`result` 含 `superseded_by` 与 `reason:"book_state_changed"`），将其未读 `draft.pending` 通知标为已读，并在存在归档项时于已应用草案 `result` 返回 `superseded_draft_ids`；手工修改书目等外部变更导致的过期仍返回 409 `book_curation_conflict`。
 
 ## 通知
 
@@ -63,11 +63,29 @@ Web／Android 默认仅显示未读通知，已读通知保留在「已读记录
 
 `GET /endpoint-policy` 管理员读取；`PUT /endpoint-policy {allowed_hosts:[域名/IP],allow_private:false}` 管理员设置个人连接允许的精确端点；私网需显式 allow_private 和主机允许。管理员自己的连接可以配置局域网。`GET /connections` 只包含本人连接和显式共享实例连接。`POST /connections {name,scope:personal|instance,base_url,model,api_key?,timeout:30,shared:false,background_allowed:false,daily_call_budget:100,enabled:true}`；`PATCH /connections/{id}` 同字段加 version；`DELETE /connections/{id}`；`POST /connections/{id}/test {}` 返回文本/工具能力及检测时间。仅管理员可创建 instance/shared。字段 `id,name,scope,base_url,model,timeout,shared,background_allowed,daily_call_budget,enabled,has_api_key,version,capabilities,created_at`。不返回密钥。
 
-`GET /conversations`；`POST /conversations {title?:"新对话",connection_id?:null}`（空或 `local` 为本地检索；不自动选择付费连接）；`GET /conversations/{id}` 包含 messages；`DELETE /conversations/{id}`；`POST /conversations/{id}/messages {content,connection_id?:null,max_calls:4}` 同步有界多轮（客户端先显示发送状态，断连后 GET 恢复）；省略 connection_id 才沿用会话连接，显式 null 或 `local` 切换为本地模式，绝不自动更换付费路径。响应完整 conversation，messages 含 `{id,role:user|assistant,content,created_at,run_id}`，runs 含 `{id,status,connection_id,error_code,tool_calls,draft_ids,trace_id}`。运行固定连接版本，最多 8 次模型调用，每次最多 8 个工具调用；只能调用读工具和创建草案，不能批准或应用。显式选择本地模式时标记 local_fallback；模型请求失败标记 failed，不自动更换连接，本地找歌仍可单独使用。`DELETE /conversations` 清除本人历史。`GET/PUT /assistant-preferences {retention_days:30}`，保留范围 1–365 天。
+`GET /conversations`；`POST /conversations {title?:"新对话",connection_id?:null}`（空或 `local` 为本地检索；不自动选择付费连接）；`GET /conversations/{id}` 包含 messages；`DELETE /conversations/{id}`；`POST /conversations/{id}/messages {content,connection_id?:null,max_calls?}` 同步有界多轮（客户端先显示发送状态，断连后 GET 恢复）；省略 connection_id 才沿用会话连接，显式 null 或 `local` 切换为本地模式，绝不自动更换付费路径。响应完整 conversation，messages 含 `{id,role:user|assistant,content,created_at,run_id}`，runs 含 `{id,status,connection_id,error_code,tool_calls,draft_ids,trace_id}`。运行固定连接版本，每次运行允许 1–24 次模型调用，发送和重试省略 max_calls 时使用账号偏好 chat_max_calls（默认 12）。运行总时长预算为 180 秒与连接超时两倍中的较大值；每次模型调用最多可请求 8 个工具；只能调用读工具和创建草案，不能批准或应用。显式选择本地模式时标记 local_fallback；模型请求失败标记 failed，不自动更换连接，本地找歌仍可单独使用。`DELETE /conversations` 清除本人历史。`GET/PUT /assistant-preferences {retention_days:30,chat_max_calls:12}`，保留范围 1–365 天。
 
 `PATCH /conversations/{id} {title}` 修改本人对话名称，首尾空白会去除，长度 1–200；消息、所选连接和草案不变。对话列表提供改名和逐条删除，删除前需用户确认。删除正在生成回复的对话返回 `409 conversation_busy`；删除会清理该对话消息和运行记录，已有草案和业务对象独立保留。
 
-聊天使用最近 19 条历史消息及本次提问，系统指令独立保留；单轮工具结果只参与该轮模型循环。保留天数控制数据库清理，不代表全部历史都会送给模型。在 `max_calls` 内预留最后一次调用直接生成回答（`tool_choice=none`），不追加付费调用；提供方忽略该要求时不再执行工具。对话上下文摘要、本人显式长期记忆及受控联网检索配置见下方 `0.5.0 助手扩展`。
+`POST /conversations/{id}/runs/{run_id}/retry {connection_id?,max_calls?,locale?}` 重试本人对话中的失败或中断轮次，返回完整会话。原提问保留在原位，新运行和助手回复替换旧失败记录，已有草案保留。运行不存在返回 `404 ai_run_not_found`，对话正在生成返回 `409 conversation_busy`，运行状态不可重试或缺少原提问返回 `409 ai_run_not_retryable`。
+
+发送与重试默认返回同步 JSON。请求指定 `Accept: text/event-stream` 或 `?stream=1` 时，服务端先校验权限、会话、连接和并发状态，错误沿用标准 HTTP JSON。建单后由后台执行并落盘，客户端断开连接时运行继续。SSE 响应带 `Cache-Control: no-cache` 和 `X-Accel-Buffering: no`，空闲时默认每 15 秒发送 `: ping` 注释。
+
+`GET /conversations/{id}/runs/{run_id}/events?after_seq=0` 只允许会话所属账号读取。缓冲保留最近 100 条事件和有限的完结窗口，重连补发序号大于 `after_seq` 的事件。已清理的完结运行直接发送含数据库快照的 `run.finished`。运行事件暂不可用时可通过 `GET /conversations/{id}` 轮询。
+
+每个事件携带递增的 `seq` 和 `run_id`，其余字段如下。
+
+| SSE 事件 | 字段与含义 |
+| --- | --- |
+| `run.started` | `message_id, conversation_id, trace_id, max_calls, started_at` |
+| `step` | `step`，按 `step.id` 更新 |
+| `thought` | `step_id, text`，当前步骤思考摘要的完整快照 |
+| `delta` | `message_id, text`，当前正文预览的完整快照 |
+| `run.finished` | `status, conversation`，最终会话快照 |
+
+各运行返回 `created_at`、`updated_at` 和 `steps`（历史记录默认 `[]`）。步骤包含 `id, kind, status, started_at`，可附带 `round, max_rounds, tool_name, summary, count, draft_id, error_code, elapsed_ms`。`kind` 为 `model | tool | retry | draft | thought`，`status` 为 `running | done | error`。最多保留 48 步、16 KiB JSON，过量时优先保留首末、错误和草案节点；运行中的会话查询使用内存快照。步骤工具数据只采用脱敏计数和草案引用。支持的模型思考摘要经过密钥检查、尾部扣留及敏感文本过滤，并单独保存在步骤中。
+
+聊天使用最近 19 条历史消息及本次提问，系统指令独立保留；单轮工具结果只参与该轮模型循环。保留天数控制数据库清理，不代表全部历史都会送给模型。在 `max_calls` 内预留最后一次调用直接生成回答（`tool_choice=none`），不追加付费调用；提供方在收尾轮附带工具调用时，忽略这些调用并保留有效正文（非空且最多 16,000 字符）；没有有效正文则以 429 `ai_run_budget_exhausted` 结束。对话上下文摘要、本人显式长期记忆及受控联网检索配置见下方 `0.5.0 助手扩展`。
 
 ## 安全和运行边界
 
@@ -122,3 +140,11 @@ remote + headers + oauth=false，Antigravity 使用 serverUrl + headers 占位�
 - **动态与静态客户端**：`POST /oauth/register`（RFC 7591，按 IP 限流并自动清理未授权超期注册；支持 1–16 条精确回调地址，仅允许 `https://` 与 RFC 8252 回环 `http://127.0.0.1|localhost|[::1]`）；同时提供需登录的 `GET/POST/DELETE /api/v1/oauth/clients` 供手动创建静态 `client_id` / `client_secret`。
 - **浏览器授权确认**：`GET /oauth/authorize` 渲染 Web 授权确认页（复用现有 `SameSite=Strict` 会话 Cookie 与登录流），经 `POST /api/v1/oauth/authorize/context` 与 `POST /api/v1/oauth/authorize/decision`（均需 `X-Wildstring-Client`）核验客户端、回调地址、PKCE `S256`、`resource`（RFC 8707）及账号权限上限，签发 60 秒单次授权码。
 - **换票、轮换与吊销**：`POST /oauth/token` 支持 `authorization_code`（强制 PKCE `S256`、重放检测并吊销关联授权）与 `refresh_token`（30 天滚动轮换、重放检测并吊销整条授权、仅允许缩小 scope、实时重检账号启用状态与角色上限），签发 1 小时有效 `ws_…` 访问令牌（`agent_credentials.oauth_grant_id` 关联对应授权，不混入手工 PAT 列表）；`POST /oauth/revoke`（RFC 7009）与 `GET/DELETE /api/v1/oauth/grants` 支持客户端或站内一键撤销。
+
+## 多书 AI 整理
+
+`book_curation_batch` 使用 `payload: {"items":[...]}`，每项沿用 `book_curation` 的字段，接受 1–50 项。书目 ID 和待确认文件 ID 在整批内唯一。服务端生成逐书预览与状态摘要。批准或接受须提供 `preview_digest`，自动应用策略不支持此类型。应用前按书库 ID 升序获取写锁，在同一事务核对全部状态摘要和各库合并后的忽略规则上限。任何摘要失配返回 409 `book_curation_conflict`。成功后 `result` 包含 `book_ids` 和 `library_ids`，所有书目均写入审计，本地书目导出便携侧车。单书和整批应用均会归档同一用户涉及已更新书目的失效草案，并标记其待确认通知为已读。整批通知仅当用户仍可访问全部涉及书库时可见。
+
+`POST /api/v1/agent/book-libraries/{library_id}/curate-batch` 需要 Cookie 会话和客户端标头。请求字段为 `mode`、`book_ids?`、`seed_book_ids?`、`connection_id?`、`max_calls?`（1–24，默认 8）、`instructions?`（最多 1000 字符）和 `locale?`（`zh-CN`、`zh`、`en`，默认 `zh-CN`）。`scan` 模式要求 `books:manage_libraries` 与 `drafts:write`，用种子 ID 扩展邻近书目后最多筛出 30 个疑点；无种子时筛查整库。无疑点返回 200 `skipped_clean`，`job_id=null`、`candidate_count=0`、`draft_ids=[]`，且不调用模型。`selection` 模式要求 `books:write` 与 `drafts:write`，并提交 1–50 个当前书库的书目 ID。
+
+需要模型时先校验连接，省略连接 ID 时使用最近创建且已启用的可访问连接。成功启动后返回 202，含 `job_id,library_id,mode,status,candidate_count,draft_ids,summary,error_code,tool_calls,trace_id`。模型获得脱敏的公开元数据、相对文件线索、疑点及系列参考书。若在 `max_calls >= 2` 的最后一轮仍未生成草案，系统会附加收敛提醒，请模型直接调用 `create_draft` 或说明无需改动；超出轮数或等待时限会以 `failed` 结束，分别返回 `ai_run_budget_exhausted` 或 `ai_run_time_budget_exhausted`。草案仅限本库已观测状态的书目，均需人工确认。`GET /api/v1/agent/book-curation-jobs/{job_id}` 返回相同结构，可轮询 `running`、`completed` 或 `failed`；其他用户或未知任务返回 404 `book_curation_job_not_found`。任务存于进程内，保留最近 200 条已结束记录。

@@ -274,11 +274,6 @@ class MusicImporter:
                 )
                 connection.execute("DELETE FROM user_library_access WHERE library_id=?", (old[0],))
                 connection.execute("UPDATE libraries SET enabled=0 WHERE id=?", (old[0],))
-                connection.execute(
-                    "UPDATE libraries SET is_default=1 WHERE id=? AND EXISTS(SELECT 1 FROM libraries WHERE id=? AND is_default=1)",
-                    (new, old[0]),
-                )
-                connection.execute("UPDATE libraries SET is_default=0 WHERE id=?", (old[0],))
             rows = connection.execute(
                 """SELECT t.id, t.album, t.album_artists, i.target_path FROM tracks t
                 JOIN imported_files i ON i.source_path=t.path

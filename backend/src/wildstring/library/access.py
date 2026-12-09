@@ -13,6 +13,7 @@ from wildstring.library.scope import (
     LibraryContext,
     allowed_ids,
     current_library,
+    first_visible_library,
     object_library,
     object_source,
     references,
@@ -31,7 +32,18 @@ EXEMPT_PREFIXES = (
     "remote-storage",
     "site-access",
     "manage/access",
+    "manage/diagnostics",
+    "manage/source-plugins",
+    "manage/transcoding",
+    "lastfm",
     "settings",
+)
+EXACT_EXEMPT_PATHS = frozenset(
+    {
+        "/api/v1/manage/providers",
+        "/api/v1/manage/providers/network-test",
+        "/api/v1/manage/providers/sources",
+    }
 )
 BROWSING_PREFIXES = (
     "tracks",
@@ -43,12 +55,15 @@ BROWSING_PREFIXES = (
     "listening",
     "playback",
     "recommendations",
+    "scans",
     "agent",
     "ai",
 )
 
 
 def _outside_music_scope(path: str) -> bool:
+    if path in EXACT_EXEMPT_PATHS:
+        return True
     if any(path.startswith("/api/v1/" + prefix) for prefix in EXEMPT_PREFIXES):
         return True
     route = path.removeprefix("/api/v1/")
@@ -56,7 +71,9 @@ def _outside_music_scope(path: str) -> bool:
         from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
 
         return route.removeprefix("agent/tools/") in BOOK_TOOLS
-    return route.startswith("agent/books/") or route.partition("/")[0] in {
+    return route.startswith(
+        ("agent/books/", "agent/book-libraries/", "agent/book-curation-jobs/")
+    ) or route.partition("/")[0] in {
         "books",
         "book-libraries",
     }
@@ -68,7 +85,7 @@ def _book_draft_request(db, path, user_id, body):
         return False
     route = path.removeprefix(prefix)
     if route in {"drafts", "tools/create_draft"}:
-        return bool(body and body.get("kind") == "book_curation")
+        return bool(body and body.get("kind") in {"book_curation", "book_curation_batch"})
     if route.startswith("drafts/"):
         identity = route.removeprefix("drafts/").partition("/")[0]
     elif route in {"tools/get_draft", "tools/apply_draft"} and body:
@@ -79,7 +96,7 @@ def _book_draft_request(db, path, user_id, body):
         return False
     return (
         db.execute(
-            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind='book_curation'",
+            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_curation','book_curation_batch')",
             (identity, user_id),
         ).fetchone()
         is not None
@@ -99,6 +116,7 @@ class LibraryAccess:
                 if hasattr(route, "effective_route_contexts")
                 else (route,)
             )
+            if getattr(leaf, "path", "").startswith("/api/v1/")
         ]
 
     def _resolve_context_with_db(
@@ -129,10 +147,12 @@ class LibraryAccess:
                 source = query.get("source_id", ["import"])[0]
                 targets = []
                 parameters = {}
+                matched = False
                 for route in self.routes:
                     match, child = route.matches(scope)
                     if match == Match.FULL:
                         parameters = child.get("path_params", {})
+                        matched = True
                         break
                 for key in ("track_id", "album_id"):
                     if key in parameters:
@@ -207,14 +227,24 @@ class LibraryAccess:
                 ):
                     raise HTTPException(422, "library_selection_required")
                 browsing = any(path.startswith("/api/v1/" + p) for p in BROWSING_PREFIXES)
-                if not browsing and selected is None:
+                owner_empty_shell = (
+                    not visible
+                    and user["profile"] == "owner"
+                    and scope["method"] == "GET"
+                    and path in {"/api/v1/manage/overview", "/api/v1/manage/jobs"}
+                )
+                if matched and not browsing and not owner_empty_shell and selected is None:
                     if not visible:
+                        if (
+                            user["profile"] == "owner"
+                            and db.execute(
+                                "SELECT 1 FROM libraries WHERE enabled=1 LIMIT 1"
+                            ).fetchone()
+                            is None
+                        ):
+                            raise HTTPException(409, "music_library_required")
                         raise HTTPException(403, "library_access_required")
-                    default_row = db.execute(
-                        "SELECT id FROM libraries WHERE is_default=1 AND enabled=1 LIMIT 1"
-                    ).fetchone()
-                    default = default_row[0] if default_row else None
-                    selected = default if default in visible else sorted(visible)[0]
+                    selected = first_visible_library(db, visible)
                 context = LibraryContext(
                     user["id"], selected, source if isinstance(source, str) else "import"
                 )

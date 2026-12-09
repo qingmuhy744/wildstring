@@ -12,6 +12,7 @@ import subprocess
 import time
 import unicodedata
 from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from uuid import uuid4
@@ -67,7 +68,10 @@ METADATA_TEXT_NAMES = {*DESCRIPTION_NAMES, "reader.txt"}
 TXT_SCAN_BYTES = 16 * 1024
 LOCAL_COVER_BYTES = 64 * 1024 * 1024
 LOCAL_COVER_PIXELS = 80_000_000
-DISC_DIRECTORY = re.compile(r"(?:disc|disk|cd)[ _-]*(\d+)?", re.I)
+DISC_DIRECTORY = re.compile(
+    r"(?:disc|disk|cd)(?:[ _-]*(\d{1,3})(?:(?:\s*[-–—·:：]\s*|\s+)\S.*)?|\s*[-–—·:：]\s*\S.*)?",
+    re.I,
+)
 SERIES_VOLUME = re.compile(
     r"(?:(?P<prefix>.*?)\s*[-·：:]?\s*)?"
     r"(?:第\s*(?P<cn>[零〇一二两三四五六七八九十百\d]+)\s*[卷季部册]"
@@ -152,7 +156,9 @@ def _natural_path(path):
 
 
 def _audio_folder(root, directory):
-    while directory != root and DISC_DIRECTORY.fullmatch(directory.name):
+    while (
+        directory != root and directory.parent != root and DISC_DIRECTORY.fullmatch(directory.name)
+    ):
         directory = directory.parent
     return directory
 
@@ -225,18 +231,81 @@ SKIPPED_TXT_UPSERT = """INSERT INTO book_scan_skipped_files
        OR (book_scan_skipped_files.status='pending' AND book_scan_skipped_files.book_id IS NOT excluded.book_id)"""
 
 
+def _clean_series_title(title):
+    title = unicodedata.normalize("NFKC", title).strip()
+    title = re.sub(r"作者\s*:.*$", "", title)
+    title = re.sub(r"\[[^\]]*\]|\([^)]*\)|【[^】]*】", "", title)
+    return re.sub(
+        r"(?i)(?:\d+\s*CD|FLAC|MP3|320K|分轨|(?<!\d)(?:19|20)\d{2}(?!\d))",
+        "",
+        title,
+    ).strip(" 《》-·：:_.")
+
+
+def _numbered_title(title):
+    cleaned = _clean_series_title(title)
+    parts = re.split(r"\s+-\s+", cleaned, maxsplit=1)
+    match = re.fullmatch(
+        r"(.+?[^\d\W]|[^\d\W])\s*[-·:_ ]*(\d{1,3})(?:\s*[-·:_ ].*)?",
+        parts[0],
+    )
+    return match or (_numbered_title(parts[1]) if len(parts) == 2 else None)
+
+
 def _series_layout(folders):
-    volumes = {
-        (root, directory): series
-        for root, directory in folders
-        if directory != root
-        and (
-            series := _series_volume(
-                directory,
-                parent=directory.parent if directory.parent != root else None,
+    keys = set(folders)
+    volumes = {}
+    numbered = {}
+    ancestors = {}
+    shell_children = {}
+    for root, directory in sorted(keys):
+        if directory == root:
+            continue
+        outer = directory
+        while (parent := outer.parent) != root and (root, parent) not in keys:
+            if parent not in shell_children:
+                try:
+                    entries = list(parent.iterdir())
+                except OSError:
+                    shell_children[parent] = None
+                    break
+                children = [
+                    child
+                    for child in entries
+                    if child.is_dir() and not child.is_symlink() and not child.name.startswith(".")
+                ]
+                shell_children[parent] = (
+                    children[0]
+                    if len(children) == 1
+                    and not any(
+                        child.is_file()
+                        and child.suffix.lower() in (EBOOK_SUFFIXES | BOOK_AUDIO_SUFFIXES)
+                        for child in entries
+                    )
+                    else None
+                )
+            if shell_children[parent] != outer:
+                break
+            outer = parent
+        key = (root, directory)
+        ancestors[key] = outer.parent
+        for candidate in dict.fromkeys((directory, outer)):
+            explicit = _series_volume(
+                candidate, parent=outer.parent if outer.parent != root else None
             )
-        )
-    }
+            match = _numbered_title(candidate.name)
+            if explicit or match:
+                name, index = explicit or (match[1], int(match[2]))
+                if explicit:
+                    volumes[key] = explicit
+                numbered.setdefault((root, outer.parent, normalize(name)), []).append(
+                    (key, name, index)
+                )
+                break
+    for items in numbered.values():
+        if len({index for _, _, index in items}) >= 2:
+            for key, name, index in items:
+                volumes.setdefault(key, (name, index))
     # Fallback for numbered sibling folders (e.g. "01 七星鲁王宫", "02 秦岭神树") under a shared series parent.
     numbered_by_parent: dict[tuple[Path, Path], list[tuple[Path, int]]] = {}
     for root, directory in folders:
@@ -248,12 +317,15 @@ def _series_layout(folders):
                 (directory, int(sibling_match[1]))
             )
     for (root, parent), items in numbered_by_parent.items():
-        if len(items) >= 2:
+        if len({index for _, index in items}) >= 2:
             for directory, idx in items:
                 volumes[root, directory] = (parent.name.strip(), idx)
     series_by_parent: dict[tuple[Path, Path], set[str]] = {}
     for (root, directory), series in volumes.items():
-        series_by_parent.setdefault((root, directory.parent), set()).add(series[0])
+        parent = ancestors[root, directory]
+        for ancestor in (parent, *parent.parents):
+            if ancestor.is_relative_to(root):
+                series_by_parent.setdefault((root, ancestor), set()).add(series[0])
     return volumes, series_by_parent
 
 
@@ -264,20 +336,138 @@ def _series_defaults(source_root, directory, volumes, series_by_parent, ebooks):
     else:
         parent_series = series_by_parent.get((source_root, directory), set())
         for path in ebooks:
-            stem_key = normalize(path.stem)
+            stem_key = normalize(_clean_series_title(path.stem))
             matched_series = next(
                 (
                     name
                     for name in sorted(parent_series)
                     if stem_key == normalize(name)
-                    or (directory != source_root and stem_key.startswith(normalize(name)))
+                    or (
+                        path.suffix.lower() == ".txt"
+                        and stem_key.startswith(normalize(name))
+                        and stem_key.removeprefix(normalize(name)) in {"全本", "全集", "完整版"}
+                    )
                 ),
                 None,
             )
             if matched_series:
-                defaults = {"series_name": matched_series}
+                defaults = {"series_name": matched_series, "series_index": None}
                 break
     return defaults
+
+
+def detect_book_curation_candidates(db, library_id, seed_book_ids=None, *, limit=30):
+    return _curation_candidates(db, library_id, seed_book_ids, limit=limit)[0]
+
+
+def _curation_candidates(db, library_id, seed_book_ids=None, *, limit=30):
+    books = {
+        row["id"]: row
+        for row in db.execute(
+            """SELECT id,title,series_name,authors_json,narrators_json,has_ebook,has_audiobook
+               FROM books WHERE library_id=? ORDER BY sort_title,id""",
+            (library_id,),
+        )
+    }
+    roots = [
+        (row["id"], Path(row["root"]))
+        for row in db.execute(
+            "SELECT id,root FROM book_library_sources WHERE library_id=? ORDER BY length(root) DESC,id",
+            (library_id,),
+        )
+    ]
+    keys = defaultdict(set)
+    directories = defaultdict(set)
+    for book_id, source_path in db.execute(
+        """SELECT e.book_id,e.source_path FROM book_ebooks e JOIN books b ON b.id=e.book_id
+           WHERE b.library_id=? AND e.source_path IS NOT NULL
+           UNION ALL
+           SELECT a.book_id,a.source_path FROM book_audiobook_files a JOIN books b ON b.id=a.book_id
+           WHERE b.library_id=? AND a.source_path IS NOT NULL""",
+        (library_id, library_id),
+    ):
+        path = Path(source_path)
+        for source_id, root in roots:
+            if path.is_relative_to(root):
+                parent = path.relative_to(root).parent
+                directories[book_id].add((source_id, parent))
+                keys[book_id].update(
+                    ("directory", source_id, ancestor)
+                    for ancestor in (parent, *parent.parents)
+                    if ancestor.parts
+                )
+                break
+
+    clusters = defaultdict(set)
+    carriers = defaultdict(set)
+    numbered = set()
+    for book_id, book in books.items():
+        title = book["title"]
+        match = _numbered_title(title)
+        if match:
+            numbered.add(book_id)
+        clean = normalize(match[1] if match else _clean_series_title(title))
+        if len(clean) >= 2:
+            keys[book_id].add(("prefix", clean[:2]))
+        if book["series_name"]:
+            keys[book_id].add(("series", book["series_name"].strip().casefold()))
+        for key in keys[book_id]:
+            clusters[key].add(book_id)
+        carrier = (book["has_ebook"], book["has_audiobook"])
+        if carrier in {(1, 0), (0, 1)}:
+            for directory in directories[book_id]:
+                carriers[directory].add(carrier)
+
+    def neighbors(book_id):
+        return set().union(*(clusters[key] for key in keys[book_id])) - {book_id}
+
+    eligible = set(books)
+    if seed_book_ids:
+        seeds = eligible.intersection(seed_book_ids)
+        eligible = seeds | set().union(*(neighbors(book_id) for book_id in seeds))
+
+    pending = {
+        row[0]
+        for row in db.execute(
+            "SELECT DISTINCT book_id FROM book_scan_skipped_files WHERE library_id=? AND status='pending'",
+            (library_id,),
+        )
+    }
+    result = []
+    context = {}
+    for book_id, book in books.items():
+        if book_id not in eligible:
+            continue
+        reasons = []
+        if re.search(
+            r"FLAC|MP3|320K|\d+\s*CD|分轨|原著|作者|演播|[【\[《(（]|^\S+\s+-\s+",
+            book["title"],
+            re.IGNORECASE,
+        ):
+            reasons.append("noisy_title")
+        ebook, audio = book["has_ebook"], book["has_audiobook"]
+        if ((ebook or audio) and not json.loads(book["authors_json"])) or (
+            audio and not json.loads(book["narrators_json"])
+        ):
+            reasons.append("missing_credits")
+        if not book["series_name"]:
+            references = sorted(
+                other
+                for other in neighbors(book_id)
+                if books[other]["series_name"] or other in numbered
+            )
+            if references:
+                reasons.append("unassigned_series_sibling")
+                context[book_id] = references[:10]
+        if book_id in pending:
+            reasons.append("pending_skipped_files")
+        if (ebook, audio) in {(1, 0), (0, 1)} and any(
+            (audio, ebook) in carriers[directory] for directory in directories[book_id]
+        ):
+            reasons.append("unpaired_same_dir_carrier")
+        if reasons:
+            result.append({"book_id": book_id, "reasons": reasons})
+    return result[: max(0, limit)], context
 
 
 def _disc_number(path):
@@ -438,6 +628,8 @@ class Books:
         self.database = database
         self.cache_root = settings.data_dir / "book_cache"
         self.lock = settings.data_dir / "library-scan.lock"
+        # A batch checks multiple library guards while holding the shared scan lock.
+        self._write_lock = FileLock(self.lock)
 
     @contextmanager
     def write(self, library_id, *, timeout: float = 5.0, operation="write", book_id=None):
@@ -465,7 +657,7 @@ class Books:
             return HTTPException(409, code)
 
         try:
-            with FileLock(self.lock, timeout=timeout):
+            with self._write_lock.acquire(timeout=timeout):
                 if migration_busy():
                     raise conflict("library_migration_busy")
                 yield
@@ -893,7 +1085,10 @@ class Books:
 
                 def text(*keys, clean=True, tags=tags):
                     for key in keys:
-                        value = tags.get(key)
+                        try:
+                            value = tags.get(key)
+                        except ValueError:
+                            continue
                         if value:
                             raw = str(value[0] if isinstance(value, list) else value)
                             return _audio_text(raw) if clean else raw
@@ -1556,7 +1751,9 @@ class Books:
                 fields[column] = json.dumps(value, ensure_ascii=False)
         for key, numeric_types in (("series_index", (int, float)), ("published_year", (int,))):
             value = metadata.get(key)
-            if type(value) in numeric_types and 0 <= value <= 9999:
+            if (key == "series_index" and key in metadata and value is None) or (
+                type(value) in numeric_types and 0 <= value <= 9999
+            ):
                 fields[key] = value
         if fields:
             with self.database.connect(write=True) as db:
@@ -2146,6 +2343,10 @@ class Books:
                 ).fetchone()
                 if library is None:
                     raise HTTPException(404, "book_library_not_found")
+                before = {
+                    row["id"]: tuple(row)
+                    for row in db.execute("SELECT * FROM books WHERE library_id=?", (identity,))
+                }
                 patterns = json.loads(library["ignore_patterns_json"])
                 skipped = {
                     row["source_path"]: row
@@ -2544,6 +2745,17 @@ class Books:
 
                     publish_progress()
 
+                with self.database.connect(scoped=False) as db:
+                    affected = sorted(
+                        row["id"]
+                        for row in db.execute("SELECT * FROM books WHERE library_id=?", (identity,))
+                        if before.get(row["id"]) != tuple(row)
+                    )
+                    candidate_count = (
+                        len(detect_book_curation_candidates(db, identity, affected))
+                        if affected
+                        else 0
+                    )
                 status = "completed_with_errors" if failures else "completed"
                 publish_progress(status)
             except Exception:
@@ -2554,6 +2766,8 @@ class Books:
             "id": job_id,
             "status": status,
             "scanned_files": scanned,
+            "affected_book_ids": affected,
+            "ai_candidate_count": candidate_count,
             "added_books": added,
             "updated_books": updated,
             "paired_books": paired,
