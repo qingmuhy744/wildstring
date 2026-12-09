@@ -1914,7 +1914,7 @@ class Providers:
                 if reference and not bound:
                     self.secrets({reference: None})
             return HTMLResponse(
-                '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Last.fm 已连接</title><p>已连接 Last.fm。请关闭此页，返回野弦刷新，再选择是否同步收听。</p></html>',
+                '<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Last.fm 已连接</title><p>已连接 Last.fm。请关闭此页，返回撒野刷新，再选择是否同步收听。</p></html>',
                 headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
             )
 

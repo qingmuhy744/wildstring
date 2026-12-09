@@ -153,7 +153,7 @@
   font-size: 13px;
 }
 .settings-content .account-form :is(input, textarea, select) {
-  background: var(--surface-input);
+  background-color: var(--surface-input);
   border-color: var(--border);
   min-width: 0;
 }
@@ -170,10 +170,10 @@
 }
 .settings-content select {
   color: var(--text);
-  background: var(--surface-input);
+  background-color: var(--surface-input);
   border: 1px solid var(--border);
   border-radius: 7px;
-  padding: 10px 12px;
+  padding: 8px 32px 8px 12px;
   font: inherit;
   max-width: 100%;
 }
@@ -355,4 +355,41 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+@media (max-height: 720px) {
+  .app-shell > .sidebar {
+    padding-block: 12px;
+  }
+
+  .app-shell > .sidebar > .brand {
+    margin-bottom: 8px;
+  }
+
+  .sidebar-navigation .sidebar-group-label {
+    margin-block: 8px 4px;
+  }
+
+  .sidebar-navigation .nav-button {
+    min-height: 28px;
+    margin-block: 0;
+    padding-block: 4px;
+  }
+
+  .app-shell .sidebar-bottom {
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+
+  .sidebar-bottom .nav-button {
+    min-height: 28px;
+    margin-block: 0;
+    padding-block: 4px;
+  }
+
+  .sidebar-bottom-actions {
+    gap: 4px;
+    padding-inline: 0;
+    white-space: nowrap;
+  }
 }

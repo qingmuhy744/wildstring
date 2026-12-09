@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
+from conftest import seed_test_music_library
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_podcast_publishers import seed
@@ -396,6 +397,7 @@ def test_storage_rejects_overlap_nonempty_paths_and_direct_root_changes(
     nonempty = tmp_path / "existing"
     nonempty.mkdir()
     (nonempty / "personal.txt").write_text("preserve")
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         library = client.get("/api/v1/libraries").json()[0]
         configured = client.put(
@@ -484,6 +486,7 @@ def test_storage_routes_authorize_before_probing_owner_selected_paths(
     source = tmp_path / "watch"
     source.mkdir()
     target = tmp_path / "owner-selected-mount"
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as owner:
         library = owner.get("/api/v1/libraries").json()[0]
         other = TestClient(owner.app)
@@ -552,6 +555,7 @@ def test_storage_resolves_aliases_before_rejecting_reserved_roots(
     )
     settings.music_dir.mkdir()
     settings.web_dir.mkdir()
+    seed_test_music_library(settings, with_source=True)
     with authenticated_client(settings) as client:
         library = client.get("/api/v1/libraries").json()[0]
         for index, root in enumerate(

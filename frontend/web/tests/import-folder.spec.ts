@@ -93,6 +93,7 @@ test('切换来源、浏览子目录、预览与导入保持同一范围，取�
   );
   await login(page);
   await manageTab(page, '导入与整理');
+  await expect(page.locator('.music-library-switcher-management')).toBeVisible();
   const workspace = page.getByRole('region', { name: '导入来源工作台', exact: true });
   await expect(workspace.locator('.source-folder-selection')).toContainText('磁盘 A');
   expect(folders).toEqual([]);
@@ -167,6 +168,7 @@ test('目录读取失败可重试，窄屏与明暗主题不会遮挡选择按�
   });
   await login(page);
   await manageTab(page, '导入与整理');
+  await expect(page.locator('.music-library-switcher-management')).toBeVisible();
   await page.getByRole('button', { name: '浏览文件夹', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '选择导入文件夹', exact: true });
   await expect(dialog.getByRole('alert')).toBeVisible();

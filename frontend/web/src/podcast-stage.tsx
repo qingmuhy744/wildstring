@@ -455,11 +455,13 @@ export function PodcastStage({
   player,
   active,
   showQueue,
+  onOpenPodcast,
   onPreview,
 }: {
   player: Player;
   active: boolean;
   showQueue: boolean;
+  onOpenPodcast?: (id: string) => void;
   onPreview: () => void;
 }) {
   const { t } = useTranslation();
@@ -505,7 +507,20 @@ export function PodcastStage({
             </span>
             <h1>{track.title}</h1>
             <div className="newspaper-byline">
-              <span>{track.album || t('podcastStage.podcastShowDefault')}</span>
+              {track.podcast_id && onOpenPodcast ? (
+                <button
+                  type="button"
+                  className="stage-show-link"
+                  aria-label={t('organizeIntake.openShow', {
+                    name: track.album || t('podcastStage.podcastShowDefault'),
+                  })}
+                  onClick={() => onOpenPodcast(track.podcast_id!)}
+                >
+                  {track.album || t('podcastStage.podcastShowDefault')}
+                </button>
+              ) : (
+                <span>{track.album || t('podcastStage.podcastShowDefault')}</span>
+              )}
               <span>
                 {time(track.duration_ms / 1000)} · {track.format.toUpperCase()}
               </span>

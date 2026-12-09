@@ -129,9 +129,9 @@ test('播放页艺人入口和专辑加载反馈可用', async ({ page }) => {
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   const player = page.getByRole('dialog', { name: '全屏播放', exact: true });
-  await expect(player.getByRole('button', { name: '野弦测试', exact: true })).toBeVisible();
-  await player.getByRole('button', { name: '野弦测试', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '野弦测试', exact: true })).toBeVisible();
+  await expect(player.getByRole('button', { name: '撒野测试', exact: true })).toBeVisible();
+  await player.getByRole('button', { name: '撒野测试', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '撒野测试', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();

@@ -95,7 +95,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if policy == "https_only":
                     connection.execute("DELETE FROM sessions WHERE transport='http'")
         catalog.initialize()
-        repository.root.mkdir(parents=True, exist_ok=True)
         diagnostics.start()
         install_logging(diagnostics)
         playlists.ensure_default()
@@ -151,9 +150,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.warning("Data directory is not writable")
             checks["data_directory"] = "unavailable"
         try:
-            with os.scandir(repository.root) as entries:
-                next(entries, None)
-            checks["music_directory"] = "ok"
+            with database.connect(scoped=False) as connection:
+                enabled_roots = [
+                    row[0]
+                    for row in connection.execute("SELECT root FROM libraries WHERE enabled=1")
+                ]
+            if not enabled_roots:
+                checks["music_directory"] = "ok"
+            else:
+                target_root = (
+                    repository.root if str(repository.root) in enabled_roots else enabled_roots[0]
+                )
+                with os.scandir(target_root) as entries:
+                    next(entries, None)
+                checks["music_directory"] = "ok"
         except (OSError, sqlite3.Error):
             logger.warning("Music directory is not readable")
             checks["music_directory"] = "unavailable"

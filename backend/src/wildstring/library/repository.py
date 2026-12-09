@@ -87,32 +87,23 @@ class LibraryRepository:
                 raise HTTPException(404, "track_not_found")
         return LibraryRepository(self.database, Path(row[0]), fixed=True)
 
-    def default_library_id(self):
-        with self.database.connect() as db:
-            row = db.execute(
-                "SELECT id FROM libraries ORDER BY is_default DESC,(root=?) DESC,id LIMIT 1",
-                (str(self._root),),
-            ).fetchone()
-        return row[0] if row else self.library_id(create=True)
-
     def library_id(self, *, create: bool = False) -> str | None:
         context = current_library.get()
         if not self.fixed and context:
             from fastapi import HTTPException
 
-            from wildstring.library.scope import allowed_ids
+            from wildstring.library.scope import (
+                allowed_ids,
+                first_visible_library,
+                library_for_root,
+            )
 
             with self.database.connect() as db:
                 visible = allowed_ids(db, context.user_id)
-                from wildstring.library.scope import library_for_root
-
                 original = library_for_root(db, self._root)
+                fallback = first_visible_library(db, visible)
             identity = context.library_id or (
-                original[0]
-                if original and original[0] in visible
-                else min(visible)
-                if visible
-                else None
+                original[0] if original and original[0] in visible else fallback
             )
             if identity not in visible:
                 if create:

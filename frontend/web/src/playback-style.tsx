@@ -225,7 +225,7 @@ export function PlaybackVisual({
         <>
           <span className="cassette-case" aria-hidden="true">
             <span className="cassette-paper">
-              <span className="cassette-brand">野弦 / WILDSTRING</span>
+              <span className="cassette-brand">撒野 / WILDSTRING</span>
               <strong>{track.title}</strong>
               <span className="cassette-artist">{artist(track)}</span>
             </span>

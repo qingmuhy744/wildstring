@@ -23,7 +23,6 @@ export interface MusicLibrary {
   id: string;
   name: string;
   enabled: boolean;
-  is_default: boolean;
   version: number;
   default_access?: boolean;
   sources?: { id: string; root: string; watch_enabled?: number }[];
@@ -55,7 +54,7 @@ export function LibrarySwitcher({
         setSupported(true);
         setLibraries(items);
         if (management && visible && selectedLibrary() === 'all' && items[0])
-          selectLibrary(items.find((item) => item.is_default)?.id || items[0].id);
+          selectLibrary(items[0].id);
         if (selectedLibrary() !== 'all' && !items.some((item) => item.id === selectedLibrary()))
           selectLibrary('all');
         setSelected(selectedLibrary());
@@ -83,6 +82,7 @@ export function LibrarySwitcher({
     };
   }, [onChanged, management, visible]);
   if (!supported || !visible || (!management && libraries.length === 1)) return null;
+  if (management && libraries.length === 0) return null;
   if (!management && libraries.length === 0)
     return <small className="music-access-empty">{t('musicLibraries.noPlayableMusic')}</small>;
   if (management && libraries.length === 1)
@@ -167,7 +167,10 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
   }, [load]);
 
   useEffect(() => {
-    if (view !== 'list') viewTitle.current?.focus();
+    if (view !== 'list') {
+      viewTitle.current?.focus({ preventScroll: true });
+      window.scrollTo({ top: 0 });
+    }
   }, [view, selectedId]);
 
   const show = useCallback(
@@ -185,7 +188,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
       setBackend(item?.storage_backend || 'local');
       setDrive(defaultDriveDraft);
       setName(item?.name || '');
-      setDefaultAccess(item?.default_access ?? item?.is_default ?? false);
+      setDefaultAccess(item?.default_access ?? false);
       setFolders(item?.sources?.map((s) => s.root).join('\n') || '');
       setPaused(item?.sources?.filter((s) => s.watch_enabled === 0).map((s) => s.root) || []);
       setManagedRoot('');
@@ -225,7 +228,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
     );
   const config = (current: MusicLibrary) => [
     current.name,
-    current.default_access ?? current.is_default,
+    Boolean(current.default_access),
     current.enabled,
     ...sourceLabels(sourceStates(current.sources ?? [])),
   ];
@@ -245,7 +248,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               ...(await createDriveLibrary(drive, name, 'music', defaultAccess)),
               name: name.trim(),
               enabled: true,
-              is_default: false,
               default_access: defaultAccess,
               version: 1,
             }
@@ -263,6 +265,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
               }),
             });
       done(saved);
+      setBusy(false);
       if (!base) await load();
     } catch (reason) {
       if (base && needsRecovery(reason, 'library_version_conflict', 'library_not_found')) {
@@ -305,6 +308,25 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
       setNotice(t('musicLibraries.savedNotice'));
     } catch (reason) {
       setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteLibrary(item: MusicLibrary) {
+    if (!window.confirm(t('musicLibraries.confirmDeleteLibrary', { name: item.name }))) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api(`/libraries/${item.id}`, { method: 'DELETE' });
+      updateLibraries((items) => items.filter((entry) => entry.id !== item.id));
+      if (selectedLibrary() === item.id) selectLibrary('all');
+      window.dispatchEvent(new Event('wildstring:libraries-updated'));
+      show('list');
+      setNotice(t('musicLibraries.deletedNotice'));
+    } catch (cause) {
+      setError((cause as Error).message);
     } finally {
       setBusy(false);
     }
@@ -386,7 +408,6 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                   t(
                     item.enabled ? 'musicLibraries.statusEnabled' : 'musicLibraries.statusDisabled',
                   ),
-                  item.is_default && t('libraryLifecycle.defaultLibrary'),
                 ].filter((label): label is string => typeof label === 'string')}
                 disabled={busy}
                 onOpen={() => show('detail', item)}
@@ -416,15 +437,17 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                         },
                       ]
                     : []),
-                  ...(!item.is_default
-                    ? [
-                        {
-                          label: toggleLabel(item),
-                          icon: 'select' as const,
-                          run: () => void toggleEnabled(item),
-                        },
-                      ]
-                    : []),
+                  {
+                    label: toggleLabel(item),
+                    icon: 'select' as const,
+                    run: () => void toggleEnabled(item),
+                  },
+                  {
+                    label: t('musicLibraries.deleteLibrary'),
+                    icon: 'remove' as const,
+                    danger: true,
+                    run: () => void deleteLibrary(item),
+                  },
                 ]}
               />
             ))}
@@ -550,7 +573,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                       t('editRecovery.access'),
                       t(defaultAccess ? 'editRecovery.all' : 'editRecovery.restricted'),
                       t(
-                        (latest.default_access ?? latest.is_default)
+                        Boolean(latest.default_access)
                           ? 'editRecovery.all'
                           : 'editRecovery.restricted',
                       ),
@@ -722,11 +745,22 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
           ) : (
             <LibraryStorage key={selected.id} library={selected} onChanged={load} />
           )}
-          {!selected.is_default && (
+          <div className="music-library-actions">
             <button type="button" disabled={busy} onClick={() => void toggleEnabled(selected)}>
               {toggleLabel(selected)}
             </button>
-          )}
+          </div>
+          <section className="book-library-section" aria-labelledby={`${id}-danger`}>
+            <h3 id={`${id}-danger`}>{t('bookshelf.dangerActions')}</h3>
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={() => void deleteLibrary(selected)}
+            >
+              {t('musicLibraries.deleteLibrary')}
+            </button>
+          </section>
         </>
       )}
     </section>

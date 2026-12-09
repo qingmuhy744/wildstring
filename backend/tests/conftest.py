@@ -11,7 +11,6 @@ from pydantic import SecretStr
 
 from wildstring.config import Settings
 from wildstring.database import SCHEMA_VERSION, Database
-from wildstring.library.catalog import LibraryCatalog
 from wildstring.main import create_app
 
 
@@ -55,7 +54,7 @@ def storage_schema(settings, request):
 
     database = Database(settings.data_dir)
     database.initialize()
-    LibraryCatalog(database, settings).initialize()
+    seed_test_music_library(settings)
     with sqlite3.connect(database.path) as connection:
         if version == 57:
             pre58(connection)
@@ -120,6 +119,49 @@ def authenticated_client():
             yield client
 
     return client_for
+
+
+def seed_test_music_library(
+    settings: Settings,
+    *,
+    name: str = "测试音乐库",
+    default_access: bool = True,
+    with_source: bool = True,
+) -> str:
+    """Create a disposable music library row for legacy tests expecting one."""
+    from uuid import uuid4
+
+    settings.library_dir.mkdir(parents=True, exist_ok=True)
+    database = Database(settings.data_dir)
+    database.initialize()
+    with database.connect(write=True) as connection:
+        existing = connection.execute(
+            "SELECT id FROM libraries WHERE root=?", (str(settings.library_dir),)
+        ).fetchone()
+        if existing:
+            library_id = existing[0]
+            connection.execute(
+                "UPDATE libraries SET name=?, enabled=1, default_access=? WHERE id=?",
+                (name, int(default_access), library_id),
+            )
+        else:
+            library_id = uuid4().hex
+            connection.execute(
+                "INSERT INTO libraries(id,root,name,enabled,default_access,storage_mode) VALUES (?,?,?,1,?,?)",
+                (
+                    library_id,
+                    str(settings.library_dir),
+                    name,
+                    int(default_access),
+                    "copy",
+                ),
+            )
+        if with_source:
+            connection.execute(
+                "INSERT OR IGNORE INTO library_sources(library_id,id,root,watch_enabled) VALUES (?,?,?,1)",
+                (library_id, "import", str(settings.music_dir)),
+            )
+    return library_id
 
 
 def restore_v7_account_layout(connection):

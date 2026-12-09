@@ -55,7 +55,9 @@ async function captureCardHover(page: Page, info: TestInfo, state: string, card:
 }
 
 async function roots(page: Page, info: TestInfo, prefix: string) {
-  const [primary] = await (await page.request.get('/api/v1/libraries')).json();
+  const libraries = await (await page.request.get('/api/v1/libraries')).json();
+  const primary =
+    libraries.find((item: { name: string }) => item.name === '默认音乐库') ?? libraries[0];
   const root = dirname(primary.managed_root);
   const source = join(root, `${prefix}-${info.project.name}-${'long-source-'.repeat(8)}`);
   await mkdir(source);

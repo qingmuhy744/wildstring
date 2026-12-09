@@ -44,6 +44,11 @@ class Evidence(Input):
     summary: str = Field(min_length=1, max_length=1000)
     url: str | None = Field(default=None, max_length=2048)
 
+    @field_validator("url", mode="before")
+    @classmethod
+    def empty_url(cls, value):
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator("url")
     @classmethod
     def safe_url(cls, value):
@@ -61,7 +66,14 @@ class Evidence(Input):
 
 
 DraftKind = Literal[
-    "playlist", "metadata", "intake", "lyrics", "cover", "metadata_batch", "book_curation"
+    "playlist",
+    "metadata",
+    "intake",
+    "lyrics",
+    "cover",
+    "metadata_batch",
+    "book_curation",
+    "book_curation_batch",
 ]
 
 
@@ -258,18 +270,21 @@ class ConversationRename(Input):
     title: str = Field(min_length=1, max_length=200)
 
 
-class MessageCreate(Input):
-    content: str = Field(min_length=1, max_length=8000)
+class RetryRunInput(Input):
     connection_id: str | None = Field(default=None, max_length=128)
-    max_calls: int = Field(default=4, ge=1, le=20)
+    max_calls: int = Field(default=12, ge=1, le=24)
     locale: Literal["zh", "en"] | None = Field(default=None)
+
+
+class MessageCreate(RetryRunInput):
+    content: str = Field(min_length=1, max_length=8000)
 
 
 class AssistantPreferences(Input):
     retention_days: int = Field(default=30, ge=1, le=365)
     context_summary: bool = True
     long_term_memory: bool = True
-    chat_max_calls: int = Field(default=4, ge=1, le=20)
+    chat_max_calls: int = Field(default=12, ge=1, le=24)
 
 
 class SearchSettings(Input):

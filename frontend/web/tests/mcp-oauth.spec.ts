@@ -49,7 +49,7 @@ test('OAuth 2.1 完整浏览器授权、真实 MCP 调用、错误边界与站�
 
   // 2. Consent card appears immediately without losing query params.
   await expect(
-    page.getByRole('heading', { name: '授权 Google Gemini 访问你的野弦账号' }),
+    page.getByRole('heading', { name: '授权 Google Gemini 访问你的撒野账号' }),
   ).toBeVisible();
   await expect(page.locator('.oauth-host')).toHaveText('oauth-redirect.googleusercontent.com');
   await expect(page.getByLabel('读取共享曲库')).toBeChecked();

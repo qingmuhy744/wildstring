@@ -43,13 +43,21 @@ def allowed_ids(connection, user_id):
     }
 
 
+def first_visible_library(connection, visible: set[str]) -> str | None:
+    if not visible:
+        return None
+    for (identity,) in connection.execute("SELECT id FROM libraries ORDER BY rowid"):
+        if identity in visible:
+            return identity
+    return None
+
+
 def configure_scope(connection, user_id):
     context = current_library.get()
     user_id = context.user_id if context else user_id
     visible = allowed_ids(connection, user_id)
     connection.create_function("active_user", 0, lambda: user_id)
-    default = connection.execute("SELECT id FROM libraries WHERE is_default=1 LIMIT 1").fetchone()
-    home = default[0] if default and default[0] in visible else min(visible) if visible else None
+    home = first_visible_library(connection, visible)
     connection.create_function(
         "active_library", 0, lambda: context.library_id if context and context.library_id else home
     )
@@ -73,7 +81,7 @@ def configure_scope(connection, user_id):
 def object_library(connection, identity):
     for query in (
         "SELECT library_id FROM agent_tasks WHERE id=?",
-        "SELECT library_id FROM agent_drafts WHERE id=? AND kind<>'book_curation'",
+        "SELECT library_id FROM agent_drafts WHERE id=? AND kind NOT IN ('book_curation','book_curation_batch')",
         "SELECT library_id FROM admin_jobs WHERE id=?",
         "SELECT library_id FROM intake_items WHERE id=?",
         "SELECT library_id FROM lyric_scan_batches WHERE id=?",
@@ -256,8 +264,14 @@ def scoped_settings(settings, database, source_id=None):
         ).fetchall()
         source_id = source_id or context.source_id
         source = next((s for s in sources if s["id"] == source_id), None)
-        if source is None and source_id in {"import", "all"} and sources:
-            source = sources[0]
+        if source is None and source_id in {"import", "all"}:
+            if sources:
+                source = sources[0]
+            else:
+                managed = Path(row["root"])
+                return settings.model_copy(
+                    update={"library_dir": managed, "music_dir": managed / ".no-local-source"}
+                )
         if source is None:
             raise HTTPException(404, "source_not_found")
         return settings.model_copy(

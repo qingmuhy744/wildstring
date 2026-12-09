@@ -5,8 +5,8 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 
-from wildstring.agent_book_curation import generate
-from wildstring.agent_book_models import GenerateBookCuration
+from wildstring.agent_book_curation import curation_job, generate, start_batch
+from wildstring.agent_book_models import CurateBatchRequest, GenerateBookCuration
 from wildstring.agent_common import SCOPES, tool_definitions
 from wildstring.agent_models import (
     ApplicationPolicy,
@@ -26,6 +26,7 @@ from wildstring.agent_models import (
     NotificationRead,
     ReadAll,
     Retry,
+    RetryRunInput,
     Schedule,
     SearchSettings,
     TargetState,
@@ -170,6 +171,24 @@ def agent_router(service):
         trace = getattr(request.state, "trace_id", None) or uuid4().hex
         return generate(service, actor, book_id, body, trace)
 
+    @router.post("/book-libraries/{library_id}/curate-batch", status_code=202)
+    def curate_batch(
+        library_id: str,
+        body: CurateBatchRequest,
+        request: Request,
+        response: Response,
+        actor: Annotated[object, Depends(session)],
+    ):
+        trace = getattr(request.state, "trace_id", None) or uuid4().hex
+        result = start_batch(service, actor, library_id, body, trace)
+        if result["status"] == "skipped_clean":
+            response.status_code = 200
+        return result
+
+    @router.get("/book-curation-jobs/{job_id}")
+    def get_curation_job(job_id: str, actor: Annotated[object, Depends(session)]):
+        return curation_job(service, actor, job_id)
+
     @router.get("/drafts")
     def drafts(
         actor: Annotated[object, Depends(session)],
@@ -290,7 +309,7 @@ def agent_router(service):
         test_text = (
             "WildString notification test: target verified. This message does not indicate any completed task."
             if is_en
-            else "野弦通知测试：目标已验证。此消息不代表任何任务已完成。"
+            else "撒野通知测试：目标已验证。此消息不代表任何任务已完成。"
         )
         try:
             message_id = service.send_telegram(target, test_text)
@@ -492,8 +511,42 @@ def agent_router(service):
     def delete_conversations(actor: Annotated[object, Depends(session)]):
         return service.delete_conversation(actor)
 
+    def wants_events(request: Request, stream: str):
+        return stream == "1" or any(
+            item.partition(";")[0].strip().lower() == "text/event-stream"
+            for item in request.headers.get("Accept", "").split(",")
+        )
+
     @router.post("/conversations/{identity}/messages")
-    def message(identity: str, body: MessageCreate, actor: Annotated[object, Depends(session)]):
-        return service.send_message(actor, identity, body)
+    def message(
+        identity: str,
+        body: MessageCreate,
+        request: Request,
+        actor: Annotated[object, Depends(session)],
+        stream: str = "",
+    ):
+        return service.send_message(actor, identity, body, stream=wants_events(request, stream))
+
+    @router.post("/conversations/{identity}/runs/{run_id}/retry")
+    def retry_run(
+        identity: str,
+        run_id: str,
+        body: RetryRunInput,
+        request: Request,
+        actor: Annotated[object, Depends(session)],
+        stream: str = "",
+    ):
+        return service.retry_run(
+            actor, identity, run_id, body, stream=wants_events(request, stream)
+        )
+
+    @router.get("/conversations/{identity}/runs/{run_id}/events")
+    def run_events(
+        identity: str,
+        run_id: str,
+        actor: Annotated[object, Depends(session)],
+        after_seq: Annotated[int, Query(ge=0)] = 0,
+    ):
+        return service.conversation_events(actor, identity, run_id, after_seq)
 
     return router

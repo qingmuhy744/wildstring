@@ -186,12 +186,13 @@
     font-size: 25px;
     margin: 0;
   }
-  .library.is-album .topbar > div {
+  .library.is-album .topbar > .topbar-brand {
     display: none;
   }
   .library.is-album .topbar {
     display: grid;
     grid-template-columns: 104px minmax(0, 1fr);
+    align-items: start;
     gap: 8px;
   }
   .library.is-album .mobile-section {

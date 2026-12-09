@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from mutagen.flac import FLAC
 from test_users import login, new_user
@@ -260,6 +261,7 @@ def test_album_track_order_statistics_and_duplicate_names_remain_stable(
 def test_album_and_artist_http_statistics_sorts_use_the_current_users_metrics(
     settings, authenticated_client, sort, listener_order, admin_order
 ):
+    seed_test_music_library(settings, default_access=True, with_source=False)
     for number, (title, position) in enumerate((("Alpha", 3), ("Zebra", 1), ("中文", 2))):
         song(settings, number, title, artist="许嵩", album="V", track=position)
     scan_library(settings)
@@ -325,6 +327,7 @@ def test_index_auth_validation_empty_library_and_regular_user(settings, authenti
             assert response.status_code == 400
             assert response.json()["detail"] == "browse_index_not_supported"
         assert admin.get("/api/v1/browse-index?kind=artists&artist_id=x").status_code == 400
+        seed_test_music_library(settings, default_access=True, with_source=False)
         song(settings, 0, "许嵩")
         scan_library(settings)
         new_user(admin)

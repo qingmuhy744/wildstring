@@ -127,10 +127,8 @@ export function usePlayer(userId: string) {
           if (libraryUser() !== userId) return;
           const { queue, index } = accessQueue.current;
           const allowed = new Set(libraries.map((library) => library.id));
-          const legacyAllowed = libraries.some((library) => library.is_default);
           const permitted = (track: Track) =>
-            !!track.podcast_id ||
-            (track.library_id ? allowed.has(track.library_id) : legacyAllowed);
+            !!track.podcast_id || (!!track.library_id && allowed.has(track.library_id));
           const filtered = queue.filter(permitted);
           const active = queue[index];
           if (filtered.length !== queue.length) {
@@ -1832,6 +1830,14 @@ function BookMobileControls({ session }: { session: BookAudioSession }) {
           {t('playerPage.sleepTimer')}
           <BookSleepTime session={session} />
         </label>
+        <label className="book-mobile-autoplay-option">
+          {t('bookshelf.seriesAutoplay')}
+          <input
+            type="checkbox"
+            checked={session.seriesAutoplay}
+            onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
+          />
+        </label>
       </div>
     </div>
   );
@@ -1968,6 +1974,14 @@ function BookPlayerBarContent({
       </div>
       <div className="player-options">
         <BookSleepControl session={session} />
+        <label className="book-series-autoplay-toggle">
+          <input
+            type="checkbox"
+            checked={session.seriesAutoplay}
+            onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
+          />
+          <span>{t('bookshelf.seriesAutoplay')}</span>
+        </label>
         <label className="playback-rate-control">
           <span>{t('playerPage.playbackRate')}</span>
           <BookPlaybackRate session={session} />
@@ -2008,6 +2022,7 @@ export function PlayerBar({
   lyricsOpen,
   favorites,
   onOpenArtist,
+  onOpenPodcast,
   onOpenAlbum,
   bookAudio,
   onOpenBook,
@@ -2019,6 +2034,7 @@ export function PlayerBar({
   lyricsOpen: boolean;
   favorites: Favorites;
   onOpenArtist: (name: string) => void;
+  onOpenPodcast?: (id: string) => void;
   onOpenAlbum: (track: Track) => void;
   bookAudio?: BookAudioSession;
   onOpenBook?: (book: Book) => void;
@@ -2128,9 +2144,24 @@ export function PlayerBar({
                     </>
                   )}
                 </div>
-              ) : (
-                current && <small>{artist(current)}</small>
-              )}
+              ) : current ? (
+                <small>
+                  {current.podcast_id && onOpenPodcast ? (
+                    <button
+                      type="button"
+                      className="now-playing-link"
+                      aria-label={t('organizeIntake.openShow', {
+                        name: current.album || artist(current),
+                      })}
+                      onClick={() => onOpenPodcast(current.podcast_id!)}
+                    >
+                      {current.album || artist(current)}
+                    </button>
+                  ) : (
+                    artist(current)
+                  )}
+                </small>
+              ) : null}
             </div>
             {current && <span className="format">{current.format.toUpperCase()}</span>}
           </div>

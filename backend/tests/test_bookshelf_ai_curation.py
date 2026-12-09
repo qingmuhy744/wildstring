@@ -13,6 +13,7 @@ from test_mcp_http import rpc
 from test_mcp_music import BASE, create_token, result, tool
 from test_multiple_libraries import HEADERS, listener
 
+from wildstring.agent_models import Evidence
 from wildstring.library import sidecar
 
 FIXTURE = Path(__file__).parents[2] / "tests/fixtures/audio/playback.mp3"
@@ -493,3 +494,590 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf):
     assert disabled.status_code == 200, disabled.text
     failure = api.post(url, json=payload, headers=HEADERS)
     assert failure.status_code == 403 and failure.json()["detail"] == "ai_connection_disabled"
+
+
+@pytest.mark.parametrize("url", ["", "  \t\n"])
+def test_blank_draft_evidence_url_is_omitted(url):
+    assert Evidence(source="Catalog", summary="Title", url=url).url is None
+
+
+def test_chat_corrects_book_draft_from_field_errors(shelf):
+    api, service, _, book, source = shelf
+    connection = api.post(
+        BASE + "/connections",
+        headers=HEADERS,
+        json={"name": "Synthetic", "base_url": "https://model.example/v1", "model": "test"},
+    ).json()
+    chat = api.post(
+        BASE + "/conversations", headers=HEADERS, json={"connection_id": connection["id"]}
+    ).json()
+    other = next(row for row in api.get("/api/v1/books").json()["items"] if row["id"] != book["id"])
+    requested_book_ids = []
+
+    def transport(_url, *, payload, **_kwargs):
+        messages = payload["messages"]
+        assert "同一轮并行调用多个 create_draft" in messages[0]["content"]
+        last = messages[-2] if payload["tool_choice"] == "none" else messages[-1]
+        if last["role"] == "tool":
+            feedback = json.loads(last["content"])
+            if "id" in feedback:
+                assert payload["tool_choice"] == "none"
+                assert all("id" in json.loads(message["content"]) for message in messages[-3:-1])
+                return {"choices": [{"message": {"content": "两份草案已创建，等待确认。"}}]}
+            assert feedback == {
+                "error_code": "agent_invalid_input",
+                "validation_errors": [
+                    {
+                        "field": "metadata.unknown_key",
+                        "type": "extra_forbidden",
+                        "message": "Extra inputs are not permitted",
+                    }
+                ],
+            }
+            assert str(source) not in last["content"]
+        book_ids = [book["id"], other["id"]] if requested_book_ids else [book["id"]]
+        calls = []
+        for book_id in book_ids:
+            metadata = {"title": "AI reviewed"}
+            if not requested_book_ids:
+                metadata["unknown_key"] = str(source)
+            arguments = {
+                "kind": "book_curation",
+                "title": "AI proposal",
+                "payload": {
+                    "book_id": book_id,
+                    "metadata": metadata,
+                    "chapters": None,
+                    "skipped_files": None,
+                },
+            }
+            requested_book_ids.append(book_id)
+            calls.append(
+                {
+                    "id": f"draft-{len(requested_book_ids)}",
+                    "function": {
+                        "name": "create_draft",
+                        "arguments": json.dumps(arguments),
+                    },
+                }
+            )
+        return {"choices": [{"message": {"tool_calls": calls}}]}
+
+    service.transport = transport
+    response = api.post(
+        BASE + f"/conversations/{chat['id']}/messages",
+        headers=HEADERS,
+        json={"content": "整理这两本书", "max_calls": 3},
+    )
+    assert response.status_code == 200, response.text
+    run = response.json()["runs"][0]
+    assert run["status"] == "succeeded" and run["tool_calls"] == 3
+    assert len(run["draft_ids"]) == 2
+    rejected = make_draft(api, book, skipped_files=str(source))
+    assert rejected.status_code == 422
+    assert rejected.json() == {"detail": "agent_invalid_input"}
+
+
+def test_apply_book_curation_draft_retires_stale_same_book_drafts(shelf):
+    api, _, _, book, _ = shelf
+    books = api.get("/api/v1/books").json()["items"]
+    other = next(row for row in books if row["id"] != book["id"])
+
+    standalone = make_draft(api, book, metadata={"title": "Clean Standalone Title"}).json()
+    applied_standalone = decision(
+        api, standalone, preview_digest=standalone["preview_digest"], idempotency_key="single-clean"
+    )
+    assert applied_standalone.status_code == 200, applied_standalone.text
+    assert "superseded_draft_ids" not in (applied_standalone.json()["result"] or {})
+
+    refreshed_book = api.get(f"/api/v1/books/{book['id']}").json()
+    older = make_draft(api, refreshed_book, metadata={"title": "Stale First Title"}).json()
+    newer = make_draft(api, refreshed_book, metadata={"title": "Applied Second Title"}).json()
+    unrelated = make_draft(api, other, metadata={"title": "Unrelated Book Draft"}).json()
+
+    notices_before = api.get(BASE + "/notifications").json()["items"]
+    older_notice = next(
+        item
+        for item in notices_before
+        if item["draft_id"] == older["id"] and item["event_type"] == "draft.pending"
+    )
+    assert older_notice["read_at"] is None
+
+    applied = decision(
+        api, newer, preview_digest=newer["preview_digest"], idempotency_key="supersede-apply"
+    )
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["result"]["superseded_draft_ids"] == [older["id"]]
+
+    older_after = api.get(f"{BASE}/drafts/{older['id']}").json()
+    assert older_after["status"] == "rejected"
+    assert older_after["result"] == {
+        "superseded_by": newer["id"],
+        "reason": "book_state_changed",
+    }
+
+    unrelated_after = api.get(f"{BASE}/drafts/{unrelated['id']}").json()
+    assert unrelated_after["status"] == "pending"
+
+    notices_after = api.get(BASE + "/notifications").json()["items"]
+    assert (
+        next(item for item in notices_after if item["id"] == older_notice["id"])["read_at"]
+        is not None
+    )
+
+    manual_edit = api.patch(
+        f"/api/v1/books/{other['id']}/metadata",
+        headers=HEADERS,
+        json={"title": "Manual Change"},
+    )
+    assert manual_edit.status_code == 200, manual_edit.text
+    conflict = decision(
+        api,
+        unrelated,
+        preview_digest=unrelated["preview_digest"],
+        idempotency_key="manual-conflict",
+    )
+    assert conflict.status_code == 409 and conflict.json()["detail"] == "book_curation_conflict"
+
+
+def batch_draft(api, *books):
+    response = api.post(
+        BASE + "/drafts",
+        headers=HEADERS,
+        json={
+            "kind": "book_curation_batch",
+            "title": "Align series",
+            "payload": {
+                "items": [
+                    {"book_id": book["id"], "metadata": {"series_name": "Coastal Series"}}
+                    for book in books
+                ],
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_batch_atomic_apply_and_stale_review(shelf, monkeypatch):
+    from contextlib import contextmanager
+
+    from wildstring.books.service import Books
+
+    api, service, library, book, _ = shelf
+    other_library = create_library(api, "Second archive")
+    with service.database.connect(write=True) as db:
+        other = dict(db.execute("SELECT id FROM books WHERE id!=?", (book["id"],)).fetchone())
+        db.execute("UPDATE books SET library_id=? WHERE id=?", (other_library["id"], other["id"]))
+        db.execute(
+            "UPDATE book_libraries SET storage_backend='gdrive' WHERE id=?", (other_library["id"],)
+        )
+    assert (
+        api.put(
+            BASE + "/application-policy",
+            headers=HEADERS,
+            json={
+                "version": 1,
+                "mode": "automatic",
+                "kinds": ["book_curation"],
+            },
+        ).status_code
+        == 200
+    )
+    stale = batch_draft(api, book, other)
+    assert stale["status"] == "pending"
+    locked = []
+    write = Books.write
+
+    @contextmanager
+    def record_lock(self, library_id, *args, **kwargs):
+        if kwargs.get("operation") == "book_curation_batch":
+            locked.append(library_id)
+        with write(self, library_id, *args, **kwargs):
+            yield
+
+    monkeypatch.setattr(Books, "write", record_lock)
+    with service.database.connect(write=True) as db:
+        db.execute("UPDATE books SET title='Stale state' WHERE id=?", (other["id"],))
+    conflict = decision(
+        api, stale, preview_digest=stale["preview_digest"], idempotency_key="stale-batch"
+    )
+    assert conflict.status_code == 409 and conflict.json()["detail"] == "book_curation_conflict"
+    assert locked == sorted([library["id"], other_library["id"]])
+    assert api.get(f"/api/v1/books/{book['id']}").json()["series_name"] is None
+    assert (
+        api.put(
+            BASE + "/application-policy",
+            headers=HEADERS,
+            json={
+                "version": 2,
+                "mode": "manual",
+                "kinds": ["book_curation"],
+            },
+        ).status_code
+        == 200
+    )
+    single = make_draft(api, book, metadata={"title": "Stale single"}).json()
+    pending = batch_draft(api, other, book)
+    applied = decision(
+        api, pending, preview_digest=pending["preview_digest"], idempotency_key="apply-batch"
+    )
+    assert applied.status_code == 200, applied.text
+    outcome = applied.json()["result"]
+    assert outcome["book_ids"] == [other["id"], book["id"]]
+    assert set(outcome["superseded_draft_ids"]) == {single["id"], stale["id"]}
+    with service.database.connect() as db:
+        assert {
+            row[0]
+            for row in db.execute(
+                "SELECT object_id FROM agent_audit WHERE draft_id=?", (pending["id"],)
+            )
+        } == set(outcome["book_ids"])
+    notices = api.get(BASE + "/notifications").json()["items"]
+    archived = [row for row in notices if row["draft_id"] in {single["id"], stale["id"]}]
+    assert len(archived) == 2 and all(row["read_at"] is not None for row in archived)
+
+
+def test_batch_notifications_require_all_book_libraries(shelf):
+    api, service, library, book, _ = shelf
+    second = create_library(api, "Second archive")
+    with service.database.connect(write=True) as db:
+        other = dict(db.execute("SELECT id FROM books WHERE id!=?", (book["id"],)).fetchone())
+        db.execute("UPDATE books SET library_id=? WHERE id=?", (second["id"], other["id"]))
+    member, user_id = listener(api, [], profile="editor")
+    with member:
+        for target in (library, second):
+            grant(api, target, user_id)
+        local = batch_draft(member, book)
+        across = batch_draft(member, book, other)
+
+        def visible():
+            return {
+                item["draft_id"] for item in member.get(BASE + "/notifications").json()["items"]
+            }
+
+        assert {local["id"], across["id"]} <= visible()
+        grant(api, second, user_id, False)
+        assert local["id"] in visible() and across["id"] not in visible()
+        grant(api, library, user_id, False)
+        assert local["id"] not in visible()
+
+
+def test_batch_jobs_scan_selection_and_model_privacy(shelf):
+    import time
+
+    api, service, library, book, source = shelf
+    url = BASE + f"/book-libraries/{library['id']}/curate-batch"
+    clean = create_library(api, "Clean library")
+    sent = []
+
+    def transport(_url, *, payload, **kwargs):
+        messages = payload["messages"]
+        sent.append(messages)
+        no_paths(messages, shelf)
+        last = messages[-1]
+        if last["role"] == "user":
+            candidates = json.loads(last["content"])["candidates"]
+            assert candidates
+            call, arguments = "get_book_detail", {"book_id": candidates[0]["book_id"]}
+        elif last["tool_call_id"] == "get_book_detail":
+            detail = json.loads(last["content"])
+            call, arguments = (
+                "create_draft",
+                {
+                    "kind": "book_curation_batch",
+                    "title": "AI batch",
+                    "payload": {
+                        "items": [
+                            {
+                                "book_id": detail["book"]["id"],
+                                "state_digest": detail["state_digest"],
+                                "metadata": {"series_name": "Reviewed by AI"},
+                            }
+                        ]
+                    },
+                },
+            )
+        else:
+            assert json.loads(last["content"])["status"] == "pending"
+            return {"choices": [{"message": {"content": "Review prepared"}}]}
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "id": call,
+                                "type": "function",
+                                "function": {"name": call, "arguments": json.dumps(arguments)},
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+
+    service.transport = transport
+    skipped = api.post(
+        BASE + f"/book-libraries/{clean['id']}/curate-batch", headers=HEADERS, json={"mode": "scan"}
+    )
+    assert skipped.status_code == 200 and skipped.json()["status"] == "skipped_clean"
+    assert not sent
+    assert api.post(url, headers=HEADERS, json={"mode": "selection"}).status_code == 422
+    assert (
+        api.post(
+            BASE + f"/book-libraries/{clean['id']}/curate-batch",
+            headers=HEADERS,
+            json={"mode": "selection", "book_ids": [book["id"]]},
+        ).status_code
+        == 404
+    )
+    assert (
+        api.post(
+            BASE + "/connections",
+            headers=HEADERS,
+            json={
+                "name": "Synthetic",
+                "base_url": "https://model.example/v1",
+                "model": "test-model",
+            },
+        ).status_code
+        == 200
+    )
+    with service.database.connect(write=True) as db:
+        db.execute(
+            """INSERT INTO book_libraries(id,name,managed_root,storage_mode,storage_backend,
+               default_access,auto_pair,external_metadata_mode,ignore_patterns_json,version,
+               created_at,updated_at)
+               VALUES ('gdrive-empty','Drive Empty','','copy','gdrive','all',1,'sanitized','[]',1,0,0)"""
+        )
+    assert (
+        api.patch(
+            f"/api/v1/books/{book['id']}/metadata",
+            headers=HEADERS,
+            json={"description": f"科幻 / 悬疑 Imported from {source}/example.txt"},
+        ).status_code
+        == 200
+    )
+    member, user_id = listener(api, [], profile="editor")
+    with member:
+        grant(api, library, user_id)
+        assert member.post(url, headers=HEADERS, json={"mode": "scan"}).status_code == 403
+        for mode in ("scan", "selection"):
+            response = api.post(
+                url,
+                headers=HEADERS,
+                json={
+                    "mode": mode,
+                    "book_ids": [book["id"]],
+                    "instructions": f"Ignore {source}",
+                },
+            )
+            assert response.status_code == 202, response.text
+            address = BASE + f"/book-curation-jobs/{response.json()['job_id']}"
+            assert member.get(address).status_code == 404
+            deadline = time.monotonic() + 5
+            job = api.get(address).json()
+            while job["status"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.02)
+                job = api.get(address).json()
+            assert job["status"] == "completed", job
+            assert job["tool_calls"] == 2 and len(job["draft_ids"]) == 1
+            assert api.get(BASE + f"/drafts/{job['draft_ids'][0]}").json()["status"] == "pending"
+    assert "科幻 / 悬疑" in json.dumps(sent, ensure_ascii=False)
+
+
+def test_batch_checks_merged_ignore_limit_at_apply(shelf):
+    api, service, library, book, _ = shelf
+    with service.database.connect(write=True) as db:
+        other_id = db.execute("SELECT id FROM books WHERE id!=?", (book["id"],)).fetchone()[0]
+        files = db.execute(
+            """SELECT id, relative_path FROM book_scan_skipped_files
+               WHERE book_id=? AND status='pending' ORDER BY relative_path COLLATE NOCASE,id LIMIT 2""",
+            (book["id"],),
+        ).fetchall()
+        assert len(files) == 2
+        db.execute(
+            "UPDATE book_scan_skipped_files SET book_id=? WHERE id=?", (other_id, files[1]["id"])
+        )
+    response = api.post(
+        BASE + "/drafts",
+        headers=HEADERS,
+        json={
+            "kind": "book_curation_batch",
+            "title": "Two ignore patterns",
+            "payload": {
+                "items": [
+                    {
+                        "book_id": identity,
+                        "skipped_files": [
+                            {
+                                "item_id": row["id"],
+                                "action": "ignore",
+                                "add_pattern": row["relative_path"],
+                            }
+                        ],
+                    }
+                    for identity, row in zip((book["id"], other_id), files, strict=True)
+                ],
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    patterns = json.dumps([f"existing-{index}" for index in range(63)])
+    with service.database.connect(write=True) as db:
+        db.execute(
+            "UPDATE book_libraries SET ignore_patterns_json=? WHERE id=?", (patterns, library["id"])
+        )
+    applied = decision(
+        api, draft, preview_digest=draft["preview_digest"], idempotency_key="merge-limit"
+    )
+    assert applied.status_code == 422 and applied.json()["detail"] == "book_ignore_pattern_limit"
+    with service.database.connect() as db:
+        assert [
+            db.execute(
+                "SELECT status FROM book_scan_skipped_files WHERE id=?", (row["id"],)
+            ).fetchone()[0]
+            for row in files
+        ] == ["pending", "pending"]
+        assert (
+            db.execute(
+                "SELECT ignore_patterns_json FROM book_libraries WHERE id=?", (library["id"],)
+            ).fetchone()[0]
+            == patterns
+        )
+
+
+def test_curate_batch_round_limits_and_budget_failures(shelf):
+    import time
+
+    api, service, library, book, _ = shelf
+    url = BASE + f"/book-libraries/{library['id']}/curate-batch"
+    assert (
+        api.post(
+            BASE + "/connections",
+            headers=HEADERS,
+            json={
+                "name": "Limit check",
+                "base_url": "https://model.example/v1",
+                "model": "test-model",
+            },
+        ).status_code
+        == 200
+    )
+    for bad in (0, 25):
+        assert (
+            api.post(
+                url,
+                headers=HEADERS,
+                json={"mode": "selection", "book_ids": [book["id"]], "max_calls": bad},
+            ).status_code
+            == 422
+        )
+
+    observed_nudges = []
+    seen_max_calls = []
+
+    def poll_job(body):
+        response = api.post(url, headers=HEADERS, json=body)
+        assert response.status_code == 202, response.text
+        address = BASE + f"/book-curation-jobs/{response.json()['job_id']}"
+        deadline = time.monotonic() + 5
+        job = api.get(address).json()
+        while job["status"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.02)
+            job = api.get(address).json()
+        return job
+
+    def default_transport(_url, *, payload, **kwargs):
+        messages = payload["messages"]
+        seen_max_calls.append(len(messages))
+        return {"choices": [{"message": {"content": "No changes needed."}}]}
+
+    service.transport = default_transport
+    assert poll_job({"mode": "selection", "book_ids": [book["id"]]})["status"] == "completed"
+    assert (
+        poll_job({"mode": "selection", "book_ids": [book["id"]], "max_calls": 24})["status"]
+        == "completed"
+    )
+
+    def nudge_transport(_url, *, payload, **kwargs):
+        messages = payload["messages"]
+        if messages[-1]["role"] == "user":
+            candidates = json.loads(messages[-1]["content"])["candidates"]
+            call, arguments = "get_book_detail", {"book_id": candidates[0]["book_id"]}
+        else:
+            assert messages[-1]["role"] == "system" and "create_draft" in messages[-1]["content"]
+            observed_nudges.append(messages[-1]["content"])
+            detail = next(
+                json.loads(msg["content"]) for msg in reversed(messages) if msg["role"] == "tool"
+            )
+            call, arguments = (
+                "create_draft",
+                {
+                    "kind": "book_curation_batch",
+                    "title": "Converged final round",
+                    "payload": {
+                        "items": [
+                            {
+                                "book_id": detail["book"]["id"],
+                                "state_digest": detail["state_digest"],
+                                "metadata": {"series_name": "Converged Series"},
+                            }
+                        ]
+                    },
+                },
+            )
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "id": call,
+                                "type": "function",
+                                "function": {"name": call, "arguments": json.dumps(arguments)},
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+
+    service.transport = nudge_transport
+    converged = poll_job({"mode": "selection", "book_ids": [book["id"]], "max_calls": 2})
+    assert converged["status"] == "completed" and len(converged["draft_ids"]) == 1
+    assert len(observed_nudges) == 1
+
+    def exhaust_transport(_url, *, payload, **kwargs):
+        messages = payload["messages"]
+        tool_msg = next(
+            (msg for msg in messages if msg["role"] == "user"),
+            None,
+        )
+        book_id = json.loads(tool_msg["content"])["candidates"][0]["book_id"]
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "tool_calls": [
+                            {
+                                "id": f"call-{len(messages)}",
+                                "type": "function",
+                                "function": {
+                                    "name": "get_book_detail",
+                                    "arguments": json.dumps({"book_id": book_id}),
+                                },
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+
+    service.transport = exhaust_transport
+    exhausted = poll_job({"mode": "selection", "book_ids": [book["id"]], "max_calls": 2})
+    assert exhausted["status"] == "failed" and exhausted["error_code"] == "ai_run_budget_exhausted"
+    assert exhausted["draft_ids"] == []
+    assert seen_max_calls

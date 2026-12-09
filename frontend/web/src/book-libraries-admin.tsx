@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage, NetworkError } from './api';
+import {
+  BookCurationAdvancedFields,
+  BookCurationBatchStatus,
+  BookCurationConnectionField,
+  DEFAULT_BOOK_CURATION_MAX_CALLS,
+  parseBookCurationMaxCalls,
+  useBookCurationBatch,
+} from './book-curation-batch';
+import { useModelConnections } from './model-connection';
 import { BookIntakeQueue } from './book-intake';
 import { FolderPicker, parentFolder } from './folder-picker';
 import { LibraryManagementCard } from './library-management-card';
@@ -85,8 +94,10 @@ async function readBookLibraries(signal: AbortSignal) {
 export function BookLibraryManager({
   canOwner,
   onOpenLibrary,
+  onOpenDrafts,
 }: {
   canOwner: boolean;
+  onOpenDrafts?: () => void;
   onOpenLibrary: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -129,6 +140,19 @@ export function BookLibraryManager({
   const [scanJob, setScanJob] = useState<ScanJob | null>(null);
   const [scanFailures, setScanFailures] = useState<{ id: string; count: number } | null>(null);
   const [scanPending, setScanPending] = useState(false);
+  const [scanAi, setScanAi] = useState(false);
+  const [scanConnection, setScanConnection] = useState('');
+  const [scanMaxCalls, setScanMaxCalls] = useState(String(DEFAULT_BOOK_CURATION_MAX_CALLS));
+  const { items: modelConnections } = useModelConnections();
+  const enabledConnections = modelConnections.filter((item) => item.enabled);
+  const connectionId =
+    enabledConnections.find((item) => item.id === scanConnection)?.id ??
+    enabledConnections[0]?.id ??
+    '';
+  const scanCuration = useBookCurationBatch();
+  const curationLibrary = useRef<string | null>(null);
+  const scanLimit = parseBookCurationMaxCalls(scanMaxCalls);
+  const scanConfigured = !scanAi || !connectionId || scanLimit !== null;
   const [jobs, setJobs] = useState<MigrationJob[]>([]);
   const [members, setMembers] = useState<MemberUser[]>([]);
   const [grantedIds, setGrantedIds] = useState<Set<string>>(new Set());
@@ -171,6 +195,9 @@ export function BookLibraryManager({
       if (next === 'list') sectionTitle.current?.focus();
       setView(next);
       setSelectedId(library?.id ?? null);
+      setScanAi(false);
+      setScanConnection('');
+      setScanMaxCalls(String(DEFAULT_BOOK_CURATION_MAX_CALLS));
       setScanJob(null);
       setScanFailures(null);
       setJobs([]);
@@ -419,18 +446,40 @@ export function BookLibraryManager({
     if (view !== 'detail') show('detail', library);
     setBusy(true);
     setScanPending(true);
+    if (!scanCuration.running) {
+      scanCuration.clear();
+      curationLibrary.current = null;
+    }
     setError('');
     setNotice('');
     try {
-      const result = await api<ScanJob & { errors: number }>(
-        `/book-libraries/${library.id}/${repair ? 'repair' : 'scan'}`,
-        {
-          method: 'POST',
-          timeoutMs: 0,
-        },
-      );
+      const result = await api<
+        ScanJob & { errors: number; affected_book_ids?: string[]; ai_candidate_count?: number }
+      >(`/book-libraries/${library.id}/${repair ? 'repair' : 'scan'}`, {
+        method: 'POST',
+        timeoutMs: 0,
+      });
       setScanJob(result);
       setScanFailures({ id: result.id, count: result.errors });
+      if (
+        !repair &&
+        view === 'detail' &&
+        scanAi &&
+        connectionId &&
+        scanLimit !== null &&
+        (result.status === 'completed' || result.status === 'completed_with_errors')
+      ) {
+        curationLibrary.current = library.id;
+        void scanCuration.run(
+          library.id,
+          {
+            mode: 'scan',
+            seed_book_ids: result.affected_book_ids ?? [],
+          },
+          connectionId,
+          scanLimit,
+        );
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('common.actionError'));
     } finally {
@@ -890,7 +939,13 @@ export function BookLibraryManager({
               <button
                 type="button"
                 className="primary"
-                disabled={busy || !!activeJob || scanJob?.status === 'running'}
+                disabled={
+                  busy ||
+                  !!activeJob ||
+                  scanJob?.status === 'running' ||
+                  scanCuration.running ||
+                  !scanConfigured
+                }
                 onClick={() => void runScan(selected)}
               >
                 {t('libraryLifecycle.scan')}
@@ -909,6 +964,37 @@ export function BookLibraryManager({
             <p role="status" className="muted">
               {t('bookshelf.waitForLibraryTask')}
             </p>
+          )}
+          {canScan(selected) && connectionId && (
+            <div className="book-curation-scan">
+              <label className="book-curation-scan-toggle">
+                <input
+                  type="checkbox"
+                  checked={scanAi}
+                  disabled={busy || scanCuration.running}
+                  onChange={(event) => setScanAi(event.target.checked)}
+                />
+                {t('bookCurationBatch.scanOptIn')}
+              </label>
+              {scanAi && (
+                <>
+                  <BookCurationConnectionField
+                    connections={enabledConnections}
+                    connectionId={connectionId}
+                    onConnection={setScanConnection}
+                    disabled={busy || scanCuration.running}
+                  />
+                  <BookCurationAdvancedFields
+                    maxCalls={scanMaxCalls}
+                    onMaxCalls={setScanMaxCalls}
+                    disabled={busy || scanCuration.running}
+                  />
+                </>
+              )}
+            </div>
+          )}
+          {curationLibrary.current === selected.id && (
+            <BookCurationBatchStatus batch={scanCuration} scan onOpenDrafts={onOpenDrafts} />
           )}
           <dl className="library-overview">
             <dt>{t('bookshelf.access')}</dt>
@@ -996,7 +1082,9 @@ export function BookLibraryManager({
                 <div className="music-library-actions">
                   <button
                     type="button"
-                    disabled={busy || !!activeJob || scanJob?.status === 'running'}
+                    disabled={
+                      busy || !!activeJob || scanJob?.status === 'running' || scanCuration.running
+                    }
                     onClick={() => void runScan(selected, true)}
                   >
                     {t('bookshelf.repair')}

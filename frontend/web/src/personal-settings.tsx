@@ -9,6 +9,7 @@ import { TrackListSizeControl } from './track-list-size';
 import { LyricPreferenceControls } from './lyric-preferences';
 import { OfflineSettings } from './offline-panel';
 import { Devices } from './discover';
+import { SyncModeControl } from './playback-sync';
 import type { AssistantSettingsTab } from './assistant-settings';
 import { SettingsLayout, type SettingsCategory } from './settings-layout';
 import type { Player } from './player';
@@ -35,7 +36,7 @@ function AboutSettings() {
   }, []);
   return (
     <div className="management-card">
-      <h2>野弦 / WildString</h2>
+      <h2>撒野 / WildString</h2>
       <p>{t('account.versionWeb', { version })}</p>
       {serverVersion && (
         <p>{t('account.versionServer', { version: serverVersion }).replace(/^ · /, '')}</p>
@@ -115,6 +116,7 @@ export function PersonalSettings({
               <button onClick={onPodcasts}>{t('settings.openPodcasts')}</button>
             </section>
             <Devices player={player} user={user} />
+            <SyncModeControl userId={user.id} />
           </>
         )}
         {section === 'assistant' && (

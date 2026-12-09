@@ -3,7 +3,7 @@ import { section, podcastCatalog, manageTab, leaveSettings } from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_LIBRARIES !== '1', 'Run make test-libraries-web.');
 const headers = { 'X-Wildstring-Client': 'web' };
-type Library = { id: string; name: string; sources: { root: string }[]; is_default: boolean };
+type Library = { id: string; name: string; sources: { root: string }[] };
 
 async function owner(page: Page) {
   await page.addInitScript(() => localStorage.setItem('wildstring:playback-sync:admin', 'off'));
@@ -67,7 +67,7 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
     'aria-pressed',
     'true',
   );
-  await expect(page.getByRole('heading', { level: 2, name: '播客', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: '播客', exact: true })).toBeVisible();
   await expect(page.getByLabel('选择音乐库', { exact: true })).toBeHidden();
   await expect(page.getByRole('search')).toHaveCount(0);
   await expect(page.getByText('YOUR OWN COLLECTION', { exact: true })).toHaveCount(0);
@@ -97,7 +97,7 @@ test('切换音乐库保留获授权的播放，跨库歌单统一显示', async
 
 test('资料编辑员只看到可执行的管理动作', async ({ page }, info) => {
   const libraries = await owner(page);
-  const primary = libraries.find((library) => library.is_default)!;
+  const primary = libraries.find((library) => library.name !== '古典测试库')!;
   const username = `editor-actions-${info.project.name}`;
   expect(
     (
@@ -178,7 +178,7 @@ test('所有者创建多来源库、分配权限、停用时保留配置', async
   await grants.getByRole('checkbox', { name, exact: true }).check();
   // A concurrent administrator's change must be reread before this form can overwrite it.
   const access = await (await page.request.get(`/api/v1/libraries/access/${user.id}`)).json();
-  const primary = libraries.find((library) => library.is_default)!;
+  const primary = libraries.find((library) => library.name !== '古典测试库')!;
   expect(
     (
       await page.request.put(`/api/v1/libraries/access/${user.id}`, {
@@ -339,7 +339,9 @@ test('没有音乐库授权的听众可以关注节目，取关保留个人进�
 
 test('网页配置监听、自定义音乐保存位置并提交迁移', async ({ page }, info) => {
   const libraries = await owner(page);
-  const primary = libraries.find((item) => item.is_default)! as Library & { managed_root: string };
+  const primary = libraries.find((item) => item.name !== '古典测试库')! as Library & {
+    managed_root: string;
+  };
   const base = primary.managed_root.slice(0, primary.managed_root.lastIndexOf('/'));
   const name = `存储设置-${info.project.name}`;
   const panel = await manage(page);
@@ -472,7 +474,7 @@ test('默认授权、服务器目录选择和账号授权行保持清晰', async
   if (isMobile) await page.setViewportSize({ width: 390, height: 900 });
   const libraries = await owner(page);
   const panel = await manage(page);
-  const primary = libraries.find((library) => library.is_default)!;
+  const primary = libraries.find((library) => library.name !== '古典测试库')!;
   await panel.getByRole('button', { name: '新建音乐库', exact: true }).click();
   await panel.getByRole('button', { name: '浏览添加来源', exact: true }).click();
   const picker = page.getByRole('dialog', { name: '选择音乐来源文件夹', exact: true });
@@ -544,7 +546,7 @@ test('默认授权、服务器目录选择和账号授权行保持清晰', async
 
 test('目录选择器新建文件夹、拒绝重名并直接选用新目录', async ({ page }, info) => {
   const libraries = await owner(page);
-  const primary = libraries.find((library) => library.is_default)! as Library & {
+  const primary = libraries.find((library) => library.name !== '古典测试库')! as Library & {
     managed_root: string;
   };
   const parent = primary.managed_root.slice(0, primary.managed_root.lastIndexOf('/'));

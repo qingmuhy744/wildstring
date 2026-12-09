@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
+from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from test_mobile_experience import BASE, seed, tracks
 from test_personal_library import HEADERS, music
@@ -551,6 +552,7 @@ def test_schema51_moves_legacy_preferences_and_conversations_to_local(
 ):
     from wildstring.database import Database
 
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         library = client.app.state.agent_platform.repository.library_id()
         database = Database(settings.data_dir)

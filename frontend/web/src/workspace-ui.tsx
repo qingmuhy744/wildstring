@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from './clipboard';
 import { HelpText } from './desktop-help';
 import { useTranslation } from 'react-i18next';
 import i18n from './i18n';
@@ -86,14 +87,14 @@ export function WorkspaceHeader({
   children,
 }: {
   title: string;
-  description: string;
+  description?: string;
   children?: ReactNode;
 }) {
   return (
     <header className="workspace-heading">
       <div>
         <h1>{title}</h1>
-        <p className="muted">{description}</p>
+        {description && <p className="muted">{description}</p>}
       </div>
       <div className="workspace-actions">{children}</div>
     </header>
@@ -131,23 +132,29 @@ export function WorkspaceNotice({
 }
 export function DiagnosticId({ id, label }: { id?: string | null; label?: string }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<{ id: string; status: 'copied' | 'copyFailed' }>();
+  const resetCopy = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(resetCopy.current), []);
   if (!id) return null;
   return (
     <button
+      type="button"
       className="trace-copy text-button"
       data-help={hints.diagnostic}
-      onClick={() =>
-        void navigator.clipboard
-          .writeText(id)
-          .then(() => setCopied(true))
-          .catch(() => setCopied(false))
-      }
+      onClick={async () => {
+        const copied = await copyTextToClipboard(id);
+        clearTimeout(resetCopy.current);
+        setFeedback({ id, status: copied ? 'copied' : 'copyFailed' });
+        resetCopy.current = setTimeout(() => setFeedback(undefined), 2500);
+      }}
     >
       <code>
         {label || t('common.diagnostic')} {id}
       </code>
-      {copied ? ` ${t('common.copied')}` : ` ${t('common.copy')}`}
+      <span aria-live="polite">
+        {' '}
+        {t(`common.${feedback?.id === id ? feedback.status : 'copy'}`)}
+      </span>
     </button>
   );
 }

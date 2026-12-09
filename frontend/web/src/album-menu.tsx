@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from './clipboard';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Album } from './api';
@@ -13,6 +14,7 @@ export function AlbumMenu({
   onOpen,
   onPlay,
   onEdit,
+  onNotice,
 }: {
   album: Album;
   x: number;
@@ -22,6 +24,7 @@ export function AlbumMenu({
   onOpen: () => void;
   onPlay: () => void;
   onEdit: () => void;
+  onNotice: (message: string) => void;
 }) {
   const { t } = useTranslation();
   const menu = useRef<HTMLDivElement>(null);
@@ -101,8 +104,9 @@ export function AlbumMenu({
       )}
       <button
         role="menuitem"
-        onClick={() => {
-          navigator.clipboard.writeText(album.title);
+        onClick={async () => {
+          const copied = await copyTextToClipboard(album.title);
+          onNotice(t(copied ? 'common.copied' : 'common.copyFailed'));
           onClose();
         }}
       >

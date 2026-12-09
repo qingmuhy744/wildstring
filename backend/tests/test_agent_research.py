@@ -392,7 +392,7 @@ def test_gemini_native_protocol_payload_continuation_grounding_and_validation(ag
             },
         },
         [
-            {"role": "system", "content": "你是音乐助手。"},
+            {"role": "system", "content": "你是助手。"},
             {"role": "user", "content": "查一下最近发行"},
         ],
         tools=[
@@ -411,10 +411,10 @@ def test_gemini_native_protocol_payload_continuation_grounding_and_validation(ag
         ],
     )
     assert path25 == "/models/gemini-2.5-pro:generateContent"
-    assert body25["systemInstruction"] == {"parts": [{"text": "你是音乐助手。"}]}
+    assert body25["systemInstruction"] == {"parts": [{"text": "你是助手。"}]}
     assert body25["generationConfig"] == {
         "maxOutputTokens": 4096,
-        "thinkingConfig": {"thinkingBudget": 8192},
+        "thinkingConfig": {"thinkingBudget": 8192, "includeThoughts": True},
     }
     assert body25["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"] == {
         "type": "object",
@@ -422,6 +422,7 @@ def test_gemini_native_protocol_payload_continuation_grounding_and_validation(ag
         "additionalProperties": False,
     }
     assert body25["tools"][1] == {"googleSearch": {}}
+    assert body25["toolConfig"] == {"includeServerSideToolInvocations": True}
 
     _, body3 = request(
         {
@@ -435,7 +436,10 @@ def test_gemini_native_protocol_payload_continuation_grounding_and_validation(ag
         },
         [{"role": "user", "content": "hello"}],
     )
-    assert body3["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "high"}
+    assert body3["generationConfig"]["thinkingConfig"] == {
+        "thinkingLevel": "high",
+        "includeThoughts": True,
+    }
 
     # Parse response with thought part (filtered from text), thoughtSignature, multi-calls, grounding.
     raw_parts = [
@@ -476,16 +480,53 @@ def test_gemini_native_protocol_payload_continuation_grounding_and_validation(ag
             "options": {"protocol": "gemini", "reasoning_effort": "auto"},
         },
         [
+            {"role": "system", "content": "初始指令"},
             {"role": "user", "content": "查一下"},
             {"role": "assistant", "content": None, "tool_calls": parsed["tool_calls"], **parsed},
             {"role": "tool", "tool_call_id": "fc-1", "content": '{"items":[]}'},
             {"role": "tool", "tool_call_id": "gemini-call-2", "content": "[1,2]"},
+            {"role": "system", "content": "直接回答"},
         ],
         tools=[{"type": "function", "function": {"name": "search_tracks", "description": "d"}}],
         tool_choice="none",
     )
-    assert "thinkingConfig" not in next_body["generationConfig"]
+    assert next_body["generationConfig"]["thinkingConfig"] == {"includeThoughts": True}
     assert next_body["toolConfig"] == {"functionCallingConfig": {"mode": "NONE"}}
+
+    # Server-side toolCall/toolResponse parts must not emit client tool_calls, and must keep
+    # includeServerSideToolInvocations enabled on follow-up turns even when tool_choice="none".
+    search_parts = [
+        {"toolCall": {"toolType": "GOOGLE_SEARCH", "args": {"queries": ["陈奕迅"]}}},
+        {"toolResponse": {"toolType": "GOOGLE_SEARCH", "response": {"results": []}}},
+        {"text": "已检索公开资料。", "thoughtSignature": "sig-gs"},
+    ]
+    parsed_search = parse(
+        {"options": {"protocol": "gemini"}},
+        {
+            "candidates": [
+                {"content": {"role": "model", "parts": search_parts}, "finishReason": "STOP"}
+            ]
+        },
+    )
+    assert parsed_search["content"] == "已检索公开资料。"
+    assert parsed_search["tool_calls"] == []
+    assert parsed_search["_gemini_parts"] == search_parts
+    _, follow_up_body = request(
+        {"model": "gemini-4-hydrogen", "options": {"protocol": "gemini", "native_search": True}},
+        [
+            {"role": "user", "content": "搜一下"},
+            {"role": "assistant", "content": parsed_search["content"], **parsed_search},
+            {"role": "user", "content": "总结一句"},
+        ],
+        tools=[{"type": "function", "function": {"name": "search_tracks", "description": "d"}}],
+        tool_choice="none",
+    )
+    assert follow_up_body["toolConfig"] == {
+        "functionCallingConfig": {"mode": "NONE"},
+        "includeServerSideToolInvocations": True,
+    }
+    assert next_body["systemInstruction"] == {"parts": [{"text": "初始指令"}]}
+    assert [turn["role"] for turn in next_body["contents"]] == ["user", "model", "user"]
     assert next_body["contents"][1] == {"role": "model", "parts": raw_parts}
     assert next_body["contents"][2] == {
         "role": "user",
@@ -498,6 +539,7 @@ def test_gemini_native_protocol_payload_continuation_grounding_and_validation(ag
                 }
             },
             {"functionResponse": {"name": "get_track", "response": {"result": [1, 2]}}},
+            {"text": "直接回答"},
         ],
     }
 

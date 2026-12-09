@@ -2,6 +2,7 @@
 
 import json
 
+from fastapi import HTTPException
 from test_agent_platform import BASE, HEADERS, first_track, playlist_draft, post
 from test_agent_platform import agent as agent
 
@@ -126,3 +127,106 @@ def test_first_message_summarizes_title_once_and_preserves_it_until_manual_renam
 
     third_turn = post(client, path + "/messages", {"content": "继续查找更多专辑"})
     assert third_turn["title"] == "许嵩与夜晚摇滚"
+
+
+def test_retry_replaces_older_failure_in_place_and_preserves_drafts(agent, monkeypatch):
+    client, service = agent
+    draft = playlist_draft(client, first_track(client))
+    path = "/conversations/" + post(client, "/conversations", {"title": "历史重试"})["id"]
+    first = post(client, path + "/messages", {"content": "原提问"})
+    latest = post(client, path + "/messages", {"content": "后续提问"})
+    original, failed = first["messages"]
+    run = first["runs"][0]["id"]
+    with service.database.connect(write=True) as db:
+        db.execute(
+            "UPDATE agent_runs SET status='failed',draft_ids=? WHERE id=?",
+            (json.dumps([draft["id"]]), run),
+        )
+        db.execute("UPDATE agent_messages SET content='旧失败正文' WHERE id=?", (failed["id"],))
+        db.execute("INSERT INTO agent_message_sources VALUES (?, '[]')", (failed["id"],))
+        db.execute(
+            "INSERT INTO agent_web_sources VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "old-source",
+                service.current_actor("admin").user_id,
+                run,
+                "Source",
+                "https://example.com/",
+                "",
+                None,
+                failed["created_at"],
+            ),
+        )
+    monkeypatch.setattr(service, "connection_for", lambda *args: {"version": 1, "timeout": 1})
+    calls = []
+
+    def answer(actor, configuration, messages, **kwargs):
+        calls.extend(messages)
+        kwargs["on_text"]({"content": "新回复草稿"})
+        return {"content": "新回复", "tool_calls": 0, "draft_ids": []}
+
+    def fail(*args, **kwargs):
+        raise HTTPException(502, "ai_connection_failed")
+
+    monkeypatch.setattr(service, "model_loop", fail)
+    repeated = post(client, path + f"/runs/{run}/retry", {"connection_id": "test-model"})
+    attempt = repeated["runs"][0]
+    assert attempt["status"] == "failed"
+    assert attempt["draft_ids"] == [draft["id"]]
+    assert repeated["messages"][0]["id"] == original["id"]
+    assert repeated["messages"][2:] == latest["messages"][2:]
+
+    monkeypatch.setattr(service, "model_loop", answer)
+    result = post(client, path + f"/runs/{attempt['id']}/retry", {"connection_id": "test-model"})
+    user, assistant, *later = result["messages"]
+    assert assistant["content"] == "新回复"
+    assert assistant["id"] != failed["id"]
+    assert user == {**original, "run_id": assistant["run_id"]}
+    assert later == latest["messages"][2:]
+    assert result["runs"][0]["draft_ids"] == [draft["id"]]
+    assert {item["id"] for item in result["runs"]} == {assistant["run_id"], latest["runs"][0]["id"]}
+    assert calls[-1] == {"role": "user", "content": "原提问"}
+    assert sum(message["content"] == "原提问" for message in calls) == 1
+    assert all("旧失败正文" not in message["content"] for message in calls)
+    assert client.get(BASE + "/drafts/" + draft["id"]).json()["status"] == "pending"
+    with service.database.connect() as db:
+        assert (
+            db.execute(
+                "SELECT * FROM agent_message_sources WHERE message_id=?", (failed["id"],)
+            ).fetchone()
+            is None
+        )
+        assert (
+            db.execute("SELECT * FROM agent_web_sources WHERE run_id=?", (run,)).fetchone() is None
+        )
+
+
+def test_retry_rejects_missing_busy_and_ineligible_runs_then_accepts_interrupted(agent):
+    client, service = agent
+    path = "/conversations/" + post(client, "/conversations", {})["id"]
+    original = post(client, path + "/messages", {"content": "待恢复"})
+    run_id = original["runs"][0]["id"]
+    url = BASE + path + f"/runs/{run_id}/retry"
+
+    def rejected(target, code, detail):
+        response = client.post(target, headers=HEADERS, json={})
+        assert (response.status_code, response.json()["detail"]) == (code, detail)
+
+    rejected(url, 409, "ai_run_not_retryable")
+    rejected(BASE + path + "/runs/missing/retry", 404, "ai_run_not_found")
+    rejected(BASE + f"/conversations/missing/runs/{run_id}/retry", 404, "conversation_not_found")
+    with service.database.connect(write=True) as db:
+        db.execute("UPDATE agent_runs SET status='running' WHERE id=?", (run_id,))
+    rejected(url, 409, "conversation_busy")
+    with service.database.connect(write=True) as db:
+        db.execute("UPDATE agent_runs SET status='interrupted' WHERE id=?", (run_id,))
+    assert client.post(url, headers=HEADERS, json={"max_calls": 25}).status_code == 422
+    result = post(client, path + f"/runs/{run_id}/retry", {})
+    assert result["runs"][0]["status"] == "local_fallback"
+    assert result["messages"][0]["id"] == original["messages"][0]["id"]
+    rejected(url, 404, "ai_run_not_found")
+    new_id = result["runs"][0]["id"]
+    with service.database.connect(write=True) as db:
+        db.execute("UPDATE agent_runs SET status='failed' WHERE id=?", (new_id,))
+        db.execute("DELETE FROM agent_messages WHERE id=?", (result["messages"][0]["id"],))
+    rejected(BASE + path + f"/runs/{new_id}/retry", 409, "ai_run_not_retryable")

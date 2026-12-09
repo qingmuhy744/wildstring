@@ -87,7 +87,9 @@ class Intake:
         return result
 
     def configure(self, body):
-        library_id = self.repository.library_id(create=True)
+        library_id = self.repository.library_id()
+        if library_id is None:
+            raise HTTPException(409, "music_library_required")
         policy = (
             body.download_policy.model_dump()
             if body.download_policy

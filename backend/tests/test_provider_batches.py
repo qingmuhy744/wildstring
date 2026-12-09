@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from conftest import seed_test_music_library
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_personal_library import music
@@ -198,6 +199,7 @@ def test_unknown_batch_and_ordinary_accounts_and_other_libraries_are_rejected(
 def test_empty_batches_and_bounded_items_keep_full_aggregate(
     settings, authenticated_client, monkeypatch
 ):
+    seed_test_music_library(settings, with_source=False)
     with authenticated_client(settings) as client:
         stopped(client)
         batch = refresh(client)

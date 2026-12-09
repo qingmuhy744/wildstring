@@ -365,6 +365,7 @@ export function BookIntakeQueue({
         body: JSON.stringify({ item_ids: selected, action }),
       });
       setBatchResult(result);
+      if (result.succeeded.length) onResolved?.({ action });
       setRevision((value) => value + 1);
     } catch (cause) {
       setError((cause as Error).message);

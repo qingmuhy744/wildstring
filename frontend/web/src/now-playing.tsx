@@ -66,6 +66,7 @@ export function NowPlaying({
   favorites,
   onOpenAlbum,
   onOpenArtist,
+  onOpenPodcast,
   statusMessage,
 }: {
   active?: boolean;
@@ -74,6 +75,7 @@ export function NowPlaying({
   favorites: Favorites;
   onOpenAlbum: (track: NonNullable<Player['current']>) => void;
   onOpenArtist: (name: string) => void;
+  onOpenPodcast?: (id: string) => void;
   statusMessage: string;
 }) {
   const { t } = useTranslation();
@@ -318,13 +320,14 @@ export function NowPlaying({
             <span>{t('nowPlaying.collapse')}</span>
           </button>
           <span className="eyebrow">
-            野弦 <span aria-hidden="true">/</span> WILDSTRING
+            撒野 <span aria-hidden="true">/</span> WILDSTRING
           </span>
           {isPodcast && <ThemeToggleCompact />}
         </header>
         {current ? (
           isPodcast ? (
             <PodcastStage
+              onOpenPodcast={onOpenPodcast}
               player={player}
               active={active}
               showQueue={panel === 'queue'}

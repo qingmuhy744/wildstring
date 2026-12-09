@@ -49,7 +49,7 @@ class ServerSettings:
             with self.database.connect(scoped=False) as db:
                 row = db.execute("SELECT * FROM server_settings WHERE id=1").fetchone()
         values = {"instance_id": row["instance_id"], "sources": {}}
-        for key, default in (("name", "野弦"), ("connection_policy", "legacy")):
+        for key, default in (("name", "撒野"), ("connection_policy", "legacy")):
             environment = getattr(self.settings, "server_name" if key == "name" else key)
             if row[key] is not None:
                 values[key], values["sources"][key] = row[key], "database"

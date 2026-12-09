@@ -659,7 +659,9 @@ for (const books of [false, true]) {
   test(`${books ? '书库' : '音乐库'}配置冲突展示差异并显式覆盖`, async ({ page }, info) => {
     const endpoint = books ? '/api/v1/book-libraries' : '/api/v1/libraries';
     const list = books ? endpoint : `${endpoint}?include_disabled=true`;
-    const primary = (await (await page.request.get('/api/v1/libraries')).json())[0];
+    const libraries = await (await page.request.get('/api/v1/libraries')).json();
+    const primary =
+      libraries.find((item: { name: string }) => item.name === '默认音乐库') ?? libraries[0];
     const source = join(
       dirname(primary.managed_root),
       `conflict-${books ? 'books' : 'music'}-${info.project.name}-${'long-source-'.repeat(5)}`,
@@ -1487,7 +1489,7 @@ test('目录明确成员冲突时保留草稿，即使移出的曲目已有同�
   const draft = panel.getByRole('textbox', { name: '专辑', exact: true });
   await draft.fill(name);
   const [retained, moved] = initial.tracks;
-  const desired = { album: name, album_artists: ['野弦测试'] };
+  const desired = { album: name, album_artists: ['撒野测试'] };
   try {
     for (const item of [retained, moved]) {
       const result = await page.request.put(`/api/v1/manage/tracks/${item.track_id}/metadata`, {

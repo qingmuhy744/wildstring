@@ -169,10 +169,13 @@ class Recommendations(ExternalRecommendations):
         self.platform = platform or getattr(providers, "platform", None)
 
     def preferences(self, repository):
+        library_id = repository.library_id()
+        if library_id is None:
+            return Preferences(version=1, connection_id="local").model_dump()
         with repository.database.connect() as connection:
             row = connection.execute(
                 "SELECT * FROM recommendation_preferences WHERE user_id=? AND library_id=?",
-                (repository.database.user_id, repository.library_id()),
+                (repository.database.user_id, library_id),
             ).fetchone()
         if row is None:
             return Preferences(version=1, connection_id="local").model_dump()
@@ -212,7 +215,9 @@ class Recommendations(ExternalRecommendations):
             self.platform.connection_for(
                 self.platform.current_actor(repository.database.user_id), result["connection_id"]
             )
-        library_id = repository.library_id(create=True)
+        library_id = repository.library_id()
+        if library_id is None:
+            raise HTTPException(409, "music_library_required")
         with repository.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
@@ -284,6 +289,9 @@ class Recommendations(ExternalRecommendations):
         return result | {"warnings": warnings, "degraded": True, "connection_id": "local"}
 
     def feedback(self, repository, body):
+        library_id = repository.library_id()
+        if library_id is None:
+            raise HTTPException(409, "music_library_required")
         with repository.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             previous = connection.execute(
@@ -294,13 +302,13 @@ class Recommendations(ExternalRecommendations):
                 if (
                     previous["track_id"] != body.track_id
                     or previous["action"] != body.action
-                    or previous["library_id"] != repository.library_id()
+                    or previous["library_id"] != library_id
                 ):
                     raise HTTPException(409, "recommendation_event_conflict")
                 return {"ok": True, "duplicate": True}
             track = connection.execute(
                 "SELECT artists FROM personal_tracks WHERE id=? AND library_id=? AND status='available'",
-                (body.track_id, repository.library_id()),
+                (body.track_id, library_id),
             ).fetchone()
             if not track:
                 raise HTTPException(404, "track_not_found")
@@ -309,7 +317,7 @@ class Recommendations(ExternalRecommendations):
                 (
                     repository.database.user_id,
                     str(body.event_id),
-                    repository.library_id(),
+                    library_id,
                     body.track_id,
                     body.action,
                     track["artists"],
@@ -319,11 +327,14 @@ class Recommendations(ExternalRecommendations):
         return {"ok": True, "duplicate": False}
 
     def signals(self, repository):
+        library_id = repository.library_id()
+        if library_id is None:
+            return set(), set(), {}
         with repository.database.connect() as connection:
             rows = connection.execute(
                 "SELECT track_id,action,artists,count(*) AS count FROM recommendation_feedback "
                 "WHERE user_id=? AND library_id=? GROUP BY track_id,action,artists",
-                (repository.database.user_id, repository.library_id()),
+                (repository.database.user_id, library_id),
             ).fetchall()
         dismissed, less_artists, actions = set(), set(), {}
         for row in rows:
@@ -799,16 +810,36 @@ class Recommendations(ExternalRecommendations):
 
     def cached_daily(self, repository):
         """Read the latest existing batch, even from a prior day, without generating one."""
+        library_id = repository.library_id()
+        if library_id is None:
+            return None
         with repository.database.connect() as connection:
             row = connection.execute(
                 "SELECT * FROM recommendation_daily WHERE user_id=? AND library_id=?",
-                (repository.database.user_id, repository.library_id()),
+                (repository.database.user_id, library_id),
             ).fetchone()
         return self.materialize(repository, dict(row)) if row else None
 
     def daily(self, repository, refresh=False, body=None):
         options = self.options(repository, body)
-        library_id = repository.library_id(create=True)
+        library_id = repository.library_id()
+        if library_id is None:
+            if refresh:
+                raise HTTPException(409, "music_library_required")
+            return self.connection_warnings(
+                {
+                    "id": None,
+                    "date": today(),
+                    "items": [],
+                    "engine": "local",
+                    "connection_id": options["connection_id"],
+                    "source_status": [],
+                    "warnings": [],
+                    "degraded": False,
+                    "generated_at": None,
+                },
+                options,
+            )
         identity = hashlib.sha256(
             f"{repository.database.user_id}:{library_id}".encode()
         ).hexdigest()

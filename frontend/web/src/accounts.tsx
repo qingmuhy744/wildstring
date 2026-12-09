@@ -266,7 +266,7 @@ export function UsersPanel() {
   const [libraries, setLibraries] = useState<MusicLibrary[]>([]);
   const [libraryIds, setLibraryIds] = useState<string[] | null>(null);
   const defaultLibraryIds = libraries
-    .filter((library) => library.default_access ?? library.is_default)
+    .filter((library) => Boolean(library.default_access))
     .map((library) => library.id);
   const [users, setUsers] = useState<User[]>([]),
     [self, setSelf] = useState<User | null>(null);

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { readPreference, writePreference } from './user-preferences';
 import { CatalogSortControl, useCatalogSorting } from './catalog-sort';
 import { bindLibraryUser, selectLibrary, selectedLibrary } from './library-context';
+import { OrganizeIntake, type IntakeLocation } from './organize-intake';
 import { LibrarySwitcher } from './music-libraries';
 import {
   Suspense,
@@ -106,6 +107,7 @@ type View =
   | 'devices'
   | 'assistant'
   | 'drafts'
+  | 'intake'
   | 'tasks'
   | 'notifications'
   | 'assistant-settings';
@@ -143,6 +145,7 @@ const labels: Record<View, string> = {
   devices: 'views.devices',
   assistant: 'views.assistant',
   drafts: 'views.drafts',
+  intake: 'views.intake',
   tasks: 'views.tasks',
   notifications: 'views.notifications',
   'assistant-settings': 'views.assistant-settings',
@@ -179,6 +182,7 @@ const viewIcons: Record<
   devices: 'refresh',
   assistant: 'assistant',
   drafts: 'draft',
+  intake: 'task',
   tasks: 'task',
   notifications: 'bell',
   'assistant-settings': 'settings',
@@ -201,6 +205,7 @@ type CatalogLocation = {
   queueOpen: boolean;
   managementTab: ManagementTab;
   settingsLocation: { section: PersonalSection | null; assistantTab?: AssistantSettingsTab };
+  intakeLocation?: IntakeLocation;
 };
 
 function closeCollectionMenu(button: HTMLButtonElement) {
@@ -283,6 +288,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     if (workspace && Object.hasOwn(labels, workspace)) return workspace as View;
     try {
       const saved = readPreference('wildstring:active_view');
+      if (saved === 'intake' && !canImport) return 'drafts';
       if (saved && Object.hasOwn(labels, saved)) {
         return ['devices', 'assistant-settings', 'notifications'].includes(saved)
           ? 'tracks'
@@ -301,11 +307,13 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     'devices',
     'assistant',
     'drafts',
+    'intake',
     'tasks',
     'notifications',
     'assistant-settings',
   ].includes(view);
-  const organizing = view === 'drafts' || view === 'tasks';
+  const organizing = view === 'drafts' || view === 'intake' || view === 'tasks';
+  const [intakeLocation, setIntakeLocation] = useState<IntakeLocation>({});
   const inbox = useNotifications(currentUser.id);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notificationWrapRef = useRef<HTMLDivElement>(null);
@@ -761,6 +769,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       queueOpen,
       managementTab,
       settingsLocation,
+      intakeLocation,
     };
   }
   const catalogEntry = useRef<{ route: string; id: number; hasBack: boolean } | null>(null);
@@ -862,6 +871,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setAccountOpen(previous.accountOpen);
     setManagementTab(previous.managementTab);
     setSettingsLocation(previous.settingsLocation);
+    setIntakeLocation(previous.intakeLocation ?? {});
     setAlbumLoading(false);
     setAlbum(previous.album);
     setSelectedArtist(previous.selectedArtist);
@@ -1278,6 +1288,11 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       setBulkBusy(false);
     }
   }
+  const isMusicOverview = !specialView && !album && !selectedArtist && !playlist;
+  const collectionCount = t(`collection.count.${kind}`, {
+    count: visible?.total ?? 0,
+    value: visible?.total ?? '—',
+  });
   const title =
     album?.title ||
     activePlaylist?.name ||
@@ -1303,9 +1318,16 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         : query
           ? `“${query}”`
           : '';
-  function openOrganize(target: 'drafts' | 'tasks') {
+  function openOrganize(target: 'drafts' | 'intake' | 'tasks', location: IntakeLocation = {}) {
     setSelectedAgentItem(null);
-    switchView(target);
+    setIntakeLocation(location);
+    switchView(target === 'intake' && !canImport ? 'drafts' : target);
+  }
+  function openPodcastShow(id: string) {
+    setLyricsOpen(false);
+    setQueueOpen(false);
+    setFocusPodcastId(id);
+    switchView('podcasts');
   }
   const nav = (target: View) => (
     <button
@@ -1334,19 +1356,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           <Brand onClick={() => switchView('discover')} />
           <nav aria-label={t('nav.main')} className="sidebar-navigation">
             <p className="sidebar-group-label">{t('nav.discoverGroup')}</p>
-            {(['discover', 'podcasts', 'books', 'assistant'] as View[]).map(nav)}
-            <p className="sidebar-group-label">{t('nav.library')}</p>
-            {(
-              [
-                'tracks',
-                'albums',
-                'artists',
-                'playlists',
-                'favorites',
-                'listening',
-                'offline',
-              ] as View[]
-            ).map(nav)}
+            {(['discover', 'podcasts', 'books'] as const).map(nav)}
+            <p className="sidebar-group-label">{t('nav.workspace')}</p>
+            {nav('assistant')}
             <button
               className={`nav-button ${organizing && !manageOpen && !accountOpen ? 'nav-current' : ''}`}
               aria-current={organizing && !manageOpen && !accountOpen ? 'page' : undefined}
@@ -1357,6 +1369,18 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               </span>
               <span className="nav-label">{t('nav.organize')}</span>
             </button>
+            <p className="sidebar-group-label">{t('nav.library')}</p>
+            {(
+              [
+                'tracks',
+                'albums',
+                'artists',
+                'playlists',
+                'favorites',
+                'listening',
+                'offline',
+              ] as const
+            ).map(nav)}
           </nav>
           <div className="sidebar-bottom">
             {canManage && (
@@ -1389,6 +1413,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         </aside>
         {manageOpen && (
           <Management
+            onOpenDrafts={() => openOrganize('drafts')}
             key={
               ['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(managementTab)
                 ? selectedLibrary()
@@ -1407,10 +1432,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               setMetadataRefresh({ scope: 'library', label: t('library.entireLibrary') })
             }
             onOpenConnections={openModelConnections}
-            onViewPodcast={(id) => {
-              setFocusPodcastId(id);
-              switchView('podcasts');
-            }}
+            onViewPodcast={openPodcastShow}
             onOpenMusicLibrary={(id) => {
               setFocusPodcastId(null);
               selectLibrary(id);
@@ -1437,9 +1459,14 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             onPodcasts={() => switchView('podcasts')}
           />
         )}
-        <main className={`library ${album ? 'is-album' : ''}`} hidden={manageOpen || accountOpen}>
-          <header className={`topbar ${specialView ? 'topbar-context' : ''}`}>
-            <div>
+        <main
+          className={`library ${album ? 'is-album' : ''} ${specialView ? 'library-context' : ''}`}
+          hidden={manageOpen || accountOpen}
+        >
+          <header
+            className={`topbar ${specialView ? 'topbar-context' : isMusicOverview ? 'topbar-music-overview' : ''}`}
+          >
+            <div className="topbar-brand">
               <span className="mobile-brand">{t('nav.mobileBrand')}</span>
               <button className="mobile-logout text-button" onClick={logout}>
                 {t('nav.logout')}
@@ -1462,7 +1489,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               {(Object.keys(labels) as View[])
                 .filter(
                   (target) =>
-                    !['devices', 'assistant-settings', 'tasks', 'notifications'].includes(target),
+                    !['devices', 'assistant-settings', 'intake', 'tasks', 'notifications'].includes(
+                      target,
+                    ),
                 )
                 .map((target) => (
                   <option key={target} value={target}>
@@ -1538,10 +1567,19 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 )}
               </div>
             </div>
+            {isMusicOverview && (
+              <div className="topbar-heading">
+                <h1>{title}</h1>
+                <span className="collection-stat">{collectionCount}</span>
+                {subtitle && <p className="muted">{subtitle}</p>}
+              </div>
+            )}
           </header>
           <BookAudioElement session={bookAudio} />
           {view === 'discover' && (
             <Discover
+              owner={profile === 'owner'}
+              onOpenMusicLibraries={() => openManagement('libraries')}
               playlists={operations.playlists}
               onOpenAlbum={operations.onOpenAlbum!}
               player={player}
@@ -1569,12 +1607,16 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           >
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
+                onOpenDrafts={() => openOrganize('drafts')}
                 key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
                 initialLibraryId={bookLibraryTarget?.id}
                 owner={currentUser.profile === 'owner'}
                 canEdit={['owner', 'librarian', 'editor'].includes(currentUser.profile)}
                 canManage={['owner', 'librarian'].includes(currentUser.profile)}
                 canUpload={canImport}
+                onOpenBookIntake={(bookLibraryId) =>
+                  openOrganize('intake', { scope: 'books', bookLibraryId })
+                }
                 audioSession={bookAudio}
                 focusedBook={focusedAudioBook}
                 onFocusBookHandled={() => setFocusedAudioBook(null)}
@@ -1629,17 +1671,19 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                   <h1>{t('nav.organize')}</h1>
                 </header>
                 <nav className="workspace-tabs" aria-label={t('nav.organize')}>
-                  {(['drafts', 'tasks'] as const).map((target) => (
-                    <button
-                      key={target}
-                      aria-pressed={view === target}
-                      onClick={() => openOrganize(target)}
-                    >
-                      {t(`views.${target}`)}
-                    </button>
-                  ))}
+                  {(['drafts', ...(canImport ? (['intake'] as const) : []), 'tasks'] as const).map(
+                    (target) => (
+                      <button
+                        key={target}
+                        aria-pressed={view === target}
+                        onClick={() => openOrganize(target)}
+                      >
+                        {t(`views.${target}`)}
+                      </button>
+                    ),
+                  )}
                 </nav>
-                {view === 'drafts' ? (
+                {view === 'drafts' || (view === 'intake' && !canImport) ? (
                   <Drafts
                     user={currentUser}
                     selectedId={
@@ -1650,6 +1694,17 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                       setCollectionRevision((value) => value + 1);
                       void inbox.refresh();
                     }}
+                  />
+                ) : view === 'intake' ? (
+                  <OrganizeIntake
+                    location={intakeLocation}
+                    owner={profile === 'owner'}
+                    onBookSettings={() => openManagement('book-libraries')}
+                    onMusicSettings={(id) => {
+                      selectLibrary(id);
+                      openManagement('intake');
+                    }}
+                    onMusicLibraries={() => openManagement('libraries')}
                   />
                 ) : (
                   <AgentTasks
@@ -1667,49 +1722,46 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             )}
           </Suspense>
           <div hidden={specialView}>
-            <section
-              className={`collection-heading ${album || selectedArtist ? 'album-heading' : ''}`}
-            >
-              <div className="collection-heading-main">
-                <div>
-                  {(album || selectedArtist || playlist) && (
-                    <button className="back-button text-button" onClick={backToLocation}>
-                      ←{' '}
-                      {navigation.at(-1)?.playerOpen
-                        ? t('library.backToPlayer')
-                        : navigation.at(-1)?.manageOpen
-                          ? t('library.backToName', { name: t('nav.manage') })
-                          : navigation.at(-1)?.accountOpen
-                            ? t('library.backToName', { name: t('nav.account') })
-                            : album
-                              ? selectedArtist
-                                ? t('library.backToName', { name: selectedArtist.name })
-                                : t('library.backToAlbum')
-                              : selectedArtist
-                                ? t('library.backToArtists')
-                                : t('library.backToPlaylists')}
-                    </button>
+            {!specialView && !isMusicOverview && (
+              <section
+                className={`collection-heading ${album || selectedArtist ? 'album-heading' : ''}`}
+              >
+                <div className="collection-heading-main">
+                  <div>
+                    {(album || selectedArtist || playlist) && (
+                      <button className="back-button text-button" onClick={backToLocation}>
+                        ←{' '}
+                        {navigation.at(-1)?.playerOpen
+                          ? t('library.backToPlayer')
+                          : navigation.at(-1)?.manageOpen
+                            ? t('library.backToName', { name: t('nav.manage') })
+                            : navigation.at(-1)?.accountOpen
+                              ? t('library.backToName', { name: t('nav.account') })
+                              : album
+                                ? selectedArtist
+                                  ? t('library.backToName', { name: selectedArtist.name })
+                                  : t('library.backToAlbum')
+                                : selectedArtist
+                                  ? t('library.backToArtists')
+                                  : t('library.backToPlaylists')}
+                      </button>
+                    )}
+                    <h1>{title}</h1>
+                    {subtitle && <p className="muted">{subtitle}</p>}
+                  </div>
+                  {headingCover && (
+                    <Cover
+                      key={`${headingCover}-${revision}`}
+                      trackId={headingCover}
+                      title={title}
+                      size={320}
+                      className={`album-heading-cover ${selectedArtist && !album ? 'artist-portrait' : ''}`}
+                    />
                   )}
-                  <h1>{title}</h1>
-                  {subtitle && <p className="muted">{subtitle}</p>}
                 </div>
-                {headingCover && (
-                  <Cover
-                    key={`${headingCover}-${revision}`}
-                    trackId={headingCover}
-                    title={title}
-                    size={320}
-                    className={`album-heading-cover ${selectedArtist && !album ? 'artist-portrait' : ''}`}
-                  />
-                )}
-              </div>
-              <div className="collection-stat">
-                {t(`collection.count.${kind}`, {
-                  count: visible?.total ?? 0,
-                  value: visible?.total ?? '—',
-                })}
-              </div>
-            </section>
+                <div className="collection-stat">{collectionCount}</div>
+              </section>
+            )}
             {view === 'listening' && (
               <div className="listening-summary" aria-label={t('library.listeningStatsAria')}>
                 <div>
@@ -2212,6 +2264,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           <QueuePanel player={player} onClose={() => setQueueOpen(false)} onNotice={setNotice} />
         )}
         <PlayerBar
+          onOpenPodcast={openPodcastShow}
           player={player}
           queueOpen={queueOpen}
           onQueue={() => {
@@ -2241,6 +2294,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       </div>
       {(lyricsOpen || navigation.some((location) => location.playerOpen)) && (
         <NowPlaying
+          onOpenPodcast={openPodcastShow}
           active={lyricsOpen}
           player={player}
           onClose={closePlayer}
@@ -2319,6 +2373,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           y={albumMenu.y}
           canManage={canManage}
           onClose={closeAlbumMenu}
+          onNotice={setNotice}
           onOpen={() => {
             navigationRequest.current?.abort();
             rememberLocation();

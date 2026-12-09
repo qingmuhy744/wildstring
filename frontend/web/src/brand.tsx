@@ -33,7 +33,7 @@ export function Brand({ onClick }: BrandProps = {}) {
     >
       <img className="mark" src="/favicon.svg" alt="" aria-hidden="true" width="40" height="44" />
       <span>
-        野弦<small>WILDSTRING</small>
+        撒野<small>WILDSTRING</small>
       </span>
     </a>
   );

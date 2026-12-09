@@ -1,4 +1,4 @@
-import { captureThemes, section, manageTab, test } from './helpers';
+import { captureThemes, section, manageTab, simulateClipboardFallback, test } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login } from './helpers';
 const now = '2026-10-17T09:00:00Z';
@@ -47,8 +47,8 @@ test('历史逐条改名和删除，失败保留对话，删除其他历史不�
     return route.fulfill({ json: item });
   });
   await login(page);
-  await section(page, '音乐助手');
-  const panel = page.getByRole('region', { name: 'AI 音乐助手' });
+  await section(page, '助手');
+  const panel = page.getByRole('region', { name: '撒野助手' });
   await panel.getByRole('button', { name: '另一段对话', exact: true }).click();
   await expect(panel).toContainText('保留内容 b');
   await panel.getByRole('button', { name: '旧名字的更多操作', exact: true }).click();
@@ -259,8 +259,8 @@ test('旧服务端不支持新接口时明确降级，通知不误报成功', as
   await expect(page.getByRole('region', { name: '通知中心' })).toContainText(
     '当前服务端尚未提供这项功能',
   );
-  await section(page, '音乐助手');
-  await expect(page.getByRole('region', { name: 'AI 音乐助手' })).toContainText(
+  await section(page, '助手');
+  await expect(page.getByRole('region', { name: '撒野助手' })).toContainText(
     '当前服务端尚未提供这项功能',
   );
   await section(page, '全部歌曲');
@@ -269,14 +269,19 @@ test('旧服务端不支持新接口时明确降级，通知不误报成功', as
 
 test('多轮助手保留中文组合输入，失败不丢草稿，回退与草案单独展示', async ({ page }, info) => {
   await fixture(page);
+  await page.clock.install();
   let conversation: any = { id: 'chat-one', title: '中文找歌', messages: [], runs: [] },
     fail = true;
+  let finishSend!: () => void;
+  const sending = new Promise<void>((resolve) => {
+    finishSend = resolve;
+  });
   let submitted: string[] = [];
   await page.route('**/api/v1/agent/conversations', (r) => r.fulfill({ json: conversation }));
   await page.route('**/api/v1/agent/conversations/chat-one', (r) =>
     r.fulfill({ json: conversation }),
   );
-  await page.route('**/api/v1/agent/conversations/chat-one/messages', (r) => {
+  await page.route('**/api/v1/agent/conversations/chat-one/messages', async (r) => {
     const content = r.request().postDataJSON().content;
     submitted.push(content);
     if (fail) {
@@ -287,6 +292,7 @@ test('多轮助手保留中文组合输入，失败不丢草稿，回退与草�
         json: { detail: 'ai_connection_failed' },
       });
     }
+    await sending;
     conversation = {
       ...conversation,
       messages: [
@@ -313,18 +319,23 @@ test('多轮助手保留中文组合输入，失败不丢草稿，回退与草�
     return r.fulfill({ json: conversation });
   });
   await login(page);
-  await section(page, '音乐助手');
+  await section(page, '助手');
   const box = page.getByRole('textbox', { name: '给助手的消息' });
   await box.fill('找出许嵩的歌曲，先生成草案');
   await box.dispatchEvent('compositionstart');
   await box.press('Enter');
   await box.dispatchEvent('compositionend');
   expect(submitted).toHaveLength(0);
-  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await box.press('Enter');
   await expect(page.getByRole('alert')).toContainText('trace-chat-040');
   await expect(box).toHaveValue(/找出许嵩/);
+  const request = page.waitForRequest('**/api/v1/agent/conversations/chat-one/messages');
   await page.getByRole('button', { name: '发送', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'AI 音乐助手' })).toContainText(
+  await request;
+  await page.clock.fastForward(21_000);
+  await expect(box).toBeDisabled();
+  finishSend();
+  await expect(page.getByRole('region', { name: '撒野助手' })).toContainText(
     '本地关键词检索 · 未调用模型',
   );
   await expect(page.getByRole('button', { name: '查看草案与应用结果' })).toBeVisible();
@@ -948,7 +959,7 @@ test('工作台视觉验收：前台入口、通知与错误草案在浅色深�
       localStorage.setItem('wildstring-theme', value);
       window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: value }));
     }, color);
-    await section(page, '音乐助手');
+    await section(page, '助手');
     await page.screenshot({
       path: `../../artifacts/agent-workspace-${info.project.name}-${color}.png`,
       fullPage: true,
@@ -1022,7 +1033,7 @@ test('站外安全详情链接登录后打开本人草案，显式本地模式�
   await login(page);
   await page.goto('/#agent/drafts/deep-draft');
   await expect(page.getByRole('article', { name: '草案详情' })).toContainText('站外通知详情');
-  await section(page, '音乐助手');
+  await section(page, '助手');
   await page.getByLabel('给助手的消息', { exact: true }).fill('本地找歌');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => chosen).toBe('local');
@@ -1258,3 +1269,385 @@ test('通知中心以弹出浮层展示，不打断当前页面且支持外部�
   await page.getByText('夜晚测试曲').click();
   await expect(popover).toHaveCount(0);
 });
+
+test('对话偏好加载、错误和权限不足时禁用保存', async ({ page }) => {
+  await login(page);
+  let status = 500;
+  let release: () => void = () => {};
+  const loading = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/agent/assistant-preferences', async (route) => {
+    await loading;
+    await route.fulfill({ status, json: { detail: 'test_preference_error' } });
+  });
+  const openHistory = async () => {
+    await section(page, '助手设置');
+    await page.getByRole('button', { name: '对话历史', exact: true }).click();
+  };
+  const history = page.getByRole('region', { name: '助手历史设置' });
+  const save = history.getByRole('button', { name: '保存保留时间' });
+  try {
+    await openHistory();
+    await expect(save).toBeDisabled();
+    await expect(history.getByRole('alert')).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(history.getByRole('alert')).toBeVisible();
+  await expect(save).toBeDisabled();
+  status = 403;
+  await page.reload();
+  await openHistory();
+  await expect(history.getByRole('alert')).toBeVisible();
+  await expect(save).toBeDisabled();
+  status = 404;
+  await page.reload();
+  await openHistory();
+  await expect(history).toHaveCount(0);
+});
+
+test('助手发送快捷键即时生效、保护组合输入并在刷新后保留', async ({ page }, info) => {
+  await login(page);
+  await section(page, '助手设置');
+  await page.getByRole('button', { name: '对话历史', exact: true }).click();
+  const shortcut = page.getByRole('combobox', { name: '发送快捷键' });
+  await expect(shortcut).toHaveValue('enter');
+  const maxCalls = page.getByRole('spinbutton', { name: '单次对话最大调用轮数' });
+  await expect(maxCalls).toHaveValue('12');
+  await expect(maxCalls).toHaveAttribute('min', '1');
+  await expect(maxCalls).toHaveAttribute('max', '24');
+  await expect(page.getByText(/1–24 次（默认 12 次）/)).toBeVisible();
+  let saves = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/agent/assistant-preferences') && request.method() === 'PUT')
+      saves++;
+  });
+  await shortcut.selectOption('mod_enter');
+  expect(saves).toBe(0);
+  const settings = page.getByRole('region', { name: '助手历史设置' });
+  const desktop = page.viewportSize()!;
+  for (const width of [desktop.width, 980, 390]) {
+    await page.setViewportSize({ width, height: desktop.height });
+    await expect(maxCalls).toHaveValue('12');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await captureThemes(page, settings, info, `assistant-shortcut-settings-${width}`);
+  }
+  await page.setViewportSize(desktop);
+  await section(page, '助手');
+  await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
+  const box = page.getByRole('textbox', { name: '给助手的消息' });
+  await box.fill('晴天测试曲');
+  await box.press('End');
+  await box.press('Enter');
+  await expect(box).toHaveValue('晴天测试曲\n');
+  await box.dispatchEvent('compositionstart');
+  await box.press('Control+Enter');
+  await expect(page.locator('.workspace-message')).toHaveCount(0);
+  await box.dispatchEvent('compositionend');
+  await box.press('Control+Enter');
+  await expect(page.locator('.workspace-message.assistant')).toContainText('晴天测试曲');
+  await page.reload();
+  await section(page, '助手');
+  await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
+  await section(page, '助手设置');
+  await page.getByRole('button', { name: '对话历史', exact: true }).click();
+  await expect(shortcut).toHaveValue('mod_enter');
+  await shortcut.selectOption('enter');
+});
+
+for (const { width, height } of [
+  { width: 1360, height: 900 },
+  { width: 1024, height: 720 },
+  { width: 390, height: 844 },
+]) {
+  test(`助手视口与原地重试 ${width}×${height}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    const pageErrors = await simulateClipboardFallback(page);
+    await page.clock.install();
+    await login(page);
+    const title = '合成多轮对话';
+    await page.route('**/api/v1/agent/connections?*', (route) =>
+      route.fulfill({
+        json: list([
+          {
+            id: 'quota-fixture',
+            name: 'Google AI Studio',
+            scope: 'personal',
+            model: 'gemini-4-hydrogen',
+            enabled: true,
+            daily_calls_remaining: 174,
+            daily_call_budget: 200,
+          },
+        ]),
+      }),
+    );
+    const conversation = {
+      id: 'retry-fixture',
+      connection_id: 'quota-fixture',
+      title,
+      created_at: now,
+      messages: [
+        {
+          id: 'old-user',
+          role: 'user',
+          content: '找几首晴天听的歌',
+          run_id: 'failed',
+          created_at: now,
+        },
+        {
+          id: 'old-answer',
+          role: 'assistant',
+          content: '模型连接暂时不可用，请重试。',
+          run_id: 'failed',
+          created_at: now,
+        },
+        {
+          id: 'later-user',
+          role: 'user',
+          content: '还有适合晚上的歌吗？',
+          run_id: 'later',
+          created_at: now,
+        },
+        {
+          id: 'later-answer',
+          role: 'assistant',
+          content: '可以试试听《夜晚测试曲》。',
+          run_id: 'later',
+          created_at: now,
+        },
+      ],
+      runs: [
+        { id: 'later', status: 'succeeded', draft_ids: [] as string[], trace_id: '' },
+        { id: 'failed', status: 'failed', draft_ids: ['draft-one'], trace_id: 'trace-retry-040' },
+      ],
+    };
+    await page.route('**/api/v1/agent/conversations?*', (route) =>
+      route.fulfill({ json: list([conversation]) }),
+    );
+    await page.route('**/api/v1/agent/conversations/retry-fixture', (route) =>
+      route.fulfill({ json: conversation }),
+    );
+    let finishRetry!: () => void;
+    const release = new Promise<void>((resolve) => {
+      finishRetry = resolve;
+    });
+    let retryBody: unknown;
+    await page.route(
+      '**/api/v1/agent/conversations/retry-fixture/runs/failed/retry',
+      async (route) => {
+        retryBody = route.request().postDataJSON();
+        conversation.runs[1] = { ...conversation.runs[1], id: 'retried', status: 'running' };
+        conversation.messages[0].run_id = 'retried';
+        conversation.messages[1] = {
+          ...conversation.messages[1],
+          id: 'new-answer',
+          run_id: 'retried',
+          content: '',
+        };
+        await release;
+        conversation.runs[1].status = 'succeeded';
+        conversation.messages[1].content = '可以试试听《晴天测试曲》。';
+        await route.fulfill({ json: conversation });
+      },
+    );
+    await section(page, '助手');
+    const panel = page.getByRole('region', { name: '撒野助手' });
+    const box = panel.getByRole('textbox', { name: '给助手的消息' });
+    const composer = panel.locator('.assistant-composer');
+    const checkViewport = async (player?: boolean) => {
+      const layout = await composer.evaluate((element) => {
+        const root = document.documentElement;
+        const barHeight =
+          parseFloat(getComputedStyle(root).getPropertyValue('--player-bar-height')) || 0;
+        return {
+          wide: root.scrollWidth > innerWidth,
+          tall: root.scrollHeight > innerHeight,
+          clipped: element.getBoundingClientRect().bottom > innerHeight - barHeight,
+          barHeight,
+        };
+      });
+      expect(layout.wide).toBe(false);
+      expect(layout.tall).toBe(false);
+      expect(layout.clipped).toBe(false);
+      if (width > 800) {
+        if (player !== undefined) expect(layout.barHeight > 0).toBe(player);
+      }
+    };
+    await expect(box).toBeEnabled();
+    if (width > 800) {
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            document.documentElement.style.getPropertyValue('--player-bar-height'),
+          ),
+        )
+        .not.toBe('');
+      await checkViewport(true);
+      const originalHeight = await page.evaluate(() => {
+        const style = document.documentElement.style;
+        const value = style.getPropertyValue('--player-bar-height');
+        style.removeProperty('--player-bar-height');
+        return value;
+      });
+      await checkViewport(false);
+      await page.evaluate(
+        (value) => document.documentElement.style.setProperty('--player-bar-height', value),
+        originalHeight,
+      );
+    }
+    await captureThemes(
+      page,
+      width > 800 ? panel : panel.getByRole('heading', { level: 3 }),
+      info,
+      `assistant-${width}-empty`,
+      { viewport: true },
+    );
+    await panel.getByRole('button', { name: title, exact: true }).click();
+    const select = panel.getByRole('combobox', { name: '助手模型' });
+    await expect(select).toHaveValue('quota-fixture');
+    await expect(select).toHaveCSS('background-image', /data:image\/svg\+xml/);
+    const quota = panel.locator('.model-budget-chip');
+    await expect(quota).toHaveText('今日余 174/200');
+    await expect(quota).toHaveAttribute('title', /共用这条连接/);
+    if (width === 390) expect((await select.boundingBox())!.width).toBeGreaterThanOrEqual(100);
+    if (width === 1360) {
+      const messages = panel.locator('.assistant-messages');
+      for (const expanded of [true, false]) {
+        const metrics = await messages.evaluate((node) => ({
+          height: node.clientHeight,
+          document: document.documentElement.scrollHeight,
+          viewport: innerHeight,
+        }));
+        expect(metrics.height).toBeGreaterThanOrEqual(530);
+        expect(metrics.document).toBeLessThanOrEqual(metrics.viewport);
+        console.log(`Assistant ${expanded ? 'expanded' : 'collapsed'}: ${JSON.stringify(metrics)}`);
+        await captureThemes(
+          page,
+          panel,
+          info,
+          `assistant-1360-${expanded ? 'expanded' : 'collapsed'}`,
+          {
+            viewport: true,
+          },
+        );
+        await panel
+          .getByRole('button', { name: expanded ? '收起最近对话' : '展开最近对话' })
+          .click();
+        await expect(panel.getByRole('complementary', { name: '最近对话' })).toHaveCount(
+          expanded ? 0 : 1,
+        );
+      }
+    }
+    const replies = panel.locator('article.assistant');
+    const retry = panel.getByRole('button', { name: '重试', exact: true });
+    await expect(replies.nth(0).getByRole('button', { name: '重试', exact: true })).toBeVisible();
+    await expect(replies.nth(1).getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
+    await expect(panel.getByText('已完成', { exact: true })).toHaveCount(0);
+    const remove = panel.getByRole('button', { name: '删除对话' });
+    expect(await remove.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe('nowrap');
+    await checkViewport();
+    console.log(
+      `Assistant ${width}×${height} reading height: ${await panel.locator('.assistant-messages').evaluate((node) => node.clientHeight)}`,
+    );
+    await replies.nth(0).scrollIntoViewIfNeeded();
+    const copy = replies.nth(0).getByRole('button', { name: /trace-retry-040/ });
+    await page.evaluate(() => {
+      document.documentElement.dataset.failCopy = 'true';
+    });
+    await copy.click();
+    await expect(copy).toContainText('复制失败');
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.failCopy;
+    });
+    await copy.click();
+    await expect(copy).toContainText('已复制');
+    await expect(copy).toBeFocused();
+    await expect(page.locator('html')).toHaveAttribute('data-copied-text', 'trace-retry-040');
+    expect(pageErrors).toEqual([]);
+    await captureThemes(
+      page,
+      width > 800 ? panel : replies.nth(0),
+      info,
+      `assistant-${width}-failed`,
+      { viewport: true },
+    );
+
+    await page.clock.fastForward(2500);
+    await expect(copy).toHaveText(/trace-retry-040 复制$/);
+    await select.selectOption('local');
+    await retry.click();
+    await expect(box).toBeDisabled();
+    await expect(panel.getByText('正在分析已有资料…', { exact: true })).toBeVisible();
+    expect(retryBody).toEqual({ connection_id: 'local', locale: 'zh' });
+    if (width === 1360) {
+      await replies.nth(0).scrollIntoViewIfNeeded();
+      await captureThemes(page, panel, info, 'assistant-1360-retrying', { viewport: true });
+    }
+    await page.clock.fastForward(21_000);
+    await expect(box).toBeDisabled();
+    finishRetry();
+    await expect(replies.nth(0)).toContainText('晴天测试曲');
+    await expect(replies.nth(1)).toContainText('夜晚测试曲');
+    await expect(retry).toHaveCount(0);
+    await expect(panel.getByText('找几首晴天听的歌', { exact: true })).toHaveCount(1);
+    await expect(box).toBeEnabled();
+
+    await box.fill('另一条提问');
+    const oneLine = (await box.boundingBox())!.height;
+    await box.press('End');
+    await box.press('Shift+Enter');
+    await expect(box).toHaveValue('另一条提问\n');
+    await box.fill('这是一条会在输入盒里自动换行的提问。'.repeat(18));
+    const dimensions = await box.evaluate((node) => ({
+      height: node.getBoundingClientRect().height,
+      content: node.scrollHeight,
+      max: parseFloat(getComputedStyle(node).maxHeight),
+    }));
+    expect(dimensions.height).toBeGreaterThan(oneLine);
+    expect(dimensions.height).toBeCloseTo(dimensions.max, 0);
+    expect(dimensions.content).toBeGreaterThan(dimensions.height);
+    await checkViewport();
+    await box.focus();
+    if (width <= 800) {
+      await composer.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+      expect(
+        await composer.evaluate((node) => {
+          const bar = document.querySelector('.player');
+          return (
+            node.getBoundingClientRect().bottom <= (bar?.getBoundingClientRect().top ?? innerHeight)
+          );
+        }),
+      ).toBe(true);
+    }
+    await captureThemes(
+      page,
+      width > 800 ? panel : composer,
+      info,
+      `assistant-${width}-recovered`,
+      {
+        viewport: true,
+      },
+    );
+
+    if (width === 1360) {
+      await page.route('**/api/v1/agent/conversations/retry-fixture', (route) =>
+        route.fulfill({ status: 403, json: { detail: 'ai_connection_disabled' } }),
+      );
+      await panel.getByRole('button', { name: '新对话', exact: true }).click();
+      await panel.getByRole('button', { name: title, exact: true }).click();
+      await expect(panel.getByRole('alert')).toContainText('此模型连接已停用');
+      await expect(box).toBeDisabled();
+      await expect(panel.getByRole('button', { name: '新对话', exact: true })).toBeEnabled();
+      await captureThemes(page, panel, info, 'assistant-1360-permission', { viewport: true });
+    }
+
+    await section(page, '全部歌曲');
+    await page.getByRole('button', { name: '播放全部', exact: true }).click();
+    await expect(page.locator('.player')).toContainText('晴天测试曲');
+    await section(page, '助手');
+    await checkViewport();
+  });
+}

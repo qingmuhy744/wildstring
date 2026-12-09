@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from test_recommendation_connections import chart, save, source_provider
 
@@ -17,6 +18,7 @@ FIXTURE = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.mp
 
 @pytest.fixture
 def catalog(settings, authenticated_client, tmp_path):
+    seed_test_music_library(settings, default_access=True, with_source=True)
     shutil.copyfile(FIXTURE, settings.library_dir / "first.mp3")
     scan_library(settings)
     source = tmp_path / "second-source"
@@ -90,6 +92,7 @@ def test_folder_preview_only_walks_the_selected_subdirectory(
     selected = settings.music_dir / "selected"
     selected.mkdir(parents=True)
     (settings.music_dir / "other").mkdir()
+    seed_test_music_library(settings, with_source=True)
     shutil.copyfile(FIXTURE, selected / "one.mp3")
     shutil.copyfile(FIXTURE, settings.music_dir / "other" / "two.mp3")
     walked = []
@@ -697,6 +700,7 @@ def test_music_managed_picker_omits_runtime_fallback(
     settings, authenticated_client, monkeypatch, relative_parent
 ):
     settings.library_dir = settings.data_dir / relative_parent / "default-library"
+    settings.library_dir.parent.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(settings.data_dir))
     with authenticated_client(settings) as client:
         endpoint = "/api/v1/libraries/folders"
@@ -958,10 +962,14 @@ def test_schema37_policy_migration_preserves_existing_library_grants(catalog, se
     database = Database(settings.data_dir)
     with database.connect(write=True) as db:
         pre38(db)
+        if "is_default" not in {r[1] for r in db.execute("PRAGMA table_info(libraries)")}:
+            db.execute("ALTER TABLE libraries ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0")
+        db.execute("UPDATE libraries SET is_default=1 WHERE id=?", (first["id"],))
         db.execute("PRAGMA user_version=37")
     database.initialize()
     with database.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert "is_default" not in {r[1] for r in db.execute("PRAGMA table_info(libraries)")}
         assert [
             r[0]
             for r in db.execute(
@@ -983,8 +991,11 @@ def test_schema37_policy_migration_preserves_existing_library_grants(catalog, se
 
 def test_duplicate_favorites_playlists_across_libraries_are_deduplicated(catalog, settings):
     client, first, second, tracks, _ = catalog
-    with Database(settings.data_dir).connect(write=True) as db:
+    database = Database(settings.data_dir)
+    with database.connect(write=True) as db:
         owner_id = db.execute("SELECT id FROM users LIMIT 1").fetchone()[0]
+        db.execute("DELETE FROM playlists WHERE user_id=? AND kind='favorites'", (owner_id,))
+        db.execute("DROP INDEX IF EXISTS one_favorites_playlist")
         db.execute(
             "INSERT OR IGNORE INTO playlists(id,library_id,user_id,name,kind,version,created_at,updated_at) VALUES (?,?,?,'我喜欢','favorites',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
             (f"fav-{first['id']}", first["id"], owner_id),
@@ -1004,7 +1015,16 @@ def test_duplicate_favorites_playlists_across_libraries_are_deduplicated(catalog
             ).fetchone()[0]
             == 2
         )
+        db.execute("PRAGMA user_version = 67")
+    database.initialize()
 
+    with database.connect() as db:
+        assert (
+            db.execute(
+                "SELECT count(*) FROM playlists WHERE user_id=? AND kind='favorites'", (owner_id,)
+            ).fetchone()[0]
+            == 1
+        )
     items = client.get("/api/v1/playlists").json()["items"]
     favorites = [item for item in items if item["kind"] == "favorites"]
     assert len(favorites) == 1

@@ -132,8 +132,7 @@ def test_restricted_books_require_a_book_grant_and_hide_paths(settings, authenti
         private = create_library(owner, "Private")
         public = create_library(owner, "Public", default_access="all")
         library_id = private["id"]
-        music = owner.get("/api/v1/libraries").json()[0]["id"]
-        reader, user_id = listener(owner, [music])
+        reader, user_id = listener(owner, [])
         with Database(settings.data_dir).connect(write=True) as db:
             db.executemany(
                 """INSERT INTO books(id,library_id,managed_dir,title,sort_title,created_at,updated_at)
@@ -211,6 +210,12 @@ def test_book_and_music_storage_boundaries_include_migration_reservations(
     music_endpoint = "/api/v1/libraries"
 
     with authenticated_client(settings) as client:
+        music_create = client.post(
+            music_endpoint,
+            headers=HEADERS,
+            json={"name": "Music Source", "source_roots": [str(music_source)]},
+        )
+        assert music_create.status_code == 201, music_create.text
         book = create_library(client, "Reading", source_roots=[str(book_source)])
         with Database(settings.data_dir).connect(write=True) as db:
             db.execute(
@@ -331,7 +336,7 @@ def test_upload_scanning_portable_metadata_and_personal_checkpoints(
             "/api/v1/books/upload",
             headers=HEADERS,
             data={"library_id": library_id},
-            files={"file": ("Reader.txt", "第一章\n听见野弦".encode(), "text/plain")},
+            files={"file": ("Reader.txt", "第一章\n听见撒野".encode(), "text/plain")},
         )
         assert response.status_code == 201, response.text
         identity = response.json()["id"]
@@ -339,7 +344,7 @@ def test_upload_scanning_portable_metadata_and_personal_checkpoints(
         manifest = owner.get(prefix + "/ebook/manifest").json()
         assert manifest["chapters"][0]["title"] == "第一章"
         assert (
-            owner.get(prefix + "/ebook/search", params={"q": "野弦"}).json()["items"][0][
+            owner.get(prefix + "/ebook/search", params={"q": "撒野"}).json()["items"][0][
                 "char_offset"
             ]
             == 2
@@ -350,7 +355,7 @@ def test_upload_scanning_portable_metadata_and_personal_checkpoints(
         changed = owner.patch(
             prefix + "/metadata",
             headers=HEADERS,
-            json={"title": "精选野弦", "publisher": None, "series_index": None},
+            json={"title": "精选撒野", "publisher": None, "series_index": None},
         )
         assert changed.status_code == 200, changed.text
 
@@ -434,7 +439,7 @@ def test_upload_scanning_portable_metadata_and_personal_checkpoints(
         assert export.json()["sidecars_written"] == 2, export.text
         path = Path(library["managed_root"]) / identity / ".wildstring" / "manifest.json"
         manifest_text = path.read_text()
-        assert "精选野弦" in manifest_text
+        assert "精选撒野" in manifest_text
         manifest = json.loads(manifest_text)
         assert {"publisher", "series_index"} <= set(manifest["locked_fields"])
         assert manifest["publisher"] is manifest["series_index"] is None
@@ -729,8 +734,7 @@ def test_ebook_upload_without_library_id_uses_or_creates_copy_library_never_hard
         assert copy_libs[0]["default_access"] == "restricted"
         assert first_book["library_id"] == copy_libs[0]["id"]
 
-        music = owner.get("/api/v1/libraries").json()[0]["id"]
-        ungranted_reader, _ = listener(owner, [music])
+        ungranted_reader, _ = listener(owner, [])
         assert ungranted_reader.get(f"/api/v1/books/{first_book['id']}").status_code == 404
 
         second = owner.post(
@@ -972,8 +976,7 @@ def test_zero_block_progress_restart_intent_and_access_list(settings, authentica
 
     with authenticated_client(settings) as owner:
         lib = create_library(owner, "BlankCap")
-        music = owner.get("/api/v1/libraries").json()[0]["id"]
-        reader, user_id = listener(owner, [music])
+        reader, user_id = listener(owner, [])
         assert (
             owner.put(
                 f"/api/v1/book-libraries/{lib['id']}/access/{user_id}",
@@ -1085,8 +1088,7 @@ def test_book_library_update_owner_path_privacy_and_watch_discovery(
         assert swap.status_code == 409 and swap.json()["detail"] == "library_migration_required"
 
         # Non-owner gets metadata only, never managed_root or physical source paths.
-        music = owner.get("/api/v1/libraries").json()[0]["id"]
-        reader, _ = listener(owner, [music])
+        reader, _ = listener(owner, [])
         owner_listing = next(
             item
             for item in owner.get("/api/v1/book-libraries").json()["items"]
@@ -1135,8 +1137,7 @@ def test_unlibrary_upload_restricted_for_non_owner_and_authorized_reuse(
     source.mkdir()
     with authenticated_client(settings) as owner:
         create_library(owner, "Studio", source_roots=[str(source)], storage_mode="hardlink")
-        music = owner.get("/api/v1/libraries").json()[0]["id"]
-        librarian, lib_user_id = listener(owner, [music], profile="librarian")
+        librarian, lib_user_id = listener(owner, [], profile="librarian")
         denied = librarian.post(
             "/api/v1/books/upload",
             headers=HEADERS,
@@ -1162,7 +1163,7 @@ def test_unlibrary_upload_restricted_for_non_owner_and_authorized_reuse(
                 "username": "ungranted-reader",
                 "password": "ungranted-test-password",
                 "profile": "listener",
-                "library_ids": [music],
+                "library_ids": [],
             },
         )
         assert ungranted_resp.status_code == 201
@@ -2693,8 +2694,7 @@ def test_book_intake_queue_requires_capability_and_library_grant(
         source.mkdir()
         library = create_library(owner, "Intake access", source_roots=[str(source)])
         base = f"/api/v1/book-libraries/{library['id']}"
-        music = owner.get("/api/v1/libraries").json()[0]["id"]
-        member, identity = listener(owner, [music], profile=profile)
+        member, identity = listener(owner, [], profile=profile)
         assert member.get(f"{base}/skipped-files", headers=HEADERS).status_code == (
             404 if profile == "librarian" else 403
         )
@@ -3122,7 +3122,11 @@ def test_repair_recomputes_unprotected_metadata_for_both_carrier_folders(
     audio_dir.mkdir(parents=True)
     ebook_dir.mkdir()
     audio_path = audio_dir / "Part.mp3"
-    copyfile(Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3", audio_path)
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    copyfile(fixture, audio_path)
+    sibling = audio_dir.parent / "第二卷"
+    sibling.mkdir()
+    copyfile(fixture, sibling / "Part.mp3")
     epub_bytes = sample_epub(
         extra_metadata="<publisher>EPUB Press</publisher><language>fr</language>"
         "<description>Valid EPUB description.</description>"
@@ -3156,9 +3160,9 @@ def test_repair_recomputes_unprotected_metadata_for_both_carrier_folders(
         library = create_library(owner, "Metadata repair", source_roots=[str(source)])
         base = f"/api/v1/book-libraries/{library['id']}"
         scanned = owner.post(base + "/scan", headers=HEADERS)
-        assert scanned.json()["added_books"] == 2, scanned.text
+        assert scanned.json()["added_books"] == 3, scanned.text
         books = owner.get("/api/v1/books").json()["items"]
-        audio = next(book for book in books if book["has_audiobook"])
+        audio = next(book for book in books if book["series_index"] == 1)
         ebook = next(book for book in books if book["has_ebook"])
         book_id = audio["id"]
         path = f"/api/v1/books/{book_id}"
@@ -3170,8 +3174,7 @@ def test_repair_recomputes_unprotected_metadata_for_both_carrier_folders(
             json={"title": "Edited chapter", "section_title": "Edited section", "hidden": True},
         )
         assert chapter.status_code == 200, chapter.text
-        music = owner.get("/api/v1/libraries").json()[0]["id"]
-        guest, user_id = listener(owner, [music])
+        guest, user_id = listener(owner, [])
         grant = owner.put(base + f"/access/{user_id}", headers=HEADERS, json={"granted": True})
         assert grant.status_code == 200
         for account in (owner, guest):
@@ -3296,8 +3299,7 @@ def test_remove_carrier_preserves_other_format_and_requeues_source_txt(
         )
         assert cover.status_code in {200, 201}, cover.text
 
-        music = owner.get("/api/v1/libraries").json()[0]["id"]
-        guest, user_id = listener(owner, [music])
+        guest, user_id = listener(owner, [])
         grant = owner.put(base + f"/access/{user_id}", headers=HEADERS, json={"granted": True})
         assert grant.status_code == 200
         for account in (owner, guest):
@@ -3307,7 +3309,7 @@ def test_remove_carrier_preserves_other_format_and_requeues_source_txt(
         created = owner.post(
             "/api/v1/manage/users",
             headers=HEADERS,
-            json=credentials | {"profile": "librarian", "library_ids": [music]},
+            json=credentials | {"profile": "librarian", "library_ids": []},
         )
         assert created.status_code == 201, created.text
         librarian = TestClient(owner.app)
@@ -3470,3 +3472,357 @@ def test_empty_book_metadata_patch_checks_version_without_export(
         assert stale.status_code == 409
         assert stale.json()["detail"] == "book_metadata_version_conflict"
         assert client.get(path).json()["metadata_version"] == 2
+
+
+@pytest.mark.parametrize("profile", ["owner", "librarian", "editor", "listener"])
+def test_book_library_pending_skipped_count(settings, authenticated_client, profile):
+    with authenticated_client(settings) as owner:
+        public = create_library(owner, "Public books", default_access="all")
+        private = create_library(owner, "Private books")
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.executemany(
+                """INSERT INTO book_scan_skipped_files
+                   (id, library_id, source_root, source_path, relative_path, file_size,
+                    source_mtime_ns, reason, status, preview_text, cleaned_preview, updated_at)
+                   VALUES (?, ?, '', ?, ?, 1, 1, 'short_txt', ?, '', '', 1)""",
+                [
+                    (str(index), library["id"], str(index), str(index), status)
+                    for index, (library, status) in enumerate(
+                        [
+                            (public, "pending"),
+                            (public, "pending"),
+                            (public, "ignored"),
+                            (public, "absorbed_description"),
+                            (public, "imported_ebook"),
+                        ]
+                    )
+                ],
+            )
+        client = owner if profile == "owner" else listener(owner, [], profile)[0]
+        response = client.get("/api/v1/book-libraries")
+        assert response.status_code == 200
+        libraries = {item["id"]: item for item in response.json()["items"]}
+        assert set(libraries) == (
+            {public["id"], private["id"]} if profile == "owner" else {public["id"]}
+        )
+        if profile in ("owner", "librarian"):
+            assert libraries[public["id"]]["pending_skipped_count"] == 2
+        else:
+            assert "pending_skipped_count" not in libraries[public["id"]]
+        if profile == "owner":
+            assert libraries[private["id"]]["pending_skipped_count"] == 0
+
+
+def test_audiobook_flac_disc_subdir_without_author_tags_scans_cleanly(
+    settings, authenticated_client, tmp_path
+):
+    import shutil
+
+    from mutagen.flac import FLAC
+
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.flac"
+    root = tmp_path / "flac-books"
+    volume = root / "盗墓笔记1 七星鲁王宫"
+    disc = volume / "DISC"
+    disc.mkdir(parents=True)
+    for idx in (1, 2):
+        target = disc / f"0{idx} 七星鲁王宫0{idx}.flac"
+        shutil.copyfile(fixture, target)
+        media = FLAC(target)
+        media["album"] = ["盗墓笔记1七星鲁王宫"]
+        media["title"] = [f"七星鲁王宫0{idx}"]
+        media["tracknumber"] = [f"0{idx}"]
+        media["discnumber"] = ["1"]
+        media.save()
+    (volume / "内容简介.txt").write_text("内容简介正文。", encoding="utf-8")
+
+    with authenticated_client(settings) as owner:
+        lib = create_library(owner, "FLAC Books", source_roots=[str(root)])
+        scan = owner.post(f"/api/v1/book-libraries/{lib['id']}/scan", headers=HEADERS)
+        assert scan.status_code == 200, scan.text
+        job = scan.json()
+        assert job["status"] == "completed", job
+        assert job["error_message"] is None
+        assert job["added_books"] == 1
+
+        books = owner.get("/api/v1/books", params={"library_id": lib["id"]}).json()["items"]
+        assert len(books) == 1
+        book = books[0]
+        assert book["title"] == "盗墓笔记1 七星鲁王宫" and book["has_audiobook"] is True
+        audiobook = owner.get(f"/api/v1/books/{book['id']}/audiobook").json()
+        assert [chapter["title"] for chapter in audiobook["chapters"]] == [
+            "七星鲁王宫01",
+            "七星鲁王宫02",
+        ]
+        skipped = owner.get(
+            f"/api/v1/book-libraries/{lib['id']}/skipped-files",
+            params={"book_id": book["id"]},
+            headers=HEADERS,
+        ).json()["items"]
+        assert [Path(item["relative_path"]).name for item in skipped] == ["内容简介.txt"]
+
+
+def test_numbered_series_scan_and_grouped_catalog(settings, authenticated_client, tmp_path):
+    import shutil
+
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    source = tmp_path / "series"
+    for name in (
+        "周建龙 - 盗墓笔记1 七星鲁王宫/演播版本",
+        "盗墓笔记7 - 邛笼石影",
+        "周建龙 - 盗墓笔记8 - 大结局/完整版",
+        "1984",
+        "三体1",
+    ):
+        folder = source / name
+        folder.mkdir(parents=True)
+        shutil.copyfile(fixture, folder / "01.mp3")
+        if name in {"1984", "三体1"}:
+            (folder / "metadata.json").write_text(json.dumps({"title": name}))
+    (source / "《盗墓笔记》作者：南派三叔.txt").write_text("第一章\n正文")
+    with authenticated_client(settings) as api:
+        library = create_library(api, "系列", source_roots=[str(source)], auto_pair=False)
+        url = f"/api/v1/book-libraries/{library['id']}/scan"
+        scanned = api.post(url, headers=HEADERS).json()
+        assert len(scanned["affected_book_ids"]) == 6
+        assert scanned["ai_candidate_count"] > 0
+        assert api.post(url, headers=HEADERS).json()["affected_book_ids"] == []
+        base = "/api/v1/books"
+        members = api.get(base, params={"series_name": "盗墓笔记", "group_by_series": True}).json()[
+            "items"
+        ]
+        assert [book["series_index"] for book in members] == [None, 1, 7, 8]
+        flat = api.get(base).json()["items"]
+        standalone = {book["title"]: book for book in flat if not book["series_name"]}
+        assert set(standalone) == {"1984", "三体1"}
+        assert (
+            api.patch(
+                base + f"/{standalone['1984']['id']}/metadata",
+                headers=HEADERS,
+                json={"series_name": "Solo"},
+            ).status_code
+            == 200
+        )
+        first_page = api.get(base + "/series", params={"limit": 1}).json()
+        assert first_page["total"] == 2 and first_page["has_more"]
+        assert first_page["items"][0]["series_name"] == "Solo"
+        series = api.get(base + "/series", params={"limit": 1, "offset": 1}).json()["items"][0]
+        assert not series["has_cover"] and series["cover_book_id"] is None
+        assert series["sample_titles"] == [book["title"] for book in members[:3]]
+        with Database(settings.data_dir).connect(write=True) as sql:
+            sql.execute(
+                "UPDATE books SET cover_path='cover.png' WHERE id IN (?,?)",
+                (members[1]["id"], members[3]["id"]),
+            )
+        grouped = api.get(base, params={"group_by_series": True}).json()
+        assert grouped["total"] == 3
+        summary = next(item for item in grouped["items"] if item["entry_kind"] == "series")
+        assert summary["has_cover"] and summary["cover_book_id"] == members[1]["id"]
+        assert api.get(base, params={"group_by_series": True, "limit": 1, "offset": 1}).json() == {
+            "items": grouped["items"][1:2],
+            "total": 3,
+            "has_more": True,
+        }
+        progress = api.put(
+            base + f"/{members[1]['id']}/listening-progress",
+            headers=HEADERS,
+            json={
+                "session_id": "series-reader-001",
+                "device_id": "d1",
+                "base_version": 0,
+                "sequence": 1,
+                "chapter_index": 0,
+                "chapter_position_ms": 500,
+            },
+        )
+        assert progress.status_code == 200, progress.text
+        assert [item["series_name"] for item in api.get(base + "/series").json()["items"]] == [
+            "盗墓笔记",
+            "Solo",
+        ]
+
+        clean = source / "Unique Clean"
+        clean.mkdir()
+        (clean / "Unique Clean.txt").write_text("Chapter 1\nText")
+        (clean / "metadata.json").write_text('{"title":"Unique Clean","authors":["Known Author"]}')
+        incremental = api.post(url, headers=HEADERS).json()
+        assert len(incremental["affected_book_ids"]) == 1
+        assert incremental["ai_candidate_count"] == 0
+
+        with Database(settings.data_dir).connect(write=True) as sql:
+            sql.executemany(
+                "UPDATE books SET series_name=? WHERE id=?",
+                [
+                    ("Straße", members[2]["id"]),
+                    ("STRASSE", members[3]["id"]),
+                ],
+            )
+        casefolded = api.get(base, params={"group_by_series": True, "series_name": "straße"}).json()
+        assert [item["id"] for item in casefolded["items"]] == [members[2]["id"], members[3]["id"]]
+
+
+def test_local_curation_candidate_reasons_and_seed_expansion(
+    settings, authenticated_client, tmp_path
+):
+    import shutil
+
+    from wildstring.books.service import detect_book_curation_candidates
+
+    source = tmp_path / "origin"
+    folder = source / "Archive"
+    folder.mkdir(parents=True)
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    shutil.copyfile(fixture, folder / "01.mp3")
+    (folder / "metadata.json").write_text('{"title":"Tide Archive1 [FLAC]"}')
+    (folder / "Notes.txt").write_text("Short supplemental material.")
+    # EPUB remains a separate carrier with pairing disabled; a short TXT is a pending file.
+    (folder / "Companion.epub").write_bytes(sample_epub())
+    (folder / "Extra.epub").write_bytes(sample_epub(extra_metadata="<publisher>Extra</publisher>"))
+    with authenticated_client(settings) as api:
+        library = create_library(
+            api, "Local candidates", source_roots=[str(source)], auto_pair=False
+        )
+        scanned = api.post(f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS)
+        assert scanned.status_code == 200
+        books = api.get("/api/v1/books").json()["items"]
+        audio = next(book for book in books if book["has_audiobook"])
+        ebook = next(book for book in books if book["has_ebook"])
+        assert audio["id"] != ebook["id"]
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.execute(
+                "UPDATE books SET series_name='Tide Archive',narrators_json='[]' WHERE id=?",
+                (audio["id"],),
+            )
+            db.execute(
+                "UPDATE book_scan_skipped_files SET book_id=? WHERE library_id=? AND status='pending'",
+                (audio["id"], library["id"]),
+            )
+            detected = detect_book_curation_candidates(db, library["id"], [ebook["id"]])
+            assert detected == detect_book_curation_candidates(
+                db, library["id"], [ebook["id"], audio["id"]]
+            )
+            assert (
+                detect_book_curation_candidates(db, library["id"], [ebook["id"]], limit=1)
+                == detected[:1]
+            )
+        assert all(set(item) == {"book_id", "reasons"} for item in detected)
+        reasons = {item["book_id"]: set(item["reasons"]) for item in detected}
+        assert {
+            "noisy_title",
+            "missing_credits",
+            "pending_skipped_files",
+            "unpaired_same_dir_carrier",
+        } <= reasons[audio["id"]]
+        assert {"unassigned_series_sibling", "unpaired_same_dir_carrier"} <= reasons[ebook["id"]]
+
+
+def test_single_explicit_volume_directory_preserves_series(
+    settings, authenticated_client, tmp_path
+):
+    import shutil
+
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    source = tmp_path / "explicit-single"
+    folder = source / "三体 第1卷"
+    folder.mkdir(parents=True)
+    shutil.copyfile(fixture, folder / "01.mp3")
+    with authenticated_client(settings) as api:
+        library = create_library(
+            api, "Explicit Single", source_roots=[str(source)], auto_pair=False
+        )
+        scanned = api.post(f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS).json()
+        assert len(scanned["affected_book_ids"]) == 1
+        book = api.get(f"/api/v1/books/{scanned['affected_book_ids'][0]}").json()
+        assert book["series_name"] == "三体" and book["series_index"] == 1
+
+
+def test_subtitled_disc_directories_fold_and_reject_false_positives(
+    settings, authenticated_client, tmp_path
+):
+    import shutil
+
+    from mutagen.id3 import TRCK
+    from mutagen.mp3 import MP3
+
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    source = tmp_path / "subtitled-discs"
+    disc1 = source / "盗墓笔记" / "CD01 七星鲁王宫"
+    disc2 = source / "盗墓笔记" / "Disc 2 - 深入"
+    bonus = source / "番外集" / "DISC - Bonus"
+    false_root = source / "合集外壳"
+    false_dirs = [false_root / name for name in ("Disc World", "CD Player Manual", "CD2015")]
+    for directory in (bonus, *false_dirs):
+        directory.mkdir(parents=True)
+        shutil.copyfile(fixture, directory / "01.mp3")
+    for directory in false_dirs:
+        shutil.copyfile(fixture, directory / "02.mp3")
+
+    for directory, filename, track in (
+        (disc1, "z_disc1.mp3", 2),
+        (disc2, "a_disc2.mp3", 1),
+    ):
+        directory.mkdir(parents=True, exist_ok=True)
+        dest = directory / filename
+        shutil.copyfile(fixture, dest)
+        media = MP3(dest)
+        if media.tags is None:
+            media.add_tags()
+        media.tags.add(TRCK(encoding=3, text=[str(track)]))
+        media.save()
+
+    with authenticated_client(settings) as api:
+        library = create_library(
+            api, "Subtitled Discs", source_roots=[str(source)], auto_pair=False
+        )
+        scanned = api.post(f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS).json()
+        assert scanned["added_books"] == 5
+
+        books = api.get("/api/v1/books", params={"library_id": library["id"], "limit": 50}).json()[
+            "items"
+        ]
+        titles = {book["title"]: book for book in books}
+        assert set(titles) == {
+            "盗墓笔记",
+            "番外集",
+            "Disc World",
+            "CD Player Manual",
+            "CD2015",
+        }
+        tomb = titles["盗墓笔记"]
+        manifest = api.get(f"/api/v1/books/{tomb['id']}/audiobook").json()
+        assert len(manifest["chapters"]) == 2
+        assert [file["relative_name"] for file in manifest["files"]] == [
+            "z_disc1.mp3",
+            "a_disc2.mp3",
+        ]
+
+        shutil.copyfile(fixture, disc2 / "02.mp3")
+        rescanned = api.post(f"/api/v1/books/{tomb['id']}/rescan", headers=HEADERS)
+        assert rescanned.status_code == 200
+        manifest_after = api.get(f"/api/v1/books/{tomb['id']}/audiobook").json()
+        assert len(manifest_after["chapters"]) == 3
+
+
+def test_top_level_disc_directory_under_source_root_stays_separate(
+    settings, authenticated_client, tmp_path
+):
+    import shutil
+
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    source = tmp_path / "root-discs"
+    for name in ("CD1", "CD2"):
+        directory = source / name
+        directory.mkdir(parents=True)
+        shutil.copyfile(fixture, directory / "01.mp3")
+        shutil.copyfile(fixture, directory / "02.mp3")
+
+    with authenticated_client(settings) as api:
+        library = create_library(api, "Root Discs", source_roots=[str(source)], auto_pair=False)
+        scanned = api.post(f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS).json()
+        assert scanned["added_books"] == 2
+        books = api.get("/api/v1/books", params={"library_id": library["id"]}).json()["items"]
+        assert {book["title"] for book in books} == {"CD1", "CD2"}
+        for book in books:
+            assert (
+                api.post(f"/api/v1/books/{book['id']}/rescan", headers=HEADERS).status_code == 200
+            )

@@ -135,11 +135,12 @@ test('recommendation page, preferences and charts are translated', async ({ page
 
 test('assistant chat uses English labels and fallback text', async ({ page }, info) => {
   await signIn(page);
-  await section(page, 'Music assistant');
-  const panel = page.getByRole('region', { name: 'AI music assistant', exact: true });
-  await expect(panel.getByRole('heading', { name: 'Music assistant' })).toBeVisible();
+  await section(page, 'Assistant');
+  const panel = page.getByRole('region', { name: 'WildString Assistant', exact: true });
+  await expect(panel.getByRole('heading', { name: 'WildString Assistant' })).toBeVisible();
   const composer = panel.getByLabel('Message for the assistant');
   await expect(composer).toBeVisible();
+  await expect(panel.getByText('Enter to send · Shift + Enter for newline')).toBeVisible();
   await composer.fill('calm music for tonight');
   await panel.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(panel.locator('.workspace-message.assistant')).toContainText(
@@ -164,4 +165,33 @@ test('AI find uses English fallback titles', async ({ page }) => {
   await panel.getByLabel('Find tracks or build a playlist').fill('calm');
   await panel.getByRole('button', { name: 'Generate picks', exact: true }).click();
   await expect(panel.locator('.ai-discover h3')).toHaveText('Local library finds');
+});
+
+test('assistant compact quota explains the remaining daily calls in English', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v1/agent/connections?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'quota-test',
+            name: 'Google AI Studio',
+            scope: 'personal',
+            model: 'gemini-4-hydrogen',
+            enabled: true,
+            daily_calls_remaining: 174,
+            daily_call_budget: 200,
+          },
+        ],
+        total: 1,
+        offset: 0,
+        limit: 100,
+      },
+    }),
+  );
+  await page.locator('.sidebar').getByRole('button', { name: 'Assistant', exact: true }).click();
+  await page.locator('.assistant-page .model-connection-choice select').selectOption('quota-test');
+  const quota = page.locator('.assistant-page .model-budget-chip');
+  await expect(quota).toHaveText('174/200 left');
+  await expect(quota).toHaveAttribute('aria-label', /174/);
 });

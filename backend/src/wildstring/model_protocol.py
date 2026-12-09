@@ -63,7 +63,12 @@ def _gemini_request(config, messages, tools, tool_choice, settings, effort, budg
         if role == "system":
             text = message.get("content")
             if isinstance(text, str) and text:
-                system_texts.append(text)
+                if not contents:
+                    system_texts.append(text)
+                elif contents[-1]["role"] == "user":
+                    contents[-1]["parts"].append({"text": text})
+                else:
+                    contents.append({"role": "user", "parts": [{"text": text}]})
             continue
         if role == "assistant":
             last_was_tool_turn = False
@@ -143,6 +148,9 @@ def _gemini_request(config, messages, tools, tool_choice, settings, effort, budg
         elif effort in {"low", "medium", "high", "xhigh"}:
             generation_config["thinkingConfig"] = {"thinkingLevel": effort}
 
+    if effort != "none" and budget >= 2048:
+        generation_config.setdefault("thinkingConfig", {})["includeThoughts"] = True
+
     body: dict = {"contents": contents, "generationConfig": generation_config}
     if system_texts:
         body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_texts)}]}
@@ -163,6 +171,13 @@ def _gemini_request(config, messages, tools, tool_choice, settings, effort, budg
         gemini_tools.append({"googleSearch": {}})
     if gemini_tools:
         body["tools"] = gemini_tools
+    has_server_side_parts = any(
+        isinstance(part, dict) and ("toolCall" in part or "toolResponse" in part)
+        for item in contents
+        for part in item.get("parts") or []
+    )
+    if (tools and settings.get("native_search") and tool_choice != "none") or has_server_side_parts:
+        body.setdefault("toolConfig", {})["includeServerSideToolInvocations"] = True
 
     return f"/models/{model_id}:generateContent", body
 

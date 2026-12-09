@@ -1,12 +1,17 @@
 """Library administration, read-only import roots and account access grants."""
 
+import re
+import shutil
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field
 
+from wildstring.diagnostics import record_event
 from wildstring.library.folders import (
     FolderCreate,
     browse_folders,
@@ -16,7 +21,7 @@ from wildstring.library.folders import (
 from wildstring.library.fs import normalize_absolute_path, registered_source_paths
 from wildstring.library.import_files import HardlinkError, validate_hardlink_capability
 from wildstring.library.metadata import SUPPORTED_SUFFIXES
-from wildstring.library.scope import allowed_ids, library_for_root
+from wildstring.library.scope import allowed_ids
 from wildstring.library.storage import (
     LibraryStorage,
     MigrationInput,
@@ -69,40 +74,8 @@ class LibraryCatalog:
         self.remote_storage = None
 
     def initialize(self):
-        with self.database.connect(write=True) as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = library_for_root(db, self.settings.library_dir)
-            identity = row[0] if row else uuid4().hex
-            initial = db.execute("SELECT 1 FROM libraries WHERE is_default=1").fetchone() is None
-            if row is None:
-                db.execute(
-                    "INSERT OR IGNORE INTO libraries(id,root,name,is_default) VALUES (?,?,'默认音乐库',?)",
-                    (identity, str(self.settings.library_dir), initial),
-                )
-            if initial:
-                db.execute(
-                    "UPDATE libraries SET is_default=1,default_access=1 WHERE id=?", (identity,)
-                )
-                db.execute(
-                    "INSERT OR IGNORE INTO user_library_access SELECT id,? FROM users", (identity,)
-                )
-            if (
-                db.execute(
-                    "SELECT 1 FROM library_sources WHERE library_id=?", (identity,)
-                ).fetchone()
-                is None
-            ):
-                db.execute(
-                    "INSERT INTO library_sources(library_id,id,root) VALUES (?,'import',?)",
-                    (identity, str(self.settings.music_dir)),
-                )
-
-    def default_id(self):
-        with self.database.connect() as db:
-            row = db.execute(
-                "SELECT id FROM libraries WHERE is_default=1 ORDER BY id LIMIT 1"
-            ).fetchone()
-            return row[0] if row else None
+        # Fresh instances start with zero music libraries (aligned with book libraries).
+        return None
 
     def record(self, identity, *, user_id=None):
         with self.database.connect() as db:
@@ -128,9 +101,7 @@ class LibraryCatalog:
     def listing(self, user, include_disabled=False):
         with self.database.connect() as db:
             ids = allowed_ids(db, user["id"])
-            rows = db.execute(
-                "SELECT id FROM libraries ORDER BY is_default DESC,name,id"
-            ).fetchall()
+            rows = db.execute("SELECT id FROM libraries ORDER BY rowid").fetchall()
         all_libraries = include_disabled and user["profile"] == "owner"
         return [
             self.public(self.record(r[0]), owner=user["profile"] == "owner")
@@ -140,9 +111,8 @@ class LibraryCatalog:
 
     @staticmethod
     def public(record, *, owner=False):
-        result = {k: record[k] for k in ("id", "name", "enabled", "is_default", "version")}
+        result = {k: record[k] for k in ("id", "name", "enabled", "version")}
         result["enabled"] = bool(result["enabled"])
-        result["is_default"] = bool(result["is_default"])
         result["storage_backend"] = record.get("storage_backend", "local")
         if owner:
             if "remote" in record:
@@ -204,8 +174,12 @@ class LibraryCatalog:
             )
         roots = self.roots(body.source_roots, root)
         mode = old["storage_mode"] if old else (body.storage_mode or "copy")
-        if old and body.storage_mode and body.storage_mode != mode:
-            raise HTTPException(409, "library_migration_required")
+        switching_mode = bool(old and body.storage_mode and body.storage_mode != mode)
+        if switching_mode:
+            with self.database.connect() as db:
+                if not self._is_empty_library(db, identity, root):
+                    raise HTTPException(409, "library_migration_required")
+            mode = body.storage_mode
         if mode == "hardlink":
             try:
                 validate_hardlink_capability(roots, root, SUPPORTED_SUFFIXES)
@@ -220,8 +194,6 @@ class LibraryCatalog:
             )
         except (OSError, RuntimeError, ValueError):
             raise HTTPException(422, "library_source_invalid") from None
-        if old and old["is_default"] and not body.enabled:
-            raise HTTPException(409, "default_library_required")
         try:
             root.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -230,6 +202,8 @@ class LibraryCatalog:
             db.execute("BEGIN IMMEDIATE")
             if busy(db, identity):
                 raise HTTPException(409, "library_migration_busy")
+            if switching_mode and not self._is_empty_library(db, identity, root):
+                raise HTTPException(409, "library_migration_required")
             # A migration destination may have been reserved since the first check.
             self.roots(body.source_roots, root)
             if creating:
@@ -240,8 +214,8 @@ class LibraryCatalog:
                 )
             elif not db.execute(
                 "UPDATE libraries SET name=?,enabled=?,default_access=COALESCE(?,default_access),"
-                "version=version+1 WHERE id=? AND version=?",
-                (body.name, body.enabled, body.default_access, identity, body.version),
+                "storage_mode=?,version=version+1 WHERE id=? AND version=?",
+                (body.name, body.enabled, body.default_access, mode, identity, body.version),
             ).rowcount:
                 raise HTTPException(409, "library_version_conflict")
             db.execute(
@@ -273,6 +247,157 @@ class LibraryCatalog:
             )
             db.execute("UPDATE library_access_versions SET version=version+1")
         return self.public(self.record(identity), owner=True)
+
+    @staticmethod
+    def _is_empty_library(db, identity: str, root: Path) -> bool:
+        return (
+            db.execute("SELECT 1 FROM tracks WHERE library_id=? LIMIT 1", (identity,)).fetchone()
+            is None
+            and db.execute(
+                "SELECT 1 FROM intake_items WHERE library_id=? LIMIT 1", (identity,)
+            ).fetchone()
+            is None
+            and db.execute(
+                "SELECT 1 FROM imported_files WHERE target_root=? LIMIT 1", (str(root),)
+            ).fetchone()
+            is None
+            and not busy(db, identity)
+        )
+
+    def _safe_removal_path(self, db, identity: str, raw_root: str) -> Path:
+        target = Path(raw_root)
+        if target.is_symlink():
+            raise HTTPException(409, "library_managed_path_conflict")
+        try:
+            resolved = target.resolve()
+        except (OSError, RuntimeError) as error:
+            raise HTTPException(409, "library_managed_path_conflict") from error
+        data_dir = self.settings.data_dir.resolve()
+        reserved = [
+            self.settings.music_dir.resolve(),
+            self.settings.podcasts_dir.resolve(),
+            *([self.settings.web_dir.resolve()] if self.settings.web_dir is not None else []),
+            *(
+                Path(row[0]).resolve()
+                for row in db.execute(
+                    "SELECT root FROM library_sources "
+                    "UNION SELECT root FROM book_library_sources "
+                    "UNION SELECT root FROM libraries WHERE id<>? "
+                    "UNION SELECT managed_root FROM book_libraries",
+                    (identity,),
+                )
+            ),
+        ]
+        if (
+            resolved == Path("/")
+            or data_dir.is_relative_to(resolved)
+            or resolved in {data_dir / "libraries", data_dir / "books"}
+            or any(overlapping(resolved, item) for item in reserved)
+        ):
+            raise HTTPException(409, "library_managed_path_conflict")
+        mountinfo = Path("/proc/self/mountinfo")
+        if mountinfo.is_file():
+            for line in mountinfo.read_text().splitlines():
+                mount = Path(
+                    re.sub(r"\\([0-7]{3})", lambda part: chr(int(part[1], 8)), line.split()[4])
+                )
+                if mount.is_relative_to(resolved) or (
+                    mount != data_dir
+                    and mount.is_relative_to(data_dir)
+                    and resolved.is_relative_to(mount)
+                ):
+                    raise HTTPException(409, "library_managed_path_conflict")
+        return resolved
+
+    def delete(self, identity: str) -> None:
+        self.record(identity)
+        self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            lock = FileLock(self.settings.data_dir / "library-scan.lock", timeout=0)
+            with lock:
+                old = self.record(identity)
+                with self.database.connect() as db:
+                    removal_target = self._safe_removal_path(db, identity, old["root"])
+                cache_guard = (
+                    self.remote_storage.cache.guard
+                    if old["storage_backend"] == "gdrive" and self.remote_storage is not None
+                    else nullcontext()
+                )
+                with cache_guard, self.database.connect(write=True) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if busy(db, identity):
+                        raise HTTPException(409, "library_migration_busy")
+                    if db.execute(
+                        "SELECT 1 FROM admin_jobs WHERE library_id=? AND status IN ('queued','running') LIMIT 1",
+                        (identity,),
+                    ).fetchone():
+                        raise HTTPException(409, "scan_busy")
+                    if db.execute(
+                        "SELECT 1 FROM lyric_scan_batches WHERE library_id=? AND status IN ('running','paused') LIMIT 1",
+                        (identity,),
+                    ).fetchone():
+                        raise HTTPException(409, "library_busy")
+                    if old["storage_backend"] == "gdrive" and self.remote_storage is not None:
+                        self.remote_storage.cache.trim(db, ("music", identity), 0)
+                        db.execute(
+                            "DELETE FROM library_remote_storage WHERE collection='music' AND library_id=?",
+                            (identity,),
+                        )
+                    db.execute(
+                        "DELETE FROM metadata_history WHERE track_id IN (SELECT id FROM tracks WHERE library_id=?)",
+                        (identity,),
+                    )
+                    db.execute(
+                        "DELETE FROM track_credits WHERE person_id IN (SELECT id FROM people WHERE library_id=?)",
+                        (identity,),
+                    )
+                    db.execute("DELETE FROM tracks WHERE library_id=?", (identity,))
+                    db.execute("DELETE FROM people WHERE library_id=?", (identity,))
+                    db.execute(
+                        "DELETE FROM scan_errors WHERE run_id IN (SELECT id FROM scan_runs WHERE library_id=?)",
+                        (identity,),
+                    )
+                    db.execute("DELETE FROM scan_runs WHERE library_id=?", (identity,))
+                    db.execute("DELETE FROM imported_files WHERE target_root=?", (old["root"],))
+                    db.execute(
+                        "DELETE FROM agent_drafts WHERE kind NOT IN ('book_curation','book_curation_batch') AND library_id=?",
+                        (identity,),
+                    )
+                    for table in (
+                        "agent_tasks",
+                        "agent_schedules",
+                        "admin_jobs",
+                        "album_release_locks",
+                        "intake_download_state",
+                        "intake_items",
+                        "intake_settings",
+                        "library_job_owners",
+                        "library_migrations",
+                        "library_preferences",
+                        "library_sources",
+                        "library_trash",
+                        "lyric_scan_batches",
+                        "music_sidecar_states",
+                        "provider_refresh_batches",
+                        "recommendation_daily",
+                        "recommendation_external",
+                        "recommendation_external_feedback",
+                        "recommendation_feedback",
+                        "recommendation_preferences",
+                        "user_library_access",
+                    ):
+                        # table comes strictly from the hardcoded internal tuple above.
+                        db.execute(f"DELETE FROM {table} WHERE library_id=?", (identity,))  # nosec B608
+                    db.execute(
+                        "UPDATE playlists SET library_id=NULL WHERE library_id=?", (identity,)
+                    )
+                    db.execute("DELETE FROM libraries WHERE id=?", (identity,))
+                    db.execute("UPDATE library_access_versions SET version=version+1")
+                with suppress(FileNotFoundError):
+                    shutil.rmtree(removal_target)
+        except Timeout:
+            raise HTTPException(409, "scan_busy") from None
+        record_event("library.deleted", task_id=identity)
 
     def access(self, user_id):
         with self.database.connect() as db:
@@ -357,6 +482,15 @@ class LibraryCatalog:
         )
         def update(identity: str, body: LibraryUpdate):
             return self.save(body, identity)
+
+        @router.delete(
+            "/{identity}",
+            dependencies=[Depends(auth.require_owner), Depends(auth.require_client)],
+            status_code=204,
+        )
+        def delete(identity: str):
+            self.delete(identity)
+            return Response(status_code=204)
 
         @router.post(
             "/{identity}/rebind/preview",

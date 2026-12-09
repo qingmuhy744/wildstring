@@ -192,7 +192,26 @@ class Notifications:
                 except (ValueError, TypeError):
                     raise HTTPException(410, "notification_cursor_expired") from None
             visible = """n.user_id=?
-                AND COALESCE((SELECT library_visible(d.library_id) FROM agent_drafts d WHERE d.id=e.draft_id),1)
+                AND COALESCE((SELECT CASE
+                    WHEN d.kind IN ('book_curation','book_curation_batch') THEN
+                        COALESCE(json_array_length(CASE WHEN d.library_id IS NULL
+                            THEN json_extract(d.before_values,'$.library_ids')
+                            ELSE json_array(d.library_id) END), 0) > 0
+                        AND NOT EXISTS (
+                        SELECT 1 FROM json_each(CASE WHEN d.library_id IS NULL
+                            THEN json_extract(d.before_values,'$.library_ids')
+                            ELSE json_array(d.library_id) END) AS target
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM book_libraries l
+                            WHERE l.id=target.value AND (?='owner' OR l.default_access='all' OR EXISTS (
+                                SELECT 1 FROM book_library_access a
+                                WHERE a.user_id=n.user_id AND a.library_id=l.id
+                            ))
+                        )
+                    )
+                    WHEN d.kind='playlist' AND d.library_id IS NULL THEN 1
+                    ELSE library_visible(d.library_id)
+                END FROM agent_drafts d WHERE d.id=e.draft_id),1)
                 AND COALESCE((SELECT library_visible(t.library_id) FROM agent_tasks t WHERE t.id=e.task_id),
                     (SELECT library_visible(j.library_id) FROM admin_jobs j WHERE j.id=e.task_id),1)"""
             base = (
@@ -205,18 +224,22 @@ class Notifications:
             )
             if cursor is not None:
                 query += " AND n.changed_seq>? ORDER BY n.changed_seq,n.id LIMIT ?"
-                rows = connection.execute(query, (actor.user_id, seq, limit)).fetchall()
+                rows = connection.execute(
+                    query, (actor.user_id, actor.profile, seq, limit)
+                ).fetchall()
                 end = rows[-1]["changed_seq"] if len(rows) == limit else watermark
             else:
                 rows = connection.execute(
                     query + " ORDER BY n.created_at DESC,n.id DESC LIMIT ? OFFSET ?",
-                    (actor.user_id, limit, offset),
+                    (actor.user_id, actor.profile, limit, offset),
                 ).fetchall()
                 end = watermark
-            total = connection.execute("SELECT count(*)" + base, (actor.user_id,)).fetchone()[0]
+            total = connection.execute(
+                "SELECT count(*)" + base, (actor.user_id, actor.profile)
+            ).fetchone()[0]
             unread = connection.execute(
                 "SELECT count(*)" + base + " AND n.read_at IS NULL",
-                (actor.user_id,),
+                (actor.user_id, actor.profile),
             ).fetchone()[0]
             lang_row = connection.execute(
                 "SELECT language FROM users WHERE id=?", (actor.user_id,)
@@ -376,7 +399,7 @@ class Notifications:
         verify_text = (
             f"WildString target verification: {code}\nEnter this code in settings within 10 minutes. Do not forward it."
             if lang == "en"
-            else f"野弦目标验证：{code}\n10 分钟内在站内设置填写，勿转发验证码。"
+            else f"撒野目标验证：{code}\n10 分钟内在站内设置填写，勿转发验证码。"
         )
         try:
             message_id = self.send_telegram(target, verify_text)
@@ -573,7 +596,7 @@ class Notifications:
                     )
                     text += f"\nDraft: {event['draft_id']} ({hint})"
             else:
-                text = f"野弦 · {event['title']}\n{event['summary']}\n诊断编号：{event['trace_id']}"
+                text = f"撒野 · {event['title']}\n{event['summary']}\n诊断编号：{event['trace_id']}"
                 if event["task_id"]:
                     text += f"\n任务：{event['task_id']}"
                 if event["draft_id"]:

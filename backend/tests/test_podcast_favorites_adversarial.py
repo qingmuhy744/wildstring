@@ -227,7 +227,13 @@ def test_nonexistent_episodes_and_injection(adversarial_setup):
             headers=HEADERS,
             json={"favorite": True},
         )
-        assert res_put_true.status_code in (404, 422, 403)
+        # HTTPX resolves dot segments before routing. This request no longer targets
+        # the favorite endpoint; the optional static mount rejects PUT with 405.
+        if bad_id == "../../etc/passwd":
+            assert res_put_true.request.url.path == "/api/v1/etc/passwd/favorite"
+            assert res_put_true.status_code in (404, 405)
+        else:
+            assert res_put_true.status_code in (404, 422, 403)
 
         # PUT False
         res_put_false = client_1.put(
@@ -235,7 +241,11 @@ def test_nonexistent_episodes_and_injection(adversarial_setup):
             headers=HEADERS,
             json={"favorite": False},
         )
-        assert res_put_false.status_code in (404, 422, 403)
+        if bad_id == "../../etc/passwd":
+            assert res_put_false.request.url.path == "/api/v1/etc/passwd/favorite"
+            assert res_put_false.status_code in (404, 405)
+        else:
+            assert res_put_false.status_code in (404, 422, 403)
 
     # Verify table is completely intact and empty
     with db.connect() as conn:

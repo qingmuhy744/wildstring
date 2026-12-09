@@ -81,8 +81,8 @@ def get_state(repository):
     } | handoff_details("unknown", None, has_tracks=False, at=now())
     with repository.database.connect() as connection:
         row = connection.execute(
-            "SELECT * FROM playback_states WHERE user_id=? AND library_id=?",
-            (repository.database.user_id, repository.default_library_id()),
+            "SELECT * FROM playback_states WHERE user_id=?",
+            (repository.database.user_id,),
         ).fetchone()
         if not row:
             return initial
@@ -110,13 +110,12 @@ def get_state(repository):
 
 
 def put_state(repository, body):
-    library_id = repository.default_library_id()
     updated_at = now()
     with repository.database.connect(write=True) as connection:
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
-            "SELECT * FROM playback_states WHERE user_id=? AND library_id=?",
-            (repository.database.user_id, library_id),
+            "SELECT * FROM playback_states WHERE user_id=?",
+            (repository.database.user_id,),
         ).fetchone()
         version = row["version"] if row else 0
         if body.version != version:
@@ -137,16 +136,15 @@ def put_state(repository, body):
             paused_at = row["paused_at"] if same_pause else updated_at
         connection.execute(
             """INSERT INTO playback_states
-            (user_id,library_id,version,device_id,track_ids,position_index,position_ms,mode,
-             updated_at,playback_state,paused_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(user_id,library_id) DO UPDATE SET version=excluded.version,
+            (user_id,version,device_id,track_ids,position_index,position_ms,mode,
+             updated_at,playback_state,paused_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,
             device_id=excluded.device_id,track_ids=excluded.track_ids,
             position_index=excluded.position_index,position_ms=excluded.position_ms,
             mode=excluded.mode,updated_at=excluded.updated_at,
             playback_state=excluded.playback_state,paused_at=excluded.paused_at""",
             (
                 repository.database.user_id,
-                library_id,
                 version + 1,
                 body.device_id,
                 json.dumps(body.track_ids),

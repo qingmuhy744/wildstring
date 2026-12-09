@@ -100,6 +100,10 @@
   white-space: pre-wrap;
 }
 
+.book-curation-table :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+
 .book-curation-table thead th {
   color: var(--muted);
   font-size: 0.875rem;
@@ -141,4 +145,123 @@
   .book-curation-table:lang(en):not(.book-curation-chapters) thead th:nth-child(2) {
     inline-size: 31%;
   }
+}
+
+.book-chapter-dialog.book-curation-batch-dialog {
+  inline-size: min(44rem, calc(100% - 2rem));
+}
+
+.book-curation-batch-form label,
+.book-curation-batch-fields label,
+.book-curation-advanced-body label,
+.book-curation-scan {
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+
+.book-curation-batch-result p,
+.book-curation-preview > p,
+.book-curation-field-error {
+  margin: 0;
+}
+
+.book-curation-batch-fields,
+.book-curation-batch-result,
+.book-curation-scan-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+}
+
+.book-curation-batch-fields {
+  align-items: flex-end;
+}
+
+.book-curation-batch-fields > label {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+.book-curation-scan {
+  margin-block: 0.75rem;
+  max-inline-size: 36rem;
+}
+
+.book-curation-batch-result {
+  align-items: center;
+}
+
+.book-curation-scan-toggle {
+  flex-wrap: nowrap;
+  align-items: center;
+  inline-size: fit-content;
+  min-block-size: 2.75rem;
+}
+
+.book-curation-batch-fields > label > select,
+.book-curation-advanced-body > label > input {
+  box-sizing: border-box;
+  block-size: 2.5rem;
+  min-block-size: 2.5rem;
+  padding-block: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.book-curation-batch-fields > label > select {
+  inline-size: 100%;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  padding-inline: 0.75rem 2rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-curation-advanced {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 0.5rem;
+}
+
+.book-curation-advanced > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.875rem;
+  padding-block: 0.25rem;
+  inline-size: fit-content;
+}
+
+.book-curation-advanced-body {
+  display: grid;
+  gap: 0.5rem;
+  padding-block-start: 0.5rem;
+}
+
+.book-curation-advanced-body > label > input {
+  inline-size: 5.5rem;
+  padding-inline: 0.75rem;
+}
+
+.book-curation-field-error {
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
+.book-curation-batch-form textarea {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  font: inherit;
+}
+
+.book-curation-batch-book {
+  min-inline-size: 0;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
 }

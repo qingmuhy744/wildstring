@@ -87,6 +87,8 @@ class Application:
 
     def maybe_apply_created_draft(self, actor, identity):
         record = self.draft(actor, identity)
+        if record["kind"] == "book_curation_batch":
+            return record
         with self.database.connect() as connection:
             allowed = self.automatic_application_allowed(actor, record, connection)
         if allowed:

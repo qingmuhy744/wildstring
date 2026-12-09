@@ -70,7 +70,7 @@ test('元数据预览、版本冲突、重扫保留、撤销与当前音频连�
     await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
     await dialog.getByLabel('歌名', { exact: true }).fill(edited);
-    await dialog.getByLabel('歌曲艺人', { exact: true }).fill('AC/DC\n野弦整理测试');
+    await dialog.getByLabel('歌曲艺人', { exact: true }).fill('AC/DC\n撒野整理测试');
     await dialog.getByLabel('曲号', { exact: true }).fill('12');
     await dialog.getByRole('button', { name: '预览修改', exact: true }).click();
     await expect(dialog.getByLabel('元数据修改预览')).toContainText(edited);
@@ -141,7 +141,17 @@ test('元数据预览、版本冲突、重扫保留、撤销与当前音频连�
 test('直传跳过 WAV 并提示从来源目录导入', async ({ page, isMobile }, info) => {
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
+  const libraryOverview = page.waitForResponse((response) => {
+    const library = response.request().headers()['x-wildstring-library'];
+    return (
+      response.url().endsWith('/api/v1/manage/overview') &&
+      response.ok() &&
+      !!library &&
+      library !== 'all'
+    );
+  });
   await manageTab(page, '导入与整理');
+  await libraryOverview;
   const uploader = page.getByRole('region', { name: '上传音乐工作台' });
   await expect(uploader.getByText('WAV 请通过来源目录导入。', { exact: false })).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
@@ -238,7 +248,7 @@ test('自动导入设置、待整理快照、冲突反馈与手机布局', async
     await row.getByRole('button', { name: '补充信息', exact: true }).click();
     const form = row.getByRole('form', { name: '补充导入信息', exact: true });
     await form.getByLabel('歌名', { exact: true }).fill('补充后的歌名');
-    await form.getByLabel('歌曲艺人（每行一位）', { exact: true }).fill('野弦测试');
+    await form.getByLabel('歌曲艺人（每行一位）', { exact: true }).fill('撒野测试');
     await form.getByLabel('专辑', { exact: true }).fill('补充后的专辑');
     await page.screenshot({ path: `../../artifacts/intake-review-${info.project.name}.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -278,7 +288,7 @@ test('服务器名称的页面覆盖可以保存并恢复环境配置', async ({
   await expect(form.getByRole('status')).toContainText('设置已保存');
   expect((await (await page.request.get('/api/v1/server')).json()).name).toBe(value);
   await form.getByRole('button', { name: '名称恢复使用环境配置' }).click();
-  await expect(form.getByLabel('服务器名称', { exact: true })).toHaveValue('野弦');
+  await expect(form.getByLabel('服务器名称', { exact: true })).toHaveValue('撒野');
   expect((await (await page.request.get('/api/v1/manage/server')).json()).sources.name).toBe(
     'default',
   );

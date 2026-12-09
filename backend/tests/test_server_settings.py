@@ -22,6 +22,11 @@ def login(client, **kwargs):
     )
 
 
+def test_default_server_name(settings):
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/api/v1/server").json()["name"] == "撒野"
+
+
 def test_per_field_overrides_survive_restart_and_explicit_reset(settings):
     settings.admin_password = SecretStr(PASSWORD)
     settings.server_name = "环境名称"

@@ -52,11 +52,15 @@ def execute(service, actor, name, arguments):
 
         library_id = service.library_id
         if name == "get_album_release_lock":
+            if library_id is None:
+                return {"album_id": body.album_id, "locked": False}
             with service.database.connect() as db:
                 return read(db, library_id, body.album_id) or {
                     "album_id": body.album_id,
                     "locked": False,
                 }
+        if library_id is None:
+            raise HTTPException(409, "music_library_required")
         with service.database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             if name == "set_album_release_lock":
@@ -135,13 +139,16 @@ def execute(service, actor, name, arguments):
     if name == "submit_lyric_scan":
         return scans.create(body)
     if name == "list_lyric_scans":
+        library_id = service.library_id
+        if library_id is None:
+            return {"items": [], "total": 0, **body.model_dump()}
         with service.database.connect() as db:
             rows = db.execute(
                 "SELECT id FROM lyric_scan_batches WHERE library_id=? ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
-                (service.library_id, body.limit, body.offset),
+                (library_id, body.limit, body.offset),
             ).fetchall()
             total = db.execute(
-                "SELECT count(*) FROM lyric_scan_batches WHERE library_id=?", (service.library_id,)
+                "SELECT count(*) FROM lyric_scan_batches WHERE library_id=?", (library_id,)
             ).fetchone()[0]
         return {
             "items": [scans.read(row[0], limit=0) for row in rows],

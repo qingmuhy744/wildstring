@@ -7,7 +7,7 @@ test('主题表单可读，默认连接参数与折叠导航一致', async ({ pa
     const sidebar = page.locator('.sidebar');
     await expect(sidebar.getByRole('button', { name: '通知中心', exact: true })).toHaveCount(0);
     await expect(sidebar.getByRole('button', { name: '助手设置', exact: true })).toBeHidden();
-    await expect(sidebar.getByRole('button', { name: '音乐助手', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: '助手', exact: true })).toBeVisible();
   }
   await expect(page.getByRole('button', { name: '通知中心', exact: true })).toBeVisible();
   await section(page, '助手设置');
@@ -115,7 +115,7 @@ test('用户可以在账号设置中修改个人资料（登录 ID、昵称和�
   const displayNameInput = form.getByLabel('昵称');
   const emailInput = form.getByLabel('邮箱（仅作资料）');
   await expect(usernameInput).toHaveValue('admin');
-  await displayNameInput.fill('管理员野弦');
+  await displayNameInput.fill('管理员撒野');
   await emailInput.fill('admin@example.com');
   await form.getByRole('button', { name: '保存个人资料', exact: true }).click();
   await expect(form.getByRole('status')).toHaveText('个人资料已保存。');
@@ -123,7 +123,7 @@ test('用户可以在账号设置中修改个人资料（登录 ID、昵称和�
   await expect(dialog).toBeHidden();
 });
 
-test('点击侧边栏野弦品牌进入发现页且不触发整页刷新', async ({ page }, info) => {
+test('点击侧边栏撒野品牌进入发现页且不触发整页刷新', async ({ page }, info) => {
   await login(page);
   if (info.project.name === 'desktop') {
     await section(page, '专辑');

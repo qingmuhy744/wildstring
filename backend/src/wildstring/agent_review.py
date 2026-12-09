@@ -71,6 +71,9 @@ class ReviewAccept(Input):
 class Review:
     def review_albums(self, actor, limit=100, offset=0):
         actor.require("library:manage", admin=True)
+        library_id = self.library_id
+        if library_id is None:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
         with self.database.connect() as db:
             rows = db.execute(
                 "SELECT t.album_id,t.album,t.album_artists,count(*) AS count FROM tracks t "
@@ -78,7 +81,7 @@ class Review:
                 "(SELECT 1 FROM metadata_suggestions s WHERE s.track_id=t.id AND s.status='pending' "
                 "AND s.metadata_version=(SELECT version FROM track_metadata WHERE track_id=t.id) "
                 "AND (s.fields<>'{}' OR s.cover_url IS NOT NULL)) GROUP BY t.album_id ORDER BY t.album,t.album_id",
-                (self.library_id,),
+                (library_id,),
             ).fetchall()
         return {
             "items": [
@@ -97,11 +100,26 @@ class Review:
 
     def review_page(self, actor, album_id=None, track_id=None, batch_id=None, limit=100, offset=0):
         actor.require("library:manage", admin=True)
+        library_id = self.library_id
+        if library_id is None:
+            if track_id:
+                raise HTTPException(404, "track_not_found")
+            return {
+                "items": [],
+                "total": 0,
+                "limit": limit,
+                "offset": offset,
+                "album_id": album_id,
+                "batch_id": batch_id,
+                "release_lock": None,
+                "provider_names": {s["id"]: s["name"] for s in self.providers.sources.catalog()}
+                | {"musicbrainz": "MusicBrainz", "lastfm": "Last.fm"},
+            }
         with self.database.connect() as db:
             if track_id:
                 row = db.execute(
                     "SELECT album_id FROM tracks WHERE id=? AND library_id=? AND status='available'",
-                    (track_id, self.library_id),
+                    (track_id, library_id),
                 ).fetchone()
                 if row is None:
                     raise HTTPException(404, "track_not_found")
@@ -112,12 +130,12 @@ class Review:
                     "JOIN provider_refresh_members prm ON prm.job_id=ms.job_id "
                     "WHERE ms.track_id=t.id AND ms.status='pending' AND prm.batch_id=?)"
                 )
-                track_args = (self.library_id, batch_id, limit, offset)
-                count_args = (self.library_id, batch_id)
+                track_args = (library_id, batch_id, limit, offset)
+                count_args = (library_id, batch_id)
             else:
                 membership = "t.album_id=?"
-                track_args = (self.library_id, album_id, limit, offset)
-                count_args = (self.library_id, album_id)
+                track_args = (library_id, album_id, limit, offset)
+                count_args = (library_id, album_id)
             rows = db.execute(
                 "SELECT t.id,t.title,t.album,t.album_id,t.artists,t.disc_number,t.track_number,t.has_cover,t.duration_ms,m.version,m.observed,m.overrides "  # nosec B608
                 "FROM tracks t JOIN track_metadata m ON m.track_id=t.id WHERE t.library_id=? AND t.status='available' AND "

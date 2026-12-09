@@ -4,7 +4,7 @@ import { login, audio } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
 const localSources = ['personal', 'community', 'discovery', 'revisit'];
 
-async function fixture(page: Page) {
+async function fixture(page: Page, waitForAI?: () => Promise<void>) {
   await login(page);
   const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items;
   let preferences: any = {
@@ -77,8 +77,9 @@ async function fixture(page: Page) {
     return route.fulfill({ json: preferences });
   });
   await page.route('**/api/v1/recommendations/daily', (route) => route.fulfill({ json: daily }));
-  await page.route('**/api/v1/recommendations/daily/refresh', (route) => {
+  await page.route('**/api/v1/recommendations/daily/refresh', async (route) => {
     calls.daily.push(route.request().postDataJSON());
+    await waitForAI?.();
     return route.fulfill({
       json: {
         ...daily,
@@ -88,8 +89,9 @@ async function fixture(page: Page) {
       },
     });
   });
-  await page.route('**/api/v1/ai/discover', (route) => {
+  await page.route('**/api/v1/ai/discover', async (route) => {
     calls.discover.push(route.request().postDataJSON());
+    await waitForAI?.();
     return route.fulfill({
       json: {
         ...daily,
@@ -113,7 +115,13 @@ async function fixture(page: Page) {
 }
 
 test('统一连接和来源：保存不执行模型，显式请求共用连接与额度', async ({ page }, info) => {
-  const { calls, getPreferences } = await fixture(page);
+  await page.clock.install();
+  let finishAI!: () => void;
+  const holdAI = () =>
+    new Promise<void>((resolve) => {
+      finishAI = resolve;
+    });
+  const { calls, getPreferences } = await fixture(page, holdAI);
   const panel = page.getByRole('region', { name: '音乐发现', exact: true });
   await expect(panel.getByRole('button', { name: '播放推荐', exact: true })).toBeEnabled();
   await page.screenshot({
@@ -153,12 +161,23 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
     external_use_ai: false,
   });
   expect(getPreferences().sources).not.toContain('personal');
-  await panel.getByRole('button', { name: '换一批', exact: true }).click();
+  const refresh = panel.getByRole('button', { name: '换一批', exact: true });
+  await refresh.click();
   await expect.poll(() => calls.daily.length).toBe(1);
+  await page.clock.fastForward(21_000);
+  await expect(refresh).toBeDisabled();
+  finishAI();
+  await expect(refresh).toBeEnabled();
+  await expect(panel.getByText('部分来源不可用，查看推荐依据', { exact: true })).toBeVisible();
   expect(calls.daily[0]).toEqual({ connection_id: 'shared', sources: getPreferences().sources });
   await panel.getByLabel('找歌或生成歌单', { exact: true }).fill('合成测试曲');
-  await panel.getByRole('button', { name: '生成候选', exact: true }).click();
+  const generate = panel.getByRole('button', { name: '生成候选', exact: true });
+  await generate.click();
   await expect.poll(() => calls.discover.length).toBe(1);
+  await page.clock.fastForward(21_000);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(refresh).toBeDisabled();
+  finishAI();
   expect(calls.discover[0]).toMatchObject({
     connection_id: 'shared',
     prompt: '合成测试曲',

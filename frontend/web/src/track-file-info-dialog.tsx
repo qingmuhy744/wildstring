@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from './clipboard';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, type Track } from './api';
@@ -57,6 +58,7 @@ export function TrackFileInfoDialog({
   const [actionMessage, setActionMessage] = useState('');
   const [actionStatus, setActionStatus] = useState<'success' | 'error' | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
 
   async function load(silent = false) {
     if (!silent) setLoading(true);
@@ -81,12 +83,13 @@ export function TrackFileInfoDialog({
   }, [track.id]);
 
   async function copyText(text: string, key: string) {
-    try {
-      await navigator.clipboard.writeText(text);
+    const copied = await copyTextToClipboard(text);
+    setCopyFailed(!copied);
+    if (copied) {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
-    } catch {
-      // ignore clipboard error
+    } else {
+      setCopiedKey(null);
     }
   }
 
@@ -304,6 +307,11 @@ export function TrackFileInfoDialog({
                 />
               )}
 
+            {copyFailed && (
+              <p className="action-message error" role="alert">
+                {t('common.copyFailed')}
+              </p>
+            )}
             {actionMessage && (
               <p
                 className={`action-message ${actionStatus === 'error' ? 'error' : 'success'}`}
