@@ -38,6 +38,8 @@ from wildstring.books.ebooks import (
     txt_heading_level,
 )
 from wildstring.books.intake import cleaned_preview, ignore_pending, ignored_path, plain_description
+from wildstring.books.series import PAIR, series_fields, stored_rules
+from wildstring.books.series import clean_series_title as _clean_series_title
 from wildstring.diagnostics import record_event
 from wildstring.library.import_files import (
     HardlinkError,
@@ -231,17 +233,6 @@ SKIPPED_TXT_UPSERT = """INSERT INTO book_scan_skipped_files
        OR (book_scan_skipped_files.status='pending' AND book_scan_skipped_files.book_id IS NOT excluded.book_id)"""
 
 
-def _clean_series_title(title):
-    title = unicodedata.normalize("NFKC", title).strip()
-    title = re.sub(r"作者\s*:.*$", "", title)
-    title = re.sub(r"\[[^\]]*\]|\([^)]*\)|【[^】]*】", "", title)
-    return re.sub(
-        r"(?i)(?:\d+\s*CD|FLAC|MP3|320K|分轨|(?<!\d)(?:19|20)\d{2}(?!\d))",
-        "",
-        title,
-    ).strip(" 《》-·：:_.")
-
-
 def _numbered_title(title):
     cleaned = _clean_series_title(title)
     parts = re.split(r"\s+-\s+", cleaned, maxsplit=1)
@@ -252,7 +243,7 @@ def _numbered_title(title):
     return match or (_numbered_title(parts[1]) if len(parts) == 2 else None)
 
 
-def _series_layout(folders):
+def _series_layout(folders, *, inspect_shells=True):
     keys = set(folders)
     volumes = {}
     numbered = {}
@@ -262,7 +253,7 @@ def _series_layout(folders):
         if directory == root:
             continue
         outer = directory
-        while (parent := outer.parent) != root and (root, parent) not in keys:
+        while inspect_shells and (parent := outer.parent) != root and (root, parent) not in keys:
             if parent not in shell_children:
                 try:
                     entries = list(parent.iterdir())
@@ -329,10 +320,10 @@ def _series_layout(folders):
     return volumes, series_by_parent
 
 
-def _series_defaults(source_root, directory, volumes, series_by_parent, ebooks):
+def _series_defaults(source_root, directory, volumes, series_by_parent, ebooks, rules):
     defaults = {}
     if series := volumes.get((source_root, directory)):
-        defaults = {"series_name": series[0], "series_index": series[1]}
+        defaults = series_fields(*series, rules)
     else:
         parent_series = series_by_parent.get((source_root, directory), set())
         for path in ebooks:
@@ -351,9 +342,148 @@ def _series_defaults(source_root, directory, volumes, series_by_parent, ebooks):
                 None,
             )
             if matched_series:
-                defaults = {"series_name": matched_series, "series_index": None}
+                defaults = series_fields(matched_series, None, rules)
                 break
     return defaults
+
+
+def database_series_defaults(db, library, rules):
+    library_id = library["id"]
+    ignored = json.loads(library["ignore_patterns_json"])
+    roots = sorted(
+        (
+            Path(row[0])
+            for row in db.execute(
+                "SELECT root FROM book_library_sources WHERE library_id=?", (library_id,)
+            )
+        ),
+        key=lambda root: len(root.parts),
+        reverse=True,
+    )
+    folders = {}
+    for identity, source, audio in db.execute(
+        """SELECT e.book_id,e.source_path,0 FROM book_ebooks e JOIN books b ON b.id=e.book_id
+           WHERE b.library_id=? AND e.source_path IS NOT NULL UNION ALL
+           SELECT f.book_id,f.source_path,1 FROM book_audiobook_files f JOIN books b ON b.id=f.book_id
+           WHERE b.library_id=? AND f.source_path IS NOT NULL""",
+        (library_id, library_id),
+    ):
+        path = Path(source)
+        root = next((root for root in roots if path.is_relative_to(root)), None)
+        if root is None or (ignored and ignored_path(path.relative_to(root), ignored)):
+            continue
+        folder = _audio_folder(root, path.parent) if audio else path.parent
+        books = folders.setdefault((root, folder), {})
+        ebooks = books.setdefault(identity, [])
+        if not audio:
+            ebooks.append(path)
+    volumes, parents = _series_layout(folders, inspect_shells=False)
+    result = {}
+    for (root, folder), books in sorted(folders.items()):
+        for identity, ebooks in books.items():
+            if defaults := _series_defaults(root, folder, volumes, parents, ebooks, rules):
+                result[identity] = defaults
+    return result
+
+
+def preview_rules(db, library, rules, apply_to_existing):
+    defaults = database_series_defaults(db, library, rules)
+    changes = []
+    skipped = {"locked_protected": 0, "sidecar_protected": 0}
+    snapshot = []
+    for row in db.execute(
+        """SELECT id,metadata_version,series_name,series_index,series_origin,
+                           locked_fields_json,overrides_json FROM books WHERE library_id=? ORDER BY id""",
+        (library["id"],),
+    ):
+        identity, version, name, index, origin, locks, overrides = row
+        locks, overrides = json.loads(locks), json.loads(overrides)
+        snapshot.append((identity, version, name, index, origin, sorted(locks), overrides))
+        if PAIR.intersection(locks) or PAIR.intersection(overrides) or origin == "manual":
+            skipped["locked_protected"] += 1
+            continue
+        if origin == "sidecar":
+            skipped["sidecar_protected"] += 1
+            continue
+        inferred = defaults.get(identity) or series_fields(name, index, rules)
+        new_name = inferred["series_name"]
+        new_index = inferred["series_index"]
+        if (name, index, origin) != (new_name, new_index, inferred["series_origin"]):
+            changes.append(
+                {
+                    "book_id": identity,
+                    "before": {"series_name": name, "series_index": index},
+                    "after": inferred,
+                }
+            )
+    scan = db.execute(
+        """SELECT id FROM book_scan_jobs WHERE library_id=? AND status='completed'
+                       ORDER BY finished_at DESC,id DESC LIMIT 1""",
+        (library["id"],),
+    ).fetchone()
+    digest_input = [
+        library["id"],
+        rules,
+        library["version"],
+        apply_to_existing,
+        snapshot,
+        scan[0] if scan else None,
+        changes,
+    ]
+    digest = hashlib.sha256(json.dumps(digest_input, sort_keys=True).encode()).hexdigest()
+    return {
+        "scope": "series_only",
+        "excludes": ["titles", "sidecars", "unscanned_files", "shell_ambiguity"],
+        "rules": rules,
+        "valid": True,
+        "changes": changes,
+        "skipped": skipped,
+        "preview_digest": digest,
+    }
+
+
+def save_rules(db, library, rules, version, apply_to_existing, preview_digest, *, reviewed=False):
+    if library["version"] != version:
+        raise HTTPException(
+            409, "book_rule_preview_stale" if reviewed else "library_version_conflict"
+        )
+    changes = []
+    skipped = {"locked_protected": 0, "sidecar_protected": 0}
+    if apply_to_existing or reviewed:
+        preview = preview_rules(db, library, rules, apply_to_existing)
+        if preview["preview_digest"] != preview_digest:
+            raise HTTPException(409, "book_rule_preview_stale")
+        if apply_to_existing:
+            changes = preview["changes"]
+            skipped = preview["skipped"]
+    stamp = time.time()
+    if not db.execute(
+        """UPDATE book_libraries SET book_rules_json=?, version=version+1,updated_at=?
+                      WHERE id=? AND version=?""",
+        (json.dumps(rules), stamp, library["id"], version),
+    ).rowcount:
+        raise HTTPException(409, "library_version_conflict")
+    db.executemany(
+        """UPDATE books SET series_name=?,series_index=?,series_origin=?,updated_at=?
+                   WHERE id=?""",
+        [
+            (
+                item["after"]["series_name"],
+                item["after"]["series_index"],
+                item["after"]["series_origin"],
+                stamp,
+                item["book_id"],
+            )
+            for item in changes
+        ],
+    )
+    return {
+        "rules": rules,
+        "version": version + 1,
+        "updated_at": stamp,
+        "applied_count": len(changes),
+        "skipped": skipped,
+    }
 
 
 def detect_book_curation_candidates(db, library_id, seed_book_ids=None, *, limit=30):
@@ -1586,6 +1716,12 @@ class Books:
         protected = set(json.loads(book["locked_fields_json"])) | set(
             json.loads(book["overrides_json"] or "{}")
         )
+        if (
+            PAIR & protected
+            or book["series_origin"] == "manual"
+            or (book["series_origin"] == "sidecar" and fields.get("series_origin") != "sidecar")
+        ):
+            protected.update(PAIR | {"series_origin"})
         fields = {
             key: value
             for key, value in fields.items()
@@ -1644,6 +1780,7 @@ class Books:
 
     def directory_metadata(self, library, book_id, root, folder, defaults=None):
         metadata = dict(defaults or {})
+        origin = metadata.pop("series_origin", "scan")
         patterns = json.loads(library["ignore_patterns_json"])
         external_names = (
             ("metadata.opf", "metadata.json")
@@ -1688,6 +1825,10 @@ class Books:
                         and normalize(authors[0].strip()) == normalize((root / folder).parent.name)
                     ):
                         payload.pop("authors")
+                    if clean_text(payload.get("series_name")) or type(
+                        payload.get("series_index")
+                    ) in (float, int):
+                        origin = "sidecar"
                     metadata.update(payload)
                 else:
                     parser = ElementTree.fromstring(content)
@@ -1699,6 +1840,8 @@ class Books:
                             )
                             metadata[key] = inner
                         elif key in BOOK_TEXT and key != "sort_title" and clean_text(element.text):
+                            if key == "series_name":
+                                origin = "sidecar"
                             metadata[key] = element.text.strip()
                         elif key == "creator" and clean_text(element.text):
                             metadata.setdefault("authors", []).append(element.text.strip())
@@ -1709,6 +1852,7 @@ class Books:
                         elif key == "meta" and element.get("name") == "calibre:series_index":
                             with suppress(ValueError, TypeError):
                                 metadata["series_index"] = float(element.get("content", ""))
+                                origin = "sidecar"
             except (ValueError, DefusedXmlException, ElementTree.ParseError):
                 continue
         if "description" in metadata:
@@ -1755,10 +1899,12 @@ class Books:
                 type(value) in numeric_types and 0 <= value <= 9999
             ):
                 fields[key] = value
+        if PAIR.intersection(fields):
+            fields["series_origin"] = origin
         if fields:
             with self.database.connect(write=True) as db:
                 book = db.execute(
-                    "SELECT id, locked_fields_json, overrides_json FROM books WHERE id=?",
+                    "SELECT id, series_origin, locked_fields_json, overrides_json FROM books WHERE id=?",
                     (book_id,),
                 ).fetchone()
                 if book is not None:
@@ -1768,7 +1914,9 @@ class Books:
         directory = root / folder
         parent = directory.parent if directory.parent != root else None
         series = _series_volume(directory, parent=parent) if directory != root else None
-        defaults = {"series_name": series[0], "series_index": series[1]} if series else None
+        defaults = (
+            series_fields(*series, stored_rules(library["book_rules_json"])) if series else None
+        )
         managed = Path(library["managed_root"])
         self.directory_metadata(library, book_id, root, folder, defaults)
         restore_book(self.database, managed, book_id, root, folder, restore_chapters=False)
@@ -2166,6 +2314,7 @@ class Books:
                 for path in other_ebooks
                 if path.is_relative_to(root) and not ignored_path(path.relative_to(root), patterns)
             )
+        rules = stored_rules(library["book_rules_json"])
         volumes, series_by_parent = _series_layout(candidates)
         folders = {
             (root, folder): _series_defaults(
@@ -2174,6 +2323,7 @@ class Books:
                 volumes,
                 series_by_parent,
                 (path for path in ebook_paths if path.parent == folder),
+                rules,
             )
             for root, folder in metadata_folders
         }
@@ -2484,6 +2634,7 @@ class Books:
                                 0
                             ].extend(audio)
 
+                rules = stored_rules(library["book_rules_json"])
                 volumes, series_by_parent = _series_layout(folder_items)
                 repair_audio = {} if repair else None
                 repair_ebooks = {} if repair else None
@@ -2623,6 +2774,7 @@ class Books:
                             volumes,
                             series_by_parent,
                             (path for path in ebooks if ebook_sources.get(str(path)) == book_id),
+                            rules,
                         )
                         if repair:
                             repair_folders.setdefault(book_id, {})[source_root, directory] = (

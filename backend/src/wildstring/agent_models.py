@@ -74,6 +74,7 @@ DraftKind = Literal[
     "metadata_batch",
     "book_curation",
     "book_curation_batch",
+    "book_rule",
 ]
 
 

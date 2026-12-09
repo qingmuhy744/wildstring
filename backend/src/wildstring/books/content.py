@@ -586,11 +586,17 @@ def router(database, settings, auth, transcoding, remote_storage=None):
                     if len(patterns) > 64:
                         raise HTTPException(422, "book_ignore_pattern_limit")
                     if patterns != old_patterns:
-                        db.execute(
+                        if not db.execute(
                             """UPDATE book_libraries SET ignore_patterns_json=?,version=version+1,updated_at=?
-                               WHERE id=?""",
-                            (json.dumps(patterns, ensure_ascii=False), stamp, identity),
-                        )
+                               WHERE id=? AND version=?""",
+                            (
+                                json.dumps(patterns, ensure_ascii=False),
+                                stamp,
+                                identity,
+                                library["version"],
+                            ),
+                        ).rowcount:
+                            raise HTTPException(409, "library_version_conflict")
                     ignore_pending(db, identity, [pattern], stamp)
                 db.execute(
                     "UPDATE book_scan_skipped_files SET status='ignored',updated_at=? WHERE id=?",

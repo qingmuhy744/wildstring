@@ -123,6 +123,8 @@ def public_metadata(row):
 def write_metadata(db, book, values, locks=None):
     overrides = json.loads(book["overrides_json"]) | values
     fields = dict(values)
+    if {"series_name", "series_index"}.intersection(values.keys() | set(locks or [])):
+        fields["series_origin"] = "manual"
     for key, column in BOOK_ARRAY.items():
         if key in fields:
             fields[column] = json.dumps(fields.pop(key) or [], ensure_ascii=False)

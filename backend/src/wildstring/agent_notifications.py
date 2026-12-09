@@ -193,7 +193,8 @@ class Notifications:
                     raise HTTPException(410, "notification_cursor_expired") from None
             visible = """n.user_id=?
                 AND COALESCE((SELECT CASE
-                    WHEN d.kind IN ('book_curation','book_curation_batch') THEN
+                    WHEN d.kind='book_rule' AND (SELECT profile FROM users WHERE id=n.user_id) NOT IN ('owner','librarian') THEN 0
+                    WHEN d.kind IN ('book_curation','book_curation_batch','book_rule') THEN
                         COALESCE(json_array_length(CASE WHEN d.library_id IS NULL
                             THEN json_extract(d.before_values,'$.library_ids')
                             ELSE json_array(d.library_id) END), 0) > 0

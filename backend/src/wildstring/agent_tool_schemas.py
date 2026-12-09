@@ -2,7 +2,11 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from wildstring.agent_book_models import BookCurationBatchPayload, BookCurationPayload
+from wildstring.agent_book_models import (
+    BookCurationBatchPayload,
+    BookCurationPayload,
+    BookRuleProposal,
+)
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import Evidence, PlaylistPayload
 from wildstring.agent_music_models import IntakePayload, LyricsPayload
@@ -72,6 +76,7 @@ def describe(name, schema):
             "metadata_batch",
             "book_curation",
             "book_curation_batch",
+            "book_rule",
         ]
         properties["title"].update(minLength=1, maxLength=200)
         properties["evidence"] = {"type": "array", "maxItems": 20, "items": evidence}
@@ -88,6 +93,7 @@ def describe(name, schema):
                 ("intake", model_schema(IntakePayload)),
                 ("lyrics", model_schema(LyricsPayload)),
                 ("book_curation", model_schema(BookCurationPayload)),
+                ("book_rule", model_schema(BookRuleProposal)),
                 ("book_curation_batch", model_schema(BookCurationBatchPayload)),
             )
         ]

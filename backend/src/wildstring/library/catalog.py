@@ -360,7 +360,7 @@ class LibraryCatalog:
                     db.execute("DELETE FROM scan_runs WHERE library_id=?", (identity,))
                     db.execute("DELETE FROM imported_files WHERE target_root=?", (old["root"],))
                     db.execute(
-                        "DELETE FROM agent_drafts WHERE kind NOT IN ('book_curation','book_curation_batch') AND library_id=?",
+                        "DELETE FROM agent_drafts WHERE kind NOT IN ('book_curation','book_curation_batch','book_rule') AND library_id=?",
                         (identity,),
                     )
                     for table in (
