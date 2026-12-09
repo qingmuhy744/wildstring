@@ -36,7 +36,7 @@ def test_schema_68_upgrades_existing_run_without_losing_data(agent):
     service.database.initialize()
     with service.database.connect(write=True) as db:
         migrate_run_steps(db)
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 69
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert (
             db.execute("SELECT steps FROM agent_runs WHERE id=?", (run["id"],)).fetchone()[0]
             == "[]"

@@ -27,6 +27,7 @@ TABLES = (
         managed_root TEXT NOT NULL UNIQUE,
         storage_mode TEXT NOT NULL DEFAULT 'copy' CHECK(storage_mode IN ('copy','hardlink')),
         default_access TEXT NOT NULL DEFAULT 'restricted' CHECK(default_access IN ('all','restricted')),
+        book_rules_json TEXT NOT NULL DEFAULT '{}',
         auto_pair INTEGER NOT NULL DEFAULT 1 CHECK(auto_pair IN (0,1)),
         version INTEGER NOT NULL DEFAULT 1,
         created_at REAL NOT NULL,
@@ -81,6 +82,7 @@ TABLES = (
         subtitle TEXT,
         authors_json TEXT NOT NULL DEFAULT '[]',
         narrators_json TEXT NOT NULL DEFAULT '[]',
+        series_origin TEXT NOT NULL DEFAULT 'scan' CHECK(series_origin IN ('scan','sidecar','rule','manual')),
         series_name TEXT,
         series_index REAL,
         publisher TEXT,
@@ -318,4 +320,20 @@ def migrate_book_metadata_version(db):
            END"""
     )
     db.execute("PRAGMA user_version = 67")
+    db.commit()
+
+
+def migrate_book_rules(db):
+    db.execute("BEGIN IMMEDIATE")
+    if "book_rules_json" not in {row[1] for row in db.execute("PRAGMA table_info(book_libraries)")}:
+        db.execute(
+            "ALTER TABLE book_libraries ADD COLUMN book_rules_json TEXT NOT NULL DEFAULT '{}'"
+        )
+    if "series_origin" not in {row[1] for row in db.execute("PRAGMA table_info(books)")}:
+        db.execute("""ALTER TABLE books ADD COLUMN series_origin TEXT NOT NULL DEFAULT 'scan'
+                   CHECK(series_origin IN ('scan','sidecar','rule','manual'))""")
+    db.execute("""UPDATE books SET series_origin='manual' WHERE series_origin='scan' AND
+               (EXISTS (SELECT 1 FROM json_each(locked_fields_json) WHERE value IN ('series_name','series_index'))
+                OR EXISTS (SELECT 1 FROM json_each(overrides_json) WHERE key IN ('series_name','series_index')))""")
+    db.execute("PRAGMA user_version = 70")
     db.commit()

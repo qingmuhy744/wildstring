@@ -148,3 +148,9 @@ remote + headers + oauth=false，Antigravity 使用 serverUrl + headers 占位�
 `POST /api/v1/agent/book-libraries/{library_id}/curate-batch` 需要 Cookie 会话和客户端标头。请求字段为 `mode`、`book_ids?`、`seed_book_ids?`、`connection_id?`、`max_calls?`（1–24，默认 8）、`instructions?`（最多 1000 字符）和 `locale?`（`zh-CN`、`zh`、`en`，默认 `zh-CN`）。`scan` 模式要求 `books:manage_libraries` 与 `drafts:write`，用种子 ID 扩展邻近书目后最多筛出 30 个疑点；无种子时筛查整库。无疑点返回 200 `skipped_clean`，`job_id=null`、`candidate_count=0`、`draft_ids=[]`，且不调用模型。`selection` 模式要求 `books:write` 与 `drafts:write`，并提交 1–50 个当前书库的书目 ID。
 
 需要模型时先校验连接，省略连接 ID 时使用最近创建且已启用的可访问连接。成功启动后返回 202，含 `job_id,library_id,mode,status,candidate_count,draft_ids,summary,error_code,tool_calls,trace_id`。模型获得脱敏的公开元数据、相对文件线索、疑点及系列参考书。若在 `max_calls >= 2` 的最后一轮仍未生成草案，系统会附加收敛提醒，请模型直接调用 `create_draft` 或说明无需改动；超出轮数或等待时限会以 `failed` 结束，分别返回 `ai_run_budget_exhausted` 或 `ai_run_time_budget_exhausted`。草案仅限本库已观测状态的书目，均需人工确认。`GET /api/v1/agent/book-curation-jobs/{job_id}` 返回相同结构，可轮询 `running`、`completed` 或 `failed`；其他用户或未知任务返回 404 `book_curation_job_not_found`。任务存于进程内，保留最近 200 条已结束记录。
+
+### 书库系列规则草案
+
+POST `/api/v1/agent/book-libraries/{library_id}/rule-draft` 接收 `connection_id`、可选的 `instructions`、`source_draft_id` 和 `apply_to_existing`。owner 或具备该库访问权的 librarian 可同步生成，模型期限 150 秒。服务端向模型提供已脱敏的系列概览和当前账号已采纳的整理证据，返回 200 与 `{status:"pending",draft,trace_id}`，无有效变更返回 `{status:"skipped_clean",trace_id}`。
+
+`create_draft(kind="book_rule")` 接收 `library_id`、整份 `proposed_rules`、`book_ids` 与可选的 `apply_to_existing`。服务端填入 `base_rules`、书库版本与实测的 `preview` 和 `preview_digest`。审核使用草案顶层摘要，应用时再检查库版本、基线规则与书目快照。冲突返回 409 `book_rule_preview_stale`。规则草案须人工审批，应用后整份替换规则并作废同库的其他待审规则草案。通知遵循账号、角色与书库授权。

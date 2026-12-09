@@ -354,10 +354,11 @@ class LibraryStorage:
                 raise HTTPException(409, "library_migration_not_retryable")
             if row["target_root"] != row["source_root"] and not (plan and plan.get("applied")):
                 self.available(db, Path(row["target_root"]), ignore=identity)
-            db.execute(
-                f"UPDATE {self.libraries} SET version=version+1 WHERE id=?",  # nosec B608
-                (library_id,),
-            )
+            if not db.execute(
+                f"UPDATE {self.libraries} SET version=version+1 WHERE id=? AND version=?",  # nosec B608
+                (library_id, library["version"]),
+            ).rowcount:
+                raise HTTPException(409, "library_version_conflict")
             db.execute(
                 f"UPDATE {self.jobs} SET status='queued',error=NULL,created_by=?,library_version=?,updated_at=? WHERE id=?",  # nosec B608
                 (user["id"], library["version"] + 1, time.time(), identity),

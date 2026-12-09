@@ -9,13 +9,15 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from wildstring.books.access import VISIBLE
+from wildstring.books.access import VISIBLE, library_record
 from wildstring.books.content import router as content_router
 from wildstring.books.intake import IgnorePatterns, ignore_pending, unique_patterns
 from wildstring.books.metadata import router as metadata_router
 from wildstring.books.pairing import router as pairing_router
 from wildstring.books.progress import BOOK_PROGRESS_FIELDS, BOOK_PROGRESS_JOINS
 from wildstring.books.progress import router as progress_router
+from wildstring.books.series import RulePreview, RuleSave, stored_rules
+from wildstring.books.service import Books, preview_rules, save_rules
 from wildstring.library.catalog import normalize_source_roots
 from wildstring.library.fs import registered_source_paths
 from wildstring.library.import_files import HardlinkError, validate_hardlink_capability
@@ -24,7 +26,7 @@ from wildstring.permissions import dependency
 
 LIBRARY_FIELDS = (
     "l.id, l.name, l.storage_mode, l.storage_backend, l.default_access, l.auto_pair, l.version, "
-    "l.external_metadata_mode, l.ignore_patterns_json"
+    "l.external_metadata_mode, l.ignore_patterns_json, l.book_rules_json"
 )
 BOOK_FIELDS = (
     "b.id, b.library_id, b.title, b.subtitle, b.authors_json, "
@@ -174,6 +176,9 @@ def _check_book_source_overlaps(
 
 def _serialize_library(db, row, *, owner: bool, remote_storage=None) -> dict:
     item = dict(row, auto_pair=bool(row["auto_pair"]))
+    raw_rules = item.pop("book_rules_json")
+    if owner or "source_count" in item:
+        item["book_rules"] = stored_rules(raw_rules)
     item["ignore_patterns"] = json.loads(item.pop("ignore_patterns_json"))
     if item["storage_backend"] == "gdrive" and remote_storage is not None:
         binding = remote_storage.lookup(db, "books", item["id"]) if owner else None
@@ -210,6 +215,50 @@ def router(
     storage = LibraryStorage(catalog, book=True)
     router = APIRouter(prefix="/api/v1", tags=["books"])
     book_reader = Annotated[dict, Depends(dependency(auth, "books:read"))]
+
+    manage_rules = Annotated[dict, Depends(dependency(auth, "books:manage_libraries"))]
+    books = Books(database, catalog.settings)
+
+    @router.get("/book-libraries/{library_id}/rules")
+    def get_rules(library_id: str, user: manage_rules):
+        with database.connect(scoped=False) as db:
+            library = library_record(db, library_id, user)
+            return {
+                "rules": stored_rules(library["book_rules_json"]),
+                "version": library["version"],
+                "updated_at": library["updated_at"],
+            }
+
+    @router.post("/book-libraries/{library_id}/rules/preview")
+    def preview(library_id: str, body: RulePreview, user: manage_rules):
+        with database.connect(scoped=False) as db:
+            library = library_record(db, library_id, user)
+            return preview_rules(db, library, body.rules.model_dump(), body.apply_to_existing)
+
+    @router.put("/book-libraries/{library_id}/rules", dependencies=[Depends(auth.require_client)])
+    def put_rules(library_id: str, body: RuleSave, user: manage_rules, request: Request):
+        from wildstring.agent_book_curation import retire_stale_drafts
+
+        with database.connect(scoped=False) as db:
+            library_record(db, library_id, user)
+        with books.write(library_id, operation="book_rules"), database.connect(write=True) as db:
+            db.execute("BEGIN IMMEDIATE")
+            library = library_record(db, library_id, user)
+            storage.check_busy(db, library_id)
+            result = save_rules(
+                db,
+                library,
+                body.rules.model_dump(),
+                body.version,
+                body.apply_to_existing,
+                body.preview_digest,
+            )
+            platform = getattr(request.app.state, "agent_platform", None)
+            if platform is not None:
+                retire_stale_drafts(
+                    platform, db, user["id"], None, books=[], rule_library_id=library_id
+                )
+            return result
 
     @router.get("/book-libraries")
     def list_libraries(user: book_reader):

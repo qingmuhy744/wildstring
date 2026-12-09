@@ -1081,6 +1081,11 @@ def restore_book(database, library_root, book_id, source_root, folder, *, restor
             return False
         locked = set(json.loads(book["locked_fields_json"]))
         protected = locked | set(json.loads(book["overrides_json"] or "{}"))
+        if (
+            protected.intersection({"series_name", "series_index"})
+            or book["series_origin"] == "manual"
+        ):
+            protected.update({"series_name", "series_index"})
         fields: dict = {}
         for key in BOOK_TEXT:
             if key == "sort_title":
@@ -1120,6 +1125,8 @@ def restore_book(database, library_root, book_id, source_root, folder, *, restor
                     fields[key] = None
                 if key in nullable or key == "title" or key in BOOK_ARRAY:
                     locked.add(key)
+        if fields.keys() & {"series_name", "series_index"}:
+            fields["series_origin"] = "sidecar"
         fields["locked_fields_json"] = json.dumps(sorted(locked))
         if fields:
             sql = ",".join(f"{key}=?" for key in fields)

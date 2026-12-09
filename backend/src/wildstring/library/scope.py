@@ -81,7 +81,7 @@ def configure_scope(connection, user_id):
 def object_library(connection, identity):
     for query in (
         "SELECT library_id FROM agent_tasks WHERE id=?",
-        "SELECT library_id FROM agent_drafts WHERE id=? AND kind NOT IN ('book_curation','book_curation_batch')",
+        "SELECT library_id FROM agent_drafts WHERE id=? AND kind NOT IN ('book_curation','book_curation_batch','book_rule')",
         "SELECT library_id FROM admin_jobs WHERE id=?",
         "SELECT library_id FROM intake_items WHERE id=?",
         "SELECT library_id FROM lyric_scan_batches WHERE id=?",

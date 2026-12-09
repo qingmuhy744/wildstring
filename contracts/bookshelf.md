@@ -168,3 +168,11 @@ Web 在另一个载体有较新且明显不同的位置时提供对齐操作。�
 本地扫描可穿透单目录外壳。自动分卷识别要求同一来源、同一父目录及清理后同名的至少两个不同卷号。匹配系列名的全集 TXT 可以作为无卷号成员。扫描响应新增 `affected_book_ids`（本次受影响书目 ID 去重排序）和 `ai_candidate_count`（以这些书为种子筛查，最多 30 条）。本次无变化时计数为 0。疑点来自标题噪音、署名缺失、未归入已有系列的候选、待确认文件和同目录互补载体。筛查全程在本地执行，不调用模型。
 
 Web 有声书播放器默认开启「系列连播」（偏好键 `wildstring:book-series-autoplay`）。末章自然播完时，仅当存在同书库、含音频载体、`series_index` 严格大于当前且唯一最小、演播者集合归一化完全一致的系列成员时才自动切换到下一册继续播放；其余情况静默停在末章结尾。
+
+### 书库系列规则（Schema 70）
+
+`/api/v1/book-libraries/{library_id}/rules` 要求 `books:manage_libraries` 与该库可见性。GET 返回 `{rules, version, updated_at}`。PUT 接收整份 `rules`、`version` 和可选的 `apply_to_existing`（默认 false），返回更新后的规则、版本、时间戳，以及本次实际更新的书目数 `applied_count` 和保护跳过计数 `skipped.{locked_protected,sidecar_protected}`。仅保存规则时这三项计数均为 0。版本过期返回 409 `library_version_conflict`。
+
+`rules.series_aliases` 最多 256 项，每个名称 1–200 字符，服务端规范化键并拒绝重复键，展开别名链并保留终点名称的展示大小写，环返回 422 `book_rule_alias_cycle`。`rules.noise_words` 最多 64 个字面词，每词 1–60 字符。目录编号与兄弟匹配先于清洗，清洗仅影响系列名称。人工覆写、任一系列字段的锁和 sidecar 来源保护整对系列字段。
+
+POST `rules/preview` 接收 `{rules, apply_to_existing}`。响应含 `scope=series_only`、`excludes`、规范化的 `rules`、`valid`、`changes[{book_id,before,after}]`、`skipped.{locked_protected,sidecar_protected}` 与 `preview_digest`。`after.series_origin` 给出应用后的来源（`rule` 或 `scan`），撤销规则时与系列字段一起写回。预览只读取数据库，排除标题、sidecar 内容、未扫描文件和目录外壳歧义。批量应用须提交相同模式的摘要。书库版本、候选书快照或最近成功扫描发生变化时应重新预览。摘要失配返回 409 `book_rule_preview_stale`。规则和现有书目在同一事务内更新。

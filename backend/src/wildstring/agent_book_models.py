@@ -9,6 +9,7 @@ from wildstring.agent_music_models import Identifier
 from wildstring.books.content import SkippedStatus
 from wildstring.books.intake import IgnorePattern
 from wildstring.books.metadata import IndexedChapterUpdate, MetadataFields
+from wildstring.books.series import BookRules
 
 
 class BookToolPage(Input):
@@ -135,3 +136,16 @@ class CurateBatchRequest(Input):
         if self.mode == "selection" and not self.book_ids:
             raise ValueError("Select at least one book")
         return self
+
+
+class BookRuleProposal(Input):
+    library_id: Identifier
+    proposed_rules: BookRules
+    apply_to_existing: bool = False
+    book_ids: list[Identifier] = Field(default_factory=list, max_length=200)
+
+
+class GenerateBookRule(GenerateBookCuration):
+    locale: Literal["zh", "zh-CN", "en"] | None = None
+    source_draft_id: Identifier | None = None
+    apply_to_existing: bool = False

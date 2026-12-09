@@ -5,8 +5,8 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 
-from wildstring.agent_book_curation import curation_job, generate, start_batch
-from wildstring.agent_book_models import CurateBatchRequest, GenerateBookCuration
+from wildstring.agent_book_curation import curation_job, generate, generate_rule, start_batch
+from wildstring.agent_book_models import CurateBatchRequest, GenerateBookCuration, GenerateBookRule
 from wildstring.agent_common import SCOPES, tool_definitions
 from wildstring.agent_models import (
     ApplicationPolicy,
@@ -170,6 +170,21 @@ def agent_router(service):
     ):
         trace = getattr(request.state, "trace_id", None) or uuid4().hex
         return generate(service, actor, book_id, body, trace)
+
+    @router.post("/book-libraries/{library_id}/rule-draft")
+    def rule_draft(
+        library_id: str,
+        body: GenerateBookRule,
+        request: Request,
+        actor: Annotated[object, Depends(session)],
+    ):
+        return generate_rule(
+            service,
+            actor,
+            library_id,
+            body,
+            getattr(request.state, "trace_id", None) or uuid4().hex,
+        )
 
     @router.post("/book-libraries/{library_id}/curate-batch", status_code=202)
     def curate_batch(

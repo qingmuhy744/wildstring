@@ -85,7 +85,9 @@ def _book_draft_request(db, path, user_id, body):
         return False
     route = path.removeprefix(prefix)
     if route in {"drafts", "tools/create_draft"}:
-        return bool(body and body.get("kind") in {"book_curation", "book_curation_batch"})
+        return bool(
+            body and body.get("kind") in {"book_curation", "book_curation_batch", "book_rule"}
+        )
     if route.startswith("drafts/"):
         identity = route.removeprefix("drafts/").partition("/")[0]
     elif route in {"tools/get_draft", "tools/apply_draft"} and body:
@@ -96,7 +98,7 @@ def _book_draft_request(db, path, user_id, body):
         return False
     return (
         db.execute(
-            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_curation','book_curation_batch')",
+            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_curation','book_curation_batch','book_rule')",
             (identity, user_id),
         ).fetchone()
         is not None

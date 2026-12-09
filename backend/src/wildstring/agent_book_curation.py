@@ -17,6 +17,7 @@ from wildstring.agent_book_models import (
     SKIPPED_TOOL,
     BookCurationBatchPayload,
     BookCurationPayload,
+    BookRuleProposal,
     SkippedList,
 )
 from wildstring.agent_common import digest, encoded, validate
@@ -33,7 +34,8 @@ from wildstring.books.metadata import (
     write_metadata,
 )
 from wildstring.books.router import BOOK_FIELDS
-from wildstring.books.service import Books, _curation_candidates
+from wildstring.books.series import BookRules, stored_rules
+from wildstring.books.service import Books, _curation_candidates, preview_rules, save_rules
 from wildstring.library.repository import now
 from wildstring.library.sidecar import clean_text, export_books
 from wildstring.permissions import require_scope, scopes_for
@@ -273,16 +275,15 @@ def _resolutions(db, book, requests):
 def _ignore_patterns(db, library_id, resolutions):
     added = [change["add_pattern"] for _, change in resolutions if change.get("add_pattern")]
     if not added:
-        return [], None
-    original = json.loads(
-        db.execute(
-            "SELECT ignore_patterns_json FROM book_libraries WHERE id=?", (library_id,)
-        ).fetchone()[0]
-    )
+        return [], None, None
+    raw, version = db.execute(
+        "SELECT ignore_patterns_json,version FROM book_libraries WHERE id=?", (library_id,)
+    ).fetchone()
+    original = json.loads(raw)
     merged = unique_patterns([*original, *added])
     if len(merged) > 64:
         raise HTTPException(422, "book_ignore_pattern_limit")
-    return added, merged if merged != original else None
+    return added, merged if merged != original else None, version
 
 
 def _check(db, actor, body):
@@ -376,13 +377,14 @@ def write_lock_batch(service, actor, record):
         yield
 
 
-def _apply_patterns(db, library_id, added, merged, stamp):
+def _apply_patterns(db, library_id, added, merged, version, stamp):
     if merged is not None:
-        db.execute(
+        if not db.execute(
             """UPDATE book_libraries SET ignore_patterns_json=?,version=version+1,updated_at=?
-               WHERE id=?""",
-            (encoded(merged), stamp, library_id),
-        )
+               WHERE id=? AND version=?""",
+            (encoded(merged), stamp, library_id, version),
+        ).rowcount:
+            raise HTTPException(409, "library_version_conflict")
     ignore_pending(db, library_id, added, stamp)
 
 
@@ -454,7 +456,9 @@ def apply_batch(service, actor, db, payload):
     return {"book_ids": [book["id"] for book in books], "library_ids": sorted(by_library)}, books
 
 
-def retire_stale_drafts(service, db, actor, draft_id, book=None, *, books=None) -> list[str]:
+def retire_stale_drafts(
+    service, db, user_id, draft_id, book=None, *, books=None, rule_library_id=None
+) -> list[str]:
     """Archive reviewed book changes whose observed state was superseded."""
     current = {}
     for target in books if books is not None else [book]:
@@ -465,9 +469,15 @@ def retire_stale_drafts(service, db, actor, draft_id, book=None, *, books=None) 
         """SELECT id, kind, payload FROM agent_drafts
            WHERE user_id=? AND kind IN ('book_curation','book_curation_batch') AND status IN ('pending', 'approved') AND id!=?
            ORDER BY updated_at DESC, id DESC""",
-        (actor.user_id, draft_id),
+        (user_id, draft_id),
     ).fetchall()
-    stale_ids: list[str] = []
+    rule_drafts = db.execute(
+        """SELECT id,user_id FROM agent_drafts WHERE library_id=? AND kind='book_rule'
+        AND status IN ('pending','approved') AND id IS NOT ?""",
+        (rule_library_id, draft_id),
+    ).fetchall()
+    stale_ids = {row["id"]: "book_rule" for row in rule_drafts}
+    foreign = {row["id"] for row in rule_drafts if row["user_id"] != user_id}
     for row in rows:
         payload = json.loads(row["payload"])
         items = payload["items"] if row["kind"] == "book_curation_batch" else [payload]
@@ -475,12 +485,17 @@ def retire_stale_drafts(service, db, actor, draft_id, book=None, *, books=None) 
             item["book_id"] in current and current[item["book_id"]] != item["state_digest"]
             for item in items
         ):
-            stale_ids.append(row["id"])
+            stale_ids[row["id"]] = row["kind"]
     if not stale_ids:
         return []
     stamp = now()
-    archived_result = encoded({"superseded_by": draft_id, "reason": "book_state_changed"})
-    for stale_id in stale_ids:
+    for stale_id, kind in stale_ids.items():
+        result = {
+            "reason": "book_rule_preview_stale" if kind == "book_rule" else "book_state_changed"
+        }
+        if draft_id and stale_id not in foreign:
+            result["superseded_by"] = draft_id
+        archived_result = encoded(result)
         db.execute(
             """UPDATE agent_drafts
                SET status='rejected', approved_version=NULL, approved_by=NULL, result=?, updated_at=?
@@ -488,18 +503,18 @@ def retire_stale_drafts(service, db, actor, draft_id, book=None, *, books=None) 
             (archived_result, stamp, stale_id),
         )
         notices = db.execute(
-            """SELECT n.id FROM agent_notifications n
+            """SELECT n.id,n.user_id FROM agent_notifications n
                JOIN agent_events e ON e.id=n.event_id
-               WHERE n.user_id=? AND n.read_at IS NULL AND e.kind='draft.pending' AND e.draft_id=?""",
-            (actor.user_id, stale_id),
+               WHERE n.read_at IS NULL AND e.kind='draft.pending' AND e.draft_id=?""",
+            (stale_id,),
         ).fetchall()
         for notice in notices:
             db.execute(
                 "UPDATE agent_notifications SET read_at=?, version=version+1 WHERE id=?",
                 (stamp, notice["id"]),
             )
-            service.notification_changed(db, notice["id"], actor.user_id)
-    return stale_ids
+            service.notification_changed(db, notice["id"], notice["user_id"])
+    return [identity for identity in stale_ids if identity not in foreign]
 
 
 def export(service, db, book):
@@ -659,22 +674,8 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
     observed_digests = {}
     draft_ids = []
     tool_calls = 0
-    # Metadata and imported text can themselves contain local paths.
-    absolute_path = re.compile(
-        r"""(?<![\w:/\\])(?:[A-Za-z]:[/\\][^\s"<>|,;。，；]+|[/\\]{2}[^\s"<>|,;。，；]+|/[A-Za-z0-9._~-]+/[^\s"<>|,;。，；]*)"""
-    )
     roots = []
-
-    def sanitize(value):
-        if isinstance(value, str):
-            for root in roots:
-                value = value.replace(root, "[redacted]")
-            return absolute_path.sub("[redacted]", value)
-        if isinstance(value, list):
-            return [sanitize(item) for item in value]
-        if isinstance(value, dict):
-            return {key: sanitize(item) for key, item in value.items()}
-        return value
+    sanitize = path_sanitizer(roots)
 
     def dispatch(current, name, arguments):
         nonlocal tool_calls
@@ -724,7 +725,7 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
             allowed_tools.add(SKIPPED_TOOL)
         with service.database.connect(scoped=False) as db:
             library_record(db, library_id, user)
-            roots = sorted(
+            roots[:] = sorted(
                 {row[0] for row in db.execute("SELECT root FROM book_library_sources") if row[0]}
                 | {
                     row[0]
@@ -832,3 +833,203 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
         finished = [key for key, (_, entry) in jobs.items() if entry["status"] != "running"]
         for key in finished[:-200]:
             del jobs[key]
+
+
+def path_sanitizer(roots):
+    # Metadata and imported text can themselves contain local paths.
+    absolute_path = re.compile(
+        r"""(?<![\w:/\\])(?:[A-Za-z]:[/\\][^\s"<>|,;。，；]+|[/\\]{2}[^\s"<>|,;。，；]+|/[A-Za-z0-9._~-]+/[^\s"<>|,;。，；]*)"""
+    )
+
+    def sanitize(value):
+        if isinstance(value, str):
+            for root in roots:
+                value = value.replace(root, "[redacted]")
+            return absolute_path.sub("[redacted]", value)
+        if isinstance(value, list):
+            return [sanitize(item) for item in value]
+        if isinstance(value, dict):
+            return {sanitize(key): sanitize(item) for key, item in value.items()}
+        return value
+
+    return sanitize
+
+
+def rule_library(db, actor, library_id):
+    return library_record(db, library_id, book_user(actor, "books:manage_libraries"))
+
+
+def check_rule_evidence(db, proposal):
+    evidence = set(proposal.book_ids)
+    if evidence and db.execute(
+        """SELECT count(*) FROM books WHERE library_id=?
+                    AND id IN (SELECT value FROM json_each(?))""",
+        (proposal.library_id, encoded(sorted(evidence))),
+    ).fetchone()[0] != len(evidence):
+        raise HTTPException(422, "book_rule_evidence_invalid")
+
+
+def check_rule(service, actor, payload):
+    proposal = validate(BookRuleProposal, payload)
+    with service.database.connect(scoped=False) as db:
+        library = rule_library(db, actor, proposal.library_id)
+        check_rule_evidence(db, proposal)
+        preview = preview_rules(
+            db, library, proposal.proposed_rules.model_dump(), proposal.apply_to_existing
+        )
+        checked = proposal.model_dump() | {
+            "base_rules": stored_rules(library["book_rules_json"]),
+            "version": library["version"],
+            "preview": preview,
+            "preview_digest": preview["preview_digest"],
+        }
+        return checked, {"library_id": library["id"]}
+
+
+def apply_rule(service, actor, db, payload):
+    library = rule_library(db, actor, payload["library_id"])
+    service.management.book_storage.check_busy(db, library["id"])
+    if stored_rules(library["book_rules_json"]) != payload["base_rules"]:
+        raise HTTPException(409, "book_rule_preview_stale")
+    return save_rules(
+        db,
+        library,
+        payload["proposed_rules"],
+        payload["version"],
+        payload["apply_to_existing"],
+        payload["preview_digest"],
+        reviewed=True,
+    ) | {"library_id": library["id"]}
+
+
+def generate_rule(service, actor, library_id, body, trace_id):
+    actor.require("drafts:write")
+    with service.database.connect(scoped=False) as db:
+        library = rule_library(db, actor, library_id)
+        base = stored_rules(library["book_rules_json"])
+        roots = [
+            row[0]
+            for row in db.execute(
+                "SELECT root FROM book_library_sources UNION SELECT managed_root FROM book_libraries ORDER BY 1"
+            )
+            if row[0]
+        ]
+        groups = [
+            dict(row)
+            for row in db.execute(
+                """SELECT id AS book_id,title,series_name,series_index
+            FROM books WHERE library_id=? ORDER BY series_name,series_index,id LIMIT 200""",
+                (library_id,),
+            )
+        ]
+        overview = [
+            dict(row)
+            for row in db.execute(
+                """SELECT series_name,count(*) AS book_count FROM books WHERE library_id=?
+               GROUP BY series_name ORDER BY book_count DESC,series_name LIMIT 200""",
+                (library_id,),
+            )
+        ]
+        records = db.execute(
+            """SELECT payload,before_values,library_id FROM agent_drafts WHERE user_id=? AND
+              (library_id=? OR (library_id IS NULL AND EXISTS
+                (SELECT 1 FROM json_each(json_extract(before_values,'$.library_ids')) WHERE value=?)))
+              AND kind IN ('book_curation','book_curation_batch') AND status='applied' AND (? IS NULL OR id=?)
+              ORDER BY updated_at DESC LIMIT 20""",
+            (actor.user_id, library_id, library_id, body.source_draft_id, body.source_draft_id),
+        ).fetchall()
+        if body.source_draft_id and not records:
+            raise HTTPException(404, "draft_not_found")
+        accepted = []
+        for row in records:
+            payload = json.loads(row["payload"])
+            members = (
+                None
+                if row["library_id"]
+                else {
+                    item["book_id"]
+                    for item in json.loads(row["before_values"])["items"]
+                    if item["library_id"] == library_id
+                }
+            )
+            for item in payload.get("items", [payload]):
+                if members is not None and item["book_id"] not in members:
+                    continue
+                fields = {
+                    key: value
+                    for key, value in (item.get("metadata") or {}).items()
+                    if key in {"series_name", "series_index"}
+                }
+                if fields:
+                    accepted.append({"book_id": item["book_id"], **fields})
+    context = path_sanitizer(sorted(roots, key=len, reverse=True))(
+        {
+            "rules": base,
+            "series_groups": overview,
+            "books": groups,
+            "accepted": accepted,
+            "instructions": body.instructions,
+        }
+    )
+    outcome = service.model_loop(
+        actor,
+        service.connection_for(actor, body.connection_id),
+        [
+            {
+                "role": "system",
+                "content": "Return a JSON object with proposed_rules (complete replacement containing series_aliases and noise_words) and evidence book_ids. Return {} when there is no supported change.",
+            },
+            {"role": "user", "content": encoded(context)},
+        ],
+        allowed_tools=set(),
+        max_calls=body.max_calls,
+        deadline=time.monotonic() + 150,
+    )
+    try:
+        content = outcome["content"]
+        if isinstance(content, str) and (
+            fence := re.fullmatch(r"\s*```(?:json)?\s*\n(.*?)\n\s*```\s*", content, re.I | re.S)
+        ):
+            content = fence[1]
+        response = json.loads(content)
+    except (ValueError, TypeError):
+        raise HTTPException(502, "book_rule_model_response_invalid") from None
+    if not isinstance(response, dict):
+        raise HTTPException(502, "book_rule_model_response_invalid")
+    actor = service.refresh_actor(actor)
+    with service.database.connect(scoped=False) as db:
+        current = rule_library(db, actor, library_id)
+        if current["version"] != library["version"]:
+            raise HTTPException(409, "book_rule_preview_stale")
+    fields = {key: response[key] for key in ("proposed_rules", "book_ids") if key in response}
+    if not fields:
+        return {"status": "skipped_clean", "trace_id": trace_id}
+    try:
+        proposal = validate(
+            BookRuleProposal,
+            {
+                **fields,
+                "library_id": library_id,
+                "apply_to_existing": body.apply_to_existing,
+            },
+        )
+        if proposal.proposed_rules.model_dump() == BookRules.model_validate(base).model_dump():
+            with service.database.connect(scoped=False) as db:
+                check_rule_evidence(db, proposal)
+            return {"status": "skipped_clean", "trace_id": trace_id}
+        draft = service.create_draft(
+            actor,
+            DraftCreate(
+                kind="book_rule",
+                title="Series recognition rules" if body.locale == "en" else "系列识别规则",
+                payload=proposal.model_dump(),
+            ),
+            trace_id,
+            auto_apply=False,
+            rule_version=library["version"],
+        )
+    except HTTPException as error:
+        if error.status_code == 422:
+            raise HTTPException(502, "book_rule_model_response_invalid") from error
+        raise
+    return {"status": "pending", "draft": draft, "trace_id": trace_id}
