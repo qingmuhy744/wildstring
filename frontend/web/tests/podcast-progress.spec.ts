@@ -539,6 +539,7 @@ test('冲突后拖动不接管，显式接管再次 409 只发送一次，之后
   await otherDevice(page, 0);
   await episodes(page);
   await start(page);
+  await expect.poll(async () => (await local(page))?.dirty).toBe(false);
   const remote = await otherDevice(page, 8);
   await page.getByRole('slider', { name: '播放进度', exact: true }).fill('2');
   await expect.poll(async () => (await local(page))?.conflict).toBe(true);
