@@ -11,6 +11,10 @@
       "type": "service",
       "command": "make build-web && WILDSTRING_PORT=\"${PASEO_PORT:-18780}\" make dev"
     },
+    "local-test": {
+      "type": "service",
+      "command": "make build-web && PORT=\"${PASEO_PORT:-18785}\" make local-env-up NO_SYNC=1"
+    },
     "dev-api": {
       "type": "service",
       "command": "WILDSTRING_PORT=\"${PASEO_PORT:-18780}\" make dev"

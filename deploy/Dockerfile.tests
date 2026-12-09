@@ -11,6 +11,7 @@ COPY backend/pyproject.toml backend/uv.lock ./
 COPY backend/src/ ./src/
 RUN uv sync --locked
 COPY backend/tests/ ./tests/
+COPY .env.test.example.toml /workspace/.env.test.example.toml
 COPY scripts/*.py /workspace/scripts/
 COPY plugins/ /workspace/plugins/
 COPY tests/fixtures/audio/ /workspace/tests/fixtures/audio/

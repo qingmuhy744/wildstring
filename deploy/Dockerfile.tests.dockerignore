@@ -1,4 +1,5 @@
 **
+!.env.test.example.toml
 !backend/
 !backend/pyproject.toml
 !backend/uv.lock
