@@ -68,8 +68,10 @@ internal fun BookLibrary.canAttachEbook(): Boolean =
 
 internal sealed interface EbookUploadTarget {
     data class Library(val library: BookLibrary) : EbookUploadTarget
-    data object OwnerAutoCreate : EbookUploadTarget
-    data object Unavailable : EbookUploadTarget
+    // A data object generates equals() that checkcasts and discards the value.
+    // CodeQL reports that temporary as an unread local (alert 336).
+    object OwnerAutoCreate : EbookUploadTarget
+    object Unavailable : EbookUploadTarget
 }
 
 internal fun resolveEbookUploadTarget(
