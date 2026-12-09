@@ -1,6 +1,7 @@
 """Serve a disposable, synthetic music library for browser integration tests."""
 
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -232,6 +233,24 @@ def main() -> None:
         )
         with fixture as drive:
             app = create_app(settings)
+            platform = app.state.agent_platform
+            model_loop = platform.model_loop
+
+            def fixture_model(actor, configuration, messages, **kwargs):
+                if configuration["model"] != "bookshelf-rules-fixture":
+                    return model_loop(actor, configuration, messages, **kwargs)
+                context = json.loads(messages[-1]["content"])
+                proposal = {}
+                if context.get("instructions") or context["accepted"]:
+                    proposal = {
+                        "proposed_rules": {
+                            "noise_words": ["典藏版"] if context["accepted"] else ["HD"]
+                        },
+                        "book_ids": [context["books"][0]["book_id"]],
+                    }
+                return {"content": json.dumps(proposal)}
+
+            platform.model_loop = fixture_model
             if drive is not None:
                 accounts = app.state.remote_storage.accounts
                 accounts.drive_base = accounts.oauth_base = drive.base

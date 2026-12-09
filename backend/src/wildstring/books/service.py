@@ -392,11 +392,11 @@ def preview_rules(db, library, rules, apply_to_existing):
     skipped = {"locked_protected": 0, "sidecar_protected": 0}
     snapshot = []
     for row in db.execute(
-        """SELECT id,metadata_version,series_name,series_index,series_origin,
+        """SELECT id,title,metadata_version,series_name,series_index,series_origin,
                            locked_fields_json,overrides_json FROM books WHERE library_id=? ORDER BY id""",
         (library["id"],),
     ):
-        identity, version, name, index, origin, locks, overrides = row
+        identity, title, version, name, index, origin, locks, overrides = row
         locks, overrides = json.loads(locks), json.loads(overrides)
         snapshot.append((identity, version, name, index, origin, sorted(locks), overrides))
         if PAIR.intersection(locks) or PAIR.intersection(overrides) or origin == "manual":
@@ -412,6 +412,7 @@ def preview_rules(db, library, rules, apply_to_existing):
             changes.append(
                 {
                     "book_id": identity,
+                    "title": title,
                     "before": {"series_name": name, "series_index": index},
                     "after": inferred,
                 }

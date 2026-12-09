@@ -19,7 +19,8 @@ export interface AgentDraft {
     | 'cover'
     | 'metadata_batch'
     | 'book_curation'
-    | 'book_curation_batch';
+    | 'book_curation_batch'
+    | 'book_rule';
   title: string;
   payload: Record<string, unknown>;
   evidence: Evidence[];
@@ -274,3 +275,38 @@ export interface OAuthAuthorizeContext {
     profile: string;
   };
 }
+
+export interface BookRules {
+  series_aliases?: Record<string, string>;
+  noise_words?: string[];
+}
+export interface SeriesValues {
+  series_name: string | null;
+  series_index: number | null;
+}
+export interface BookRuleChange {
+  book_id: string;
+  title: string;
+  before: SeriesValues;
+  after: SeriesValues & { series_origin: 'rule' | 'scan' };
+}
+export interface BookRulePreviewResponse {
+  scope: 'series_only';
+  excludes: string[];
+  valid: boolean;
+  rules: BookRules;
+  changes: BookRuleChange[];
+  skipped: { locked_protected: number; sidecar_protected: number };
+  preview_digest: string;
+}
+export interface BookRuleState {
+  rules: BookRules;
+  version: number;
+  updated_at: number;
+}
+export interface BookRuleSaveResponse extends BookRuleState {
+  applied_count: number;
+  skipped: BookRulePreviewResponse['skipped'];
+}
+export type GenerateBookRuleResponse =
+  { status: 'skipped_clean' } | { status: 'pending'; draft: AgentDraft };

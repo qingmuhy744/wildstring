@@ -175,4 +175,4 @@ Web 有声书播放器默认开启「系列连播」（偏好键 `wildstring:boo
 
 `rules.series_aliases` 最多 256 项，每个名称 1–200 字符，服务端规范化键并拒绝重复键，展开别名链并保留终点名称的展示大小写，环返回 422 `book_rule_alias_cycle`。`rules.noise_words` 最多 64 个字面词，每词 1–60 字符。目录编号与兄弟匹配先于清洗，清洗仅影响系列名称。人工覆写、任一系列字段的锁和 sidecar 来源保护整对系列字段。
 
-POST `rules/preview` 接收 `{rules, apply_to_existing}`。响应含 `scope=series_only`、`excludes`、规范化的 `rules`、`valid`、`changes[{book_id,before,after}]`、`skipped.{locked_protected,sidecar_protected}` 与 `preview_digest`。`after.series_origin` 给出应用后的来源（`rule` 或 `scan`），撤销规则时与系列字段一起写回。预览只读取数据库，排除标题、sidecar 内容、未扫描文件和目录外壳歧义。批量应用须提交相同模式的摘要。书库版本、候选书快照或最近成功扫描发生变化时应重新预览。摘要失配返回 409 `book_rule_preview_stale`。规则和现有书目在同一事务内更新。
+POST `rules/preview` 接收 `{rules, apply_to_existing}`。响应含 `scope=series_only`、`excludes`、规范化的 `rules`、`valid`、`changes[{book_id,title,before,after}]`、`skipped.{locked_protected,sidecar_protected}` 与 `preview_digest`。`after.series_origin` 给出应用后的来源（`rule` 或 `scan`），撤销规则时与系列字段一起写回。预览只读取数据库，排除标题、sidecar 内容、未扫描文件和目录外壳歧义。批量应用须提交相同模式的摘要。书库版本、候选书快照或最近成功扫描发生变化时应重新预览。摘要失配返回 409 `book_rule_preview_stale`。规则和现有书目在同一事务内更新。

@@ -110,7 +110,12 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     "discover": ["recommendations-unified.spec.ts", "podcast-search.spec.ts"],
     "assistant": ["agent-platform.spec.ts", "agent-real.spec.ts", "assistant-research.spec.ts"],
     "assistant-settings": ["agent-platform.spec.ts", "assistant-research.spec.ts"],
-    "agent-workbench": ["workbenches.spec.ts", "mcp-drafts.spec.ts", "curation.spec.ts"],
+    "agent-workbench": [
+        "bookshelf-rules-rsi.spec.ts",
+        "workbenches.spec.ts",
+        "mcp-drafts.spec.ts",
+        "curation.spec.ts",
+    ],
     "notifications": ["agent-platform.spec.ts", "workbenches.spec.ts"],
     "playback-sync": ["playback-sync.spec.ts", "podcast-continuation.spec.ts"],
     "system-diagnostics": ["provider-diagnostics.spec.ts", "management.spec.ts"],
@@ -120,7 +125,9 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     "book-curation-batch": ["bookshelf-series-ai.spec.ts"],
     "book-curation-draft": ["book-curation.spec.ts", "bookshelf-series-ai.spec.ts"],
     "book-reader": ["bookshelf.spec.ts"],
+    "book-library-rules": ["bookshelf-rules-rsi.spec.ts"],
     "book-libraries-admin": [
+        "bookshelf-rules-rsi.spec.ts",
         "bookshelf.spec.ts",
         "bookshelf-series-ai.spec.ts",
         "player-focus.spec.ts",

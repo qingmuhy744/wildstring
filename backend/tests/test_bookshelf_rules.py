@@ -72,6 +72,7 @@ def test_rules_scan_preview_apply_and_cas(settings, authenticated_client, tmp_pa
         dbs = api.app.state.agent_platform.database
         with dbs.connect(write=True) as db:
             ids = dict(db.execute("SELECT series_index,id FROM books"))
+            title = db.execute("SELECT title FROM books WHERE id=?", (ids[1],)).fetchone()[0]
             db.execute(
                 """UPDATE books SET locked_fields_json='["series_index"]' WHERE id=?""", (ids[2],)
             )
@@ -103,6 +104,7 @@ def test_rules_scan_preview_apply_and_cas(settings, authenticated_client, tmp_pa
         assert before["changes"] == [
             {
                 "book_id": ids[1],
+                "title": title,
                 "before": {"series_name": "HD Dune", "series_index": 1},
                 "after": {"series_name": "desert", "series_index": 1, "series_origin": "rule"},
             }
