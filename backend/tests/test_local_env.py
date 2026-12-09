@@ -270,6 +270,12 @@ def test_missing_source_plugin_requires_manual_build(tmp_path):
     assert cfg["source_plugins"]["items"] == ["netease"]
 
 
+def test_extract_detail_handles_json_and_plain_text():
+    assert local_env._extract_detail('{"detail": "boom"}') == "boom"
+    assert local_env._extract_detail('{"other": 1}') == '{"other": 1}'
+    assert local_env._extract_detail("  plain error \n") == "plain error"
+
+
 def test_end_to_end_isolated_up_apply_verify_and_reset(tmp_path, monkeypatch):
     music_default_src = tmp_path / "sources/music-default"
     music_extra_src = tmp_path / "sources/music-extra"

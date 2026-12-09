@@ -348,10 +348,10 @@ def _decode_json(raw: bytes) -> Any:
 def _extract_detail(raw: str) -> str:
     try:
         parsed = json.loads(raw)
-        if isinstance(parsed, dict) and "detail" in parsed:
-            return str(parsed["detail"])
     except json.JSONDecodeError:
-        pass
+        return raw.strip()
+    if isinstance(parsed, dict) and "detail" in parsed:
+        return str(parsed["detail"])
     return raw.strip()
 
 
