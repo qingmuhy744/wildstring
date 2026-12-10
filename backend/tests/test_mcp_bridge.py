@@ -221,7 +221,18 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
                     == applied.structured_content["result"]["result"]
                 )
                 notices = await client.call_tool("list_notifications", {})
-                assert notices.structured_content["result"]["unread_count"] >= 2
+                notice_result = notices.structured_content["result"]
+                by_type = {
+                    item["event_type"]: item
+                    for item in notice_result["items"]
+                    if item["draft_id"] == data["id"]
+                }
+                assert set(by_type) == {"draft.pending", "draft.applied"}
+                assert by_type["draft.pending"]["read_at"] is not None
+                assert by_type["draft.pending"]["draft_status"] == "applied"
+                assert by_type["draft.applied"]["read_at"] is None
+                assert by_type["draft.applied"]["draft_status"] == "applied"
+                assert notice_result["unread_count"] == 1
                 status = await client.call_tool("get_system_status", {})
                 assert status.structured_content["result"]["schema_version"] == SCHEMA_VERSION
                 deletion_response = api.delete(
