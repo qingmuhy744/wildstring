@@ -36,6 +36,8 @@ python3 scripts/package_release.py --tag vX.Y.Z --previous-tag vA.B.C --check-on
 
 `vA.B.C` 为候选提交之前的已发布版本。脚本核对五端版本，以及 Android 和 Apple 各自递增的构建号。Apple 的 `MARKETING_VERSION` 使用数字版本，预发布后缀保留在 Git 标签和支持该后缀的生态中。Release 自动选择对比标签。
 
+Release 从完整历史计算一次提交数、完整提交 SHA 和 UTC 提交时间，写入 Web、容器和发布说明。原生端使用静态配置期间，发布说明另列实际 APK 与 DMG 内的构建号；打包阶段回读相应产物校验。服务端诊断和 Web 关于页使用提交时间。
+
 正式签名使用仓库 Actions secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_SIGNING_CERT_SHA256`。密钥仅在签名步骤写入 runner 临时目录，权限 0600，步骤退出立即删除；校验证书指纹后才上传 APK。Gradle 的常规依赖缓存不包含私钥。
 
 本地密钥与密码分别保存在主工作区未跟踪的 `.env.android-release.jks` 与 `.env.android-release`，权限 0600。仓库 `.gitignore` 排除这些文件；不要提交、打包、上传 Release 或在终端打印其内容。请将两个文件一起备份到安全位置；丢失密钥后无法以同一身份更新已安装应用。具体文件是否已经配置，以本地和仓库 secrets 的实际状态为准。
@@ -62,7 +64,7 @@ python3 scripts/package_release.py --tag vX.Y.Z --previous-tag vA.B.C --check-on
 - `wildstring-X.Y.Z-release.apk`：固定签名、R8 优化、无内置测试曲库的 Android 安装包。
 - `wildstring-X.Y.Z-mapping.txt`：对应正式包的 R8 混淆映射，用于还原崩溃堆栈。
 - `wildstring-web-vX.Y.Z.zip`：Web 静态文件、LICENSE 与使用说明；运行时需要后端。
-- `WildString-macOS.dmg`：原生 Mac 客户端，最低 macOS 14；是否经过 Developer ID 签名与公证取决于 Apple secrets 配置，发布说明须明确实际状态。正式版发布且配置了 `HOMEBREW_TAP_TOKEN` 时，工作流会通过 [`scripts/generate_homebrew_cask.py`](../scripts/generate_homebrew_cask.py) 自动更新 `qingmuhy744/homebrew-tap` 的 `Casks/wildstring.rb`。
+- `wildstring-macos-X.Y.Z.dmg`（旧版为 `WildString-macOS.dmg`）：本地打包可传版本参数或设置 `WILDSTRING_RELEASE_VERSION`；无版本时沿用旧文件名，`MACOS_DMG_PATH` 可指定完整路径。原生 Mac 客户端最低 macOS 14；是否经过 Developer ID 签名与公证取决于 Apple secrets 配置，发布说明须明确实际状态。正式版发布且配置了 `HOMEBREW_TAP_TOKEN` 时，工作流会通过 [`scripts/generate_homebrew_cask.py`](../scripts/generate_homebrew_cask.py) 自动更新 `qingmuhy744/homebrew-tap` 的 `Casks/wildstring.rb`。
 - 数据源插件 ZIP：按各插件独立版本打包。
 - `SHA256SUMS`：APK、R8 mapping、Web ZIP、插件 ZIP、Mac DMG 与公开签名指纹文件的 SHA-256。
 - `android-signing-certificate.sha256`：Android 发布签名的公开证书指纹。

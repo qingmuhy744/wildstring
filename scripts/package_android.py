@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -24,6 +25,14 @@ def main() -> None:
     if len(elements) != 1:
         raise ValueError("Expected one universal APK")
     element = elements[0]
+    code = element["versionCode"]
+    if type(code) is not int or code < 1:
+        raise ValueError("APK versionCode must be a positive integer")
+    expected_build = os.environ.get("WILDSTRING_BUILD_NUMBER")
+    if expected_build is not None and (
+        not expected_build.isdecimal() or int(expected_build) < 1 or code != int(expected_build)
+    ):
+        raise ValueError("APK versionCode does not match WILDSTRING_BUILD_NUMBER")
     version = element["versionName"]
     filename = element["outputFile"]
     if not re.fullmatch(r"[A-Za-z0-9._-]+", version) or Path(filename).name != filename:
@@ -43,21 +52,18 @@ def main() -> None:
     destination = root / (
         "artifacts/android" if variant == "debug" else "artifacts/android-release"
     )
-    destination.mkdir(parents=True, exist_ok=True)
-    apk = destination / f"wildstring-{version}-{variant}.apk"
-    shutil.copyfile(source, apk)
-    packaged = [apk]
+    assets = [(source, destination / f"wildstring-{version}-{variant}.apk")]
     if variant == "release":
         mapping_source = root / "frontend/android/app/build/outputs/mapping/release/mapping.txt"
         if not mapping_source.is_file() or mapping_source.stat().st_size == 0:
             raise ValueError(
                 "R8 mapping.txt missing; release builds must keep it for crash retrace"
             )
-        mapping = destination / f"wildstring-{version}-mapping.txt"
-        shutil.copyfile(mapping_source, mapping)
-        packaged.append(mapping)
+        assets.append((mapping_source, destination / f"wildstring-{version}-mapping.txt"))
+    destination.mkdir(parents=True, exist_ok=True)
     checksums = []
-    for path in packaged:
+    for original, path in assets:
+        shutil.copyfile(original, path)
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         checksums.append(f"{digest}  {path.name}\n")

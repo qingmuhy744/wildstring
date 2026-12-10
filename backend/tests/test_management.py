@@ -364,6 +364,7 @@ def test_real_import_scan_progress_and_bytes_unchanged(settings, authenticated_c
         assert client.get("/api/v1/manage/jobs?limit=1").json()["total"] == 2
         assert len(client.get("/api/v1/manage/jobs?limit=1&offset=1").json()["items"]) == 1
         overview = client.get("/api/v1/manage/overview").json()
+        assert overview["build"] == client.get("/api/v1/auth/status").json()["build"]
         assert overview["counts"]["tracks"] == 1 and overview["source"]["available"]
         assert overview["active_job"] is None
         assert "admin_password" not in str(overview)

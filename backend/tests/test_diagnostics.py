@@ -308,6 +308,9 @@ def test_request_headers_permissions_cursor_and_safe_bundle(settings, authentica
             "no-store" in bundle.headers["cache-control"]
             and "attachment" in bundle.headers["content-disposition"]
         )
+        build = client.get("/api/v1/auth/status").json()["build"]
+        assert client.get("/api/v1/manage/diagnostics/status").json()["build"] == build
+        assert bundle.json()["build"] == build
         assert "password" not in bundle.text and "base_url" not in bundle.text
         client.post("/api/v1/auth/logout", headers=HEADERS)
         assert client.get("/api/v1/manage/diagnostics/events").status_code == 401

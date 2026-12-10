@@ -11,7 +11,19 @@ elif [[ -d "$ROOT/artifacts/macos-derived.noindex" ]]; then
 else
   DERIVED="$ROOT/artifacts/macos-derived"
 fi
-OUT="${MACOS_DMG_PATH:-$ROOT/artifacts/WildString-macOS.dmg}"
+VERSION="${1:-${WILDSTRING_RELEASE_VERSION:-${RELEASE_TAG:-}}}"
+if [[ -z "$VERSION" && "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+  VERSION="${GITHUB_REF_NAME:-}"
+fi
+VERSION="${VERSION#v}"
+if [[ -n "${MACOS_DMG_PATH:-}" ]]; then
+  OUT="$MACOS_DMG_PATH"
+elif [[ -n "$VERSION" ]]; then
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(dev|alpha|beta|rc)\.[0-9]+)?$ ]] || { echo "Invalid release version" >&2; exit 1; }
+  OUT="$ROOT/artifacts/wildstring-macos-$VERSION.dmg"
+else
+  OUT="$ROOT/artifacts/WildString-macOS.dmg"
+fi
 APP="$(find "$DERIVED/Build/Products" -type d -name '*.app' -print -quit)"
 
 if [[ -z "$APP" || ! -d "$APP" ]]; then

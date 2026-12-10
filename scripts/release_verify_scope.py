@@ -17,6 +17,9 @@ ANDROID_EMULATOR_INPUTS = (
     "frontend/android/",
     "backend/src/",
     "tests/fixtures/audio/",
+    "scripts/build_identity.py",
+    "scripts/package_android.py",
+    "scripts/package_release.py",
     "scripts/run_android_instrumented.py",
     "scripts/ci_recover_emulator.sh",
     "scripts/ci_synthetic_api.sh",
@@ -24,7 +27,7 @@ ANDROID_EMULATOR_INPUTS = (
     ".github/workflows/android.yml",
 )
 BACKEND_DEPENDENCY_FILES = {"backend/pyproject.toml", "backend/uv.lock"}
-VERSION_BUMP_LINE = re.compile(r"^\s*version(?:Code|Name)\s*=\s*")
+VERSION_BUMP_LINE = re.compile(r'^\s*(?:versionCode\s*=\s*[0-9]+|versionName\s*=\s*"[^"$]+")\s*$')
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SHA_PATTERN = re.compile(r"^[0-9a-fA-F]{40}$")
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"

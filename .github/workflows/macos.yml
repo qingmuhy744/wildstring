@@ -36,6 +36,8 @@ jobs:
         run: make ios-test
       - name: Test native macOS app
         run: make macos-test
+      - name: Resolve package version
+        run: echo "WILDSTRING_RELEASE_VERSION=$(python3 -c 'import json; print(json.load(open("frontend/web/package.json"))["version"])')" >> "$GITHUB_ENV"
       - name: Build and pack a DMG
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -48,6 +50,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wildstring-macos-dmg
-          path: artifacts/WildString-macOS.dmg
+          path: artifacts/wildstring-macos-*.dmg
           if-no-files-found: error
           retention-days: 14
