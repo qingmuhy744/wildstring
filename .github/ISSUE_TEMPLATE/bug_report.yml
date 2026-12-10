@@ -1,0 +1,45 @@
+name: Bug 报告
+description: 反馈功能异常、崩溃、播放中断或部署问题
+title: "[Bug]: "
+labels: ["bug", "triage:needed"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题所属模块
+      options:
+        - Backend (服务端 / API / MCP)
+        - Web 前端
+        - Android 客户端
+        - Cast Bridge (DLNA / AirPlay 2)
+        - Docker / 部署配置
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本号 / Commit / 镜像 Tag
+      placeholder: 例如：v0.9.0-alpha.6、PR #253 或 Docker 镜像摘要
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 现象描述与复现步骤
+      placeholder: |
+        1. 执行了什么操作
+        2. 实际发生了什么（含报错提示或 HTTP 状态码）
+        3. 预期行为是什么
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志 / Trace ID / 截图
+      description: 服务端日志、浏览器 Console 报错或通知里的诊断编号（注意脱敏 Token 和内网地址）
+      render: shell
+    validations:
+      required: false
