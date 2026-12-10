@@ -62,6 +62,11 @@ class DraftReject(Input):
     version: int = Field(ge=1)
 
 
+class DraftRevert(Input):
+    draft_id: Identifier
+    version: int = Field(ge=1)
+
+
 class Track(Input):
     track_id: Identifier
 
@@ -196,6 +201,12 @@ DEFINITIONS = {
         "drafts:write",
         False,
         DraftReject,
+    ),
+    "revert_draft": (
+        "在7天内原子撤回本人近期已应用的单条草案（排除歌词草案，仅限未发生版本或文件漂移的对象）",
+        "drafts:apply",
+        False,
+        DraftRevert,
     ),
     "list_tasks": (
         "分页读取本人巡检任务（默认 summary=true 只含状态与计数；明细请用 get_task）",

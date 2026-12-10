@@ -47,13 +47,22 @@ class LocalBridge(BridgeProtocol):
             self.platform.log("agent.tool.executed", actor, trace_id=trace, tool=name)
             return {"result": result, "trace_id": trace}
         except HTTPException as error:
-            code = error.detail
+            detail = error.detail
+            conflicts = None
+            if isinstance(detail, dict):
+                maybe_conflicts = detail.get("conflicts")
+                if isinstance(maybe_conflicts, list):
+                    conflicts = maybe_conflicts
+                code = detail.get("code")
+            else:
+                code = detail
             issues = getattr(error, "issues", None)
             raise BridgeError(
                 code
                 if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,100}", code)
                 else "agent_tool_failed",
                 issues=issues if isinstance(issues, list) else None,
+                conflicts=conflicts,
             ) from None
 
 

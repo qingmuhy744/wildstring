@@ -18,6 +18,7 @@ from wildstring.agent_models import (
     CredentialCreate,
     DraftCreate,
     DraftPatch,
+    DraftRevertBatch,
     EndpointPolicy,
     Inspection,
     Memory,
@@ -55,6 +56,11 @@ def agent_router(service):
             service.auth.require_client(request)
         return actor
 
+    def revert_session(request: Request):
+        if request.headers.get("authorization"):
+            raise HTTPException(403, "draft_revert_session_required")
+        return session(request)
+
     def transport_actor(request: Request):
         return service.actor(request)
 
@@ -67,6 +73,7 @@ def agent_router(service):
             "features": {
                 "drafts": True,
                 "draft_accept_and_apply": True,
+                "draft_revert": True,
                 "automatic_application": True,
                 "notifications": True,
                 "telegram": True,
@@ -260,9 +267,17 @@ def agent_router(service):
     def reject(identity: str, body: Version, actor: Annotated[object, Depends(session)]):
         return service.approve_draft(actor, identity, body.version, reject=True)
 
+    @router.post("/drafts/revert-batch")
+    def revert_batch(body: DraftRevertBatch, actor: Annotated[object, Depends(revert_session)]):
+        return service.revert_drafts_batch(actor, body.draft_ids)
+
     @router.post("/drafts/{identity}/apply")
     def apply(identity: str, body: Apply, actor: Annotated[object, Depends(session)]):
         return service.apply_draft(actor, identity, body)
+
+    @router.post("/drafts/{identity}/revert")
+    def revert(identity: str, body: Version, actor: Annotated[object, Depends(revert_session)]):
+        return service.revert_draft(actor, identity, body.version)
 
     @router.get("/notifications")
     def notifications(
