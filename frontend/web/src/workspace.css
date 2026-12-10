@@ -536,7 +536,8 @@
   font-size: 12px;
   color: var(--muted);
 }
-.notification-popover > .workspace-notice {
+.notification-popover > .workspace-notice,
+.notification-popover > .workspace-error {
   margin: 12px 16px 0;
 }
 .notification-popover-body {
@@ -626,6 +627,42 @@
   min-height: 30px;
   padding: 4px 10px;
   font-size: 12px;
+}
+.notification-group-list {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.notification-group-list li + li {
+  margin-top: 2px;
+}
+.notification-confirm,
+.workspace-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--workspace-bg);
+}
+.notification-confirm p,
+.workspace-confirm p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.workspace-confirm .workspace-actions {
+  gap: 8px;
+}
+.workspace-actions button.danger:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+.workspace-actions button.danger:not(:disabled):hover {
+  border-color: var(--danger);
 }
 .notification-nav {
   display: flex;
@@ -978,6 +1015,7 @@
 }
 .workspace-diff {
   width: 100%;
+  margin-bottom: 20px;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: 13px;
