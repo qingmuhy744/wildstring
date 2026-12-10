@@ -48,6 +48,7 @@ export function TelegramSettings() {
     ['task.paused', t('telegramSettings.event_task_paused')],
     ['draft.pending', t('telegramSettings.event_draft_pending')],
     ['draft.applied', t('telegramSettings.event_draft_applied')],
+    ['draft.reverted', t('telegramSettings.event_draft_reverted')],
     ['dependency.changed', t('telegramSettings.event_dependency_changed')],
   ];
 

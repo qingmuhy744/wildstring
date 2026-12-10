@@ -99,7 +99,7 @@ private fun JsonObject.showTrace(): Boolean {
     }
 }
 private fun taskLabel(status: String): String = mapOf("queued" to AppLanguage.string(R.string.agent_ws_task_status_queued), "running" to AppLanguage.string(R.string.agent_ws_task_status_running), "retry_wait" to AppLanguage.string(R.string.agent_ws_task_status_retry_wait), "paused_authorization" to AppLanguage.string(R.string.agent_ws_task_status_paused_authorization), "paused_budget" to AppLanguage.string(R.string.agent_ws_task_status_paused_budget), "cancel_requested" to AppLanguage.string(R.string.agent_ws_task_status_cancel_requested), "cancelled" to AppLanguage.string(R.string.agent_ws_task_status_cancelled), "succeeded" to AppLanguage.string(R.string.agent_ws_task_status_succeeded), "partial" to AppLanguage.string(R.string.agent_ws_task_status_partial), "failed" to AppLanguage.string(R.string.agent_ws_task_status_failed), "interrupted" to AppLanguage.string(R.string.agent_ws_task_status_interrupted))[status] ?: status
-private fun draftLabel(status: String): String = mapOf("pending" to AppLanguage.string(R.string.agent_ws_draft_status_pending), "approved" to AppLanguage.string(R.string.agent_ws_draft_status_approved), "applied" to AppLanguage.string(R.string.agent_ws_draft_status_applied), "rejected" to AppLanguage.string(R.string.agent_ws_draft_status_rejected))[status] ?: status
+private fun draftLabel(status: String): String = mapOf("pending" to AppLanguage.string(R.string.agent_ws_draft_status_pending), "approved" to AppLanguage.string(R.string.agent_ws_draft_status_approved), "applied" to AppLanguage.string(R.string.agent_ws_draft_status_applied), "rejected" to AppLanguage.string(R.string.agent_ws_draft_status_rejected), "reverted" to AppLanguage.string(R.string.agent_ws_draft_status_reverted))[status] ?: status
 private fun localAgentTime(value: String): String = runCatching { Instant.parse(value).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrDefault(value)
 
 @Composable
@@ -1347,7 +1347,7 @@ internal fun connectionBudget(connection: JsonObject): String {
     var enabled by remember { mutableStateOf(initial.flag("telegram_enabled")) }; var severity by remember { mutableStateOf(initial.text("min_severity", "info")) }
     var start by remember { mutableStateOf(initial.text("quiet_start")) }; var end by remember { mutableStateOf(initial.text("quiet_end")) }; var timezone by remember { mutableStateOf(initial.text("timezone", java.util.TimeZone.getDefault().id)) }
     var events by remember { mutableStateOf(initial.getAsJsonArray("event_types")?.map { it.asString }?.toSet() ?: emptySet()) }
-    val choices = listOf("draft.pending" to stringResource(R.string.agent_ws_event_draft_pending), "draft.applied" to stringResource(R.string.agent_ws_event_draft_applied), "task.completed" to stringResource(R.string.agent_ws_event_task_completed), "task.partial" to stringResource(R.string.agent_ws_event_task_partial), "task.failed" to stringResource(R.string.agent_ws_event_task_failed), "task.paused" to stringResource(R.string.agent_ws_event_task_paused))
+    val choices = listOf("draft.pending" to stringResource(R.string.agent_ws_event_draft_pending), "draft.applied" to stringResource(R.string.agent_ws_event_draft_applied), "draft.reverted" to stringResource(R.string.agent_ws_event_draft_reverted), "task.completed" to stringResource(R.string.agent_ws_event_task_completed), "task.partial" to stringResource(R.string.agent_ws_event_task_partial), "task.failed" to stringResource(R.string.agent_ws_event_task_failed), "task.paused" to stringResource(R.string.agent_ws_event_task_paused))
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
     AlertDialog(onDismissRequest = { if (!action.busy) dismiss() }, title = { Text(stringResource(R.string.agent_ws_telegram_sub_title)) }, text = {
         Column(Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1375,6 +1375,7 @@ internal fun localizeNoticeTitle(title: String): String = when (title) {
     "系列识别规则草案待确认", "系列规则草案待确认" -> AppLanguage.string(R.string.agent_ws_notice_title_book_rule_pending)
     "书目整理草案待确认", "整批书目整理草案待确认", "单书整理草案待确认" -> AppLanguage.string(R.string.agent_ws_notice_title_book_curation_pending)
     "草案已应用", "曲库整理已自动应用" -> AppLanguage.string(R.string.agent_ws_notice_title_curation_auto_applied)
+    "草案已撤销" -> AppLanguage.string(R.string.agent_ws_notice_title_draft_reverted)
     "歌词补全与洗版扫描结束", "全库歌词扫描已完成", "专辑歌词扫描已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_lyric_library_done)
     "导入任务结束", "扫描任务结束", "曲库导入或扫描已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_import_done)
     "元数据查询结束", "元数据批量查询已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_metadata_batch_done)

@@ -235,6 +235,9 @@
 .workspace-badge.state-ok {
   color: var(--success, #9da981);
 }
+.workspace-badge.state-reverted {
+  color: var(--muted);
+}
 .workspace-connection-strip {
   display: flex;
   align-items: center;
@@ -599,7 +602,8 @@
   background: var(--accent-container);
   color: var(--on-accent-container);
 }
-.notification-status.state-rejected {
+.notification-status.state-rejected,
+.notification-status.state-reverted {
   color: var(--muted);
 }
 .notification-row p {

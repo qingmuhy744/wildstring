@@ -237,7 +237,7 @@ function DraftDetail({
   const ruleManager = user.profile === 'owner' || user.profile === 'librarian';
   const sourceLibrary = draft.before?.library_id;
   const needsRuleRefresh =
-    (ruleStale && draft.status !== 'rejected') ||
+    (ruleStale && draft.status !== 'rejected' && draft.status !== 'reverted') ||
     (draft.kind === 'book_rule' && draft.result?.reason === 'book_rule_preview_stale');
   const permitted =
     (draft.kind === 'book_rule' && ruleManager) ||
@@ -281,15 +281,17 @@ function DraftDetail({
             ? draft.result?.application_mode === 'automatic'
               ? t('agentWorkbench.statusAppliedAuto')
               : t('agentWorkbench.statusApplied')
-            : draft.status === 'rejected'
-              ? t(
-                  draft.result?.superseded_by
-                    ? 'agentWorkbench.statusSuperseded'
-                    : 'agentWorkbench.statusRejected',
-                )
-              : draft.status === 'approved'
-                ? t('agentWorkbench.statusApproved')
-                : t('agentWorkbench.statusPending')}
+            : draft.status === 'reverted'
+              ? t('agentWorkbench.statusReverted')
+              : draft.status === 'rejected'
+                ? t(
+                    draft.result?.superseded_by
+                      ? 'agentWorkbench.statusSuperseded'
+                      : 'agentWorkbench.statusRejected',
+                  )
+                : draft.status === 'approved'
+                  ? t('agentWorkbench.statusApproved')
+                  : t('agentWorkbench.statusPending')}
         </p>
       )}
       {bookCuration &&
@@ -478,7 +480,7 @@ function DraftDetail({
           </button>
         </div>
       )}
-      {!needsRuleRefresh && draft.status !== 'applied' && draft.status !== 'rejected' && (
+      {!needsRuleRefresh && (draft.status === 'pending' || draft.status === 'approved') && (
         <div className="workspace-actions">
           {editing ? (
             <>
@@ -647,7 +649,9 @@ export function Drafts({
     if (
       kind === 'edit' ||
       filter !== 'pending' ||
-      (updated.status !== 'applied' && updated.status !== 'rejected')
+      (updated.status !== 'applied' &&
+        updated.status !== 'rejected' &&
+        updated.status !== 'reverted')
     ) {
       setQueueNotice('');
       setSelected(updated);
@@ -740,6 +744,7 @@ export function Drafts({
             ['approved', t('agentWorkbench.tabApproved')],
             ['applied', t('agentWorkbench.tabApplied')],
             ['rejected', t('agentWorkbench.tabRejected')],
+            ['reverted', t('agentWorkbench.tabReverted')],
           ].map(([key, label]) => (
             <button
               key={key}

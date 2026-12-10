@@ -177,6 +177,9 @@ export const stateNames: Record<string, string> = {
   get applied() {
     return i18n.t('workspaceUi.states.applied');
   },
+  get reverted() {
+    return i18n.t('workspaceUi.states.reverted');
+  },
   get stale() {
     return i18n.t('workspaceUi.states.stale');
   },

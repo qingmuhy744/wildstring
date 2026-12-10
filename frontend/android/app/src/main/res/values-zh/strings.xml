@@ -735,6 +735,7 @@
     <string name="agent_ws_draft_status_approved">已批准，尚未应用</string>
     <string name="agent_ws_draft_status_pending">待确认</string>
     <string name="agent_ws_draft_status_rejected">已拒绝</string>
+    <string name="agent_ws_draft_status_reverted">已撤销</string>
     <string name="agent_ws_draft_version_hint">版本 %1$d · 导入仅复制；资料与歌词更新保存在应用内，不写回音乐文件。</string>
     <string name="agent_ws_drafts_hint">已应用、已拒绝的草案自动收进处理记录，按最近处理时间排列，差异与依据保留。</string>
     <string name="agent_ws_drafts_tab_history">处理记录 · %1$d</string>
@@ -758,6 +759,7 @@
     <string name="agent_ws_enabled">已启用</string>
     <string name="agent_ws_event_draft_applied">草案已应用</string>
     <string name="agent_ws_event_draft_pending">草案待确认</string>
+    <string name="agent_ws_event_draft_reverted">草案已撤销</string>
     <string name="agent_ws_event_task_completed">巡检完成</string>
     <string name="agent_ws_event_task_failed">失败</string>
     <string name="agent_ws_event_task_partial">部分完成</string>
@@ -1800,6 +1802,7 @@
     <string name="agent_ws_notice_title_lyric_album_done">专辑歌词扫描已完成</string>
     <string name="agent_ws_notice_title_curation_draft_pending">曲库整理草案待确认</string>
     <string name="agent_ws_notice_title_curation_auto_applied">曲库整理已自动应用</string>
+    <string name="agent_ws_notice_title_draft_reverted">草案已撤销</string>
     <string name="agent_ws_notice_title_policy_updated">整理结果的自动处理方式已更新</string>
     <string name="agent_ws_notice_title_inspection_done">曲库巡检已完成</string>
     <string name="agent_ws_notice_title_inspection_partial">曲库巡检未完全完成</string>

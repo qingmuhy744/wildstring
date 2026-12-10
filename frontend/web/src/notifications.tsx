@@ -18,6 +18,7 @@ const notificationTitleKeys: Record<string, string> = {
   曲库巡检需要处理: 'notificationsPage.eventTitleInspectionAttention',
   草案待确认: 'notificationsPage.eventTitleDraftPending',
   草案已应用: 'notificationsPage.eventTitleDraftApplied',
+  草案已撤销: 'notificationsPage.eventTitleDraftReverted',
   歌词补全与洗版扫描结束: 'notificationsPage.eventTitleLyricScanCompleted',
   导入任务结束: 'notificationsPage.eventTitleImportCompleted',
   扫描任务结束: 'notificationsPage.eventTitleScanCompleted',
@@ -42,6 +43,7 @@ const draftStatusKeys: Record<string, string> = {
   approved: 'notificationsPage.draftStatusApproved',
   applied: 'notificationsPage.draftStatusApplied',
   rejected: 'notificationsPage.draftStatusRejected',
+  reverted: 'notificationsPage.draftStatusReverted',
 };
 
 export function notifyInboxChanged(): void {

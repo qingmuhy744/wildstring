@@ -735,6 +735,7 @@
     <string name="agent_ws_draft_status_approved">Approved, not yet applied</string>
     <string name="agent_ws_draft_status_pending">Pending</string>
     <string name="agent_ws_draft_status_rejected">Rejected</string>
+    <string name="agent_ws_draft_status_reverted">Reverted</string>
     <string name="agent_ws_draft_version_hint">Version %1$d · Import only copies files; metadata and lyrics updates are stored in-app and not written back to audio files.</string>
     <string name="agent_ws_drafts_hint">Applied and rejected drafts are automatically archived into history, sorted by recent activity, preserving diffs and evidence.</string>
     <string name="agent_ws_drafts_tab_history">History · %1$d</string>
@@ -758,6 +759,7 @@
     <string name="agent_ws_enabled">Enabled</string>
     <string name="agent_ws_event_draft_applied">Draft applied</string>
     <string name="agent_ws_event_draft_pending">Draft pending review</string>
+    <string name="agent_ws_event_draft_reverted">Draft reverted</string>
     <string name="agent_ws_event_task_completed">Inspection completed</string>
     <string name="agent_ws_event_task_failed">Failed</string>
     <string name="agent_ws_event_task_partial">Partially completed</string>
@@ -1800,6 +1802,7 @@
     <string name="agent_ws_notice_title_lyric_album_done">Album lyric scan completed</string>
     <string name="agent_ws_notice_title_curation_draft_pending">Library curation draft awaiting review</string>
     <string name="agent_ws_notice_title_curation_auto_applied">Library curation applied automatically</string>
+    <string name="agent_ws_notice_title_draft_reverted">Draft reverted</string>
     <string name="agent_ws_notice_title_policy_updated">Automatic curation policy updated</string>
     <string name="agent_ws_notice_title_inspection_done">Library inspection completed</string>
     <string name="agent_ws_notice_title_inspection_partial">Library inspection partially completed</string>
