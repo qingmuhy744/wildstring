@@ -4,6 +4,7 @@ import type { AgentConnection, AgentDraft, BookCurationRun } from './agent-api';
 import { api, ApiError, eventId } from './api';
 import { BookCurationDraftPreview } from './book-curation-draft';
 import { connectionLabel, useModelConnections } from './model-connection';
+import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
 import './book-chapters-editor.css';
 
@@ -103,6 +104,7 @@ function BookCurationDialog({
       if (!controller.signal.aborted) {
         key.current = eventId();
         setRun(result);
+        if (result.draft) notifyInboxChanged();
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
@@ -137,6 +139,7 @@ function BookCurationDialog({
         }),
       });
       if (action === 'accept') onApplied();
+      notifyInboxChanged();
       if (regenerate) setRun(null);
       else onClose();
     } catch (reason) {

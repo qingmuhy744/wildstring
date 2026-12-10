@@ -12,6 +12,7 @@ import type {
 } from './agent-api';
 import { BookCurationConnectionField } from './book-curation-batch';
 import { useModelConnections } from './model-connection';
+import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
 import './book-curation.css';
 
@@ -138,7 +139,10 @@ export function GenerateRule({
         },
       );
       setStatus(result.status);
-      if (result.status === 'pending') onDraft?.(result.draft);
+      if (result.status === 'pending') {
+        notifyInboxChanged();
+        onDraft?.(result.draft);
+      }
     } catch (e) {
       setError(errorText(e));
     } finally {

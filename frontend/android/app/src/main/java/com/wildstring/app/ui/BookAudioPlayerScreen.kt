@@ -661,7 +661,7 @@ internal fun BookPlayerChapterList(
         if (groups.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(
                     selected = section == null,
@@ -672,7 +672,6 @@ internal fun BookPlayerChapterList(
                     },
                     label = { Text(stringResource(R.string.books_all_chapter_sections)) },
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.heightIn(min = 48.dp),
                 )
                 groups.forEach { group ->
                     FilterChip(
@@ -684,7 +683,7 @@ internal fun BookPlayerChapterList(
                         },
                         label = { Text(group ?: stringResource(R.string.books_ungrouped_chapters), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp),
+                        modifier = Modifier.widthIn(max = 220.dp),
                     )
                 }
             }
@@ -697,28 +696,52 @@ internal fun BookPlayerChapterList(
                     locate = 0
                 },
                 singleLine = true,
-                label = { Text(stringResource(R.string.books_search_chapters)) },
+                placeholder = { Text(stringResource(R.string.books_search_chapters)) },
+                leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { query = ""; locate = 0 }) {
+                            Icon(Icons.Default.Close, stringResource(R.string.clear_search), Modifier.size(18.dp))
+                        }
+                    }
+                } else null,
+                shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
         if (chapters.size >= 20 || hidden > 0) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (chapters.size >= 20) {
-                    TextButton(enabled = activeIndex >= 0, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                        focus.clearFocus()
-                        query = ""
-                        section = null
-                        if (chapters.firstOrNull { it.index == activeIndex }?.hidden == true) showHidden = true
-                        locate++
-                    }) { Text(stringResource(R.string.books_locate_chapter)) }
+                    TextButton(
+                        enabled = activeIndex >= 0,
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = {
+                            focus.clearFocus()
+                            query = ""
+                            section = null
+                            if (chapters.firstOrNull { it.index == activeIndex }?.hidden == true) showHidden = true
+                            locate++
+                        },
+                    ) { Text(stringResource(R.string.books_locate_chapter)) }
                 }
                 if (hidden > 0) {
-                    TextButton(modifier = Modifier.heightIn(min = 48.dp), onClick = {
-                        showHidden = !showHidden
-                        locate = 0
-                    }) {
+                    TextButton(
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = {
+                            showHidden = !showHidden
+                            locate = 0
+                        },
+                    ) {
                         Text(stringResource(if (showHidden) R.string.books_hide_hidden_chapters else R.string.books_show_hidden_chapters, hidden),
                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
                     }
@@ -731,7 +754,7 @@ internal fun BookPlayerChapterList(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-            contentPadding = PaddingValues(vertical = 8.dp),
+            contentPadding = PaddingValues(vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             items(visible, key = { it.index }) { chapter ->

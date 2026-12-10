@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 import java.io.IOException
 import com.wildstring.app.playback.AudioCache
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 data class QueueRow(val entryId: String, val trackId: String, val title: String, val artist: String, val index: Int)
 data class MusicState(
@@ -62,7 +63,7 @@ data class MusicState(
 @HiltViewModel
 class MusicViewModel @Inject constructor(
     val repository: Repository, val imageLoader: ImageLoader, val settings: AppSettings,
-    val sharing: PlaybackSharing, val podcastProgress: PodcastProgress, val sleep: com.wildstring.app.playback.SleepTimer, val audioCache: AudioCache, val playbackHealth: com.wildstring.app.playback.PlaybackHealth, @ApplicationContext private val context: Context,
+    val sharing: PlaybackSharing, val podcastProgress: PodcastProgress, val sleep: com.wildstring.app.playback.SleepTimer, val audioCache: AudioCache, val playbackHealth: com.wildstring.app.playback.PlaybackHealth, val playbackResolver: com.wildstring.app.playback.PlaybackResolver, @ApplicationContext private val context: Context,
 ) : ViewModel() {
     /** Player-only landscape the user asked for; most phones keep system auto-rotate off. Reset when the player collapses. */
     val playerLandscape = MutableStateFlow(false)
@@ -107,6 +108,10 @@ class MusicViewModel @Inject constructor(
     private var pendingSeekTargetMs: Long? = null
     private var pendingSeekAtElapsedMs = 0L
     private var lastPositionEntryId: String? = null
+    private var diskBufferKey: String? = null
+    private var diskBufferedMs = 0L
+    private var diskBufferedFull = false
+    private var diskBufferJob: Job? = null
     private var offlineSyncJob: Job? = null
     private val offlineSyncLock = kotlinx.coroutines.sync.Mutex()
     private val mutableOfflineSync = MutableStateFlow("")
@@ -463,8 +468,20 @@ class MusicViewModel @Inject constructor(
             controller?.let { player ->
                 if (old.current != null && !permitted(old.current)) player.pause()
                 for (index in player.mediaItemCount - 1 downTo 0) {
-                    val identity = player.getMediaItemAt(index).mediaId
-                    if (podcastEpisodeId(identity) == null && (identity in forbidden || !permitted(repository.knownTracks[identity]))) player.removeMediaItem(index)
+                    val extras = player.getMediaItemAt(index).mediaMetadata.extras
+                    val trackId = extras?.getString("track_id")
+                    val extraLibraryId = extras?.getString("library_id")
+                    if (shouldRemoveQueueItemForLibraries(
+                            trackId = trackId,
+                            knownTrack = trackId?.let { repository.knownTracks[it] },
+                            extraLibraryId = extraLibraryId,
+                            allowedLibraries = allowed,
+                            forbiddenTrackIds = forbidden,
+                            revoked = revoked,
+                        )
+                    ) {
+                        player.removeMediaItem(index)
+                    }
                 }
             }
             repository.knownTracks.keys.removeAll(forbidden)
@@ -1573,7 +1590,60 @@ class MusicViewModel @Inject constructor(
         }
         lastPositionEntryId = currentEntry
         mutablePosition.value = resolvedPos
-        mutableBuffered.value = c.bufferedPosition.coerceAtLeast(0L)
+        val effectiveDuration = c.duration.takeIf { d -> d > 0 } ?: track?.durationMs ?: 0L
+        val rawBuffered = c.bufferedPosition.coerceAtLeast(0L)
+        if (id != null && effectiveDuration > 0L && repository.downloads.isComplete(id)) {
+            diskBufferKey = null
+            diskBufferedMs = 0L
+            diskBufferedFull = false
+            diskBufferJob?.cancel()
+            mutableBuffered.value = effectiveDuration
+        } else if (item != null && effectiveDuration > 0L) {
+            val baseUri = item.localConfiguration?.uri
+            val effectiveUri = baseUri?.let { candidate ->
+                val raw = candidate.toString()
+                if (!PlaybackRequest.isAac(raw)) candidate
+                else {
+                    val plan = playbackResolver.plan(raw)
+                    val endpoint = repository.session.endpoint
+                    val parsed = raw.toHttpUrlOrNull()
+                    if (plan != null && endpoint != null && parsed != null) {
+                        runCatching { android.net.Uri.parse(PlaybackRequest.stream(endpoint, parsed, plan.streamUrl).toString()) }.getOrNull()
+                    } else null
+                }
+            }
+            val lookupKey = "${item.mediaId}:${effectiveUri ?: ""}"
+            if (lookupKey != diskBufferKey) {
+                diskBufferKey = lookupKey
+                diskBufferedMs = 0L
+                diskBufferedFull = false
+                diskBufferJob?.cancel()
+            }
+            if (diskBufferedFull) {
+                mutableBuffered.value = effectiveDuration
+            } else {
+                mutableBuffered.value = maxOf(rawBuffered, diskBufferedMs).coerceAtMost(effectiveDuration)
+                if (effectiveUri != null && diskBufferJob?.isActive != true) {
+                    diskBufferJob = viewModelScope.launch(Dispatchers.IO) {
+                        val diskMs = audioCache.bufferedPositionMs(effectiveUri, resolvedPos, effectiveDuration)
+                        withContext(Dispatchers.Main.immediate) {
+                            if (diskBufferKey == lookupKey) {
+                                diskBufferedMs = maxOf(diskBufferedMs, diskMs)
+                                if (diskMs >= effectiveDuration) diskBufferedFull = true
+                                val currentDuration = controller?.duration?.takeIf { d -> d > 0 } ?: effectiveDuration
+                                mutableBuffered.value = maxOf(mutableBuffered.value, diskMs).coerceAtMost(currentDuration)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            diskBufferKey = null
+            diskBufferedMs = 0L
+            diskBufferedFull = false
+            diskBufferJob?.cancel()
+            mutableBuffered.value = rawBuffered
+        }
         if (c.isPlaying || c.playbackState == Player.STATE_BUFFERING) {
             if (mutable.value.bookBarActive) bookPlayback.pause()
         }
@@ -1598,8 +1668,24 @@ class MusicViewModel @Inject constructor(
         }
     }
     override fun onCleared() {
+        diskBufferJob?.cancel()
         agentNetworkCallback?.let { callback -> runCatching { context.getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(callback) } }
         bookPlayback.release()
         controller?.removeListener(playerListener); MediaController.releaseFuture(controllerFuture); super.onCleared()
     }
+}
+
+internal fun shouldRemoveQueueItemForLibraries(
+    trackId: String?,
+    knownTrack: Track?,
+    extraLibraryId: String?,
+    allowedLibraries: Set<String>,
+    forbiddenTrackIds: Set<String>,
+    revoked: Boolean,
+): Boolean {
+    if (trackId != null && podcastEpisodeId(trackId) != null) return false
+    if (trackId != null && trackId in forbiddenTrackIds) return true
+    if (knownTrack != null) return !(knownTrack.isPodcast || (knownTrack.libraryId != null && knownTrack.libraryId in allowedLibraries))
+    if (extraLibraryId != null) return extraLibraryId !in allowedLibraries
+    return revoked
 }

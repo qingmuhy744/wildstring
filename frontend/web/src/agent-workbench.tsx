@@ -6,6 +6,7 @@ import { Icon } from './icons';
 import { CurationDraftPreview, DraftEvidence } from './curation-drafts';
 import { BookCurationBatchDraftPreview, BookCurationDraftPreview } from './book-curation-draft';
 import { MetadataReviewDialog } from './metadata-review';
+import { notifyInboxChanged } from './notifications';
 import { api, ApiError, errorCodeMessage, eventId, type User, type Track } from './api';
 import type {
   AgentConnection,
@@ -217,6 +218,7 @@ function DraftDetail({
         },
       );
       if (result.status === 'applied') onApplied();
+      else notifyInboxChanged();
       await onUpdated(result, kind);
     } catch (reason) {
       if (

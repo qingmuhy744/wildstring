@@ -206,3 +206,102 @@ def test_manual_mode_can_be_saved_without_any_automatic_kind(agent):
     assert response.status_code == 200
     assert response.json()["kinds"] == []
     assert playlist_draft(client, first_track(client))["status"] == "pending"
+
+
+def test_draft_notifications_auto_read_and_track_status(agent):
+    client, _ = agent
+    track = first_track(client)
+
+    # 1. Manual accept: marks draft.pending read, creates read draft.applied, increments cursor.
+    accepted = playlist_draft(client, track)
+    before = client.get(BASE + "/notifications").json()
+    assert before["unread_count"] == 1
+    pending_notice = before["items"][0]
+    assert pending_notice["event_type"] == "draft.pending"
+    assert pending_notice["draft_status"] == "pending"
+    assert pending_notice["read_at"] is None
+
+    res = client.post(
+        BASE + f"/drafts/{accepted['id']}/accept",
+        headers=HEADERS,
+        json={"version": accepted["version"], "idempotency_key": "notice-manual-accept"},
+    )
+    assert res.status_code == 200, res.text
+
+    after = client.get(BASE + "/notifications").json()
+    assert after["unread_count"] == 0
+    by_type = {item["event_type"]: item for item in after["items"]}
+    assert set(by_type) == {"draft.pending", "draft.applied"}
+    assert by_type["draft.pending"]["read_at"] is not None
+    assert by_type["draft.pending"]["draft_status"] == "applied"
+    assert by_type["draft.applied"]["read_at"] is not None
+    assert by_type["draft.applied"]["draft_status"] == "applied"
+
+    delta = client.get(BASE + "/notifications", params={"cursor": before["next_cursor"]}).json()
+    delta_types = {item["event_type"]: item for item in delta["items"]}
+    assert delta_types["draft.pending"]["read_at"] is not None
+    assert delta_types["draft.pending"]["draft_status"] == "applied"
+    assert delta_types["draft.applied"]["read_at"] is not None
+
+    # 2. Previously read draft.pending still bumps version/changed_seq and status on reject.
+    rejected = playlist_draft(client, track)
+    before_reject = client.get(BASE + "/notifications").json()
+    pending_reject = next(
+        item
+        for item in before_reject["items"]
+        if item["draft_id"] == rejected["id"] and item["event_type"] == "draft.pending"
+    )
+    post(client, "/notifications/read", {"ids": [pending_reject["id"]]})
+    after_manual_read = client.get(BASE + "/notifications").json()
+    rej_res = client.post(
+        BASE + f"/drafts/{rejected['id']}/reject",
+        headers=HEADERS,
+        json={"version": rejected["version"]},
+    )
+    assert rej_res.status_code == 200, rej_res.text
+
+    after_reject = client.get(BASE + "/notifications").json()
+    assert after_reject["unread_count"] == 0
+    reject_delta = client.get(
+        BASE + "/notifications", params={"cursor": after_manual_read["next_cursor"]}
+    ).json()
+    assert any(
+        item["id"] == pending_reject["id"]
+        and item["draft_status"] == "rejected"
+        and item["version"] > pending_reject["version"] + 1
+        for item in reject_delta["items"]
+    )
+
+    # 3. Manual reject of an unread draft.pending marks it read without emitting unread noise.
+    rejected_unread = playlist_draft(client, track)
+    assert client.get(BASE + "/notifications").json()["unread_count"] == 1
+    assert (
+        client.post(
+            BASE + f"/drafts/{rejected_unread['id']}/reject",
+            headers=HEADERS,
+            json={"version": rejected_unread["version"]},
+        ).status_code
+        == 200
+    )
+    unread_after = client.get(BASE + "/notifications").json()
+    assert unread_after["unread_count"] == 0
+    unread_notice = next(
+        item for item in unread_after["items"] if item["draft_id"] == rejected_unread["id"]
+    )
+    assert unread_notice["read_at"] is not None
+    assert unread_notice["draft_status"] == "rejected"
+
+    # 4. Automatic policy application keeps draft.applied unread to alert the user.
+    policy(client, "automatic", kinds=["playlist"], version=1)
+    policy_notices_before = client.get(BASE + "/notifications").json()["unread_count"]
+    auto_applied = playlist_draft(client, track)
+    assert auto_applied["status"] == "applied"
+    auto_inbox = client.get(BASE + "/notifications").json()
+    assert auto_inbox["unread_count"] == policy_notices_before + 1
+    auto_notice = next(
+        item
+        for item in auto_inbox["items"]
+        if item["draft_id"] == auto_applied["id"] and item["event_type"] == "draft.applied"
+    )
+    assert auto_notice["read_at"] is None
+    assert auto_notice["draft_status"] == "applied"

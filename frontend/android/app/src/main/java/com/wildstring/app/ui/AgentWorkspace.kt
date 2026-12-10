@@ -170,10 +170,30 @@ internal fun SimpleNotificationsSheet(
             if (!action.busy && action.message != stringResource(R.string.completed)) ActionStatus(action)
         }
         items(visible, key = { it.text("id") }) { notice ->
+            val draftStatus = notice.text("draft_status").takeIf { notice.text("draft_id").isNotBlank() && it.isNotBlank() }
             AgentCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (notice.text("read_at").isBlank()) Icon(Icons.Default.Circle, stringResource(R.string.agent_ws_unread_badge), Modifier.padding(end = 8.dp).size(8.dp), tint = MaterialTheme.colorScheme.primary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (notice.text("read_at").isBlank()) Icon(Icons.Default.Circle, stringResource(R.string.agent_ws_unread_badge), Modifier.size(8.dp), tint = MaterialTheme.colorScheme.primary)
                     Text(localizeNoticeTitle(notice.text("title")), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    draftStatus?.let { status ->
+                        val pending = status == "pending" || status == "approved"
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (pending) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = draftLabel(status),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (pending) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     if (notice.text("severity") != "info") Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
                 }
                 Text(localizeNoticeSummary(notice.text("summary"))); Text(localAgentTime(notice.text("created_at")), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -293,14 +313,14 @@ internal fun displayValue(value: com.google.gson.JsonElement?): String = when { 
         if (draft.text("status") in listOf("pending", "approved") && draft.text("kind") !in listOf("metadata_batch", "intake")) TextButton({ scope.launch { action.run {
             val body = jsonBody("version" to draft.number("version"), "idempotency_key" to "android-${draft.text("id")}-${draft.number("version")}")
             if (draft.text("preview_digest").isNotBlank()) body.addProperty("preview_digest", draft.text("preview_digest"))
-            draft = vm.agent.request("drafts/${draft.text("id")}/accept", "POST", body); updated(draft); vm.agent.refreshInbox()
+            draft = vm.agent.request("drafts/${draft.text("id")}/accept", "POST", body); updated(draft); vm.agent.refreshInbox(force = true)
         } } }, enabled = !action.busy && ((draft.text("kind") != "cover" && payload.text("cover_draft_id").isBlank()) || coverReady), modifier = Modifier.testTag("draft-confirm")) { Text(stringResource(R.string.agent_ws_accept_and_apply)) }
     }, dismissButton = { Row { if (draft.text("status") in listOf("pending", "approved")) TextButton({ confirm = "reject" }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_reject)) }; TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_close)) } } })
     if (confirm != null) AlertDialog(onDismissRequest = { if (!action.busy) confirm = null }, title = { Text(stringResource(R.string.agent_ws_reject_draft_title)) },
         text = { Text(draft.text("title")); ActionStatus(action) },
         confirmButton = { TextButton({ scope.launch { action.run {
             draft = vm.agent.request("drafts/${draft.text("id")}/reject", "POST", jsonBody("version" to draft.number("version")))
-            updated(draft); confirm = null; vm.agent.refreshInbox()
+            updated(draft); confirm = null; vm.agent.refreshInbox(force = true)
         } } }, enabled = !action.busy, destructive = true, modifier = Modifier.testTag("draft-confirm-reject")) { Text(stringResource(R.string.agent_ws_confirm_reject)) } },
         dismissButton = { TextButton({ confirm = null }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_cancel)) } })
 }

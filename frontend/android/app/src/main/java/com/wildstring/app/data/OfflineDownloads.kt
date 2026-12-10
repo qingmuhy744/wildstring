@@ -247,6 +247,10 @@ class OfflineDownloads @Inject constructor(@ApplicationContext private val conte
             if (track.status == "available") update(it.copy(track = track)) else remove(track.id)
         }
     }
+    @Synchronized fun isComplete(id: String): Boolean {
+        if (ensureOwner() == null) return false
+        return entry(id)?.state == "complete"
+    }
     @Synchronized fun file(id: String): File? {
         if (ensureOwner() == null) return null
         val entry = entry(id)?.takeIf { it.state == "complete" } ?: return null

@@ -65,6 +65,7 @@ fun Track.mediaItem(repository: Repository, entryId: String = UUID.randomUUID().
                 heart?.write(this)
                 putString("profile", repository.session.cacheScope())
                 putString("track_id", id)
+                libraryId?.let { putString("library_id", it) }
                 podcast?.let { putString("podcast_id", it.podcastId) }
                 putLong("duration_ms", durationMs)
                 putString("format", format)
@@ -312,7 +313,7 @@ class PlaybackService : MediaSessionService() {
         engine.addAnalyticsListener(object : AnalyticsListener {
             override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) { health.audioUnderruns.incrementAndGet() }
         })
-        val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val activity = PendingIntent.getActivity(this, 0, MainActivity.resumeIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession.Builder(this, player).setSessionActivity(activity)
             .setBitmapLoader(AuthenticatedBitmapLoader(repository, executor))
             .setCallback(object : MediaSession.Callback {

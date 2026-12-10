@@ -571,11 +571,36 @@
 .notification-row-content {
   min-width: 0;
 }
+.notification-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
 .notification-row h3 {
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
+}
+.notification-status {
+  background: var(--tag-bg);
+  padding: 2px 8px;
+  line-height: 1.35;
+}
+.notification-row .trace-copy {
+  padding-inline: 0;
+  min-height: 28px;
+}
+.notification-status.state-pending,
+.notification-status.state-approved {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+}
+.notification-status.state-rejected {
+  color: var(--muted);
 }
 .notification-row p {
   margin: 0 0 6px;

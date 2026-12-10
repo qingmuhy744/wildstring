@@ -250,6 +250,178 @@ test('草案接受即应用，网络重试沿用幂等键且保留诊断编号',
   expect(applies[1].idempotency_key).toBe(applies[0].idempotency_key);
 });
 
+test('草案处理后自动已读且通知展示最新状态标签', async ({ page }, info) => {
+  await fixture(page);
+  let draftOne: any = {
+    id: 'draft-notice-accept',
+    kind: 'playlist',
+    title: '自动已读歌单草案',
+    payload: { name: '自动已读歌单草案', track_ids: [] },
+    evidence: [{ source: '本地规则', summary: '测试自动已读与状态标签' }],
+    status: 'pending',
+    version: 1,
+    approved_version: null,
+    created_at: now,
+    updated_at: now,
+    result: null,
+  };
+  let draftTwo: any = {
+    id: 'draft-notice-reject',
+    kind: 'playlist',
+    title: '待拒绝歌单草案',
+    payload: { name: '待拒绝歌单草案', track_ids: [] },
+    evidence: [{ source: '本地规则', summary: '测试拒绝草案自动已读' }],
+    status: 'pending',
+    version: 1,
+    approved_version: null,
+    created_at: now,
+    updated_at: now,
+    result: null,
+  };
+  let version = 2;
+  const notices: any[] = [
+    {
+      id: 'notice-accept-pending',
+      event_id: 'event-accept-pending',
+      event_type: 'draft.pending',
+      title: '草案待确认',
+      summary: draftOne.title,
+      severity: 'info',
+      task_id: null,
+      draft_id: draftOne.id,
+      draft_status: 'pending',
+      trace_id: 'trace-notice-accept-01',
+      created_at: '2026-10-17T09:02:00Z',
+      read_at: null,
+      version: 1,
+      detail_route: `drafts/${draftOne.id}`,
+      actions: [],
+    },
+    {
+      id: 'notice-reject-pending',
+      event_id: 'event-reject-pending',
+      event_type: 'draft.pending',
+      title: '草案待确认',
+      summary: draftTwo.title,
+      severity: 'info',
+      task_id: null,
+      draft_id: draftTwo.id,
+      draft_status: 'pending',
+      trace_id: 'trace-notice-reject-01',
+      created_at: '2026-10-17T09:01:00Z',
+      read_at: null,
+      version: 2,
+      detail_route: `drafts/${draftTwo.id}`,
+      actions: [],
+    },
+  ];
+  await page.route('**/api/v1/agent/drafts?*', (r) =>
+    r.fulfill({
+      json: list([draftOne, draftTwo].filter((d) => d.status === 'pending')),
+    }),
+  );
+  await page.route('**/api/v1/agent/drafts/*', async (r) => {
+    const pathname = new URL(r.request().url()).pathname;
+    if (pathname.endsWith(`/${draftOne.id}`)) return r.fulfill({ json: draftOne });
+    if (pathname.endsWith(`/${draftTwo.id}`)) return r.fulfill({ json: draftTwo });
+    return r.continue();
+  });
+  await page.route(`**/api/v1/agent/drafts/${draftOne.id}/accept`, (r) => {
+    draftOne = {
+      ...draftOne,
+      status: 'applied',
+      version: 2,
+      result: { playlist_id: 'saved-one' },
+    };
+    notices[0] = {
+      ...notices[0],
+      read_at: now,
+      draft_status: 'applied',
+      version: ++version,
+    };
+    notices.unshift({
+      id: 'notice-accept-applied',
+      event_id: 'event-accept-applied',
+      event_type: 'draft.applied',
+      title: '草案已应用',
+      summary: draftOne.title,
+      severity: 'info',
+      task_id: null,
+      draft_id: draftOne.id,
+      draft_status: 'applied',
+      trace_id: 'trace-notice-accept-01',
+      created_at: '2026-10-17T09:03:00Z',
+      read_at: now,
+      version: ++version,
+      detail_route: `drafts/${draftOne.id}`,
+      actions: [],
+    });
+    return r.fulfill({ json: draftOne });
+  });
+  await page.route(`**/api/v1/agent/drafts/${draftTwo.id}/reject`, (r) => {
+    draftTwo = { ...draftTwo, status: 'rejected', version: 2 };
+    notices[2] = {
+      ...notices[2],
+      read_at: now,
+      draft_status: 'rejected',
+      version: ++version,
+    };
+    return r.fulfill({ json: draftTwo });
+  });
+  await page.route('**/api/v1/agent/notifications?*', (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    const cursor = q.get('cursor');
+    const items = cursor ? notices.filter((n) => n.version > Number(cursor)) : notices;
+    return r.fulfill({
+      json: list(items, {
+        next_cursor: String(version),
+        high_watermark: version,
+        unread_count: notices.filter((n) => !n.read_at).length,
+      }),
+    });
+  });
+
+  if (info.project.name === 'desktop') {
+    await page.setViewportSize({ width: 1360, height: 900 });
+  }
+  await login(page);
+  await section(page, '通知中心');
+  const panel = page.getByRole('region', { name: '通知中心', exact: true });
+  await expect(panel.getByRole('button', { name: '未读 · 2', exact: true })).toBeVisible();
+  await expect(panel.locator('.notification-status.state-pending')).toHaveCount(2);
+  if (info.project.name === 'desktop') {
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await panel.screenshot({
+        path: `../../artifacts/fix-visual/notifications-unread-${theme}.png`,
+      });
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+  await panel.getByRole('button', { name: '查看草案', exact: true }).first().click();
+  await page.getByRole('button', { name: '接受并应用', exact: true }).click();
+  await expect(page.getByRole('article', { name: '草案详情' })).toContainText('待拒绝歌单草案');
+  await expect(page.locator('.notification-corner-count')).toHaveText('1');
+
+  await page.getByRole('button', { name: '拒绝草案', exact: true }).click();
+  await expect(page.locator('.notification-corner-count')).toHaveCount(0);
+  await section(page, '通知中心');
+  await expect(panel.getByRole('button', { name: '未读 · 0', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '已读记录', exact: true }).click();
+  await expect(panel.locator('.notification-status.state-applied')).toHaveCount(2);
+  await expect(panel.locator('.notification-status.state-rejected')).toHaveCount(1);
+  if (info.project.name === 'desktop') {
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await panel.screenshot({
+        path: `../../artifacts/fix-visual/notifications-read-${theme}.png`,
+      });
+    }
+  }
+});
+
 test('旧服务端不支持新接口时明确降级，通知不误报成功', async ({ page }) => {
   await page.route('**/api/v1/agent/**', (r) =>
     r.fulfill({ status: 404, json: { detail: 'not_found' } }),

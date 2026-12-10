@@ -36,7 +36,7 @@ class UpdateDownloadService : Service() {
         .setSmallIcon(R.drawable.ic_wildstring).setContentTitle(AppLanguage.string(R.string.upd_dl_notification_title))
         .setContentText(if (total > 0) "${bytes / 1024} / ${total / 1024} KB" else AppLanguage.string(R.string.upd_dl_progress_fetching))
         .setOngoing(true).setProgress(100, if (total > 0) (bytes * 100 / total).toInt() else 0, total <= 0)
-        .setContentIntent(PendingIntent.getActivity(this, 61, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+        .setContentIntent(PendingIntent.getActivity(this, 61, MainActivity.resumeIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .addAction(0, AppLanguage.string(R.string.upd_dl_cancel_action), PendingIntent.getService(this, 62, Intent(this, UpdateDownloadService::class.java).setAction(CANCEL), PendingIntent.FLAG_IMMUTABLE)).build()
     override fun onTimeout(startId: Int, fgsType: Int) { updater.cancelDownload(); scope.cancel(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
     override fun onDestroy() { if (job?.isActive == true) updater.cancelDownload(); scope.cancel(); super.onDestroy() }
