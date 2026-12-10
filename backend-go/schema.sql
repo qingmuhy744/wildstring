@@ -1,0 +1,109 @@
+CREATE TABLE IF NOT EXISTS users (
+    id text PRIMARY KEY, username text UNIQUE NOT NULL, password_hash text NOT NULL,
+    profile text NOT NULL CHECK (profile IN ('owner','librarian','editor','listener')),
+    display_name text, email text, language text NOT NULL DEFAULT 'auto',
+    enabled boolean NOT NULL DEFAULT true, version integer NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    identity text PRIMARY KEY, failures integer NOT NULL, last_failure timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS libraries (
+    id text PRIMARY KEY, name text NOT NULL, enabled boolean NOT NULL DEFAULT true,
+    version integer NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS user_library_access (
+    user_id text REFERENCES users ON DELETE CASCADE,
+    library_id text REFERENCES libraries ON DELETE CASCADE,
+    PRIMARY KEY (user_id, library_id)
+);
+CREATE TABLE IF NOT EXISTS tracks (
+    id text PRIMARY KEY, library_id text NOT NULL REFERENCES libraries ON DELETE CASCADE,
+    relative_path text NOT NULL, size_bytes bigint NOT NULL, mtime_ns bigint NOT NULL,
+    sort_key text NOT NULL, search_text text NOT NULL, metadata jsonb NOT NULL,
+    lyrics jsonb, cover_path text, UNIQUE (library_id, relative_path)
+);
+CREATE INDEX IF NOT EXISTS tracks_by_library_title ON tracks (library_id, sort_key, id);
+CREATE INDEX IF NOT EXISTS tracks_by_album ON tracks ((metadata->>'album_id'));
+CREATE TABLE IF NOT EXISTS artists (
+    id text PRIMARY KEY, name text NOT NULL, sort_key text NOT NULL, search_text text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS track_artists (
+    track_id text REFERENCES tracks ON DELETE CASCADE,
+    artist_id text REFERENCES artists ON DELETE CASCADE,
+    role text NOT NULL, PRIMARY KEY (track_id, artist_id, role)
+);
+CREATE INDEX IF NOT EXISTS tracks_by_artist ON track_artists (artist_id, role);
+CREATE TABLE IF NOT EXISTS user_track_state (
+    user_id text REFERENCES users ON DELETE CASCADE, track_id text REFERENCES tracks ON DELETE CASCADE,
+    loved boolean NOT NULL DEFAULT false, play_count bigint NOT NULL DEFAULT 0,
+    listened_ms bigint NOT NULL DEFAULT 0, last_played_at timestamptz,
+    PRIMARY KEY (user_id, track_id)
+);
+CREATE TABLE IF NOT EXISTS listening_sessions (
+    id uuid PRIMARY KEY, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE,
+    user_id text NOT NULL REFERENCES users ON DELETE CASCADE, started_at timestamptz NOT NULL,
+    reported_ms bigint NOT NULL DEFAULT 0, counted boolean NOT NULL DEFAULT false,
+    playback_state text NOT NULL DEFAULT 'paused'
+);
+CREATE TABLE IF NOT EXISTS playback_states (
+    user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE, version integer NOT NULL,
+    snapshot jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS playlists (
+    id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+    name text NOT NULL, version integer NOT NULL DEFAULT 1,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    playlist_id text REFERENCES playlists ON DELETE CASCADE,
+    track_id text REFERENCES tracks ON DELETE CASCADE,
+    position integer NOT NULL, PRIMARY KEY (playlist_id, track_id)
+);
+CREATE TABLE IF NOT EXISTS podcast_shows (
+    id text PRIMARY KEY, title text NOT NULL, metadata jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS podcast_episodes (
+    id text PRIMARY KEY, show_id text NOT NULL REFERENCES podcast_shows ON DELETE CASCADE,
+    relative_path text NOT NULL, published_at timestamptz NOT NULL, metadata jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS episodes_by_show ON podcast_episodes (show_id,published_at DESC);
+CREATE TABLE IF NOT EXISTS podcast_follows (
+    user_id text REFERENCES users ON DELETE CASCADE, show_id text REFERENCES podcast_shows ON DELETE CASCADE,
+    PRIMARY KEY (user_id,show_id)
+);
+CREATE TABLE IF NOT EXISTS podcast_favorites (
+    user_id text REFERENCES users ON DELETE CASCADE, episode_id text REFERENCES podcast_episodes ON DELETE CASCADE,
+    PRIMARY KEY (user_id,episode_id)
+);
+CREATE TABLE IF NOT EXISTS podcast_progress (
+    user_id text REFERENCES users ON DELETE CASCADE, episode_id text REFERENCES podcast_episodes ON DELETE CASCADE,
+    version bigint NOT NULL, session_id text NOT NULL, device_id text NOT NULL, sequence bigint NOT NULL,
+    position_seconds bigint NOT NULL, duration_seconds bigint NOT NULL, completed boolean NOT NULL,
+    updated_at timestamptz NOT NULL, PRIMARY KEY (user_id,episode_id)
+);
+CREATE TABLE IF NOT EXISTS podcast_queues (
+    user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE, version bigint NOT NULL,
+    items jsonb NOT NULL, device_id text NOT NULL, updated_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS podcast_resume_prefs (
+    user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    resume_mode text NOT NULL CHECK (resume_mode IN ('auto','ask','restart'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_folded ON users (lower(username));
+CREATE TABLE IF NOT EXISTS instance_settings (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), instance_id uuid NOT NULL DEFAULT gen_random_uuid()
+);
+INSERT INTO instance_settings(singleton) VALUES(true) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS library_access_versions (
+    user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    version integer NOT NULL DEFAULT 1
+);
+ALTER TABLE libraries ADD COLUMN IF NOT EXISTS default_access boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS podcast_queue_prefs (
+    user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+    preferences jsonb NOT NULL
+);
