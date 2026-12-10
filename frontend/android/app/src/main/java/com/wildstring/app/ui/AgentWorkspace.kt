@@ -264,7 +264,7 @@ internal fun SimpleNotificationsSheet(
     selected?.let { current -> AgentDraftDetail(vm, current, { selected = null }) { updated -> selected = updated; drafts = drafts.map { if (it.text("id") == updated.text("id")) updated else it } } }
 }
 
-internal fun fieldName(key: String) = mapOf("title" to AppLanguage.string(R.string.agent_ws_field_title), "artists" to AppLanguage.string(R.string.agent_ws_field_artists), "album" to AppLanguage.string(R.string.agent_ws_field_album), "album_artists" to AppLanguage.string(R.string.agent_ws_field_album_artists), "track_number" to AppLanguage.string(R.string.agent_ws_field_track_number), "disc_number" to AppLanguage.string(R.string.agent_ws_field_disc_number), "genre" to AppLanguage.string(R.string.agent_ws_field_genre), "date" to AppLanguage.string(R.string.agent_ws_field_date), "lyricists" to AppLanguage.string(R.string.agent_ws_field_lyricists), "composers" to AppLanguage.string(R.string.agent_ws_field_composers), "arrangers" to AppLanguage.string(R.string.agent_ws_field_arrangers), "name" to AppLanguage.string(R.string.agent_ws_field_name), "track_ids" to AppLanguage.string(R.string.agent_ws_field_track_ids))[key] ?: key
+internal fun fieldName(key: String) = mapOf("title" to AppLanguage.string(R.string.agent_ws_field_title), "artists" to AppLanguage.string(R.string.agent_ws_field_artists), "album" to AppLanguage.string(R.string.agent_ws_field_album), "album_artists" to AppLanguage.string(R.string.agent_ws_field_album_artists), "track_number" to AppLanguage.string(R.string.agent_ws_field_track_number), "disc_number" to AppLanguage.string(R.string.agent_ws_field_disc_number), "genre" to AppLanguage.string(R.string.agent_ws_field_genre), "date" to AppLanguage.string(R.string.agent_ws_field_date), "lyricists" to AppLanguage.string(R.string.agent_ws_field_lyricists), "composers" to AppLanguage.string(R.string.agent_ws_field_composers), "arrangers" to AppLanguage.string(R.string.agent_ws_field_arrangers), "name" to AppLanguage.string(R.string.agent_ws_field_name), "track_ids" to AppLanguage.string(R.string.agent_ws_field_track_ids), "add_track_ids" to AppLanguage.string(R.string.agent_ws_field_add_track_ids), "remove_track_ids" to AppLanguage.string(R.string.agent_ws_field_remove_track_ids))[key] ?: key
 internal fun displayValue(value: com.google.gson.JsonElement?): String = when { value == null || value.isJsonNull -> AppLanguage.string(R.string.agent_ws_not_set); value.isJsonPrimitive -> value.asString; value.isJsonArray -> value.asJsonArray.joinToString(" / ") { displayValue(it) }; else -> value.toString() }
 private fun JsonObject.arraySize(key: String): Int =
     get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
@@ -379,7 +379,12 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
     val before = draft.getAsJsonObject("before") ?: JsonObject()
     val changes = if (draft.text("kind") in listOf("metadata", "intake")) payload.getAsJsonObject("overrides") ?: JsonObject() else payload
     LaunchedEffect(draft.text("id"), draft.number("version")) {
-        val ids = payload.getAsJsonArray("track_ids")?.map { it.asString } ?: listOfNotNull(payload.text("track_id").takeIf { it.isNotBlank() })
+        val ids = (
+            payload.getAsJsonArray("track_ids")?.map { it.asString }.orEmpty() +
+                payload.getAsJsonArray("add_track_ids")?.map { it.asString }.orEmpty() +
+                payload.getAsJsonArray("remove_track_ids")?.map { it.asString }.orEmpty() +
+                listOfNotNull(payload.text("track_id").takeIf { it.isNotBlank() })
+        ).distinct()
         val names = linkedMapOf<String, String>()
         ids.forEach { id -> try { names[id] = vm.repository.track(id).title } catch (error: CancellationException) { throw error } catch (_: Exception) { names[id] = id } }
         tracks = names
@@ -401,9 +406,9 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
                 before.objects("candidate_lines").forEach { Text(listOf(it.text("text"), it.text("translation")).filter { v -> v.isNotBlank() }.joinToString(" / "), style = MaterialTheme.typography.bodySmall) }
             }
             if (draft.text("kind") in listOf("cover", "metadata_batch")) CurationDraftPreview(vm, draft) { coverReady = it }
-            changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "cover", "metadata_batch") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "file_version", "candidate_id") }.forEach { (field, value) ->
+            changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "cover", "metadata_batch") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "operation", "file_version", "candidate_id") }.forEach { (field, value) ->
                 Text(fieldName(field), fontWeight = FontWeight.Medium)
-                if (field == "track_ids") {
+                if (field in listOf("track_ids", "add_track_ids", "remove_track_ids")) {
                     value.asJsonArray.forEachIndexed { index, id -> Text("${index + 1}. ${tracks[id.asString] ?: id.asString}", style = MaterialTheme.typography.bodySmall) }
                 } else Text(stringResource(R.string.agent_ws_field_value_change, displayValue(before.get(field)), displayValue(value)), style = MaterialTheme.typography.bodyMedium)
             }

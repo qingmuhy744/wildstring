@@ -1,5 +1,6 @@
 """Authenticated UI routes and an independently scoped tool transport."""
 
+import json
 from typing import Annotated
 from uuid import uuid4
 
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Res
 
 from wildstring.agent_book_curation import curation_job, generate, generate_rule, start_batch
 from wildstring.agent_book_models import CurateBatchRequest, GenerateBookCuration, GenerateBookRule
-from wildstring.agent_common import SCOPES, tool_definitions
+from wildstring.agent_common import SCOPES, AgentInputError, tool_definitions
 from wildstring.agent_models import (
     ApplicationPolicy,
     Apply,
@@ -101,7 +102,19 @@ def agent_router(service):
         if not actor.credential_id:
             service.auth.require_client(request)
         trace_id = getattr(request.state, "trace_id", None) or uuid4().hex
-        result = service.execute_tool(actor, name, arguments)
+        try:
+            result = service.execute_tool(actor, name, arguments)
+        except AgentInputError as error:
+            if error.issues:
+                headers = {
+                    "X-Wildstring-Input-Issues": json.dumps(
+                        error.issues, ensure_ascii=True, separators=(",", ":")
+                    )
+                }
+                raise HTTPException(
+                    error.status_code, detail=error.detail, headers=headers
+                ) from None
+            raise
         service.log("agent.tool.executed", actor, trace_id=trace_id, tool=name)
         return {"result": result, "trace_id": trace_id}
 

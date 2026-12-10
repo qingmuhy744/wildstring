@@ -274,7 +274,7 @@ class Core:
         severity=None,
         index=None,
     ):
-        from wildstring.library.inspection import RULES, InspectionIndex
+        from wildstring.library.inspection import RULES, cached_inspection_index
 
         actor.require("library:read")
         if rules is not None and (not isinstance(rules, list) or set(rules) - RULES.keys()):
@@ -292,7 +292,7 @@ class Core:
             or len(set(identities)) != len(identities)
         ):
             raise HTTPException(422, "inspection_limit")
-        index = index or InspectionIndex(repository)
+        index = index or cached_inspection_index(repository)
 
         if not only_issues and severity is None:
             if identities is None:
@@ -418,7 +418,7 @@ class Core:
         }
 
     def library_summary(self, actor):
-        from wildstring.library.inspection import InspectionIndex
+        from wildstring.library.inspection import cached_inspection_index
 
         actor.require("library:read")
         repository = self.repository_for(actor)
@@ -464,7 +464,7 @@ class Core:
                 (library_id,),
             ).fetchall()
         artists_total = repository.artists(limit=1)["total"]
-        index = InspectionIndex(repository)
+        index = cached_inspection_index(repository)
         issue_counts: Counter[str] = Counter()
         for row in rows:
             findings = index.findings(
@@ -518,6 +518,47 @@ class Core:
             return check(self, actor, kind, payload)
         if kind == "playlist":
             body = validate(PlaylistPayload, payload)
+            if body.operation == "patch":
+                adds = body.add_track_ids or []
+                removes = body.remove_track_ids or []
+                with self.database.connect() as connection:
+                    for identity in (*adds, *removes):
+                        if (
+                            connection.execute(
+                                "SELECT 1 FROM tracks WHERE id=? AND library_visible(library_id) AND status='available'",
+                                (identity,),
+                            ).fetchone()
+                            is None
+                        ):
+                            raise HTTPException(404, "track_not_found")
+                    store = PlaylistStore(repository)
+                    record = store.get(body.playlist_id)
+                    if record["kind"] != "manual":
+                        raise HTTPException(409, "playlist_kind_immutable")
+                    if body.playlist_version != record["version"]:
+                        raise HTTPException(409, "playlist_version_conflict")
+                    physical_count = connection.execute(
+                        "SELECT count(*) FROM playlist_tracks WHERE playlist_id=?",
+                        (body.playlist_id,),
+                    ).fetchone()[0]
+                visible_ids = [
+                    track["id"] for track in store.tracks(body.playlist_id, limit=5000)["items"]
+                ]
+                visible_set = set(visible_ids)
+                if set(removes) - visible_set:
+                    raise HTTPException(404, "playlist_track_not_found")
+                effective_adds = [tid for tid in adds if tid not in visible_set]
+                effective_removes = [tid for tid in removes if tid in visible_set]
+                name_changed = body.name is not None and body.name != record["name"]
+                if not (effective_adds or effective_removes or name_changed):
+                    raise HTTPException(422, "playlist_patch_empty")
+                if physical_count - len(effective_removes) + len(effective_adds) > 5000:
+                    raise HTTPException(422, "playlist_track_limit")
+                return body.model_dump(exclude_none=True), {
+                    "name": record["name"],
+                    "track_count": len(visible_ids),
+                    "operation": "patch",
+                }
             if len(body.track_ids) != len(set(body.track_ids)):
                 raise HTTPException(422, "duplicate_track_id")
             with self.database.connect() as connection:
@@ -693,6 +734,11 @@ class Core:
     @staticmethod
     def draft_summary(row):
         keys = set(row.keys())
+        has_snapshot = (
+            bool(row["has_revert_snapshot"])
+            if "has_revert_snapshot" in keys
+            else ("revert_values" in keys and bool(row["revert_values"]))
+        )
         return {
             "id": row["id"],
             "kind": row["kind"],
@@ -704,9 +750,7 @@ class Core:
             "updated_at": row["updated_at"],
             "trace_id": row["trace_id"],
             "result": json.loads(row["result"]) if row["result"] else None,
-            "revertible": bool(
-                row["status"] == "applied" and ("revert_values" in keys and row["revert_values"])
-            ),
+            "revertible": bool(row["status"] == "applied" and has_snapshot),
             "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
 
@@ -722,9 +766,15 @@ class Core:
             AND status!='preview' AND (? IS NULL OR status=? OR (?='history'
             AND status IN ('approved','applied','rejected','reverted')))"""
         params = (actor.user_id, actor.profile, actor.profile, status, status, status)
+        columns = (
+            "id,kind,title,status,version,approved_version,created_at,updated_at,"
+            "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot"
+            if summary
+            else "*"
+        )
         with self.database.connect() as connection:
             rows = connection.execute(
-                "SELECT *"
+                f"SELECT {columns}"
                 + visible
                 + """ ORDER BY CASE WHEN status IN ('pending','approved')
                 THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT ? OFFSET ?""",
@@ -1018,6 +1068,47 @@ class Core:
         body = validate(PlaylistPayload, payload)
         identity = body.playlist_id or uuid4().hex
         store = PlaylistStore(self.repository_for(actor))
+        if body.operation == "patch":
+            record = store._record(connection, identity, body.playlist_version, editable=True)
+            if record["kind"] != "manual":
+                raise HTTPException(409, "smart_playlist_tracks_readonly")
+            adds = body.add_track_ids or []
+            removes = body.remove_track_ids or []
+            for track_id in (*adds, *removes):
+                if (
+                    connection.execute(
+                        "SELECT 1 FROM tracks WHERE id=? AND library_visible(library_id) AND status='available'",
+                        (track_id,),
+                    ).fetchone()
+                    is None
+                ):
+                    raise HTTPException(404, "track_not_found")
+            old = connection.execute(
+                "SELECT p.track_id,library_visible(t.library_id) AND t.status='available' AS visible "
+                "FROM playlist_tracks p JOIN tracks t ON t.id=p.track_id "
+                "WHERE p.playlist_id=? ORDER BY p.position",
+                (identity,),
+            ).fetchall()
+            visible_existing = {row[0] for row in old if row[1]}
+            remove_set = set(removes)
+            if remove_set - visible_existing:
+                raise HTTPException(404, "playlist_track_not_found")
+            kept = [row[0] for row in old if not (row[1] and row[0] in remove_set)]
+            kept_set = set(kept)
+            track_ids = kept + [tid for tid in adds if tid not in kept_set]
+            if len(track_ids) > 5000:
+                raise HTTPException(422, "playlist_track_limit")
+            new_name = body.name if body.name is not None else record["name"]
+            connection.execute(
+                "UPDATE playlists SET name=?,version=version+1,updated_at=? WHERE id=?",
+                (new_name, now(), identity),
+            )
+            connection.execute("DELETE FROM playlist_tracks WHERE playlist_id=?", (identity,))
+            connection.executemany(
+                "INSERT INTO playlist_tracks VALUES (?,?,?)",
+                [(identity, track_id, index) for index, track_id in enumerate(track_ids)],
+            )
+            return {"playlist_id": identity}
         track_ids = body.track_ids
         if body.playlist_id:
             record = store._record(connection, identity, body.playlist_version, editable=True)
@@ -1032,6 +1123,8 @@ class Core:
             replacements = iter(body.track_ids)
             track_ids = [row[0] if not row[1] else next(replacements, None) for row in old]
             track_ids = [track for track in track_ids if track is not None] + list(replacements)
+        if len(track_ids) > 5000:
+            raise HTTPException(422, "playlist_track_limit")
         for track_id in body.track_ids:
             if (
                 connection.execute(

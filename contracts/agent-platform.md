@@ -17,7 +17,7 @@
 - **个人曲库与响度偏好（`personal:read` / `personal:write`）**：`get_personal_library {kind:playlists|favorites|history}`, `get_playlist`（单歌单详情含 `version`、`kind` 与分页曲目）, `get_gain_settings`, `set_gain_settings`, `adjust_gain`
 - **整理草案与策略（`drafts:write` / `drafts:apply`）**：`get_application_policy`, `create_draft`, `get_draft`, `list_drafts`（默认 `summary=true` 仅返回摘要，省略 `payload` 与 `before`）, `reject_draft`, `apply_draft`, `revert_draft`（限本人 7 天内已应用且未漂移的单条非歌词草案，底层私有快照永不出网）
 - **曲库管理、导入、封面与歌词候选（`library:manage`，仅所有者/管理员）**：`get_metadata_suggestions`, `request_metadata_refresh`（同时产生元数据与封面候选）, `get_album_release_lock`, `set_album_release_lock`, `clear_album_release_lock`, `get_cover_candidates`, `get_cover_preview`, `get_import_settings`, `set_import_settings`, `discover_imports`, `list_intake_items`, `get_intake_item`, `submit_library_task`, `list_library_tasks`, `get_library_task`, `get_lyric_candidates`, `request_lyrics_lookup`, `get_lyric_scan_settings`, `set_lyric_scan_settings`, `submit_lyric_scan`, `list_lyric_scans`, `get_lyric_scan`, `control_lyric_scan`, `request_loudness_analysis`
-- **巡检任务与站内通知（`tasks:write` / `notifications:read`）**：`submit_inspection`, `get_task`（支持 `result_offset`、`limit`、`group_by_issue`、`issue`、`only_issues`）, `list_tasks`（默认 `summary=true` 仅返回状态与 `counts`）, `cancel_task`, `resume_task`, `list_notifications`
+- **巡检任务与站内通知（`tasks:write` / `notifications:read`）**：`submit_inspection`（支持 `scope: recent|library`）, `get_task`（支持 `result_offset`、`limit`、`group_by_issue`、`issue`、`only_issues`）, `list_tasks`（默认 `summary=true` 仅返回状态与 `counts`）, `cancel_task`, `resume_task`, `list_notifications`
 - **受控联网检索（`web:search`）**：`get_search_settings`, `search_web`, `read_webpage`（仅读取最近 24 小时检索返回的 `source_id`，不接受任意 URL）
 - **系统诊断（`diagnostics:read`，管理员专属）**：`get_system_status`, `search_log_events`, `get_operation_trace`, `get_task_diagnostics`, `test_external_services`
 
@@ -27,7 +27,7 @@
 
 `GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[]}`；`GET /drafts/{id}`。支持 7 种草案类型（`kind`）：
 
-- `playlist`：歌单创建或追加（`{name,track_ids:[真实ID],playlist_id?,playlist_version?}`）
+- `playlist`：歌单创建、全量替换（`{name,track_ids:[真实ID],playlist_id?,playlist_version?}`）或增量编辑（`{operation:"patch",playlist_id,playlist_version,add_track_ids?,remove_track_ids?,name?}`）
 - `metadata`：单曲元数据覆盖（`{track_id,metadata_version,overrides}`）
 - `metadata_batch`：专辑/多曲原子批量元数据修改
 - `cover`：固定封面候选快照草案
@@ -89,7 +89,7 @@ Web／Android 默认仅显示未读通知，已读通知保留在「已读记录
 
 ## 安全和运行边界
 
-共享曲库只有一份，个人对象全部用户隔离；角色和 enabled 在每个调用及后台批次重新检查。外部输出仅业务投影，无绝对路径、密钥、歌词或音频。模型/Telegram 明确启用后才调用。Telegram 已确认 sent 不重发；响应丢失记 unknown，不自动重试。真实服务验证与合成自动化结果分别记录。
+共享曲库只有一份，个人对象全部用户隔离；角色和 enabled 在每个调用及后台批次重新检查。外部输出仅业务投影，无绝对路径、密钥、原始音频或服务端内部撤销快照（`revert_values`）；歌词内容与有界摘录允许按需读取用于质量核对。模型/Telegram 明确启用后才调用。Telegram 已确认 sent 不重发；响应丢失记 unknown，不自动重试。真实服务验证与合成自动化结果分别记录。
 
 ## 0.5.0 助手扩展
 

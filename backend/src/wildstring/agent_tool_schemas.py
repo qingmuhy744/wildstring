@@ -56,6 +56,8 @@ def describe(name, schema):
             value["items"].update(minLength=1, maxLength=128)
     if name == "get_personal_library":
         properties["kind"]["enum"] = ["playlists", "favorites", "history"]
+    elif name == "submit_inspection" and "scope" in properties:
+        properties["scope"].update(enum=["recent", "library"], default="recent")
     if name == "create_draft":
         definitions = {}
 

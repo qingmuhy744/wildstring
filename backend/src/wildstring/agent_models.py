@@ -4,7 +4,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from wildstring.library.inspection import Rule
 
@@ -117,10 +117,38 @@ class ApplicationPolicy(Input):
 
 
 class PlaylistPayload(Input):
-    name: str = Field(min_length=1, max_length=100)
-    track_ids: list[str] = Field(max_length=5000)
+    operation: Literal["replace", "patch"] | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    track_ids: list[str] | None = Field(default=None, max_length=5000)
+    add_track_ids: list[str] | None = Field(default=None, max_length=5000)
+    remove_track_ids: list[str] | None = Field(default=None, max_length=5000)
     playlist_id: str | None = Field(default=None, max_length=128)
     playlist_version: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def check_operation(self):
+        if self.operation == "patch":
+            if self.track_ids is not None:
+                raise ValueError("playlist_mixed_operations")
+            if not self.playlist_id or self.playlist_version is None:
+                raise ValueError("playlist_patch_requires_target")
+            adds = self.add_track_ids or []
+            removes = self.remove_track_ids or []
+            if self.name is None and not adds and not removes:
+                raise ValueError("playlist_patch_empty")
+            for value in (*adds, *removes):
+                if not isinstance(value, str) or not 1 <= len(value) <= 128:
+                    raise ValueError("invalid_track_id")
+            if len(adds) != len(set(adds)) or len(removes) != len(set(removes)):
+                raise ValueError("duplicate_track_id")
+            if not set(adds).isdisjoint(removes):
+                raise ValueError("playlist_patch_overlap")
+            return self
+        if self.add_track_ids is not None or self.remove_track_ids is not None:
+            raise ValueError("playlist_mixed_operations")
+        if self.name is None or self.track_ids is None:
+            raise ValueError("playlist_replace_fields_required")
+        return self
 
 
 class Inspection(Input):
