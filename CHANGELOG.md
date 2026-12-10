@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+## [0.9.0-alpha.7]
+
+- **MCP 协议增强、OAuth 2.1 兼容性修复与服务端图标（PR #257）**：放宽 OAuth 2.1 `state`（4096 字符）与 `scope`（2048 字符）上限以适配 Gemini 等云端 MCP 客户端长授权请求；MCP `initialize` 响应的 `serverInfo.icons` 下发与网页 favicon 一致的 `64×64` PNG 及矢量 SVG 内联图标；`list_tasks` 与 `list_drafts` 默认返回轻量摘要并支持全量按需展开，`get_task` 与 `inspect_library` 支持问题分页与过滤，新增 `get_library_summary`、`list_music_libraries`、`get_playlist` 与 `reject_draft`，`search_tracks` / `search_albums` 支持按专辑、艺人及缺失封面/年份筛选；MCP 工具调用在 `422` 校验失败时透传结构化 `issues` 明细，并补充后续草案原子撤销与一键撤回方案说明。
+- **草案通知结算、Android 缓存缓冲进度与后台返回保活（PR #254）**：草案通过、应用、拒绝或过期清理时同事务将对应未读 `draft.pending` 通知标为已读并推进收件箱变更序列，`GET /api/v1/agent/notifications` 返回 `draft_status` 并在 Web 与 Android 通知中心展示状态标签，站内手动应用生成的 `draft.applied` 默认记为已读而自动应用／外部凭据触发的保留未读提醒；Android 播放进度条展示已完成离线下载或磁盘缓存曲目的缓冲进度，设置单实例启动与通知 `PendingIntent` 路由修复从后台/流体云返回后的播放与 MiniPlayer 保活问题，书目详情改用分组信息卡片并统一按 `H:MM:SS` 格式化长时长。
+- **聚焦后端、Web 与 Android 维护（PR #251）**：暂时归档原生 macOS 与 iOS 客户端（完整历史代码快照保留于 `archive/apple-clients` 标签），精简工作流与发布流程并统一多端文档规范。
+
 ## [0.9.0-alpha.6]
 
 - **全端自动构建号、构建追溯与版本化 macOS DMG**：Web、Android、macOS 和 iOS 关于页统一显示版本与自动构建号（`+N`，本地未提交变更标记 `dirty`）、UTC 提交时间及可复制的完整 40 位提交哈希（Web 与 Android 分别展示客户端与服务端构建信息，Android 崩溃报告附带构建身份）；macOS 预发布版本可识别同一主、次、补丁版本的稳定更新，DMG 改用版本化文件名 `wildstring-macos-<version>.dmg` 且 Homebrew 兼容旧文件名；Release 流水线单点计算并透传构建身份，回读校验 APK manifest 与 DMG 内 `Info.plist`，长期随 Release 发布 R8 混淆映射（`wildstring-<version>-mapping.txt`）。
