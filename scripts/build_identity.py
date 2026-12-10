@@ -28,11 +28,13 @@ def main():
         build = resolve_build(ROOT, args.info_file, strict=args.strict)
     except ValueError as error:
         parser.error(str(error))
+        return
     version = json.loads((ROOT / "frontend/web/package.json").read_text())["version"]
     identity = {"version": version, **build}
     if args.apple_command is not None:
         if not args.apple_command:
             parser.error("--apple-command requires a command")
+            return
         env = os.environ | {
             "WILDSTRING_RELEASE_VERSION": os.environ.get("WILDSTRING_RELEASE_VERSION") or version,
             "WILDSTRING_BUILD_NUMBER": str(build["build_number"] or 69),

@@ -41,7 +41,7 @@ def native_build_number(config: str, setting: str, identity_number: str | None) 
 
 
 def check_native_builds(android_config: str, apple_version: str, previous_tag: str | None) -> None:
-    identity_number = os.environ.get("WILDSTRING_BUILD_NUMBER")
+    identity_number = os.environ.get("WILDSTRING_BUILD_NUMBER") or None
     if identity_number is not None and (
         not identity_number.isdecimal() or int(identity_number) < 1
     ):
@@ -126,7 +126,7 @@ def main() -> None:
         parser.error("Release tag must also match the Android versionName")
     try:
         check_native_builds(android_config, base, arguments.previous_tag)
-        identity_number = os.environ.get("WILDSTRING_BUILD_NUMBER")
+        identity_number = os.environ.get("WILDSTRING_BUILD_NUMBER") or None
         if arguments.apk:
             expected_code = native_build_number(android_config, "versionCode", identity_number)
             tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.1.0"

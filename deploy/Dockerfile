@@ -58,14 +58,6 @@ COPY --from=web /usr/local/LICENSE /usr/share/doc/node/LICENSE
 COPY --from=dependencies /app/.venv /app/.venv
 COPY --from=web /web/dist /app/web
 COPY --from=builder /app/app-site /app/app-site
-ARG WILDSTRING_BUILD_NUMBER
-ARG WILDSTRING_COMMIT_SHA
-ARG WILDSTRING_COMMIT_TIME
-ARG WILDSTRING_DIRTY
-ENV WILDSTRING_BUILD_NUMBER=${WILDSTRING_BUILD_NUMBER} \
-    WILDSTRING_COMMIT_SHA=${WILDSTRING_COMMIT_SHA} \
-    WILDSTRING_COMMIT_TIME=${WILDSTRING_COMMIT_TIME} \
-    WILDSTRING_DIRTY=${WILDSTRING_DIRTY}
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=6s --start-period=10s --retries=3 \

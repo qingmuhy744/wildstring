@@ -334,6 +334,7 @@ def test_latest_stable_prefers_numeric_version_even_when_an_older_release_was_re
 def test_release_rejects_nonincreasing_build_numbers_and_mismatched_apple_version(
     monkeypatch, tmp_path
 ):
+    monkeypatch.delenv("WILDSTRING_BUILD_NUMBER", raising=False)
     monkeypatch.setattr(package_release, "ROOT", tmp_path)
     for relative in package_release.APPLE_CONFIGS.values():
         config = tmp_path / relative
