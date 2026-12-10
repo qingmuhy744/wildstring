@@ -41,3 +41,6 @@ local.properties
 # Manual benchmark reports and disposable fixtures
 /benchmarks/results/
 /benchmarks/fixture-*/
+
+# Cast bridge Rust build artifacts
+cast-bridge/target/
