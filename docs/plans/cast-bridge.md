@@ -1,0 +1,116 @@
+状态：已确认
+
+# WildString 轻量边缘投放核（cast-bridge）方案
+
+## 目标
+
+为 WildString 提供一个常驻局域网边缘节点的轻量远程投放守护进程（`wildstring-cast`），解耦自托管服务端、控制端（Web / Android）与局域网智能音箱之间的音频拉流和协议桥接：
+
+1. **脱离浏览器保持连接**：由局域网边缘核接管音箱发现、鉴权拉流、本地缓存与播放推进，避免合盖或切走 PWA 后断流，同时无需把 WildString 公网地址或私有鉴权令牌直接暴露给音箱。
+2. **双协议覆盖**：原生支持 **DLNA（UPnP AVTransport / RenderingControl）** 与 **AirPlay 2**，统一抽象为服务端可调度的投放设备列表。
+3. **极端轻量与双形态分发**：采用纯 Rust 核心（仅在 AirPlay 2 底层发送引擎通过清晰 trait 隔离静态链接的 `cliraop` C 库），同时提供：
+   - **静态 musl 二进制**：直接运行于 OpenWrt 等内存和存储受限的路由器/Linux 节点（目标二进制体积约 4–8 MB，常驻 RSS 约 10–25 MB）；
+   - **多架构 Docker 镜像**：`ghcr.io/qingmuhy744/wildstring-cast`（`linux/amd64` / `linux/arm64`），配合独立 compose 示例在 NAS、软路由或桌面容器环境中零依赖启动。
+4. **原生 WebSocket 全双工主从通道**：边缘核主动向 WildString 服务端发起原生 WebSocket 出站长连接，控制端仍复用现有 REST + SSE，不引入 Socket.IO 及其运行时栈。
+
+## 不碰的边界
+
+1. **只管远程投放，不替代本地播放**：Web、Android 本机播放与离线缓存链路保持不变；`wildstring-cast` 仅作为可选扩展组件存在，未部署时不影响现有任何端的核心播放与管理功能。
+2. **不把局域网广播协议塞进 Python 后端**：后端进程经常运行于容器桥接网络或公网反向代理之后，不直接承担 SSDP / mDNS 局域网组播发现与 RAOP / HAP 音频发包。
+3. **不把 OpenSSL 动态库或 FFmpeg 运行时作为边缘前置条件**：边缘端 TLS 统一使用 `rustls`，音频本地解码统一使用纯 Rust 的 `symphonia`，服务端按需复用的实时转码也仅走现有 HTTP 流接口。
+4. **不在路由器持久化闪存写入大缓存**：缓存严格限制在内存或 `/tmp` 临时文件系统并设置硬上限，绝不持续写入 OpenWrt `/overlay` 闪存。
+5. **不引入 Socket.IO，不在服务端存明文节点令牌**：控制与状态通道采用标准 RFC 6455 WebSocket，服务端数据库仅保存边缘节点令牌的 SHA-256 摘要，并支持单节点吊销与轮换。
+
+## 方案
+
+### 1. 仓库目录与 Crate 划分
+
+在主仓库根目录下新增子目录 `cast-bridge/` 作为独立 Cargo workspace，并与后端、Web 及部署清单协同：
+
+- `cast-bridge/Cargo.toml`：workspace 清单与共享依赖版本锁定（统一开启 `rustls`，禁用默认 `native-tls` / `openssl`）。
+- `cast-bridge/crates/cast-core/`：核心模型、配置加载、本地 HTTP 局域网代理、有界预缓冲缓存（内存 / `/tmp`）、与服务端的 WebSocket 长连接状态机、`command_id` 幂等校验与心跳管理。
+- `cast-bridge/crates/cast-dlna/`：SSDP 组播发现、XML 设备描述解析、DIDL-Lite 元数据构造、SOAP `AVTransport:1` / `RenderingControl:1` 控制与曲目推进调度。
+- `cast-bridge/crates/cast-airplay2/`：`mdns-sd` 设备发现与 TXT capabilities（`features` / `flags` / `pk`）解析、`AirPlaySender` trait 抽象、基于 `symphonia` 的纯 Rust PCM 解码流水线，以及封装 `cliraop`（AirPlay 2 / HAP 瞬态配对、NTP/PTP 时钟同步、封面与音量）的默认发送器实现。
+- `cast-bridge/crates/wildstring-cast/`：CLI 入口（`run`、`pair`、`discover`、`doctor`、`version`）、多接口绑定校验、优雅退出信号处理，以及 OpenWrt `procd` 初始化脚本与容器入口支持。
+- `backend/`：新增 Cast Node 认证与生命周期管理、`/api/cast/ws` 边缘节点 WebSocket Hub、设备状态聚合及控制端投放 REST + SSE 接口；`pyproject.toml` 补齐标准 `websockets` 依赖（不再依赖仅靠 ASGI 握手的隐式能力）。
+- `frontend/web/`：播放控制栏与设备选择器中集成远程投放设备列表、选定投屏与遥控进度/音量同步，并在无在线边缘节点时保持界面静默收起。
+- `deploy/compose.cast.yaml`：面向 Docker 部署的独立示例，明确声明 `network_mode: host`（确保 SSDP/mDNS 二层组播可达）与有界 `tmpfs` 缓存挂载。
+
+### 2. 系统架构与数据流
+
+```mermaid
+flowchart TB
+  Remote["Web / Android 控制端"] -->|REST POST 控制 / SSE 状态推送| Server["WildString Server (FastAPI + websockets Hub)"]
+  Edge["wildstring-cast 边缘核 (OpenWrt / Docker)"] -->|出站 WSS /api/cast/ws (Bearer Token)| Server
+  Edge -->|HTTP Range / AAC 流拉取| Server
+  Server -->|可选复用服务端实时转码| Transcode["现有播放与转码链路"]
+  Edge --> Cache["有界预缓冲 (内存 / /tmp, 默认 64 MB)"]
+  Cache -->|本地局域网 HTTP 代理 (无服务端鉴权头)| Dlna["DLNA 音箱 (SSDP + SOAP AVTransport)"]
+  Cache -->|symphonia PCM 解码 + cliraop 发送| Ap2["AirPlay 2 音箱 (mDNS + HAP / RTSP)"]
+```
+
+1. **控制面（双向原生 WebSocket）**：
+   - `wildstring-cast` 启动后主动向配置的服务器地址发起 `wss://<server>/api/cast/ws` 连接，携带 `Authorization: Bearer <cast_node_token>`，由 `tokio-tungstenite` + `rustls` 维护单条长连接。
+   - **边缘 → 服务端**：上报节点在线状态与能力清单、当前局域网发现的 DLNA / AirPlay 2 设备快照、实时播放进度/状态（`playing` / `paused` / `buffering` / `stopped` / `error`）与音量。
+   - **服务端 → 边缘**：下发带单调递增 `command_id` 的投放指令（`play_queue`、`seek`、`pause`、`resume`、`next`、`previous`、`set_volume`、`stop`、`refresh_devices`），边缘端记录最近已执行 `command_id` 实现断线重连幂等，并通过协议级 Ping/Pong 配合应用层心跳快速探测半开连接、以指数退避重连。
+   - 控制端（Web / Android）仍走既有 REST `POST` 发起指令与 `SSE` 订阅投放状态，不要求浏览器直接连接局域网音箱。
+2. **数据面（局域网隔离拉流与缓存）**：
+   - 播放指令中服务端仅下发真实 `track_id` 与必要元数据，不把用户主会话 Cookie 或长期凭证发给音箱；`wildstring-cast` 复用自身节点令牌向 WildString 拉取音频流（直出原始文件或按设备能力参数请求服务端转码，具体策略复用 [AAC 实时转码与缓存设计](../architecture/playback-transcoding.md)）。
+   - 拉取的音频进入有界预缓冲（默认上限 `64 MB`，可配置纯内存或写入 `/tmp/wildstring-cast-cache`），并在播放切换或停止时立刻驱逐旧分片。
+
+### 3. DLNA 与 AirPlay 2 协议关键设计
+
+1. **DLNA 模块（`cast-dlna`）**：
+   - 支持 `--interface <lan_iface>` 显式绑定局域网接口发送 `M-SEARCH` 与监听组播 `NOTIFY`，避免误发向 WAN 口或虚拟网桥；仅筛选并标准化 `urn:schemas-upnp-org:device:MediaRenderer:1` 设备。
+   - 为每台 DLNA 音箱构造指向 `wildstring-cast` 本地临时局域网 HTTP 代理端口的唯一随机路径（如 `http://<lan_ip>:<port>/stream/<session_token>`），仅允许对应会话拉流且不包含任何 WildString 服务端凭据或公网域名。
+   - 构造规范的 `DIDL-Lite` 元数据（标题、艺人、专辑、时长与 MIME/DLNA profile），优先探测并利用 `SetNextAVTransportURI` 实现无缝切歌；对不支持预载下一首的音箱，由本地状态轮询 / `STOPPED` 事件触发精确推进。
+2. **AirPlay 2 模块（`cast-airplay2`）**：
+   - 通过纯 Rust `mdns-sd` 持续监听 `_airplay._tcp.local.`（并交叉核对 `_raop._tcp.local.`），解析 TXT 记录中的 `features` 位掩码、设备型号、`pk` 与鉴权要求，过滤不兼容或需密码锁定的异常状态并向控制端给出明确错误原因。
+   - 通过 `AirPlaySender` trait 隔离发送引擎，当前采用 `symphonia` 将服务端返回的 MP3 / FLAC / ALAC / AAC 音频实时解码为标准 PCM，再喂给静态编译并链接的 `cliraop`（C 实现）完成 AirPlay 2 / HAP 瞬态配对、NTP/PTP 时钟同步、加密帧传输、封面元数据（DMAP/artwork）与音量控制；后续若有成熟的纯 Rust AirPlay 2 sender crate，可在不改 `cast-core` 的前提下直接替换该 trait 实现。
+
+### 4. 安全、配对与 OpenWrt / Docker 交付形态
+
+1. **节点授权与配对**：
+   - 管理员在 Web 设置中生成一次性或可吊销的 Cast Node Token（携带可见前缀便于识别，服务端仅持久化 `SHA-256` 哈希、节点名称、权限范围与最后心跳时间；仅限调用投放相关只读曲目元信息与受控音频流接口）。
+   - `wildstring-cast pair` 支持向导式写入配置并校验接口绑定、服务器连通性与本地权限；配置文件默认权限 `0600`，日志绝不打印完整令牌。
+2. **静态二进制与 OpenWrt 运行时**：
+   - 通过 `cargo-zigbuild` 交叉编译静态链接 `musl` 产物：`aarch64-unknown-linux-musl`、`x86_64-unknown-linux-musl`、`armv7-unknown-linux-musleabihf`，随 GitHub Release 发布并附带 SHA-256 校验文件。
+   - 仓库随附标准 OpenWrt `procd` 服务脚本（`/etc/init.d/wildstring-cast`）与最小配置模板，强制 `--cache-dir /tmp/wildstring-cast`、`--max-cache-mb 64` 与崩溃自动拉起，不触碰路由器持久化闪存。
+3. **多架构 Docker 分发**：
+   - 构建最小化多架构容器镜像（`linux/amd64`、`linux/arm64`），推荐基于 `scratch` 或轻量运行基座打包静态二进制与 CA 根证书；提供 `deploy/compose.cast.yaml`，显式注明必须使用 `network_mode: host` 才能正常接收局域网 SSDP 与 mDNS 组播。
+
+### 5. 分阶段推进路线
+
+| 阶段 | 核心内容 | 完成标志 |
+| --- | --- | --- |
+| Phase 0（真机协议摸底） | 先基于 `cast-bridge/` 的轻量探针在目标 OpenWrt ARM64 路由器上对 **漫步者 S260（Edifier S260）** 做一次实测抓包/探测，验证同一局域网下的 DLNA `MediaRenderer` SOAP 支持细节与 AirPlay 2 `_airplay._tcp` TXT capabilities / 瞬态配对能力 | 确认 S260 的实际编码兼容矩阵、DIDL-Lite 字段敏感点与 AirPlay 2 配对握手参数 |
+| Phase 1（`cast-core` + `cast-dlna`） | 完成 Cargo workspace、配置与 `rustls` 客户端、有界缓存、本地 HTTP 局域网代理与完整 DLNA 发现/控制/切歌闭环，并先用 CLI 在漫步者 S260 跑通播放、暂停、拖拽与切歌 | `cast-dlna` 单元测试通过；OpenWrt ARM64 真机连续播放无 OOM、切歌与音量控制正常 |
+| Phase 2（`cast-airplay2`） | 接入 `mdns-sd` 发现、`symphonia` PCM 解码与 `AirPlaySender` (`cliraop`) 封装，跑通漫步者 S260 AirPlay 2 投放、时钟同步与音量控制 | AirPlay 2 发现、瞬态配对、连续播放与暂停恢复在 S260 上验证通过 |
+| Phase 3（服务端 Cast Hub 与协议契约） | 补齐结构化数据库表（按 additive migration 增量扩展，表结构与版本号以后端代码常量为准）、`websockets` 依赖、`/api/cast/ws` 双向通道、节点配对与吊销 API、控制端 REST + SSE 接口，并沉淀接口契约文档 | 后端单测、WebSocket 重连/幂等测试及 `make check` 全绿 |
+| Phase 4（Web 遥控交互与边界状态） | 在 Web 播放器接入投放设备列表、选定投屏与遥控进度/音量反馈；补齐无节点、节点离线、音箱掉线与配对失败的平静错误提示 | 受影响 Playwright 桌面与手机冒烟测试及浅深主题视觉验收通过 |
+| Phase 5（CI/Release 与文档收口） | 接入 CI 交叉编译 `musl` 与多架构 Docker 构建发布流程，同步更新 [产品范围](../product/scope.md) 与 [开发与本地部署](../development.md) 入口文档 | `make ci` 全量通过；二进制与容器产物可复现构建与启动 |
+
+## 验收（按 AGENTS.md §3 定级）
+
+本方案文档 PR 本身仅涉及方案定稿（按 [AGENTS.md](../../AGENTS.md) §3 属于 **L0**，需执行 `make check` 验证链接与文档状态校验全绿）。后续进入代码落地后按 **L3（跨端改动）** 分层验收：
+
+1. **L0 / CI 静态检查与自动化单测**：
+   - `make check` 全绿（含 `scripts/check_docs.py`、Python `Ruff` + `Bandit`、`frontend/web` 类型检查与构建检查）。
+   - Rust 侧补充 `cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`。
+   - 服务端补充 Cast Node token SHA-256 存储、权限边界（节点令牌不可访问管理员/用户隐私接口）、WebSocket `command_id` 幂等、断线状态回落与 SSE 推送测试。
+2. **Web UI 视觉与端到端验收（Phase 4 起）**：
+   - 跑通 `make test-affected` 与桌面浅/深主题截图验收（加上触及播放器底部控制栏时的 390px 窄屏抽检），覆盖无边缘节点、节点在线无音箱、音箱播放中、音箱离线报错等全部边界状态。
+3. **OpenWrt ARM64 真机与容器验收（Phase 0 / 1 / 2 / 5）**：
+   - 在 ARM64 OpenWrt 实机上运行静态 `musl` 二进制投放至 **漫步者 S260（Edifier S260）**，分别验证 DLNA 与 AirPlay 2 两条链路：发现耗时、起播延迟、连续切歌（3 首以上）、Seek 拖拽、音量调节、合盖/断开 Web 控制端后独立续播、断网重连及 `/overlay` 零写入与 RSS 内存占用记录。
+   - 在 `linux/amd64` 与 `linux/arm64` 主机上验证 `deploy/compose.cast.yaml` 容器镜像启动与局域网组播发现。
+
+## 风险与回滚
+
+- 修改产品规则前，先用 `git grep` 查找断言旧规则的所有测试（含 JVM、设备与其他受影响客户端），列出需要更新的断言及回归入口，再修改实现。
+- **风险与缓解**：
+  1. **AirPlay 2 音箱固件差异与配对模式分化**：部分音箱可能要求 Pin 码或私有加密特性导致瞬态配对失败。缓解：Phase 0 先实测 **漫步者 S260（Edifier S260）** 暴露的 `_airplay._tcp` TXT `features` 与 `flags`，`AirPlaySender` trait 先稳妥覆盖无密码/瞬态配对并清晰上报不支持的认证提示；同期已有 DLNA 作为零配对兜底通道。
+  2. **交叉编译 C 依赖（`cliraop`）与静态 `musl` 符号兼容**：`cliraop` 若携带额外音频/加密 C 依赖容易在 `aarch64-musl` 下编译失败或拉入 GPL/OpenSSL。缓解：使用 `cargo-zigbuild` 统一工具链并在 `cast-airplay2/build.rs` 严控编译参数与依赖裁剪；仅保留经过验证的最小 C 发送核心，且在 Phase 0 即打通 ARM64 musl 交叉构建验证。
+  3. **局域网多网卡与容器网络误配置**：路由器同时存在 `wan`、`br-lan`、WireGuard/Tailscale 等虚拟网卡，或 Docker 未开 `network_mode: host` 会导致发现不到任何音箱。缓解：提供明确的 `--interface` 绑定与 `wildstring-cast doctor` 自检命令，直接诊断组播路由与端口监听问题并给出平静清晰的修复指引。
+  4. **OpenWrt 闪存误写入**：若缓存路径配置不当会损耗路由器闪存寿命。缓解：默认缓存目录强制使用内存或 `/tmp` 且要求显式参数才能改写磁盘路径，同时限制最大缓存体积。
+- **回滚策略**：
+  - 边缘核作为独立子目录 `cast-bridge/` 与独立容器/二进制运行，未开启时不挂载任何路由或前端强制依赖；服务端可通过特性开关或直接吊销所有 Cast Node Token 即刻停用全部投放通道，数据结构仅做向后兼容的增量建表，回滚无需改动既有曲库或播放核心表结构。
