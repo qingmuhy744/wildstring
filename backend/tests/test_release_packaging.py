@@ -92,23 +92,34 @@ def test_android_package_checks_build_number_and_mapping(monkeypatch, tmp_path):
 
 def test_release_checks_actual_apk_and_app(monkeypatch, tmp_path):
     monkeypatch.setattr(package_release, "ROOT", tmp_path)
-    monkeypatch.setenv("ANDROID_HOME", "/sdk")
+    tools = tmp_path / "sdk/build-tools/36.1.0"
+    tools.mkdir(parents=True)
+    (tools / "aapt2").touch()
+    monkeypatch.setenv("ANDROID_HOME", str(tmp_path / "sdk"))
     monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "149")
     (tmp_path / "backend").mkdir()
-    (tmp_path / "backend/pyproject.toml").write_text('[project]\nversion = "1.0.0"\n')
+    (tmp_path / "backend/pyproject.toml").write_text('[project]\nversion = "1.0.0rc1"\n')
     (tmp_path / "frontend/web").mkdir(parents=True)
-    (tmp_path / "frontend/web/package.json").write_text('{"version": "1.0.0"}')
+    (tmp_path / "frontend/web/package.json").write_text('{"version": "1.0.0-rc.1"}')
     android = tmp_path / package_release.ANDROID_CONFIG
     android.parent.mkdir(parents=True)
-    android.write_text('versionName = "1.0.0"\nversionCode = 71\n')
+    android.write_text('versionName = "1.0.0-rc.1"\nversionCode = buildNumber\n')
     for path in package_release.APPLE_CONFIGS.values():
         config = tmp_path / path
         config.parent.mkdir(parents=True)
-        config.write_text('MARKETING_VERSION: "1.0.0"\nCURRENT_PROJECT_VERSION: "80"\n')
+        config.write_text(
+            'MARKETING_VERSION: "1.0.0"\nCURRENT_PROJECT_VERSION: "${WILDSTRING_BUILD_NUMBER}"\n'
+        )
     app = tmp_path / "WildString.app/Contents"
     app.mkdir(parents=True)
     (app / "Info.plist").write_bytes(
-        plistlib.dumps({"CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "80"})
+        plistlib.dumps(
+            {
+                "CFBundleShortVersionString": "1.0.0",
+                "CFBundleVersion": "150",
+                "WILDSTRING_RELEASE_VERSION": "1.0.0-rc.1",
+            }
+        )
     )
     monkeypatch.setattr(
         sys,
@@ -116,7 +127,7 @@ def test_release_checks_actual_apk_and_app(monkeypatch, tmp_path):
         [
             "package_release.py",
             "--tag",
-            "v1.0.0",
+            "v1.0.0-rc.1",
             "--check-only",
             "--apk",
             "signed.apk",
@@ -126,17 +137,22 @@ def test_release_checks_actual_apk_and_app(monkeypatch, tmp_path):
             "150",
         ],
     )
-    monkeypatch.setattr(
-        package_release.subprocess,
-        "check_output",
-        lambda *a, **kw: (
-            "package: name='com.wildstring.app' versionCode='71' versionName='1.0.0'\n"
-        ),
-    )
+
+    def badging(command, **kwargs):
+        assert command == [str(tools / "aapt2"), "dump", "badging", "signed.apk"]
+        return "package: name='com.wildstring.app' versionCode='150' versionName='1.0.0-rc.1'\n"
+
+    monkeypatch.setattr(package_release.subprocess, "check_output", badging)
     package_release.main()
     assert package_release.os.environ["WILDSTRING_BUILD_NUMBER"] == "150"
     (app / "Info.plist").write_bytes(
-        plistlib.dumps({"CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "79"})
+        plistlib.dumps(
+            {
+                "CFBundleShortVersionString": "1.0.0",
+                "CFBundleVersion": "149",
+                "WILDSTRING_RELEASE_VERSION": "1.0.0-rc.1",
+            }
+        )
     )
     with pytest.raises(SystemExit):
         package_release.main()
@@ -144,7 +160,7 @@ def test_release_checks_actual_apk_and_app(monkeypatch, tmp_path):
         package_release.subprocess,
         "check_output",
         lambda *a, **kw: (
-            "package: name='com.wildstring.app' versionCode='70' versionName='1.0.0'\n"
+            "package: name='com.wildstring.app' versionCode='149' versionName='1.0.0-rc.1'\n"
         ),
     )
     with pytest.raises(SystemExit):

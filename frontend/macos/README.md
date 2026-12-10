@@ -98,7 +98,7 @@ make ios-test
 make macos-test
 ```
 
-DMG 在 `artifacts/WildString-macOS.dmg`。GitHub Actions 的 macOS 工作流会在相关路径变更时编译并上传 DMG；发版时挂到 Release。
+DMG 在 `artifacts/wildstring-macos-<version>.dmg`；版本和构建号使用[发布构建身份](../../docs/releasing.md#版本要求与签名)。GitHub Actions 的 macOS 工作流会在相关路径变更时编译并上传 DMG；发版时挂到 Release。
 
 有付费开发者账号时，在仓库 Secrets 中配置后才会签名和公证：
 

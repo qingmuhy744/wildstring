@@ -32,7 +32,13 @@ data class ProfileUpdate(
 )
 data class PreferencesUpdate(val language: String)
 data class ServerInfo(val instance_id: String, val name: String, val connection_policy: String)
-data class AuthStatus(val configured: Boolean, val authenticated: Boolean, val user: Account? = null, val version: String? = null, val server: ServerInfo? = null)
+data class ServerBuild(
+    @SerializedName("build_number") val buildNumber: Int? = null,
+    @SerializedName("commit_sha") val commitSha: String? = null,
+    @SerializedName("commit_time") val commitTime: String? = null,
+    val dirty: Boolean? = null,
+)
+data class AuthStatus(val configured: Boolean, val authenticated: Boolean, val user: Account? = null, val version: String? = null, val server: ServerInfo? = null, val build: ServerBuild? = null)
 data class PasswordChange(@SerializedName("current_password") val currentPassword: String, @SerializedName("new_password") val newPassword: String)
 data class LoginRequest(val username: String, val password: String)
 data class Track(

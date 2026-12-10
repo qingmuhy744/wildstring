@@ -4,6 +4,9 @@
 
 ## [未发布]
 
+- Web、Android、macOS 和 iOS 的关于页显示版本与构建号、UTC 提交时间，并可复制完整提交哈希。Web 与 Android 分别列出客户端和服务端信息，Android 崩溃报告也会记录构建身份。
+- macOS 预发布版本可识别同一主、次及补丁版本的稳定更新。新的 DMG 文件名包含发布版本，Homebrew 继续兼容旧文件名。
+
 ## [0.9.0-alpha.5]
 
 - Android 新增 `Stable / Beta / Alpha` 更新频道选择与连接页未登录「应用更新」入口，按已安装版本自动选定默认频道并支持本机保存，独立直连 GitHub Releases 检查更新，保留官方资产、SHA-256、包名、签名与版本校验。

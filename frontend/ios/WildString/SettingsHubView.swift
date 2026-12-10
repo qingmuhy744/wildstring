@@ -1,9 +1,10 @@
 import CoreNetwork
 import CorePlayback
 import SwiftUI
+import UIKit
 
 enum SettingsCategory: String, CaseIterable {
-    case profile, playback, podcast, appearance, storage, assistant, server
+    case profile, playback, podcast, appearance, storage, assistant, server, about
 
     var label: String { L10n("consumer.settings.\(rawValue)") }
 
@@ -16,6 +17,7 @@ enum SettingsCategory: String, CaseIterable {
         case .storage: "internaldrive"
         case .assistant: "bubble.left"
         case .server: "server.rack"
+        case .about: "info.circle"
         }
     }
 }
@@ -30,6 +32,7 @@ struct SettingsHubView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selected: SettingsCategory?
     @State private var showingMusicPreferences = false
+    @State private var commitCopied = false
 
     var body: some View {
         NavigationSplitView {
@@ -65,6 +68,24 @@ struct SettingsHubView: View {
 
     @ViewBuilder private func categoryContent(_ category: SettingsCategory) -> some View {
         switch category {
+        case .about:
+            List {
+                LabeledContent(L10n("buildIdentity.version"), value: BuildIdentity.current.displayVersion ?? L10n("buildIdentity.unknown"))
+                    .monospacedDigit()
+                LabeledContent(L10n("buildIdentity.commitTime"), value: BuildIdentity.current.commitTime ?? L10n("buildIdentity.unknown"))
+                    .monospacedDigit()
+                Section(L10n("buildIdentity.commitHash")) {
+                    if let sha = BuildIdentity.current.commitSHA {
+                        Text(sha).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                        Button(commitCopied ? L10n("buildIdentity.copied") : L10n("buildIdentity.copy")) {
+                            UIPasteboard.general.string = sha
+                            commitCopied = true
+                        }
+                    } else {
+                        Text(L10n("buildIdentity.unknown"))
+                    }
+                }
+            }.navigationTitle(category.label)
         case .profile:
             List {
                 NavigationLink(L10n("consumer.profile")) { AccountProfileView(client: client) }

@@ -31,8 +31,6 @@ jobs:
       commit_sha: ${{ steps.identity.outputs.commit_sha }}
       commit_time: ${{ steps.identity.outputs.commit_time }}
       dirty: ${{ steps.identity.outputs.dirty }}
-      android_build_number: ${{ steps.native.outputs.android }}
-      macos_build_number: ${{ steps.native.outputs.macos }}
       run_android_emulator: ${{ steps.scope.outputs.run_android_emulator }}
       run_ci_verify: ${{ steps.scope.outputs.run_ci_verify }}
     steps:
@@ -44,23 +42,6 @@ jobs:
       - name: Resolve build identity
         id: identity
         run: python3 scripts/build_identity.py --strict --github-output >> "$GITHUB_OUTPUT"
-      - name: Resolve native build numbers during migration
-        id: native
-        env:
-          BUILD_NUMBER: ${{ steps.identity.outputs.build_number }}
-        run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, "scripts")
-          from package_release import ANDROID_CONFIG, APPLE_CONFIGS, native_build_number
-          for name, path, setting in (
-              ("android", ANDROID_CONFIG, "versionCode"),
-              ("macos", APPLE_CONFIGS["macOS"], "CURRENT_PROJECT_VERSION"),
-          ):
-              number = native_build_number(Path(path).read_text(), setting, os.environ["BUILD_NUMBER"])
-              print(f"{name}={number}")
-          PY
       - name: Verify versions and main ancestry
         env:
           WILDSTRING_BUILD_NUMBER: ${{ steps.identity.outputs.build_number }}
@@ -126,7 +107,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_SIGNING_CERT_SHA256: ${{ secrets.ANDROID_SIGNING_CERT_SHA256 }}
-          WILDSTRING_BUILD_NUMBER: ${{ needs.source.outputs.android_build_number }}
+          WILDSTRING_BUILD_NUMBER: ${{ needs.source.outputs.build_number }}
           WILDSTRING_COMMIT_SHA: ${{ needs.source.outputs.commit_sha }}
           WILDSTRING_COMMIT_TIME: ${{ needs.source.outputs.commit_time }}
           WILDSTRING_DIRTY: ${{ needs.source.outputs.dirty }}
@@ -208,13 +189,20 @@ jobs:
     timeout-minutes: 45
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
+      WILDSTRING_RELEASE_VERSION: ${{ needs.source.outputs.version }}
+      WILDSTRING_BUILD_NUMBER: ${{ needs.source.outputs.build_number }}
+      WILDSTRING_COMMIT_SHA: ${{ needs.source.outputs.commit_sha }}
+      WILDSTRING_COMMIT_TIME: ${{ needs.source.outputs.commit_time }}
+      WILDSTRING_DIRTY: ${{ needs.source.outputs.dirty }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.ref_name }}
           persist-credentials: false
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen and the build identity interpreter
+        run: |
+          brew install xcodegen python@3.12
+          echo "$(brew --prefix python@3.12)/libexec/bin" >> "$GITHUB_PATH"
       - name: Verify Apple clients
         run: make ios-test ios-build macos-test
       - name: Build and pack a DMG
@@ -226,11 +214,6 @@ jobs:
           APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
           APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WILDSTRING_RELEASE_VERSION: ${{ needs.source.outputs.version }}
-          WILDSTRING_BUILD_NUMBER: ${{ needs.source.outputs.macos_build_number }}
-          WILDSTRING_COMMIT_SHA: ${{ needs.source.outputs.commit_sha }}
-          WILDSTRING_COMMIT_TIME: ${{ needs.source.outputs.commit_time }}
-          WILDSTRING_DIRTY: ${{ needs.source.outputs.dirty }}
         run: |
           make macos-dmg
           MOUNT="$RUNNER_TEMP/wildstring-dmg"
@@ -351,8 +334,6 @@ jobs:
           BUILD_NUMBER: ${{ needs.source.outputs.build_number }}
           COMMIT_SHA: ${{ needs.source.outputs.commit_sha }}
           COMMIT_TIME: ${{ needs.source.outputs.commit_time }}
-          ANDROID_BUILD_NUMBER: ${{ needs.source.outputs.android_build_number }}
-          MACOS_BUILD_NUMBER: ${{ needs.source.outputs.macos_build_number }}
           MACOS_SIGNING: ${{ needs.macos.outputs.signing }}
           MACOS_NOTARIZATION: ${{ needs.macos.outputs.notarization }}
         run: |
@@ -361,7 +342,7 @@ jobs:
           printf '\n容器镜像：`%s:%s`\n\n镜像摘要：`%s`\n' "$IMAGE" "$RELEASE_TAG" "$IMAGE_DIGEST" >> "$RUNNER_TEMP/release-notes.md"
           APK_SHA=$(sha256sum artifacts/release/*.apk | cut -d' ' -f1)
           MAPPING_SHA=$(sha256sum artifacts/release/*mapping.txt | cut -d' ' -f1)
-          printf '\nCommit SHA: `%s`\n\nCommit Time (UTC): `%s`\n\nBuild number: `%s`\n\nAndroid versionCode: `%s`\n\nmacOS build: `%s`\n\nAPK SHA-256: `%s`\n\nMapping SHA-256: `%s`\n' "$COMMIT_SHA" "$COMMIT_TIME" "$BUILD_NUMBER" "$ANDROID_BUILD_NUMBER" "$MACOS_BUILD_NUMBER" "$APK_SHA" "$MAPPING_SHA" >> "$RUNNER_TEMP/release-notes.md"
+          printf '\nCommit SHA: `%s`\n\nCommit Time (UTC): `%s`\n\nBuild number: `%s`\n\nAPK SHA-256: `%s`\n\nMapping SHA-256: `%s`\n' "$COMMIT_SHA" "$COMMIT_TIME" "$BUILD_NUMBER" "$APK_SHA" "$MAPPING_SHA" >> "$RUNNER_TEMP/release-notes.md"
           printf '\nmacOS signing: `%s`\n\nmacOS notarization: `%s`\n' "$MACOS_SIGNING" "$MACOS_NOTARIZATION" >> "$RUNNER_TEMP/release-notes.md"
           PRERELEASE=()
           if [[ "$RELEASE_TAG" == *-* ]]; then PRERELEASE+=(--prerelease); fi

@@ -143,6 +143,7 @@ def test_an_unreadable_diff_runs_everything(monkeypatch, capsys):
     ("path", "expected"),
     [
         ("frontend/web/package-lock.json", {"web", "container"}),
+        ("frontend/web/package.json", {"web", "container", "macos", "ios"}),
         ("frontend/apple-shared/ServerRoutesEditor.swift", {"macos", "ios"}),
         ("frontend/ios/WildString/Player.swift", {"ios"}),
         ("frontend/macos/WildStringMac/Player.swift", {"macos"}),

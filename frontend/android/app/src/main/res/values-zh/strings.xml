@@ -155,7 +155,11 @@
     <string name="cache_limit_value">%1$s · 已用 %2$s MB</string>
     <string name="settings_group_about">关于</string>
     <string name="brand_name">撒野</string>
-    <string name="about_version">WildString · 客户端 v%1$s</string>
+    <string name="about_client">客户端</string>
+    <string name="about_server">服务端</string>
+    <string name="about_commit_time">提交时间（UTC）：%1$s</string>
+    <string name="about_commit_hash">提交哈希 · 点击复制</string>
+    <string name="about_hash_copied">提交哈希已复制</string>
     <string name="about_server_version"> · 服务端 v%1$s</string>
     <string name="logout">退出登录</string>
     <string name="logout_title">退出当前服务器？</string>

@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.view.KeyEvent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonParser
@@ -35,7 +36,7 @@ class SettingsExperienceTest {
                     fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
                     return when {
                         path.endsWith("/auth/login") -> json(account()).setHeader("Set-Cookie", "wildstring_session=settings-test; Path=/; Max-Age=3600; HttpOnly")
-                        path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":true,"user":${account()},"version":"0.8.2"}""")
+                        path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":true,"user":${account()},"version":"0.8.2","build":{"build_number":91,"commit_sha":"0123456789abcdef0123456789abcdef01234567","commit_time":"2026-11-07T02:00:00Z","dirty":true}}""")
                         path.endsWith("/auth/preferences") -> {
                             language = JsonParser.parseString(request.body.readUtf8()).asJsonObject.get("language").asString
                             json(account())
@@ -82,6 +83,34 @@ class SettingsExperienceTest {
         File(root).mkdirs()
         File(root, name).outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
         screenshot.recycle()
+    }
+
+    @Test fun aboutShowsAndCopiesBuildIdentity() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                settings()
+                category("about")
+                compose.onNodeWithText("${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}" + if (BuildConfig.BUILD_DIRTY) " dirty" else "").performScrollTo().assertIsDisplayed()
+                capture("settings-about-client.png")
+                compose.onNodeWithText("0.8.2+91 dirty").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithText("Commit time (UTC): 2026-11-07T02:00:00Z").performScrollTo().assertIsDisplayed()
+                val serverSha = "0123456789abcdef0123456789abcdef01234567"
+                compose.onNodeWithTag("about-hash-Server").performScrollTo().assertHasClickAction().assertHeightIsAtLeast(48.dp)
+                compose.onNodeWithText(serverSha).assertIsDisplayed()
+                capture("settings-about-server.png")
+                val label = hasText(uiString(R.string.about_commit_hash)) and hasAnyAncestor(hasTestTag("about-hash-Server"))
+                compose.onNode(label, useUnmergedTree = true).performTouchInput { click() }
+                compose.onNodeWithText("Commit hash copied").assertIsDisplayed()
+                val clipboard = compose.activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                assertEquals(serverSha, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+                capture("settings-about-copied.png")
+                if (BuildConfig.GIT_SHA.isNotBlank()) {
+                    compose.onNodeWithText(BuildConfig.GIT_SHA, useUnmergedTree = true).performScrollTo().performTouchInput { click() }
+                    assertEquals(BuildConfig.GIT_SHA, clipboard.primaryClip?.getItemAt(0)?.text.toString())
+                }
+            } finally { runBlocking { vm.logout().join() } }
+        }
     }
 
     @Test fun assistantSettingsStayInPreferencesAndChatUsesItsOwnDestination() {

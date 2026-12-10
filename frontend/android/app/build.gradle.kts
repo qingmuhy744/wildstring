@@ -1,9 +1,47 @@
+import java.io.File
+import java.time.OffsetDateTime
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
 }
+// Gradle tracks exec output and environment providers as configuration-cache inputs.
+val repositoryRoot = rootProject.projectDir.resolve("../..")
+val gitExecutable by lazy {
+    providers.environmentVariable("PATH").orNull.orEmpty().split(File.pathSeparator)
+        .map { File(it, if (System.getProperty("os.name").startsWith("Windows")) "git.exe" else "git") }
+        .firstOrNull { it.isFile && it.canExecute() }
+}
+fun git(vararg args: String): String? {
+    if (!repositoryRoot.resolve(".git").exists()) return null
+    val executable = gitExecutable ?: return null
+    val result = providers.exec {
+        workingDir(repositoryRoot)
+        commandLine(executable.absolutePath, *args)
+        isIgnoreExitValue = true
+    }
+    return if (result.result.get().exitValue == 0) result.standardOutput.asText.get().trim() else null
+}
+fun identity(name: String): String? = providers.environmentVariable(name)
+    .orElse(providers.gradleProperty(name)).orNull
+
+val completeHistory by lazy { git("rev-parse", "--is-shallow-repository") == "false" }
+val buildNumber = identity("WILDSTRING_BUILD_NUMBER")?.let {
+    require(it.toIntOrNull() != null && it.toInt() > 0) { "Invalid WILDSTRING_BUILD_NUMBER" }
+    it.toInt()
+} ?: (if (completeHistory) git("rev-list", "--count", "HEAD")?.toIntOrNull() else null) ?: 70
+val gitSha = (identity("WILDSTRING_COMMIT_SHA") ?: git("rev-parse", "HEAD")).orEmpty()
+require(gitSha.isEmpty() || gitSha.matches(Regex("[a-fA-F0-9]{40}"))) { "Invalid WILDSTRING_COMMIT_SHA" }
+val commitTime = (identity("WILDSTRING_COMMIT_TIME") ?: git("show", "-s", "--format=%cI", "HEAD"))
+    ?.let { OffsetDateTime.parse(it).toInstant().toString() }.orEmpty()
+val buildDirty = identity("WILDSTRING_DIRTY")?.let {
+    require(it.lowercase() in setOf("true", "false", "1", "0")) { "Invalid WILDSTRING_DIRTY" }
+    it == "1" || it.equals("true", ignoreCase = true)
+} ?: (git("status", "--porcelain", "--", ".", ":(exclude).env*", ":(exclude)**/.env*")?.isNotEmpty() == true)
+fun buildStringLiteral(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 val robolectricSdk = configurations.create("robolectricSdk") {
     isCanBeConsumed = false
     isTransitive = false
@@ -17,8 +55,11 @@ android {
         manifestPlaceholders["appName"] = "撒野"
         minSdk = 26
         targetSdk = 36
-        versionCode = 70
+        versionCode = buildNumber
         versionName = "0.9.0-alpha.5"
+        buildConfigField("String", "GIT_SHA", buildStringLiteral(gitSha))
+        buildConfigField("String", "COMMIT_TIME", buildStringLiteral(commitTime))
+        buildConfigField("boolean", "BUILD_DIRTY", buildDirty.toString())
         testInstrumentationRunner = "com.wildstring.app.WildStringTestRunner"
     }
     val signingValues = listOf("ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")

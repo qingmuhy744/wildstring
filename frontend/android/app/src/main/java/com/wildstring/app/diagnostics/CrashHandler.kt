@@ -166,6 +166,9 @@ object CrashHandler {
             versionName = BuildConfig.VERSION_NAME,
             versionCode = BuildConfig.VERSION_CODE,
             buildType = BuildConfig.BUILD_TYPE,
+            gitSha = BuildConfig.GIT_SHA,
+            commitTime = BuildConfig.COMMIT_TIME,
+            buildDirty = BuildConfig.BUILD_DIRTY,
             device = "${Build.MANUFACTURER} ${Build.MODEL} (${Build.PRODUCT})",
             os = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
             abis = Build.SUPPORTED_ABIS.joinToString(", "),
@@ -187,6 +190,9 @@ object CrashHandler {
         versionName: String,
         versionCode: Int,
         buildType: String,
+        gitSha: String,
+        commitTime: String,
+        buildDirty: Boolean,
         device: String,
         os: String,
         abis: String,
@@ -212,6 +218,9 @@ object CrashHandler {
             appendLine("Package: $packageName")
             appendLine("Version: $versionName ($versionCode)")
             appendLine("Build Type: $buildType")
+            appendLine("Commit Hash: $gitSha")
+            appendLine("Commit Time (UTC): $commitTime")
+            appendLine("Build Dirty: $buildDirty")
             appendLine("Device: $device")
             appendLine("Android: $os")
             appendLine("ABIs: $abis")

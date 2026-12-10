@@ -65,15 +65,27 @@ public enum MacUpdateError: LocalizedError, Equatable {
     }
 }
 
-public struct MacVersion: Equatable, Sendable {
+public struct MacVersion: Equatable, Comparable, Sendable {
     public let major: Int
     public let minor: Int
     public let patch: Int
+    public let stage: Int
+    public let stageNumber: Int
 
-    public init(_ major: Int, _ minor: Int, _ patch: Int) {
+    public init(_ major: Int, _ minor: Int, _ patch: Int, stage: Int = 4, stageNumber: Int = 0) {
         self.major = major
         self.minor = minor
         self.patch = patch
+        self.stage = stage
+        self.stageNumber = stageNumber
+    }
+
+    public static func < (lhs: MacVersion, rhs: MacVersion) -> Bool {
+        if lhs.major != rhs.major { return lhs.major < rhs.major }
+        if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
+        if lhs.patch != rhs.patch { return lhs.patch < rhs.patch }
+        if lhs.stage != rhs.stage { return lhs.stage < rhs.stage }
+        return lhs.stageNumber < rhs.stageNumber
     }
 }
 
@@ -84,21 +96,23 @@ public enum MacUpdatePolicy {
     public static func parseVersion(_ string: String) -> MacVersion? {
         let cleaned = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let versionString = cleaned.hasPrefix("v") ? String(cleaned.dropFirst()) : cleaned
-        let components = versionString.split(separator: ".")
-        guard components.count == 3,
-              let major = Int(components[0]), major >= 0,
-              let minor = Int(components[1]), minor >= 0,
-              let patch = Int(components[2]), patch >= 0 else {
+        let pattern = #"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(dev|alpha|beta|rc)\.(0|[1-9][0-9]*))?$"#
+        guard let match = versionString.range(of: pattern, options: .regularExpression), match == versionString.startIndex..<versionString.endIndex else {
             return nil
         }
-        return MacVersion(major, minor, patch)
+        let parts = versionString.split(separator: "-", maxSplits: 1)
+        let numbers = parts[0].split(separator: ".")
+        guard let major = Int(numbers[0]), let minor = Int(numbers[1]), let patch = Int(numbers[2]) else { return nil }
+        guard parts.count == 2 else { return MacVersion(major, minor, patch) }
+        let prerelease = parts[1].split(separator: ".")
+        guard let number = Int(prerelease[1]),
+              let stage = ["dev", "alpha", "beta", "rc"].firstIndex(of: String(prerelease[0])) else { return nil }
+        return MacVersion(major, minor, patch, stage: stage, stageNumber: number)
     }
 
     public static func isNewer(remote: String, current: String) -> Bool {
         guard let r = parseVersion(remote), let c = parseVersion(current) else { return false }
-        if r.major != c.major { return r.major > c.major }
-        if r.minor != c.minor { return r.minor > c.minor }
-        return r.patch > c.patch
+        return r > c
     }
 
     public static func parseRelease(from data: Data) throws -> MacAppRelease {
@@ -112,9 +126,10 @@ public enum MacUpdatePolicy {
             throw MacUpdateError.invalidTag
         }
         let version = String(tag.dropFirst())
-        guard parseVersion(version) != nil else {
+        guard let parsedVersion = parseVersion(version) else {
             throw MacUpdateError.invalidTag
         }
+        guard parsedVersion.stage == 4 else { throw MacUpdateError.unstableRelease }
         let body = (json["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = (body?.isEmpty == false ? body : L10n("macUpdater.noReleaseNotes")) ?? L10n("macUpdater.noReleaseNotes")
 
@@ -123,7 +138,13 @@ public enum MacUpdatePolicy {
 
         var dmgAsset: MacReleaseAsset?
         if let assets = json["assets"] as? [[String: Any]] {
-            for item in assets {
+            let preferredNames = ["wildstring-macos-\(version).dmg", "WildString-macOS.dmg"]
+            let sortedAssets = assets.sorted {
+                let left = preferredNames.firstIndex(of: $0["name"] as? String ?? "") ?? preferredNames.count
+                let right = preferredNames.firstIndex(of: $1["name"] as? String ?? "") ?? preferredNames.count
+                return left < right
+            }
+            for item in sortedAssets {
                 guard let name = item["name"] as? String,
                       let urlString = item["browser_download_url"] as? String,
                       let url = URL(string: urlString) else {
@@ -204,8 +225,7 @@ public final class MacUpdater {
         if let currentVersion {
             self.currentVersion = currentVersion
         } else {
-            let bundleVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-            self.currentVersion = bundleVersion?.isEmpty == false ? bundleVersion! : "0.8.7"
+            self.currentVersion = BuildIdentity.current.version ?? ""
         }
         if let timestamp = defaults.object(forKey: Self.lastCheckedKey) as? Double {
             self.lastCheckedAt = Date(timeIntervalSince1970: timestamp)

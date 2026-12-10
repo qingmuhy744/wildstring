@@ -24,9 +24,9 @@ CI 模拟器使用 API 35 的 AOSP `default` 镜像，完整回归和正式包�
 
 ## 版本要求与签名
 
-发版时同步 Python、Web、Android 版本及对应锁文件，并更新 iOS／macOS 各自 `project.yml` 的 `MARKETING_VERSION`／`CURRENT_PROJECT_VERSION`。当前版本与构建号分别以 `backend/pyproject.toml`、`frontend/web/package.json`、`frontend/android/app/build.gradle.kts` 和 Apple `project.yml` 为准；历史版本由 Git 标签与 `docs/releases/` 记录，不在本指南重复维护对照表。
+发版时同步 Python、Web、Android 的发布版本与锁文件，并更新 Apple 两端的三段数字 `MARKETING_VERSION`。Android 的 `versionName`、Apple 的 `WILDSTRING_RELEASE_VERSION` 和 Release 资产名保留发布版本及预发布后缀。客户端在关于页将构建号作为 `+N` 展示。
 
-Android `versionCode` 必须随发布严格递增，Apple 构建号与 Android `versionCode` 不要求相等。预发布标签使用对应生态的格式，例如 `v0.1.0-rc.1` 对应 Python `0.1.0rc1`、Web／Android `0.1.0-rc.1`，`v0.1.0-dev.1` 对应 Python `0.1.0.dev1`、Web／Android `0.1.0-dev.1`。
+Android 的 `versionCode` 和 Apple 的 `CURRENT_PROJECT_VERSION` 使用同一个构建号。预发布标签使用对应生态的格式，例如 `v0.1.0-rc.1` 对应 Python `0.1.0rc1`、Web／Android `0.1.0-rc.1`，`v0.1.0-dev.1` 对应 Python `0.1.0.dev1`、Web／Android `0.1.0-dev.1`。
 
 将标签替换为实际版本后运行版本一致性检查：
 
@@ -36,7 +36,9 @@ python3 scripts/package_release.py --tag vX.Y.Z --previous-tag vA.B.C --check-on
 
 `vA.B.C` 为候选提交之前的已发布版本。脚本核对五端版本，以及 Android 和 Apple 各自递增的构建号。Apple 的 `MARKETING_VERSION` 使用数字版本，预发布后缀保留在 Git 标签和支持该后缀的生态中。Release 自动选择对比标签。
 
-Release 从完整历史计算一次提交数、完整提交 SHA 和 UTC 提交时间，写入 Web、容器和发布说明。原生端使用静态配置期间，发布说明另列实际 APK 与 DMG 内的构建号；打包阶段回读相应产物校验。服务端诊断和 Web 关于页使用提交时间。
+Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UTC 提交时间，向后续浅克隆作业传递这些值。打包时回读 APK manifest 和 DMG 中的应用版本及构建号。旧标签的原生字面量和采用自动计数的标签都参与递增校验。Release 正文记录构建号、SHA、提交时间、APK 与 R8 mapping 的 SHA-256 及容器 digest。
+
+本地完整检出通过 [构建身份脚本](../scripts/build_identity.py) 解析相同信息。Apple 的 Make 入口在生成 Xcode 工程时写入这些设置，切换提交后重新生成。缺少完整历史且没有显式注入时，本地 Android 和 Apple 构建分别沿用兜底构建号 70 和 69。Android 关于页隐藏缺失的提交字段，Apple 关于页将其显示为未知。
 
 正式签名使用仓库 Actions secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_SIGNING_CERT_SHA256`。密钥仅在签名步骤写入 runner 临时目录，权限 0600，步骤退出立即删除；校验证书指纹后才上传 APK。Gradle 的常规依赖缓存不包含私钥。
 
@@ -44,7 +46,7 @@ Release 从完整历史计算一次提交数、完整提交 SHA 和 UTC 提交�
 
 ## 功能批次与更新记录
 
-从 0.1.0 后的改进批次开始，在根目录 [CHANGELOG.md](../CHANGELOG.md) 的「未发布」记录用户可见变化，并单列实现 / 验证状态。完成有意义的一批功能后，先与用户核对内容、验证结果和仍有的限制，由用户确定版本号，再更新各端版本及构建号、准备对应发布说明、构建并更新 App。不要因为功能代码完成就自行发布或预占版本号；不启用 PR 自动合并。
+从 0.1.0 后的改进批次开始，在根目录 [CHANGELOG.md](../CHANGELOG.md) 的「未发布」记录用户可见变化，并单列实现 / 验证状态。完成有意义的一批功能后，先与用户核对内容、验证结果和仍有的限制，由用户确定版本号，再更新各端发布版本、核对自动构建号、准备对应发布说明、构建并更新 App。不要因为功能代码完成就自行发布或预占版本号；不启用 PR 自动合并。
 
 ## 发布顺序
 
@@ -64,7 +66,7 @@ Release 从完整历史计算一次提交数、完整提交 SHA 和 UTC 提交�
 - `wildstring-X.Y.Z-release.apk`：固定签名、R8 优化、无内置测试曲库的 Android 安装包。
 - `wildstring-X.Y.Z-mapping.txt`：对应正式包的 R8 混淆映射，用于还原崩溃堆栈。
 - `wildstring-web-vX.Y.Z.zip`：Web 静态文件、LICENSE 与使用说明；运行时需要后端。
-- `wildstring-macos-X.Y.Z.dmg`（旧版为 `WildString-macOS.dmg`）：本地打包可传版本参数或设置 `WILDSTRING_RELEASE_VERSION`；无版本时沿用旧文件名，`MACOS_DMG_PATH` 可指定完整路径。原生 Mac 客户端最低 macOS 14；是否经过 Developer ID 签名与公证取决于 Apple secrets 配置，发布说明须明确实际状态。正式版发布且配置了 `HOMEBREW_TAP_TOKEN` 时，工作流会通过 [`scripts/generate_homebrew_cask.py`](../scripts/generate_homebrew_cask.py) 自动更新 `qingmuhy744/homebrew-tap` 的 `Casks/wildstring.rb`。
+- `wildstring-macos-X.Y.Z.dmg`（旧版为 `WildString-macOS.dmg`）：`make macos-dmg` 默认生成版本化文件名。直接调用打包脚本可传版本参数或设置 `WILDSTRING_RELEASE_VERSION`；无版本时沿用旧文件名，`MACOS_DMG_PATH` 可指定完整路径。原生 Mac 客户端最低 macOS 14；是否经过 Developer ID 签名与公证取决于 Apple secrets 配置，发布说明须明确实际状态。正式版发布且配置了 `HOMEBREW_TAP_TOKEN` 时，工作流会通过 [`scripts/generate_homebrew_cask.py`](../scripts/generate_homebrew_cask.py) 自动更新 `qingmuhy744/homebrew-tap` 的 `Casks/wildstring.rb`。
 - 数据源插件 ZIP：按各插件独立版本打包。
 - `SHA256SUMS`：APK、R8 mapping、Web ZIP、插件 ZIP、Mac DMG 与公开签名指纹文件的 SHA-256。
 - `android-signing-certificate.sha256`：Android 发布签名的公开证书指纹。

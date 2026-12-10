@@ -7,6 +7,9 @@ on:
       - "frontend/ios/**"
       - "frontend/apple-shared/**"
       - ".github/workflows/ios.yml"
+      - "scripts/build_identity.py"
+      - "backend/src/wildstring/build_info.py"
+      - "frontend/web/package.json"
       - "Makefile"
   workflow_call:
   workflow_dispatch:
@@ -28,8 +31,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install XcodeGen
-        run: brew install xcodegen
+          fetch-depth: 0
+      - name: Install XcodeGen and the build identity interpreter
+        run: |
+          brew install xcodegen python@3.12
+          echo "$(brew --prefix python@3.12)/libexec/bin" >> "$GITHUB_PATH"
       - name: Test core package
         run: make ios-test
       - name: Build for the simulator

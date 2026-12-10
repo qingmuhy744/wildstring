@@ -9,6 +9,9 @@ on:
       - "frontend/ios/WildStringKit/**"
       - ".github/workflows/macos.yml"
       - "scripts/package_macos_dmg.sh"
+      - "scripts/build_identity.py"
+      - "backend/src/wildstring/build_info.py"
+      - "frontend/web/package.json"
       - "Makefile"
   workflow_call:
   workflow_dispatch:
@@ -30,14 +33,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install XcodeGen
-        run: brew install xcodegen
+          fetch-depth: 0
+      - name: Install XcodeGen and the build identity interpreter
+        run: |
+          brew install xcodegen python@3.12
+          echo "$(brew --prefix python@3.12)/libexec/bin" >> "$GITHUB_PATH"
       - name: Test shared kit
         run: make ios-test
       - name: Test native macOS app
         run: make macos-test
-      - name: Resolve package version
-        run: echo "WILDSTRING_RELEASE_VERSION=$(python3 -c 'import json; print(json.load(open("frontend/web/package.json"))["version"])')" >> "$GITHUB_ENV"
       - name: Build and pack a DMG
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}

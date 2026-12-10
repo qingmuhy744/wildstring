@@ -29,6 +29,46 @@ struct MacUpdatePolicyTests {
         #expect(!MacUpdatePolicy.isNewer(remote: "0.8.6", current: "0.8.7"))
         #expect(!MacUpdatePolicy.isNewer(remote: "0.7.9", current: "0.8.0"))
         #expect(!MacUpdatePolicy.isNewer(remote: "invalid", current: "0.8.7"))
+        let versions = ["0.9.0-dev.2", "0.9.0-alpha.1", "0.9.0-alpha.5", "0.9.0-beta.1", "0.9.0-rc.1", "0.9.0"]
+        for pair in zip(versions, versions.dropFirst()) {
+            #expect(MacUpdatePolicy.isNewer(remote: pair.1, current: pair.0))
+            #expect(!MacUpdatePolicy.isNewer(remote: pair.0, current: pair.1))
+        }
+        #expect(MacUpdatePolicy.isNewer(remote: "0.9.1-dev.1", current: "0.9.0"))
+        #expect(MacUpdatePolicy.parseVersion("0.9.0-alpha.05") == nil)
+    }
+
+    @Test func parseReleasePrefersVersionedDMGAndRejectsPrereleaseTag() throws {
+        let json = """
+        {"tag_name":"v0.9.0","draft":false,"prerelease":false,"assets":[
+          {"name":"WildString-macOS.dmg","browser_download_url":"https://example.com/old.dmg"},
+          {"name":"wildstring-macos-0.9.0.dmg","browser_download_url":"https://example.com/new.dmg"}
+        ]}
+        """
+        let release = try MacUpdatePolicy.parseRelease(from: Data(json.utf8))
+        #expect(release.dmgAsset?.name == "wildstring-macos-0.9.0.dmg")
+        let mislabeled = """
+        {"tag_name":"v0.9.0-alpha.5","draft":false,"prerelease":false,"assets":[]}
+        """
+        #expect(throws: MacUpdateError.unstableRelease) {
+            try MacUpdatePolicy.parseRelease(from: Data(mislabeled.utf8))
+        }
+    }
+
+    @Test func buildIdentityUsesReleaseVersionAndHandlesMissingMetadata() {
+        let identity = BuildIdentity(info: [
+            "WILDSTRING_RELEASE_VERSION": "0.9.0-alpha.5", "CFBundleShortVersionString": "0.9.0",
+            "CFBundleVersion": "123", "WILDSTRING_GIT_SHA": "0123456789012345678901234567890123456789",
+            "WILDSTRING_COMMIT_TIME": "2026-12-10T00:00:00Z", "WILDSTRING_DIRTY": "true"
+        ])
+        #expect(identity.displayVersion == "0.9.0-alpha.5+123 dirty")
+        #expect(identity.commitSHA == "0123456789012345678901234567890123456789")
+        #expect(identity.commitTime == "2026-12-10T00:00:00Z")
+        let empty = BuildIdentity(info: ["WILDSTRING_RELEASE_VERSION": "$(MISSING)"])
+        #expect(empty.displayVersion == nil)
+        #expect(empty.commitSHA == nil)
+        #expect(!empty.dirty)
+        #expect(BuildIdentity(info: ["CFBundleShortVersionString": "0.9.0"]).displayVersion == "0.9.0")
     }
 
     @Test func parseReleaseExtractsDMGAndMetadata() throws {
@@ -85,6 +125,22 @@ struct MacUpdatePolicyTests {
 @Suite("Mac updater")
 @MainActor
 struct MacUpdaterTests {
+    @Test func stableReleaseUpdatesPrereleaseAtSameVersion() async throws {
+        let suite = "wildstring.updater-tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        StubURLProtocol.respond { _ in
+            .json(body: """
+            {"tag_name":"v0.9.0","draft":false,"prerelease":false,"assets":[]}
+            """)
+        }
+        let updater = MacUpdater(currentVersion: "0.9.0-alpha.5", defaults: defaults, sessionConfiguration: StubURLProtocol.configuration())
+        await updater.checkForUpdates(manual: true)
+        #expect(updater.latestRelease?.version == "0.9.0")
+        let release = try #require(updater.latestRelease)
+        #expect(updater.phase == .available(release))
+    }
+
     @Test func manualCheckDiscoversNewerRelease() async throws {
         let suite = "wildstring.updater-tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

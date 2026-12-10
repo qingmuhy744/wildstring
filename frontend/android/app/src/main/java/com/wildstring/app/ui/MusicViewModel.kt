@@ -51,7 +51,7 @@ data class MusicState(
     val rangeErrors: Map<Int, String> = emptyMap(), val browseIndex: BrowseIndex? = null,
 
     val pendingFavorites: Set<String> = emptySet(), val mutationMessage: String? = null,
-    val handoff: SharedPlayback? = null, val serverVersion: String? = null,
+    val handoff: SharedPlayback? = null, val serverVersion: String? = null, val serverBuild: ServerBuild? = null,
     val podcastId: String? = null,
     val readingBook: Boolean = false,
     val focusedBookId: String? = null,
@@ -248,7 +248,7 @@ class MusicViewModel @Inject constructor(
                         pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); controller?.stop(); controller?.clearMediaItems()
                         mutable.update { connectionState().copy(account = status.user, connected = true) }
                     }
-                    mutable.update { it.copy(connected = true, offline = false, account = status.user, serverVersion = status.version) }; load()
+                    mutable.update { it.copy(connected = true, offline = false, account = status.user, serverVersion = status.version, serverBuild = status.build) }; load()
                 } else repository.session.invalidate()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (generation == authGeneration) mutable.update { it.copy(error = if (it.connected && e is IOException) null else friendlyError(e), offline = it.connected) } }
@@ -365,7 +365,7 @@ class MusicViewModel @Inject constructor(
                 check(authenticated.authenticated) { AppLanguage.string(R.string.vm_login_failed) }
                 repository.acceptAccount(authenticated.user)
                 if (generation != authGeneration) return@launch
-                mutable.value = connectionState().copy(account = authenticated.user, connected = true, serverVersion = authenticated.version)
+                mutable.value = connectionState().copy(account = authenticated.user, connected = true, serverVersion = authenticated.version, serverBuild = authenticated.build)
                 load()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (generation == authGeneration) mutable.update { it.copy(error = if (e is HttpException && e.code() == 401) AppLanguage.string(R.string.vm_invalid_credentials) else if (e is IllegalStateException) e.message else friendlyError(e)) } }

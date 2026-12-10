@@ -1,6 +1,7 @@
 import CoreNetwork
 import CorePlayback
 import SwiftUI
+import AppKit
 
 struct MacMusicView: View {
     let client: WildstringClient
@@ -122,6 +123,7 @@ struct MacSettingsView: View {
     @AppStorage("lyricsShowRomanization") private var showRomanization = false
     @AppStorage("macAppearance") private var appearance = "system"
     @AppStorage(InterfaceLanguage.storageKey) private var language = InterfaceLanguage.auto.rawValue
+    @State private var commitCopied = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -392,7 +394,7 @@ struct MacSettingsView: View {
         card(L10n("macLibrary.cardSoftwareUpdate"), symbol: "arrow.triangle.2.circlepath") {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(L10n("macLibrary.currentVersion", session.updater.currentVersion))
+                    Text(L10n("macLibrary.currentVersion", BuildIdentity.current.displayVersion ?? L10n("buildIdentity.unknown")))
                         .font(MacTheme.section(14))
                     if let date = session.updater.lastCheckedAt {
                         Text(L10n("macLibrary.lastChecked", date.formatted(date: .numeric, time: .shortened)))
@@ -410,6 +412,25 @@ struct MacSettingsView: View {
                 }
                 .buttonStyle(.bordered)
                 .disabled(session.updater.phase == .checking)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(L10n("buildIdentity.commitTime")): \(BuildIdentity.current.commitTime ?? L10n("buildIdentity.unknown"))")
+                    .font(MacTheme.caption.monospacedDigit())
+                    .foregroundStyle(MacTheme.muted)
+                Text(L10n("buildIdentity.commitHash"))
+                    .font(MacTheme.caption)
+                    .foregroundStyle(MacTheme.muted)
+                if let sha = BuildIdentity.current.commitSHA {
+                    Text(sha).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    Button(commitCopied ? L10n("buildIdentity.copied") : L10n("buildIdentity.copy")) {
+                        NSPasteboard.general.clearContents()
+                        commitCopied = NSPasteboard.general.setString(sha, forType: .string)
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Text(L10n("buildIdentity.unknown")).font(MacTheme.caption)
+                }
             }
 
             switch session.updater.phase {

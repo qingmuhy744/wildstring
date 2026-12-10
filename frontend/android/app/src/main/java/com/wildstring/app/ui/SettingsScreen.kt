@@ -23,10 +23,15 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import com.wildstring.app.data.CacheLimits
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import com.wildstring.app.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +68,9 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val feedback = LocalTactileFeedback.current
+    val clipboard = LocalClipboardManager.current
+    val snackbar = remember { SnackbarHostState() }
+    val copiedMessage = stringResource(R.string.about_hash_copied)
     var usage by remember(settingsOwner) { mutableStateOf(Triple(0L, 0L, 0L)) }
     var message by remember(settingsOwner) { mutableStateOf<String?>(null) }
     var clearing by remember(settingsOwner) { mutableStateOf(false) }
@@ -104,9 +112,14 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
             }
         }
     } else null
+    val copyHash: (String) -> Unit = { hash ->
+        clipboard.setText(AnnotatedString(hash))
+        scope.launch { snackbar.showSnackbar(copiedMessage) }
+    }
     CompositionLocalProvider(LocalSettingsFeedback provides tactile {}) {
         pages.SaveableStateProvider("$settingsOwner:${activeSection?.name ?: "home"}") {
             SettingsPage(back = { if (wide || section == null) back() else { section = null; message = null } }, bottomBar = bottomBar,
+                snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
                 sidebarScrollState = sidebarScroll, sidebar = sidebar,
                 title = stringResource(if (wide) R.string.settings_title else activeSection?.title ?: R.string.settings_title)) {
             when (activeSection) {
@@ -312,8 +325,23 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             subtitle = stringResource(R.string.settings_crash_reports_summary),
                             tag = "crash-reports",
                         ) { crashReports = true }
-                        ListItem(headlineContent = { Text(stringResource(R.string.brand_name)) }, supportingContent = { Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME) + (state.serverVersion?.let { stringResource(R.string.about_server_version, it) } ?: "")) },
-                            leadingContent = { Icon(painterResource(R.drawable.ic_wildstring), null, Modifier.size(36.dp), tint = Color.Unspecified) })
+                        AboutBuild(
+                            title = stringResource(R.string.about_client),
+                            version = "${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}" + if (BuildConfig.BUILD_DIRTY) " dirty" else "",
+                            commitTime = BuildConfig.COMMIT_TIME,
+                            sha = BuildConfig.GIT_SHA,
+                            copy = copyHash,
+                        )
+                        state.serverVersion?.let { version ->
+                            val build = state.serverBuild
+                            AboutBuild(
+                                title = stringResource(R.string.about_server),
+                                version = version + (build?.buildNumber?.let { "+$it" } ?: "") + if (build?.dirty == true) " dirty" else "",
+                                commitTime = build?.commitTime.orEmpty(),
+                                sha = build?.commitSha.orEmpty(),
+                                copy = copyHash,
+                            )
+                        }
                     }
                 }
             }
@@ -330,6 +358,41 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     if (logout) AlertDialog(onDismissRequest = { logout = false }, title = { Text(stringResource(R.string.logout_title)) }, text = { Text(stringResource(R.string.logout_message)) }, confirmButton = { TextButton({ logout = false; back(); vm.logout() }, destructive = true) { Text(stringResource(R.string.logout)) } }, dismissButton = { TextButton({ logout = false }) { Text(stringResource(R.string.cancel)) } })
     if (profile) ProfileDialog(vm) { profile = false }
     if (password) PasswordDialog(vm) { password = false }
+}
+
+@Composable private fun AboutBuild(title: String, version: String, commitTime: String, sha: String, copy: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+        Text(version, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = colors.onSurface)
+        if (commitTime.isNotBlank()) {
+            val label = stringResource(R.string.about_commit_time, "")
+            Text(
+                buildAnnotatedString {
+                    append(label)
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.onSurface)) {
+                        append(commitTime)
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        if (sha.isNotBlank()) {
+            Column(
+                Modifier.fillMaxWidth().testTag("about-hash-$title")
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button) { copy(sha) }
+                    .defaultMinSize(minHeight = 48.dp)
+                    .padding(vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(stringResource(R.string.about_commit_hash), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(sha, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = colors.tertiary)
+            }
+        }
+    }
 }
 
 @Composable private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
