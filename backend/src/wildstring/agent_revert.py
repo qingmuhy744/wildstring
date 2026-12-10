@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -180,12 +181,11 @@ def _ensure_cover_blob(
     if not filename or not _SHA256_RE.fullmatch(filename):
         return
     target_file = selections.folder / filename
-    try:
-        raw_bytes = target_file.read_bytes()
+    with suppress(OSError):
+        with target_file.open("rb") as stream:
+            raw_bytes = stream.read(MAX_COVER_BYTES + 1)
         if len(raw_bytes) <= MAX_COVER_BYTES and hashlib.sha256(raw_bytes).hexdigest() == filename:
             return
-    except OSError:
-        pass
     if track_path:
         data = TrackAssets(repo)._sidecar_cover_bytes(Path(track_path), filename)
         if data is not None and hashlib.sha256(data).hexdigest() == filename:
