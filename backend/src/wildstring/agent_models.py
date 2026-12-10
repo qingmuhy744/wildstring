@@ -70,6 +70,7 @@ DraftKind = Literal[
     "metadata",
     "intake",
     "lyrics",
+    "lyrics_batch",
     "cover",
     "metadata_batch",
     "book_curation",

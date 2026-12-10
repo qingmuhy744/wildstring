@@ -3,7 +3,12 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { BookRuleDraftPreview, GenerateRule } from './book-library-rules';
 import { Icon } from './icons';
-import { CurationDraftPreview, DraftEvidence } from './curation-drafts';
+import {
+  CurationDraftPreview,
+  DraftEvidence,
+  LyricLinesDiff,
+  lyricQualityLabel,
+} from './curation-drafts';
 import { BookCurationBatchDraftPreview, BookCurationDraftPreview } from './book-curation-draft';
 import { MetadataReviewDialog } from './metadata-review';
 import { notifyInboxChanged } from './notifications';
@@ -81,20 +86,6 @@ const findingKeys: Record<string, string> = {
   possible_duplicate_recording: 'agentWorkbench.findingPossibleDuplicateRecording',
   possible_multidisc_split: 'agentWorkbench.findingPossibleMultidiscSplit',
   possible_album_split: 'agentWorkbench.findingPossibleAlbumSplit',
-};
-const lyricLevelKeys = [
-  'lyricScans.levelNone',
-  'lyricScans.levelStatic',
-  'lyricScans.levelSyncedLine',
-  'lyricScans.levelBilingualLine',
-  'lyricScans.levelSyncedWord',
-  'lyricScans.levelBilingualWord',
-];
-const lyricQualityLabel = (t: (key: string) => string, value: unknown) => {
-  const q = value as { level?: number; label?: string } | undefined;
-  if (!q) return '';
-  if (typeof q.level === 'number' && lyricLevelKeys[q.level]) return t(lyricLevelKeys[q.level]);
-  return String(q.label || '');
 };
 const localizeAnalysis = (t: TFunction, text: string) => {
   const skipped = text.match(/^本地规则已检查 (\d+) 首，未发现待解释的问题，已跳过本次 AI 分析。/);
@@ -316,6 +307,7 @@ function DraftDetail({
                 metadata: t('agentWorkbench.kindMetadata'),
                 intake: t('agentWorkbench.kindIntake'),
                 lyrics: t('agentWorkbench.kindLyrics'),
+                lyrics_batch: t('agentWorkbench.kindLyricsBatch'),
                 cover: t('agentWorkbench.kindCover'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
                 book_rule: t('agentWorkbench.kindBookRule'),
@@ -511,7 +503,9 @@ function DraftDetail({
         <BookCurationBatchDraftPreview draft={draft} />
       ) : bookCuration ? (
         <BookCurationDraftPreview draft={draft} />
-      ) : draft.kind === 'cover' || draft.kind === 'metadata_batch' ? (
+      ) : draft.kind === 'cover' ||
+        draft.kind === 'metadata_batch' ||
+        draft.kind === 'lyrics_batch' ? (
         <CurationDraftPreview
           key={`${draft.id}:${draft.version}`}
           draft={draft}
@@ -540,20 +534,12 @@ function DraftDetail({
           <p>
             {t('agentWorkbench.lyricsMatchBasis', { match: JSON.stringify(draft.before?.match) })}
           </p>
-          <div className="workspace-diff">
-            <strong>{t('agentWorkbench.lyricsCurrentPreview')}</strong>
-            <pre>
-              {((draft.before?.current_lines as { text: string }[]) || [])
-                .map((line) => line.text)
-                .join('\n')}
-            </pre>
-            <strong>{t('agentWorkbench.lyricsCandidatePreview')}</strong>
-            <pre>
-              {((draft.before?.candidate_lines as { text: string; translation?: string }[]) || [])
-                .map((line) => [line.text, line.translation].filter(Boolean).join(' / '))
-                .join('\n')}
-            </pre>
-          </div>
+          <LyricLinesDiff
+            currentLines={draft.before?.current_lines as { text: string }[]}
+            candidateLines={
+              draft.before?.candidate_lines as { text: string; translation?: string }[]
+            }
+          />
           <p className="muted">{t('agentWorkbench.lyricsNote')}</p>
         </div>
       ) : (
@@ -635,7 +621,7 @@ function DraftDetail({
                     busy ||
                     !permitted ||
                     bookCuration ||
-                    ['lyrics', 'cover', 'metadata_batch'].includes(draft.kind)
+                    ['lyrics', 'lyrics_batch', 'cover', 'metadata_batch'].includes(draft.kind)
                   }
                   onClick={() => setEditing(true)}
                 >
@@ -682,7 +668,8 @@ function DraftDetail({
             ? t('agentWorkbench.resultPlaylistSaved')
             : draft.result.book_id || draft.result.book_ids
               ? t('bookCuration.updated')
-              : draft.result.track_id
+              : draft.result.track_id ||
+                  (Array.isArray(draft.result.track_ids) && draft.result.track_ids.length > 0)
                 ? t('agentWorkbench.resultTrackUpdated')
                 : t('agentWorkbench.resultRecorded')}
         </p>
@@ -690,9 +677,13 @@ function DraftDetail({
       {draft.status === 'applied' &&
         permitted &&
         (draft.revertible ? (
-          draft.kind === 'metadata_batch' && confirmRevert ? (
+          ['metadata_batch', 'lyrics_batch'].includes(draft.kind) && confirmRevert ? (
             <div className="workspace-confirm">
-              <p>{t('agentWorkbench.revertConfirmBatch')}</p>
+              <p>
+                {draft.kind === 'lyrics_batch'
+                  ? t('agentWorkbench.revertConfirmLyricsBatch')
+                  : t('agentWorkbench.revertConfirmBatch')}
+              </p>
               <div className="workspace-actions">
                 <button
                   type="button"
@@ -713,7 +704,9 @@ function DraftDetail({
                 type="button"
                 disabled={busy}
                 onClick={() =>
-                  draft.kind === 'metadata_batch' ? setConfirmRevert(true) : void revert()
+                  ['metadata_batch', 'lyrics_batch'].includes(draft.kind)
+                    ? setConfirmRevert(true)
+                    : void revert()
                 }
               >
                 {busy ? t('agentWorkbench.reverting') : t('agentWorkbench.revert')}
@@ -1064,6 +1057,7 @@ export function Drafts({
                       metadata: t('agentWorkbench.kindMetadataShort'),
                       intake: t('agentWorkbench.kindIntakeShort'),
                       lyrics: t('agentWorkbench.kindLyricsShort'),
+                      lyrics_batch: t('agentWorkbench.kindLyricsBatchShort'),
                       cover: t('agentWorkbench.kindCoverShort'),
                       metadata_batch: t('agentWorkbench.kindMetadataBatchShort'),
                       book_rule: t('agentWorkbench.kindBookRuleShort'),

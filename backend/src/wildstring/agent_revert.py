@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,7 +16,7 @@ from fastapi import HTTPException
 from wildstring.agent_common import encoded, validate
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import PlaylistPayload
-from wildstring.agent_music_models import LyricsPayload
+from wildstring.agent_music_models import LyricsBatchPayload, LyricsPayload
 from wildstring.library.artwork import CoverSelection, CoverSelections
 from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
@@ -24,7 +25,10 @@ from wildstring.library.playlists import PlaylistStore
 from wildstring.library.repository import now
 from wildstring.library.scope import allowed_ids, current_library, library_context
 
-REVERTIBLE_KINDS = frozenset({"metadata", "metadata_batch", "lyrics", "cover", "playlist"})
+REVERTIBLE_KINDS = frozenset(
+    {"metadata", "metadata_batch", "lyrics", "lyrics_batch", "cover", "playlist"}
+)
+MCP_REVERTIBLE_KINDS = frozenset({"metadata", "metadata_batch", "cover", "playlist"})
 _BOOK_KINDS = frozenset({"book_curation", "book_curation_batch", "book_rule"})
 MCP_REVERT_WINDOW = timedelta(days=7)
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -172,6 +176,54 @@ def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[d
         "applied_version": result["version"],
     }
     return result, snapshot
+
+
+def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> tuple[dict, dict]:
+    body = validate(LyricsBatchPayload, payload)
+    repo = service.repository_for(actor)
+    library_id = repo.library_id()
+    if (
+        connection.execute(
+            "SELECT 1 FROM lyric_scan_batches WHERE id=? AND library_id=?",
+            (body.scan_id, library_id),
+        ).fetchone()
+        is None
+    ):
+        raise HTTPException(404, "lyric_scan_not_found")
+    editor = LyricsEditor(repo)
+    pre_snaps: list[dict] = []
+    for item in body.items:
+        row = connection.execute(
+            "SELECT i.track_id FROM lyric_scan_items i JOIN tracks t ON t.id=i.track_id "
+            "WHERE i.id=? AND i.batch_id=? AND t.library_id=?",
+            (item.item_id, body.scan_id, library_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "lyric_scan_item_not_found")
+        track_id = row["track_id"]
+        _, file_version = editor.observed(track_id)
+        previous = connection.execute(
+            "SELECT version, text, selected_candidate, portable_bundle "
+            "FROM track_lyrics WHERE track_id=?",
+            (track_id,),
+        ).fetchone()
+        pre_snaps.append(
+            {
+                "item_id": item.item_id,
+                "track_id": track_id,
+                "existed": previous is not None,
+                "text": previous["text"] if previous else None,
+                "selected_candidate": previous["selected_candidate"] if previous else None,
+                "portable_bundle": previous["portable_bundle"] if previous else None,
+                "before_version": previous["version"] if previous else 1,
+                "file_version": file_version,
+            }
+        )
+    result = apply_fn(service, actor, connection, "lyrics_batch", payload)
+    versions = result["versions"]
+    for snap in pre_snaps:
+        snap["applied_version"] = versions[snap["track_id"]]
+    return result, {"kind": "lyrics_batch", "scan_id": body.scan_id, "items": pre_snaps}
 
 
 def _ensure_cover_blob(
@@ -392,6 +444,76 @@ def _restore_cover_targets(
     return reverted_ids
 
 
+def _validate_and_check_lyric_item(
+    connection,
+    repo,
+    library_id: str,
+    item: dict,
+    alias: dict[tuple[str, str], tuple[int, int]],
+    conflicts: list[dict],
+) -> tuple[int | None, bool]:
+    track_id = item["track_id"]
+    trow = connection.execute(
+        "SELECT status FROM tracks WHERE id=? AND library_id=?",
+        (track_id, library_id),
+    ).fetchone()
+    if trow is None or trow["status"] != "available":
+        conflicts.append(
+            {
+                "object_id": track_id,
+                "reason": "track_unavailable",
+                "expected_version": item["applied_version"],
+                "current_version": None,
+            }
+        )
+        return None, False
+    _, current_file_version = LyricsEditor(repo).observed(track_id)
+    if current_file_version != item["file_version"]:
+        return None, True
+    lrow = connection.execute(
+        "SELECT version FROM track_lyrics WHERE track_id=?", (track_id,)
+    ).fetchone()
+    current_lyrics_ver = lrow["version"] if lrow else 1
+    physical, conflict = _check_version(
+        "track_lyrics", track_id, item["applied_version"], current_lyrics_ver, alias
+    )
+    if conflict:
+        conflicts.append(conflict)
+        return None, False
+    return physical, False
+
+
+def _restore_lyric_item(
+    connection,
+    item: dict,
+    physical: int,
+    alias: dict[tuple[str, str], tuple[int, int]],
+) -> None:
+    track_id = item["track_id"]
+    if item["existed"]:
+        connection.execute(
+            "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) "
+            "VALUES (?,?,?,?,?) ON CONFLICT(track_id) DO UPDATE SET "
+            "text=excluded.text,version=excluded.version,"
+            "selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle",
+            (
+                track_id,
+                item["text"],
+                physical + 1,
+                item["selected_candidate"],
+                item["portable_bundle"],
+            ),
+        )
+    else:
+        connection.execute(
+            "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) "
+            "VALUES (?,NULL,?,NULL,NULL) ON CONFLICT(track_id) DO UPDATE SET "
+            "text=NULL,version=excluded.version,selected_candidate=NULL,portable_bundle=NULL",
+            (track_id, physical + 1),
+        )
+    alias[("track_lyrics", track_id)] = (item["before_version"], physical + 1)
+
+
 def _revert_one_in_tx(
     service,
     actor,
@@ -579,58 +701,50 @@ def _revert_one_in_tx(
             )
 
     elif kind == "lyrics":
-        track_id = snapshot["track_id"]
-        trow = connection.execute(
-            "SELECT status FROM tracks WHERE id=? AND library_id=?",
-            (track_id, library_id),
-        ).fetchone()
-        if trow is None or trow["status"] != "available":
-            raise _conflict_error(
-                [
-                    {
-                        "object_id": track_id,
-                        "reason": "track_unavailable",
-                        "expected_version": snapshot["applied_version"],
-                        "current_version": None,
-                    }
-                ]
-            )
-        _, current_file_version = LyricsEditor(repo).observed(track_id)
-        if current_file_version != snapshot["file_version"]:
-            raise HTTPException(409, "lyrics_file_changed")
-        lrow = connection.execute(
-            "SELECT version FROM track_lyrics WHERE track_id=?", (track_id,)
-        ).fetchone()
-        current_lyrics_ver = lrow["version"] if lrow else 1
-        physical, conflict = _check_version(
-            "track_lyrics", track_id, snapshot["applied_version"], current_lyrics_ver, alias
+        conflicts = []
+        physical, file_changed = _validate_and_check_lyric_item(
+            connection, repo, library_id, snapshot, alias, conflicts
         )
-        if conflict:
-            raise _conflict_error([conflict])
-        if snapshot["existed"]:
-            connection.execute(
-                "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) "
-                "VALUES (?,?,?,?,?) ON CONFLICT(track_id) DO UPDATE SET "
-                "text=excluded.text,version=excluded.version,"
-                "selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle",
-                (
-                    track_id,
-                    snapshot["text"],
-                    physical + 1,
-                    snapshot["selected_candidate"],
-                    snapshot["portable_bundle"],
-                ),
+        if conflicts:
+            raise _conflict_error(conflicts)
+        if file_changed or physical is None:
+            raise HTTPException(409, "lyrics_file_changed")
+        _restore_lyric_item(connection, snapshot, physical, alias)
+        audited_ids.append(snapshot["track_id"])
+        music_refresh_ids.append(snapshot["track_id"])
+
+    elif kind == "lyrics_batch":
+        conflicts = []
+        physical_by_track: dict[str, int] = {}
+        file_changed = False
+        for item in snapshot["items"]:
+            physical, changed = _validate_and_check_lyric_item(
+                connection, repo, library_id, item, alias, conflicts
             )
-        else:
+            if changed:
+                file_changed = True
+            elif physical is not None:
+                physical_by_track[item["track_id"]] = physical
+        if conflicts:
+            seen_conflicts: set[tuple[str, str]] = set()
+            deduped_conflicts = []
+            for item in conflicts:
+                key = (item["object_id"], item["reason"])
+                if key not in seen_conflicts:
+                    seen_conflicts.add(key)
+                    deduped_conflicts.append(item)
+            raise _conflict_error(deduped_conflicts)
+        if file_changed:
+            raise HTTPException(409, "lyrics_file_changed")
+        for item in snapshot["items"]:
+            track_id = item["track_id"]
+            _restore_lyric_item(connection, item, physical_by_track[track_id], alias)
             connection.execute(
-                "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) "
-                "VALUES (?,NULL,?,NULL,NULL) ON CONFLICT(track_id) DO UPDATE SET "
-                "text=NULL,version=excluded.version,selected_candidate=NULL,portable_bundle=NULL",
-                (track_id, physical + 1),
+                "UPDATE lyric_scan_items SET status='restored',updated_at=? WHERE id=? AND status='applied'",
+                (time.time(), item["item_id"]),
             )
-        alias[("track_lyrics", track_id)] = (snapshot["before_version"], physical + 1)
-        audited_ids.append(track_id)
-        music_refresh_ids.append(track_id)
+            audited_ids.append(track_id)
+            music_refresh_ids.append(track_id)
 
     elif kind == "playlist":
         pid = snapshot["playlist_id"]
@@ -754,7 +868,7 @@ def revert_draft(service, actor, identity: str, version: int, *, via_mcp: bool =
         if raw["status"] != "applied":
             raise HTTPException(409, "draft_not_applied")
         if via_mcp:
-            if raw["kind"] == "lyrics":
+            if raw["kind"] not in MCP_REVERTIBLE_KINDS:
                 raise HTTPException(403, "draft_revert_session_required")
             if not raw["revert_values"]:
                 raise HTTPException(409, "draft_not_revertible")
@@ -820,6 +934,10 @@ def revert_drafts_batch(service, actor, draft_ids: list[str]) -> dict:
                         int(t.get("applied_version", 0)) for t in snap["cover"].get("targets", [])
                     )
                 max_ver = max(vers, default=0)
+            elif snap.get("kind") == "lyrics_batch":
+                max_ver = max(
+                    (int(i.get("applied_version", 0)) for i in snap.get("items", [])), default=0
+                )
             elif snap.get("kind") == "cover":
                 max_ver = max(
                     (int(t.get("applied_version", 0)) for t in snap.get("targets", [])), default=0

@@ -608,3 +608,218 @@ test('歌单增量 patch 草案仅加载变更曲目并支持应用与一键撤�
     '已撤销此变更，目标内容已恢复。',
   );
 });
+
+test('lyrics_batch 草案展示逐曲对比、校验 preview_digest 且支持二次确认整批撤销', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const now = '2026-10-19T12:00:00Z';
+  const digest = 'b'.repeat(64);
+  const acceptBodies: Record<string, unknown>[] = [];
+
+  let draft: Record<string, unknown> = {
+    id: 'lyr-batch-1',
+    kind: 'lyrics_batch',
+    title: '批量补全《夜航》专辑歌词',
+    payload: {
+      scan_id: 'scan-1',
+      items: [
+        { item_id: 'item-1', candidate_id: 'cand-1', offset_ms: 0 },
+        { item_id: 'item-2', candidate_id: 'cand-2', offset_ms: 120 },
+      ],
+    },
+    before: {
+      scan_id: 'scan-1',
+      count: 2,
+      items: [
+        {
+          item_id: 'item-1',
+          track_id: 't1',
+          title: '夜航序曲',
+          candidate_id: 'cand-1',
+          offset_ms: 0,
+          provider: 'fixture-source',
+          match: { title: 'exact' },
+          current_quality: { level: 0, label: '无歌词' },
+          candidate_quality: { level: 3, label: '双语逐行' },
+          current_lines: [],
+          candidate_lines: [{ text: '夜风吹过甲板', translation: 'Night breeze over deck' }],
+        },
+        {
+          item_id: 'item-2',
+          track_id: 't2',
+          title: '深海回响',
+          candidate_id: 'cand-2',
+          offset_ms: 120,
+          provider: 'fixture-source',
+          match: { title: 'exact' },
+          current_quality: { level: 1, label: '纯文本' },
+          candidate_quality: { level: 5, label: '双语逐字' },
+          current_lines: [{ text: '旧歌词文本' }],
+          candidate_lines: [{ text: '潮汐缓缓退去', translation: 'The tide slowly recedes' }],
+        },
+      ],
+    },
+    evidence: [{ source: '歌词扫描', summary: '共 2 首达到目标双语质量' }],
+    status: 'pending',
+    version: 1,
+    approved_version: null,
+    preview_digest: digest,
+    created_at: now,
+    updated_at: now,
+    revertible: false,
+    reverted_at: null,
+    result: null,
+  };
+
+  await page.route('**/api/v1/agent/drafts?*', (route) =>
+    route.fulfill({ json: { items: [draft], total: 1, limit: 20, offset: 0 } }),
+  );
+
+  await page.route('**/api/v1/agent/drafts/lyr-batch-1/accept', async (route) => {
+    acceptBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+    draft = {
+      ...draft,
+      status: 'applied',
+      version: 2,
+      approved_version: 1,
+      revertible: true,
+      result: { scan_id: 'scan-1', track_ids: ['t1', 't2'], application_mode: 'manual' },
+    };
+    return route.fulfill({ json: draft });
+  });
+
+  await page.route('**/api/v1/agent/drafts/lyr-batch-1/revert', (route) => {
+    draft = {
+      ...draft,
+      status: 'reverted',
+      version: 3,
+      revertible: false,
+      reverted_at: now,
+    };
+    return route.fulfill({ json: draft });
+  });
+
+  await login(page);
+  await section(page, '整理');
+
+  await page
+    .getByRole('button', { name: '查看草案 批量补全《夜航》专辑歌词', exact: true })
+    .click();
+  const detail = page.getByRole('article', { name: '草案详情' });
+  await expect(detail).toContainText('2 首歌曲 · 整批应用歌词，任一冲突时整批取消。');
+  await expect(detail).toContainText('夜航序曲 · 来源：fixture-source');
+  await expect(detail).toContainText('深海回响 · 来源：fixture-source');
+  await expect(detail).toContainText('夜风吹过甲板 / Night breeze over deck');
+  await expect(detail).toContainText('来源：fixture-source · 偏移 120 ms');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await maybeShot(page, detail, 'lyrics-batch-pending-1360');
+
+  await detail.getByRole('button', { name: '接受并应用', exact: true }).click();
+  expect(acceptBodies[0]?.preview_digest).toBe(digest);
+  await expect(detail.getByRole('button', { name: '撤销此变更', exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 900, height: 800 });
+  await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
+  await expect(detail).toContainText(
+    '将整批恢复为应用前的歌词状态，若任一曲目或其音频文件已变化则整批取消。',
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await maybeShot(page, null, 'lyrics-batch-confirm-900');
+
+  await detail.getByRole('button', { name: '确认撤销', exact: true }).click();
+  await expect(detail).toContainText('已撤销');
+  await expect(detail).toContainText('目标对象已恢复为应用前状态');
+});
+
+test('同专辑封面复用 cover 草案展示来源曲目与目标列表并要求预览后应用', async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const now = '2026-10-19T12:10:00Z';
+  const digest = 'c'.repeat(64);
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF1cAAAAASUVORK5CYII=',
+    'base64',
+  );
+
+  let draft: Record<string, unknown> = {
+    id: 'cover-reuse-1',
+    kind: 'cover',
+    title: '复用同专辑封面至缺失曲目',
+    payload: {
+      source_track_id: 'src-1',
+      source_metadata_version: 1,
+      image_sha256: 'd'.repeat(64),
+      candidate_key: 'e'.repeat(64),
+      targets: [
+        { track_id: 't1', metadata_version: 1 },
+        { track_id: 't2', metadata_version: 1 },
+      ],
+    },
+    before: {
+      track_id: 't1',
+      title: '第二曲',
+      has_cover: false,
+      source_track_id: 'src-1',
+      source_title: '第一曲（带原图）',
+      provider: 'album_track',
+      source_url: null,
+      items: [
+        { track_id: 't1', title: '第二曲', metadata_version: 1, has_cover: false },
+        { track_id: 't2', title: '第三曲', metadata_version: 1, has_cover: false },
+      ],
+    },
+    evidence: [{ source: '同专辑曲目封面', summary: '复用同专辑第一曲内嵌原图至缺封面曲目' }],
+    status: 'pending',
+    version: 1,
+    approved_version: null,
+    preview_digest: digest,
+    created_at: now,
+    updated_at: now,
+    revertible: false,
+    reverted_at: null,
+    result: null,
+  };
+
+  await page.route('**/api/v1/agent/drafts?*', (route) =>
+    route.fulfill({ json: { items: [draft], total: 1, limit: 20, offset: 0 } }),
+  );
+  await page.route('**/api/v1/agent/drafts/cover-reuse-1/cover-preview*', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: tinyPng }),
+  );
+  await page.route('**/api/v1/agent/drafts/cover-reuse-1/accept', (route) => {
+    draft = {
+      ...draft,
+      status: 'applied',
+      version: 2,
+      approved_version: 1,
+      revertible: true,
+      result: { track_id: 't1', track_ids: ['t1', 't2'], application_mode: 'manual' },
+    };
+    return route.fulfill({ json: draft });
+  });
+
+  await login(page);
+  await section(page, '整理');
+
+  await page
+    .getByRole('button', { name: '查看草案 复用同专辑封面至缺失曲目', exact: true })
+    .click();
+  const detail = page.getByRole('article', { name: '草案详情' });
+  await expect(detail).toContainText('复用《第一曲（带原图）》的封面至同专辑 2 首歌曲');
+  await expect(detail).toContainText('将覆盖以下 2 首歌曲的封面');
+  await expect(detail).toContainText('第二曲');
+  await expect(detail).toContainText('第三曲');
+
+  const acceptBtn = detail.getByRole('button', { name: '接受并应用', exact: true });
+  await expect(acceptBtn).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await maybeShot(page, detail, 'cover-reuse-pending-1360');
+
+  await page.setViewportSize({ width: 900, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await maybeShot(page, null, 'cover-reuse-pending-900');
+
+  await acceptBtn.click();
+  await expect(detail).toContainText('应用结果：歌曲信息已更新。');
+  await expect(detail.getByRole('button', { name: '撤销此变更', exact: true })).toBeVisible();
+});

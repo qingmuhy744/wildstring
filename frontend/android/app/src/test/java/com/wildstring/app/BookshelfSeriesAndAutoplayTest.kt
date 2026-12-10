@@ -274,6 +274,7 @@ class BookshelfSeriesAndAutoplayTest {
         assertNotNull(draftKindLabel("book_curation"))
         assertNotNull(draftKindLabel("book_curation_batch"))
         assertNotNull(draftKindLabel("book_rule"))
+        assertNotNull(draftKindLabel("lyrics_batch"))
         assertNotNull(draftKindLabel("playlist"))
         assertNull(draftKindLabel("unknown_kind"))
 

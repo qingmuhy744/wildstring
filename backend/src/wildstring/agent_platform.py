@@ -39,7 +39,7 @@ from wildstring.library.repository import now
 from wildstring.permissions import profile_for, scopes_for
 
 BOOK_DRAFTS = {"book_curation", "book_curation_batch", "book_rule"}
-PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch"} | BOOK_DRAFTS)
+PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch", "lyrics_batch"} | BOOK_DRAFTS)
 
 
 class Core:
@@ -512,7 +512,7 @@ class Core:
             from wildstring.agent_curation import check
 
             return check(self, actor, kind, payload)
-        if kind in {"intake", "lyrics"}:
+        if kind in {"intake", "lyrics", "lyrics_batch"}:
             from wildstring.agent_music_drafts import check
 
             return check(self, actor, kind, payload)
@@ -630,6 +630,8 @@ class Core:
         if body.kind == "cover" and set(body.payload) - {
             "suggestion_id",
             "metadata_version",
+            "source_track_id",
+            "source_metadata_version",
             "targets",
         }:
             raise HTTPException(422, "cover_snapshot_server_owned")
@@ -790,7 +792,14 @@ class Core:
         if (
             existing["kind"] == "cover"
             and body.payload is not None
-            and set(body.payload) - {"suggestion_id", "metadata_version", "targets"}
+            and set(body.payload)
+            - {
+                "suggestion_id",
+                "metadata_version",
+                "source_track_id",
+                "source_metadata_version",
+                "targets",
+            }
             and body.payload != existing["payload"]
         ):
             raise HTTPException(422, "cover_snapshot_server_owned")
@@ -968,11 +977,15 @@ class Core:
                     result, revert_snapshot = agent_revert.apply_curation(
                         self, actor, connection, record["kind"], payload, apply
                     )
-                elif record["kind"] in {"intake", "lyrics"}:
+                elif record["kind"] in {"intake", "lyrics", "lyrics_batch"}:
                     from wildstring.agent_music_drafts import apply
 
                     if record["kind"] == "lyrics":
                         result, revert_snapshot = agent_revert.apply_lyrics(
+                            self, actor, connection, payload, apply
+                        )
+                    elif record["kind"] == "lyrics_batch":
+                        result, revert_snapshot = agent_revert.apply_lyrics_batch(
                             self, actor, connection, payload, apply
                         )
                     else:

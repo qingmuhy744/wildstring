@@ -1516,6 +1516,7 @@
   width: min(220px, 100%);
   height: 220px;
   object-fit: contain;
+  border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
 }
@@ -1528,6 +1529,12 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow-wrap: anywhere;
+}
+.batch-draft-preview details .workspace-diff {
+  margin-bottom: 0;
+}
+.batch-draft-preview details .workspace-diff pre:last-child {
+  margin-bottom: 0;
 }
 .batch-draft-preview summary {
   cursor: pointer;
