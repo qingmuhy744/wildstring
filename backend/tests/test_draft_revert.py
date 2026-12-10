@@ -1550,3 +1550,493 @@ def test_lyric_draft_apply_version_guard_and_multilib_candidate_scope(
         )
         assert rev_res.status_code == 200, rev_res.text
         assert rev_res.json()["status"] == "reverted"
+
+
+def test_lyrics_batch_manual_only_atomic_apply_revert_and_mcp_gate(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    import io
+    from zipfile import ZipFile
+
+    from test_source_plugins import MANIFEST
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(Management, "start", lambda self: None)
+    monkeypatch.setattr("wildstring.plugin_rate.permit", lambda *a, **k: 0)
+
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    path_a = music(settings, "lb-a.flac", ["Band"], ["Band"], album="Batch Album", number=1)
+    music(settings, "lb-b.flac", ["Band"], ["Band"], album="Batch Album", number=2)
+    scan_library(settings)
+
+    lib2_source = tmp_path / "lb-lib2-src"
+    lib2_source.mkdir()
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        lib1_id = api.get("/api/v1/libraries").json()[0]["id"]
+
+        # Create second library to test multi-lib scan_id scope inference & cross-lib isolation
+        lib2 = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "LB Lib 2", "source_roots": [str(lib2_source)]},
+        ).json()
+        lib2_root = settings.model_copy(update={"library_dir": Path(lib2["managed_root"])})
+        music(lib2_root, "lb-other.flac", ["Band"], ["Band"], album="Other Lib Album")
+        scan_library(lib2_root)
+
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        tracks = sorted(
+            result(api, token, "search_tracks", {"library_id": lib1_id})["items"],
+            key=lambda item: item["title"],
+        )
+        ta, tb = tracks[0], tracks[1]
+
+        adapter = f"""
+class Plugin:
+    def search(self, context, query):
+        if "lb-a" in query:
+            return [{{
+                "id": "lb-a.flac",
+                "title": "lb-a.flac",
+                "artists": ["Band"],
+                "duration_ms": {ta["duration_ms"]},
+                "source_url": "https://example.com/a",
+            }}]
+        return [{{
+            "id": "lb-b.flac",
+            "title": "lb-b.flac",
+            "artists": ["Band"],
+            "duration_ms": {tb["duration_ms"]},
+            "source_url": "https://example.com/b",
+        }}]
+    def metadata(self, context, request):
+        return []
+    def lyrics(self, context, candidate):
+        return {{
+            "format": "qrc",
+            "original": "[00:01.00]" + candidate["id"],
+            "normalized": {{
+                "format": "qrc",
+                "kind": "synced",
+                "layers": {{"translation": [{{"time_ms": 1000, "text": "译文 " + candidate["id"]}}]}},
+                "lines": [{{"time_ms": 1000, "end_ms": 2000, "text": candidate["id"], "words": [{{"start_ms": 1000, "end_ms": 2000, "text": candidate["id"]}}]}}],
+            }},
+        }}
+"""
+        pkg = io.BytesIO()
+        with ZipFile(pkg, "w") as archive:
+            archive.writestr("manifest.json", json.dumps(MANIFEST))
+            archive.writestr("adapter.py", adapter)
+
+        assert (
+            api.post(PLUGINS + "/import", headers=HEADERS, content=pkg.getvalue()).status_code
+            == 200
+        )
+        assert (
+            api.put(
+                PLUGINS + "/fixture-source", headers=HEADERS, json={"version": 1, "enabled": True}
+            ).status_code
+            == 200
+        )
+
+        # Seed prior lyrics on tb so revert tests both existed=False (ta) and existed=True (tb)
+        from wildstring.library.scope import library_context
+
+        with library_context("admin", lib1_id):
+            le = LyricsEditor(service.repository)
+            b_info = le.read(tb["id"])
+            le.save(
+                tb["id"],
+                LyricsUpdate(
+                    version=b_info["version"],
+                    file_version=b_info["file_version"],
+                    text="[00:01.00]Original B",
+                ),
+            )
+
+        # Policy rejects lyrics_batch from automatic kinds
+        bad_policy = api.put(
+            BASE + "/application-policy",
+            headers=HEADERS,
+            json={"mode": "automatic", "kinds": ["lyrics", "lyrics_batch"], "version": 1},
+        )
+        assert bad_policy.status_code == 403 and bad_policy.json()["detail"] == "admin_required"
+        assert (
+            api.put(
+                BASE + "/application-policy",
+                headers=HEADERS,
+                json={"mode": "automatic", "kinds": ["playlist", "lyrics", "cover"], "version": 1},
+            ).status_code
+            == 200
+        )
+
+        scans = api.app.state.providers.sources.scans
+
+        def run_scan(*, force=False):
+            scan_obj = result(
+                api,
+                token,
+                "submit_lyric_scan",
+                {
+                    "library_id": lib1_id,
+                    "mode": "upgrade",
+                    "goal": 5,
+                    "rate_profile": "custom",
+                    "interval_seconds": 1,
+                    "force": force,
+                },
+            )
+            for _ in range(15):
+                with service.database.connect(write=True) as db:
+                    db.execute("UPDATE plugin_request_gates SET next_at=0")
+                    db.execute(
+                        "UPDATE lyric_scan_items SET next_at=0 WHERE batch_id=?",
+                        (scan_obj["id"],),
+                    )
+                scans.step()
+                cur_state = result(
+                    api,
+                    token,
+                    "get_lyric_scan",
+                    {"task_id": scan_obj["id"], "library_id": lib1_id},
+                )
+                if cur_state["status"] == "completed":
+                    assert cur_state["counts"] == {"ready": 2}, cur_state
+                    return scan_obj, {row["track_id"]: row for row in cur_state["items"]}
+            raise AssertionError(cur_state)
+
+        scan, scan_items = run_scan()
+        ia, ib = scan_items[ta["id"]], scan_items[tb["id"]]
+
+        # Invalid payloads: duplicate item_id, mismatched candidate_id, wrong library_id, locked track
+        dup_res = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics_batch",
+                "title": "Dup item",
+                "library_id": lib1_id,
+                "payload": {
+                    "scan_id": scan["id"],
+                    "items": [
+                        {"item_id": ia["id"], "candidate_id": ia["candidate_id"]},
+                        {"item_id": ia["id"], "candidate_id": ia["candidate_id"]},
+                    ],
+                },
+            },
+        )
+        assert dup_res.status_code == 422 and dup_res.json()["detail"] == "duplicate_scan_item"
+
+        mismatch_cand = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics_batch",
+                "title": "Wrong cand",
+                "library_id": lib1_id,
+                "payload": {
+                    "scan_id": scan["id"],
+                    "items": [{"item_id": ia["id"], "candidate_id": ib["candidate_id"]}],
+                },
+            },
+        )
+        assert (
+            mismatch_cand.status_code == 409
+            and mismatch_cand.json()["detail"] == "lyric_scan_item_not_ready"
+        )
+
+        cross_lib = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics_batch",
+                "title": "Wrong lib",
+                "library_id": lib2["id"],
+                "payload": {
+                    "scan_id": scan["id"],
+                    "items": [{"item_id": ia["id"], "candidate_id": ia["candidate_id"]}],
+                },
+            },
+        )
+        assert cross_lib.status_code == 404
+
+        lock_url = f"/api/v1/manage/tracks/{tb['id']}/lyric-lock"
+        lock_hdrs = HEADERS | {"X-Wildstring-Library": lib1_id}
+        lock_info = api.get(lock_url, headers=lock_hdrs).json()
+        assert (
+            api.put(lock_url, headers=lock_hdrs, json=lock_info | {"locked": True}).status_code
+            == 200
+        )
+        locked_res = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics_batch",
+                "title": "Locked item",
+                "library_id": lib1_id,
+                "payload": {
+                    "scan_id": scan["id"],
+                    "items": [{"item_id": ib["id"], "candidate_id": ib["candidate_id"]}],
+                },
+            },
+        )
+        assert locked_res.status_code == 409 and locked_res.json()["detail"] == "lyrics_locked"
+        lock_info = api.get(lock_url, headers=lock_hdrs).json()
+        assert (
+            api.put(lock_url, headers=lock_hdrs, json=lock_info | {"locked": False}).status_code
+            == 200
+        )
+
+        # Valid lyrics_batch created WITHOUT explicit library_id (inferred from scan_id)
+        # Remains 'pending' even in automatic mode with drafts:apply, and emits preview_digest
+        batch_draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics_batch",
+                "title": "Batch Lyrics Upgrade",
+                "payload": {
+                    "scan_id": scan["id"],
+                    "items": [
+                        {"item_id": ia["id"], "candidate_id": ia["candidate_id"], "offset_ms": 0},
+                        {"item_id": ib["id"], "candidate_id": ib["candidate_id"], "offset_ms": 50},
+                    ],
+                },
+            },
+        )
+        assert batch_draft["status"] == "pending"
+        assert batch_draft["preview_digest"]
+        assert batch_draft["before"]["count"] == 2
+        assert len(batch_draft["before"]["items"]) == 2
+        assert batch_draft["before"]["items"][1]["candidate_lines"]
+
+        # Accept without preview_digest is rejected (409 draft_preview_required)
+        no_preview = api.post(
+            BASE + f"/drafts/{batch_draft['id']}/accept",
+            headers=HEADERS,
+            json={"version": batch_draft["version"], "idempotency_key": "lb-no-preview"},
+        )
+        assert (
+            no_preview.status_code == 409
+            and no_preview.json()["detail"] == "draft_preview_required"
+        )
+
+        # Simulate drift on tb -> entire batch apply rolls back cleanly without applying ta!
+        with library_context("admin", lib1_id):
+            b_cur = le.read(tb["id"])
+            le.save(
+                tb["id"],
+                LyricsUpdate(
+                    version=b_cur["version"],
+                    file_version=b_cur["file_version"],
+                    text="[00:02.00]Concurrent Edit",
+                ),
+            )
+        stale_apply = api.post(
+            BASE + f"/drafts/{batch_draft['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": batch_draft["version"],
+                "idempotency_key": "lb-stale-apply",
+                "preview_digest": batch_draft["preview_digest"],
+            },
+        )
+        assert (
+            stale_apply.status_code == 409
+            and stale_apply.json()["detail"] == "lyrics_version_conflict"
+        )
+        with library_context("admin", lib1_id):
+            assert le.read(ta["id"])["override"] is None
+        post_fail_scan = result(
+            api, token, "get_lyric_scan", {"task_id": scan["id"], "library_id": lib1_id}
+        )
+        assert post_fail_scan["counts"] == {"ready": 2}
+
+        # Re-scan after edit to get fresh ready items for atomic apply + revert test
+        scan2, s2_items = run_scan(force=True)
+        ia2, ib2 = s2_items[ta["id"]], s2_items[tb["id"]]
+
+        fresh_draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics_batch",
+                "title": "Batch Lyrics Upgrade 2",
+                "payload": {
+                    "scan_id": scan2["id"],
+                    "items": [
+                        {"item_id": ia2["id"], "candidate_id": ia2["candidate_id"], "offset_ms": 0},
+                        {"item_id": ib2["id"], "candidate_id": ib2["candidate_id"], "offset_ms": 0},
+                    ],
+                },
+            },
+        )
+        accepted = api.post(
+            BASE + f"/drafts/{fresh_draft['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": fresh_draft["version"],
+                "idempotency_key": "lb-good-apply",
+                "preview_digest": fresh_draft["preview_digest"],
+            },
+        )
+        assert accepted.status_code == 200, accepted.text
+        applied = accepted.json()
+        assert applied["status"] == "applied"
+        assert applied["revertible"] is True
+        assert applied["result"]["scan_id"] == scan2["id"]
+        assert set(applied["result"]["track_ids"]) == {ta["id"], tb["id"]}
+
+        # MCP revert_draft must reject lyrics_batch via explicit allowlist
+        mcp_blocked = tool(
+            api,
+            token,
+            "revert_draft",
+            {"draft_id": applied["id"], "version": applied["version"]},
+        )
+        assert (
+            mcp_blocked.status_code == 403
+            and mcp_blocked.json()["detail"] == "draft_revert_session_required"
+        )
+
+        # Clean session revert restores existed=False (ta) and existed=True (tb) + scan status='restored'
+        reverted = api.post(
+            BASE + f"/drafts/{applied['id']}/revert",
+            headers=HEADERS,
+            json={"version": applied["version"]},
+        )
+        assert reverted.status_code == 200, reverted.text
+        rev_data = reverted.json()
+        assert rev_data["status"] == "reverted"
+        assert rev_data["revertible"] is False
+        assert rev_data["reverted_at"] is not None
+        with library_context("admin", lib1_id):
+            assert le.read(ta["id"])["override"] is None
+            assert le.read(tb["id"])["override"] == "[00:02.00]Concurrent Edit"
+        with service.database.connect() as db:
+            restored_rows = db.execute(
+                "SELECT id,status,updated_at FROM lyric_scan_items WHERE batch_id=?",
+                (scan2["id"],),
+            ).fetchall()
+            assert {r["status"] for r in restored_rows} == {"restored"}
+            assert all(isinstance(r["updated_at"], float) for r in restored_rows)
+        re_revert = api.post(
+            BASE + f"/drafts/{rev_data['id']}/revert",
+            headers=HEADERS,
+            json={"version": rev_data["version"]},
+        )
+        assert (
+            re_revert.status_code == 409 and re_revert.json()["detail"] == "draft_already_reverted"
+        )
+
+        # Third scan to test atomic revert conflict (1 of 2 items drifted -> 409 draft_revert_conflict, neither modified)
+        scan3, s3_items = run_scan(force=True)
+        ia3, ib3 = s3_items[ta["id"]], s3_items[tb["id"]]
+        d3 = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics_batch",
+                "title": "Batch Lyrics Conflict Check",
+                "payload": {
+                    "scan_id": scan3["id"],
+                    "items": [
+                        {"item_id": ia3["id"], "candidate_id": ia3["candidate_id"], "offset_ms": 0},
+                        {"item_id": ib3["id"], "candidate_id": ib3["candidate_id"], "offset_ms": 0},
+                    ],
+                },
+            },
+        )
+        applied3 = api.post(
+            BASE + f"/drafts/{d3['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": d3["version"],
+                "idempotency_key": "lb-apply-3",
+                "preview_digest": d3["preview_digest"],
+            },
+        ).json()
+        with library_context("admin", lib1_id):
+            ta_before_conflict = le.read(ta["id"])["version"]
+            tb_cur = le.read(tb["id"])
+            le.save(
+                tb["id"],
+                LyricsUpdate(
+                    version=tb_cur["version"],
+                    file_version=tb_cur["file_version"],
+                    text="[00:05.00]Drifted B After Batch",
+                ),
+            )
+        conflict_rev = api.post(
+            BASE + f"/drafts/{applied3['id']}/revert",
+            headers=HEADERS,
+            json={"version": applied3["version"]},
+        )
+        assert conflict_rev.status_code == 409
+        assert conflict_rev.json()["detail"]["code"] == "draft_revert_conflict"
+        assert conflict_rev.json()["detail"]["conflicts"][0]["object_id"] == tb["id"]
+        with library_context("admin", lib1_id):
+            ta_cur = le.read(ta["id"])
+            assert ta_cur["version"] == ta_before_conflict
+            le.save(
+                ta["id"],
+                LyricsUpdate(
+                    version=ta_cur["version"],
+                    file_version=ta_cur["file_version"],
+                    text="[00:01.00]Reset A",
+                ),
+            )
+
+        # Fourth scan to test underlying audio file change triggers 409 lyrics_file_changed without touching sibling
+        scan4, s4_items = run_scan(force=True)
+        ia4, ib4 = s4_items[ta["id"]], s4_items[tb["id"]]
+        d4 = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics_batch",
+                "title": "Batch Lyrics File Change Check",
+                "payload": {
+                    "scan_id": scan4["id"],
+                    "items": [
+                        {"item_id": ia4["id"], "candidate_id": ia4["candidate_id"], "offset_ms": 0},
+                        {"item_id": ib4["id"], "candidate_id": ib4["candidate_id"], "offset_ms": 0},
+                    ],
+                },
+            },
+        )
+        applied4 = api.post(
+            BASE + f"/drafts/{d4['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": d4["version"],
+                "idempotency_key": "lb-apply-4",
+                "preview_digest": d4["preview_digest"],
+            },
+        ).json()
+        with library_context("admin", lib1_id):
+            tb_ver_before_file_err = le.read(tb["id"])["version"]
+        put_lyrics(path_a, "[00:09.00]Edited Disk File")
+        scan_library(settings)
+        changed_rev = api.post(
+            BASE + f"/drafts/{applied4['id']}/revert",
+            headers=HEADERS,
+            json={"version": applied4["version"]},
+        )
+        assert (
+            changed_rev.status_code == 409 and changed_rev.json()["detail"] == "lyrics_file_changed"
+        )
+        with library_context("admin", lib1_id):
+            assert le.read(tb["id"])["version"] == tb_ver_before_file_err

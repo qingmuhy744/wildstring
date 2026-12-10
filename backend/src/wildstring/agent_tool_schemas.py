@@ -9,7 +9,7 @@ from wildstring.agent_book_models import (
 )
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import Evidence, PlaylistPayload
-from wildstring.agent_music_models import IntakePayload, LyricsPayload
+from wildstring.agent_music_models import IntakePayload, LyricsBatchPayload, LyricsPayload
 from wildstring.library.artwork import CoverProposal
 from wildstring.library.edits import Overrides
 
@@ -68,12 +68,18 @@ def describe(name, schema):
 
         playlist = model_schema(PlaylistPayload)
         metadata = model_schema(MetadataPayload)
+        cover_schema = model_schema(CoverProposal)
+        cover_schema["oneOf"] = [
+            {"required": ["suggestion_id", "metadata_version"]},
+            {"required": ["source_track_id", "source_metadata_version", "targets"]},
+        ]
         evidence = model_schema(Evidence)
         properties["kind"]["enum"] = [
             "playlist",
             "metadata",
             "intake",
             "lyrics",
+            "lyrics_batch",
             "cover",
             "metadata_batch",
             "book_curation",
@@ -91,9 +97,10 @@ def describe(name, schema):
                 ("playlist", playlist),
                 ("metadata", metadata),
                 ("metadata_batch", model_schema(MetadataBatch)),
-                ("cover", model_schema(CoverProposal)),
+                ("cover", cover_schema),
                 ("intake", model_schema(IntakePayload)),
                 ("lyrics", model_schema(LyricsPayload)),
+                ("lyrics_batch", model_schema(LyricsBatchPayload)),
                 ("book_curation", model_schema(BookCurationPayload)),
                 ("book_rule", model_schema(BookRuleProposal)),
                 ("book_curation_batch", model_schema(BookCurationBatchPayload)),

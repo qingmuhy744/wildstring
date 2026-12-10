@@ -864,3 +864,271 @@ def test_summary_sql_projection_and_submit_inspection_scope_library(
         service.execute_task(service.claim_task())
         detail = result(api, token, "get_task", {"task_id": submitted["id"]})
         assert detail["counts"]["total"] == 4
+
+
+def test_cover_reuse_same_album_preview_apply_and_revert(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    from wildstring.library.scope import library_context
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(Management, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    p1 = music(settings, "reuse-1.flac", ["Band"], ["Band"], album="Reuse Album", number=1)
+    put_picture(p1, image((35, 110, 175)))
+    music(settings, "reuse-2.flac", ["Band"], ["Band"], album="Reuse Album", number=2)
+    music(settings, "reuse-3.flac", ["Band"], ["Band"], album="Reuse Album", number=3)
+    music(settings, "other-album.flac", ["Band"], ["Band"], album="Other Album", number=1)
+    scan_library(settings)
+
+    lib2_source = tmp_path / "cover-lib2-src"
+    lib2_source.mkdir()
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        lib1_id = api.get("/api/v1/libraries").json()[0]["id"]
+        lib2 = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Cover Lib 2", "source_roots": [str(lib2_source)]},
+        ).json()
+        lib2_root = settings.model_copy(update={"library_dir": Path(lib2["managed_root"])})
+        music(lib2_root, "lib2-track.flac", ["Other"], ["Other"], album="Lib2 Album")
+        scan_library(lib2_root)
+
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        tracks = {
+            t["title"]: t
+            for t in result(api, token, "search_tracks", {"library_id": lib1_id})["items"]
+        }
+        r1 = tracks["reuse-1.flac"]
+        r2 = tracks["reuse-2.flac"]
+        r3 = tracks["reuse-3.flac"]
+        other = tracks["other-album.flac"]
+
+        # Reject invalid combinations and missing/cross-album/no-cover edge cases
+        assert (
+            tool(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "cover",
+                    "title": "Mixed",
+                    "library_id": lib1_id,
+                    "payload": {
+                        "suggestion_id": "s1",
+                        "metadata_version": 1,
+                        "source_track_id": r1["id"],
+                        "source_metadata_version": 1,
+                        "targets": [{"track_id": r2["id"], "metadata_version": 1}],
+                    },
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            tool(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "cover",
+                    "title": "Missing targets",
+                    "library_id": lib1_id,
+                    "payload": {"source_track_id": r1["id"], "source_metadata_version": 1},
+                },
+            ).status_code
+            == 422
+        )
+        self_target = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Self target",
+                "library_id": lib1_id,
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [{"track_id": r1["id"], "metadata_version": 1}],
+                },
+            },
+        )
+        assert (
+            self_target.status_code == 422
+            and self_target.json()["detail"] == "invalid_cover_targets"
+        )
+        server_owned = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Forged sha",
+                "library_id": lib1_id,
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [{"track_id": r2["id"], "metadata_version": 1}],
+                    "image_sha256": "a" * 64,
+                },
+            },
+        )
+        assert (
+            server_owned.status_code == 422
+            and server_owned.json()["detail"] == "cover_snapshot_server_owned"
+        )
+        no_own = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Target lacks own cover",
+                "library_id": lib1_id,
+                "payload": {
+                    "source_track_id": r2["id"],
+                    "source_metadata_version": 1,
+                    "targets": [{"track_id": r3["id"], "metadata_version": 1}],
+                },
+            },
+        )
+        assert no_own.status_code == 409 and no_own.json()["detail"] == "source_track_has_no_cover"
+        cross_album = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Cross album",
+                "library_id": lib1_id,
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [{"track_id": other["id"], "metadata_version": 1}],
+                },
+            },
+        )
+        assert (
+            cross_album.status_code == 409
+            and cross_album.json()["detail"] == "album_membership_changed"
+        )
+
+        # Valid same-album cover reuse created WITHOUT passing library_id (inferred from source_track_id)
+        draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Reuse Album Cover",
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [
+                        {"track_id": r2["id"], "metadata_version": 1},
+                        {"track_id": r3["id"], "metadata_version": 1},
+                    ],
+                },
+            },
+        )
+        assert draft["status"] == "pending"
+        assert draft["preview_digest"]
+        assert draft["before"]["provider"] == "album_track"
+        assert draft["before"]["source_url"] is None
+        assert draft["before"]["source_track_id"] == r1["id"]
+        assert [item["track_id"] for item in draft["before"]["items"]] == [r2["id"], r3["id"]]
+        preview = api.get(BASE + f"/drafts/{draft['id']}/cover-preview", headers=HEADERS)
+        assert preview.status_code == 200 and preview.headers["content-type"] == "image/jpeg"
+
+        # If source track cover is replaced before apply, apply must fail with 409 cover_candidate_changed
+        with library_context("admin", lib1_id):
+            from wildstring.library.artwork import CoverSelections
+
+            sel = CoverSelections(api.app.state.providers)
+            alt_sha = sel.store(image((200, 30, 30)))
+            with service.database.connect(write=True) as db:
+                db.execute(
+                    "INSERT INTO artwork_choices(track_id,filename,source_url,mode) VALUES (?,?,?,?)",
+                    (r1["id"], alt_sha, "upload", "chosen"),
+                )
+        stale_apply = api.post(
+            BASE + f"/drafts/{draft['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": draft["version"],
+                "idempotency_key": "reuse-stale",
+                "preview_digest": draft["preview_digest"],
+            },
+        )
+        assert (
+            stale_apply.status_code == 409
+            and stale_apply.json()["detail"] == "cover_candidate_changed"
+        )
+
+        # Create a fresh draft using the new uploaded cover on r1 and accept atomically
+        fresh = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Reuse Uploaded Album Cover",
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [
+                        {"track_id": r2["id"], "metadata_version": 1},
+                        {"track_id": r3["id"], "metadata_version": 1},
+                    ],
+                },
+            },
+        )
+        applied = api.post(
+            BASE + f"/drafts/{fresh['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": fresh["version"],
+                "idempotency_key": "reuse-apply-1",
+                "preview_digest": fresh["preview_digest"],
+            },
+        )
+        assert applied.status_code == 200, applied.text
+        app_data = applied.json()
+        assert app_data["status"] == "applied"
+        assert app_data["revertible"] is True
+        assert app_data["result"]["track_ids"] == [r2["id"], r3["id"]]
+        with service.database.connect() as db:
+            for tid in (r2["id"], r3["id"]):
+                trow = db.execute("SELECT has_cover FROM tracks WHERE id=?", (tid,)).fetchone()
+                crow = db.execute(
+                    "SELECT filename,source_url FROM artwork_choices WHERE track_id=?", (tid,)
+                ).fetchone()
+                assert trow["has_cover"] == 1
+                assert crow["filename"] == alt_sha and crow["source_url"] is None
+
+        # MCP revert_draft reverts both targets back to has_cover=0 and removes choices
+        reverted = result(
+            api,
+            token,
+            "revert_draft",
+            {
+                "draft_id": app_data["id"],
+                "version": app_data["version"],
+                "library_id": lib1_id,
+            },
+        )
+        assert reverted["status"] == "reverted"
+        with service.database.connect() as db:
+            for tid in (r2["id"], r3["id"]):
+                assert (
+                    db.execute("SELECT has_cover FROM tracks WHERE id=?", (tid,)).fetchone()[0] == 0
+                )
+                assert (
+                    db.execute("SELECT 1 FROM artwork_choices WHERE track_id=?", (tid,)).fetchone()
+                    is None
+                )

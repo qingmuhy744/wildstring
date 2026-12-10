@@ -234,13 +234,29 @@ class TrackAssets:
                 continue
         return None
 
-    def local_cover(self, track_id: str, size: int = 320) -> tuple[bytes, str] | None:
+    @staticmethod
+    def _valid_image_bytes(data: bytes) -> bool:
+        if not data or len(data) > MAX_COVER_BYTES:
+            return False
+        try:
+            with Image.open(io.BytesIO(data)) as original:
+                if (
+                    original.format not in {"JPEG", "PNG", "WEBP"}
+                    or original.width * original.height > MAX_PIXELS
+                ):
+                    return False
+                original.load()
+            return True
+        except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
+            return False
+
+    def _local_cover_raw(self, track_id: str) -> tuple[bytes, str] | None:
         record = self.repository.source(track_id)
         if record is not None and record["storage_backend"] == "gdrive":
             with suppress(OSError):
-                if data := self.thumbnail(
-                    (self.cache / f"remote-{track_id}.jpg").read_bytes(), size
-                ):
+                with (self.cache / f"remote-{track_id}.jpg").open("rb") as stream:
+                    data = stream.read(MAX_COVER_BYTES + 1)
+                if self._valid_image_bytes(data):
                     return data, "embedded"
             return None
         relative, audio = self.source(track_id)
@@ -251,19 +267,20 @@ class TrackAssets:
             embedded = sorted(audio.tags.getall("APIC"), key=lambda picture: picture.type != 3)
         elif isinstance(audio, MP4):
             for picture in (audio.tags or {}).get("covr", []):
-                if result := self.thumbnail(bytes(picture), size):
-                    return result, "embedded"
+                raw = bytes(picture)
+                if self._valid_image_bytes(raw):
+                    return raw, "embedded"
         for picture in embedded:
-            if result := self.thumbnail(picture.data, size):
-                return result, "embedded"
+            if self._valid_image_bytes(picture.data):
+                return picture.data, "embedded"
         for path in self.candidates(
             relative,
             [relative.stem, "cover", "folder", "front", relative.parent.name],
             IMAGE_SUFFIXES,
         ):
             data = self.read_sidecar(path, MAX_COVER_BYTES)
-            if data is not None and (result := self.thumbnail(data, size)):
-                return result, "directory"
+            if data is not None and self._valid_image_bytes(data):
+                return data, "directory"
         parent_name = (
             relative.parent.name.casefold().replace(" ", "").replace("_", "").replace("-", "")
         )
@@ -273,8 +290,48 @@ class TrackAssets:
                 parent_rel, ["cover", "folder", "front", parent_rel.parent.name], IMAGE_SUFFIXES
             ):
                 data = self.read_sidecar(path, MAX_COVER_BYTES)
-                if data is not None and (result := self.thumbnail(data, size)):
-                    return result, "directory"
+                if data is not None and self._valid_image_bytes(data):
+                    return data, "directory"
+        return None
+
+    def raw_cover(self, track_id: str) -> bytes | None:
+        """Read unresized direct cover bytes for one track without sibling album inheritance."""
+        current = self.repository.for_track(track_id)
+        if current.root != self.repository.root:
+            return TrackAssets(current).raw_cover(track_id)
+        record = self.repository.source(track_id)
+        with self.repository.database.connect() as connection:
+            choice = connection.execute(
+                "SELECT filename FROM artwork_choices WHERE track_id=?", (track_id,)
+            ).fetchone()
+        if choice and choice[0] and re.fullmatch("[a-f0-9]{64}", choice[0]):
+            if record is not None:
+                data = self._sidecar_cover_bytes(Path(record["path"]), choice[0])
+                if data is not None and self._valid_image_bytes(data):
+                    return data
+            with suppress(OSError):
+                artwork_file = self.repository.database.path.parent / "artwork" / choice[0]
+                with artwork_file.open("rb") as stream:
+                    data = stream.read(MAX_COVER_BYTES + 1)
+                if hashlib.sha256(data).hexdigest() == choice[0] and self._valid_image_bytes(data):
+                    return data
+        found = self._local_cover_raw(track_id)
+        if found is not None:
+            return found[0]
+        if record is not None:
+            data = self._sidecar_cover_bytes(
+                Path(record["path"]), None, media_hash=record.get("sha256")
+            )
+            if data is not None and self._valid_image_bytes(data):
+                return data
+        return None
+
+    def local_cover(self, track_id: str, size: int = 320) -> tuple[bytes, str] | None:
+        found = self._local_cover_raw(track_id)
+        if found is not None:
+            raw, source_kind = found
+            if result := self.thumbnail(raw, size):
+                return result, source_kind
         return None
 
     def lyrics(self, track_id: str, *, include_override: bool = True) -> dict:

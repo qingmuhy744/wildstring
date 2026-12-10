@@ -1,5 +1,6 @@
 import type { AgentDraft, Evidence } from './agent-api';
 import { useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 interface BatchItem {
@@ -12,6 +13,71 @@ interface BeforeItem {
   title: string;
   effective: Record<string, unknown>;
 }
+interface CoverBeforeItem {
+  track_id: string;
+  title: string;
+  has_cover?: boolean;
+}
+interface LyricLine {
+  text: string;
+  translation?: string;
+}
+interface LyricsBatchBeforeItem {
+  item_id: string;
+  track_id: string;
+  title?: string;
+  candidate_id: string;
+  offset_ms?: number;
+  provider: string;
+  match?: unknown;
+  current_quality?: { level?: number; label?: string };
+  candidate_quality?: { level?: number; label?: string };
+  current_lines?: LyricLine[];
+  candidate_lines?: LyricLine[];
+}
+
+const lyricLevelKeys = [
+  'lyricScans.levelNone',
+  'lyricScans.levelStatic',
+  'lyricScans.levelSyncedLine',
+  'lyricScans.levelBilingualLine',
+  'lyricScans.levelSyncedWord',
+  'lyricScans.levelBilingualWord',
+];
+
+export const lyricQualityLabel = (t: TFunction, value: unknown) => {
+  const q = value as { level?: number; label?: string } | undefined;
+  if (!q) return '';
+  if (typeof q.level === 'number' && lyricLevelKeys[q.level]) return t(lyricLevelKeys[q.level]);
+  return String(q.label || '');
+};
+
+export function LyricLinesDiff({
+  currentLines,
+  candidateLines,
+}: {
+  currentLines?: LyricLine[];
+  candidateLines?: LyricLine[];
+}) {
+  const { t } = useTranslation();
+  const current = (currentLines || []).map((line) => line.text).join('\n');
+  const candidate = (candidateLines || [])
+    .map((line) => [line.text, line.translation].filter(Boolean).join(' / '))
+    .join('\n');
+  return (
+    <div className="workspace-diff">
+      <strong>{t('agentWorkbench.lyricsCurrentPreview')}</strong>
+      <pre className={current ? undefined : 'muted'}>
+        {current || t('curationDrafts.emptyValue')}
+      </pre>
+      <strong>{t('agentWorkbench.lyricsCandidatePreview')}</strong>
+      <pre className={candidate ? undefined : 'muted'}>
+        {candidate || t('curationDrafts.emptyValue')}
+      </pre>
+    </div>
+  );
+}
+
 const valueText = (value: unknown, empty = '') =>
   Array.isArray(value) ? value.join(' / ') || empty : value == null ? empty : String(value);
 
@@ -27,16 +93,25 @@ export function CurationDraftPreview({
   const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   if (draft.kind === 'cover') {
+    const reuseSource = draft.before?.provider === 'album_track';
+    const targetItems = Array.isArray(draft.before?.items)
+      ? (draft.before.items as CoverBeforeItem[])
+      : [];
     return (
       <div className="cover-draft-preview" key={`${draft.id}:${draft.version}`}>
         <p>
-          {t('curationDrafts.trackInfo', {
-            title: String(draft.before?.title || ''),
-            provider: String(draft.before?.provider || ''),
-          })}
+          {reuseSource
+            ? t('curationDrafts.reuseTrackInfo', {
+                source: String(draft.before?.source_title || draft.before?.source_track_id || ''),
+                count: targetItems.length,
+              })
+            : t('curationDrafts.trackInfo', {
+                title: String(draft.before?.title || ''),
+                provider: String(draft.before?.provider || ''),
+              })}
         </p>
         <div className="cover-draft-images">
-          {draft.before?.has_cover === true && (
+          {draft.before?.has_cover === true && (!reuseSource || targetItems.length <= 1) && (
             <figure>
               <img
                 src={`/api/v1/tracks/${encodeURIComponent(String(draft.before.track_id))}/cover?size=320`}
@@ -61,8 +136,58 @@ export function CurationDraftPreview({
             <figcaption>{t('curationDrafts.targetCover')}</figcaption>
           </figure>
         </div>
+        {reuseSource && targetItems.length > 0 && (
+          <details open={targetItems.length <= 10}>
+            <summary>
+              {t('curationDrafts.reuseTargetsLabel', { count: targetItems.length })}
+            </summary>
+            <ul className="draft-track-list">
+              {targetItems.map((item) => (
+                <li key={item.track_id}>
+                  <strong>{item.title || item.track_id}</strong>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {failed && <p role="alert">{t('curationDrafts.coverLoadFailed')}</p>}
         <p className="muted">{t('curationDrafts.coverNote')}</p>
+      </div>
+    );
+  }
+  if (draft.kind === 'lyrics_batch') {
+    const items = (draft.before?.items || []) as LyricsBatchBeforeItem[];
+    return (
+      <div className="batch-draft-preview">
+        <p>{t('curationDrafts.lyricsBatchSummary', { count: items.length })}</p>
+        {items.map((item) => (
+          <details key={item.item_id} open={items.length <= 20}>
+            <summary>
+              {t('curationDrafts.lyricsBatchItemSummary', {
+                title: item.title || item.track_id,
+                provider: item.provider,
+              })}
+            </summary>
+            <p>
+              {t('agentWorkbench.lyricsSourceOffset', {
+                provider: item.provider,
+                offset: Number(item.offset_ms || 0),
+              })}
+            </p>
+            <p>
+              {t('agentWorkbench.lyricsQuality', {
+                current: lyricQualityLabel(t, item.current_quality),
+                candidate: lyricQualityLabel(t, item.candidate_quality),
+              })}
+            </p>
+            <p>{t('agentWorkbench.lyricsMatchBasis', { match: JSON.stringify(item.match) })}</p>
+            <LyricLinesDiff
+              currentLines={item.current_lines}
+              candidateLines={item.candidate_lines}
+            />
+          </details>
+        ))}
+        <p className="muted">{t('curationDrafts.lyricsBatchNote')}</p>
       </div>
     );
   }

@@ -25,6 +25,17 @@ class LyricsPayload(LyricChoice):
     candidate_id: Identifier
 
 
+class LyricsBatchItem(Input):
+    item_id: Identifier
+    candidate_id: Identifier
+    offset_ms: int = Field(default=0, ge=-60_000, le=60_000)
+
+
+class LyricsBatchPayload(Input):
+    scan_id: Identifier
+    items: list[LyricsBatchItem] = Field(min_length=1, max_length=50)
+
+
 class Empty(Input):
     pass
 

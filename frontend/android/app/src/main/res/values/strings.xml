@@ -2066,6 +2066,7 @@
     <string name="agent_ws_draft_kind_metadata_batch">Batch metadata</string>
     <string name="agent_ws_draft_kind_cover">Artwork candidate</string>
     <string name="agent_ws_draft_kind_lyrics">Lyrics alignment</string>
+    <string name="agent_ws_draft_kind_lyrics_batch">Batch lyrics</string>
     <string name="agent_ws_draft_kind_intake">Library intake</string>
     <string name="agent_ws_book_curation_changes">Pending changes: %1$d metadata fields · %2$d chapters · %3$d files</string>
     <string name="agent_ws_book_batch_count">Covers %1$d books</string>
