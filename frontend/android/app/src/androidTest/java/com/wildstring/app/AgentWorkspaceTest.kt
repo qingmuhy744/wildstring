@@ -402,6 +402,60 @@ class AgentWorkspaceTest {
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
         }
     }
+    @Test fun bookCurationAndRuleDraftsShowSummaryOnMobileWithoutMutation() {
+        val vm = vm()
+        val samples = listOf(
+             Triple(
+                """{"id":"draft-one","kind":"book_curation","title":"修正盗墓笔记1","before":{"book_title":"盗墓笔记1"},"payload":{"metadata":{"series_name":"盗墓笔记"},"chapters":[{"chapter_index":0}],"skipped_files":[]},"evidence":[],"status":"pending","version":1}""",
+                listOf(
+                    uiString(R.string.agent_ws_draft_kind_book_curation),
+                    uiString(R.string.agent_ws_book_curation_changes, 1, 1, 0),
+                ),
+                false,
+            ),
+            Triple(
+                """{"id":"draft-one","kind":"book_curation_batch","title":"整批系列对齐","before":{"items":[{"book_id":"b1","book_title":"卷一"},{"book_id":"b2","book_title":"卷二"}]},"payload":{"items":[{},{}]},"evidence":[],"status":"pending","version":1}""",
+                listOf(
+                    uiString(R.string.agent_ws_draft_kind_book_curation_batch),
+                    uiString(R.string.agent_ws_book_batch_count, 2),
+                    uiString(R.string.agent_ws_book_batch_sample, "卷一 · 卷二"),
+                ),
+                false,
+            ),
+            Triple(
+                """{"id":"draft-one","kind":"book_rule","title":"系列识别规则","before":{"library_name":"有声小说"},"payload":{"library_id":"lib-audio","proposed_rules":{"series_aliases":{"盗笔":"盗墓笔记"},"noise_words":["全本"]},"apply_to_existing":true,"book_ids":["b1","b2"]},"evidence":[],"status":"pending","version":1}""",
+                listOf(
+                    uiString(R.string.agent_ws_draft_kind_book_rule),
+                    uiString(R.string.agent_ws_book_rule_library, "有声小说"),
+                    uiString(R.string.agent_ws_book_rule_summary, 1, 1),
+                    uiString(R.string.agent_ws_book_rule_apply_existing, 2),
+                ),
+                true,
+            ),
+        )
+        for ((draftJson, expectedLines, shouldCapture) in samples) {
+            Fixture().use { fixture -> try {
+                fixture.replacementDraft = JsonParser.parseString(draftJson).asJsonObject
+                connect(vm, fixture)
+                openNotifications()
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_view_draft)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).performClick()
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.book_curation_review_on_web)).fetchSemanticsNodes().isNotEmpty() }
+                expectedLines.forEach { expected ->
+                    compose.onAllNodesWithText(expected).onFirst().assertIsDisplayed()
+                }
+                compose.onNodeWithTag("draft-confirm").assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.agent_ws_reject), substring = false).assertDoesNotExist()
+                assertEquals("pending", fixture.status)
+                assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") || it.first.endsWith("/draft-one/reject") })
+                if (shouldCapture) capture("book-rule-draft-web-only-phone.png")
+                compose.onNodeWithText(uiString(R.string.close), substring = false).performClick()
+                compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
+                compose.onNodeWithTag("settings-back").performClick()
+                compose.onNodeWithTag("settings-back").performClick()
+            } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+        }
+    }
     private fun capture(name: String, dark: Boolean = false) {
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()

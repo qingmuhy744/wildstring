@@ -340,7 +340,13 @@ class BookshelfRealBackendTest {
         }
 
         } finally {
-            compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("system") }
+            compose.runOnIdle {
+                runCatching {
+                    compose.activity.getSystemService(android.content.ClipboardManager::class.java)?.clearPrimaryClip()
+                }
+                vm.repository.session.invalidate()
+                vm.settings.appearance("system")
+            }
         }
     }
 
@@ -380,8 +386,42 @@ class BookshelfRealBackendTest {
             guideSeriesPatched = true
         }
         openBookshelf()
+        val seriesCard = hasTestTag("series-card-雨夜系列") and hasClickAction()
+        compose.waitUntil(20_000) {
+            compose.onAllNodes(seriesCard).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithTag("books-group-series-toggle").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNode(seriesCard).assertIsDisplayed()
+        compose.onNodeWithTag("books-group-series-toggle").assertIsDisplayed()
+        compose.onAllNodesWithText("雨夜电台故事集").assertCountEquals(0)
+        compose.waitForIdle()
+        Thread.sleep(4000)
+        compose.waitForIdle()
+        capture("bookshelf-series-collapsed-light.png")
+        compose.runOnIdle { vm.settings.appearance("dark") }
+        compose.waitForIdle()
+        Thread.sleep(400)
+        capture("bookshelf-series-collapsed-dark.png") { frame ->
+            android.graphics.Color.red(frame.getPixel(frame.width / 2, frame.height / 14)) < 64
+        }
+        compose.runOnIdle { vm.settings.appearance("light") }
+        compose.waitForIdle()
+        Thread.sleep(300)
+
+        compose.onNodeWithTag("books-group-series-toggle").assertIsDisplayed().performClick()
         val audio = hasText("雨夜电台故事集", substring = true) and hasClickAction()
-        compose.waitUntil(20_000) { compose.onAllNodes(audio).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodes(audio).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("books-group-series-toggle").assertIsDisplayed().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(seriesCard).fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNode(seriesCard).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("books-series-back").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(uiString(R.string.books_series_book_count, 2)).assertIsDisplayed()
+        compose.onAllNodes(hasText(uiString(R.string.books_series_volume, "1"), substring = true)).onFirst().assertIsDisplayed()
+        compose.onAllNodes(hasText(uiString(R.string.books_series_volume, "2"), substring = true)).onFirst().assertIsDisplayed()
+        compose.onNode(audio).assertIsDisplayed()
+        compose.onAllNodes(hasText("撒野漫游指南", substring = true) and hasClickAction()).onFirst().assertIsDisplayed()
+        capture("bookshelf-series-expanded-light.png")
         compose.onAllNodes(audio).onFirst().performClick()
         val listen = (hasText(uiString(R.string.books_listen), substring = false) or hasText(uiString(R.string.books_continue_listening_action), substring = false)) and hasClickAction()
         compose.waitUntil(15_000) { compose.onAllNodes(listen).fetchSemanticsNodes().isNotEmpty() }
@@ -462,11 +502,24 @@ class BookshelfRealBackendTest {
             compose.onNodeWithText(uiString(R.string.books_stop_listening_confirm)).assertIsDisplayed()
             compose.onNodeWithText(uiString(R.string.cancel)).performClick()
             compose.onNodeWithTag("book-audio-player").assertIsDisplayed()
+            compose.onNodeWithTag("book-series-autoplay-toggle").performScrollTo().assertIsDisplayed().assertIsSelected()
+            compose.onNodeWithTag("book-series-autoplay-toggle").performClick()
+            compose.waitUntil(5_000) {
+                runCatching { compose.onNodeWithTag("book-series-autoplay-toggle").assertIsNotSelected(); true }.getOrDefault(false)
+            }
+            compose.onNodeWithTag("book-series-autoplay-toggle").performClick()
+            compose.waitUntil(5_000) {
+                runCatching { compose.onNodeWithTag("book-series-autoplay-toggle").assertIsSelected(); true }.getOrDefault(false)
+            }
             capture("book-audio-player-light.png")
             compose.runOnIdle { vm.settings.appearance("dark") }
             compose.waitForIdle()
-            capture("book-audio-player-dark.png")
+            Thread.sleep(500)
+            capture("book-audio-player-dark.png") { frame ->
+                android.graphics.Color.red(frame.getPixel(frame.width / 2, frame.height / 14)) < 64
+            }
             compose.runOnIdle { vm.settings.appearance("light") }
+            compose.waitForIdle()
             compose.runOnIdle { activeController.pause() }
             compose.waitUntil(10_000) { compose.runOnIdle { !activeController.isPlaying } }
             val progress = compose.onNodeWithContentDescription(uiString(R.string.playback_progress_label))
@@ -518,11 +571,26 @@ class BookshelfRealBackendTest {
             compose.waitUntil(10_000) { vm.state.value.tab == "search" }
 
 
-            // Temporarily pair audiobook into Portable Pages to verify companion read+listen controls, then split back.
+            // Clear series metadata before pairing Portable Pages so pairing does not pull Portable Pages into 雨夜系列.
             compose.runOnIdle { vm.bookPlayback.stopAndClose() }
             val (portableId, audioId, audioTitle) = runBlocking {
                 val api = vm.repository.api()
                 val owner = RequestOwner(vm.repository.session.cacheScope())
+                if (audioSeriesPatched && audioBookId.isNotEmpty()) {
+                    api.updateBookMetadata(audioBookId, JsonObject().apply {
+                        add("series_name", com.google.gson.JsonNull.INSTANCE)
+                        add("series_index", com.google.gson.JsonNull.INSTANCE)
+                        add("description", com.google.gson.JsonNull.INSTANCE)
+                    }, owner)
+                    audioSeriesPatched = false
+                }
+                if (guideSeriesPatched && guideBookId.isNotEmpty()) {
+                    api.updateBookMetadata(guideBookId, JsonObject().apply {
+                        add("series_name", com.google.gson.JsonNull.INSTANCE)
+                        add("series_index", com.google.gson.JsonNull.INSTANCE)
+                    }, owner)
+                    guideSeriesPatched = false
+                }
                 val items = api.books().items
                 val portable = items.first { it.title == "Portable Pages" }
                 val audioBook = items.first { it.hasAudiobook && !it.hasEbook }
@@ -531,6 +599,13 @@ class BookshelfRealBackendTest {
             }
             try {
                 openBookshelf()
+                compose.waitForIdle()
+                if (compose.onAllNodesWithTag("books-series-back").fetchSemanticsNodes().isNotEmpty()) {
+                    compose.onNodeWithTag("books-series-back").performClick()
+                    compose.waitUntil(10_000) {
+                        compose.onAllNodesWithTag("books-series-back").fetchSemanticsNodes().isEmpty()
+                    }
+                }
                 val readCard = hasText("Portable Pages", substring = true) and hasClickAction()
                 compose.waitUntil(15_000) { compose.onAllNodes(readCard).fetchSemanticsNodes().isNotEmpty() }
                 compose.onAllNodes(readCard).onFirst().performClick()

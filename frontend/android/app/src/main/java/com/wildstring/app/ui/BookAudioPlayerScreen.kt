@@ -26,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -534,10 +535,10 @@ private fun BookPlayerControlsPane(
 
     Spacer(Modifier.height(10.dp))
 
-    Row(
+    FlowRow(
         Modifier.widthIn(max = 460.dp).fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box {
             OutlinedButton(
@@ -566,6 +567,36 @@ private fun BookPlayerControlsPane(
                     )
                 }
             }
+        }
+        OutlinedButton(
+            onClick = tactile { vm.bookPlayback.setSeriesAutoplay(!bookState.seriesAutoplay) },
+            shape = RoundedCornerShape(999.dp),
+            colors = if (bookState.seriesAutoplay) {
+                ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            } else {
+                ButtonDefaults.outlinedButtonColors()
+            },
+            border = BorderStroke(
+                1.dp,
+                if (bookState.seriesAutoplay) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .focusProperties { canFocus = false }
+                .semantics { selected = bookState.seriesAutoplay }
+                .testTag("book-series-autoplay-toggle"),
+        ) {
+            Icon(
+                if (bookState.seriesAutoplay) Icons.Default.Check else Icons.Default.Repeat,
+                null,
+                Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.books_series_autoplay), maxLines = 1, softWrap = false)
         }
         if (onOpenChapters != null) {
             OutlinedButton(

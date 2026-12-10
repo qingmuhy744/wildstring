@@ -249,8 +249,16 @@ internal fun SimpleNotificationsSheet(
         if (action.busy && drafts.isEmpty()) item { AgentSkeleton(Modifier.height(420.dp)) }
         if (!action.busy && visible.isEmpty() && action.message == null) item { AgentEmpty(when (filter) { "pending" -> stringResource(R.string.agent_ws_empty_drafts_pending); "history" -> stringResource(R.string.agent_ws_empty_drafts_history); else -> stringResource(R.string.agent_ws_empty_drafts_all) }) }
         items(visible, key = { it.text("id") }) { draft ->
-            AgentCard { Text(draft.text("title"), fontWeight = FontWeight.SemiBold); Text(draftLabel(draft.text("status")), color = MaterialTheme.colorScheme.tertiary); AgentTrace(draft)
-                TextButton({ selected = draft }, Modifier.testTag("draft-open-${draft.text("id")}")) { Text(stringResource(R.string.agent_ws_view_diff_and_evidence)) } }
+            val kindLabel = draftKindLabel(draft.text("kind"))
+            AgentCard {
+                Text(draft.text("title"), fontWeight = FontWeight.SemiBold)
+                if (kindLabel != null) {
+                    Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(draftLabel(draft.text("status")), color = MaterialTheme.colorScheme.tertiary)
+                AgentTrace(draft)
+                TextButton({ selected = draft }, Modifier.testTag("draft-open-${draft.text("id")}")) { Text(stringResource(R.string.agent_ws_view_diff_and_evidence)) }
+            }
         }
     }
     selected?.let { current -> AgentDraftDetail(vm, current, { selected = null }) { updated -> selected = updated; drafts = drafts.map { if (it.text("id") == updated.text("id")) updated else it } } }
@@ -258,8 +266,104 @@ internal fun SimpleNotificationsSheet(
 
 internal fun fieldName(key: String) = mapOf("title" to AppLanguage.string(R.string.agent_ws_field_title), "artists" to AppLanguage.string(R.string.agent_ws_field_artists), "album" to AppLanguage.string(R.string.agent_ws_field_album), "album_artists" to AppLanguage.string(R.string.agent_ws_field_album_artists), "track_number" to AppLanguage.string(R.string.agent_ws_field_track_number), "disc_number" to AppLanguage.string(R.string.agent_ws_field_disc_number), "genre" to AppLanguage.string(R.string.agent_ws_field_genre), "date" to AppLanguage.string(R.string.agent_ws_field_date), "lyricists" to AppLanguage.string(R.string.agent_ws_field_lyricists), "composers" to AppLanguage.string(R.string.agent_ws_field_composers), "arrangers" to AppLanguage.string(R.string.agent_ws_field_arrangers), "name" to AppLanguage.string(R.string.agent_ws_field_name), "track_ids" to AppLanguage.string(R.string.agent_ws_field_track_ids))[key] ?: key
 internal fun displayValue(value: com.google.gson.JsonElement?): String = when { value == null || value.isJsonNull -> AppLanguage.string(R.string.agent_ws_not_set); value.isJsonPrimitive -> value.asString; value.isJsonArray -> value.asJsonArray.joinToString(" / ") { displayValue(it) }; else -> value.toString() }
+private fun JsonObject.arraySize(key: String): Int =
+    get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
+
+internal fun draftKindLabel(kind: String): String? = when (kind) {
+    "book_curation" -> AppLanguage.string(R.string.agent_ws_draft_kind_book_curation)
+    "book_curation_batch" -> AppLanguage.string(R.string.agent_ws_draft_kind_book_curation_batch)
+    "book_rule" -> AppLanguage.string(R.string.agent_ws_draft_kind_book_rule)
+    "playlist" -> AppLanguage.string(R.string.agent_ws_draft_kind_playlist)
+    "metadata" -> AppLanguage.string(R.string.agent_ws_draft_kind_metadata)
+    "metadata_batch" -> AppLanguage.string(R.string.agent_ws_draft_kind_metadata_batch)
+    "cover" -> AppLanguage.string(R.string.agent_ws_draft_kind_cover)
+    "lyrics" -> AppLanguage.string(R.string.agent_ws_draft_kind_lyrics)
+    "intake" -> AppLanguage.string(R.string.agent_ws_draft_kind_intake)
+    else -> null
+}
+
+internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
+    val payload = draft.objectOrNull("payload")
+    val before = draft.objectOrNull("before")
+    val lines = mutableListOf<String>()
+    when (draft.text("kind")) {
+        "book_curation" -> {
+            before?.text("book_title")?.takeIf { it.isNotBlank() }?.let { lines += it }
+            val metadataCount = payload?.objectOrNull("metadata")?.size() ?: 0
+            val chapterCount = payload?.arraySize("chapters") ?: 0
+            val skippedCount = payload?.arraySize("skipped_files") ?: 0
+            lines += AppLanguage.string(R.string.agent_ws_book_curation_changes, metadataCount, chapterCount, skippedCount)
+        }
+        "book_curation_batch" -> {
+            val itemCount = payload?.takeIf { it.get("items")?.isJsonArray == true }?.arraySize("items")
+                ?: before?.objects("items")?.size
+                ?: 0
+            lines += AppLanguage.string(R.string.agent_ws_book_batch_count, itemCount)
+            val sampleTitles = before?.objects("items").orEmpty()
+                .mapNotNull { it.text("book_title").takeIf(String::isNotBlank) }
+                .distinct()
+                .take(3)
+            if (sampleTitles.isNotEmpty()) {
+                lines += AppLanguage.string(R.string.agent_ws_book_batch_sample, sampleTitles.joinToString(" · "))
+            }
+        }
+        "book_rule" -> {
+            val libraryLabel = listOf(
+                before?.text("library_name"),
+                before?.text("library_id"),
+                payload?.text("library_id"),
+            ).firstOrNull { !it.isNullOrBlank() }
+            if (!libraryLabel.isNullOrBlank()) {
+                lines += AppLanguage.string(R.string.agent_ws_book_rule_library, libraryLabel)
+            }
+            val proposed = payload?.objectOrNull("proposed_rules")
+            val aliasCount = proposed?.objectOrNull("series_aliases")?.size() ?: 0
+            val noiseCount = proposed?.arraySize("noise_words") ?: 0
+            lines += AppLanguage.string(R.string.agent_ws_book_rule_summary, aliasCount, noiseCount)
+            lines += if (payload?.flag("apply_to_existing") == true) {
+                val evidenceCount = payload.arraySize("book_ids")
+                AppLanguage.string(R.string.agent_ws_book_rule_apply_existing, evidenceCount)
+            } else {
+                AppLanguage.string(R.string.agent_ws_book_rule_future_only)
+            }
+        }
+    }
+    return lines
+}
+
 @Composable private fun AgentDraftDetail(vm: MusicViewModel, initial: JsonObject, dismiss: () -> Unit, updated: (JsonObject) -> Unit) {
-    if (initial.text("kind") in setOf("metadata", "metadata_batch", "cover", "lyrics", "intake")) {
+    val kind = initial.text("kind")
+    if (kind in setOf("book_curation", "book_curation_batch", "book_rule")) {
+        val kindLabel = draftKindLabel(kind)
+        val summaryLines = remember(initial) { summarizeBookOrRuleDraft(initial) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(initial.text("title")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (kindLabel != null && kindLabel != initial.text("title")) {
+                        Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(draftLabel(initial.text("status")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    summaryLines.forEach { line ->
+                        Text(line, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(
+                        stringResource(R.string.book_curation_review_on_web),
+                        modifier = Modifier.padding(top = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    AgentTrace(initial)
+                }
+            },
+            confirmButton = {
+                TextButton(dismiss) { Text(stringResource(R.string.close)) }
+            },
+        )
+        return
+    }
+    if (kind in setOf("metadata", "metadata_batch", "cover", "lyrics", "intake")) {
         AlertDialog(onDismissRequest = dismiss,
             title = { Text(initial.text("title")) },
             text = { Text(stringResource(R.string.metadata_review_on_web)) },
@@ -1268,6 +1372,8 @@ internal fun localizeNoticeTitle(title: String): String = when (title) {
     "曲库巡检完成", "曲库巡检已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_inspection_done)
     "曲库巡检需要处理", "曲库巡检未完全完成" -> AppLanguage.string(R.string.agent_ws_notice_title_inspection_partial)
     "草案待确认", "曲库整理草案待确认", "导入整理草案待确认" -> AppLanguage.string(R.string.agent_ws_notice_title_curation_draft_pending)
+    "系列识别规则草案待确认", "系列规则草案待确认" -> AppLanguage.string(R.string.agent_ws_notice_title_book_rule_pending)
+    "书目整理草案待确认", "整批书目整理草案待确认", "单书整理草案待确认" -> AppLanguage.string(R.string.agent_ws_notice_title_book_curation_pending)
     "草案已应用", "曲库整理已自动应用" -> AppLanguage.string(R.string.agent_ws_notice_title_curation_auto_applied)
     "歌词补全与洗版扫描结束", "全库歌词扫描已完成", "专辑歌词扫描已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_lyric_library_done)
     "导入任务结束", "扫描任务结束", "曲库导入或扫描已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_import_done)

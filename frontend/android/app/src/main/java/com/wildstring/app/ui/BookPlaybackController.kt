@@ -13,6 +13,8 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.gson.Gson
+import com.wildstring.app.R
+import com.wildstring.app.data.AccountPreferences
 import com.wildstring.app.data.BookAudioChapter
 import com.wildstring.app.data.BookAudiobookChapterEntity
 import com.wildstring.app.data.BookSummary
@@ -20,6 +22,7 @@ import com.wildstring.app.data.nextAudioChapter
 import com.wildstring.app.data.BookSync
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.friendlyError
+import com.wildstring.app.data.selectNextSeriesAudiobook
 import com.wildstring.app.playback.BookPlaybackService
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -47,6 +50,7 @@ data class BookPlaybackState(
     val loading: Boolean = false,
     val attached: Boolean = false,
     val speed: Float = 1f,
+    val seriesAutoplay: Boolean = true,
     val sleepMinutes: Int = 0,
     val error: String? = null,
     val syncConflict: Boolean = false,
@@ -240,7 +244,16 @@ internal class BookPlaybackController(
     private val transport: BookMediaTransport = MediaControllerBookTransport(context),
 ) {
     private val gson = Gson()
-    private val mutableState = MutableStateFlow(BookPlaybackState())
+    private fun seriesAutoplayPrefs() = AccountPreferences.forAccount(
+        context,
+        "book-playback",
+        repository.session.activeServerId,
+        repository.session.account?.id,
+        setOf("series_autoplay"),
+    )
+    private fun savedSeriesAutoplay(): Boolean = seriesAutoplayPrefs().getBoolean("series_autoplay", true)
+
+    private val mutableState = MutableStateFlow(BookPlaybackState(seriesAutoplay = savedSeriesAutoplay()))
     val state = mutableState.asStateFlow()
 
     private val mutablePositionMs = MutableStateFlow(0L)
@@ -250,8 +263,11 @@ internal class BookPlaybackController(
     private var loadJob: Job? = null
     private var pollJob: Job? = null
     private var conflictJob: Job? = null
+    private var profileJob: Job? = null
+    private var continueJob: Job? = null
     private var sleepTick = 0
     private var loadEpoch = 0L
+    private var endedBookEpoch = -1L
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -261,6 +277,12 @@ internal class BookPlaybackController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             syncFromController()
+            if (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) {
+                endedBookEpoch = -1L
+            }
+            if (playbackState == Player.STATE_ENDED) {
+                maybeContinueSeries()
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -283,6 +305,13 @@ internal class BookPlaybackController(
                     transport.addListener(listener)
                     syncFromController(reconcileService = true)
                 }
+            }
+        }
+
+        profileJob = scope.launch {
+            repository.session.profiles.collect {
+                val enabled = savedSeriesAutoplay()
+                mutableState.update { if (it.seriesAutoplay == enabled) it else it.copy(seriesAutoplay = enabled) }
             }
         }
 
@@ -387,6 +416,8 @@ internal class BookPlaybackController(
         val owner = repository.session.storageScope()
         val profile = repository.session.cacheScope() ?: return
         val epoch = ++loadEpoch
+        endedBookEpoch = -1L
+        continueJob?.cancel()
         loadJob?.cancel()
         loadJob = scope.launch {
             try {
@@ -405,6 +436,7 @@ internal class BookPlaybackController(
                     loading = false,
                     attached = true,
                     speed = BOOK_PLAYBACK_RATES.minByOrNull { abs(it - transport.playbackSpeed) } ?: 1f,
+                    seriesAutoplay = savedSeriesAutoplay(),
                     syncConflict = repository.bookSyncConflict.value == summary.id,
                 )
                 refreshSleepStatus()
@@ -496,6 +528,8 @@ internal class BookPlaybackController(
         val owner = repository.session.storageScope()
         val profile = repository.session.cacheScope() ?: return
         val epoch = ++loadEpoch
+        endedBookEpoch = -1L
+        continueJob?.cancel()
         loadJob?.cancel()
         loadJob = scope.launch {
             mutablePositionMs.value = 0L
@@ -503,6 +537,7 @@ internal class BookPlaybackController(
                 book = book,
                 loading = true,
                 speed = current.speed,
+                seriesAutoplay = savedSeriesAutoplay(),
                 syncConflict = !forceReload && repository.bookSyncConflict.value == book.id,
             )
             onPlayStarted()
@@ -553,6 +588,7 @@ internal class BookPlaybackController(
                     loading = false,
                     attached = shouldAttach,
                     speed = resolvedSpeed,
+                    seriesAutoplay = savedSeriesAutoplay(),
                     syncConflict = sync.conflict || repository.bookSyncConflict.value == book.id,
                 )
                 refreshSleepStatus()
@@ -689,6 +725,53 @@ internal class BookPlaybackController(
         setSpeed(next)
     }
 
+    fun setSeriesAutoplay(enabled: Boolean) {
+        seriesAutoplayPrefs().edit().putBoolean("series_autoplay", enabled).apply()
+        mutableState.update { it.copy(seriesAutoplay = enabled) }
+    }
+
+    private fun maybeContinueSeries() {
+        val current = mutableState.value
+        val finished = current.book ?: return
+        if (!current.seriesAutoplay || endedBookEpoch == loadEpoch || transport.playerError != null) return
+        if (finished.seriesName.isNullOrBlank() || finished.seriesIndex == null) return
+        val currentIndex = transport.currentMediaItemIndex
+        if (current.chapters.isEmpty() || current.chapters.nextAudioChapter(currentIndex) != null) return
+
+        val activeEpoch = loadEpoch
+        val profile = repository.session.cacheScope()
+        endedBookEpoch = activeEpoch
+        continueJob?.cancel()
+        continueJob = scope.launch {
+            try {
+                val candidates = mutableListOf<BookSummary>()
+                var offset = 0
+                while (true) {
+                    val page = repository.api().books(
+                        libraryId = finished.libraryId,
+                        seriesName = finished.seriesName,
+                        limit = 100,
+                        offset = offset,
+                    ).items
+                    candidates += page
+                    if (page.size < 100) break
+                    offset += page.size
+                }
+                if (loadEpoch != activeEpoch || profile != repository.session.cacheScope()) return@launch
+                if (!mutableState.value.seriesAutoplay || mutableState.value.book?.id != finished.id) return@launch
+                val nextBook = selectNextSeriesAudiobook(finished, candidates) ?: return@launch
+                open(
+                    book = nextBook,
+                    autoplay = true,
+                )
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (_: Exception) {
+                // Stop quietly when series lookup fails at book completion.
+            }
+        }
+    }
+
     fun setSleep(minutes: Int) {
         if (!transport.isConnected) return
         val clamped = minutes.coerceIn(0, 60)
@@ -723,17 +806,21 @@ internal class BookPlaybackController(
 
     fun stopAndClose() {
         loadEpoch++
+        endedBookEpoch = -1L
+        continueJob?.cancel()
         loadJob?.cancel()
         preparedItems = emptyList()
         mutablePositionMs.value = 0L
         transport.stopAndClear()
-        mutableState.value = BookPlaybackState()
+        mutableState.value = BookPlaybackState(seriesAutoplay = savedSeriesAutoplay())
         onSessionCleared()
     }
 
     fun release() {
+        profileJob?.cancel()
         conflictJob?.cancel()
         pollJob?.cancel()
+        continueJob?.cancel()
         loadJob?.cancel()
         transport.removeListener(listener)
         transport.release()

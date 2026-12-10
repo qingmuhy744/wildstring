@@ -2048,4 +2048,27 @@
     <string name="books_delete_book_confirm">Delete “%1$s”? This removes its library record and managed copies. Imported source files are kept.</string>
     <string name="books_mark_complete">Mark as finished</string>
     <string name="books_clear_progress">Remove from Continue Reading or Listening</string>
+    <string name="books_all_series">All series</string>
+    <string name="books_group_series_toggle">Group series</string>
+    <string name="books_series_book_count">%1$d books</string>
+    <string name="books_series_autoplay">Auto-play series</string>
+    <string name="book_curation_review_on_web">Review and apply book curation and series rule drafts on the desktop web app. Nothing changes until you confirm there.</string>
+    <string name="agent_ws_draft_kind_book_curation">Book curation</string>
+    <string name="agent_ws_draft_kind_book_curation_batch">Batch book curation</string>
+    <string name="agent_ws_draft_kind_book_rule">Series rules</string>
+    <string name="agent_ws_draft_kind_playlist">Playlist draft</string>
+    <string name="agent_ws_draft_kind_metadata">Metadata edit</string>
+    <string name="agent_ws_draft_kind_metadata_batch">Batch metadata</string>
+    <string name="agent_ws_draft_kind_cover">Artwork candidate</string>
+    <string name="agent_ws_draft_kind_lyrics">Lyrics alignment</string>
+    <string name="agent_ws_draft_kind_intake">Library intake</string>
+    <string name="agent_ws_book_curation_changes">Pending changes: %1$d metadata fields · %2$d chapters · %3$d files</string>
+    <string name="agent_ws_book_batch_count">Covers %1$d books</string>
+    <string name="agent_ws_book_batch_sample">Including: %1$s</string>
+    <string name="agent_ws_book_rule_library">Library: %1$s</string>
+    <string name="agent_ws_book_rule_summary">Proposed rules: %1$d series aliases · %2$d noise words</string>
+    <string name="agent_ws_book_rule_apply_existing">Scope: re-evaluate existing books (%1$d evidence)</string>
+    <string name="agent_ws_book_rule_future_only">Scope: apply to future scans only</string>
+    <string name="agent_ws_notice_title_book_rule_pending">Series rule draft pending review</string>
+    <string name="agent_ws_notice_title_book_curation_pending">Book curation draft pending review</string>
 </resources>
