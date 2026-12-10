@@ -144,8 +144,5 @@ pub enum CommandAction {
 pub enum ServerMessage {
     Command(ServerCommand),
     HeartbeatAck,
-    NodeError {
-        code: String,
-        message: String,
-    },
+    NodeError { code: String, message: String },
 }
