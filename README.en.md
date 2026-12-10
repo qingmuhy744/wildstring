@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.0-alpha.6](docs/releases/v0.9.0-alpha.6.md)** · Adds bookshelf series folding, audiobook series autoplay, batch AI curation, library-level series rules and reviewed rule drafts, zero-default music libraries, streaming assistant output, and commit-based build numbers with cross-client traceability and versioned macOS DMG assets; distributed only on the Pre-release channel without affecting stable updates.
+- **Pre-release [v0.9.0-alpha.7](docs/releases/v0.9.0-alpha.7.md)** · Enhances MCP tools and OAuth 2.1 cloud client compatibility (relaxed parameter limits, inline server icons, summary list slimming, and new library summary, playlist, and draft rejection tools), settles draft notifications automatically, improves Android offline/cache buffering, background/notification resume, and grouped book details, and archives the native macOS and iOS clients; distributed only on the Pre-release channel without affecting stable updates.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
