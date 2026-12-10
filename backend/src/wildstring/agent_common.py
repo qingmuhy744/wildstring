@@ -116,7 +116,7 @@ TOOLS = {
         {},
     ),
     "create_draft": (
-        "生成有版本和依据的草案（修改曲库前先读 get_application_policy）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
+        "生成有版本和依据的草案（修改曲库前先读 get_application_policy；playlist 增量修改可传 operation='patch'）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
         "drafts:write",
         False,
         {"kind": "string", "title": "string", "payload": "object", "evidence": "array"},
@@ -129,11 +129,12 @@ TOOLS = {
         {"draft_id": "string", "version": "integer", "idempotency_key": "string"},
     ),
     "submit_inspection": (
-        "提交持久巡检，默认本地规则；显式开启AI并选择连接和预算时会调用模型并可能计费，结果按用户的整理授权审核或应用",
+        "提交持久巡检，默认本地规则（支持 scope=recent|library）；显式开启AI并选择连接和预算时会调用模型并可能计费，结果按用户的整理授权审核或应用",
         "tasks:write",
         False,
         {
             "track_ids": "array",
+            "scope": "string",
             "max_tracks": "integer",
             "max_calls": "integer",
             "use_ai": "boolean",

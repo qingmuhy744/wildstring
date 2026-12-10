@@ -768,6 +768,7 @@
     <string name="agent_ws_every_n_hours">每 %1$d 小时 · %2$s</string>
     <string name="agent_ws_evidence_format">%1$s · %2$s</string>
     <string name="agent_ws_expand_curation">整理方式</string>
+    <string name="agent_ws_field_add_track_ids">将新增的歌曲</string>
     <string name="agent_ws_field_album">专辑</string>
     <string name="agent_ws_field_album_artists">专辑艺人</string>
     <string name="agent_ws_field_arrangers">编曲</string>
@@ -779,6 +780,7 @@
     <string name="agent_ws_field_key_value">%1$s：%2$s</string>
     <string name="agent_ws_field_lyricists">作词</string>
     <string name="agent_ws_field_name">歌单名</string>
+    <string name="agent_ws_field_remove_track_ids">将移出的歌曲</string>
     <string name="agent_ws_field_title">歌名</string>
     <string name="agent_ws_field_track_ids">歌曲</string>
     <string name="agent_ws_field_track_number">曲号</string>

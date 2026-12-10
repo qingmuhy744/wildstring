@@ -111,7 +111,8 @@ def test_official_stdio_discovery_call_resource_prompt_and_revocation():
                 prompts = await client.list_prompts()
                 assert prompts.prompts[0].name == "inspect-library"
                 prompt = await client.get_prompt("inspect-library")
-                assert "Wait for my approval" in prompt.messages[0].content.text
+                assert "get_application_policy" in prompt.messages[0].content.text
+                assert "submit_inspection(scope='library')" in prompt.messages[0].content.text
 
         asyncio.run(exercise())
         assert len(calls) == 2 and all("token" not in body for body in calls)
@@ -136,6 +137,7 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
                     "library:read",
                     "drafts:write",
                     "drafts:apply",
+                    "tasks:write",
                     "notifications:read",
                     "diagnostics:read",
                 ],
@@ -162,6 +164,11 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
                     },
                 )
                 self.send_response(response.status_code)
+                if "x-wildstring-input-issues" in response.headers:
+                    self.send_header(
+                        "X-Wildstring-Input-Issues",
+                        response.headers["x-wildstring-input-issues"],
+                    )
                 self.end_headers()
                 self.wfile.write(response.content)
 
@@ -235,6 +242,17 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
                 assert notice_result["unread_count"] == 1
                 status = await client.call_tool("get_system_status", {})
                 assert status.structured_content["result"]["schema_version"] == SCHEMA_VERSION
+                invalid = await client.call_tool("list_tasks", {"limit": 999})
+                assert invalid.is_error
+                assert invalid.structured_content["error"] == "agent_invalid_input"
+                assert invalid.structured_content["issues"][0]["field"] == "limit"
+                rest_invalid = api.post(
+                    "/api/v1/agent/tools/list_tasks",
+                    headers={"Authorization": "Bearer " + credential["token"]},
+                    json={"limit": 999},
+                )
+                assert rest_invalid.status_code == 422
+                assert rest_invalid.json() == {"detail": "agent_invalid_input"}
                 deletion_response = api.delete(
                     "/api/v1/agent/credentials/" + credential["id"], headers=HEADERS
                 )

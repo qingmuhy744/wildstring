@@ -506,3 +506,105 @@ test('自动整理模式下进入整理页默认展示处理记录并提示剩�
     page.getByRole('button', { name: '查看草案 自动补全《夜航船》年份', exact: true }),
   ).toBeVisible();
 });
+
+test('歌单增量 patch 草案仅加载变更曲目并支持应用与一键撤销', async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const now = '2026-10-19T11:00:00Z';
+  const fetchedTrackIds: string[] = [];
+
+  let draft: Record<string, unknown> = {
+    id: 'pl-patch-1',
+    kind: 'playlist',
+    title: '微调《深夜电台》歌单',
+    payload: {
+      operation: 'patch',
+      playlist_id: 'pl-1',
+      playlist_version: 2,
+      name: '深夜电台精选',
+      add_track_ids: ['track-add-1'],
+      remove_track_ids: ['track-rem-1'],
+    },
+    before: { name: '深夜电台', track_count: 18, operation: 'patch' },
+    evidence: [{ source: '个人听歌偏好', summary: '补充近期常听并移出不匹配曲目' }],
+    status: 'pending',
+    version: 1,
+    approved_version: null,
+    created_at: now,
+    updated_at: now,
+    revertible: false,
+    reverted_at: null,
+    result: null,
+  };
+
+  await page.route('**/api/v1/tracks/*', async (route) => {
+    const id = decodeURIComponent(route.request().url().split('/tracks/')[1]?.split('?')[0] || '');
+    fetchedTrackIds.push(id);
+    if (id === 'track-add-1') {
+      return route.fulfill({
+        json: { id, title: '新增夜曲', artists: ['歌手甲'], album: '深夜专辑' },
+      });
+    }
+    return route.fulfill({
+      json: { id, title: '移出旧歌', artists: ['歌手乙'], album: '旧专辑' },
+    });
+  });
+
+  await page.route('**/api/v1/agent/drafts?*', (route) =>
+    route.fulfill({ json: { items: [draft], total: 1, limit: 20, offset: 0 } }),
+  );
+
+  await page.route('**/api/v1/agent/drafts/pl-patch-1/accept', (route) => {
+    draft = {
+      ...draft,
+      status: 'applied',
+      version: 2,
+      approved_version: 1,
+      revertible: true,
+      result: { playlist_id: 'pl-1', application_mode: 'manual' },
+    };
+    return route.fulfill({ json: draft });
+  });
+
+  await page.route('**/api/v1/agent/drafts/pl-patch-1/revert', (route) => {
+    draft = {
+      ...draft,
+      status: 'reverted',
+      version: 3,
+      revertible: false,
+      reverted_at: now,
+    };
+    return route.fulfill({ json: draft });
+  });
+
+  await login(page);
+  await section(page, '整理');
+
+  await page.getByRole('button', { name: '查看草案 微调《深夜电台》歌单', exact: true }).click();
+  const detail = page.getByRole('article', { name: '草案详情' });
+  await expect(detail).toContainText('深夜电台精选 · 新增 1 首 / 移出 1 首');
+  await expect(detail).toContainText('现有歌单：深夜电台 · 18 首 → 深夜电台精选');
+  await expect(detail).toContainText('将移出的歌曲');
+  await expect(detail).toContainText('移出旧歌');
+  await expect(detail).toContainText('歌手乙 · 旧专辑');
+  await expect(detail).toContainText('将新增的歌曲');
+  await expect(detail).toContainText('新增夜曲');
+  expect(fetchedTrackIds.sort()).toEqual(['track-add-1', 'track-rem-1']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await maybeShot(page, detail, 'playlist-patch-pending-1360');
+
+  await detail.getByRole('button', { name: '接受并应用', exact: true }).click();
+  await expect(detail).toContainText('应用结果：歌单已保存。');
+  await expect(detail.getByRole('button', { name: '撤销此变更', exact: true })).toBeVisible();
+  await maybeShot(page, detail, 'playlist-patch-applied-1360');
+
+  await page.setViewportSize({ width: 900, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await maybeShot(page, null, 'playlist-patch-applied-900');
+
+  await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
+  await expect(detail).toContainText('已撤销');
+  await expect(detail).toContainText('目标对象已恢复为应用前状态');
+  await expect(page.getByRole('region', { name: '资料核对' })).toContainText(
+    '已撤销此变更，目标内容已恢复。',
+  );
+});

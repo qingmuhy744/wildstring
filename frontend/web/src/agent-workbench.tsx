@@ -131,6 +131,7 @@ function DraftDetail({
     [name, setName] = useState(draft.title),
     [values, setValues] = useState<Record<string, string>>({}),
     [tracks, setTracks] = useState<Track[]>([]);
+  const isPlaylistPatch = draft.kind === 'playlist' && draft.payload.operation === 'patch';
   const original = useWorkspaceResource<{ effective: Record<string, unknown> }>(
     draft.kind === 'metadata' && user.profile !== 'listener'
       ? `/manage/tracks/${encodeURIComponent(String(draft.payload.track_id))}/metadata`
@@ -138,7 +139,9 @@ function DraftDetail({
   );
   const idempotency = useRef(eventId());
   useEffect(() => {
-    setName(String(draft.payload.name || draft.title));
+    setName(
+      String(draft.payload.name ?? (isPlaylistPatch ? (draft.before?.name ?? '') : draft.title)),
+    );
     setValues(
       Object.fromEntries(
         Object.entries((draft.payload.overrides || {}) as Record<string, unknown>).map(([k, v]) => [
@@ -177,12 +180,27 @@ function DraftDetail({
     const controller = new AbortController();
     setTracks([]);
     if (draft.kind === 'playlist') {
-      const ids = [
-        ...new Set([
-          ...(Array.isArray(draft.payload.track_ids) ? (draft.payload.track_ids as string[]) : []),
-          ...(Array.isArray(draft.before?.track_ids) ? (draft.before.track_ids as string[]) : []),
-        ]),
-      ];
+      const ids = isPlaylistPatch
+        ? [
+            ...new Set([
+              ...(Array.isArray(draft.payload.add_track_ids)
+                ? (draft.payload.add_track_ids as string[])
+                : []),
+              ...(Array.isArray(draft.payload.remove_track_ids)
+                ? (draft.payload.remove_track_ids as string[])
+                : []),
+            ]),
+          ]
+        : [
+            ...new Set([
+              ...(Array.isArray(draft.payload.track_ids)
+                ? (draft.payload.track_ids as string[])
+                : []),
+              ...(Array.isArray(draft.before?.track_ids)
+                ? (draft.before.track_ids as string[])
+                : []),
+            ]),
+          ];
       void Promise.all(
         ids.map((id) =>
           api<Track>(`/tracks/${encodeURIComponent(id)}`, { signal: controller.signal }),
@@ -204,8 +222,19 @@ function DraftDetail({
     try {
       let payload = draft.payload;
       if (kind === 'edit' && draft.kind !== 'book_rule') {
-        if (draft.kind === 'playlist') payload = { ...payload, name };
-        else
+        if (draft.kind === 'playlist') {
+          if (isPlaylistPatch) {
+            const trimmed = name.trim();
+            const baseName = String(draft.before?.name ?? '');
+            if (trimmed && trimmed !== baseName) payload = { ...payload, name: trimmed };
+            else {
+              const { name: _drop, ...rest } = payload;
+              payload = rest;
+            }
+          } else {
+            payload = { ...payload, name };
+          }
+        } else
           payload = {
             ...payload,
             overrides: Object.fromEntries(
@@ -237,7 +266,10 @@ function DraftDetail({
               : {}),
             ...(kind === 'accept' ? { idempotency_key: idempotency.current } : {}),
             ...(kind === 'edit' && draft.kind !== 'book_rule'
-              ? { payload, title: draft.kind === 'playlist' ? name : draft.title }
+              ? {
+                  payload,
+                  title: draft.kind === 'playlist' && !isPlaylistPatch ? name : draft.title,
+                }
               : {}),
           }),
         },
@@ -328,74 +360,151 @@ function DraftDetail({
           <GenerateRule libraryId={sourceLibrary} sourceId={draft.id} onDraft={onGenerated} />
         )}
       {draft.kind === 'playlist' ? (
-        <>
-          <p>
-            {t('agentWorkbench.playlistSummary', {
-              name: String(draft.payload.name || draft.title),
-              count: Array.isArray(draft.payload.track_ids) ? draft.payload.track_ids.length : 0,
-            })}
-          </p>
-          {editing && (
-            <label>
-              {t('agentWorkbench.playlistNameLabel')}
-              <input
-                aria-label={t('agentWorkbench.playlistNameAriaLabel')}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={100}
-              />
-            </label>
-          )}
-          {draft.before?.name != null && (
-            <p className="muted">
-              {t('agentWorkbench.playlistDiffNote', {
-                beforeName: String(draft.before.name),
-                beforeCount: Array.isArray(draft.before.track_ids)
-                  ? draft.before.track_ids.length
-                  : 0,
-                afterName: String(draft.payload.name || draft.title),
-                afterCount: Array.isArray(draft.payload.track_ids)
-                  ? draft.payload.track_ids.length
-                  : 0,
+        isPlaylistPatch ? (
+          <>
+            {(() => {
+              const addIds = Array.isArray(draft.payload.add_track_ids)
+                ? (draft.payload.add_track_ids as string[])
+                : [];
+              const removeIds = Array.isArray(draft.payload.remove_track_ids)
+                ? (draft.payload.remove_track_ids as string[])
+                : [];
+              const beforeName = String(draft.before?.name || '');
+              const afterName =
+                typeof draft.payload.name === 'string' && draft.payload.name
+                  ? draft.payload.name
+                  : beforeName;
+              const trackById = new Map(tracks.map((item) => [item.id, item]));
+              const renderPatchTrack = (id: string) => {
+                const item = trackById.get(id);
+                return (
+                  <li key={id}>
+                    <strong>{item ? item.title : id}</strong>
+                    {item && (
+                      <span>
+                        {item.artists.join(' / ')} ·{' '}
+                        {item.album || t('agentWorkbench.unknownAlbum')}
+                      </span>
+                    )}
+                  </li>
+                );
+              };
+              return (
+                <>
+                  <p>
+                    {t('agentWorkbench.playlistPatchSummary', {
+                      name: afterName || draft.title,
+                      addCount: addIds.length,
+                      removeCount: removeIds.length,
+                    })}
+                  </p>
+                  {editing && (
+                    <label>
+                      {t('agentWorkbench.playlistNameLabel')}
+                      <input
+                        aria-label={t('agentWorkbench.playlistNameAriaLabel')}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        maxLength={100}
+                      />
+                    </label>
+                  )}
+                  {draft.before?.name != null && (
+                    <p className="muted">
+                      {t('agentWorkbench.playlistPatchDiffNote', {
+                        beforeName,
+                        beforeCount: Number(draft.before.track_count || 0),
+                        afterName,
+                      })}
+                    </p>
+                  )}
+                  {removeIds.length > 0 && (
+                    <details open>
+                      <summary>{t('agentWorkbench.tracksToRemove')}</summary>
+                      <ul className="draft-track-list">{removeIds.map(renderPatchTrack)}</ul>
+                    </details>
+                  )}
+                  {addIds.length > 0 && (
+                    <details open>
+                      <summary>{t('agentWorkbench.tracksToAdd')}</summary>
+                      <ol className="draft-track-list">{addIds.map(renderPatchTrack)}</ol>
+                    </details>
+                  )}
+                </>
+              );
+            })()}
+          </>
+        ) : (
+          <>
+            <p>
+              {t('agentWorkbench.playlistSummary', {
+                name: String(draft.payload.name || draft.title),
+                count: Array.isArray(draft.payload.track_ids) ? draft.payload.track_ids.length : 0,
               })}
             </p>
-          )}
-          {Array.isArray(draft.before?.track_ids) &&
-            tracks.some(
-              (track) =>
-                (draft.before!.track_ids as string[]).includes(track.id) &&
-                !(draft.payload.track_ids as string[]).includes(track.id),
-            ) && (
-              <details open>
-                <summary>{t('agentWorkbench.tracksToRemove')}</summary>
-                <ul>
-                  {tracks
-                    .filter(
-                      (track) =>
-                        (draft.before!.track_ids as string[]).includes(track.id) &&
-                        !(draft.payload.track_ids as string[]).includes(track.id),
-                    )
-                    .map((track) => (
-                      <li key={track.id}>
-                        {track.title} · {track.artists.join(' / ')}
-                      </li>
-                    ))}
-                </ul>
-              </details>
+            {editing && (
+              <label>
+                {t('agentWorkbench.playlistNameLabel')}
+                <input
+                  aria-label={t('agentWorkbench.playlistNameAriaLabel')}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={100}
+                />
+              </label>
             )}
-          <ol className="draft-track-list">
-            {tracks
-              .filter((track) => ((draft.payload.track_ids as string[]) || []).includes(track.id))
-              .map((track) => (
-                <li key={track.id}>
-                  <strong>{track.title}</strong>
-                  <span>
-                    {track.artists.join(' / ')} · {track.album || t('agentWorkbench.unknownAlbum')}
-                  </span>
-                </li>
-              ))}
-          </ol>
-        </>
+            {draft.before?.name != null && (
+              <p className="muted">
+                {t('agentWorkbench.playlistDiffNote', {
+                  beforeName: String(draft.before.name),
+                  beforeCount: Array.isArray(draft.before.track_ids)
+                    ? draft.before.track_ids.length
+                    : 0,
+                  afterName: String(draft.payload.name || draft.title),
+                  afterCount: Array.isArray(draft.payload.track_ids)
+                    ? draft.payload.track_ids.length
+                    : 0,
+                })}
+              </p>
+            )}
+            {Array.isArray(draft.before?.track_ids) &&
+              tracks.some(
+                (track) =>
+                  (draft.before!.track_ids as string[]).includes(track.id) &&
+                  !(draft.payload.track_ids as string[]).includes(track.id),
+              ) && (
+                <details open>
+                  <summary>{t('agentWorkbench.tracksToRemove')}</summary>
+                  <ul>
+                    {tracks
+                      .filter(
+                        (track) =>
+                          (draft.before!.track_ids as string[]).includes(track.id) &&
+                          !(draft.payload.track_ids as string[]).includes(track.id),
+                      )
+                      .map((track) => (
+                        <li key={track.id}>
+                          {track.title} · {track.artists.join(' / ')}
+                        </li>
+                      ))}
+                  </ul>
+                </details>
+              )}
+            <ol className="draft-track-list">
+              {tracks
+                .filter((track) => ((draft.payload.track_ids as string[]) || []).includes(track.id))
+                .map((track) => (
+                  <li key={track.id}>
+                    <strong>{track.title}</strong>
+                    <span>
+                      {track.artists.join(' / ')} ·{' '}
+                      {track.album || t('agentWorkbench.unknownAlbum')}
+                    </span>
+                  </li>
+                ))}
+            </ol>
+          </>
+        )
       ) : draft.kind === 'book_rule' ? (
         <BookRuleDraftPreview draft={draft} />
       ) : draft.kind === 'book_curation_batch' ? (

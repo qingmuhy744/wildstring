@@ -768,6 +768,7 @@
     <string name="agent_ws_every_n_hours">Every %1$d hours · %2$s</string>
     <string name="agent_ws_evidence_format">%1$s · %2$s</string>
     <string name="agent_ws_expand_curation">Curation mode</string>
+    <string name="agent_ws_field_add_track_ids">Tracks to Add</string>
     <string name="agent_ws_field_album">Album</string>
     <string name="agent_ws_field_album_artists">Album Artists</string>
     <string name="agent_ws_field_arrangers">Arrangers</string>
@@ -779,6 +780,7 @@
     <string name="agent_ws_field_key_value">%1$s: %2$s</string>
     <string name="agent_ws_field_lyricists">Lyricists</string>
     <string name="agent_ws_field_name">Playlist Name</string>
+    <string name="agent_ws_field_remove_track_ids">Tracks to Remove</string>
     <string name="agent_ws_field_title">Title</string>
     <string name="agent_ws_field_track_ids">Tracks</string>
     <string name="agent_ws_field_track_number">Track No.</string>
