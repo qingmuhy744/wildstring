@@ -104,6 +104,9 @@
   justify-content: space-between;
   margin-bottom: 18px;
 }
+.organize-toolbar .text-button {
+  font-variant-numeric: tabular-nums;
+}
 .inspection-modes button[aria-pressed='true'] {
   background: var(--workspace-selected);
   color: var(--workspace-text);

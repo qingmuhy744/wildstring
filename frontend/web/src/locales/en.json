@@ -395,6 +395,7 @@
     "noEvidence": "No external sources attached. Please verify against library information.",
     "noRuleIssues": "No rule-based issues found",
     "pageAriaLabel": "Review suggestions",
+    "pendingWithCount": "Pending · {{count}}",
     "playlistDiffNote": "Current playlist: {{beforeName}} · {{beforeCount}} tracks → {{afterName}} · {{afterCount}} tracks",
     "playlistNameAriaLabel": "Draft playlist name",
     "playlistNameLabel": "Draft Playlist Name",

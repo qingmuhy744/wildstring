@@ -620,15 +620,17 @@ function DraftDetail({
 export function Drafts({
   user,
   selectedId,
+  initialFilter,
   onChanged,
 }: {
   user: User;
   selectedId?: string;
+  initialFilter?: 'pending' | 'history';
   onChanged: () => void;
 }) {
   const { t } = useTranslation();
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [filter, setFilter] = useState('pending'),
+  const [filter, setFilter] = useState<string>(initialFilter || 'pending'),
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<AgentDraft | null>(null),
     [error, setError] = useState(''),
@@ -637,6 +639,8 @@ export function Drafts({
   const queueSeq = useRef(0);
   const pendingEdgeSelection = useRef<'first' | 'last' | null>(null);
   const mountedRef = useRef(true);
+  const userSelectedFilter = useRef(Boolean(initialFilter));
+  const autoDefaulted = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -644,9 +648,38 @@ export function Drafts({
       ++queueSeq.current;
     };
   }, []);
+  const policy = useWorkspaceResource<{ mode: 'manual' | 'automatic'; kinds: string[] }>(
+    '/agent/application-policy',
+  );
+  useEffect(() => {
+    if (initialFilter === 'pending') {
+      userSelectedFilter.current = true;
+      setFilter('pending');
+      setOffset(0);
+      setSelected(null);
+    }
+  }, [initialFilter]);
+  useEffect(() => {
+    if (
+      initialFilter ||
+      selectedId ||
+      userSelectedFilter.current ||
+      autoDefaulted.current ||
+      policy.value?.mode !== 'automatic'
+    ) {
+      return;
+    }
+    autoDefaulted.current = true;
+    setFilter('history');
+    setOffset(0);
+  }, [initialFilter, selectedId, policy.value?.mode]);
   const list = useWorkspaceResource<AgentPage<AgentDraft>>(
     `/agent/drafts?limit=20&offset=${offset}${filter ? `&status=${filter}` : ''}`,
   );
+  const pendingSummary = useWorkspaceResource<AgentPage<AgentDraft>>(
+    filter !== 'pending' ? '/agent/drafts?limit=1&status=pending' : null,
+  );
+  const pendingCount = !pendingSummary.error ? (pendingSummary.value?.total ?? 0) : 0;
   const fetchDraftPage = (targetOffset: number, targetFilter = filter) =>
     api<AgentPage<AgentDraft>>(
       `/agent/drafts?limit=20&offset=${targetOffset}${targetFilter ? `&status=${targetFilter}` : ''}`,
@@ -670,7 +703,12 @@ export function Drafts({
     setQueueNotice('');
     setQueueBusy(false);
     void api<AgentDraft>(`/agent/drafts/${encodeURIComponent(selectedId)}`, { signal: c.signal })
-      .then(setSelected)
+      .then((fetched) => {
+        autoDefaulted.current = true;
+        setFilter(['pending', 'approved'].includes(fetched.status) ? 'pending' : 'history');
+        setOffset(0);
+        setSelected(fetched);
+      })
       .catch((reason) => {
         if (!c.signal.aborted) setError(errorText(reason));
       });
@@ -723,6 +761,7 @@ export function Drafts({
       setQueueNotice(kind === 'revert' ? t('agentWorkbench.revertedNotice') : '');
       setSelected(updated);
       void list.reload();
+      if (filter !== 'pending') void pendingSummary.reload();
       return;
     }
     const currentIndex = items.findIndex((item) => item.id === updated.id);
@@ -784,6 +823,7 @@ export function Drafts({
           onClick={() => {
             ++queueSeq.current;
             pendingEdgeSelection.current = null;
+            userSelectedFilter.current = true;
             setQueueNotice('');
             setQueueBusy(false);
             setFilter(filter === 'pending' ? 'history' : 'pending');
@@ -791,15 +831,18 @@ export function Drafts({
             setSelected(null);
           }}
         >
-          {t(
-            filter === 'pending' ? 'agentWorkbench.reviewHistory' : 'agentWorkbench.backToPending',
-          )}
+          {filter === 'pending'
+            ? t('agentWorkbench.reviewHistory')
+            : pendingCount > 0
+              ? t('agentWorkbench.pendingWithCount', { count: pendingCount })
+              : t('agentWorkbench.backToPending')}
         </button>
         <RefreshWorkspace
           busy={loading || queueBusy}
           onClick={() => {
             void list.reload();
             void metadata.reload();
+            if (filter !== 'pending') void pendingSummary.reload();
           }}
         />
       </div>
@@ -819,6 +862,7 @@ export function Drafts({
               onClick={() => {
                 ++queueSeq.current;
                 pendingEdgeSelection.current = null;
+                userSelectedFilter.current = true;
                 setQueueNotice('');
                 setQueueBusy(false);
                 setFilter(key);

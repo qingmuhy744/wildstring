@@ -395,6 +395,7 @@
     "noEvidence": "未附外部来源，请根据曲库信息核对。",
     "noRuleIssues": "未发现规则问题",
     "pageAriaLabel": "资料核对",
+    "pendingWithCount": "待确认 · {{count}}",
     "playlistDiffNote": "现有歌单：{{beforeName}} · {{beforeCount}} 首 → {{afterName}} · {{afterCount}} 首",
     "playlistNameAriaLabel": "草案歌单名称",
     "playlistNameLabel": "草案歌单名称",
