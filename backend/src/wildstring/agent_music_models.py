@@ -36,6 +36,30 @@ class Page(Input):
 
 class DraftPage(Page):
     status: Literal["pending", "approved", "rejected", "applied"] | None = None
+    summary: bool = True
+
+
+class TaskPage(Page):
+    summary: bool = True
+
+
+class TaskDetail(Input):
+    task_id: Identifier
+    result_offset: int = Field(default=0, ge=0, le=1000000)
+    limit: int = Field(default=20, ge=1, le=100)
+    group_by_issue: bool = False
+    issue: str | None = Field(default=None, min_length=1, max_length=64)
+    only_issues: bool = False
+
+
+class PlaylistDetail(Page):
+    playlist_id: Identifier
+    q: str = Field(default="", max_length=256)
+
+
+class DraftReject(Input):
+    draft_id: Identifier
+    version: int = Field(ge=1)
 
 
 class Track(Input):
@@ -107,6 +131,8 @@ class InspectPage(Page):
     track_ids: list[Identifier] | None = Field(default=None, max_length=5000)
     album_id: Identifier | None = None
     rules: list[Rule] | None = Field(default=None, max_length=30)
+    only_issues: bool = False
+    severity: Literal["info", "warning"] | None = None
 
 
 # (description, required capability, read-only hint, validated input model)
@@ -148,7 +174,7 @@ DEFINITIONS = {
         InspectPage,
     ),
     "get_cover_candidates": (
-        "管理员读取已有封面候选与匹配依据，不发起来源查询",
+        "管理员读取已有封面候选与匹配依据（由 request_metadata_refresh 生成），不发起来源查询",
         "library:manage",
         True,
         Track,
@@ -159,8 +185,48 @@ DEFINITIONS = {
         True,
         CoverCandidate,
     ),
-    "list_drafts": ("分页读取本人草案，可按状态过滤", "drafts:write", True, DraftPage),
-    "list_tasks": ("分页读取本人巡检任务", "tasks:write", True, Page),
+    "list_drafts": (
+        "分页读取本人草案（默认 summary=true 省略 payload/before；完整内容请用 get_draft），可按状态过滤",
+        "drafts:write",
+        True,
+        DraftPage,
+    ),
+    "reject_draft": (
+        "拒绝/取消本人尚未应用的待确认草案，需当前 version",
+        "drafts:write",
+        False,
+        DraftReject,
+    ),
+    "list_tasks": (
+        "分页读取本人巡检任务（默认 summary=true 只含状态与计数；明细请用 get_task）",
+        "tasks:write",
+        True,
+        TaskPage,
+    ),
+    "get_task": (
+        "分页读取本人巡检任务及 checkpoint；支持 group_by_issue、issue、only_issues 与 result_offset",
+        "tasks:write",
+        True,
+        TaskDetail,
+    ),
+    "get_library_summary": (
+        "快速聚合当前音乐库健康概览：曲目/专辑/艺人数、缺封面/缺年份及各结构规则计数（不含需读音频文件的 missing_lyrics）",
+        "library:read",
+        True,
+        Empty,
+    ),
+    "list_music_libraries": (
+        "列出当前账号可访问的音乐库及曲目/专辑计数，供多库场景传 library_id；不含文件路径",
+        "library:read",
+        True,
+        Empty,
+    ),
+    "get_playlist": (
+        "读取本人单个歌单详情（含 version 和 kind）及分页曲目，供修改歌单前核对",
+        "personal:read",
+        True,
+        PlaylistDetail,
+    ),
     "resume_task": (
         "从 checkpoint 恢复本人可恢复巡检，沿用原模型授权和预算",
         "tasks:write",

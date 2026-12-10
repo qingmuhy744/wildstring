@@ -75,7 +75,9 @@ def server_icons() -> list[Icon]:
 
 
 class BridgeError(Exception):
-    pass
+    def __init__(self, code: str, *, issues: list[dict] | None = None):
+        super().__init__(code)
+        self.issues = issues
 
 
 class BridgeProtocol(ABC):
@@ -145,6 +147,15 @@ class BridgeProtocol(ABC):
                 )
                 return CallToolResult(content=content, structured_content=result)
             except BridgeError as error:
+                if error.issues:
+                    payload = {"error": str(error), "issues": error.issues}
+                    return CallToolResult(
+                        content=[
+                            TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
+                        ],
+                        structured_content=payload,
+                        is_error=True,
+                    )
                 return CallToolResult(
                     content=[TextContent(type="text", text=str(error))], is_error=True
                 )

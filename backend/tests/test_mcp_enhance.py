@@ -1,0 +1,523 @@
+"""Tests for P0 MCP enhancements: slim summaries, filters, new tools, and 422 issues."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+from conftest import seed_test_music_library
+from fastapi.testclient import TestClient
+from mutagen.flac import FLAC
+from test_assets import image, put_lyrics, put_picture
+from test_mcp_http import rpc
+from test_mcp_music import BASE, create_token, result, tool
+from test_personal_library import HEADERS, music
+
+from wildstring.agent_platform import AgentPlatform
+from wildstring.library.repository import LibraryRepository
+from wildstring.library.scanner import scan_library
+from wildstring.management import Management
+from wildstring.providers import Providers
+
+
+def _seed_two_albums(settings):
+    p1 = music(settings, "clean-1.flac", ["Alice"], ["Alice"], album="Clean Pop", number=1)
+    p2 = music(settings, "clean-2.flac", ["Alice"], ["Alice"], album="Clean Pop", number=2)
+    for path in (p1, p2):
+        tags = FLAC(path)
+        tags["date"] = "2020-01-01"
+        tags.save()
+        put_picture(path, image())
+    put_lyrics(p1, "[00:01.00]Hello world")
+
+    music(settings, "broken-1.flac", ["Bob"], ["Bob"], album="Broken Live", number=1)
+    music(settings, "broken-2.flac", ["Bob"], ["Bob"], album="Broken Live", number=1)
+    scan_library(settings)
+
+
+def test_list_tasks_and_get_task_pagination_and_issue_filters(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    _seed_two_albums(settings)
+
+    with authenticated_client(settings) as api:
+        token = create_token(api, ["library:read", "tasks:write"])
+        service = api.app.state.agent_platform
+
+        submitted = result(api, token, "submit_inspection", {"use_ai": False})
+        service.execute_task(service.claim_task())
+
+        listed_default = result(api, token, "list_tasks")
+        assert listed_default["total"] == 1
+        item = listed_default["items"][0]
+        assert item["id"] == submitted["id"]
+        assert "results" not in item
+        assert "track_ids" not in item["parameters"]
+        assert "metadata_versions" not in item["parameters"]
+        assert item["counts"]["total"] == 4
+
+        listed_full = result(api, token, "list_tasks", {"summary": False})
+        assert len(listed_full["items"][0]["results"]) == 4
+
+        grouped = result(
+            api,
+            token,
+            "get_task",
+            {
+                "task_id": submitted["id"],
+                "group_by_issue": True,
+                "only_issues": True,
+                "result_offset": 0,
+                "limit": 1,
+            },
+        )
+        assert "track_ids" not in grouped["parameters"]
+        assert "metadata_versions" not in grouped["parameters"]
+        assert grouped["result_total"] >= 2
+        assert len(grouped["results"]) == 1
+        assert grouped["has_more"] is True
+        assert any(g["code"] == "track_number_conflict" for g in grouped["issue_groups"])
+
+        by_issue = result(
+            api,
+            token,
+            "get_task",
+            {"task_id": submitted["id"], "issue": "track_number_conflict", "limit": 10},
+        )
+        assert by_issue["result_total"] == 2
+        assert by_issue["has_more"] is False
+        assert all("track_number_conflict" in r["issues"] for r in by_issue["results"])
+
+        only_issues = result(
+            api,
+            token,
+            "get_task",
+            {"task_id": submitted["id"], "only_issues": True, "limit": 10},
+        )
+        assert only_issues["result_total"] == 3
+        assert all(r["issues"] for r in only_issues["results"])
+
+
+def test_list_drafts_summary_and_reject_draft(settings, authenticated_client, monkeypatch):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    _seed_two_albums(settings)
+
+    with authenticated_client(settings) as api:
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        track = result(api, token, "search_tracks", {"q": "clean-1"})["items"][0]
+        full_track = result(api, token, "get_track", {"track_id": track["id"]})
+
+        draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata",
+                "title": "Update comment",
+                "payload": {
+                    "track_id": track["id"],
+                    "metadata_version": full_track["metadata_version"],
+                    "overrides": {"description": "note"},
+                },
+            },
+        )
+        assert draft["status"] == "pending"
+
+        playlist_draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "playlist",
+                "title": "Mix",
+                "payload": {"name": "Mix", "track_ids": [track["id"]]},
+            },
+        )
+
+        summary = result(api, token, "list_drafts")
+        assert summary["total"] == 2
+        for item in summary["items"]:
+            assert {"id", "kind", "title", "status", "version", "created_at", "updated_at"} <= set(
+                item
+            )
+            assert "payload" not in item
+            assert "before" not in item
+            assert "evidence" not in item
+            assert "preview_digest" not in item
+
+        full = result(api, token, "list_drafts", {"summary": False})
+        assert all("payload" in item and "before" in item for item in full["items"])
+
+        assert (
+            tool(
+                api,
+                token,
+                "reject_draft",
+                {"draft_id": draft["id"], "version": draft["version"] + 1},
+            ).status_code
+            == 409
+        )
+        rejected = result(
+            api,
+            token,
+            "reject_draft",
+            {"draft_id": draft["id"], "version": draft["version"]},
+        )
+        assert rejected["status"] == "rejected"
+        assert (
+            tool(
+                api,
+                token,
+                "apply_draft",
+                {
+                    "draft_id": draft["id"],
+                    "version": draft["version"],
+                    "idempotency_key": "reject-test-1",
+                },
+            ).status_code
+            == 409
+        )
+
+        # Rejecting an already-applied draft returns 409 conflict.
+        assert (
+            api.post(
+                BASE + f"/drafts/{playlist_draft['id']}/approve",
+                headers=HEADERS,
+                json={"version": playlist_draft["version"]},
+            ).status_code
+            == 200
+        )
+        applied_pl = result(
+            api,
+            token,
+            "apply_draft",
+            {
+                "draft_id": playlist_draft["id"],
+                "version": playlist_draft["version"],
+                "idempotency_key": "apply-pl-1",
+            },
+        )
+        assert applied_pl["status"] == "applied"
+        assert (
+            tool(
+                api,
+                token,
+                "reject_draft",
+                {"draft_id": playlist_draft["id"], "version": playlist_draft["version"]},
+            ).status_code
+            == 409
+        )
+
+        # Non-owner listener cannot reject owner drafts, even if given another user's draft id (404),
+        # and can reject their own playlist draft.
+        libs = result(api, token, "list_music_libraries")["items"]
+        created = api.post(
+            "/api/v1/manage/users",
+            headers=HEADERS,
+            json={
+                "username": "listener_reject",
+                "password": "listener-secure-password-789",
+                "profile": "listener",
+                "library_ids": [item["id"] for item in libs],
+            },
+        )
+        assert created.status_code == 201
+        with TestClient(api.app) as listener_client:
+            assert (
+                listener_client.post(
+                    "/api/v1/auth/login",
+                    headers=HEADERS,
+                    json={
+                        "username": "listener_reject",
+                        "password": "listener-secure-password-789",
+                    },
+                ).status_code
+                == 200
+            )
+            ltoken = create_token(listener_client, ["library:read", "drafts:write"])
+            own_pl = result(
+                listener_client,
+                ltoken,
+                "create_draft",
+                {
+                    "kind": "playlist",
+                    "title": "Listener Mix",
+                    "payload": {"name": "Listener Mix", "track_ids": [track["id"]]},
+                },
+            )
+            assert (
+                tool(
+                    listener_client,
+                    ltoken,
+                    "reject_draft",
+                    {"draft_id": playlist_draft["id"], "version": playlist_draft["version"]},
+                ).status_code
+                == 404
+            )
+            own_rejected = result(
+                listener_client,
+                ltoken,
+                "reject_draft",
+                {"draft_id": own_pl["id"], "version": own_pl["version"]},
+            )
+            assert own_rejected["status"] == "rejected"
+
+
+def test_inspect_library_only_issues_severity_and_library_summary(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    _seed_two_albums(settings)
+
+    lyrics_calls = 0
+    original_lyrics = AgentPlatform.lyrics_present
+
+    def counted_lyrics(self, identity):
+        nonlocal lyrics_calls
+        lyrics_calls += 1
+        return original_lyrics(self, identity)
+
+    monkeypatch.setattr(AgentPlatform, "lyrics_present", counted_lyrics)
+
+    with authenticated_client(settings) as api:
+        token = create_token(api, ["library:read"])
+
+        covers = result(
+            api,
+            token,
+            "inspect_library",
+            {"rules": ["missing_cover"], "only_issues": True},
+        )
+        assert lyrics_calls == 0
+        assert covers["scanned_tracks"] == 4
+        assert covers["total"] == 2
+        assert covers["issue_counts"] == {"missing_cover": 2}
+        assert {item["album"] for item in covers["items"]} == {"Broken Live"}
+
+        warnings = result(
+            api,
+            token,
+            "inspect_library",
+            {"severity": "warning", "only_issues": True},
+        )
+        assert lyrics_calls == 0
+        assert warnings["total"] == 2
+        assert warnings["issue_counts"] == {"track_number_conflict": 2}
+        assert all(item["issues"] == ["track_number_conflict"] for item in warnings["items"])
+
+        summary = result(api, token, "get_library_summary")
+        assert lyrics_calls == 0
+        assert summary["tracks_total"] == 4
+        assert summary["albums_total"] == 2
+        assert summary["artists_total"] == 2
+        assert summary["missing_cover"] == 2
+        assert summary["missing_release_date"] == 2
+        assert summary["albums_missing_cover"] == 1
+        assert summary["albums_missing_release_date"] == 1
+        assert summary["issue_counts"]["track_number_conflict"] == 2
+        assert summary["issue_counts"]["missing_cover"] == 2
+        assert "missing_lyrics" not in summary["issue_counts"]
+
+        lyrics_only = result(
+            api,
+            token,
+            "inspect_library",
+            {"rules": ["missing_lyrics"], "only_issues": True},
+        )
+        assert lyrics_calls == 4
+        assert lyrics_only["total"] == 3
+        assert all(item["issues"] == ["missing_lyrics"] for item in lyrics_only["items"])
+
+
+def test_search_filters_and_browse_index(settings, authenticated_client, monkeypatch):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    _seed_two_albums(settings)
+
+    with authenticated_client(settings) as api:
+        token = create_token(api, ["library:read"])
+
+        alice = result(api, token, "search_artists", {"q": "Alice"})["items"][0]
+        bob = result(api, token, "search_artists", {"q": "Bob"})["items"][0]
+
+        clean_albums = result(api, token, "search_albums", {"missing_cover": False})
+        assert [a["title"] for a in clean_albums["items"]] == ["Clean Pop"]
+        missing_date_albums = result(api, token, "search_albums", {"missing_release_date": True})
+        assert [a["title"] for a in missing_date_albums["items"]] == ["Broken Live"]
+        bob_albums = result(api, token, "search_albums", {"artist_id": bob["id"]})
+        assert [a["title"] for a in bob_albums["items"]] == ["Broken Live"]
+
+        clean_album_id = clean_albums["items"][0]["id"]
+        by_album = result(api, token, "search_tracks", {"album_id": clean_album_id})
+        assert by_album["total"] == 2
+        by_artist_missing = result(
+            api,
+            token,
+            "search_tracks",
+            {"artist_id": alice["id"], "missing_cover": False, "missing_release_date": False},
+        )
+        assert by_artist_missing["total"] == 2
+        assert (
+            result(
+                api,
+                token,
+                "search_tracks",
+                {"missing_cover": True, "missing_release_date": True},
+            )["total"]
+            == 2
+        )
+
+        repo = LibraryRepository(api.app.state.agent_platform.database, settings.library_dir)
+        for kind in ("tracks", "albums", "artists"):
+            assert repo.browse_index(kind)["total"] >= 2
+
+
+def test_list_music_libraries_and_get_playlist(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(Management, "start", lambda self: None)
+
+    with authenticated_client(settings) as api:
+        token = create_token(api, ["library:read", "personal:read"])
+        empty = result(api, token, "list_music_libraries")
+        assert empty == {"items": [], "total": 0}
+
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    music(settings, "lib1.flac", ["A"], ["A"], album="A1")
+    scan_library(settings)
+
+    second_source = tmp_path / "lib2-source"
+    second_source.mkdir()
+    fixture_mp3 = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.mp3"
+
+    with authenticated_client(settings) as api:
+        first_lib = api.get("/api/v1/libraries").json()[0]
+        created_lib = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Second Library", "source_roots": [str(second_source)]},
+        )
+        assert created_lib.status_code == 201, created_lib.text
+        second_lib = created_lib.json()
+        shutil.copyfile(fixture_mp3, Path(second_lib["managed_root"]) / "lib2.mp3")
+        scan_library(settings.model_copy(update={"library_dir": Path(second_lib["managed_root"])}))
+
+        owner_token = create_token(api, ["library:read", "personal:read"])
+        libs = result(api, owner_token, "list_music_libraries")
+        assert libs["total"] == 2
+        assert {item["id"] for item in libs["items"]} == {first_lib["id"], second_lib["id"]}
+        for item in libs["items"]:
+            assert "root" not in item and "managed_root" not in item
+            assert item["track_count"] == 1 and item["album_count"] == 1
+
+        # Calling search_tracks across two libs without library_id still asks for selection,
+        # while list_music_libraries works without library_id.
+        assert tool(api, owner_token, "search_tracks", {}).status_code == 422
+
+        # Playlist creation & get_playlist projection
+        t1 = result(api, owner_token, "search_tracks", {"library_id": first_lib["id"]})["items"][0]
+        created_pl = api.post(
+            "/api/v1/playlists",
+            headers=HEADERS,
+            json={"name": "Night Drive", "kind": "manual"},
+        )
+        assert created_pl.status_code == 201
+        pl_id = created_pl.json()["id"]
+        assert (
+            api.post(
+                f"/api/v1/playlists/{pl_id}/tracks",
+                headers=HEADERS,
+                json={"version": created_pl.json()["version"], "track_ids": [t1["id"]]},
+            ).status_code
+            == 200
+        )
+
+        fetched = result(
+            api,
+            owner_token,
+            "get_playlist",
+            {"playlist_id": pl_id, "limit": 10, "offset": 0},
+        )
+        assert fetched["playlist"]["id"] == pl_id
+        assert fetched["playlist"]["kind"] == "manual"
+        assert fetched["playlist"]["version"] >= 2
+        assert fetched["total"] == 1
+        assert fetched["items"][0]["id"] == t1["id"]
+        assert "path" not in fetched["items"][0]
+
+        # Non-owner scoped to first_lib only sees first_lib and gets 404 for owner's playlist.
+        u = api.post(
+            "/api/v1/manage/users",
+            headers=HEADERS,
+            json={
+                "username": "scoped_listener",
+                "password": "listener-secure-password-321",
+                "profile": "listener",
+                "library_ids": [first_lib["id"]],
+            },
+        )
+        assert u.status_code == 201
+        with TestClient(api.app) as other:
+            assert (
+                other.post(
+                    "/api/v1/auth/login",
+                    headers=HEADERS,
+                    json={
+                        "username": "scoped_listener",
+                        "password": "listener-secure-password-321",
+                    },
+                ).status_code
+                == 200
+            )
+            otoken = create_token(other, ["library:read", "personal:read"])
+            olibs = result(other, otoken, "list_music_libraries")
+            assert [item["id"] for item in olibs["items"]] == [first_lib["id"]]
+            assert tool(other, otoken, "get_playlist", {"playlist_id": pl_id}).status_code == 404
+
+
+def test_mcp_422_issues_passthrough_and_tool_descriptions(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+
+    with authenticated_client(settings) as api:
+        token = create_token(api, ["library:read", "library:manage", "tasks:write", "drafts:write"])
+        raw_token = token["Authorization"].removeprefix("Bearer ")
+
+        # REST route preserves {"detail": "agent_invalid_input"} shape.
+        rest = tool(api, token, "list_tasks", {"limit": 999})
+        assert rest.status_code == 422
+        assert rest.json() == {"detail": "agent_invalid_input"}
+
+        # MCP JSON-RPC surfaces structured issues while preserving agent_invalid_input.
+        mcp_res = rpc(
+            api,
+            raw_token,
+            "tools/call",
+            {"name": "list_tasks", "arguments": {"limit": 999}},
+        )
+        assert mcp_res.status_code == 200
+        res_body = mcp_res.json()["result"]
+        assert res_body["isError"] is True
+        assert "agent_invalid_input" in res_body["content"][0]["text"]
+        structured = json.loads(res_body["content"][0]["text"])
+        assert structured["error"] == "agent_invalid_input"
+        assert structured["issues"] and structured["issues"][0]["field"] == "limit"
+        assert res_body["structuredContent"] == structured
+
+        catalog = {
+            item["name"]: item["description"]
+            for item in rpc(api, raw_token, "tools/list").json()["result"]["tools"]
+        }
+        assert "get_cover_candidates" in catalog["request_metadata_refresh"]
+        assert "request_metadata_refresh" in catalog["get_cover_candidates"]
+        assert "get_application_policy" in catalog["create_draft"]

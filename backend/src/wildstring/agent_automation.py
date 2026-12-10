@@ -127,7 +127,17 @@ class Automation:
             actor, identity, result_offset=0 if parameters["scope"] == "library" else None
         )
 
-    def task(self, actor, identity, *, result_offset=None, group_by_issue=False, issue=None):
+    def task(
+        self,
+        actor,
+        identity,
+        *,
+        result_offset=None,
+        result_limit=20,
+        group_by_issue=False,
+        issue=None,
+        only_issues=False,
+    ):
         with self.database.connect() as connection:
             row = connection.execute(
                 "SELECT * FROM agent_tasks WHERE id=? AND user_id=? AND library_visible(library_id)",
@@ -159,7 +169,9 @@ class Automation:
                     codes.add("inspection_failed")
                 if group_by_issue:
                     counts.update(codes)
-                if issue in codes:
+                if issue is not None and issue in codes:
+                    matching.append(record)
+                elif issue is None and only_issues and codes:
                     matching.append(record)
             if group_by_issue:
                 result["issue_groups"] = [
@@ -169,10 +181,18 @@ class Automation:
                 result["analyses"] = analyses
             result["results"] = matching
             result_offset = result_offset or 0
+        elif only_issues:
+            result["results"] = [
+                record
+                for record in result["results"]
+                if record.get("issues") or record.get("error_code")
+            ]
         if result_offset is not None:
+            page_limit = max(1, min(int(result_limit), 100))
             result["result_total"] = len(result["results"])
-            result["results"] = result["results"][result_offset : result_offset + 20]
-            result["parameters"].pop("track_ids")
+            result["results"] = result["results"][result_offset : result_offset + page_limit]
+            result["has_more"] = result_offset + len(result["results"]) < result["result_total"]
+            result["parameters"].pop("track_ids", None)
             result["parameters"].pop("metadata_versions", None)
         return result
 

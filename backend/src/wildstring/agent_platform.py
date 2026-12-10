@@ -3,6 +3,7 @@
 import json
 import secrets
 import sqlite3
+from collections import Counter
 from contextlib import nullcontext
 from uuid import uuid4
 
@@ -250,42 +251,150 @@ class Core:
         except HTTPException:
             return False
 
+    def _inspection_track(self, actor, repository, identity, *, check_lyrics):
+        if check_lyrics:
+            return self.get_track(actor, identity)
+        track = repository.track(identity)
+        if track is None:
+            raise HTTPException(404, "track_not_found")
+        track["metadata_version"] = MetadataEditor(repository).read(identity)["version"]
+        track["has_lyrics"] = None
+        return track
+
     def inspect(
-        self, actor, identities=None, limit=100, *, offset=0, album_id=None, rules=None, index=None
+        self,
+        actor,
+        identities=None,
+        limit=100,
+        *,
+        offset=0,
+        album_id=None,
+        rules=None,
+        only_issues=False,
+        severity=None,
+        index=None,
     ):
         from wildstring.library.inspection import RULES, InspectionIndex
 
         actor.require("library:read")
         if rules is not None and (not isinstance(rules, list) or set(rules) - RULES.keys()):
             raise HTTPException(422, "agent_invalid_input")
-        repository = self.repository_for(actor)
-        if identities is None:
-            page = repository.tracks(limit=limit, offset=offset, album_id=album_id)
-            identities = [track["id"] for track in page["items"]]
-            total = page["total"]
-        else:
-            if (
-                not isinstance(identities, list)
-                or len(identities) > 5000
-                or len(set(identities)) != len(identities)
-            ):
-                raise HTTPException(422, "inspection_limit")
-            total = len(identities)
-            identities = identities[offset : offset + limit]
+        if severity not in {None, "info", "warning"}:
+            raise HTTPException(422, "agent_invalid_input")
         if not 1 <= limit <= 5000:
             raise HTTPException(422, "inspection_limit")
+        repository = self.repository_for(actor)
+        check_lyrics = (rules is None or "missing_lyrics" in rules) and severity != "warning"
+        note = "结构与缺失检查仅供核对；纯音乐无歌词可能正常，同名歌曲不代表重复音频。"
+        if identities is not None and (
+            not isinstance(identities, list)
+            or len(identities) > 5000
+            or len(set(identities)) != len(identities)
+        ):
+            raise HTTPException(422, "inspection_limit")
         index = index or InspectionIndex(repository)
-        results = []
-        for identity in identities:
-            track = self.get_track(actor, identity)
-            if album_id is not None and track.get("album_id") != album_id:
-                raise HTTPException(422, "inspection_album_mismatch")
-            findings = index.findings(track, track["has_lyrics"])
+
+        if not only_issues and severity is None:
+            if identities is None:
+                page = repository.tracks(limit=limit, offset=offset, album_id=album_id)
+                page_ids = [track["id"] for track in page["items"]]
+                total = page["total"]
+            else:
+                total = len(identities)
+                page_ids = identities[offset : offset + limit]
+            results = []
+            for identity in page_ids:
+                track = self._inspection_track(
+                    actor, repository, identity, check_lyrics=check_lyrics
+                )
+                if album_id is not None and track.get("album_id") != album_id:
+                    raise HTTPException(422, "inspection_album_mismatch")
+                findings = index.findings(track, track["has_lyrics"])
+                if rules is not None:
+                    findings = [finding for finding in findings if finding["code"] in rules]
+                results.append(
+                    {
+                        "track_id": identity,
+                        "title": track["title"],
+                        "album_id": track["album_id"],
+                        "album": track["album"],
+                        "artists": track["artists"],
+                        "metadata_version": track["metadata_version"],
+                        "issues": [finding["code"] for finding in findings],
+                        "findings": findings,
+                    }
+                )
+            return {
+                "items": results,
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+                "has_more": offset + len(results) < total,
+                "grouping_complete": not index.truncated,
+                "note": note,
+            }
+
+        if identities is not None:
+            candidates = []
+            for identity in identities:
+                track = self._inspection_track(
+                    actor, repository, identity, check_lyrics=check_lyrics
+                )
+                if album_id is not None and track.get("album_id") != album_id:
+                    raise HTTPException(422, "inspection_album_mismatch")
+                candidates.append(track)
+        else:
+            library_id = repository.library_id()
+            candidates = []
+            if library_id is not None:
+                with repository.database.connect() as connection:
+                    rows = connection.execute(
+                        "SELECT t.id, t.title, t.artists, t.album, t.album_id, "
+                        "t.track_number, t.disc_number, t.has_cover, m.version AS metadata_version "
+                        "FROM personal_tracks t "
+                        "JOIN track_metadata m ON m.track_id = t.id "
+                        "WHERE t.library_id = ? AND t.status = 'available' "
+                        "AND (? IS NULL OR t.album_id = ?) "
+                        "ORDER BY LOWER(t.title), t.id",
+                        (library_id, album_id, album_id),
+                    ).fetchall()
+                for row in rows:
+                    candidates.append(
+                        {
+                            "id": row["id"],
+                            "title": row["title"],
+                            "artists": json.loads(row["artists"]),
+                            "album": row["album"],
+                            "album_id": row["album_id"],
+                            "track_number": row["track_number"],
+                            "disc_number": row["disc_number"],
+                            "has_cover": bool(row["has_cover"]),
+                            "metadata_version": row["metadata_version"],
+                        }
+                    )
+
+        filtered = []
+        issue_counts: Counter[str] = Counter()
+        for track in candidates:
+            has_lyrics = (
+                track["has_lyrics"]
+                if "has_lyrics" in track
+                else self.lyrics_present(track["id"])
+                if check_lyrics
+                else None
+            )
+            findings = index.findings(track, has_lyrics)
             if rules is not None:
                 findings = [finding for finding in findings if finding["code"] in rules]
-            results.append(
+            if severity is not None:
+                findings = [finding for finding in findings if finding["severity"] == severity]
+            for finding in findings:
+                issue_counts[finding["code"]] += 1
+            if only_issues and not findings:
+                continue
+            filtered.append(
                 {
-                    "track_id": identity,
+                    "track_id": track["id"],
                     "title": track["title"],
                     "album_id": track["album_id"],
                     "album": track["album"],
@@ -295,14 +404,95 @@ class Core:
                     "findings": findings,
                 }
             )
+        page_items = filtered[offset : offset + limit]
         return {
-            "items": results,
-            "total": total,
+            "items": page_items,
+            "total": len(filtered),
+            "scanned_tracks": len(candidates),
+            "issue_counts": dict(issue_counts.most_common()),
             "limit": limit,
             "offset": offset,
-            "has_more": offset + len(results) < total,
+            "has_more": offset + len(page_items) < len(filtered),
             "grouping_complete": not index.truncated,
-            "note": "结构与缺失检查仅供核对；纯音乐无歌词可能正常，同名歌曲不代表重复音频。",
+            "note": note,
+        }
+
+    def library_summary(self, actor):
+        from wildstring.library.inspection import InspectionIndex
+
+        actor.require("library:read")
+        repository = self.repository_for(actor)
+        library_id = repository.library_id()
+        note = "快速摘要不扫描磁盘歌词文件；检查 missing_lyrics 请用 submit_inspection(rules=['missing_lyrics']) 或 inspect_library(rules=['missing_lyrics'], only_issues=True)。"
+        if library_id is None:
+            return {
+                "tracks_total": 0,
+                "albums_total": 0,
+                "artists_total": 0,
+                "missing_cover": 0,
+                "missing_release_date": 0,
+                "albums_missing_cover": 0,
+                "albums_missing_release_date": 0,
+                "issue_counts": {},
+                "grouping_complete": True,
+                "note": note,
+            }
+        with repository.database.connect() as connection:
+            summary = connection.execute(
+                "SELECT count(*) AS tracks_total, "
+                "COALESCE(SUM(CASE WHEN has_cover = 0 THEN 1 ELSE 0 END), 0) AS missing_cover, "
+                "COALESCE(SUM(CASE WHEN NULLIF(json_extract(extra, '$.release_date'), '') IS NULL THEN 1 ELSE 0 END), 0) AS missing_release_date "
+                "FROM personal_tracks WHERE library_id = ? AND status = 'available'",
+                (library_id,),
+            ).fetchone()
+            album_summary = connection.execute(
+                "SELECT count(*) AS albums_total, "
+                "COALESCE(SUM(CASE WHEN max_cover = 0 THEN 1 ELSE 0 END), 0) AS albums_missing_cover, "
+                "COALESCE(SUM(CASE WHEN has_date IS NULL THEN 1 ELSE 0 END), 0) AS albums_missing_release_date "
+                "FROM ("
+                "SELECT album_id, MAX(has_cover) AS max_cover, "
+                "MIN(NULLIF(json_extract(extra, '$.release_date'), '')) AS has_date "
+                "FROM personal_tracks WHERE library_id = ? AND status = 'available' "
+                "GROUP BY album_id)",
+                (library_id,),
+            ).fetchone()
+            rows = connection.execute(
+                "SELECT t.id, t.title, t.artists, t.album, t.track_number, t.has_cover, "
+                "m.version AS metadata_version "
+                "FROM personal_tracks t JOIN track_metadata m ON m.track_id = t.id "
+                "WHERE t.library_id = ? AND t.status = 'available'",
+                (library_id,),
+            ).fetchall()
+        artists_total = repository.artists(limit=1)["total"]
+        index = InspectionIndex(repository)
+        issue_counts: Counter[str] = Counter()
+        for row in rows:
+            findings = index.findings(
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "artists": json.loads(row["artists"]),
+                    "album": row["album"],
+                    "track_number": row["track_number"],
+                    "has_cover": bool(row["has_cover"]),
+                    "metadata_version": row["metadata_version"],
+                },
+                None,
+            )
+            for finding in findings:
+                issue_counts[finding["code"]] += 1
+        return {
+            "library_id": library_id,
+            "tracks_total": int(summary["tracks_total"] or 0),
+            "albums_total": int(album_summary["albums_total"] or 0),
+            "artists_total": artists_total,
+            "missing_cover": int(summary["missing_cover"] or 0),
+            "missing_release_date": int(summary["missing_release_date"] or 0),
+            "albums_missing_cover": int(album_summary["albums_missing_cover"] or 0),
+            "albums_missing_release_date": int(album_summary["albums_missing_release_date"] or 0),
+            "issue_counts": dict(issue_counts.most_common()),
+            "grouping_complete": not index.truncated,
+            "note": note,
         }
 
     def retire_stale_book_rule_drafts(self, db, user_id, library_id):
@@ -488,7 +678,22 @@ class Core:
             result["preview_digest"] = digest(encoded(result["payload"]))
         return result
 
-    def drafts(self, actor, limit=50, offset=0, status=None):
+    @staticmethod
+    def draft_summary(row):
+        return {
+            "id": row["id"],
+            "kind": row["kind"],
+            "title": row["title"],
+            "status": row["status"],
+            "version": row["version"],
+            "approved_version": row["approved_version"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "trace_id": row["trace_id"],
+            "result": json.loads(row["result"]) if row["result"] else None,
+        }
+
+    def drafts(self, actor, limit=50, offset=0, status=None, *, summary=False):
         visible = """ FROM agent_drafts WHERE user_id=? AND (
             kind IN ('book_curation','book_curation_batch')
             OR (kind='book_rule' AND ? IN ('owner','librarian') AND EXISTS (
@@ -509,7 +714,7 @@ class Core:
                 (*params, limit, offset),
             ).fetchall()
             total = connection.execute("SELECT count(*)" + visible, params).fetchone()[0]
-            items = [self.draft_public(row) for row in rows]
+            items = [self.draft_summary(row) if summary else self.draft_public(row) for row in rows]
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def patch_draft(self, actor, identity, body):
@@ -949,12 +1154,29 @@ class Core:
             query = arguments.get("q", "")
             if not isinstance(query, str) or len(query) > 256:
                 raise HTTPException(422, "agent_invalid_input")
+            filters: dict[str, object] = {}
+            if name == "search_tracks" and "album_id" in arguments:
+                album_id = arguments["album_id"]
+                if not isinstance(album_id, str) or not 1 <= len(album_id) <= 128:
+                    raise HTTPException(422, "agent_invalid_input")
+                filters["album_id"] = album_id
+            if name in {"search_tracks", "search_albums"}:
+                if "artist_id" in arguments:
+                    artist_id = arguments["artist_id"]
+                    if not isinstance(artist_id, str) or not 1 <= len(artist_id) <= 128:
+                        raise HTTPException(422, "agent_invalid_input")
+                    filters["artist_id"] = artist_id
+                for flag in ("missing_cover", "missing_release_date"):
+                    if flag in arguments:
+                        if not isinstance(arguments[flag], bool):
+                            raise HTTPException(422, "agent_invalid_input")
+                        filters[flag] = arguments[flag]
             method = {
                 "search_tracks": repository.tracks,
                 "search_albums": repository.albums,
                 "search_artists": repository.artists,
             }[name]
-            result = method(q=query, limit=limit, offset=offset)
+            result = method(q=query, limit=limit, offset=offset, **filters)
             if name == "search_tracks":
                 result["items"] = [self.projection(track) for track in result["items"]]
             return result
@@ -1008,8 +1230,6 @@ class Core:
             from wildstring.agent_models import Inspection
 
             return self.submit_task(actor, validate(Inspection, arguments))
-        if name == "get_task":
-            return self.task(actor, arguments.get("task_id"))
         if name == "cancel_task":
             return self.cancel_task(actor, arguments.get("task_id"))
         return self.notifications(actor, limit=limit, offset=offset)

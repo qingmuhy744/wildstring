@@ -1,6 +1,6 @@
 # Agent 平台与 MCP API
 
-基础路径 `/api/v1/agent`（同时提供 stdio `python -m wildstring.mcp_bridge` 与 Streamable HTTP `/mcp` 端点）；普通客户端使用现有 Cookie 和 `X-Wildstring-Client`；外部工具可使用独立 `Authorization: Bearer ws_…`。除 `/tools/*`、`/capabilities` 外的修改均需站内 Cookie 会话；工具凭据不能直接修改自动整理策略或读取/更改连接密钥。错误沿用 `{"detail":"stable_error_code"}`，trace 由公共 middleware 提供。所有列表 `{items,total,limit,offset}`，默认 50、上限 100。时间 UTC ISO，版本是整数。
+基础路径 `/api/v1/agent`（同时提供 stdio `python -m wildstring.mcp_bridge` 与 Streamable HTTP `/mcp` 端点）；普通客户端使用现有 Cookie 和 `X-Wildstring-Client`；外部工具可使用独立 `Authorization: Bearer ws_…`。除 `/tools/*`、`/capabilities` 外的修改均需站内 Cookie 会话；工具凭据不能直接修改自动整理策略或读取/更改连接密钥。REST 错误沿用 `{"detail":"stable_error_code"}`，MCP 工具调用在 `422` `agent_invalid_input` 时同时返回结构化 `issues` 校验明细，trace 由公共 middleware 提供。所有列表 `{items,total,limit,offset}`，默认 50、上限 100。时间 UTC ISO，版本是整数。
 
 ## 权限及工具
 
@@ -12,12 +12,12 @@
 
 `POST /tools/{name}` 直接传工具 arguments。受控工具按领域分为：
 
-- **曲库与专辑检索（`library:read`）**：`search_tracks`, `search_albums`, `search_artists`, `get_track`, `get_album_tracks`, `get_inspection_rules`, `inspect_library`, `get_lyrics_quality`, `get_loudness`
+- **曲库与专辑检索（`library:read`）**：`list_music_libraries`（列出可访问音乐库及曲目/专辑计数，不含路径）, `get_library_summary`（快速聚合健康概览与结构规则计数，不扫磁盘歌词）, `search_tracks`（支持 `q`、`album_id`、`artist_id`、`missing_cover`、`missing_release_date`）, `search_albums`（支持 `q`、`artist_id`、`missing_cover`、`missing_release_date`）, `search_artists`, `get_track`, `get_album_tracks`, `get_inspection_rules`, `inspect_library`（支持 `only_issues`、`severity`、`rules`、`album_id`）, `get_lyrics_quality`, `get_loudness`
 - **书架（`library:read` / `library:manage`）**：`list_book_libraries`、`list_books`、`get_book_detail`、`list_book_skipped_files`。书架工具使用独立书库授权，筛选参数是 `book_library_id`。所有者和曲库管理员可为待确认文件工具授权 `library:manage`；音乐管理工具仍按各自的角色校验。详见[书架契约](bookshelf.md#ai-书目整理)。
-- **个人曲库与响度偏好（`personal:read` / `personal:write`）**：`get_personal_library {kind:playlists|favorites|history}`, `get_gain_settings`, `set_gain_settings`, `adjust_gain`
-- **整理草案与策略（`drafts:write` / `drafts:apply`）**：`get_application_policy`, `create_draft`, `get_draft`, `list_drafts`, `apply_draft`
-- **曲库管理、导入、封面与歌词候选（`library:manage`，仅所有者/管理员）**：`get_metadata_suggestions`, `request_metadata_refresh`, `get_album_release_lock`, `set_album_release_lock`, `clear_album_release_lock`, `get_cover_candidates`, `get_cover_preview`, `get_import_settings`, `set_import_settings`, `discover_imports`, `list_intake_items`, `get_intake_item`, `submit_library_task`, `list_library_tasks`, `get_library_task`, `get_lyric_candidates`, `request_lyrics_lookup`, `get_lyric_scan_settings`, `set_lyric_scan_settings`, `submit_lyric_scan`, `list_lyric_scans`, `get_lyric_scan`, `control_lyric_scan`, `request_loudness_analysis`
-- **巡检任务与站内通知（`tasks:write` / `notifications:read`）**：`submit_inspection`, `get_task`, `list_tasks`, `cancel_task`, `resume_task`, `list_notifications`
+- **个人曲库与响度偏好（`personal:read` / `personal:write`）**：`get_personal_library {kind:playlists|favorites|history}`, `get_playlist`（单歌单详情含 `version`、`kind` 与分页曲目）, `get_gain_settings`, `set_gain_settings`, `adjust_gain`
+- **整理草案与策略（`drafts:write` / `drafts:apply`）**：`get_application_policy`, `create_draft`, `get_draft`, `list_drafts`（默认 `summary=true` 仅返回摘要，省略 `payload` 与 `before`）, `reject_draft`, `apply_draft`
+- **曲库管理、导入、封面与歌词候选（`library:manage`，仅所有者/管理员）**：`get_metadata_suggestions`, `request_metadata_refresh`（同时产生元数据与封面候选）, `get_album_release_lock`, `set_album_release_lock`, `clear_album_release_lock`, `get_cover_candidates`, `get_cover_preview`, `get_import_settings`, `set_import_settings`, `discover_imports`, `list_intake_items`, `get_intake_item`, `submit_library_task`, `list_library_tasks`, `get_library_task`, `get_lyric_candidates`, `request_lyrics_lookup`, `get_lyric_scan_settings`, `set_lyric_scan_settings`, `submit_lyric_scan`, `list_lyric_scans`, `get_lyric_scan`, `control_lyric_scan`, `request_loudness_analysis`
+- **巡检任务与站内通知（`tasks:write` / `notifications:read`）**：`submit_inspection`, `get_task`（支持 `result_offset`、`limit`、`group_by_issue`、`issue`、`only_issues`）, `list_tasks`（默认 `summary=true` 仅返回状态与 `counts`）, `cancel_task`, `resume_task`, `list_notifications`
 - **受控联网检索（`web:search`）**：`get_search_settings`, `search_web`, `read_webpage`（仅读取最近 24 小时检索返回的 `source_id`，不接受任意 URL）
 - **系统诊断（`diagnostics:read`，管理员专属）**：`get_system_status`, `search_log_events`, `get_operation_trace`, `get_task_diagnostics`, `test_external_services`
 
