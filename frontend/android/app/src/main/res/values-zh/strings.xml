@@ -2056,4 +2056,27 @@
     <string name="books_delete_book_confirm">删除《%1$s》？仅移除书库记录与托管副本，保留导入源文件。</string>
     <string name="books_mark_complete">标记为已完成</string>
     <string name="books_clear_progress">从继续阅读/收听中移除</string>
+    <string name="books_all_series">全部系列</string>
+    <string name="books_group_series_toggle">按系列折叠</string>
+    <string name="books_series_book_count">共 %1$d 册</string>
+    <string name="books_series_autoplay">系列连播</string>
+    <string name="book_curation_review_on_web">书目整理与系列规则草案请在桌面网页端审阅并应用，确认前不会修改现有内容。</string>
+    <string name="agent_ws_draft_kind_book_curation">单书整理草案</string>
+    <string name="agent_ws_draft_kind_book_curation_batch">批量书目整理</string>
+    <string name="agent_ws_draft_kind_book_rule">系列识别规则</string>
+    <string name="agent_ws_draft_kind_playlist">歌单草案</string>
+    <string name="agent_ws_draft_kind_metadata">元数据修正</string>
+    <string name="agent_ws_draft_kind_metadata_batch">批量元数据</string>
+    <string name="agent_ws_draft_kind_cover">封面候选</string>
+    <string name="agent_ws_draft_kind_lyrics">歌词校对</string>
+    <string name="agent_ws_draft_kind_intake">入库整理</string>
+    <string name="agent_ws_book_curation_changes">待修改：元数据 %1$d 项 · 章节 %2$d 条 · 待确认文件 %3$d 个</string>
+    <string name="agent_ws_book_batch_count">涉及 %1$d 本书</string>
+    <string name="agent_ws_book_batch_sample">包括：%1$s</string>
+    <string name="agent_ws_book_rule_library">书库：%1$s</string>
+    <string name="agent_ws_book_rule_summary">建议规则：系列别名 %1$d 条 · 清洗词 %2$d 个</string>
+    <string name="agent_ws_book_rule_apply_existing">应用范围：同时重算既有书目（%1$d 本证据）</string>
+    <string name="agent_ws_book_rule_future_only">应用范围：仅用于后续扫描</string>
+    <string name="agent_ws_notice_title_book_rule_pending">系列识别规则草案待确认</string>
+    <string name="agent_ws_notice_title_book_curation_pending">书目整理草案待确认</string>
 </resources>
