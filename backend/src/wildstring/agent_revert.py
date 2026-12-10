@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -13,6 +16,7 @@ from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import PlaylistPayload
 from wildstring.agent_music_models import LyricsPayload
 from wildstring.library.artwork import CoverSelection, CoverSelections
+from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
 from wildstring.library.lyric_edits import LyricsEditor
 from wildstring.library.playlists import PlaylistStore
@@ -22,6 +26,7 @@ from wildstring.library.scope import allowed_ids, current_library, library_conte
 REVERTIBLE_KINDS = frozenset({"metadata", "metadata_batch", "lyrics", "cover", "playlist"})
 _BOOK_KINDS = frozenset({"book_curation", "book_curation_batch", "book_rule"})
 MCP_REVERT_WINDOW = timedelta(days=7)
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def _conflict_error(conflicts: list[dict]) -> HTTPException:
@@ -168,8 +173,29 @@ def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[d
     return result, snapshot
 
 
+def _ensure_cover_blob(
+    repo, selections: CoverSelections, track_path: str | None, filename: str | None
+) -> None:
+    """Persist verified sidecar cover bytes into central artwork before replacement overwrites them."""
+    if not filename or not _SHA256_RE.fullmatch(filename):
+        return
+    target_file = selections.folder / filename
+    try:
+        raw_bytes = target_file.read_bytes()
+        if len(raw_bytes) <= MAX_COVER_BYTES and hashlib.sha256(raw_bytes).hexdigest() == filename:
+            return
+    except OSError:
+        pass
+    if track_path:
+        data = TrackAssets(repo)._sidecar_cover_bytes(Path(track_path), filename)
+        if data is not None and hashlib.sha256(data).hexdigest() == filename:
+            selections.store(data)
+
+
 def _capture_cover_targets(
     connection,
+    repo,
+    selections: CoverSelections,
     library_id: str,
     targets,
     *,
@@ -178,7 +204,7 @@ def _capture_cover_targets(
     snapshots = []
     for target in targets:
         row = connection.execute(
-            "SELECT t.has_cover, m.version, a.filename, a.source_url, a.mode "
+            "SELECT t.path, t.has_cover, m.version, a.filename, a.source_url, a.mode "
             "FROM tracks t JOIN track_metadata m ON m.track_id=t.id "
             "LEFT JOIN artwork_choices a ON a.track_id=t.id "
             "WHERE t.id=? AND t.library_id=?",
@@ -186,6 +212,8 @@ def _capture_cover_targets(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "track_not_found")
+        if row["filename"] is not None:
+            _ensure_cover_blob(repo, selections, row["path"], row["filename"])
         snapshots.append(
             {
                 "track_id": target.track_id,
@@ -206,11 +234,12 @@ def apply_curation(
     service, actor, connection, kind: str, payload: dict, apply_fn
 ) -> tuple[dict, dict]:
     selections = CoverSelections(service.providers)
-    library_id = service.repository_for(actor).library_id()
+    repo = service.repository_for(actor)
+    library_id = repo.library_id()
     if kind == "cover":
         body = validate(CoverSelection, payload)
         _, targets = selections.validate_in_transaction(connection, body)
-        cover_targets = _capture_cover_targets(connection, library_id, targets)
+        cover_targets = _capture_cover_targets(connection, repo, selections, library_id, targets)
         result = apply_fn(service, actor, connection, kind, payload)
         return result, {"kind": "cover", "targets": cover_targets}
     body = validate(MetadataBatch, payload)
@@ -243,6 +272,8 @@ def apply_curation(
         _, targets = selections.validate_in_transaction(connection, body.cover_snapshot)
         cover_targets = _capture_cover_targets(
             connection,
+            repo,
+            selections,
             library_id,
             targets,
             metadata_items_ids=frozenset(item.track_id for item in body.items),
@@ -256,7 +287,14 @@ def apply_curation(
     return result, {"kind": "metadata_batch", "items": item_snaps, "cover": cover_snap}
 
 
-def _check_draft_access(connection, actor, raw, visible_libs: set[str]) -> None:
+def _check_draft_access(
+    connection,
+    actor,
+    raw,
+    visible_libs: set[str],
+    *,
+    enforce_current_library: bool = False,
+) -> None:
     if raw is None or raw["user_id"] != actor.user_id:
         raise HTTPException(404, "draft_not_found")
     kind = raw["kind"]
@@ -268,9 +306,10 @@ def _check_draft_access(connection, actor, raw, visible_libs: set[str]) -> None:
         if kind == "book_rule":
             agent_book_curation.rule_library(connection, actor, raw["library_id"])
         return
-    ctx = current_library.get()
-    if ctx and ctx.library_id and raw["library_id"] != ctx.library_id:
-        raise HTTPException(404, "draft_not_found")
+    if enforce_current_library:
+        ctx = current_library.get()
+        if ctx and ctx.library_id and raw["library_id"] != ctx.library_id:
+            raise HTTPException(404, "draft_not_found")
     if raw["library_id"] not in visible_libs:
         raise HTTPException(404, "draft_not_found")
 
@@ -705,7 +744,7 @@ def revert_draft(service, actor, identity: str, version: int, *, via_mcp: bool =
         service.check_application_actor(actor, connection)
         visible = allowed_ids(connection, actor.user_id)
         raw = connection.execute("SELECT * FROM agent_drafts WHERE id=?", (identity,)).fetchone()
-        _check_draft_access(connection, actor, raw, visible)
+        _check_draft_access(connection, actor, raw, visible, enforce_current_library=via_mcp)
         if raw["kind"] not in _BOOK_KINDS | {"playlist"} and actor.profile != "owner":
             raise HTTPException(403, "admin_required")
         if raw["status"] == "reverted":
@@ -760,7 +799,7 @@ def revert_drafts_batch(service, actor, draft_ids: list[str]) -> dict:
             raw = connection.execute(
                 "SELECT * FROM agent_drafts WHERE id=?", (draft_id,)
             ).fetchone()
-            _check_draft_access(connection, actor, raw, visible)
+            _check_draft_access(connection, actor, raw, visible, enforce_current_library=False)
             if raw["kind"] not in _BOOK_KINDS | {"playlist"} and actor.profile != "owner":
                 raise HTTPException(403, "admin_required")
             if raw["status"] == "reverted":

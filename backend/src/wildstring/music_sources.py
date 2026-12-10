@@ -778,7 +778,7 @@ class MusicSources:
         refresh_music_track(self.providers.repository, result["track_id"])
         return editor.read(result["track_id"])
 
-    def apply_in_transaction(self, db, identity, body, scan_item=None):
+    def apply_in_transaction(self, db, identity, body, scan_item=None, *, require_version=False):
         editor = LyricsEditor(self.providers.repository)
         row = db.execute("SELECT * FROM lyric_candidates WHERE id=?", (identity,)).fetchone()
         if row is None:
@@ -790,7 +790,9 @@ class MusicSources:
         current_version = previous["version"] if previous else 1
         if file_version != row["file_version"] or file_version != body.file_version:
             raise HTTPException(409, "lyrics_version_conflict")
-        if scan_item and (row["lyrics_version"] != body.version or current_version != body.version):
+        if (scan_item or require_version) and (
+            row["lyrics_version"] != body.version or current_version != body.version
+        ):
             raise HTTPException(409, "lyrics_version_conflict")
         if scan_item:
             locked = db.execute(

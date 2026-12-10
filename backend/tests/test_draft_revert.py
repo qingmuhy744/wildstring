@@ -1086,3 +1086,467 @@ def test_mcp_revert_draft_privacy_window_permissions_and_notifications(
                 ).status_code
                 == 404
             )
+
+
+def test_web_cross_library_revert_and_revoked_access(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    music(settings, "web-lib1.flac", ["Alpha"], ["Alpha"], album="Album 1")
+    scan_library(settings)
+
+    lib2_source = tmp_path / "web-lib2-src"
+    lib2_source.mkdir()
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        lib1_id = api.get("/api/v1/libraries").json()[0]["id"]
+        created_lib2 = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Web Lib 2", "source_roots": [str(lib2_source)]},
+        )
+        assert created_lib2.status_code == 201, created_lib2.text
+        lib2 = created_lib2.json()
+        lib2_root = settings.model_copy(update={"library_dir": Path(lib2["managed_root"])})
+        music(lib2_root, "web-lib2-a.flac", ["Beta"], ["Beta"], album="Album 2A")
+        music(lib2_root, "web-lib2-b.flac", ["Beta"], ["Beta"], album="Album 2B")
+        scan_library(lib2_root)
+
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        t1 = result(api, token, "search_tracks", {"library_id": lib1_id})["items"][0]
+        lib2_tracks = sorted(
+            result(api, token, "search_tracks", {"library_id": lib2["id"]})["items"],
+            key=lambda item: item["title"],
+        )
+        t2, t2_single = lib2_tracks[0], lib2_tracks[1]
+
+        d1 = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata",
+                    "title": "Lib1 Update",
+                    "library_id": lib1_id,
+                    "payload": {
+                        "track_id": t1["id"],
+                        "metadata_version": 1,
+                        "overrides": {"album": "Lib1 After"},
+                    },
+                },
+            ),
+            "web-cross-1",
+        )
+        d2 = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata",
+                    "title": "Lib2 Update",
+                    "library_id": lib2["id"],
+                    "payload": {
+                        "track_id": t2["id"],
+                        "metadata_version": 1,
+                        "overrides": {"album": "Lib2 After"},
+                    },
+                },
+            ),
+            "web-cross-2",
+        )
+        d2_single = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata",
+                    "title": "Lib2 Single",
+                    "library_id": lib2["id"],
+                    "payload": {
+                        "track_id": t2_single["id"],
+                        "metadata_version": 1,
+                        "overrides": {"album": "Lib2 Single"},
+                    },
+                },
+            ),
+            "web-cross-2b",
+        )
+
+        # Even when Web header pins X-Wildstring-Library=lib1_id, single revert on lib2 works.
+        web_headers = HEADERS | {"X-Wildstring-Library": lib1_id}
+        single_ok = api.post(
+            BASE + f"/drafts/{d2_single['id']}/revert",
+            headers=web_headers,
+            json={"version": d2_single["version"]},
+        )
+        assert single_ok.status_code == 200, single_ok.text
+        assert single_ok.json()["status"] == "reverted"
+
+        # Disabling lib2 revokes visibility -> revert-batch must fail atomically and keep d1/d2 applied.
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE libraries SET enabled=0 WHERE id=?", (lib2["id"],))
+        revoked_batch = api.post(
+            BASE + "/drafts/revert-batch",
+            headers=web_headers,
+            json={"draft_ids": [d1["id"], d2["id"]]},
+        )
+        assert revoked_batch.status_code == 404
+        assert (
+            api.get(BASE + f"/drafts/{d1['id']}", headers=web_headers).json()["status"] == "applied"
+        )
+        with service.database.connect() as db:
+            assert (
+                db.execute("SELECT status FROM agent_drafts WHERE id=?", (d2["id"],)).fetchone()[0]
+                == "applied"
+            )
+
+        # Re-enable lib2 -> grouped batch undo succeeds even with X-Wildstring-Library=lib1_id.
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE libraries SET enabled=1 WHERE id=?", (lib2["id"],))
+        batch_ok = api.post(
+            BASE + "/drafts/revert-batch",
+            headers=web_headers,
+            json={"draft_ids": [d1["id"], d2["id"]]},
+        )
+        assert batch_ok.status_code == 200, batch_ok.text
+        assert set(batch_ok.json()["reverted_ids"]) == {d1["id"], d2["id"]}
+        assert (
+            api.get(
+                f"/api/v1/tracks/{t2['id']}", headers={"X-Wildstring-Library": lib2["id"]}
+            ).json()["album"]
+            != "Lib2 After"
+        )
+
+
+def test_uploaded_cover_and_sidecar_retention_through_revert(
+    settings, authenticated_client, monkeypatch
+):
+    from test_providers import RECORDING, enable
+
+    from wildstring.library.sidecar import export_music
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(Management, "start", lambda self: None)
+    music(settings, "Artist/Album/01.flac", ["Artist"], ["Artist"], album="Album", number=1)
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        track = api.get("/api/v1/tracks").json()["items"][0]
+        album_id = track["album_id"]
+        red_png = image("red")
+        up = api.post(
+            f"/api/v1/manage/albums/{album_id}/cover",
+            headers=HEADERS,
+            files={"file": ("cover.png", red_png, "image/png")},
+            data={"save_sidecar": "false"},
+        )
+        assert up.status_code == 200, up.text
+        orig_sha = up.json()["image_sha256"]
+        artwork_dir = settings.data_dir / "artwork"
+        # Sidecar export already cleaned up the uploaded blob in central artwork/.
+        assert (settings.library_dir / "Artist/Album/.wildstring/cover.jpg").is_file()
+        assert not (artwork_dir / orig_sha).exists()
+
+        providers = api.app.state.providers
+        assert enable(api, auto_new=False).status_code == 200
+        url = f"https://coverartarchive.org/release/{RECORDING}/67890.jpg"
+        providers.suggestions = lambda _, **_kwargs: (
+            [
+                (
+                    "musicbrainz",
+                    f"https://musicbrainz.org/recording/{RECORDING}",
+                    {"album": "Album Updated"},
+                    url,
+                    {},
+                )
+            ],
+            [],
+        )
+        monkeypatch.setattr(providers, "cover_data", lambda _url: (image("blue"), b"thumb"))
+        providers.enqueue([track["id"]])
+        providers.step()
+        cand = api.get(f"/api/v1/manage/providers/tracks/{track['id']}").json()["suggestions"][0]
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+
+        # Case 1: cover draft replacing an uploaded/sidecar cover
+        cover_draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Replace uploaded cover",
+                "payload": {
+                    "suggestion_id": cand["id"],
+                    "metadata_version": cand["metadata_version"],
+                },
+            },
+        )
+        applied_cover = _approve_and_apply(api, cover_draft, "sidecar-cov")
+        assert (artwork_dir / orig_sha).is_file()
+
+        # Re-running sidecar export while draft is applied must retain orig_sha in artwork/
+        lib_id = api.get("/api/v1/libraries").json()[0]["id"]
+        export_music(service.database, settings.library_dir, lib_id)
+        assert (artwork_dir / orig_sha).is_file()
+
+        reverted = api.post(
+            BASE + f"/drafts/{applied_cover['id']}/revert",
+            headers=HEADERS,
+            json={"version": applied_cover["version"]},
+        )
+        assert reverted.status_code == 200, reverted.text
+        with service.database.connect() as db:
+            row = db.execute(
+                "SELECT filename, source_url FROM artwork_choices WHERE track_id=?",
+                (track["id"],),
+            ).fetchone()
+            assert row["filename"] == orig_sha
+            assert row["source_url"] == "upload"
+
+        # Case 2: metadata_batch with linked cover replacing uploaded/sidecar cover
+        providers.enqueue([track["id"]])
+        providers.step()
+        all_suggs = api.get(f"/api/v1/manage/providers/tracks/{track['id']}").json()["suggestions"]
+        cand2 = next(s for s in all_suggs if s["metadata_version"] == 4)
+        child_cover = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Linked cover",
+                "payload": {
+                    "suggestion_id": cand2["id"],
+                    "metadata_version": cand2["metadata_version"],
+                },
+            },
+        )
+        batch_draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata_batch",
+                "title": "Linked batch",
+                "payload": {
+                    "items": [
+                        {
+                            "track_id": track["id"],
+                            "metadata_version": cand2["metadata_version"],
+                            "overrides": {"album": "Album After"},
+                        }
+                    ],
+                    "cover_draft_id": child_cover["id"],
+                },
+            },
+        )
+        applied_batch = _approve_and_apply(api, batch_draft, "sidecar-batch")
+        assert (artwork_dir / orig_sha).is_file()
+
+        # Genuine loss of pinned blob still fails loudly with 409 cover_snapshot_unavailable
+        saved_bytes = (artwork_dir / orig_sha).read_bytes()
+        (artwork_dir / orig_sha).unlink()
+        missing = api.post(
+            BASE + f"/drafts/{applied_batch['id']}/revert",
+            headers=HEADERS,
+            json={"version": applied_batch["version"]},
+        )
+        assert (
+            missing.status_code == 409 and missing.json()["detail"] == "cover_snapshot_unavailable"
+        )
+
+        # Once blob is present, revert succeeds and restores orig_sha
+        Selections = CoverSelections(providers)
+        Selections.store(saved_bytes)
+        batch_ok = api.post(
+            BASE + f"/drafts/{applied_batch['id']}/revert",
+            headers=HEADERS,
+            json={"version": applied_batch["version"]},
+        )
+        assert batch_ok.status_code == 200, batch_ok.text
+
+
+def test_lyric_draft_apply_version_guard_and_multilib_candidate_scope(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    from wildstring.library.scope import library_context
+    from wildstring.source_models import LyricChoice
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(Management, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    music(settings, "lyric-guard-1.flac", ["Band 1"], ["Band 1"])
+    scan_library(settings)
+
+    lib2_src = tmp_path / "lyr-lib2-src"
+    lib2_src.mkdir()
+    fixture_mp3 = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.mp3"
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        lib1_id = api.get("/api/v1/libraries").json()[0]["id"]
+        lib2 = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Lyric Lib 2", "source_roots": [str(lib2_src)]},
+        ).json()
+        shutil.copyfile(fixture_mp3, Path(lib2["managed_root"]) / "lyric-guard-2.mp3")
+        scan_library(settings.model_copy(update={"library_dir": Path(lib2["managed_root"])}))
+
+        assert api.post(PLUGINS + "/import", headers=HEADERS, content=package()).status_code == 200
+        assert (
+            api.put(
+                PLUGINS + "/fixture-source", headers=HEADERS, json={"version": 1, "enabled": True}
+            ).status_code
+            == 200
+        )
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        t1 = result(api, token, "search_tracks", {"library_id": lib1_id})["items"][0]
+        t2 = result(api, token, "search_tracks", {"library_id": lib2["id"]})["items"][0]
+
+        result(api, token, "request_lyrics_lookup", {"track_id": t1["id"], "library_id": lib1_id})
+        assert api.app.state.providers.sources.step()
+        cand1 = result(
+            api, token, "get_lyric_candidates", {"track_id": t1["id"], "library_id": lib1_id}
+        )["items"][0]
+
+        # Create draft, then edit DB lyrics manually before applying -> apply must fail 409!
+        stale_draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics",
+                "title": "Apply before manual edit",
+                "library_id": lib1_id,
+                "payload": {
+                    "candidate_id": cand1["id"],
+                    "version": cand1["lyrics_version"],
+                    "file_version": cand1["file_version"],
+                    "offset_ms": 0,
+                },
+            },
+        )
+        with library_context("admin", lib1_id):
+            le = LyricsEditor(service.repository_for(service.current_actor("admin")))
+            cur = le.read(t1["id"])
+            le.save(
+                t1["id"],
+                LyricsUpdate(
+                    version=cur["version"],
+                    file_version=cur["file_version"],
+                    text="[00:01.00]Manual Newer Lyrics",
+                ),
+            )
+        assert (
+            api.post(
+                BASE + f"/drafts/{stale_draft['id']}/approve",
+                headers=HEADERS,
+                json={"version": stale_draft["version"]},
+            ).status_code
+            == 200
+        )
+        conflict = api.post(
+            BASE + f"/drafts/{stale_draft['id']}/apply",
+            headers=HEADERS,
+            json={"version": stale_draft["version"], "idempotency_key": "stale-lyr-apply"},
+        )
+        assert (
+            conflict.status_code == 409 and conflict.json()["detail"] == "lyrics_version_conflict"
+        )
+        assert (
+            "Manual Newer Lyrics"
+            in api.get(
+                f"/api/v1/tracks/{t1['id']}/lyrics", headers={"X-Wildstring-Library": lib1_id}
+            ).text
+        )
+
+        # Interactive sources.apply without scan_item keeps its existing behavior on cand1
+        with library_context("admin", lib1_id):
+            applied_direct = api.app.state.providers.sources.apply(
+                cand1["id"],
+                LyricChoice(version=2, file_version=cand1["file_version"]),
+            )
+            assert applied_direct["version"] == 3
+
+        # Multi-library: create lyrics draft from lib2 candidate WITHOUT passing library_id!
+        result(
+            api, token, "request_lyrics_lookup", {"track_id": t2["id"], "library_id": lib2["id"]}
+        )
+        assert api.app.state.providers.sources.step()
+        cand2 = result(
+            api, token, "get_lyric_candidates", {"track_id": t2["id"], "library_id": lib2["id"]}
+        )["items"][0]
+
+        # Mismatched explicit library_id=lib1_id must reject
+        mismatch = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics",
+                "title": "Wrong lib",
+                "library_id": lib1_id,
+                "payload": {
+                    "candidate_id": cand2["id"],
+                    "version": cand2["lyrics_version"],
+                    "file_version": cand2["file_version"],
+                    "offset_ms": 0,
+                },
+            },
+        )
+        assert mismatch.status_code == 404
+
+        # Omitting library_id derives lib2 from candidate_id and reverts cleanly via session
+        derived = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "lyrics",
+                "title": "Derived lib2 lyrics",
+                "payload": {
+                    "candidate_id": cand2["id"],
+                    "version": cand2["lyrics_version"],
+                    "file_version": cand2["file_version"],
+                    "offset_ms": 0,
+                },
+            },
+        )
+        with service.database.connect() as db:
+            assert (
+                db.execute(
+                    "SELECT library_id FROM agent_drafts WHERE id=?", (derived["id"],)
+                ).fetchone()[0]
+                == lib2["id"]
+            )
+        app_res = api.post(
+            BASE + f"/drafts/{derived['id']}/accept",
+            headers=HEADERS | {"X-Wildstring-Library": lib1_id},
+            json={"version": derived["version"], "idempotency_key": "derived-lib2-lyr"},
+        )
+        assert app_res.status_code == 200, app_res.text
+        rev_res = api.post(
+            BASE + f"/drafts/{app_res.json()['id']}/revert",
+            headers=HEADERS | {"X-Wildstring-Library": lib1_id},
+            json={"version": app_res.json()["version"]},
+        )
+        assert rev_res.status_code == 200, rev_res.text
+        assert rev_res.json()["status"] == "reverted"
