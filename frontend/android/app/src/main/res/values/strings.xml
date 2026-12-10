@@ -155,7 +155,11 @@
     <string name="cache_limit_value">%1$s · %2$s MB used</string>
     <string name="settings_group_about">About</string>
     <string name="brand_name">WildString</string>
-    <string name="about_version">WildString · app v%1$s</string>
+    <string name="about_client">Client</string>
+    <string name="about_server">Server</string>
+    <string name="about_commit_time">Commit time (UTC): %1$s</string>
+    <string name="about_commit_hash">Commit hash · tap to copy</string>
+    <string name="about_hash_copied">Commit hash copied</string>
     <string name="about_server_version"> · server v%1$s</string>
     <string name="logout">Sign out</string>
     <string name="logout_title">Sign out of this server?</string>

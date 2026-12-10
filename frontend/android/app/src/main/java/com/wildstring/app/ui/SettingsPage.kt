@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 @Composable internal fun SettingsPage(
     back: () -> Unit,
     bottomBar: @Composable () -> Unit = {},
+    snackbarHost: @Composable () -> Unit = {},
     scrollState: ScrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) },
     sidebarScrollState: ScrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) },
     sidebar: (@Composable () -> Unit)? = null,
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.dp
     Scaffold(modifier = Modifier.fillMaxSize().testTag("settings-page"),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        snackbarHost = snackbarHost,
         bottomBar = {
             bottomBar()
         },
@@ -40,7 +42,9 @@ import androidx.compose.ui.unit.dp
             }, windowInsets = WindowInsets(0, 0, 0, 0),
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow))
         }) { padding ->
-        Row(Modifier.fillMaxSize().padding(padding).then(if (sidebar != null) Modifier.testTag("settings-two-pane") else Modifier)) {
+        val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val uncoveredNavigation = (navigationBottom - padding.calculateBottomPadding()).coerceAtLeast(0.dp)
+        Row(Modifier.fillMaxSize().padding(padding).padding(bottom = uncoveredNavigation).then(if (sidebar != null) Modifier.testTag("settings-two-pane") else Modifier)) {
             if (sidebar != null) Column(
                 Modifier.width(260.dp).fillMaxHeight().testTag("settings-categories")
                     .verticalScroll(sidebarScrollState, overscrollEffect = null)
@@ -53,8 +57,7 @@ import androidx.compose.ui.unit.dp
                 Column(
                     Modifier.widthIn(max = 720.dp).fillMaxWidth()
                         .testTag("settings-scroll")
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                     content = content,
                 )

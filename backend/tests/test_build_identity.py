@@ -122,3 +122,32 @@ def test_source_and_last_resort_versions(monkeypatch, tmp_path):
     assert wildstring.get_app_version() == current
     monkeypatch.setattr(wildstring, "PACKAGE", tmp_path / "site-packages/wildstring")
     assert wildstring.get_app_version() == "0.0.0.dev0"
+
+
+def test_apple_command_receives_resolved_xcodegen_settings(tmp_path, monkeypatch):
+    path = tmp_path / "build-info.json"
+    path.write_text(json.dumps(BUILD))
+    monkeypatch.setenv("WILDSTRING_COMMIT_TIME", "2026-05-03T18:00:00+08:00")
+    monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "180")
+    monkeypatch.setenv("WILDSTRING_RELEASE_VERSION", "1.0.0-rc.1")
+    keys = [
+        "WILDSTRING_RELEASE_VERSION",
+        "WILDSTRING_BUILD_NUMBER",
+        "WILDSTRING_GIT_SHA",
+        "WILDSTRING_COMMIT_TIME",
+        "WILDSTRING_DIRTY",
+    ]
+    output = subprocess.check_output(
+        [
+            sys.executable,
+            str(ROOT / "scripts/build_identity.py"),
+            "--info-file",
+            str(path),
+            "--apple-command",
+            sys.executable,
+            "-c",
+            "import os, sys, json; print(json.dumps([os.environ[key] for key in sys.argv[1:]]))",
+            *keys,
+        ]
+    )
+    assert json.loads(output) == ["1.0.0-rc.1", "180", SHA, BUILD["commit_time"], "false"]

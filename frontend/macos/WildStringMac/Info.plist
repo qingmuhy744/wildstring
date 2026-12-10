@@ -31,5 +31,13 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于连接您局域网中的撒野服务器。</string>
+	<key>WILDSTRING_COMMIT_TIME</key>
+	<string>$(WILDSTRING_COMMIT_TIME)</string>
+	<key>WILDSTRING_DIRTY</key>
+	<string>$(WILDSTRING_DIRTY)</string>
+	<key>WILDSTRING_GIT_SHA</key>
+	<string>$(WILDSTRING_GIT_SHA)</string>
+	<key>WILDSTRING_RELEASE_VERSION</key>
+	<string>$(WILDSTRING_RELEASE_VERSION)</string>
 </dict>
 </plist>

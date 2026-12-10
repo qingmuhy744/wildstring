@@ -77,7 +77,13 @@ ANDROID = (
     ".github/workflows/android.yml",
     ".github/workflows/release.yml",
 )
+APPLE_BUILD_INPUTS = (
+    "scripts/build_identity.py",
+    "backend/src/wildstring/build_info.py",
+    "frontend/web/package.json",
+)
 MACOS = (
+    *APPLE_BUILD_INPUTS,
     "frontend/macos/",
     "frontend/apple-shared/",
     "frontend/ios/WildStringKit/",
@@ -85,7 +91,13 @@ MACOS = (
     ".github/workflows/macos.yml",
     "Makefile",
 )
-IOS = ("frontend/ios/", "frontend/apple-shared/", ".github/workflows/ios.yml", "Makefile")
+IOS = (
+    *APPLE_BUILD_INPUTS,
+    "frontend/ios/",
+    "frontend/apple-shared/",
+    ".github/workflows/ios.yml",
+    "Makefile",
+)
 
 
 def changed_files(base: str, head: str) -> list[str]:

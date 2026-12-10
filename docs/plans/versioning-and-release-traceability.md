@@ -1,8 +1,8 @@
-状态：已确认
+状态：已实施
 
 # 版本号自动化、全端构建可追溯与发版命名整理
 
-Batch 1 已实施，停在 Audit Gate 1。Batch 2 待确认后开始。
+Batch 1 与 Batch 2 已实施，停在 Audit Gate 2。
 
 ## 目标
 

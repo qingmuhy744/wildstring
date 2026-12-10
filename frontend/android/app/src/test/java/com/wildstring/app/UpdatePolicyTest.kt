@@ -148,6 +148,14 @@ class UpdatePolicyTest {
             assertThrows(UpdateFailure::class.java) { UpdatePolicy.verifyPackage(it, installed, release) }
         }
     }
+    @Test fun existingAlphaInstallAcceptsPureSemverReleaseWithHigherBuildNumber() {
+        val release = checkNotNull(UpdatePolicy.selectRelease("[${json("0.9.0-alpha.6")}]", UpdateChannel.Alpha, "0.9.0-alpha.5"))
+        val installed = PackageIdentity("com.wildstring.app", 70, "0.9.0-alpha.5", setOf("cert"))
+        val candidate = installed.copy(versionCode = 943, versionName = "0.9.0-alpha.6")
+        UpdatePolicy.verifyPackage(candidate, installed, release)
+        assertThrows(UpdateFailure::class.java) { UpdatePolicy.verifyPackage(candidate.copy(versionName = "0.9.0-alpha.6+943"), installed, release) }
+    }
+
     @Test fun dedicatedHttpClientDoesNotUseMusicSessionOrRedirectAutomatically() {
         val client = ReleaseClient.publicClient(); assertSame(CookieJar.NO_COOKIES, client.cookieJar)
         assertTrue(client.interceptors.isEmpty()); assertTrue(client.networkInterceptors.isEmpty()); assertFalse(client.followRedirects); assertFalse(client.followSslRedirects)

@@ -17,6 +17,9 @@ class CrashHandlerTest {
             versionName = "0.8.6",
             versionCode = 42,
             buildType = "debug",
+            gitSha = "0123456789abcdef0123456789abcdef01234567",
+            commitTime = "2026-11-07T02:00:00Z",
+            buildDirty = true,
             device = "Google Pixel 8 (shiba)",
             os = "14 (API 34)",
             abis = "arm64-v8a",
@@ -33,6 +36,9 @@ class CrashHandlerTest {
         assertTrue(report.startsWith("=== WildString Crash Report ==="))
         assertTrue(report.contains("Package: com.wildstring.app"))
         assertTrue(report.contains("Version: 0.8.6 (42)"))
+        assertTrue(report.contains("Commit Hash: 0123456789abcdef0123456789abcdef01234567"))
+        assertTrue(report.contains("Commit Time (UTC): 2026-11-07T02:00:00Z"))
+        assertTrue(report.contains("Build Dirty: true"))
         assertTrue(report.contains("Device: Google Pixel 8 (shiba)"))
         assertTrue(report.contains("Thread: main (tid: 1, priority: 5)"))
         assertTrue(report.contains("Heap Memory: Free 128MB / Total 256MB / Max 512MB"))

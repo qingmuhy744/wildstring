@@ -146,6 +146,8 @@ def main() -> None:
             expected_build = native_build_number(config, "CURRENT_PROJECT_VERSION", identity_number)
             with (arguments.macos_app / "Contents/Info.plist").open("rb") as source:
                 info = plistlib.load(source)
+            if info.get("WILDSTRING_RELEASE_VERSION") != expected_web:
+                raise ValueError("macOS app release version does not match the tag")
             if (info.get("CFBundleShortVersionString"), str(info.get("CFBundleVersion"))) != (
                 base,
                 str(expected_build),
