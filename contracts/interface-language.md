@@ -1,6 +1,6 @@
 # 界面语言
 
-界面语言按账号保存，Web、Android、iOS 和 macOS 四端共用同一个设置（四端统一见 [0.8.8 说明](../docs/releases/v0.8.8.md)），换设备登录后保持一致。
+界面语言按账号保存，Web 与 Android 共用同一个设置（历史曾统一 Web、Android、iOS 和 macOS 四端，见 [0.8.8 说明](../docs/releases/v0.8.8.md)；macOS 与 iOS 客户端已暂时归档），换设备登录后保持一致。
 
 ## 取值
 

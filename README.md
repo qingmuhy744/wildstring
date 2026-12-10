@@ -4,7 +4,7 @@
 
 ![撒野 · 个人声音档案 / WildString · Personal Sound Archive](assets/banner.svg)
 
-**AI-native 的自托管音乐与播客播放器。** 在自己的服务器上管理音乐与播客，用 Web、Android、macOS 或 iOS 收听，也可以让助手从曲库里找歌、生成歌单。
+**AI-native 的自托管音乐与播客播放器。** 在自己的服务器上管理音乐与播客，用 Web 或 Android 收听，也可以让助手从曲库里找歌、生成歌单。
 
 [快速开始](#快速开始) · [客户端](#客户端) · [界面预览](#界面预览) · [下载与发布说明](https://github.com/qingmuhy744/wildstring/releases/latest)
 
@@ -37,10 +37,10 @@ make docker-import
 
 | 平台 | 使用方式 |
 | --- | --- |
-| Web | 浏览器打开服务地址，前端随服务器一起提供。 |
+| Web | 浏览器打开服务地址，前端随服务器一起提供（桌面端以 Web 为主）。 |
 | Android | 从 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases/latest) 下载 APK，或查看[构建说明](frontend/android/README.md)。 |
-| macOS | 从 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases/latest) 下载 DMG，或查看[构建说明](frontend/macos/README.md)。 |
-| iOS | 使用 Xcode 构建并安装，见 [iOS 构建说明](frontend/ios/README.md)。 |
+
+> 原生 macOS 与 iOS 客户端目前已暂时归档，优先集中精力做好 Web 与 Android 体验：一方面个人维护精力有限，另一方面 Apple Developer Program（ADP）一直未能成功注册，缺少签名、公证与 TestFlight 分发条件。完整历史代码快照保留在 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients) 标签，早期构建过的 macOS DMG 仍可在历史 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) 中找到。
 
 ## 界面预览
 

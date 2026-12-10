@@ -331,24 +331,16 @@ def test_latest_stable_prefers_numeric_version_even_when_an_older_release_was_re
     assert scope.latest_stable(["v0.9.0-rc.1"]) is None
 
 
-def test_release_rejects_nonincreasing_build_numbers_and_mismatched_apple_version(
-    monkeypatch, tmp_path
-):
+def test_release_rejects_nonincreasing_build_numbers(monkeypatch, tmp_path):
     monkeypatch.delenv("WILDSTRING_BUILD_NUMBER", raising=False)
     monkeypatch.setattr(package_release, "ROOT", tmp_path)
-    for relative in package_release.APPLE_CONFIGS.values():
-        config = tmp_path / relative
-        config.parent.mkdir(parents=True)
-        config.write_text('MARKETING_VERSION: "0.8.25"\nCURRENT_PROJECT_VERSION: "60"\n')
 
     def older_build(_command, path, *rest):
         if _command == "cat-file":
             raise subprocess.CalledProcessError(1, "git")
-        return 'CURRENT_PROJECT_VERSION: "59"' if path.endswith(".yml") else "versionCode = 60"
+        return "versionCode = 60"
 
     monkeypatch.setattr(package_release, "run_git", older_build)
-    package_release.check_native_builds("versionCode = 61", "0.8.25", "v0.8.24")
+    package_release.check_native_builds("versionCode = 61", "v0.8.24")
     with pytest.raises(ValueError, match="versionCode must increase"):
-        package_release.check_native_builds("versionCode = 60", "0.8.25", "v0.8.24")
-    with pytest.raises(ValueError, match="MARKETING_VERSION must match"):
-        package_release.check_native_builds("versionCode = 61", "0.8.26", "v0.8.24")
+        package_release.check_native_builds("versionCode = 60", "v0.8.24")

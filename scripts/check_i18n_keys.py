@@ -3,8 +3,6 @@
 
 Web:     frontend/web/src/locales/en.json vs zh-CN.json (same keys, same {{placeholders}})
 Android: res/values/strings.xml vs res/values-zh/strings.xml (same names, same %1$s args)
-iOS:     WildString/Localizable.xcstrings (every key translated to en and zh-Hans)
-macOS:   WildStringMac/Localizable.xcstrings (every key translated to en and zh-Hans)
 """
 
 from __future__ import annotations
@@ -19,8 +17,6 @@ from xml.etree import ElementTree  # nosec B405
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "frontend/web/src/locales"
 ANDROID = ROOT / "frontend/android/app/src/main/res"
-IOS = ROOT / "frontend/ios/WildString/Localizable.xcstrings"
-MACOS = ROOT / "frontend/macos/WildStringMac/Localizable.xcstrings"
 
 WEB_PLACEHOLDER = re.compile(r"\{\{\s*([\w.]+)\s*\}\}")
 FORMAT_ARG = re.compile(r"%(?:\d+\$)?[-#+ 0,]*\d*(?:\.\d+)?(?:ll|l|h)?[@dDuUxXoOfFeEgGcCsSaAp]")
@@ -95,35 +91,14 @@ def check_android() -> list[str]:
     return compare("android", "values", en, "values-zh", zh, FORMAT_ARG)
 
 
-def check_xcstrings(platform: str, xcstrings_path: Path) -> list[str]:
-    document = json.loads(xcstrings_path.read_text(encoding="utf-8"))
-    problems = []
-    if document.get("sourceLanguage") != "en":
-        problems.append(f"{platform}: Localizable.xcstrings sourceLanguage must be 'en'")
-    en: dict[str, str] = {}
-    zh: dict[str, str] = {}
-    for key, entry in document.get("strings", {}).items():
-        localizations = entry.get("localizations", {})
-        for language, target in (("en", en), ("zh-Hans", zh)):
-            unit = localizations.get(language, {}).get("stringUnit", {})
-            if unit.get("state") == "translated" and unit.get("value"):
-                target[key] = unit["value"]
-    return problems + compare(platform, "en", en, "zh-Hans", zh, FORMAT_ARG)
-
-
 def main() -> int:
-    problems = (
-        check_web()
-        + check_android()
-        + check_xcstrings("ios", IOS)
-        + check_xcstrings("macos", MACOS)
-    )
+    problems = check_web() + check_android()
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
         print(f"{len(problems)} i18n problem(s) found.", file=sys.stderr)
         return 1
-    print("i18n keys match for web, Android, iOS and macOS.")
+    print("i18n keys match for web and Android.")
     return 0
 
 

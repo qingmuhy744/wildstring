@@ -279,14 +279,11 @@ def resolve_affected_tests(
         "backend/src/wildstring/build_info.py": ["test_build_identity.py", "test_auth.py"],
         "scripts/package_release.py": ["test_release_packaging.py", "test_release_verify_scope.py"],
         "scripts/package_android.py": ["test_release_packaging.py"],
-        "scripts/package_macos_dmg.sh": ["test_release_packaging.py"],
-        "scripts/generate_homebrew_cask.py": ["test_homebrew_cask.py"],
         "scripts/release_verify_scope.py": ["test_release_verify_scope.py"],
         ".github/workflows/release.yml": [
             "test_release_packaging.py",
             "test_release_verify_scope.py",
         ],
-        ".github/workflows/release-channels.yml": ["test_homebrew_cask.py"],
     }
     for path in files:
         backend_tests.update(f"backend/tests/{name}" for name in release_tests.get(path, []))

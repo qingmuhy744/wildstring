@@ -37,17 +37,3 @@ local.properties
 *.keystore
 *.apk
 *.aab
-
-# iOS
-frontend/ios/*.xcodeproj
-frontend/ios/DerivedData/
-frontend/ios/**/.build/
-frontend/ios/WildString/Info.plist
-
-# macOS
-frontend/macos/*.xcodeproj
-frontend/macos/DerivedData/
-frontend/macos/DerivedData.noindex/
-frontend/ios/DerivedData.noindex/
-*.noindex/
-xcuserdata/

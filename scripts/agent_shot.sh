@@ -8,8 +8,6 @@
 #
 #   scripts/agent_shot.sh web        deterministic capture through Playwright (quick layer)
 #   scripts/agent_shot.sh android    instrumented capture on the connected emulator (quick)
-#   scripts/agent_shot.sh macos      in-process NSHostingView renders (quick)
-#   scripts/agent_shot.sh ios        no quick trigger yet; prints the manual procedure
 #
 # `--window` never runs anything: it prints the delivery-time window check (real app, window
 # chrome, materials, focus rings, animations) that the user performs manually before a release.
@@ -40,7 +38,7 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/agent_shot.sh <platform> [--quick|--window] [--state a,b] [--list]
 
-platform: web | android | macos | ios
+platform: web | android
   --quick    deterministic capture layer (the default; the only layer that runs)
   --window   print the manual window-level sign-off procedure; runs nothing
   --state    only rows whose page, page-state or state matches one of the comma-separated values
@@ -57,26 +55,6 @@ print_manual_signoff() {
 #
 # Window chrome, materials, focus rings and real animations change rarely, so the user checks
 # them by hand before a release. Nothing below runs automatically.
-
-macOS: launch without stealing focus, resolve the CGWindowID, capture just that window.
-  open -g artifacts/macos-derived.noindex/Build/Products/Debug/WildString.app
-  # List on-screen windows with their ids; pick the one owned by WildString.
-  osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); const l = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID).js; l.map(w => `${w.kCGWindowNumber.js}\t${w.kCGWindowOwnerName.js}\t${w.kCGWindowName.js}`).join("\n")'
-  screencapture -x -o -l <id> artifacts/shots/macos/manual.png
-  osascript -e 'tell application "WildString" to quit'
-  #
-  # If the PNG is black or shows the desktop wallpaper, the terminal lacks Screen Recording
-  # permission: System Settings → Privacy & Security → Screen Recording, enable the terminal.
-  # Over SSH the session cannot see the WindowServer; allow /usr/libexec/sshd-keygen-wrapper
-  # and wrap the capture as:
-  #   launchctl asuser $(id -u) screencapture -x -o -l <id> artifacts/shots/macos/manual.png
-  # Never retry blindly; fix the permission first.
-
-iOS: boot a simulator and screenshot the screen; no TCC permission needed.
-  xcrun simctl boot "iPhone 17 Pro"
-  open -a Simulator
-  xcrun simctl io booted screenshot artifacts/shots/ios/manual.png
-  # Naming convention: artifacts/shots/ios/<page>-<state>-<theme>-<width>.png
 
 Android: the same instrumented capture as the quick layer, on one device.
   adb devices                                             # confirm the serial
@@ -127,9 +105,9 @@ while [ $# -gt 0 ]; do
 done
 
 case "$PLATFORM" in
-  web | android | macos | ios) ;;
+  web | android) ;;
   *)
-    echo "Unknown platform: $PLATFORM (expected web, android, macos or ios)" >&2
+    echo "Unknown platform: $PLATFORM (expected web or android)" >&2
     exit 2
     ;;
 esac
@@ -400,58 +378,12 @@ capture_android() {
   return 0
 }
 
-# --- macos -----------------------------------------------------------------
-
-capture_macos() {
-  local out_dir="$STAGING/macos" theme
-  mkdir -p "$out_dir"
-  # The resume render writes to fixed /tmp paths; clear them so an old file cannot pass as new.
-  rm -f /tmp/wildstring-resume-settings-light.png /tmp/wildstring-resume-settings-dark.png \
-    /tmp/wildstring-resume-player-light.png /tmp/wildstring-resume-player-dark.png
-  echo "Rendering macOS views in-process with NSHostingView (no app launch, no screen recording permission)"
-  # xcodebuild only forwards TEST_RUNNER_-prefixed variables into the test process; without it the
-  # renders fall back to /tmp and the captures look missing. Swift Testing identifiers need the
-  # trailing "()" or xcodebuild silently runs zero tests.
-  if ! (cd "$ROOT" && TEST_RUNNER_WILDSTRING_SCREENSHOT_DIR="$out_dir" xcodebuild \
-    -project frontend/macos/WildStringMac.xcodeproj -scheme WildString \
-    -destination 'platform=macOS' -configuration Debug \
-    -derivedDataPath artifacts/macos-test-derived.noindex CODE_SIGN_IDENTITY=- \
-    '-only-testing:WildStringMacTests/MacAssistantTests/podcastsNarrowViewWithBufferingRowRendersInBothSchemes()' \
-    '-only-testing:WildStringMacTests/MacAssistantTests/queuePopupKeepsShellLayoutStableAndRendersFavoritesInBothSchemes()' \
-    '-only-testing:WildStringMacTests/MacAssistantTests/renderPodcastResumeSurfacesWithIsolatedSession()' \
-    test >"$STAGING/macos.log" 2>&1); then
-    tail -40 "$STAGING/macos.log" >&2 || true
-    echo "macOS test run failed; the log tail is above." >&2
-    return 1
-  fi
-  for theme in light dark; do
-    record_shot "$out_dir/wildstring-mac-podcasts-narrow-$theme.png" \
-      "podcasts-show-narrow-$theme-narrow.png" \
-      podcasts-show narrow "$theme" narrow "窄栏节目页与缓冲中的单集行"
-    record_shot "$out_dir/wildstring-mac-shell-favorites-queue-$theme.png" \
-      "queue-open-$theme-wide.png" \
-      queue open "$theme" wide "宽栏外壳与队列浮层"
-    record_shot "/tmp/wildstring-resume-player-$theme.png" \
-      "player-conflict-$theme-wide.png" \
-      player conflict "$theme" wide "播放器条的续听冲突提示"
-    record_shot "/tmp/wildstring-resume-settings-$theme.png" \
-      "settings-podcast-resume-$theme-wide.png" \
-      settings podcast-resume "$theme" wide "设置页：播客续听方式"
-  done
-  return 0
-}
-
 # --- run -------------------------------------------------------------------
 
 status=0
 case "$PLATFORM" in
   web) capture_web || status=1 ;;
   android) capture_android || status=1 ;;
-  macos) capture_macos || status=1 ;;
-  ios)
-    echo "No quick trigger exists for iOS yet: there is no render-to-PNG test target."
-    echo "Every iOS row is marked manual; see docs/screenshot-matrix.md and --window."
-    ;;
 esac
 
 # --- index.md --------------------------------------------------------------

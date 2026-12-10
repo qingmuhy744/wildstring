@@ -14,15 +14,15 @@
 
 ## 定位
 
-撒野是 **AI native 的自托管音乐与播客播放器**，覆盖 Python 后端及 React Web、Android（Kotlin / Compose / Media3）、macOS（SwiftUI / AppKit）、iOS（SwiftUI）四端客户端。AI 主线围绕 **自然语言找歌、生成歌单、受控整理草案与 MCP 扩展**。
+撒野是 **AI native 的自托管音乐与播客播放器**，当前活跃维护 Python 后端及 React Web、Android（Kotlin / Compose / Media3）客户端（桌面端以 Web 为主；由于维护精力有限且 Apple Developer Program 注册受阻，原生 macOS 与 iOS 客户端已暂时归档，历史代码快照见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。AI 主线围绕 **自然语言找歌、生成歌单、受控整理草案与 MCP 扩展**。
 
 完整流程：挂载只读导入源 → 复制并整理到托管曲库 → 多端浏览曲库与订阅播客 → 播放与查看双语/逐字歌词 → 用自然语言或 MCP 找到真实曲目并生成整理/歌单草案 → 预览或按授权应用 → 播放。
 
-当前面向自托管实例（客户端支持保存并切换多个服务器与多条连接线路），支持多个音乐库、每库多个只读导入文件夹和按用户分配库权限；所有者创建账号（所有者、曲库管理员、资料编辑员、听众四档角色），收藏、跨库歌单和收听记录按用户隔离。播客节目与音频缓存共享，个人关注、单集收藏、收听进度与待播列表分开保存；单集级收藏（`单集收藏` / `取消收藏`）提供跨端列表与详情过滤，且在服务端享有音频防清理保护（任一用户收藏即阻止自动与手动资源清理）；实现与验证见[多库与个人关注](../../contracts/multiple-libraries.md)、[播客待播与新集处理](../../contracts/podcast-queue.md)及[播客资源清理保护](../../contracts/storage-and-podcast-resources.md)。各原生客户端构建与功能边界分别见 [Mac 客户端](../../frontend/macos/README.md)、[iOS 客户端](../../frontend/ios/README.md) 及 [Android 构建与安装](../../frontend/android/README.md)。
+当前面向自托管实例（客户端支持保存并切换多个服务器与多条连接线路），支持多个音乐库、每库多个只读导入文件夹和按用户分配库权限；所有者创建账号（所有者、曲库管理员、资料编辑员、听众四档角色），收藏、跨库歌单和收听记录按用户隔离。播客节目与音频缓存共享，个人关注、单集收藏、收听进度与待播列表分开保存；单集级收藏（`单集收藏` / `取消收藏`）提供跨端列表与详情过滤，且在服务端享有音频防清理保护（任一用户收藏即阻止自动与手动资源清理）；实现与验证见[多库与个人关注](../../contracts/multiple-libraries.md)、[播客待播与新集处理](../../contracts/podcast-queue.md)及[播客资源清理保护](../../contracts/storage-and-podcast-resources.md)。Android 原生客户端构建与安装见 [Android 构建与安装](../../frontend/android/README.md)。
 
 ## 电台书架与存储扩展
 
-[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对；macOS 与 iOS 原生书架界面留待后续批次。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.6](../releases/v0.9.0-alpha.6.md) 发布说明。
+[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.6](../releases/v0.9.0-alpha.6.md) 发布说明。
 
 ## 首版范围与验收
 
@@ -55,7 +55,7 @@
 
 ## 后置能力
 
-Linux / Windows 原生桌面客户端（Tauri + Rust）、无人值守批量写回原文件标签、音频内容向量、模型训练、网盘挂载、复杂多镜像 CUE/DSD、独占硬件输出、车载、OpenSubsonic、多用户协作歌单与远程播放控制仍属后置能力。Web、Android、macOS 与 iOS 四端客户端、多库与个人播客关注、MCP 受控工具与整理草案已按批次交付（见 `docs/releases/`）。外部信息自动匹配与可恢复批量目录整理另行验证，文件标签写回仍须作为显式操作且只针对托管副本。
+Linux / Windows 原生桌面客户端（Tauri + Rust）、无人值守批量写回原文件标签、音频内容向量、模型训练、网盘挂载、复杂多镜像 CUE/DSD、独占硬件输出、车载、OpenSubsonic、多用户协作歌单与远程播放控制仍属后置能力。Web 与 Android 客户端、多库与个人播客关注、MCP 受控工具与整理草案已按批次交付（见 `docs/releases/`）；原生 macOS 与 iOS 客户端曾按批次交付，现因维护精力与 Apple Developer Program（ADP）注册门槛暂时归档（见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。外部信息自动匹配与可恢复批量目录整理另行验证，文件标签写回仍须作为显式操作且只针对托管副本。
 
 第三方来源的覆盖率和使用条件后续单独核验，不直接把原始讨论里的接口变成首版依赖。
 

@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import os
-import plistlib
 import re
 import subprocess
 import tomllib
@@ -15,7 +14,6 @@ from release_verify_scope import run_git
 
 ROOT = Path(__file__).resolve().parents[1]
 ANDROID_CONFIG = "frontend/android/app/build.gradle.kts"
-APPLE_CONFIGS = {"macOS": "frontend/macos/project.yml", "iOS": "frontend/ios/project.yml"}
 
 
 def literal_build_number(config: str, setting: str) -> int | None:
@@ -40,7 +38,7 @@ def native_build_number(config: str, setting: str, identity_number: str | None) 
     return int(identity_number) if identity_number is not None else git_build_number("HEAD")
 
 
-def check_native_builds(android_config: str, apple_version: str, previous_tag: str | None) -> None:
+def check_native_builds(android_config: str, previous_tag: str | None) -> None:
     identity_number = os.environ.get("WILDSTRING_BUILD_NUMBER") or None
     if identity_number is not None and (
         not identity_number.isdecimal() or int(identity_number) < 1
@@ -54,18 +52,6 @@ def check_native_builds(android_config: str, apple_version: str, previous_tag: s
             native_build_number(android_config, "versionCode", identity_number),
         )
     ]
-    for platform, path in APPLE_CONFIGS.items():
-        config = (ROOT / path).read_text()
-        marketing = re.search(r'^\s*MARKETING_VERSION:\s*"?([\d.]+)"?\s*$', config, re.MULTILINE)
-        if marketing is None or marketing[1] != apple_version:
-            raise ValueError(f"{platform} MARKETING_VERSION must match {apple_version}")
-        build_configs.append(
-            (
-                path,
-                "CURRENT_PROJECT_VERSION",
-                native_build_number(config, "CURRENT_PROJECT_VERSION", identity_number),
-            )
-        )
     if not previous_tag:
         return
     try:
@@ -104,7 +90,6 @@ def main() -> None:
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--build-number", type=int, help="Override the injected build number")
     parser.add_argument("--apk", type=Path, help="Verify the signed APK manifest using aapt")
-    parser.add_argument("--macos-app", type=Path, help="Verify the app extracted from the DMG")
     arguments = parser.parse_args()
     if arguments.build_number is not None:
         os.environ["WILDSTRING_BUILD_NUMBER"] = str(arguments.build_number)
@@ -125,7 +110,7 @@ def main() -> None:
     if android_version is None or android_version[1] != expected_web:
         parser.error("Release tag must also match the Android versionName")
     try:
-        check_native_builds(android_config, base, arguments.previous_tag)
+        check_native_builds(android_config, arguments.previous_tag)
         identity_number = os.environ.get("WILDSTRING_BUILD_NUMBER") or None
         if arguments.apk:
             expected_code = native_build_number(android_config, "versionCode", identity_number)
@@ -141,22 +126,10 @@ def main() -> None:
             )
             if package is None or (int(package[1]), package[2]) != (expected_code, expected_web):
                 raise ValueError("APK manifest version or build number does not match")
-        if arguments.macos_app:
-            config = (ROOT / APPLE_CONFIGS["macOS"]).read_text()
-            expected_build = native_build_number(config, "CURRENT_PROJECT_VERSION", identity_number)
-            with (arguments.macos_app / "Contents/Info.plist").open("rb") as source:
-                info = plistlib.load(source)
-            if info.get("WILDSTRING_RELEASE_VERSION") != expected_web:
-                raise ValueError("macOS app release version does not match the tag")
-            if (info.get("CFBundleShortVersionString"), str(info.get("CFBundleVersion"))) != (
-                base,
-                str(expected_build),
-            ):
-                raise ValueError("macOS app version or build number does not match")
     except (ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     if arguments.check_only:
-        print(f"Backend, Web, Android, macOS and iOS versions match {arguments.tag}")
+        print(f"Backend, Web and Android versions match {arguments.tag}")
         return
     dist = ROOT / "frontend/web/dist"
     if not (dist / "index.html").is_file():

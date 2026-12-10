@@ -4,7 +4,7 @@
 
 ![WildString · Personal Sound Archive / 撒野 · 个人声音档案](assets/banner.svg)
 
-**An AI-native, self-hosted music and podcast player.** Keep your music and podcasts on your own server, listen on Web, Android, macOS, or iOS, and ask the assistant to find tracks or build playlists from your library.
+**An AI-native, self-hosted music and podcast player.** Keep your music and podcasts on your own server, listen on Web or Android, and ask the assistant to find tracks or build playlists from your library.
 
 [Quick start](#quick-start) · [Clients](#clients) · [Screenshots](#screenshots) · [Downloads and release notes](https://github.com/qingmuhy744/wildstring/releases/latest)
 
@@ -37,10 +37,10 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 
 | Platform | How to get it |
 | --- | --- |
-| Web | Open your server address in a browser. The server includes the Web app. |
+| Web | Open your server address in a browser. The server includes the Web app (primary desktop client). |
 | Android | Download the APK from [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases/latest) or see the [build instructions](frontend/android/README.md). |
-| macOS | Download the DMG from [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases/latest) or see the [build instructions](frontend/macos/README.md). |
-| iOS | Build and install with Xcode using the [iOS build instructions](frontend/ios/README.md). |
+
+> The native macOS and iOS clients are temporarily archived while development focuses on Web and Android—both due to limited maintenance bandwidth and because Apple Developer Program (ADP) registration remains blocked, preventing code signing, notarization, and TestFlight distribution. The last complete Apple snapshot is preserved at the [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients) tag, and earlier macOS DMG builds remain available in historical [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases).
 
 ## Screenshots
 

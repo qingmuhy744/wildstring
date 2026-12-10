@@ -1,8 +1,8 @@
 # 歌词视图跨端契约
 
-本契约约束四端歌词视图的**展示与交互**；歌词解析、时间轴、译文配对、偏移与编辑仍见 [歌词编辑](lyrics-editing.md) 和 [本地歌词解析规则](local-library-assets.md)。
+本契约约束各端（当前活跃端为 Web 与 Android，macOS 与 iOS 已暂时归档）歌词视图的**展示与交互**；歌词解析、时间轴、译文配对、偏移与编辑仍见 [歌词编辑](lyrics-editing.md) 和 [本地歌词解析规则](local-library-assets.md)。
 
-数据来自 `GET /api/v1/tracks/{id}/lyrics` 的 `kind: none | plain | synced` 及 `lines[].time_ms / words / translation / romanization`。四端共用同一份数据，不另建客户端时间轴，不伪造时间。
+数据来自 `GET /api/v1/tracks/{id}/lyrics` 的 `kind: none | plain | synced` 及 `lines[].time_ms / words / translation / romanization`。各端共用同一份数据，不另建客户端时间轴，不伪造时间。
 
 ## 1. 定位：内容决定可滚动区间
 
@@ -65,8 +65,8 @@ scrollTop = clamp(lineCenter − H/2, 0, maxScroll)
 | :--- | :--- | :--- | :--- | :--- |
 | Web `frontend/web/src/now-playing.tsx` | 已实现 clamp 与短歌词整块居中 | 已实现只高亮当前行 | 已实现 2 秒状态机 | 实现已纳入版本；原记录称桌面与触屏测试通过，本文清理未重跑 |
 | Android `frontend/android/.../ui/LyricViewport.kt` | 已符合（实测行高、一次动画、短歌词居中） | 已改为只高亮播放进度所在行；视口中心行只用于跳转预览 | 已符合，并在暂停时挂起计时 | 代码已改。仪器测试未在本机重跑 |
-| macOS `frontend/macos/.../MacLyrics.swift` | 顶部 24pt、底部半个视口；短歌词按内容高度整块居中；按中心钳制，不再按前 3 行置顶 | 当前行用强调色，其余行用次要色；逐字着色只在当前行 | 已引入跟随状态。滚轮／触控板开始滚动即暂停，滚动结束后约 2 秒恢复；暂停挂起；「回到当前歌词」立即恢复。加载失败与没有歌词分开，并可重试 | macOS 应用已编译通过。未做截图和真机滚轮验收 |
-| iOS `frontend/ios/.../LyricsView.swift` | 顶部 24pt、底部半个视口；短歌词整块居中 | 已符合，只高亮当前行 | 拖动与惯性滚动暂停跟随，停稳后约 2 秒恢复；暂停挂起；按钮立即恢复。读取失败可重试，不再伪装成没有歌词 | iOS 模拟器目标已编译通过。未做截图和真机验收 |
+| macOS `frontend/macos/.../MacLyrics.swift`（已归档） | 顶部 24pt、底部半个视口；短歌词按内容高度整块居中；按中心钳制，不再按前 3 行置顶 | 当前行用强调色，其余行用次要色；逐字着色只在当前行 | 已引入跟随状态。滚轮／触控板开始滚动即暂停，滚动结束后约 2 秒恢复；暂停挂起；「回到当前歌词」立即恢复。加载失败与没有歌词分开，并可重试 | macOS 应用已编译通过。未做截图和真机滚轮验收 |
+| iOS `frontend/ios/.../LyricsView.swift`（已归档） | 顶部 24pt、底部半个视口；短歌词整块居中 | 已符合，只高亮当前行 | 拖动与惯性滚动暂停跟随，停稳后约 2 秒恢复；暂停挂起；按钮立即恢复。读取失败可重试，不再伪装成没有歌词 | iOS 模拟器目标已编译通过。未做截图和真机验收 |
 
 ## 7. 验收
 
