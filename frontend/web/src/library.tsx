@@ -341,11 +341,15 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     kind: 'drafts' | 'tasks';
     id: string;
   } | null>(null);
+  const [organizeDraftsFilter, setOrganizeDraftsFilter] = useState<'pending' | undefined>(
+    undefined,
+  );
   const [managementAction, setManagementAction] = useState<{
     type: 'metadata-center';
     batchId?: string;
   } | null>(null);
   function openAgentItem(kind: 'drafts' | 'tasks', id: string) {
+    setOrganizeDraftsFilter(undefined);
     setSelectedAgentItem({ kind, id });
     switchView(kind);
   }
@@ -357,7 +361,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     if (action.target === 'metadata-center' || action.target === 'metadata-review') {
       const batchId = action.params?.batch_id;
       if (batchId && action.count !== 0) {
-        openOrganize('drafts');
+        openOrganize('drafts', {}, 'pending');
         setMetadataReviewBatch(batchId);
         return;
       }
@@ -1318,9 +1322,14 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         : query
           ? `“${query}”`
           : '';
-  function openOrganize(target: 'drafts' | 'intake' | 'tasks', location: IntakeLocation = {}) {
+  function openOrganize(
+    target: 'drafts' | 'intake' | 'tasks',
+    location: IntakeLocation = {},
+    draftsFilter?: 'pending',
+  ) {
     setSelectedAgentItem(null);
     setIntakeLocation(location);
+    setOrganizeDraftsFilter(draftsFilter);
     switchView(target === 'intake' && !canImport ? 'drafts' : target);
   }
   function openPodcastShow(id: string) {
@@ -1413,7 +1422,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         </aside>
         {manageOpen && (
           <Management
-            onOpenDrafts={() => openOrganize('drafts')}
+            onOpenDrafts={() => openOrganize('drafts', {}, 'pending')}
             key={
               ['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(managementTab)
                 ? selectedLibrary()
@@ -1612,7 +1621,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           >
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
-                onOpenDrafts={() => openOrganize('drafts')}
+                onOpenDrafts={() => openOrganize('drafts', {}, 'pending')}
                 key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
                 initialLibraryId={bookLibraryTarget?.id}
                 owner={currentUser.profile === 'owner'}
@@ -1694,6 +1703,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                     selectedId={
                       selectedAgentItem?.kind === 'drafts' ? selectedAgentItem.id : undefined
                     }
+                    initialFilter={organizeDraftsFilter}
                     onChanged={() => {
                       refreshLibrary();
                       setCollectionRevision((value) => value + 1);

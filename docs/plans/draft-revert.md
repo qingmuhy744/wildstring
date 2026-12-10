@@ -1,10 +1,10 @@
-状态：已确认
+状态：已实施
 
 # 草案原子撤销与一键撤回交互（方案 1）
 
 ## 目标
 
-为 `automatic` 自动整理与已应用草案补齐真正无损的「一键撤销」闭环：AI 修改可以直接生效，用户在 Web 与 Android 的站内通知（按单次运行聚合「撤销全部」）和整理记录中均可一键撤回；同时向 MCP 受限开放 `revert_draft`，让外部 Agent 在自我纠错时也能原子回滚而不扩大泄露或越权面。在此基础上，后续再补齐 `lyrics_batch` 与 `patch_playlist`。
+为 `automatic` 自动整理与已应用草案补齐真正无损的「一键撤销」闭环：AI 修改可以直接生效，用户在 Web 站内通知（按单次运行聚合「撤销全部」）和整理记录中均可一键撤回（`automatic` 模式下 Web 整理页默认直接进入处理记录）；Android 端保持“听歌优先、重型整理收口到 Web”的边界，仅保留 `reverted` / `draft.reverted` 只读状态展示；同时向 MCP 受限开放 `revert_draft`，让外部 Agent 在自我纠错时也能原子回滚而不扩大泄露或越权面。在此基础上，后续再补齐 `lyrics_batch` 与 `patch_playlist`。
 
 ## 不碰的边界
 
@@ -34,14 +34,14 @@
 - 任何单曲或批量撤销在 `BEGIN IMMEDIATE` 事务中先校验全部目标的当前状态与版本；任一项失配即整笔回滚，返回 `409 draft_revert_conflict` 并附 `conflicts: [{object_id, reason, expected_version, current_version}]`。
 - 所有撤销操作同样经 `check_application_actor` 重新核验账号启用状态、角色与库授权，并记录 `agent_audit(action='revert')` 留痕。
 
-### 3. 站内会话接口与一键撤回交互（Web / Android）
+### 3. 站内会话接口与 Web 一键撤回交互
 
 - **会话专属接口**（凭据请求返回 `403 draft_revert_session_required`）：
   - `POST /api/v1/agent/drafts/{id}/revert`：校验 `{version}`（`Version` 模型），原子撤销单条已应用草案并推进草案版本。
   - `POST /api/v1/agent/drafts/revert-batch`：接收 `{draft_ids}`（1–50 项，要求同用户且全部可逆），在单事务内逆序（按 `updated_at DESC, id DESC`）完成全成全败回滚。
-- **通知与历史双入口**：
+- **Web 通知与历史双入口**（Android 保持只读 `reverted` 状态与 `draft.reverted` 通知展示，不新增移动端撤销/重型草案详情交互）：
   - `draft.applied` 通知按同一运行 `trace_id` 聚合展示「已应用 N 项 · 撤销全部」直接动作；扩展 [notifications.tsx](../../frontend/web/src/notifications.tsx) 使通知动作支持直接发起 POST 撤销并刷新列表，而非仅路由跳转。
-  - Web 整理记录页与 Android 已应用草案详情页同步提供单条「撤销」入口（对批量修改与批撤提供二次确认提示）及冲突/不可撤销的清晰说明。
+  - Web 整理记录页与已应用草案详情页同步提供单条「撤销此变更」入口（对批量修改与批撤提供二次确认提示）及冲突/不可撤销的清晰说明；`automatic` 模式下 Web 整理页默认直接进入处理记录并提示待确认数量。
 
 ### 4. MCP 受限 `revert_draft`（方案 1）
 
@@ -53,12 +53,12 @@
 
 ## 验收（按 AGENTS.md §3 定级）
 
-- **级别**：L2（修改共享草案状态枚举 `reverted`、通知组件交互、后端写事务与 Web/Android 跨端入口）。
+- **级别**：L2（修改共享草案状态枚举 `reverted`、通知组件交互、后端写事务与 Web 入口）。
 - **前置核查**：改动 `status` 枚举前，先用 `git grep 'applied'` 反查后端、Web、Android 与 `locales` 中的状态枚举与断言，将枚举扩展作为独立前置提交合入，再落撤销后端与 UI。
 - **自动化验证**：
   - `make check`（含 `ruff`、`bandit`、Web 类型与格式、i18n 与文档检查）；
   - `make test-affected` 及逐类型撤销与冲突矩阵单测（版本漂移、本地音频歌词变化、封面缓存被清理、权限/会话隔离、跨库锁排序）；
-  - Web 按桌面浅深主题与窄窗口渲染通知与整理记录撤销路径并逐张查看截图；Android 运行单元测试、Lint 与已应用草案撤销路径真机/模拟器验证。
+  - Web 按桌面浅深主题与窄窗口渲染通知与整理记录撤销路径并逐张查看截图；Android 运行 `make android-check`、`make android-test` 验证只读状态枚举兼容。
 
 ## 风险与回滚
 

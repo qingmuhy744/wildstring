@@ -400,3 +400,109 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await maybeShot(page, null, 'notifications-narrow-900');
 });
+
+test('自动整理模式下进入整理页默认展示处理记录并提示剩余待确认数', async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  const now = '2026-10-19T10:00:00Z';
+  const pendingDraft = {
+    id: 'auto-pending-1',
+    kind: 'playlist',
+    title: '手动核对导入歌单',
+    payload: { name: '手动核对导入歌单', track_ids: [] },
+    evidence: [{ source: '本地规则', summary: '待人工核对确认' }],
+    status: 'pending',
+    version: 1,
+    approved_version: null,
+    created_at: now,
+    updated_at: now,
+    revertible: false,
+    reverted_at: null,
+    result: null,
+  };
+  const historyDrafts = [
+    {
+      id: 'auto-applied-1',
+      kind: 'metadata',
+      title: '自动补全《夜航船》年份',
+      payload: { track_id: 'track-auto-1', metadata_version: 2, overrides: { date: '2016-01-01' } },
+      before: { title: '夜航船', date: null },
+      evidence: [{ source: '曲库核对', summary: '自动整理已应用' }],
+      status: 'applied',
+      version: 2,
+      approved_version: 1,
+      created_at: now,
+      updated_at: now,
+      revertible: true,
+      reverted_at: null,
+      result: { track_id: 'track-auto-1', application_mode: 'automatic' },
+    },
+    {
+      id: 'auto-reverted-1',
+      kind: 'playlist',
+      title: '历史撤销歌单',
+      payload: { name: '历史撤销歌单', track_ids: [] },
+      evidence: [{ source: '本地规则', summary: '此前已撤销' }],
+      status: 'reverted',
+      version: 3,
+      approved_version: 2,
+      created_at: now,
+      updated_at: now,
+      revertible: false,
+      reverted_at: now,
+      result: null,
+    },
+  ];
+
+  await page.route('**/api/v1/agent/application-policy', (route) =>
+    route.fulfill({
+      json: {
+        mode: 'automatic',
+        kinds: ['metadata', 'playlist'],
+        version: 1,
+        allowed_kinds: ['metadata', 'playlist'],
+      },
+    }),
+  );
+  await page.route('**/api/v1/agent/drafts?*', (route) => {
+    const status = new URL(route.request().url()).searchParams.get('status') || '';
+    const items = status === 'pending' ? [pendingDraft] : historyDrafts;
+    return route.fulfill({ json: { items, total: items.length, limit: 20, offset: 0 } });
+  });
+
+  await login(page);
+  await section(page, '整理');
+
+  await expect(page.getByRole('button', { name: '全部', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(
+    page.getByRole('button', { name: '查看草案 自动补全《夜航船》年份', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: '查看草案 历史撤销歌单', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: '待确认 · 1', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await maybeShot(page, null, 'organize-auto-history-1360');
+
+  await page.setViewportSize({ width: 900, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await maybeShot(page, null, 'organize-auto-history-900');
+  await page.setViewportSize({ width: 1360, height: 900 });
+
+  await page.getByRole('button', { name: '待确认 · 1', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: '查看草案 手动核对导入歌单', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: '处理记录', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: '处理记录', exact: true }).click();
+  await expect(page.getByRole('button', { name: '全部', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(
+    page.getByRole('button', { name: '查看草案 自动补全《夜航船》年份', exact: true }),
+  ).toBeVisible();
+});
