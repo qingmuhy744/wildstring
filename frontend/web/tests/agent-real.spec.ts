@@ -34,10 +34,37 @@ test('真实后端：草案确认后应用一次，歌单和通知可从网页�
   await section(page, '通知中心');
   const inbox = page.getByRole('region', { name: '通知中心', exact: true });
   await inbox.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(inbox).not.toContainText(title);
+  await inbox.getByRole('button', { name: '已读记录', exact: true }).click();
   await expect(inbox).toContainText(title);
+  await expect(inbox).toContainText('已应用');
+  const settled = await (await page.request.get('/api/v1/agent/notifications')).json();
+  const appliedNotices = settled.items.filter((n: { draft_id: string }) => n.draft_id === draft.id);
+  expect(appliedNotices.map((n: { event_type: string }) => n.event_type).sort()).toEqual([
+    'draft.applied',
+    'draft.pending',
+  ]);
+  for (const notice of appliedNotices) {
+    expect(notice.read_at).not.toBeNull();
+    expect(notice.draft_status).toBe('applied');
+  }
+
+  const pendingTitle = `待确认补拉歌单-${info.project.name}`;
+  const pendingCreated = await page.request.post('/api/v1/agent/drafts', {
+    headers,
+    data: {
+      kind: 'playlist',
+      title: pendingTitle,
+      payload: { name: pendingTitle, track_ids: tracks.map((t: { id: string }) => t.id) },
+      evidence: [{ source: '合成测试曲库', summary: '用于验证通知未读与补拉；未调用模型。' }],
+    },
+  });
+  expect(pendingCreated.ok()).toBe(true);
+  const pendingDraft = await pendingCreated.json();
   const before = await (await page.request.get('/api/v1/agent/notifications')).json();
   const readTarget = before.items.find(
-    (n: { draft_id: string; read_at: string | null }) => n.draft_id === draft.id && !n.read_at,
+    (n: { draft_id: string; read_at: string | null }) =>
+      n.draft_id === pendingDraft.id && !n.read_at,
   );
   expect(readTarget).toBeTruthy();
   await page.request.post('/api/v1/agent/notifications/read', {
@@ -54,6 +81,10 @@ test('真实后端：草案确认后应用一次，歌单和通知可从网页�
   await page.screenshot({
     path: `../../artifacts/agent-real-inbox-${info.project.name}.png`,
     fullPage: true,
+  });
+  await page.request.post(`/api/v1/agent/drafts/${pendingDraft.id}/reject`, {
+    headers,
+    data: { version: pendingDraft.version },
   });
   await page.request.delete(`/api/v1/playlists/${list.id}?version=${list.version}`, { headers });
 });
