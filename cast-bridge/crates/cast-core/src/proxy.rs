@@ -47,9 +47,9 @@ impl LanProxy {
         cache: BoundedAudioCache,
     ) -> Result<Self, CastError> {
         let addr = SocketAddr::V4(SocketAddrV4::new(bind_ip, port));
-        let listener = TcpListener::bind(addr)
-            .await
-            .map_err(|err| CastError::Network(format!("failed to bind LAN proxy on {addr}: {err}")))?;
+        let listener = TcpListener::bind(addr).await.map_err(|err| {
+            CastError::Network(format!("failed to bind LAN proxy on {addr}: {err}"))
+        })?;
         let bound_addr = listener.local_addr().map_err(|err| {
             CastError::Network(format!("failed to read bound LAN proxy address: {err}"))
         })?;
@@ -285,7 +285,10 @@ async fn serve_stream(
     }
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert("transferMode.dlna.org", HeaderValue::from_static("Streaming"));
+    headers.insert(
+        "transferMode.dlna.org",
+        HeaderValue::from_static("Streaming"),
+    );
     if let Ok(val) = HeaderValue::from_str(&session.dlna_features) {
         headers.insert("contentFeatures.dlna.org", val);
     }
