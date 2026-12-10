@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS agent_drafts (
  kind TEXT NOT NULL, title TEXT NOT NULL, payload TEXT NOT NULL, evidence TEXT NOT NULL,
  before_values TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', version INTEGER NOT NULL DEFAULT 1,
  approved_version INTEGER, approved_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- result TEXT, idempotency_key TEXT, trace_id TEXT NOT NULL
+ result TEXT, idempotency_key TEXT, trace_id TEXT NOT NULL,
+ revert_values TEXT, reverted_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agent_application_key ON agent_drafts(user_id,idempotency_key)
  WHERE idempotency_key IS NOT NULL;
@@ -114,3 +115,15 @@ COMMIT;
 def migrate_run_steps(connection):
     if not any(row[1] == "steps" for row in connection.execute("PRAGMA table_info(agent_runs)")):
         connection.execute("ALTER TABLE agent_runs ADD COLUMN steps TEXT NOT NULL DEFAULT '[]'")
+
+
+def migrate_draft_revert(connection):
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(agent_drafts)")}
+    if "revert_values" not in columns:
+        connection.execute("ALTER TABLE agent_drafts ADD COLUMN revert_values TEXT")
+    if "reverted_at" not in columns:
+        connection.execute("ALTER TABLE agent_drafts ADD COLUMN reverted_at TEXT")
+    connection.execute("PRAGMA user_version = 71")
+    connection.commit()

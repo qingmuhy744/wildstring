@@ -35,7 +35,7 @@ class Page(Input):
 
 
 class DraftPage(Page):
-    status: Literal["pending", "approved", "rejected", "applied"] | None = None
+    status: Literal["pending", "approved", "rejected", "applied", "reverted"] | None = None
     summary: bool = True
 
 

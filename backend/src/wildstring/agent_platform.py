@@ -665,21 +665,34 @@ class Core:
 
     @staticmethod
     def draft_public(row):
+        keys = set(row.keys())
         result = {
             key: row[key]
             for key in row.keys()
             if key
-            not in {"user_id", "library_id", "approved_by", "before_values", "idempotency_key"}
+            not in {
+                "user_id",
+                "library_id",
+                "approved_by",
+                "before_values",
+                "revert_values",
+                "idempotency_key",
+            }
         }
         for key in ("payload", "evidence", "result"):
             result[key] = json.loads(result[key]) if result[key] else None
         result["before"] = json.loads(row["before_values"])
+        result["revertible"] = bool(
+            row["status"] == "applied" and ("revert_values" in keys and row["revert_values"])
+        )
+        result.setdefault("reverted_at", None)
         if result["kind"] in PREVIEW_REQUIRED:
             result["preview_digest"] = digest(encoded(result["payload"]))
         return result
 
     @staticmethod
     def draft_summary(row):
+        keys = set(row.keys())
         return {
             "id": row["id"],
             "kind": row["kind"],
@@ -691,6 +704,10 @@ class Core:
             "updated_at": row["updated_at"],
             "trace_id": row["trace_id"],
             "result": json.loads(row["result"]) if row["result"] else None,
+            "revertible": bool(
+                row["status"] == "applied" and ("revert_values" in keys and row["revert_values"])
+            ),
+            "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
 
     def drafts(self, actor, limit=50, offset=0, status=None, *, summary=False):
@@ -703,7 +720,7 @@ class Core:
             OR (kind='playlist' AND library_id IS NULL)
             OR (kind!='book_rule' AND library_visible(library_id)))
             AND status!='preview' AND (? IS NULL OR status=? OR (?='history'
-            AND status IN ('approved','applied','rejected')))"""
+            AND status IN ('approved','applied','rejected','reverted')))"""
         params = (actor.user_id, actor.profile, actor.profile, status, status, status)
         with self.database.connect() as connection:
             rows = connection.execute(
@@ -751,7 +768,10 @@ class Core:
                 library = agent_book_curation.rule_library(connection, actor, payload["library_id"])
                 if library["version"] != payload["version"]:
                     raise HTTPException(409, "book_rule_preview_stale")
-            if existing["status"] in {"applied", "preview"} or existing["version"] != body.version:
+            if (
+                existing["status"] in {"applied", "reverted", "preview"}
+                or existing["version"] != body.version
+            ):
                 raise HTTPException(409, "draft_version_conflict")
             connection.execute(
                 "UPDATE agent_drafts SET payload=?,before_values=?,library_id=CASE WHEN kind IN ('book_curation','book_curation_batch','book_rule') THEN ? ELSE library_id END,title=?,evidence=?,version=version+1,status='pending',approved_version=NULL,approved_by=NULL,result=NULL,updated_at=? WHERE id=?",
@@ -788,7 +808,11 @@ class Core:
                 and preview_digest != record["preview_digest"]
             ):
                 raise HTTPException(409, "draft_preview_required")
-            if record["version"] != version or record["status"] in {"applied", "preview"}:
+            if record["version"] != version or record["status"] in {
+                "applied",
+                "reverted",
+                "preview",
+            }:
                 raise HTTPException(409, "draft_version_conflict")
             stamp = now()
             connection.execute(
@@ -835,6 +859,8 @@ class Core:
                     record["kind"] in BOOK_DRAFTS and raw["version"] != locked_version
                 ):
                     raise HTTPException(409, "draft_version_conflict")
+                if record["status"] == "reverted":
+                    raise HTTPException(409, "draft_already_reverted")
                 if record["status"] == "applied":
                     if raw["idempotency_key"] != body.idempotency_key:
                         raise HTTPException(409, "draft_already_applied")
