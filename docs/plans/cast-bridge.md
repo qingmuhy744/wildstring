@@ -11,7 +11,9 @@
 3. **极端轻量与双形态分发**：采用纯 Rust 核心（仅在 AirPlay 2 底层发送引擎通过清晰 trait 隔离静态链接的 `cliraop` C 库），同时提供：
    - **静态 musl 二进制**：直接运行于 OpenWrt 等内存和存储受限的路由器/Linux 节点（目标二进制体积约 4–8 MB，常驻 RSS 约 10–25 MB）；
    - **多架构 Docker 镜像**：`ghcr.io/qingmuhy744/wildstring-cast`（`linux/amd64` / `linux/arm64`），配合独立 compose 示例在 NAS、软路由或桌面容器环境中零依赖启动。
-4. **原生 WebSocket 全双工主从通道**：边缘核主动向 WildString 服务端发起原生 WebSocket 出站长连接，控制端仍复用现有 REST + SSE，不引入 Socket.IO 及其运行时栈。
+4. **职责分离的双通道架构（Receiver 用原生 WebSocket，控制端用 REST + 统一单向 SSE）**：
+   - **被控边缘核 ↔ 服务端**：由位于 NAT 后的 `wildstring-cast` 主动发起原生 RFC 6455 WebSocket 出站长连接（`/api/cast/ws`），专为需要服务端反向发令与秒级在线感知的可控播放接收端设计（未来若桌面或移动客户端加入被控接收模式也可复用同一协议）。
+   - **控制端（Web / Android）↔ 服务端**：离散操控继续走 REST `POST`，状态推送引入单一可扩展的账号级单向 SSE 事件流（`/api/v1/events`，按 `event:` 区分事件类型）——先承载 `cast.devices` 与 `cast.state`，并为后续逐步收口前端分散的定时轮询预留统一通道，不把 WebSocket 或 Socket.IO 强加给控制端。
 
 ## 不碰的边界
 
@@ -19,7 +21,8 @@
 2. **不把局域网广播协议塞进 Python 后端**：后端进程经常运行于容器桥接网络或公网反向代理之后，不直接承担 SSDP / mDNS 局域网组播发现与 RAOP / HAP 音频发包。
 3. **不把 OpenSSL 动态库或 FFmpeg 运行时作为边缘前置条件**：边缘端 TLS 统一使用 `rustls`，音频本地解码统一使用纯 Rust 的 `symphonia`，服务端按需复用的实时转码也仅走现有 HTTP 流接口。
 4. **不在路由器持久化闪存写入大缓存**：缓存严格限制在内存或 `/tmp` 临时文件系统并设置硬上限，绝不持续写入 OpenWrt `/overlay` 闪存。
-5. **不引入 Socket.IO，不在服务端存明文节点令牌**：控制与状态通道采用标准 RFC 6455 WebSocket，服务端数据库仅保存边缘节点令牌的 SHA-256 摘要，并支持单节点吊销与轮换。
+5. **不引入 Socket.IO，不在服务端存明文节点令牌**：WebSocket 长连接仅用于 NAT 后的可控接收端，控制与状态通道不引入 Socket.IO 运行时栈；服务端数据库仅保存边缘节点令牌的 SHA-256 摘要，并支持单节点吊销与轮换。
+6. **不迁移既有 AI 助手运行流与 MCP 协议通道**：既有 AI 助手单次运行事件流（`backend/src/wildstring/agent_stream.py`、`backend/src/wildstring/agent_routes.py`）保持独立 SSE 与序号回放机制，MCP 服务端（`backend/src/wildstring/mcp_http.py`）继续遵守 Streamable HTTP 规范，均不迁往 WebSocket，也不强行并入账号级通知流。
 
 ## 方案
 
@@ -32,15 +35,15 @@
 - `cast-bridge/crates/cast-dlna/`：SSDP 组播发现、XML 设备描述解析、DIDL-Lite 元数据构造、SOAP `AVTransport:1` / `RenderingControl:1` 控制与曲目推进调度。
 - `cast-bridge/crates/cast-airplay2/`：`mdns-sd` 设备发现与 TXT capabilities（`features` / `flags` / `pk`）解析、`AirPlaySender` trait 抽象、基于 `symphonia` 的纯 Rust PCM 解码流水线，以及封装 `cliraop`（AirPlay 2 / HAP 瞬态配对、NTP/PTP 时钟同步、封面与音量）的默认发送器实现。
 - `cast-bridge/crates/wildstring-cast/`：CLI 入口（`run`、`pair`、`discover`、`doctor`、`version`）、多接口绑定校验、优雅退出信号处理，以及 OpenWrt `procd` 初始化脚本与容器入口支持。
-- `backend/`：新增 Cast Node 认证与生命周期管理、`/api/cast/ws` 边缘节点 WebSocket Hub、设备状态聚合及控制端投放 REST + SSE 接口；`pyproject.toml` 补齐标准 `websockets` 依赖（不再依赖仅靠 ASGI 握手的隐式能力）。
-- `frontend/web/`：播放控制栏与设备选择器中集成远程投放设备列表、选定投屏与遥控进度/音量同步，并在无在线边缘节点时保持界面静默收起。
+- `backend/`：新增 Cast Node 认证与生命周期管理、`/api/cast/ws` 边缘节点 WebSocket Hub、控制端投放 REST 接口，以及可扩展的账号级单向 SSE 事件代理（`/api/v1/events`）；`pyproject.toml` 补齐标准 `websockets` 依赖（不再依赖仅靠 ASGI 握手的隐式能力）。
+- `frontend/web/`：新增共享账号级 SSE 订阅器（首发接入 Cast 设备与状态事件，后续逐步承接分散的轮询定时器），并在播放控制栏与设备选择器中集成远程投放设备列表、选定投屏与遥控进度/音量同步，无在线边缘节点时保持界面静默收起。
 - `deploy/compose.cast.yaml`：面向 Docker 部署的独立示例，明确声明 `network_mode: host`（确保 SSDP/mDNS 二层组播可达）与有界 `tmpfs` 缓存挂载。
 
 ### 2. 系统架构与数据流
 
 ```mermaid
 flowchart TB
-  Remote["Web / Android 控制端"] -->|REST POST 控制 / SSE 状态推送| Server["WildString Server (FastAPI + websockets Hub)"]
+  Remote["Web / Android 控制端"] -->|REST POST 控制 / 账号级单向 SSE| Server["WildString Server (FastAPI + websockets Hub)"]
   Edge["wildstring-cast 边缘核 (OpenWrt / Docker)"] -->|出站 WSS /api/cast/ws (Bearer Token)| Server
   Edge -->|HTTP Range / AAC 流拉取| Server
   Server -->|可选复用服务端实时转码| Transcode["现有播放与转码链路"]
@@ -49,11 +52,16 @@ flowchart TB
   Cache -->|symphonia PCM 解码 + cliraop 发送| Ap2["AirPlay 2 音箱 (mDNS + HAP / RTSP)"]
 ```
 
-1. **控制面（双向原生 WebSocket）**：
-   - `wildstring-cast` 启动后主动向配置的服务器地址发起 `wss://<server>/api/cast/ws` 连接，携带 `Authorization: Bearer <cast_node_token>`，由 `tokio-tungstenite` + `rustls` 维护单条长连接。
-   - **边缘 → 服务端**：上报节点在线状态与能力清单、当前局域网发现的 DLNA / AirPlay 2 设备快照、实时播放进度/状态（`playing` / `paused` / `buffering` / `stopped` / `error`）与音量。
-   - **服务端 → 边缘**：下发带单调递增 `command_id` 的投放指令（`play_queue`、`seek`、`pause`、`resume`、`next`、`previous`、`set_volume`、`stop`、`refresh_devices`），边缘端记录最近已执行 `command_id` 实现断线重连幂等，并通过协议级 Ping/Pong 配合应用层心跳快速探测半开连接、以指数退避重连。
-   - 控制端（Web / Android）仍走既有 REST `POST` 发起指令与 `SSE` 订阅投放状态，不要求浏览器直接连接局域网音箱。
+1. **控制面（被控节点原生 WebSocket + 控制端 REST & 统一单向 SSE）**：
+   - **被控节点通道（`/api/cast/ws`）**：`wildstring-cast` 启动后主动向配置的服务器地址发起 `wss://<server>/api/cast/ws` 连接，携带 `Authorization: Bearer <cast_node_token>`，由 `tokio-tungstenite` + `rustls` 维护单条长连接。
+     - **边缘 → 服务端**：上报节点在线状态与能力清单、当前局域网发现的 DLNA / AirPlay 2 设备快照、实时播放进度/状态（`playing` / `paused` / `buffering` / `stopped` / `error`）与音量。
+     - **服务端 → 边缘**：下发带单调递增 `command_id` 的投放指令（`play_queue`、`seek`、`pause`、`resume`、`next`、`previous`、`set_volume`、`stop`、`refresh_devices`），边缘端记录最近已执行 `command_id` 实现断线重连幂等，并通过协议级 Ping/Pong 配合应用层心跳快速探测半开连接、以指数退避重连。
+   - **控制端通道（REST `POST` + 统一账号级单向 SSE `/api/v1/events`）**：
+     - Web / Android 控制端通过 REST `POST` 下发离散播放控制指令，借助既有会话校验、CSRF/权限模型与标准 HTTP 状态码保证命令语义清晰，不要求浏览器直接连接局域网音箱。
+     - 控制端仅维护一条账号级单向 SSE（`GET /api/v1/events`），设置 `Cache-Control: no-cache`、`X-Accel-Buffering: no` 与 `: ping` 周期心跳，按登录账号严格隔离事件分发。
+     - 采用**「初始 REST 快照 + SSE 增量事件 + 断线重连重新拉取快照」**模型，不在内存维护重型全量事件回放队列；按 `event:` 名称路由：
+       - **首批投放事件**：`cast.devices`（音箱发现/上下线）、`cast.state`（投放播放进度、状态与音量）。
+       - **预留统一收口命名空间**：`job.updated`、`podcast_download.updated`、`notification.created`、`handoff.updated`，用于后续逐步替代分散在 `management.tsx`（2s 任务轮询）、`agent-workbench.tsx`（2s/5s AI 任务轮询）、`podcasts.tsx` / `podcast-downloads.tsx`（2s/3s/10s 播客下载队列）、`notifications.tsx`（通知轮询）与 `playback-sync.tsx`（15s 播放接力提示）上的独立定时器。
 2. **数据面（局域网隔离拉流与缓存）**：
    - 播放指令中服务端仅下发真实 `track_id` 与必要元数据，不把用户主会话 Cookie 或长期凭证发给音箱；`wildstring-cast` 复用自身节点令牌向 WildString 拉取音频流（直出原始文件或按设备能力参数请求服务端转码，具体策略复用 [AAC 实时转码与缓存设计](../architecture/playback-transcoding.md)）。
    - 拉取的音频进入有界预缓冲（默认上限 `64 MB`，可配置纯内存或写入 `/tmp/wildstring-cast-cache`），并在播放切换或停止时立刻驱逐旧分片。
@@ -86,9 +94,9 @@ flowchart TB
 | Phase 0（真机协议摸底） | 先基于 `cast-bridge/` 的轻量探针在目标 OpenWrt ARM64 路由器上对 **漫步者 S260（Edifier S260）** 做一次实测抓包/探测，验证同一局域网下的 DLNA `MediaRenderer` SOAP 支持细节与 AirPlay 2 `_airplay._tcp` TXT capabilities / 瞬态配对能力 | 确认 S260 的实际编码兼容矩阵、DIDL-Lite 字段敏感点与 AirPlay 2 配对握手参数 |
 | Phase 1（`cast-core` + `cast-dlna`） | 完成 Cargo workspace、配置与 `rustls` 客户端、有界缓存、本地 HTTP 局域网代理与完整 DLNA 发现/控制/切歌闭环，并先用 CLI 在漫步者 S260 跑通播放、暂停、拖拽与切歌 | `cast-dlna` 单元测试通过；OpenWrt ARM64 真机连续播放无 OOM、切歌与音量控制正常 |
 | Phase 2（`cast-airplay2`） | 接入 `mdns-sd` 发现、`symphonia` PCM 解码与 `AirPlaySender` (`cliraop`) 封装，跑通漫步者 S260 AirPlay 2 投放、时钟同步与音量控制 | AirPlay 2 发现、瞬态配对、连续播放与暂停恢复在 S260 上验证通过 |
-| Phase 3（服务端 Cast Hub 与协议契约） | 补齐结构化数据库表（按 additive migration 增量扩展，表结构与版本号以后端代码常量为准）、`websockets` 依赖、`/api/cast/ws` 双向通道、节点配对与吊销 API、控制端 REST + SSE 接口，并沉淀接口契约文档 | 后端单测、WebSocket 重连/幂等测试及 `make check` 全绿 |
-| Phase 4（Web 遥控交互与边界状态） | 在 Web 播放器接入投放设备列表、选定投屏与遥控进度/音量反馈；补齐无节点、节点离线、音箱掉线与配对失败的平静错误提示 | 受影响 Playwright 桌面与手机冒烟测试及浅深主题视觉验收通过 |
-| Phase 5（CI/Release 与文档收口） | 接入 CI 交叉编译 `musl` 与多架构 Docker 构建发布流程，同步更新 [产品范围](../product/scope.md) 与 [开发与本地部署](../development.md) 入口文档 | `make ci` 全量通过；二进制与容器产物可复现构建与启动 |
+| Phase 3（服务端 Cast Hub 与账号级 SSE 代理） | 补齐结构化数据库表（按 additive migration 增量扩展，表结构与版本号以后端代码常量为准）、`websockets` 依赖、`/api/cast/ws` 双向通道、节点配对与吊销 API、控制端 REST 指令接口，以及可扩展的账号级单向 SSE 事件代理（`/api/v1/events`，首发发布 `cast.devices` 与 `cast.state`，带账号隔离与 `: ping` 心跳），并沉淀接口契约文档 | 后端单测（含 WebSocket 重连/幂等与 `/api/v1/events` 账号隔离/心跳清理测试）及 `make check` 全绿 |
+| Phase 4（Web 共享 SSE 订阅与投放遥控） | 在 Web 端实现共享 `/api/v1/events` SSE 订阅器，接入投放设备列表、选定投屏与遥控进度/音量反馈；补齐无节点、节点离线、音箱掉线与配对失败的平静错误提示 | 受影响 Playwright 桌面与手机冒烟测试及浅深主题视觉验收通过 |
+| Phase 5（轮询收口、CI/Release 与文档收口） | 逐步把前端分散的状态定时器（曲库任务、AI 工作台任务、播客下载队列、通知收件箱及可选的播放接力提示加速）收敛到 `/api/v1/events`（保留重连 REST 快照兜底）；接入 CI 交叉编译 `musl` 与多架构 Docker 构建发布流程，并同步更新 [产品范围](../product/scope.md) 与 [开发与本地部署](../development.md) 入口文档 | `make ci` 全量通过；二进制与容器产物可复现构建与启动，且各受控页面断线重连状态一致 |
 
 ## 验收（按 AGENTS.md §3 定级）
 
@@ -97,7 +105,7 @@ flowchart TB
 1. **L0 / CI 静态检查与自动化单测**：
    - `make check` 全绿（含 `scripts/check_docs.py`、Python `Ruff` + `Bandit`、`frontend/web` 类型检查与构建检查）。
    - Rust 侧补充 `cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`。
-   - 服务端补充 Cast Node token SHA-256 存储、权限边界（节点令牌不可访问管理员/用户隐私接口）、WebSocket `command_id` 幂等、断线状态回落与 SSE 推送测试。
+   - 服务端补充 Cast Node token SHA-256 存储、权限边界（节点令牌不可访问管理员/用户隐私接口）、WebSocket `command_id` 幂等、断线状态回落测试，以及 `/api/v1/events` 账号级隔离、心跳保活/断开清理、REST 快照 + SSE 重连一致性测试。
 2. **Web UI 视觉与端到端验收（Phase 4 起）**：
    - 跑通 `make test-affected` 与桌面浅/深主题截图验收（加上触及播放器底部控制栏时的 390px 窄屏抽检），覆盖无边缘节点、节点在线无音箱、音箱播放中、音箱离线报错等全部边界状态。
 3. **OpenWrt ARM64 真机与容器验收（Phase 0 / 1 / 2 / 5）**：
