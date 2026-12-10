@@ -4,8 +4,13 @@
 
 ## [未发布]
 
-- Web、Android、macOS 和 iOS 的关于页显示版本与构建号、UTC 提交时间，并可复制完整提交哈希。Web 与 Android 分别列出客户端和服务端信息，Android 崩溃报告也会记录构建身份。
-- macOS 预发布版本可识别同一主、次及补丁版本的稳定更新。新的 DMG 文件名包含发布版本，Homebrew 继续兼容旧文件名。
+## [0.9.0-alpha.6]
+
+- **全端自动构建号、构建追溯与版本化 macOS DMG**：Web、Android、macOS 和 iOS 关于页统一显示版本与自动构建号（`+N`，本地未提交变更标记 `dirty`）、UTC 提交时间及可复制的完整 40 位提交哈希（Web 与 Android 分别展示客户端与服务端构建信息，Android 崩溃报告附带构建身份）；macOS 预发布版本可识别同一主、次、补丁版本的稳定更新，DMG 改用版本化文件名 `wildstring-macos-<version>.dmg` 且 Homebrew 兼容旧文件名；Release 流水线单点计算并透传构建身份，回读校验 APK manifest 与 DMG 内 `Info.plist`，长期随 Release 发布 R8 混淆映射（`wildstring-<version>-mapping.txt`）。
+- **书架系列折叠、系列连播与批量 AI 整理**：服务端升至 schema 69，支持多卷系列自动识别与折叠展示（可展开分卷与全集 TXT、筛选与切换平铺）及带副标题碟片目录折叠；Web 有声书支持同库同演播者系列自动连播与切书进度保护；新增本地书库按需 AI 扫描开关（默认关闭，干净增量零模型调用，失败保留规则结果）与同库多选批量 AI 整理草案（`book_curation_batch`），逐书预览差异并经人工确认原子应用。
+- **书库级系列规则与轻量 RSI 规则草案**：服务端升至 schema 70，为 `book_libraries` 增加 `book_rules_json`、为 `books` 增加 `series_origin`（`scan / sidecar / rule / manual`）来源保护；书库管理员与所有者可在 Web 编辑系列别名与清洗词并实时预览已有书目变化与保护跳过数，支持版本 CAS 与过期预览恢复；整理收件箱支持显式触发 AI 提炼规则草案（`book_rule`）或从已应用的批量整理记录提炼规则，经人工审阅后原子生效。
+- **零默认音乐库、流式助手与 Android 书架安全编辑**：服务端升至 schema 68 取消默认音乐库硬绑定并移除 `libraries.is_default`；内置助手支持流式输出与运行步骤持久化（`agent_runs.steps`）；Android 书架补齐 `metadata_version` 冲突保护与「撒野／助手」中文品牌打磨。
+- **Web 与 Android 导航、播放与错误反馈打磨**：工作区返回栈接入浏览器历史与 Android 返回栈、播客页返回命名目标并本地化加载错误、书目进度保存后即时刷新书架摘要并优先展示最近载体、统一分离加载失败与空态、Android 失败提示改由共享 Snackbar 承接并按实测底栏高度避让；补齐 `?book=` 路由参数白名单校验，同步清理 Python／Android CodeQL 告警并更新多端依赖（含数据源插件 `axios` 与来源校验同步、Gradle 9.9.3 等）。
 
 ## [0.9.0-alpha.5]
 

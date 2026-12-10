@@ -1,16 +1,16 @@
 # 产品范围
 
-更新日期：2026-12-02。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
+更新日期：2026-12-10。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）；当前预发布 0.9.0-alpha.5 使用数据库 schema 67（[发布说明](../releases/v0.9.0-alpha.5.md)），纳入电台书架、便携存储与侧车、MCP OAuth 2.1、Google Drive 原生远端存储及 Gemini 原生协议，并补齐导入治理、章节与书目批量管理、AI 书目草案、书库修复、全站编辑冲突恢复以及 Android 更新频道与未登录更新。代码的 schema 版本以 `SCHEMA_VERSION` 为准，正式与预发布状态以 GitHub Releases 为准。schema 53 起曲库拼音排序键写在曲目和人物上，浏览不再在查询里逐行计算。**0.8.12 及更早的客户端与 0.8.13 及更新的服务器不兼容**（`/podcasts/inbox` 已在 0.8.13 移除），须使用 0.8.13 或更新的客户端。schema 52 起每个用户只有一份有序待播列表：原稍后听按加入时间接到队尾后删除，新集动作是 `ignore` / `queue_last` / `queue_next`，从节目点播放顺着节目，从待播点播放顺着列表。见[播客待播列表](../../contracts/podcast-queue.md)。
+- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）；当前预发布 0.9.0-alpha.6 使用数据库 schema 70（[发布说明](../releases/v0.9.0-alpha.6.md)），纳入电台书架、便携存储与侧车、MCP OAuth 2.1、Google Drive 原生远端存储及 Gemini 原生协议，并补齐导入治理、章节与书目批量管理、AI 书目草案、书库修复、全站编辑冲突恢复、Android 更新频道与未登录更新、零默认音乐库、流式助手、书架系列折叠／连播与批量 AI 整理、书库级系列规则与规则草案，以及全端自动构建号与构建追溯。代码的 schema 版本以 `SCHEMA_VERSION` 为准，正式与预发布状态以 GitHub Releases 为准。schema 53 起曲库拼音排序键写在曲目和人物上，浏览不再在查询里逐行计算。**0.8.12 及更早的客户端与 0.8.13 及更新的服务器不兼容**（`/podcasts/inbox` 已在 0.8.13 移除），须使用 0.8.13 或更新的客户端。schema 52 起每个用户只有一份有序待播列表：原稍后听按加入时间接到队尾后删除，新集动作是 `ignore` / `queue_last` / `queue_next`，从节目点播放顺着节目，从待播点播放顺着列表。见[播客待播列表](../../contracts/podcast-queue.md)。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
 - 播客暂停恢复在 Web、Android、macOS、iOS 统一：主动恢复有界读取最新书签，自动音频恢复保留本机位置，失权或结束未确认时不自动改待播／开后继。规则与实际验收见[单集进度契约](../../contracts/podcast-progress.md)及[0.8.20 说明](../releases/v0.8.20.md)。
 
-- Schema 67 为书目元数据和锁定字段增加独立版本，个人进度与标注继续独立同步。接口见[书架契约](../../contracts/bookshelf.md)。
+- Schema 67–70 依次增加书目元数据与锁定字段独立版本（`metadata_version`）、零默认音乐库（移除 `libraries.is_default`）、助手运行流式步骤记录（`agent_runs.steps`），以及书库级系列规则与书目系列来源保护（`series_origin`）；个人进度与标注继续独立同步。接口见[书架契约](../../contracts/bookshelf.md)。
 
 ## 定位
 
@@ -22,7 +22,7 @@
 
 ## 电台书架与存储扩展
 
-[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对；macOS 与 iOS 原生书架界面留待后续批次。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.5](../releases/v0.9.0-alpha.5.md) 发布说明。
+[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对；macOS 与 iOS 原生书架界面留待后续批次。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.6](../releases/v0.9.0-alpha.6.md) 发布说明。
 
 ## 首版范围与验收
 
