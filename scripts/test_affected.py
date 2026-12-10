@@ -70,6 +70,7 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     ],
     "offline-panel": ["playlist-offline.spec.ts", "completion.spec.ts"],
     "personal-settings": [
+        "about-version.spec.ts",
         "personal-settings.spec.ts",
         "settings-navigation.spec.ts",
         "playlist-offline.spec.ts",
@@ -272,7 +273,29 @@ def resolve_affected_tests(
         else set()
     )
 
+    release_tests = {
+        "scripts/build_identity.py": ["test_build_identity.py", "test_release_packaging.py"],
+        "backend/src/wildstring/__init__.py": ["test_build_identity.py", "test_auth.py"],
+        "backend/src/wildstring/build_info.py": ["test_build_identity.py", "test_auth.py"],
+        "scripts/package_release.py": ["test_release_packaging.py", "test_release_verify_scope.py"],
+        "scripts/package_android.py": ["test_release_packaging.py"],
+        "scripts/package_macos_dmg.sh": ["test_release_packaging.py"],
+        "scripts/generate_homebrew_cask.py": ["test_homebrew_cask.py"],
+        "scripts/release_verify_scope.py": ["test_release_verify_scope.py"],
+        ".github/workflows/release.yml": [
+            "test_release_packaging.py",
+            "test_release_verify_scope.py",
+        ],
+        ".github/workflows/release-channels.yml": ["test_homebrew_cask.py"],
+    }
     for path in files:
+        backend_tests.update(f"backend/tests/{name}" for name in release_tests.get(path, []))
+        if path in {
+            "frontend/web/vite.config.ts",
+            "scripts/build_identity.py",
+            "backend/src/wildstring/build_info.py",
+        }:
+            web_specs.add("about-version.spec.ts")
         if path == "frontend/web/tests/helpers.ts":
             web_specs.update(
                 spec.name

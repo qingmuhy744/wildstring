@@ -14,6 +14,15 @@ import type { AssistantSettingsTab } from './assistant-settings';
 import { SettingsLayout, type SettingsCategory } from './settings-layout';
 import type { Player } from './player';
 import { version } from '../package.json';
+import { copyTextToClipboard } from './clipboard';
+
+type BuildInfo = {
+  build_number: string | number | null;
+  commit_sha: string | null;
+  commit_time: string | null;
+  dirty: boolean;
+};
+declare const __WILDSTRING_BUILD__: BuildInfo;
 
 const AssistantSettings = lazy(() =>
   import('./assistant-settings').then((module) => ({ default: module.AssistantSettings })),
@@ -23,27 +32,73 @@ export type PersonalSection =
   'account' | 'appearance' | 'playback' | 'downloads' | 'assistant' | 'about';
 function AboutSettings() {
   const { t } = useTranslation();
-  const [serverVersion, setServerVersion] = useState('');
+  const [server, setServer] = useState<{ version: string; build?: BuildInfo | null } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [copyNotice, setCopyNotice] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    api<{ version: string }>('/auth/status', { signal: controller.signal })
-      .then((status) => setServerVersion(status.version))
+    api<{ version: string; build?: BuildInfo | null }>('/auth/status', {
+      signal: controller.signal,
+    })
+      .then(setServer)
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
   }, []);
+  const details = (label: string, release: string, build?: BuildInfo | null) => {
+    const displayVersion = `${release}${build?.build_number ? `+${build.build_number}` : ''}${build?.dirty ? ' dirty' : ''}`;
+    return (
+      <section className="about-build" aria-label={label}>
+        <h3>{label}</h3>
+        <dl>
+          <div>
+            <dt>{t('settings.buildVersion')}</dt>
+            <dd>v{displayVersion}</dd>
+          </div>
+          <div>
+            <dt>{t('settings.commitTime')}</dt>
+            <dd>{build?.commit_time || t('settings.buildUnknown')}</dd>
+          </div>
+          <div>
+            <dt>{t('settings.commitHash')}</dt>
+            <dd className="about-hash">
+              <span>{build?.commit_sha || t('settings.buildUnknown')}</span>
+              {build?.commit_sha && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const copied = await copyTextToClipboard(build.commit_sha!);
+                    setCopyNotice(t(copied ? 'settings.buildCopied' : 'settings.buildCopyFailed'));
+                  }}
+                >
+                  {t('settings.copyCommit')}
+                </button>
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
+    );
+  };
   return (
     <div className="management-card">
       <h2>撒野 / WildString</h2>
-      <p>{t('account.versionWeb', { version })}</p>
-      {serverVersion && (
-        <p>{t('account.versionServer', { version: serverVersion }).replace(/^ · /, '')}</p>
+      {details(t('settings.buildWeb'), version, __WILDSTRING_BUILD__)}
+      {server && details(t('settings.buildServer'), server.version, server.build)}
+      {!server && !failed && (
+        <p role="status" className="about-status">
+          {t('settings.buildLoading')}
+        </p>
       )}
       {failed && (
-        <p role="status" className="muted">
+        <p role="status" className="about-status">
           {t('settings.serverVersionFailed')}
+        </p>
+      )}
+      {copyNotice && (
+        <p role="status" className="about-status">
+          {copyNotice}
         </p>
       )}
     </div>

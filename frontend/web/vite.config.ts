@@ -1,9 +1,21 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv } from 'vite';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig(({ command, mode }) => {
   const env = command === 'serve' ? loadEnv(mode, '../..', 'WILDSTRING_') : {};
+  const identityScript = fileURLToPath(new URL('../../scripts/build_identity.py', import.meta.url));
+  const identityFile = fileURLToPath(new URL('./build-info.json', import.meta.url));
+  const build = existsSync(identityScript)
+    ? JSON.parse(execFileSync('python3', [identityScript], { encoding: 'utf8' }))
+    : existsSync(identityFile)
+      ? JSON.parse(readFileSync(identityFile, 'utf8'))
+      : { build_number: null, commit_sha: null, commit_time: null, dirty: false };
   return {
+    envDir: command === 'build' ? false : undefined,
+    define: { __WILDSTRING_BUILD__: JSON.stringify(build) },
     plugins: [
       react(),
       {

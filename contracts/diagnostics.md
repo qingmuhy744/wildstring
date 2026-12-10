@@ -4,7 +4,7 @@
 
 ## 设置与权限
 
-- `GET /api/v1/manage/diagnostics/status` 的 `logging` 返回 `level`、`capture_stack`、`debug_until`、`debug_module` 及存储状态。
+- `GET /api/v1/manage/diagnostics/status` 和诊断包保留 `version` 与可选构建信息 `build`（同认证状态接口）。状态接口的 `logging` 返回 `level`、`capture_stack`、`debug_until`、`debug_module` 及存储状态。
 - `PUT /api/v1/manage/diagnostics/settings` 接受 `{level:"INFO"|"WARNING"|"ERROR",capture_stack:boolean}`，返回完整 logging 状态。默认为 INFO、开启调用栈。请求为完整替换，省略字段使用默认值；未知字段、非法等级和非布尔值返回 422。
 - 读取与写入均要求所有者会话；写入另要求客户端请求头。非所有者返回 403，未登录返回 401。持久化失败返回 503 `diagnostic_settings_unavailable`，保留当前生效设置。
 - 设置写入诊断 SQLite，保存成功立即作用于新事件和控制台日志，重启后恢复。关闭调用栈不会删除历史记录。

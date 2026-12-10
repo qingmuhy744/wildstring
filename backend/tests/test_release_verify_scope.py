@@ -48,6 +48,12 @@ def test_version_bump_and_web_changes_skip_android_emulator(monkeypatch) -> None
     assert "v0.8.19" in reason
 
 
+@pytest.mark.parametrize("script", ["build_identity", "package_android", "package_release"])
+def test_release_build_inputs_run_android_emulator(monkeypatch, script):
+    _mock_git(monkeypatch, tags="v0.8.19", changed=f"scripts/{script}.py")
+    assert scope.needs_android_emulator("v0.8.20")[0]
+
+
 def test_real_build_gradle_change_runs_android_emulator(monkeypatch) -> None:
     _mock_git(
         monkeypatch,
@@ -62,6 +68,16 @@ def test_real_build_gradle_change_runs_android_emulator(monkeypatch) -> None:
     )
     run, _ = scope.needs_android_emulator("v0.8.20")
     assert run is True
+
+
+def test_migrating_android_build_number_is_a_functional_change(monkeypatch):
+    _mock_git(
+        monkeypatch,
+        tags="v0.9.0",
+        changed="frontend/android/app/build.gradle.kts",
+        gradle_diff="-    versionCode = 70\n+    versionCode = releaseBuildNumber.get()",
+    )
+    assert scope.needs_android_emulator("v0.9.1")[0]
 
 
 def test_kotlin_or_fixture_change_runs_android_emulator(monkeypatch) -> None:
@@ -324,7 +340,9 @@ def test_release_rejects_nonincreasing_build_numbers_and_mismatched_apple_versio
         config.parent.mkdir(parents=True)
         config.write_text('MARKETING_VERSION: "0.8.25"\nCURRENT_PROJECT_VERSION: "60"\n')
 
-    def older_build(_command, path):
+    def older_build(_command, path, *rest):
+        if _command == "cat-file":
+            raise subprocess.CalledProcessError(1, "git")
         return 'CURRENT_PROJECT_VERSION: "59"' if path.endswith(".yml") else "versionCode = 60"
 
     monkeypatch.setattr(package_release, "run_git", older_build)

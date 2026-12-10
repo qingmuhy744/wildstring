@@ -29,7 +29,9 @@ def parse_dmg_sha256(checksums_text: str, asset_name: str = DEFAULT_ASSET) -> st
     raise ValueError(f"Asset {asset_name} not found in checksums")
 
 
-def render_cask(version: str, sha256: str, repo: str = DEFAULT_REPO) -> str:
+def render_cask(
+    version: str, sha256: str, repo: str = DEFAULT_REPO, asset_name: str = DEFAULT_ASSET
+) -> str:
     """Render a Homebrew Cask Ruby definition for a stable WildString macOS release."""
     normalized_version = version.removeprefix("v")
     if _VERSION_RE.fullmatch(normalized_version) is None:
@@ -38,11 +40,16 @@ def render_cask(version: str, sha256: str, repo: str = DEFAULT_REPO) -> str:
     if _SHA256_RE.fullmatch(normalized_sha) is None:
         raise ValueError(f"Expected 64-char hex SHA-256 digest, got: {sha256!r}")
 
+    expected_asset = f"wildstring-macos-{normalized_version}.dmg"
+    if asset_name not in (expected_asset, DEFAULT_ASSET):
+        raise ValueError(f"Unexpected DMG asset: {asset_name}")
+    url_asset = "wildstring-macos-#{version}.dmg" if asset_name == expected_asset else DEFAULT_ASSET
+
     return f'''cask "wildstring" do
   version "{normalized_version}"
   sha256 "{normalized_sha}"
 
-  url "https://github.com/{repo}/releases/download/v#{{version}}/{DEFAULT_ASSET}"
+  url "https://github.com/{repo}/releases/download/v#{{version}}/{url_asset}"
   name "WildString"
   name "撒野"
   desc "AI-native self-hosted private music and podcast player"
@@ -76,11 +83,15 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="Release version (X.Y.Z or vX.Y.Z)")
     digest_group = parser.add_mutually_exclusive_group(required=True)
-    digest_group.add_argument("--sha256", help="SHA-256 hex digest of WildString-macOS.dmg")
+    digest_group.add_argument("--sha256", help="SHA-256 hex digest of the DMG")
     digest_group.add_argument(
         "--checksums-file",
         type=Path,
-        help="Path to SHA256SUMS file containing WildString-macOS.dmg",
+        help="Path to SHA256SUMS containing the versioned or legacy DMG",
+    )
+    parser.add_argument(
+        "--asset-name",
+        help="DMG asset name (defaults to legacy for --sha256; auto-detected from checksums)",
     )
     parser.add_argument("--repo", default=DEFAULT_REPO, help="GitHub owner/repo")
     parser.add_argument(
@@ -90,12 +101,22 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    sha256 = (
-        args.sha256
-        if args.sha256 is not None
-        else parse_dmg_sha256(args.checksums_file.read_text(encoding="utf-8"))
-    )
-    rendered = render_cask(version=args.version, sha256=sha256, repo=args.repo)
+    versioned_asset = f"wildstring-macos-{args.version.removeprefix('v')}.dmg"
+    if args.sha256 is not None:
+        asset = args.asset_name or DEFAULT_ASSET
+        sha256 = args.sha256
+    else:
+        checksums = args.checksums_file.read_text(encoding="utf-8")
+        filenames = {
+            Path(line.split()[-1].lstrip("*")).name
+            for line in checksums.splitlines()
+            if line.split()
+        }
+        asset = args.asset_name or (
+            versioned_asset if versioned_asset in filenames else DEFAULT_ASSET
+        )
+        sha256 = parse_dmg_sha256(checksums, asset)
+    rendered = render_cask(version=args.version, sha256=sha256, repo=args.repo, asset_name=asset)
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered, encoding="utf-8")

@@ -1,13 +1,6 @@
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 ARG NODE_IMAGE=node:22-bookworm-slim
 
-FROM ${NODE_IMAGE} AS web
-WORKDIR /web
-COPY frontend/web/package.json frontend/web/package-lock.json ./
-RUN npm ci
-COPY frontend/web/ ./
-RUN npm run build
-
 FROM ${PYTHON_IMAGE} AS python-build
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
 WORKDIR /app
@@ -28,7 +21,20 @@ RUN uv venv \
 FROM dependencies AS builder
 COPY backend/pyproject.toml backend/uv.lock ./
 COPY backend/src/ ./src/
+ARG WILDSTRING_BUILD_NUMBER
+ARG WILDSTRING_COMMIT_SHA
+ARG WILDSTRING_COMMIT_TIME
+ARG WILDSTRING_DIRTY
+RUN PYTHONPATH=src python -c 'import json; from wildstring import get_build_info; print(json.dumps(get_build_info()))' > src/wildstring/_build_info.json
 RUN uv pip install --no-deps --python .venv/bin/python --target /app/app-site .
+
+FROM ${NODE_IMAGE} AS web
+WORKDIR /web
+COPY frontend/web/package.json frontend/web/package-lock.json ./
+RUN npm ci
+COPY frontend/web/ ./
+COPY --from=builder /app/src/wildstring/_build_info.json ./build-info.json
+RUN npm run build
 
 FROM ${PYTHON_IMAGE} AS runtime
 ENV PATH="/app/.venv/bin:$PATH" \
@@ -52,6 +58,14 @@ COPY --from=web /usr/local/LICENSE /usr/share/doc/node/LICENSE
 COPY --from=dependencies /app/.venv /app/.venv
 COPY --from=web /web/dist /app/web
 COPY --from=builder /app/app-site /app/app-site
+ARG WILDSTRING_BUILD_NUMBER
+ARG WILDSTRING_COMMIT_SHA
+ARG WILDSTRING_COMMIT_TIME
+ARG WILDSTRING_DIRTY
+ENV WILDSTRING_BUILD_NUMBER=${WILDSTRING_BUILD_NUMBER} \
+    WILDSTRING_COMMIT_SHA=${WILDSTRING_COMMIT_SHA} \
+    WILDSTRING_COMMIT_TIME=${WILDSTRING_COMMIT_TIME} \
+    WILDSTRING_DIRTY=${WILDSTRING_DIRTY}
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=6s --start-period=10s --retries=3 \

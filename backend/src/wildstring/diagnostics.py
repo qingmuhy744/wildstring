@@ -24,7 +24,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from wildstring import get_app_version
+from wildstring import get_app_version, get_build_info
 
 TRACE_HEADER = "X-Wildstring-Trace-Id"
 RETENTION_DAYS = 7
@@ -512,6 +512,7 @@ class Diagnostics:
     def bundle(self, trace_id=None):
         return {
             "version": get_app_version(),
+            "build": get_build_info(),
             "logging": self.status(),
             "events": self.events(limit=100, trace_id=trace_id)["items"],
             "truncated_at": 100,
@@ -586,6 +587,7 @@ def diagnostics_router(service, auth, database):
             schema = connection.execute("PRAGMA user_version").fetchone()[0]
         return {
             "version": get_app_version(),
+            "build": get_build_info(),
             "schema_version": schema,
             "logging": service.status(),
             "external_services": ["musicbrainz", "lastfm", "caa", "acoustid"],

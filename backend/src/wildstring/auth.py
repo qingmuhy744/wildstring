@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
-from wildstring import get_app_version
+from wildstring import get_app_version, get_build_info
 from wildstring.config import Settings
 from wildstring.database import Database
 from wildstring.permissions import require_owner, require_scope
@@ -352,6 +352,7 @@ class Auth:
                 "configured": self.configured(),
                 "authenticated": authenticated,
                 "version": get_app_version(),
+                "build": get_build_info(),
             }
             preference = None
             if authenticated:

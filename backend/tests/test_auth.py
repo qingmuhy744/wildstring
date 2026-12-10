@@ -72,7 +72,8 @@ def test_no_default_admin_or_unauthenticated_library_access(settings):
         status_data = client.get("/api/v1/auth/status").json()
         assert status_data["configured"] is False
         assert status_data["authenticated"] is False
-        assert "version" in status_data
+        assert isinstance(status_data["version"], str)
+        assert set(status_data["build"]) == {"build_number", "commit_sha", "commit_time", "dirty"}
         for path in ("tracks", "scans", "tracks/not-a-track/stream"):
             assert client.get(f"/api/v1/{path}").status_code == 401
         assert login(client).status_code == 503

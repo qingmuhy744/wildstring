@@ -69,13 +69,14 @@ jobs:
             exit 0
           fi
           gh release download "$STABLE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
-          TAP_DIR="$RUNNER_TEMP/homebrew-tap"
-          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" "$TAP_DIR"
-          mkdir -p "$TAP_DIR/Casks"
           python3 scripts/generate_homebrew_cask.py \
             --version "${STABLE_TAG#v}" \
             --checksums-file "$RUNNER_TEMP/SHA256SUMS" \
-            --output "$TAP_DIR/Casks/wildstring.rb"
+            --output "$RUNNER_TEMP/wildstring.rb"
+          TAP_DIR="$RUNNER_TEMP/homebrew-tap"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" "$TAP_DIR"
+          mkdir -p "$TAP_DIR/Casks"
+          cp "$RUNNER_TEMP/wildstring.rb" "$TAP_DIR/Casks/wildstring.rb"
           git -C "$TAP_DIR" config user.name "github-actions[bot]"
           git -C "$TAP_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C "$TAP_DIR" add Casks/wildstring.rb

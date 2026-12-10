@@ -21,7 +21,7 @@ from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from wildstring import get_app_version
+from wildstring import get_app_version, get_build_info
 from wildstring.album_release_locks import ReleaseLockInput
 from wildstring.diagnostics import record_event, trace_context
 from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
@@ -1310,6 +1310,7 @@ class Management:
                 "library_configured": False,
                 "active_job": None,
                 "version": get_app_version(),
+                "build": get_build_info(),
                 "schema_version": schema,
                 "preferences": {"name": "", "version": 1},
                 "counts": {"tracks": 0, "size_bytes": 0, "unavailable": 0},
@@ -1339,6 +1340,7 @@ class Management:
             "library_configured": True,
             "active_job": active["id"] if active else None,
             "version": get_app_version(),
+            "build": get_build_info(),
             "schema_version": schema,
             "preferences": self.preferences(),
             "counts": dict(counts),

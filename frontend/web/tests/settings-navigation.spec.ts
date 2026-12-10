@@ -112,7 +112,9 @@ test('个人设置分层导航、昼夜布局、歌词偏好与播放连续', as
   await center.getByLabel('显示歌词译文').uncheck();
   await center.getByLabel('显示歌词音译').check();
   await personalCategory(page, 'about');
-  await expect(center).toContainText(`WildString 网页端 v${packageInfo.version}`);
+  await expect(center.getByRole('region', { name: '网页端' })).toContainText(
+    `v${packageInfo.version}`,
+  );
   await personalCategory(page, 'playback');
   await expect(center.getByLabel('歌词大小', { exact: true })).toHaveValue('large');
   await expect(center.getByLabel('显示歌词译文')).not.toBeChecked();

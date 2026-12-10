@@ -68,3 +68,28 @@ def test_cli_writes_output_file_from_checksums(tmp_path: Path) -> None:
     content = output_file.read_text(encoding="utf-8")
     assert 'version "0.8.10"' in content
     assert f'sha256 "{SAMPLE_SHA}"' in content
+
+
+def test_cli_prefers_versioned_dmg_and_falls_back_to_legacy(tmp_path: Path) -> None:
+    checksums = tmp_path / "SHA256SUMS"
+    output = tmp_path / "wildstring.rb"
+    old_sha = "1" * 64
+    checksums.write_text(
+        f"{old_sha}  WildString-macOS.dmg\n{SAMPLE_SHA}  ./wildstring-macos-0.8.10.dmg\n"
+    )
+    args = ["--version", "0.8.10", "--checksums-file", str(checksums), "--output", str(output)]
+    generate_homebrew_cask.main(args)
+    assert f'sha256 "{SAMPLE_SHA}"' in output.read_text()
+    assert "wildstring-macos-#{version}.dmg" in output.read_text()
+    checksums.write_text(f"{old_sha}  WildString-macOS.dmg\n")
+    generate_homebrew_cask.main(args)
+    assert f'sha256 "{old_sha}"' in output.read_text()
+    assert "WildString-macOS.dmg" in output.read_text()
+
+
+def test_cli_sha256_defaults_to_legacy_and_accepts_explicit_versioned_asset(capsys):
+    args = ["--version", "0.8.10", "--sha256", SAMPLE_SHA]
+    generate_homebrew_cask.main(args)
+    assert "WildString-macOS.dmg" in capsys.readouterr().out
+    generate_homebrew_cask.main([*args, "--asset-name", "wildstring-macos-0.8.10.dmg"])
+    assert "wildstring-macos-#{version}.dmg" in capsys.readouterr().out
