@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.7](docs/releases/v0.9.0-alpha.7.md)** · 增强 MCP 工具与 OAuth 2.1 云端客户端兼容性（放宽授权参数上限、下发内联服务图标、列表摘要瘦身与新增曲库/歌单/拒绝草案工具），自动结算草案通知状态并修复 Android 缓存缓冲进度、后台/流体云返回保活与书目详情分组展示，同时暂时归档原生 macOS 与 iOS 客户端；仅发布于 Pre-release 渠道，不影响稳定版更新。
+- **预发布 [v0.9.0-alpha.8](docs/releases/v0.9.0-alpha.8.md)** · 服务端升至 schema 71 并落地原子化草案撤销与一键撤回（覆盖单条、批量、`lyrics_batch` 与安全受限的 MCP `revert_draft`）、通知与整理工作台历史/撤回交互，补齐增量歌单 `patch` 草案、SQL 指纹巡检缓存、`lyrics_batch`（仅人工确认）与同专辑封面复用，加固跨库撤销/封面快照/歌词版本与摘录边界，并为 Android 补齐书架系列分组、系列连播与草案撤销支持；仅发布于 Pre-release 渠道，不影响稳定版更新。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
