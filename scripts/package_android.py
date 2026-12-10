@@ -28,7 +28,7 @@ def main() -> None:
     code = element["versionCode"]
     if type(code) is not int or code < 1:
         raise ValueError("APK versionCode must be a positive integer")
-    expected_build = os.environ.get("WILDSTRING_BUILD_NUMBER")
+    expected_build = os.environ.get("WILDSTRING_BUILD_NUMBER") or None
     if expected_build is not None and (
         not expected_build.isdecimal() or int(expected_build) < 1 or code != int(expected_build)
     ):

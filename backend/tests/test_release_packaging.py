@@ -30,6 +30,8 @@ def test_release_compares_static_and_identity_baselines(monkeypatch, tmp_path):
 
     monkeypatch.setattr(package_release, "run_git", old_static)
     package_release.check_native_builds("versionCode = 71", "1.0.0", "v0.9.0")
+    monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "")
+    package_release.check_native_builds("versionCode = 71", "1.0.0", "v0.9.0")
     with pytest.raises(ValueError, match="versionCode must increase"):
         package_release.check_native_builds("versionCode = 70", "1.0.0", "v0.9.0")
     monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "70")
@@ -83,6 +85,7 @@ def test_android_package_checks_build_number_and_mapping(monkeypatch, tmp_path):
     mapping = tmp_path / "frontend/android/app/build/outputs/mapping/release/mapping.txt"
     mapping.parent.mkdir(parents=True)
     mapping.write_text("mapping")
+    monkeypatch.setenv("WILDSTRING_BUILD_NUMBER", "")
     package_android.main()
     assert (
         tmp_path / "artifacts/android-release/wildstring-1.0.0-mapping.txt"
@@ -206,6 +209,10 @@ def test_dynamic_build_number_falls_back_to_complete_git_history(monkeypatch):
         package_release.native_build_number("versionCode = provider", "versionCode", None)
 
 
+@pytest.mark.skipif(
+    not (ROOT / "scripts/package_macos_dmg.sh").is_file(),
+    reason="the container test image omits shell CI scripts; the host run covers this",
+)
 @pytest.mark.parametrize(
     ("arguments", "extra_env", "expected"),
     [

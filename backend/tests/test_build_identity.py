@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -29,6 +30,10 @@ def clean_env(monkeypatch):
     wildstring.get_build_info.cache_clear()
 
 
+@pytest.mark.skipif(
+    not (ROOT / "frontend/web/package.json").is_file(),
+    reason="the container test image omits frontend/web; the host run covers this",
+)
 def test_cli_strict_outputs(tmp_path, monkeypatch):
     path = tmp_path / "build-info.json"
     path.write_text(json.dumps(BUILD))
@@ -46,12 +51,16 @@ def test_cli_strict_outputs(tmp_path, monkeypatch):
         "version": json.loads((ROOT / "frontend/web/package.json").read_text())["version"],
         "build_number": 81,
     }
-    assert "dirty=false" in subprocess.check_output([*args, "--github-output"], text=True)
+    github_output = subprocess.check_output([*args, "--github-output"], text=True)
+    assert "dirty=false" in github_output
     monkeypatch.setenv("WILDSTRING_DIRTY", "typo")
     invalid = subprocess.run(args, capture_output=True, text=True)
     assert invalid.returncode != 0 and "dirty" in invalid.stderr
 
 
+@pytest.mark.skipif(
+    shutil.which("git") is None, reason="the test image has no git; the host run covers this"
+)
 def test_git_and_shallow_checkout(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -77,18 +86,22 @@ def test_git_and_shallow_checkout(tmp_path):
         check=True,
     )
     path = tmp_path / "absent.json"
-    assert resolve_build(repo, path, strict=True) == {
+    head_sha = git("rev-parse", "HEAD")
+    resolved = resolve_build(repo, path, strict=True)
+    assert resolved == {
         **BUILD,
         "build_number": 1,
-        "commit_sha": git("rev-parse", "HEAD"),
+        "commit_sha": head_sha,
     }
     (repo / "changed").touch()
-    assert resolve_build(repo, path)["dirty"]
+    dirty_resolved = resolve_build(repo, path)
+    assert dirty_resolved["dirty"]
     clone = tmp_path / "shallow"
     git("clone", "--depth=1", repo.as_uri(), str(clone))
     unknown = dict.fromkeys(FIELDS) | {"dirty": False}
     for root in (clone, tmp_path):
-        assert resolve_build(root, path) == unknown
+        resolved = resolve_build(root, path)
+        assert resolved == unknown
         with pytest.raises(ValueError, match="complete Git history"):
             resolve_build(root, path, strict=True)
 
@@ -124,6 +137,10 @@ def test_source_and_last_resort_versions(monkeypatch, tmp_path):
     assert wildstring.get_app_version() == "0.0.0.dev0"
 
 
+@pytest.mark.skipif(
+    not (ROOT / "frontend/web/package.json").is_file(),
+    reason="the container test image omits frontend/web; the host run covers this",
+)
 def test_apple_command_receives_resolved_xcodegen_settings(tmp_path, monkeypatch):
     path = tmp_path / "build-info.json"
     path.write_text(json.dumps(BUILD))
