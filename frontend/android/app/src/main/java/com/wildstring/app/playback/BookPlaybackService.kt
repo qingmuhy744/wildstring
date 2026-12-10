@@ -69,7 +69,7 @@ class BookPlaybackService : MediaSessionService() {
                     true,
                 )
             }
-        val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+        val activity = PendingIntent.getActivity(this, 0, MainActivity.resumeIntent(this),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession.Builder(this, player)
             .setId("audiobooks")

@@ -91,8 +91,11 @@ data class ListeningRequest(@SerializedName("session_id") val sessionId: String,
     @SerializedName("track_id") val trackId: String, @SerializedName("listened_ms") val listenedMs: Long,
     @SerializedName("started_at") val startedAt: Double? = null, val state: String = "paused")
 fun formatTime(ms: Long): String {
-    val seconds = ms.coerceAtLeast(0) / 1000
-    return "%d:%02d".format(seconds / 60, seconds % 60)
+    val totalSeconds = ms.coerceAtLeast(0) / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
 }
 
 internal data class AudioOutput(val codec: String, @SerializedName("bitrate_kbps") val bitrateKbps: Int? = null)

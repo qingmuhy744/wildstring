@@ -108,8 +108,10 @@ class Notifications:
         trace_id=None,
         counts=None,
         actions=None,
+        read=False,
     ):
         identity, trace_id = uuid4().hex, trace_id or uuid4().hex
+        stamp = now()
         inserted = connection.execute(
             "INSERT OR IGNORE INTO agent_events(id,user_id,kind,dedupe_key,title,summary,severity,task_id,draft_id,trace_id,counts,actions,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
@@ -125,15 +127,15 @@ class Notifications:
                 trace_id,
                 encoded(counts or {}),
                 encoded(actions or []),
-                now(),
+                stamp,
             ),
         )
         if not inserted.rowcount:
             return None
         notification = uuid4().hex
         connection.execute(
-            "INSERT INTO agent_notifications(id,event_id,user_id,created_at) VALUES (?,?,?,?)",
-            (notification, identity, user_id, now()),
+            "INSERT INTO agent_notifications(id,event_id,user_id,read_at,created_at) VALUES (?,?,?,?,?)",
+            (notification, identity, user_id, stamp if read else None, stamp),
         )
         self.notification_changed(connection, notification, user_id)
         preference = connection.execute(
@@ -165,6 +167,29 @@ class Notifications:
         connection.execute(
             "UPDATE agent_notifications SET changed_seq=? WHERE id=?", (change, identity)
         )
+
+    def settle_draft_notifications(self, connection, draft_id, *, stamp=None):
+        """Auto-read pending notifications and bump change sequences when a draft settles."""
+        resolved_at = stamp or now()
+        rows = connection.execute(
+            """SELECT n.id,n.user_id,n.read_at,e.kind
+               FROM agent_notifications n
+               JOIN agent_events e ON e.id=n.event_id
+               WHERE e.draft_id=?""",
+            (draft_id,),
+        ).fetchall()
+        for row in rows:
+            if row["kind"] == "draft.pending" and row["read_at"] is None:
+                connection.execute(
+                    "UPDATE agent_notifications SET read_at=?,version=version+1 WHERE id=?",
+                    (resolved_at, row["id"]),
+                )
+            else:
+                connection.execute(
+                    "UPDATE agent_notifications SET version=version+1 WHERE id=?",
+                    (row["id"],),
+                )
+            self.notification_changed(connection, row["id"], row["user_id"])
 
     def notifications(self, actor, *, limit=50, offset=0, cursor=None):
         actor.require("notifications:read")
@@ -219,10 +244,11 @@ class Notifications:
                 " FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id WHERE "
                 + visible
             )
-            query = (
-                "SELECT n.*,e.kind AS event_type,e.title,e.summary,e.severity,e.task_id,e.draft_id,e.trace_id,e.counts,e.actions"
-                + base
+            columns = (
+                "n.*,e.kind AS event_type,e.title,e.summary,e.severity,e.task_id,e.draft_id,e.trace_id,e.counts,e.actions,"
+                "(SELECT status FROM agent_drafts WHERE id=e.draft_id) AS draft_status"
             )
+            query = "SELECT " + columns + base  # nosec B608
             if cursor is not None:
                 query += " AND n.changed_seq>? ORDER BY n.changed_seq,n.id LIMIT ?"
                 rows = connection.execute(

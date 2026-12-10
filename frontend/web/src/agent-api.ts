@@ -102,6 +102,7 @@ export interface AgentNotification {
   severity: string;
   task_id: string | null;
   draft_id: string | null;
+  draft_status?: 'pending' | 'approved' | 'applied' | 'rejected' | null;
   trace_id: string | null;
   created_at: string;
   read_at: string | null;

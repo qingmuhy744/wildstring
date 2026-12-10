@@ -46,7 +46,7 @@ class DownloadService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) { pauseDownloads(); scope.cancel(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
     private fun notification(text: String): Notification = NotificationCompat.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.ic_wildstring).setContentTitle(AppLanguage.string(R.string.dl_svc_notification_title)).setContentText(text).setOngoing(true)
-        .setContentIntent(PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+        .setContentIntent(PendingIntent.getActivity(this, 1, MainActivity.resumeIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         .addAction(0, AppLanguage.string(R.string.dl_svc_pause_all_action), PendingIntent.getService(this, 2, Intent(this, DownloadService::class.java).setAction("pause"), PendingIntent.FLAG_IMMUTABLE)).build()
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { if (job?.isActive == true) pauseDownloads(); scope.cancel(); super.onDestroy() }

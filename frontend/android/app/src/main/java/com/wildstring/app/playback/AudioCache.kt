@@ -39,12 +39,28 @@ class AudioCache @Inject constructor(@ApplicationContext context: Context, priva
     fun clear(expected: String? = session.cacheScope()) { synchronized(cache) { session.withStorageScope(expected) { owner -> cache.keys.filter { key -> key.startsWith("$owner:") }.forEach(cache::removeResource) } } }
     fun bytes(): Long = session.storageScope()?.let { owner -> cache.keys.filter { it.startsWith("$owner:") }.sumOf { key -> cache.getCachedSpans(key).sumOf { it.length } } } ?: 0
     internal fun cacheKey(storage: String, uri: Uri): String {
-        val parsed = uri.toString().toHttpUrlOrNull()
-        val normalized = if (parsed != null && parsed.queryParameter("network") != null) {
-            parsed.newBuilder().removeAllQueryParameters("network").build().toString()
-        } else uri.toString()
-        return "$storage:$normalized"
+        val raw = uri.toString()
+        val normalized = normalizedCacheKeyString(storage, raw)
+        val legacy = legacyCacheKeyString(storage, raw)
+        if (normalized != legacy && cache.getCachedSpans(normalized).isEmpty() && cache.getCachedSpans(legacy).isNotEmpty()) {
+            return legacy
+        }
+        return normalized
     }
+    fun bufferedPositionMs(uri: Uri, positionMs: Long, durationMs: Long): Long = runCatching {
+        if (durationMs <= 0L || settings.state.value.audioMb <= 0) return 0L
+        val storage = session.storageScope() ?: return 0L
+        val key = cacheKey(storage, uri)
+        val contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+        if (contentLength <= 0L) return 0L
+        val fullyCached = cache.isCached(key, 0L, contentLength)
+        if (fullyCached) return durationMs
+        val clampedPos = positionMs.coerceIn(0L, durationMs)
+        val startByte = ((clampedPos.toDouble() / durationMs) * contentLength).toLong().coerceIn(0L, contentLength - 1L)
+        val fromStart = cache.getCachedLength(key, 0L, contentLength)
+        val fromPos = cache.getCachedLength(key, startByte, contentLength - startByte)
+        estimateBufferedMs(contentLength, fromStart, fromPos, startByte, false, durationMs)
+    }.getOrDefault(0L)
     private fun validateCached(key: String, url: String, client: OkHttpClient) {
         if (cache.getCachedSpans(key).isEmpty()) return
         val metadata = cache.getContentMetadata(key)
@@ -118,4 +134,39 @@ private class ResizableLruEvictor(private var limit: Long, private val allowed: 
     override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) { onSpanRemoved(cache, oldSpan); onSpanAdded(cache, newSpan) }
     fun resize(cache: Cache, bytes: Long) { limit = bytes; evict(cache, 0) }
     private fun evict(cache: Cache, incoming: Long) { while (size + incoming > limit && spans.isNotEmpty()) cache.removeSpan(spans.first()) }
+}
+
+internal fun legacyCacheKeyString(storage: String, uri: String): String {
+    val parsed = uri.toHttpUrlOrNull()
+    val normalized = if (parsed != null && parsed.queryParameter("network") != null) {
+        parsed.newBuilder().removeAllQueryParameters("network").build().toString()
+    } else uri
+    return "$storage:$normalized"
+}
+
+internal fun normalizedCacheKeyString(storage: String, uri: String): String {
+    val parsed = uri.toHttpUrlOrNull() ?: return legacyCacheKeyString(storage, uri)
+    val clean = parsed.newBuilder().removeAllQueryParameters("network").build()
+    val query = clean.encodedQuery?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+    return "$storage:${clean.encodedPath}$query"
+}
+
+internal fun estimateBufferedMs(
+    contentLength: Long,
+    cachedFromStart: Long,
+    cachedFromPos: Long,
+    startByte: Long,
+    fullyCached: Boolean,
+    durationMs: Long,
+): Long {
+    if (durationMs <= 0L || contentLength <= 0L) return 0L
+    if (fullyCached) return durationMs
+    val fromStartEndMs = if (cachedFromStart > 0L) {
+        ((cachedFromStart.coerceAtMost(contentLength).toDouble() / contentLength) * durationMs).toLong()
+    } else 0L
+    val clampedStart = startByte.coerceIn(0L, contentLength - 1L)
+    val fromPosEndMs = if (cachedFromPos > 0L) {
+        (((clampedStart + cachedFromPos).coerceAtMost(contentLength).toDouble() / contentLength) * durationMs).toLong()
+    } else 0L
+    return maxOf(fromStartEndMs, fromPosEndMs).coerceIn(0L, durationMs)
 }

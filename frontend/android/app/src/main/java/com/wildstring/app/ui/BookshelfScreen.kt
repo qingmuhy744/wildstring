@@ -87,6 +87,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1054,6 +1055,7 @@ private fun BookDetailScreen(
                                     OutlinedButton(
                                         onClick = onToggleEdit,
                                         shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         modifier = Modifier.height(48.dp).focusProperties { canFocus = false }.testTag("books-edit-toggle"),
                                     ) {
@@ -1086,33 +1088,18 @@ private fun BookDetailScreen(
             }
         }
 
-        book.seriesName?.let { series ->
-            var expanded by rememberSaveable(book.id, series) { mutableStateOf(false) }
-            val label = book.seriesIndex?.let {
-                "$series · " + stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
-            } ?: series
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics { selected = expanded }) {
-                Text(label, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
-            }
-            if (expanded) {
-                allBooks.filter { it.seriesName.equals(series, ignoreCase = true) }
-                    .sortedWith(compareBy<BookSummary> { it.seriesIndex }.thenBy { it.title })
-                    .forEach { item ->
-                        TextButton(onClick = { onOpenSeriesBook(item.id) }, enabled = item.id != book.id) {
-                            val volume = item.seriesIndex?.let {
-                                " · " + stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
-                            }.orEmpty()
-                            Text(item.title + volume, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
-                        }
-                    }
-            }
-        }
-        book.description?.takeIf { it.isNotBlank() }?.let { description ->
-            var expanded by rememberSaveable(book.id) { mutableStateOf(false) }
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics { selected = expanded }) {
-                Text(stringResource(R.string.books_field_description))
-            }
-            if (expanded) Text(description, style = MaterialTheme.typography.bodyMedium)
+        val seriesName = book.seriesName?.takeIf { it.isNotBlank() }
+        val descriptionText = book.description?.takeIf { it.isNotBlank() }
+        val secondaryFields = if (!showEdit) bookSecondaryMetadataFields(book) else emptyList()
+        if (seriesName != null || descriptionText != null || secondaryFields.isNotEmpty()) {
+            BookInformationCard(
+                book = book,
+                allBooks = allBooks,
+                seriesName = seriesName,
+                description = descriptionText,
+                secondaryFields = secondaryFields,
+                onOpenSeriesBook = onOpenSeriesBook,
+            )
         }
 
         if (confirmDelete) AlertDialog(
@@ -1126,8 +1113,6 @@ private fun BookDetailScreen(
                 }
             },
         )
-
-        if (!showEdit) BookSecondaryMetadata(book)
 
         AnimatedVisibility(visible = showEdit && (canEdit || canUpload)) {
             BookEditCard(
@@ -1150,15 +1135,26 @@ private fun BookDetailScreen(
             )
         }
 
+        val liveAudioPosition by vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
         if (book.hasAudiobook || book.hasEbook) {
+            val showAudio = book.hasAudiobook && (!book.hasEbook || chapterTab == "audio")
+            val audioList = displayedAudioChapters
+            val savedAudio = book.listeningProgress
+            val activeAudio = bookPlaybackState.book?.id == book.id
+            val currentAudioIndex = if (activeAudio) bookPlaybackState.index else savedAudio?.chapterIndex ?: -1
+            val audioPosition = if (activeAudio) liveAudioPosition else savedAudio?.chapterPositionMs ?: 0L
+            val remainingAudioMs = if (showAudio && !audioList.isNullOrEmpty()) {
+                if (!activeAudio && savedAudio?.completed == true) 0L
+                else audioList.remainingAudioMs(currentAudioIndex, audioPosition)
+            } else null
+
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val showAudio = book.hasAudiobook && (!book.hasEbook || chapterTab == "audio")
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (book.hasEbook && book.hasAudiobook) {
                         val audioCount = displayedAudioChapters?.size ?: 0
                         val ebookCount = ebookChapters?.size ?: 0
@@ -1201,22 +1197,37 @@ private fun BookDetailScreen(
                                 }
                             }
                         }
+                        if (showAudio && remainingAudioMs != null) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                BookAudioRemaining(remainingAudioMs)
+                            }
+                        }
                     } else {
                         val total = (if (showAudio) displayedAudioChapters?.size else ebookChapters?.size) ?: 0
+                        val headerMeta = listOfNotNull(
+                            stringResource(R.string.books_chapter_count, total),
+                            remainingAudioMs?.let { stringResource(R.string.books_listening_time_remaining, formatTime(it)) },
+                        ).joinToString(" · ")
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 stringResource(if (showAudio) R.string.books_chapters else R.string.books_contents),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
                             )
                             Text(
-                                stringResource(R.string.books_chapter_count, total),
+                                headerMeta,
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -1234,19 +1245,10 @@ private fun BookDetailScreen(
                         } else if (list.isEmpty()) {
                             Text(stringResource(R.string.books_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         } else {
-                            val saved = book.listeningProgress
-                            val active = bookPlaybackState.book?.id == book.id
-                            val currentIndex = if (active) bookPlaybackState.index else saved?.chapterIndex ?: -1
-                            val position = if (active) {
-                                val live by vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
-                                live
-                            } else saved?.chapterPositionMs ?: 0L
-                            BookAudioRemaining(if (!active && saved?.completed == true) 0L else
-                                list.remainingAudioMs(currentIndex, position))
                             BookPlayerChapterList(
                                 chapters = list,
-                                activeIndex = currentIndex,
-                                playing = active && bookPlaybackState.playing,
+                                activeIndex = currentAudioIndex,
+                                playing = activeAudio && bookPlaybackState.playing,
                                 modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp),
                                 onEdit = if (canEdit) ({ editingChapter = it }) else null,
                                 onSelect = { onListen(it) },
@@ -1866,35 +1868,257 @@ private fun BookEditCard(
 }
 
 @Composable
-private fun BookSecondaryMetadata(book: BookSummary) {
-    val fields = listOf(
-        R.string.books_field_subtitle to book.subtitle,
-        R.string.books_field_publisher to book.publisher,
-        R.string.books_field_published_year to book.publishedYear?.toString(),
-        R.string.books_field_language to book.language,
-        R.string.books_field_isbn10 to book.isbn10,
-        R.string.books_field_isbn13 to book.isbn13,
-        R.string.books_field_tags to book.tags?.joinToString(" · "),
-        R.string.books_ebook to book.ebookSummary?.let {
-            "${it.format.uppercase()} · ${stringResource(R.string.books_character_count, it.totalChars)}"
-        },
-        R.string.books_audiobook to book.audiobookSummary?.let {
-            listOfNotNull(it.codecSummary?.uppercase(), formatTime(it.totalDurationMs)).joinToString(" · ")
-        },
-    ).filter { !it.second.isNullOrBlank() }
-    if (fields.isEmpty()) return
+private fun bookSecondaryMetadataFields(book: BookSummary): List<Pair<Int, String>> = listOfNotNull(
+    book.subtitle?.takeIf { it.isNotBlank() }?.let { R.string.books_field_subtitle to it },
+    book.publisher?.takeIf { it.isNotBlank() }?.let { R.string.books_field_publisher to it },
+    book.publishedYear?.let { R.string.books_field_published_year to it.toString() },
+    book.language?.takeIf { it.isNotBlank() }?.let { R.string.books_field_language to it },
+    book.isbn10?.takeIf { it.isNotBlank() }?.let { R.string.books_field_isbn10 to it },
+    book.isbn13?.takeIf { it.isNotBlank() }?.let { R.string.books_field_isbn13 to it },
+    book.tags?.takeIf { it.isNotEmpty() }?.let { R.string.books_field_tags to it.joinToString(" · ") },
+    book.ebookSummary?.let {
+        R.string.books_ebook to "${it.format.uppercase()} · ${stringResource(R.string.books_character_count, it.totalChars)}"
+    },
+    book.audiobookSummary?.let {
+        R.string.books_audiobook to listOfNotNull(it.codecSummary?.uppercase(), formatTime(it.totalDurationMs)).joinToString(" · ")
+    },
+)
 
-    var expanded by rememberSaveable(book.id) { mutableStateOf(false) }
-    Column {
-        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.semantics { selected = expanded }) {
-            Text(stringResource(R.string.books_more_metadata))
-        }
-        if (expanded) for ((label, value) in fields) {
-            Text(
-                stringResource(R.string.books_credit, stringResource(label), value.orEmpty()),
-                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+@Composable
+private fun BookInformationCard(
+    book: BookSummary,
+    allBooks: List<BookSummary>,
+    seriesName: String?,
+    description: String?,
+    secondaryFields: List<Pair<Int, String>>,
+    onOpenSeriesBook: (String) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            var hasPrevious = false
+
+            if (seriesName != null) {
+                hasPrevious = true
+                var seriesExpanded by rememberSaveable(book.id, seriesName) { mutableStateOf(false) }
+                val seriesLabel = book.seriesIndex?.let {
+                    "$seriesName · " + stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
+                } ?: seriesName
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .focusProperties { canFocus = false }
+                        .clickable { seriesExpanded = !seriesExpanded }
+                        .semantics { selected = seriesExpanded }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            stringResource(R.string.books_field_series_name),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            seriesLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        if (seriesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (seriesExpanded) {
+                    val seriesItems = allBooks
+                        .filter { it.seriesName.equals(seriesName, ignoreCase = true) }
+                        .sortedWith(compareBy<BookSummary> { it.seriesIndex }.thenBy { it.title })
+                    if (seriesItems.isNotEmpty()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            seriesItems.forEach { item ->
+                                val isCurrent = item.id == book.id
+                                val volume = item.seriesIndex?.let {
+                                    " · " + stringResource(R.string.books_series_volume, it.toString().removeSuffix(".0"))
+                                }.orEmpty()
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isCurrent) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                        .clickable(enabled = !isCurrent) { onOpenSeriesBook(item.id) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        item.title + volume,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (isCurrent) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (description != null) {
+                if (hasPrevious) {
+                    HorizontalDivider(
+                        Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
+                }
+                hasPrevious = true
+                var descriptionExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .focusProperties { canFocus = false }
+                        .clickable { descriptionExpanded = !descriptionExpanded }
+                        .semantics { selected = descriptionExpanded }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.books_field_description),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        if (descriptionExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (secondaryFields.isNotEmpty()) {
+                if (hasPrevious) {
+                    HorizontalDivider(
+                        Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
+                }
+                var metadataExpanded by rememberSaveable(book.id) { mutableStateOf(false) }
+                val summary = secondaryFields.firstOrNull {
+                    it.first == R.string.books_audiobook || it.first == R.string.books_ebook
+                }?.second
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .focusProperties { canFocus = false }
+                        .clickable { metadataExpanded = !metadataExpanded }
+                        .semantics { selected = metadataExpanded }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.books_more_metadata),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    if (!metadataExpanded && summary != null) {
+                        Text(
+                            summary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    Icon(
+                        if (metadataExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (metadataExpanded) {
+                    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    val valueColor = MaterialTheme.colorScheme.onSurface
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for ((label, value) in secondaryFields) {
+                            val formatted = stringResource(R.string.books_credit, stringResource(label), value)
+                            val valueStart = formatted.lastIndexOf(value)
+                            Text(
+                                buildAnnotatedString {
+                                    if (valueStart > 0) {
+                                        withStyle(SpanStyle(color = labelColor)) {
+                                            append(formatted.substring(0, valueStart))
+                                        }
+                                        withStyle(SpanStyle(color = valueColor)) {
+                                            append(formatted.substring(valueStart))
+                                        }
+                                    } else {
+                                        append(formatted)
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

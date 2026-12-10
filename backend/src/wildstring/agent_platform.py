@@ -585,16 +585,19 @@ class Core:
                 raise HTTPException(409, "draft_preview_required")
             if record["version"] != version or record["status"] in {"applied", "preview"}:
                 raise HTTPException(409, "draft_version_conflict")
+            stamp = now()
             connection.execute(
                 "UPDATE agent_drafts SET status=?,approved_version=?,approved_by=?,updated_at=? WHERE id=?",
                 (
                     "rejected" if reject else "approved",
                     None if reject else version,
                     None if reject else actor.user_id,
-                    now(),
+                    stamp,
                     identity,
                 ),
             )
+            if reject:
+                self.settle_draft_notifications(connection, identity, stamp=stamp)
         return self.draft(actor, identity)
 
     def apply_draft(self, actor, identity, body, *, accept=False):
@@ -742,10 +745,12 @@ class Core:
                     )
                     if superseded:
                         result["superseded_draft_ids"] = superseded
+                stamp = now()
                 connection.execute(
                     "UPDATE agent_drafts SET status='applied',result=?,idempotency_key=?,updated_at=? WHERE id=?",
-                    (encoded(result), body.idempotency_key, now(), identity),
+                    (encoded(result), body.idempotency_key, stamp, identity),
                 )
+                self.settle_draft_notifications(connection, identity, stamp=stamp)
                 self.emit(
                     connection,
                     actor.user_id,
@@ -755,6 +760,7 @@ class Core:
                     record["title"],
                     draft_id=identity,
                     trace_id=record["trace_id"],
+                    read=not automatic and not actor.credential_id,
                 )
                 for book in books:
                     agent_book_curation.export(self, connection, book)

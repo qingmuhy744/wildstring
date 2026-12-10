@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { AgentConnection, BookCurationJob } from './agent-api';
 import { api, errorCodeMessage } from './api';
 import { connectionLabel } from './model-connection';
+import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
 import './book-curation.css';
 
@@ -53,7 +54,8 @@ export function useBookCurationBatch() {
         });
       }
       setJob(result);
-      if (result.status === 'failed') setError(errorCodeMessage(result.error_code ?? ''));
+      if (result.status === 'completed') notifyInboxChanged();
+      else if (result.status === 'failed') setError(errorCodeMessage(result.error_code ?? ''));
     } catch (cause) {
       if (!signal.aborted) setError(errorText(cause));
     } finally {

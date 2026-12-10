@@ -37,6 +37,21 @@ const notificationActionKeys: Record<string, string> = {
   查看候选: 'notificationsPage.actionViewCandidates',
 };
 
+const draftStatusKeys: Record<string, string> = {
+  pending: 'notificationsPage.draftStatusPending',
+  approved: 'notificationsPage.draftStatusApproved',
+  applied: 'notificationsPage.draftStatusApplied',
+  rejected: 'notificationsPage.draftStatusRejected',
+};
+
+export function notifyInboxChanged(): void {
+  window.dispatchEvent(new CustomEvent('wildstring:notifications-changed'));
+}
+
+function localizeDraftStatus(t: (key: string) => string, status?: string | null): string {
+  return status && draftStatusKeys[status] ? t(draftStatusKeys[status]) : '';
+}
+
 function localizeNotificationTitle(t: (key: string) => string, title: string): string {
   return notificationTitleKeys[title] ? t(notificationTitleKeys[title]) : title;
 }
@@ -225,8 +240,10 @@ export function useNotifications(userId: string) {
         request.current?.abort();
       } else void refresh();
     };
+    const inboxChanged = () => void refresh();
     document.addEventListener('visibilitychange', foreground);
     window.addEventListener('online', foreground);
+    window.addEventListener('wildstring:notifications-changed', inboxChanged);
     const timer = setInterval(() => void refresh(), 300000);
     return () => {
       mounted.current = false;
@@ -236,6 +253,7 @@ export function useNotifications(userId: string) {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', foreground);
       window.removeEventListener('online', foreground);
+      window.removeEventListener('wildstring:notifications-changed', inboxChanged);
     };
   }, [userId, refresh]);
   async function read(ids?: string[]) {
@@ -342,90 +360,104 @@ export function Notifications({
                       : t('notificationsPage.emptyAll')}
               </p>
             )}
-            {visible.map((item) => (
-              <article className="notification-row" key={item.id}>
-                <span
-                  className={`notification-dot ${item.read_at ? '' : 'unread'}`}
-                  aria-label={
-                    item.read_at ? t('notificationsPage.dotRead') : t('notificationsPage.dotUnread')
-                  }
-                />
-                <div className="notification-row-content">
-                  <h3>{localizeNotificationTitle(t, item.title)}</h3>
-                  <p>{localizeNotificationSummary(t, item.summary)}</p>
-                  <small>
-                    {localDate(item.created_at)} ·{' '}
-                    {item.severity === 'error'
-                      ? t('notificationsPage.severityError')
-                      : item.severity === 'warning'
-                        ? t('notificationsPage.severityWarning')
-                        : t('notificationsPage.severityInfo')}
-                  </small>
-                  <DiagnosticId id={item.trace_id} />
-                  {(Boolean(item.actions?.length) ||
-                    Boolean(item.draft_id) ||
-                    Boolean(item.task_id) ||
-                    !item.read_at) && (
-                    <div className="workspace-actions notification-row-actions">
-                      {(item.actions || []).map((action) => (
-                        <button
-                          type="button"
-                          key={action.id}
-                          className={action.id === item.actions?.[0]?.id ? 'primary' : undefined}
-                          onClick={() => onOpen(action)}
+            {visible.map((item) => {
+              const draftStatus = item.draft_id ? localizeDraftStatus(t, item.draft_status) : '';
+              return (
+                <article className="notification-row" key={item.id}>
+                  <span
+                    className={`notification-dot ${item.read_at ? '' : 'unread'}`}
+                    aria-label={
+                      item.read_at
+                        ? t('notificationsPage.dotRead')
+                        : t('notificationsPage.dotUnread')
+                    }
+                  />
+                  <div className="notification-row-content">
+                    <div className="notification-row-head">
+                      <h3>{localizeNotificationTitle(t, item.title)}</h3>
+                      {draftStatus && (
+                        <span
+                          className={`workspace-badge notification-status state-${item.draft_status}`}
                         >
-                          {localizeNotificationAction(t, action.label)}
-                          {typeof action.count === 'number' && action.count > 0
-                            ? ` · ${action.count}`
-                            : ''}
-                        </button>
-                      ))}
-                      {!item.actions?.length && item.draft_id && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpen({
-                              id: 'draft',
-                              target: 'draft',
-                              label: t('notificationsPage.viewDraft'),
-                              params: { id: item.draft_id! },
-                            })
-                          }
-                        >
-                          {t('notificationsPage.viewDraft')}
-                        </button>
-                      )}
-                      {!item.actions?.length && item.task_id && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpen({
-                              id: 'task',
-                              target: 'task',
-                              label: t('notificationsPage.viewTask'),
-                              params: { id: item.task_id! },
-                            })
-                          }
-                        >
-                          {t('notificationsPage.viewTask')}
-                        </button>
-                      )}
-                      {!item.read_at && (
-                        <button
-                          type="button"
-                          aria-label={t('notificationsPage.markReadAria', {
-                            title: localizeNotificationTitle(t, item.title),
-                          })}
-                          onClick={() => void inbox.read([item.id])}
-                        >
-                          {t('notificationsPage.markRead')}
-                        </button>
+                          {draftStatus}
+                        </span>
                       )}
                     </div>
-                  )}
-                </div>
-              </article>
-            ))}
+                    <p>{localizeNotificationSummary(t, item.summary)}</p>
+                    <small>
+                      {localDate(item.created_at)} ·{' '}
+                      {item.severity === 'error'
+                        ? t('notificationsPage.severityError')
+                        : item.severity === 'warning'
+                          ? t('notificationsPage.severityWarning')
+                          : t('notificationsPage.severityInfo')}
+                    </small>
+                    <DiagnosticId id={item.trace_id} />
+                    {(Boolean(item.actions?.length) ||
+                      Boolean(item.draft_id) ||
+                      Boolean(item.task_id) ||
+                      !item.read_at) && (
+                      <div className="workspace-actions notification-row-actions">
+                        {(item.actions || []).map((action) => (
+                          <button
+                            type="button"
+                            key={action.id}
+                            className={action.id === item.actions?.[0]?.id ? 'primary' : undefined}
+                            onClick={() => onOpen(action)}
+                          >
+                            {localizeNotificationAction(t, action.label)}
+                            {typeof action.count === 'number' && action.count > 0
+                              ? ` · ${action.count}`
+                              : ''}
+                          </button>
+                        ))}
+                        {!item.actions?.length && item.draft_id && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpen({
+                                id: 'draft',
+                                target: 'draft',
+                                label: t('notificationsPage.viewDraft'),
+                                params: { id: item.draft_id! },
+                              })
+                            }
+                          >
+                            {t('notificationsPage.viewDraft')}
+                          </button>
+                        )}
+                        {!item.actions?.length && item.task_id && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpen({
+                                id: 'task',
+                                target: 'task',
+                                label: t('notificationsPage.viewTask'),
+                                params: { id: item.task_id! },
+                              })
+                            }
+                          >
+                            {t('notificationsPage.viewTask')}
+                          </button>
+                        )}
+                        {!item.read_at && (
+                          <button
+                            type="button"
+                            aria-label={t('notificationsPage.markReadAria', {
+                              title: localizeNotificationTitle(t, item.title),
+                            })}
+                            onClick={() => void inbox.read([item.id])}
+                          >
+                            {t('notificationsPage.markRead')}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         </>
       )}

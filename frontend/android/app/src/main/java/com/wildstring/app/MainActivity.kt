@@ -1,6 +1,7 @@
 package com.wildstring.app
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -57,4 +58,12 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStart() { super.onStart(); model.observeProgress(true) }
     override fun onStop() { model.observeProgress(false); super.onStop() }
+
+    companion object {
+        fun resumeIntent(context: Context): Intent =
+            (context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?: Intent(context, MainActivity::class.java)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+    }
 }

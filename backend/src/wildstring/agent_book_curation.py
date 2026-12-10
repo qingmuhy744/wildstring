@@ -502,18 +502,7 @@ def retire_stale_drafts(
                WHERE id=?""",
             (archived_result, stamp, stale_id),
         )
-        notices = db.execute(
-            """SELECT n.id,n.user_id FROM agent_notifications n
-               JOIN agent_events e ON e.id=n.event_id
-               WHERE n.read_at IS NULL AND e.kind='draft.pending' AND e.draft_id=?""",
-            (stale_id,),
-        ).fetchall()
-        for notice in notices:
-            db.execute(
-                "UPDATE agent_notifications SET read_at=?, version=version+1 WHERE id=?",
-                (stamp, notice["id"]),
-            )
-            service.notification_changed(db, notice["id"], notice["user_id"])
+        service.settle_draft_notifications(db, stale_id, stamp=stamp)
     return [identity for identity in stale_ids if identity not in foreign]
 
 
