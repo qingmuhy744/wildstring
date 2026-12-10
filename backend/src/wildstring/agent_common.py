@@ -65,16 +65,31 @@ class Actor:
 
 TOOLS = {
     "search_tracks": (
-        "搜索真实曲库歌曲",
+        "搜索真实曲库歌曲，支持关键字及 album_id、artist_id、missing_cover、missing_release_date 筛选",
         "library:read",
         True,
-        {"q": "string", "limit": "integer", "offset": "integer"},
+        {
+            "q": "string",
+            "limit": "integer",
+            "offset": "integer",
+            "album_id": "string",
+            "artist_id": "string",
+            "missing_cover": "boolean",
+            "missing_release_date": "boolean",
+        },
     ),
     "search_albums": (
-        "搜索曲库专辑",
+        "搜索曲库专辑，支持关键字及 artist_id、missing_cover、missing_release_date 筛选",
         "library:read",
         True,
-        {"q": "string", "limit": "integer", "offset": "integer"},
+        {
+            "q": "string",
+            "limit": "integer",
+            "offset": "integer",
+            "artist_id": "string",
+            "missing_cover": "boolean",
+            "missing_release_date": "boolean",
+        },
     ),
     "search_artists": (
         "搜索曲库艺人",
@@ -101,7 +116,7 @@ TOOLS = {
         {},
     ),
     "create_draft": (
-        "生成有版本和依据的草案；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
+        "生成有版本和依据的草案（修改曲库前先读 get_application_policy）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
         "drafts:write",
         False,
         {"kind": "string", "title": "string", "payload": "object", "evidence": "array"},
@@ -126,7 +141,6 @@ TOOLS = {
             "connection_id": "string",
         },
     ),
-    "get_task": ("读取本人巡检任务及 checkpoint", "tasks:write", True, {"task_id": "string"}),
     "cancel_task": ("协作取消本人任务", "tasks:write", False, {"task_id": "string"}),
     "list_notifications": (
         "读取本人站内通知，不改变已读状态",
@@ -148,7 +162,7 @@ TOOLS.update(
             {"track_id": "string"},
         ),
         "request_metadata_refresh": (
-            "管理员提交指定歌曲的联网候选查询，不应用结果",
+            "管理员提交指定歌曲的联网候选查询，同时产生元数据与封面候选（随后用 get_metadata_suggestions 或 get_cover_candidates 读取），不自动应用结果",
             "tasks:write",
             False,
             {"track_ids": "array", "force": "boolean"},
@@ -161,6 +175,7 @@ LIBRARY_TARGET_REQUIRED = frozenset(
         "search_tracks",
         "search_albums",
         "search_artists",
+        "get_library_summary",
         "get_personal_library",
         "inspect_library",
         "submit_inspection",
@@ -186,7 +201,6 @@ def tool_definitions():
         "get_draft": ["draft_id"],
         "apply_draft": ["draft_id", "version", "idempotency_key"],
         "create_draft": ["kind", "title", "payload"],
-        "get_task": ["task_id"],
         "cancel_task": ["task_id"],
         "get_personal_library": ["kind"],
         "get_operation_trace": ["trace_id"],

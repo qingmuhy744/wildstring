@@ -25,6 +25,8 @@ TRACK_SELECTION = """SELECT * FROM personal_tracks
     AND (:query = '' OR search_text LIKE :pattern ESCAPE '\\')
     AND (:album_id IS NULL OR album_id = :album_id)
     AND (:played_only = 0 OR last_played_at IS NOT NULL)
+    AND (:missing_cover IS NULL OR (has_cover = 0) = (:missing_cover != 0))
+    AND (:missing_release_date IS NULL OR (NULLIF(json_extract(extra, '$.release_date'), '') IS NULL) = (:missing_release_date != 0))
     AND (:artist_id IS NULL OR id IN
         (SELECT track_id FROM artist_credits WHERE artist_id = :artist_id))"""
 ALBUM_SELECTION = """SELECT album_id AS id,
@@ -40,7 +42,9 @@ ALBUM_SELECTION = """SELECT album_id AS id,
     AND (:artist_id IS NULL OR id IN
         (SELECT track_id FROM artist_credits WHERE artist_id = :artist_id))
     GROUP BY album_id
-    HAVING :query = '' OR max(search_text LIKE :pattern ESCAPE '\\')"""
+    HAVING (:query = '' OR max(search_text LIKE :pattern ESCAPE '\\'))
+    AND (:missing_cover IS NULL OR (max(has_cover) = 0) = (:missing_cover != 0))
+    AND (:missing_release_date IS NULL OR (min(NULLIF(json_extract(extra, '$.release_date'), '')) IS NULL) = (:missing_release_date != 0))"""
 ARTIST_SELECTION = (
     ARTIST_SUMMARY
     + """GROUP BY c.artist_id
@@ -303,6 +307,8 @@ class LibraryRepository:
         order: str | None = None,
         role: str | None = None,
         include_unavailable: bool = False,
+        missing_cover: bool | None = None,
+        missing_release_date: bool | None = None,
     ) -> dict:
         query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         parameters = {
@@ -314,6 +320,8 @@ class LibraryRepository:
             "limit": limit,
             "offset": offset,
             "played_only": played_only,
+            "missing_cover": missing_cover,
+            "missing_release_date": missing_release_date,
             "sort": sort,
         }
         with self.database.connect() as connection:
@@ -412,6 +420,8 @@ class LibraryRepository:
         sort: str = "title",
         order: str | None = None,
         include_unavailable: bool = False,
+        missing_cover: bool | None = None,
+        missing_release_date: bool | None = None,
     ) -> dict:
         query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         parameters = {
@@ -419,6 +429,8 @@ class LibraryRepository:
             "query": query,
             "pattern": f"%{query}%",
             "artist_id": artist_id,
+            "missing_cover": missing_cover,
+            "missing_release_date": missing_release_date,
             "limit": limit,
             "offset": offset,
         }
@@ -506,6 +518,8 @@ class LibraryRepository:
             "artist_id": artist_id,
             "album_id": None,
             "played_only": False,
+            "missing_cover": None,
+            "missing_release_date": None,
         }
         selection = {
             "tracks": TRACK_SELECTION,

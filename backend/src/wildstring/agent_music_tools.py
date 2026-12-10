@@ -81,9 +81,69 @@ def execute(service, actor, name, arguments):
     if name in {"get_cover_candidates", "get_cover_preview"}:
         return cover_tool(service, name, body)
     if name == "list_drafts":
-        return service.drafts(actor, **body.model_dump())
+        return service.drafts(
+            actor,
+            limit=body.limit,
+            offset=body.offset,
+            status=body.status,
+            summary=body.summary,
+        )
+    if name == "reject_draft":
+        return service.approve_draft(actor, body.draft_id, body.version, reject=True)
     if name == "list_tasks":
-        return service.tasks(actor, **body.model_dump())
+        return service.tasks(actor, limit=body.limit, offset=body.offset, summary=body.summary)
+    if name == "get_task":
+        return service.task(
+            actor,
+            body.task_id,
+            result_offset=body.result_offset,
+            result_limit=body.limit,
+            group_by_issue=body.group_by_issue,
+            issue=body.issue,
+            only_issues=body.only_issues,
+        )
+    if name == "get_library_summary":
+        return service.library_summary(actor)
+    if name == "list_music_libraries":
+        from wildstring.library.scope import allowed_ids
+
+        with service.database.connect() as db:
+            visible = allowed_ids(db, actor.user_id)
+            if not visible:
+                return {"items": [], "total": 0}
+            rows = db.execute(
+                "SELECT id, name, enabled, storage_backend FROM libraries ORDER BY rowid"
+            ).fetchall()
+            counts = {
+                row["library_id"]: (row["track_count"], row["album_count"])
+                for row in db.execute(
+                    "SELECT library_id, count(*) AS track_count, "
+                    "count(DISTINCT album_id) AS album_count "
+                    "FROM tracks WHERE status='available' GROUP BY library_id"
+                ).fetchall()
+            }
+        items = [
+            {
+                "id": row["id"],
+                "name": row["name"],
+                "enabled": bool(row["enabled"]),
+                "storage_backend": row["storage_backend"] or "local",
+                "track_count": counts.get(row["id"], (0, 0))[0],
+                "album_count": counts.get(row["id"], (0, 0))[1],
+            }
+            for row in rows
+            if row["id"] in visible
+        ]
+        return {"items": items, "total": len(items)}
+    if name == "get_playlist":
+        from wildstring.library.playlists import PlaylistStore
+
+        store = PlaylistStore(service.repository_for(actor))
+        store.ensure_default()
+        playlist = store.get(body.playlist_id)
+        tracks = store.tracks(body.playlist_id, q=body.q, limit=body.limit, offset=body.offset)
+        tracks["items"] = [service.projection(track) for track in tracks["items"]]
+        return {"playlist": playlist, **tracks}
     if name == "resume_task":
         actor.require("library:read")
         task = service.task(actor, body.task_id)
