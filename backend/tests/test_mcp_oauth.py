@@ -14,7 +14,7 @@ from test_personal_library import HEADERS, music
 from wildstring.database import SCHEMA_VERSION, Database
 from wildstring.library.scanner import scan_library
 from wildstring.main import create_app
-from wildstring.mcp_oauth import pkce_s256
+from wildstring.mcp_oauth import MAX_SCOPE_LENGTH, MAX_STATE_LENGTH, pkce_s256
 
 
 def _pkce_pair() -> tuple[str, str]:
@@ -709,3 +709,128 @@ def test_disabled_user_and_authorize_privacy_headers_and_dcr_rate_limit(
             )
             assert refreshed.status_code == 400
             assert refreshed.json()["error"] == "invalid_grant"
+
+
+def test_authorize_long_state_and_scope_length_bounds(settings, authenticated_client):
+    redirect_uri = "https://oauth-redirect.googleusercontent.com/r/long-state"
+    valid_long_scope = " ".join(["library:read"] * 80)  # 1039 chars (>512, <=2048)
+    assert 512 < len(valid_long_scope) <= MAX_SCOPE_LENGTH
+    oversized_scope = " ".join(["library:read"] * 200)
+    assert len(oversized_scope) > MAX_SCOPE_LENGTH
+
+    with authenticated_client(settings) as client:
+        too_long_dcr = client.post(
+            "/oauth/register",
+            json={
+                "client_name": "Long Scope Rejected",
+                "redirect_uris": [redirect_uri],
+                "scope": oversized_scope,
+            },
+        )
+        assert too_long_dcr.status_code == 400
+
+        reg = client.post(
+            "/oauth/register",
+            json={
+                "client_name": "Google Long State",
+                "redirect_uris": [redirect_uri],
+                "token_endpoint_auth_method": "none",
+                "scope": valid_long_scope,
+            },
+        )
+        assert reg.status_code == 201, reg.text
+        client_id = reg.json()["client_id"]
+        _, challenge = _pkce_pair()
+
+        for state_len in (1202, MAX_STATE_LENGTH):
+            opaque_state = ("AbCd1234-_" * ((state_len // 10) + 1))[:state_len]
+            assert len(opaque_state) == state_len
+
+            ctx = client.post(
+                "/api/v1/oauth/authorize/context",
+                headers=HEADERS,
+                json={
+                    "client_id": client_id,
+                    "redirect_uri": redirect_uri,
+                    "response_type": "code",
+                    "code_challenge": challenge,
+                    "code_challenge_method": "S256",
+                    "scope": valid_long_scope,
+                    "state": opaque_state,
+                    "resource": "http://testserver/mcp",
+                },
+            )
+            assert ctx.status_code == 200, ctx.text
+            assert ctx.json()["state"] == opaque_state
+            assert ctx.json()["default_scopes"] == ["library:read"]
+
+            for decision in ("deny", "approve"):
+                res = client.post(
+                    "/api/v1/oauth/authorize/decision",
+                    headers=HEADERS,
+                    json={
+                        "decision": decision,
+                        "client_id": client_id,
+                        "redirect_uri": redirect_uri,
+                        "code_challenge": challenge,
+                        "code_challenge_method": "S256",
+                        "scopes": ["library:read"] if decision == "approve" else [],
+                        "state": opaque_state,
+                        "resource": "http://testserver/mcp",
+                    },
+                )
+                assert res.status_code == 200, res.text
+                qs = parse_qs(urlsplit(res.json()["redirect_to"]).query)
+                assert qs["state"] == [opaque_state]
+                if decision == "approve":
+                    assert qs["code"][0].startswith("wsc_")
+                else:
+                    assert qs["error"] == ["access_denied"]
+
+        oversized_state = "s" * (MAX_STATE_LENGTH + 1)
+        assert (
+            client.post(
+                "/api/v1/oauth/authorize/context",
+                headers=HEADERS,
+                json={
+                    "client_id": client_id,
+                    "redirect_uri": redirect_uri,
+                    "response_type": "code",
+                    "code_challenge": challenge,
+                    "code_challenge_method": "S256",
+                    "state": oversized_state,
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/oauth/authorize/decision",
+                headers=HEADERS,
+                json={
+                    "decision": "approve",
+                    "client_id": client_id,
+                    "redirect_uri": redirect_uri,
+                    "code_challenge": challenge,
+                    "code_challenge_method": "S256",
+                    "scopes": ["library:read"],
+                    "state": oversized_state,
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/v1/oauth/authorize/context",
+                headers=HEADERS,
+                json={
+                    "client_id": client_id,
+                    "redirect_uri": redirect_uri,
+                    "response_type": "code",
+                    "code_challenge": challenge,
+                    "code_challenge_method": "S256",
+                    "scope": oversized_scope,
+                },
+            ).status_code
+            == 422
+        )

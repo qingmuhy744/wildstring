@@ -5,12 +5,15 @@ as command-line arguments. stdout belongs exclusively to the MCP protocol.
 """
 
 import asyncio
+import base64
+import functools
 import json
 import logging
 import os
 import re
 import sys
 from abc import ABC, abstractmethod
+from importlib import resources
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -20,6 +23,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import (
     CallToolResult,
     GetPromptResult,
+    Icon,
     ImageContent,
     ListPromptsResult,
     ListResourcesResult,
@@ -48,6 +52,26 @@ an administrator; personal objects and notifications belong to the current user.
 Use bounded pagination. Diagnostics use trace IDs, never secrets or raw URLs.
 No model API is required for MCP tools. A tool does not implicitly call AI.
 """
+
+
+@functools.lru_cache(maxsize=1)
+def server_icons() -> list[Icon]:
+    """Return inline data-URI icons matching the Web favicon for MCP clients."""
+    package = resources.files("wildstring")
+    png_b64 = base64.b64encode(package.joinpath("mcp_icon_64.png").read_bytes()).decode("ascii")
+    svg_b64 = base64.b64encode(package.joinpath("mcp_icon.svg").read_bytes()).decode("ascii")
+    return [
+        Icon(
+            src=f"data:image/png;base64,{png_b64}",
+            mime_type="image/png",
+            sizes=["64x64"],
+        ),
+        Icon(
+            src=f"data:image/svg+xml;base64,{svg_b64}",
+            mime_type="image/svg+xml",
+            sizes=["any"],
+        ),
+    ]
 
 
 class BridgeError(Exception):
@@ -172,6 +196,7 @@ class BridgeProtocol(ABC):
         return Server(
             "WildString",
             version=get_app_version(),
+            icons=server_icons(),
             instructions=USAGE,
             on_list_tools=list_tools,
             on_call_tool=call_tool,

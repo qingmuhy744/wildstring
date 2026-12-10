@@ -13,7 +13,7 @@ from mcp import Client
 from mcp.client.stdio import StdioServerParameters
 
 from wildstring.database import SCHEMA_VERSION
-from wildstring.mcp_bridge import Bridge, BridgeError
+from wildstring.mcp_bridge import Bridge, BridgeError, server_icons
 
 TOKEN = "ws_" + "fixture" * 6
 
@@ -263,3 +263,14 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
 def test_bridge_rejects_unsafe_connection_without_echoing(url):
     with pytest.raises(BridgeError, match="^invalid_mcp_connection$"):
         Bridge(url, TOKEN)
+
+
+def test_bridge_server_advertises_inline_icons():
+    icons = server_icons()
+    assert [(icon.mime_type, icon.sizes) for icon in icons] == [
+        ("image/png", ["64x64"]),
+        ("image/svg+xml", ["any"]),
+    ]
+    server = Bridge("https://music.example.com", TOKEN).server()
+    init_options = server.create_initialization_options()
+    assert init_options.icons == icons

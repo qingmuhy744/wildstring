@@ -1,9 +1,14 @@
 """Real SDK HTTP transport inside the app, scoped and isolated per request."""
 
+import base64
+import struct
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
+import pytest
 from test_personal_library import HEADERS, music
 
+from wildstring import mcp_bridge
 from wildstring.library.scanner import scan_library
 
 
@@ -49,6 +54,16 @@ def test_native_http_initialization_discovery_draft_gate_and_revocation(
         )
         assert initialized.status_code == 200, initialized.text
         assert initialized.json()["result"]["protocolVersion"] == "2025-11-25"
+        icons = initialized.json()["result"]["serverInfo"]["icons"]
+        assert len(icons) == 2
+        assert icons[0]["mimeType"] == "image/png"
+        assert icons[0]["sizes"] == ["64x64"]
+        assert icons[0]["src"].startswith("data:image/png;base64,")
+        assert base64.b64decode(icons[0]["src"].split(",", 1)[1]).startswith(b"\x89PNG\r\n\x1a\n")
+        assert icons[1]["mimeType"] == "image/svg+xml"
+        assert icons[1]["sizes"] == ["any"]
+        assert icons[1]["src"].startswith("data:image/svg+xml;base64,")
+        assert base64.b64decode(icons[1]["src"].split(",", 1)[1]).lstrip().startswith(b"<svg")
         catalog = rpc(api, token, "tools/list").json()["result"]["tools"]
         names = {item["name"] for item in catalog}
         assert {"search_tracks", "create_draft", "apply_draft"} <= names
@@ -204,6 +219,13 @@ def test_official_sdk_http_client_over_real_socket(settings, authenticated_clien
                     async with ClientSession(read, write, read_timeout_seconds=10) as session:
                         initialized = await session.initialize()
                         assert initialized.server_info.name == "WildString"
+                        assert initialized.server_info.icons is not None
+                        assert [
+                            (icon.mime_type, icon.sizes) for icon in initialized.server_info.icons
+                        ] == [
+                            ("image/png", ["64x64"]),
+                            ("image/svg+xml", ["any"]),
+                        ]
                         catalog = await session.list_tools()
                         names = {t.name for t in catalog.tools}
                         assert {
@@ -225,3 +247,22 @@ def test_official_sdk_http_client_over_real_socket(settings, authenticated_clien
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+
+def test_mcp_icon_assets_match_web_favicons():
+    repo_root = Path(__file__).resolve().parents[2]
+    public_dir = repo_root / "frontend" / "web" / "public"
+    if not public_dir.is_dir():
+        pytest.skip("Web public assets are unavailable outside the source checkout")
+    package_dir = Path(mcp_bridge.__file__).resolve().parent
+    assert (package_dir / "mcp_icon.svg").read_bytes() == (public_dir / "favicon.svg").read_bytes()
+    ico = (public_dir / "favicon.ico").read_bytes()
+    count = struct.unpack_from("<H", ico, 4)[0]
+    png_64 = None
+    for index in range(count):
+        w, h, _, _, _, _, size, offset = struct.unpack_from("<BBBBHHII", ico, 6 + index * 16)
+        if (w or 256) == 64 and (h or 256) == 64:
+            png_64 = ico[offset : offset + size]
+            break
+    assert png_64 is not None
+    assert (package_dir / "mcp_icon_64.png").read_bytes() == png_64
