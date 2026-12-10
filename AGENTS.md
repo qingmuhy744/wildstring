@@ -2,7 +2,7 @@
 
 ## 1. 定位与文档
 
-- 产品定位为 AI native 的自托管音乐与播客播放器，覆盖 Python 后端及 Web、Android、macOS、iOS 客户端。
+- 产品定位为 AI native 的自托管音乐与播客播放器，覆盖 Python 后端及 Web、Android 客户端（原生 macOS 与 iOS 客户端已暂时归档）。
 - 动手前先读 `docs/product/scope.md`、`DESIGN.md` 和相关契约。文档中的计划不代表已实现，交付时分别说明实现与验证状态。活动树只保留现行文档与未结束方案；历史方案、审计和批次细节通过 Git 查询，发布记录保留在 `docs/releases/`。
 - 文档职责：`AGENTS.md` 管工作流程与验收，`DESIGN.md` 管视觉与布局规范（数值只在这里维护，技能与其他文档引用而不复制），产品范围以 `docs/product/scope.md` 为准，开发运维入口见 `docs/development.md`，版本记录见 `docs/releases/`，实现状态以其引用契约为准。命令以 `Makefile`、schema 以代码常量为准，其他文档链接而不复制易变数值。
 - 跨文件重构、批量机械改动、需要反复跑测试的重活，先落 `docs/plans/<主题>.md` 并标状态，按 `docs/plans/README.md` 的生命周期推进；这类改动只在用户显式点名时交给外部 agent，默认不自动拆分。
@@ -27,9 +27,9 @@
 | L0 | 文档、注释、不触及 UI 与逻辑的重构 | `make check` |
 | L1 | 单个页面或组件的文案、样式、交互 | L0 + `make test-affected`（或 `make test-affected-desktop`）；Web 受影响页面按桌面宽度渲染浅深主题各一次，逐张查看截图；仅当改动触及登录、MCP OAuth 授权、导航壳层、基础播放或浏览等手机兜底路径时，补充 390px 抽检，确认可用且无横向溢出；走通该页相关的关键路径 |
 | L2 | 共享样式、令牌、共享组件、导航与播放器 | L1 + 用 `git grep` 找出使用该类名／组件的全部页面并逐一核对；覆盖正常、空、加载、错误、权限不足状态及长文案；Web 覆盖桌面常规与窄窗口、浅深主题（触及手机兜底路径时补充 390px 抽检）；走通播放、切页、返回 |
-| L3 | 发布、依赖升级、跨端改动 | L2 + `make ci`，并按范围补充 `make android-ci`、`make macos-test`、`make ios-test`、`make test-native-plugin`；容器验证用 `make docker-up docker-smoke`；打标签前确认待发布的 main 提交已通过主线常规 CI；推送标签后由 Release 工作流自动对比上一版本标签，在存在功能性 Android 改动时并行执行完整设备回归，并始终构建和安装验证正式版 R8 APK |
+| L3 | 发布、依赖升级、跨端改动 | L2 + `make ci`，并按范围补充 `make android-ci`、`make test-native-plugin`；容器验证用 `make docker-up docker-smoke`；打标签前确认待发布的 main 提交已通过主线常规 CI；推送标签后由 Release 工作流自动对比上一版本标签，在存在功能性 Android 改动时并行执行完整设备回归，并始终构建和安装验证正式版 R8 APK |
 
-- 视觉验收：Web 采用桌面优先验收，Android / iOS 原生端负责手机日常体验。UI 改动（L1 起）必须实际渲染并逐张查看截图，检查按钮间距、对齐、非预期换行、遮挡、溢出、重复信息和异常留白，发现问题后修复并复查。构建、类型检查和自动化功能测试不能替代视觉验收；无法渲染时明确报告验证缺口，不宣称视觉验收通过。
+- 视觉验收：Web 采用桌面优先验收，Android 原生端负责手机日常体验。UI 改动（L1 起）必须实际渲染并逐张查看截图，检查按钮间距、对齐、非预期换行、遮挡、溢出、重复信息和异常留白，发现问题后修复并复查。构建、类型检查和自动化功能测试不能替代视觉验收；无法渲染时明确报告验证缺口，不宣称视觉验收通过。
 - Web 截图由 CI 生成：Web E2E 任务上传附件 `browser-visual-evidence`，以桌面浅深主题截图为主，附带手机兜底冒烟截图，任务摘要里有下载链接。本地无法渲染时可下载该附件，逐张查看受影响页面，并写明看了哪些截图、哪些状态没有截到。原生端没有 CI 截图，仍需本地设备或模拟器。
 - 动画验收：转场、进出场或尺寸动画的改动（L1 起），除截图外必须逐帧采样动画涉及的边缘与按钮位置，按 `DESIGN.md` §5.5 检查：位移连续、落位后画面不再变化、减少动态效果时一帧到位。截图和肉眼看不出第二次跳动。Android 用 `MotionAssertions` 并让测试在旧实现上失败一次以证明判据有效；其他平台暂无共享采样工具，自行采样并在交付中写明量了什么，无法逐帧测量时明确报告缺口。
 - 浏览器验收使用隔离合成曲库，不修改用户真实音乐与运行数据。
@@ -37,7 +37,7 @@
 
 ## 4. 环境与命令
 
-- Python 使用 3.12 和 `backend/uv.lock`；Web 与插件运行时使用 Node 22 与对应 `package-lock.json`；Android 使用 JDK 21；macOS / iOS 使用 XcodeGen（`project.yml`）。开发入口统一放入 `Makefile`。
+- Python 使用 3.12 和 `backend/uv.lock`；Web 与插件运行时使用 Node 22 与对应 `package-lock.json`；Android 使用 JDK 21。开发入口统一放入 `Makefile`。
 - 初始化用 `make setup`，日常改动本机自检用 `make check` 与 `make test-affected`。后者运行受影响的后端测试与 Playwright 桌面用例，匹配手机兜底范围的 spec 也在 `mobile` 项目中冒烟。`make test-affected-desktop` 是仅跑桌面浏览器用例的快速入口，仍包含受影响的后端测试。全量回归交由云端 CI 并行执行（本地可运行 `make ci`）。
 - 本地开发、导入扫描、容器、备份与 TLS 入口见 `docs/development.md`；命令与参数以 `Makefile` 为准。
 - 本地 Android 模拟器测试基准保持极简的两套标准形态（Phone: 1080×1920，Pad: 2560×1600），配置与启动时必须开启物理键盘输入（`hw.keyboard = yes`），确保在 Android Studio 内嵌窗口与独立窗口中均可直接使用电脑键盘输入。
