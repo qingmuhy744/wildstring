@@ -16,16 +16,11 @@ import sys
 # Changes that can never affect backend or Web behaviour.
 INERT = (
     "frontend/android/",
-    "frontend/apple-shared/",
-    "frontend/ios/",
-    "frontend/macos/",
     "docs/",
     "contracts/",
     "assets/",
     ".agents/",
     ".github/workflows/android.yml",
-    ".github/workflows/ios.yml",
-    ".github/workflows/macos.yml",
     ".github/workflows/codeql.yml",
     ".github/workflows/dependency-review.yml",
     ".github/workflows/dependency-submission.yml",
@@ -77,27 +72,6 @@ ANDROID = (
     ".github/workflows/android.yml",
     ".github/workflows/release.yml",
 )
-APPLE_BUILD_INPUTS = (
-    "scripts/build_identity.py",
-    "backend/src/wildstring/build_info.py",
-    "frontend/web/package.json",
-)
-MACOS = (
-    *APPLE_BUILD_INPUTS,
-    "frontend/macos/",
-    "frontend/apple-shared/",
-    "frontend/ios/WildStringKit/",
-    "scripts/package_macos_dmg.sh",
-    ".github/workflows/macos.yml",
-    "Makefile",
-)
-IOS = (
-    *APPLE_BUILD_INPUTS,
-    "frontend/ios/",
-    "frontend/apple-shared/",
-    ".github/workflows/ios.yml",
-    "Makefile",
-)
 
 
 def changed_files(base: str, head: str) -> list[str]:
@@ -142,7 +116,7 @@ def main(argv: list[str]) -> int:
     except subprocess.CalledProcessError as error:
         # An unreadable diff must never hide tests.
         print(f"git diff failed ({error.returncode}); running everything", file=sys.stderr)
-        for area in ("backend", "web", "android", "container", "macos", "ios"):
+        for area in ("backend", "web", "android", "container"):
             print(f"{area}=true")
         return 0
     backend = touches(files, BACKEND)
@@ -151,8 +125,6 @@ def main(argv: list[str]) -> int:
         "web": touches(files, WEB),
         "android": touches_android(files),
         "container": backend or any(name.startswith("frontend/web/") for name in files),
-        "macos": any(name.startswith(MACOS) for name in files),
-        "ios": any(name.startswith(IOS) for name in files),
     }
     for area, needed in selected.items():
         print(f"{area}={str(needed).lower()}")

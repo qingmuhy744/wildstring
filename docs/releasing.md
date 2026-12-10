@@ -4,7 +4,7 @@
 
 `.github/workflows/ci.yml` 在 main 提交、PR、手动触发和 Release 复用调用时执行：锁定依赖、hooks、Python/Web 测试、Web 构建与锁文件检查。容器任务执行 `make docker-up docker-smoke docker-test`，检查 API、Web、FFmpeg、非 root、只读音乐及后端测试，最后停止容器并保留数据卷。
 
-PR 根据变更路径选择检查。Web 构建输入变更时执行镜像构建与容器冒烟，后端或部署输入变更时补跑容器内的后端测试。主分支必检项 `Code Quality & Packaging` 汇总静态检查、打包和选中的 macOS、iOS 作业。维护规则时应使用汇总作业名，完整工作流的路径过滤会让必检项缺失。
+PR 根据变更路径选择检查。Web 构建输入变更时执行镜像构建与容器冒烟，后端或部署输入变更时补跑容器内的后端测试。主分支必检项 `Code Quality & Packaging` 汇总静态检查与打包准备。维护规则时应使用汇总作业名，完整工作流的路径过滤会让必检项缺失。
 
 `make dependency-audit` 审计完整 Web 和插件 npm 依赖。Web 构建链的 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) 有一项经确认的限时例外，具体版本、范围和截止时间见[审计脚本](../scripts/audit_web_dependencies.py)。CI 原样打印审计报告及例外命中提示。新增公告、受影响版本变更、进入生产依赖或到期未修复仍会阻断。确认上游补丁后更新锁文件并移除临时代码，同时将 Web 恢复为常规完整审计。
 
@@ -24,9 +24,9 @@ CI 模拟器使用 API 35 的 AOSP `default` 镜像，完整回归和正式包�
 
 ## 版本要求与签名
 
-发版时同步 Python、Web、Android 的发布版本与锁文件，并更新 Apple 两端的三段数字 `MARKETING_VERSION`。Android 的 `versionName`、Apple 的 `WILDSTRING_RELEASE_VERSION` 和 Release 资产名保留发布版本及预发布后缀。客户端在关于页将构建号作为 `+N` 展示。
+发版时同步 Python、Web、Android 的发布版本与锁文件。Android 的 `versionName` 和 Release 资产名保留发布版本及预发布后缀。客户端在关于页将构建号作为 `+N` 展示。
 
-Android 的 `versionCode` 和 Apple 的 `CURRENT_PROJECT_VERSION` 使用同一个构建号。预发布标签使用对应生态的格式，例如 `v0.1.0-rc.1` 对应 Python `0.1.0rc1`、Web／Android `0.1.0-rc.1`，`v0.1.0-dev.1` 对应 Python `0.1.0.dev1`、Web／Android `0.1.0-dev.1`。
+Android 的 `versionCode` 使用该构建号。预发布标签使用对应生态的格式，例如 `v0.1.0-rc.1` 对应 Python `0.1.0rc1`、Web／Android `0.1.0-rc.1`，`v0.1.0-dev.1` 对应 Python `0.1.0.dev1`、Web／Android `0.1.0-dev.1`。
 
 将标签替换为实际版本后运行版本一致性检查：
 
@@ -34,11 +34,11 @@ Android 的 `versionCode` 和 Apple 的 `CURRENT_PROJECT_VERSION` 使用同一�
 python3 scripts/package_release.py --tag vX.Y.Z --previous-tag vA.B.C --check-only
 ```
 
-`vA.B.C` 为候选提交之前的已发布版本。脚本核对五端版本，以及 Android 和 Apple 各自递增的构建号。Apple 的 `MARKETING_VERSION` 使用数字版本，预发布后缀保留在 Git 标签和支持该后缀的生态中。Release 自动选择对比标签。
+`vA.B.C` 为候选提交之前的已发布版本。脚本核对后端、Web 与 Android 版本，以及递增的构建号。Release 自动选择对比标签。
 
-Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UTC 提交时间，向后续浅克隆作业传递这些值。打包时回读 APK manifest 和 DMG 中的应用版本及构建号。旧标签的原生字面量和采用自动计数的标签都参与递增校验。Release 正文记录构建号、SHA、提交时间、APK 与 R8 mapping 的 SHA-256 及容器 digest。
+Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UTC 提交时间，向后续浅克隆作业传递这些值。打包时回读 APK manifest 中的应用版本及构建号。旧标签的原生字面量和采用自动计数的标签都参与递增校验。Release 正文记录构建号、SHA、提交时间、APK 与 R8 mapping 的 SHA-256 及容器 digest。
 
-本地完整检出通过 [构建身份脚本](../scripts/build_identity.py) 解析相同信息。Apple 的 Make 入口在生成 Xcode 工程时写入这些设置，切换提交后重新生成。缺少完整历史且没有显式注入时，本地 Android 和 Apple 构建分别沿用兜底构建号 70 和 69。Android 关于页隐藏缺失的提交字段，Apple 关于页将其显示为未知。
+本地完整检出通过 [构建身份脚本](../scripts/build_identity.py) 解析相同信息。缺少完整历史且没有显式注入时，本地 Android 构建沿用兜底构建号 70。Android 关于页隐藏缺失的提交字段。
 
 正式签名使用仓库 Actions secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`ANDROID_SIGNING_CERT_SHA256`。密钥仅在签名步骤写入 runner 临时目录，权限 0600，步骤退出立即删除；校验证书指纹后才上传 APK。Gradle 的常规依赖缓存不包含私钥。
 
@@ -51,11 +51,11 @@ Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UT
 ## 发布顺序
 
 1. 用户确认版本号后，将 `CHANGELOG.md` 的本批「未发布」条目归入对应版本，并准备 `docs/releases/vX.Y.Z.md`，说明已实现能力、验证及限制。在推送或发起发布前，先在本地运行 `make check` 与 `make test-affected`（或完整 `make ci`），确保没有因界面文案调整或重构遗留的过期测试断言。
-2. 通过 PR 合并进入 main，等待 **CI**、**CodeQL** 与适用的 **Android APK** 和 Apple 构建在待发布 SHA 上通过，核对告警和审阅意见。
+2. 通过 PR 合并进入 main，等待 **CI**、**CodeQL** 与适用的 **Android APK** 在待发布 SHA 上通过，核对告警和审阅意见。
 3. 涉及 Android、后端接口或设备夹具的改动，可以在打标签前用 `gh workflow run android.yml --ref main -f run_emulator=true` 先跑设备回归。核对运行的 `headSha` 与候选 SHA，并检查四个分片结果。
 4. 在已验证的提交创建并推送 `vX.Y.Z` 标签。
-5. **Release** 核对标签、五端版本、构建号和 main 祖先关系，复用同一 SHA 已通过的主线 **CI**，并按 [发版验证范围](../scripts/release_verify_scope.py) 选择 Android 设备回归。每次发布都验证 Apple 客户端，安装并启动固定签名的 R8 APK。
-6. 验证通过后发布 Web ZIP、插件 ZIP、客户端安装包以及双架构镜像。**Sync stable channels** 从已发布的稳定版本中选择最高版本，更新 GitHub 最新版本、GHCR `latest` 和可选 Homebrew tap。**Release summary** 记录各渠道状态、首轮失败作业、设备验证 SHA 和用例重试信息。
+5. **Release** 核对标签、各端版本、构建号和 main 祖先关系，复用同一 SHA 已通过的主线 **CI**，并按 [发版验证范围](../scripts/release_verify_scope.py) 选择 Android 设备回归，安装并启动固定签名的 R8 APK。
+6. 验证通过后发布 Web ZIP、插件 ZIP、Android APK 以及双架构镜像。**Sync stable channels** 从已发布的稳定版本中选择最高版本，更新 GitHub 最新版本与 GHCR `latest`。**Release summary** 记录各渠道状态、首轮失败作业、设备验证 SHA 和用例重试信息。
 
 工作流也支持手动重试：选择对应标签作为运行 ref，并填入同一 tag。工作流提交必须与标签一致，避免用另一提交的检查代替发布验证。只保存 Release 草稿或直接在网页发布 Release 不会触发构建。发布步骤失败时应先检查日志，再重跑同一标签；不移动已有发布标签。
 
@@ -66,9 +66,8 @@ Release 的 source 作业从完整 Git 历史计算提交数、完整 SHA 和 UT
 - `wildstring-X.Y.Z-release.apk`：固定签名、R8 优化、无内置测试曲库的 Android 安装包。
 - `wildstring-X.Y.Z-mapping.txt`：对应正式包的 R8 混淆映射，用于还原崩溃堆栈。
 - `wildstring-web-vX.Y.Z.zip`：Web 静态文件、LICENSE 与使用说明；运行时需要后端。
-- `wildstring-macos-X.Y.Z.dmg`（旧版为 `WildString-macOS.dmg`）：`make macos-dmg` 默认生成版本化文件名。直接调用打包脚本可传版本参数或设置 `WILDSTRING_RELEASE_VERSION`；无版本时沿用旧文件名，`MACOS_DMG_PATH` 可指定完整路径。原生 Mac 客户端最低 macOS 14；是否经过 Developer ID 签名与公证取决于 Apple secrets 配置，发布说明须明确实际状态。正式版发布且配置了 `HOMEBREW_TAP_TOKEN` 时，工作流会通过 [`scripts/generate_homebrew_cask.py`](../scripts/generate_homebrew_cask.py) 自动更新 `qingmuhy744/homebrew-tap` 的 `Casks/wildstring.rb`。
 - 数据源插件 ZIP：按各插件独立版本打包。
-- `SHA256SUMS`：APK、R8 mapping、Web ZIP、插件 ZIP、Mac DMG 与公开签名指纹文件的 SHA-256。
+- `SHA256SUMS`：APK、R8 mapping、Web ZIP、插件 ZIP 与公开签名指纹文件的 SHA-256。
 - `android-signing-certificate.sha256`：Android 发布签名的公开证书指纹。
 - `ghcr.io/qingmuhy744/wildstring:vX.Y.Z`：同时包含后端、Web 与 FFmpeg 的双架构镜像；同时发布版本标签和提交标签。正式版更新 `latest`，预发布不更新。
 

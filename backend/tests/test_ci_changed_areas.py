@@ -25,11 +25,7 @@ def decide(*files: str) -> tuple[bool, bool]:
     [
         ("frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastScreen.kt",),
         ("frontend/android/app/src/main/res/values/strings.xml", "CHANGELOG.md"),
-        (
-            "frontend/ios/WildString/PodcastsView.swift",
-            "frontend/macos/WildStringMac/MacPodcasts.swift",
-        ),
-        ("frontend/apple-shared/ServerRoutesEditor.swift", "README.md", "README.en.md"),
+        ("README.md", "README.en.md"),
         ("docs/releases/v0.8.16.md", "contracts/podcast-queue.md", "DESIGN.md"),
         (".github/workflows/android.yml",),
         (".github/pull_request_template.md",),
@@ -89,9 +85,8 @@ def android(*files: str) -> bool:
     [
         ("docs/releases/v0.8.16.md", "contracts/podcast-queue.md", "DESIGN.md", "AGENTS.md"),
         ("frontend/web/src/App.tsx", "frontend/web/tests/podcast-player.spec.ts"),
-        ("frontend/ios/WildString/PodcastsView.swift", "frontend/apple-shared/x.swift"),
         ("scripts/check_i18n_keys.py", ".github/workflows/ci.yml", ".pre-commit-config.yaml"),
-        (".github/workflows/macos.yml", ".github/pull_request_template.md"),
+        (".github/pull_request_template.md",),
     ],
 )
 def test_changes_outside_android_inputs_skip_the_android_build(files):
@@ -134,8 +129,6 @@ def test_an_unreadable_diff_runs_everything(monkeypatch, capsys):
         "web=true",
         "android=true",
         "container=true",
-        "macos=true",
-        "ios=true",
     ]
 
 
@@ -143,14 +136,11 @@ def test_an_unreadable_diff_runs_everything(monkeypatch, capsys):
     ("path", "expected"),
     [
         ("frontend/web/package-lock.json", {"web", "container"}),
-        ("frontend/web/package.json", {"web", "container", "macos", "ios"}),
-        ("frontend/apple-shared/ServerRoutesEditor.swift", {"macos", "ios"}),
-        ("frontend/ios/WildString/Player.swift", {"ios"}),
-        ("frontend/macos/WildStringMac/Player.swift", {"macos"}),
+        ("frontend/web/package.json", {"web", "container"}),
         ("docs/releasing.md", set()),
     ],
 )
-def test_container_and_apple_scopes(monkeypatch, capsys, path, expected):
+def test_container_scopes(monkeypatch, capsys, path, expected):
     monkeypatch.setattr(areas, "changed_files", lambda base, head: [path])
     assert areas.main(["ci_changed_areas.py", "base", "head"]) == 0
     assert {
@@ -195,8 +185,6 @@ def test_the_script_reads_a_real_diff(tmp_path):
         "web=false",
         "android=true",
         "container=false",
-        "macos=false",
-        "ios=false",
     ]
     (tmp_path / "backend").mkdir()
     (tmp_path / "backend/x.py").write_text("x\n")
@@ -214,6 +202,4 @@ def test_the_script_reads_a_real_diff(tmp_path):
         "web=true",
         "android=true",
         "container=true",
-        "macos=false",
-        "ios=false",
     ]

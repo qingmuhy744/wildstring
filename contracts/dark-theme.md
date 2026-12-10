@@ -37,8 +37,8 @@
 | --- | --- | --- |
 | Android | 暗色已按规范实现并提交；2026-11-09 同轮把 `classicLightColors` 从旧橙／绿值对齐到 `DESIGN.md` §3.1 Warm Paper，并在仪器测试里新增深色发现页截图采集。**仍未做逐页截图走查**：只在一台真机看过发现页 | `ui/Appearance.kt` 的 `classicLightColors`；`ui/WildStringApp.kt` 的 `classicDarkColors`；`ui/PlaybackVisual.kt` 黑胶；`res/values/styles.xml` 窗口背景；`androidTest/.../SettingsExperienceTest.kt` |
 | Web | 已实现（2026-11-09）：令牌、散落暗色值、黑胶盘面/纹路/唱臂/枢轴、`theme-color` 全部换暖；`podcast-player.spec.ts` 两处旧色断言同步更新 | `src/style.css`、`src/theme.tsx`、`index.html`、`src/workspace.css`、`src/podcasts.css`、`src/completion.css`、`src/browse.css`、`src/desktop-help.css`、`src/podcast-player.css`、`src/playback-style.css`、`tests/podcast-player.spec.ts` |
-| macOS | 已实现（2026-11-09）：`MacTheme` 与 `MacRootView` 侧栏的暗色分量全量换暖；黑胶盘面、纹路、唱臂、唱头、枢轴同步 §6.7 | `WildStringMac/MacChrome.swift`、`WildStringMac/MacRootView.swift`、`WildStringMac/MacFullscreen.swift` |
-| iOS | 已实现（2026-11-09）：仅播放器自定义绘制面（背景画布、黑胶盘面/纹路/轴心）换暖；列表等系统色界面保持 iOS 原生外观，未引入令牌 | `WildString/NowPlayingView.swift` |
+| macOS | 已暂时归档（历史快照见 `archive/apple-clients`）；曾于 2026-11-09 按规范完成暗色换暖 | `WildStringMac/MacChrome.swift`、`WildStringMac/MacRootView.swift`、`WildStringMac/MacFullscreen.swift`（已归档） |
+| iOS | 已暂时归档（历史快照见 `archive/apple-clients`）；曾于 2026-11-09 完成自定义绘制面换暖 | `WildString/NowPlayingView.swift`（已归档） |
 
 例外（按约定保留）：电台节目占位封面插画（`podcasts.css` 收音机拨盘一带）与应用图标仍为旧橄榄插画色，属美术资产而非主题面，另议；`podcast-search.css` 中 `var(--muted, #9ca3af)` 等回退值在 `:root` 恒有定义、永不渲染，未改动。
 
@@ -59,7 +59,7 @@
 - 视觉：桌面与 390px 宽度，浅色与深色各一次，逐张查看截图。必看页面：电台列表、节目详情、待播列表、音乐播放器（黑胶）、播客播放器、设置、对话框与菜单、搜索框。重点检查选中胶囊、播放中行、`--accent-container` 按钮、黑胶盘面与唱臂。
 - 状态：Loading / Empty / Error / 权限不足 在暗色下可读。
 - 走通：播放、切页、返回；播放器各样式（封面、黑胶、磁带）切换。
-- 命令：Web `make test-affected-desktop`；macOS `make macos-test`；iOS `make ios-test`；Android `make android-ci`。发布前 `make ci`。
+- 命令：Web `make test-affected-desktop`；Android `make android-ci`。发布前 `make ci`。
 
 ## 7. 迁移执行记录（2026-11-09，Web/macOS/iOS）
 

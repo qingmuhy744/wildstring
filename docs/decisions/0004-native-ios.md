@@ -1,6 +1,10 @@
 # ADR 0004：iOS 原生客户端
 
-日期：2026-10-19。状态：首版技术路线已落地于 PR #50，见 [0.5.13 说明](../releases/v0.5.13.md)；最低系统 iOS 17。下文保留选型背景，真机、签名与分发须分别验收；当前工程和命令见 [iOS README](../../frontend/ios/README.md)。
+状态：已归档，不代表现行实现。
+归档原因：维护精力有限且 Apple Developer Program（ADP）注册受阻，原生 iOS 与 macOS 客户端已暂时归档（历史代码快照见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)），优先专注 Web 与 Android 体验。
+现行入口：[产品范围](../product/scope.md)
+
+日期：2026-10-19。首版技术路线曾落地于 PR #50，见 [0.5.13 说明](../releases/v0.5.13.md)；最低系统 iOS 17。下文保留当时选型背景，相关代码已随归档标签冻结。
 
 ## 决策
 
