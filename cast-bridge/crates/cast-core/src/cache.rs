@@ -160,17 +160,11 @@ impl BoundedAudioCache {
     }
 
     pub fn max_bytes(&self) -> usize {
-        self.inner
-            .lock()
-            .expect("cache mutex poisoned")
-            .max_bytes
+        self.inner.lock().expect("cache mutex poisoned").max_bytes
     }
 
     pub fn current_bytes(&self) -> usize {
-        self.inner
-            .lock()
-            .expect("cache mutex poisoned")
-            .used_bytes
+        self.inner.lock().expect("cache mutex poisoned").used_bytes
     }
 
     pub fn put_bytes(

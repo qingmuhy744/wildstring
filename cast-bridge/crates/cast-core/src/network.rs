@@ -56,9 +56,7 @@ pub fn select_lan_interface(
         .iter()
         .max_by_key(|iface| interface_priority(iface))
         .cloned()
-        .ok_or_else(|| {
-            CastError::Network("no non-loopback IPv4 LAN interface detected".into())
-        })
+        .ok_or_else(|| CastError::Network("no non-loopback IPv4 LAN interface detected".into()))
 }
 
 pub fn resolve_lan_interface(preferred: Option<&str>) -> Result<LanInterface, CastError> {
@@ -71,7 +69,12 @@ fn interface_priority(iface: &LanInterface) -> (u8, u8, u8, String) {
     let virtual_penalty = u8::from(!is_virtual_interface_name(name));
     let bridge_bonus = u8::from(name == "br-lan");
     let rfc1918_bonus = u8::from(is_rfc1918(iface.ip) && !iface.ip.is_link_local());
-    (virtual_penalty, rfc1918_bonus, bridge_bonus, iface.name.clone())
+    (
+        virtual_penalty,
+        rfc1918_bonus,
+        bridge_bonus,
+        iface.name.clone(),
+    )
 }
 
 fn is_virtual_interface_name(name: &str) -> bool {
@@ -120,7 +123,10 @@ pub fn parse_mount_fs_type(mounts_content: &str, target: &Path) -> Option<String
         let mp = Path::new(&decoded_mp);
         if target.starts_with(mp) {
             let depth = mp.components().count();
-            if best.as_ref().is_none_or(|(best_depth, _)| depth >= *best_depth) {
+            if best
+                .as_ref()
+                .is_none_or(|(best_depth, _)| depth >= *best_depth)
+            {
                 best = Some((depth, fs.to_string()));
             }
         }

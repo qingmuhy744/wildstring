@@ -1898,13 +1898,16 @@ dependencies = [
 name = "wildstring-cast"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "cast-core",
  "cast-dlna",
  "clap",
  "if-addrs",
  "mdns-sd",
+ "reqwest",
  "serde",
  "serde_json",
+ "socket2 0.5.10",
  "tempfile",
  "thiserror",
  "tokio",
