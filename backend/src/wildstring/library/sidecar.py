@@ -462,9 +462,12 @@ def _cleanup_artwork_blobs(
             ):
                 continue
             pending = db.execute(
-                "SELECT 1 FROM agent_drafts WHERE kind='cover' AND status='pending' "
-                "AND json_extract(payload, '$.image_sha256')=? LIMIT 1",
-                (key,),
+                "SELECT 1 FROM agent_drafts WHERE ("
+                "(kind='cover' AND status IN ('pending','approved','preview') AND json_extract(payload, '$.image_sha256')=?) "
+                "OR (kind='metadata_batch' AND status IN ('pending','approved','preview') AND json_extract(payload, '$.cover_snapshot.image_sha256')=?) "
+                "OR (kind IN ('cover','metadata_batch') AND status='applied' AND revert_values IS NOT NULL AND instr(revert_values, ?) > 0)"
+                ") LIMIT 1",
+                (key, key, key),
             ).fetchone()
             if pending is not None:
                 continue

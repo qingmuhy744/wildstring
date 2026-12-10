@@ -22,13 +22,16 @@ def check(service, actor, kind, payload):
             "source_path": item["source_path"]
         }
     body = validate(LyricsPayload, payload)
+    repository = service.repository_for(actor)
     with service.database.connect() as db:
         row = db.execute(
-            "SELECT * FROM lyric_candidates WHERE id=?", (body.candidate_id,)
+            "SELECT c.* FROM lyric_candidates c JOIN tracks t ON t.id=c.track_id "
+            "WHERE c.id=? AND t.library_id=? AND t.status='available'",
+            (body.candidate_id, repository.library_id()),
         ).fetchone()
     if row is None:
         raise HTTPException(404, "lyric_candidate_not_found")
-    record = LyricsEditor(service.repository).read(row["track_id"])
+    record = LyricsEditor(repository).read(row["track_id"])
     if (
         record["version"] != body.version
         or row["lyrics_version"] != body.version
@@ -41,7 +44,7 @@ def check(service, actor, kind, payload):
     candidate = json.loads(row["normalized"])
     return body.model_dump(), {
         "track_id": row["track_id"],
-        "title": service.repository.track(row["track_id"])["title"],
+        "title": repository.track(row["track_id"])["title"],
         "current_quality": quality(record["effective"]),
         "candidate_quality": quality(candidate),
         "provider": row["plugin_id"],
@@ -67,5 +70,8 @@ def apply(service, actor, connection, kind, payload):
         return {"item_id": item["id"], "version": item["version"], "state": item["state"]}
     body = validate(LyricsPayload, payload)
     return service.providers.sources.apply_in_transaction(
-        connection, body.candidate_id, LyricChoice(**body.model_dump(exclude={"candidate_id"}))
+        connection,
+        body.candidate_id,
+        LyricChoice(**body.model_dump(exclude={"candidate_id"})),
+        require_version=True,
     )
