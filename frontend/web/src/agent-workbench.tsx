@@ -19,6 +19,7 @@ import type {
 import {
   DiagnosticId,
   errorText,
+  formatRevertError,
   localDate,
   RefreshWorkspace,
   StateBadge,
@@ -112,7 +113,10 @@ function DraftDetail({
 }: {
   draft: AgentDraft;
   user: User;
-  onUpdated: (value: AgentDraft, kind: 'accept' | 'reject' | 'edit') => void | Promise<void>;
+  onUpdated: (
+    value: AgentDraft,
+    kind: 'accept' | 'reject' | 'edit' | 'revert',
+  ) => void | Promise<void>;
   onApplied: () => void;
   onGenerated: (draft: AgentDraft) => void;
 }) {
@@ -122,6 +126,7 @@ function DraftDetail({
     [error, setError] = useState(''),
     [ruleStale, setRuleStale] = useState(false),
     [editing, setEditing] = useState(false),
+    [confirmRevert, setConfirmRevert] = useState(false),
     [coverReady, setCoverReady] = useState(false),
     [name, setName] = useState(draft.title),
     [values, setValues] = useState<Record<string, string>>({}),
@@ -144,10 +149,30 @@ function DraftDetail({
     );
     setRuleStale(false);
     setEditing(false);
+    setConfirmRevert(false);
     setCoverReady(false);
     setError('');
     idempotency.current = eventId();
   }, [draft.id, draft.version]);
+  async function revert() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<AgentDraft>(`/agent/drafts/${draft.id}/revert`, {
+        method: 'POST',
+        body: JSON.stringify({ version: draft.version }),
+      });
+      setConfirmRevert(false);
+      onApplied();
+      notifyInboxChanged();
+      await onUpdated(result, 'revert');
+    } catch (reason) {
+      setError(formatRevertError(reason, t));
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     const controller = new AbortController();
     setTracks([]);
@@ -282,7 +307,9 @@ function DraftDetail({
               ? t('agentWorkbench.statusAppliedAuto')
               : t('agentWorkbench.statusApplied')
             : draft.status === 'reverted'
-              ? t('agentWorkbench.statusReverted')
+              ? draft.reverted_at
+                ? t('agentWorkbench.statusRevertedAt', { date: localDate(draft.reverted_at) })
+                : t('agentWorkbench.statusReverted')
               : draft.status === 'rejected'
                 ? t(
                     draft.result?.superseded_by
@@ -551,6 +578,42 @@ function DraftDetail({
                 : t('agentWorkbench.resultRecorded')}
         </p>
       )}
+      {draft.status === 'applied' &&
+        permitted &&
+        (draft.revertible ? (
+          draft.kind === 'metadata_batch' && confirmRevert ? (
+            <div className="workspace-confirm">
+              <p>{t('agentWorkbench.revertConfirmBatch')}</p>
+              <div className="workspace-actions">
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => void revert()}
+                >
+                  {busy ? t('agentWorkbench.reverting') : t('agentWorkbench.revertConfirmAction')}
+                </button>
+                <button type="button" disabled={busy} onClick={() => setConfirmRevert(false)}>
+                  {t('agentWorkbench.revertCancel')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="workspace-actions">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  draft.kind === 'metadata_batch' ? setConfirmRevert(true) : void revert()
+                }
+              >
+                {busy ? t('agentWorkbench.reverting') : t('agentWorkbench.revert')}
+              </button>
+            </div>
+          )
+        ) : (
+          <p className="muted">{t('agentWorkbench.statusNotRevertible')}</p>
+        ))}
     </article>
   );
 }
@@ -644,16 +707,20 @@ export function Drafts({
     setQueueBusy(true);
     setOffset(delta > 0 ? offset + 20 : Math.max(0, offset - 20));
   }
-  async function handleDraftUpdated(updated: AgentDraft, kind: 'accept' | 'reject' | 'edit') {
+  async function handleDraftUpdated(
+    updated: AgentDraft,
+    kind: 'accept' | 'reject' | 'edit' | 'revert',
+  ) {
     const seq = ++queueSeq.current;
     if (
       kind === 'edit' ||
+      kind === 'revert' ||
       filter !== 'pending' ||
       (updated.status !== 'applied' &&
         updated.status !== 'rejected' &&
         updated.status !== 'reverted')
     ) {
-      setQueueNotice('');
+      setQueueNotice(kind === 'revert' ? t('agentWorkbench.revertedNotice') : '');
       setSelected(updated);
       void list.reload();
       return;

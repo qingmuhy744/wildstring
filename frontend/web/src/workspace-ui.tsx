@@ -1,6 +1,7 @@
 import { copyTextToClipboard } from './clipboard';
 import { HelpText } from './desktop-help';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import i18n from './i18n';
 import { hints, stateHelp } from './help-content';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -14,6 +15,21 @@ export const localDate = (value: string | number | null | undefined) => {
 };
 export const errorText = (reason: unknown) =>
   reason instanceof Error ? reason.message : i18n.t('common.actionError');
+export const formatRevertError = (reason: unknown, t: TFunction): string => {
+  if (
+    reason instanceof ApiError &&
+    reason.code === 'draft_revert_conflict' &&
+    reason.detail &&
+    typeof reason.detail === 'object'
+  ) {
+    const conflicts = (reason.detail as { conflicts?: unknown }).conflicts;
+    if (Array.isArray(conflicts) && conflicts.length > 0) {
+      const base = `${t('errors.draft_revert_conflict')} ${t('agentWorkbench.conflictAffectedCount', { count: conflicts.length })}`;
+      return reason.traceId ? t('api.withDiagnostic', { message: base, id: reason.traceId }) : base;
+    }
+  }
+  return errorText(reason);
+};
 
 export function useWorkspaceResource<T>(path: string | null, pollMs = 0) {
   const [value, setValue] = useState<T | null>(null);

@@ -1559,6 +1559,11 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                   <Notifications
                     inbox={inbox}
                     onOpen={openNotificationAction}
+                    onChanged={() => {
+                      refreshLibrary();
+                      setCollectionRevision((value) => value + 1);
+                      void inbox.refresh();
+                    }}
                     onClose={() => {
                       setNotificationsOpen(false);
                       notificationTriggerRef.current?.focus();

@@ -2,11 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
-import type { AgentNotification, NotificationAction, NotificationPage } from './agent-api';
+import type {
+  AgentDraft,
+  AgentNotification,
+  NotificationAction,
+  NotificationPage,
+} from './agent-api';
 import { Icon } from './icons';
 import {
   DiagnosticId,
   errorText,
+  formatRevertError,
   localDate,
   RefreshWorkspace,
   WorkspaceNotice,
@@ -273,20 +279,133 @@ export function useNotifications(userId: string) {
   return { items, unread, busy, error, unsupported, refresh, read, watermark };
 }
 export type NotificationInbox = ReturnType<typeof useNotifications>;
+const MAX_REVERT_BATCH = 50;
+
+type NotificationEntry =
+  | { kind: 'single'; key: string; item: AgentNotification }
+  | {
+      kind: 'group';
+      key: string;
+      traceId: string;
+      items: AgentNotification[];
+      draftIds: string[];
+    };
+
+function isRevertibleAppliedNotice(item: AgentNotification): boolean {
+  return (
+    item.event_type === 'draft.applied' &&
+    item.draft_status === 'applied' &&
+    item.draft_revertible === true &&
+    Boolean(item.draft_id)
+  );
+}
+
+function groupNotificationEntries(items: AgentNotification[]): NotificationEntry[] {
+  const byTrace = new Map<string, AgentNotification[]>();
+  for (const item of items) {
+    if (!isRevertibleAppliedNotice(item) || !item.trace_id) continue;
+    const list = byTrace.get(item.trace_id) || [];
+    if (!list.some((existing) => existing.draft_id === item.draft_id)) {
+      list.push(item);
+      byTrace.set(item.trace_id, list);
+    }
+  }
+  const chunkByFirstId = new Map<string, { chunkIndex: number; items: AgentNotification[] }>();
+  const groupedIds = new Set<string>();
+  for (const [, list] of byTrace) {
+    if (list.length < 2) continue;
+    for (let i = 0, chunkIndex = 0; i < list.length; i += MAX_REVERT_BATCH, chunkIndex++) {
+      const slice = list.slice(i, i + MAX_REVERT_BATCH);
+      if (slice.length < 2) continue;
+      chunkByFirstId.set(slice[0].id, { chunkIndex, items: slice });
+      for (const member of slice) groupedIds.add(member.id);
+    }
+  }
+  const entries: NotificationEntry[] = [];
+  for (const item of items) {
+    const chunk = chunkByFirstId.get(item.id);
+    if (chunk) {
+      entries.push({
+        kind: 'group',
+        key: `group:${item.trace_id}:${chunk.chunkIndex}`,
+        traceId: item.trace_id!,
+        items: chunk.items,
+        draftIds: chunk.items.map((member) => member.draft_id!),
+      });
+    } else if (!groupedIds.has(item.id)) {
+      entries.push({ kind: 'single', key: item.id, item });
+    }
+  }
+  return entries;
+}
+
 export function Notifications({
   inbox,
   onOpen,
   onClose,
+  onChanged,
 }: {
   inbox: NotificationInbox;
   onOpen: (action: NotificationAction) => void;
   onClose?: () => void;
+  onChanged?: () => void;
 }) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState('unread');
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [confirmKey, setConfirmKey] = useState<string | null>(null);
+  const [actionError, setActionError] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
   const visible = inbox.items.filter((item) =>
     filter === 'unread' ? !item.read_at : filter === 'read' ? !!item.read_at : true,
   );
+  const entries = groupNotificationEntries(visible);
+  function selectFilter(next: string) {
+    setFilter(next);
+    setConfirmKey(null);
+    setActionError('');
+    setActionNotice('');
+  }
+  async function runSingleRevert(item: AgentNotification) {
+    if (busyKey !== null || !item.draft_id || typeof item.draft_version !== 'number') return;
+    setBusyKey(item.id);
+    setActionError('');
+    setActionNotice('');
+    try {
+      await api<AgentDraft>(`/agent/drafts/${encodeURIComponent(item.draft_id)}/revert`, {
+        method: 'POST',
+        body: JSON.stringify({ version: item.draft_version }),
+      });
+      setConfirmKey(null);
+      setActionNotice(t('notificationsPage.revertedNotice'));
+      await inbox.refresh(true);
+      onChanged?.();
+    } catch (reason) {
+      setActionError(formatRevertError(reason, t));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+  async function runBatchRevert(group: Extract<NotificationEntry, { kind: 'group' }>) {
+    if (busyKey !== null) return;
+    setBusyKey(group.key);
+    setActionError('');
+    setActionNotice('');
+    try {
+      await api<{ reverted_ids: string[]; items: AgentDraft[] }>('/agent/drafts/revert-batch', {
+        method: 'POST',
+        body: JSON.stringify({ draft_ids: group.draftIds }),
+      });
+      setConfirmKey(null);
+      setActionNotice(t('notificationsPage.revertedBatchNotice', { count: group.draftIds.length }));
+      await inbox.refresh(true);
+      onChanged?.();
+    } catch (reason) {
+      setActionError(formatRevertError(reason, t));
+    } finally {
+      setBusyKey(null);
+    }
+  }
   return (
     <section
       id="notification-popover"
@@ -309,7 +428,11 @@ export function Notifications({
           )}
         </div>
       </header>
-      <WorkspaceNotice error={inbox.error} unavailable={inbox.unsupported} />
+      <WorkspaceNotice
+        error={actionError || inbox.error}
+        notice={actionNotice}
+        unavailable={inbox.unsupported}
+      />
       {!inbox.unsupported && (
         <>
           <div className="notification-popover-toolbar">
@@ -321,21 +444,21 @@ export function Notifications({
               <button
                 type="button"
                 aria-pressed={filter === 'unread'}
-                onClick={() => setFilter('unread')}
+                onClick={() => selectFilter('unread')}
               >
                 {t('notificationsPage.tabUnread', { count: inbox.unread })}
               </button>
               <button
                 type="button"
                 aria-pressed={filter === 'read'}
-                onClick={() => setFilter('read')}
+                onClick={() => selectFilter('read')}
               >
                 {t('notificationsPage.tabRead')}
               </button>
               <button
                 type="button"
                 aria-pressed={filter === 'all'}
-                onClick={() => setFilter('all')}
+                onClick={() => selectFilter('all')}
               >
                 {t('notificationsPage.tabAll')}
               </button>
@@ -351,7 +474,7 @@ export function Notifications({
             </button>
           </div>
           <div className="notification-popover-body">
-            {!visible.length && (
+            {!entries.length && (
               <p className="workspace-empty" role="status">
                 {inbox.busy
                   ? t('notificationsPage.loading')
@@ -362,8 +485,122 @@ export function Notifications({
                       : t('notificationsPage.emptyAll')}
               </p>
             )}
-            {visible.map((item) => {
+            {entries.map((entry) => {
+              if (entry.kind === 'group') {
+                const first = entry.items[0];
+                const unreadIds = entry.items.filter((n) => !n.read_at).map((n) => n.id);
+                const hasUnread = unreadIds.length > 0;
+                const confirming = confirmKey === entry.key;
+                const busy = busyKey === entry.key;
+                const severity = entry.items.some((n) => n.severity === 'error')
+                  ? 'error'
+                  : entry.items.some((n) => n.severity === 'warning')
+                    ? 'warning'
+                    : 'info';
+                return (
+                  <article className="notification-row" key={entry.key}>
+                    <span
+                      className={`notification-dot ${hasUnread ? 'unread' : ''}`}
+                      aria-label={
+                        hasUnread
+                          ? t('notificationsPage.dotUnread')
+                          : t('notificationsPage.dotRead')
+                      }
+                    />
+                    <div className="notification-row-content">
+                      <div className="notification-row-head">
+                        <h3>
+                          {t('notificationsPage.batchAppliedTitle', {
+                            count: entry.draftIds.length,
+                          })}
+                        </h3>
+                        <span className="workspace-badge notification-status state-applied">
+                          {t('notificationsPage.draftStatusApplied')}
+                        </span>
+                      </div>
+                      <ul className="notification-group-list">
+                        {entry.items.slice(0, 3).map((member) => (
+                          <li key={member.id}>{localizeNotificationSummary(t, member.summary)}</li>
+                        ))}
+                        {entry.items.length > 3 && (
+                          <li className="muted">
+                            {t('notificationsPage.batchAppliedMore', {
+                              count: entry.items.length - 3,
+                            })}
+                          </li>
+                        )}
+                      </ul>
+                      <small>
+                        {localDate(first.created_at)} ·{' '}
+                        {severity === 'error'
+                          ? t('notificationsPage.severityError')
+                          : severity === 'warning'
+                            ? t('notificationsPage.severityWarning')
+                            : t('notificationsPage.severityInfo')}
+                      </small>
+                      <DiagnosticId id={entry.traceId} />
+                      <div className="workspace-actions notification-row-actions">
+                        {!confirming && (
+                          <button
+                            type="button"
+                            disabled={busyKey !== null}
+                            onClick={() => {
+                              setActionError('');
+                              setActionNotice('');
+                              setConfirmKey(entry.key);
+                            }}
+                          >
+                            {t('notificationsPage.revertAll')}
+                          </button>
+                        )}
+                        {hasUnread && (
+                          <button
+                            type="button"
+                            disabled={busyKey !== null || inbox.busy}
+                            onClick={() => void inbox.read(unreadIds)}
+                          >
+                            {t('notificationsPage.markRead')}
+                          </button>
+                        )}
+                      </div>
+                      {confirming && (
+                        <div className="notification-confirm">
+                          <p>
+                            {t('notificationsPage.revertAllConfirm', {
+                              count: entry.draftIds.length,
+                            })}
+                          </p>
+                          <div className="workspace-actions notification-row-actions">
+                            <button
+                              type="button"
+                              className="danger"
+                              disabled={busyKey !== null}
+                              onClick={() => void runBatchRevert(entry)}
+                            >
+                              {busy
+                                ? t('agentWorkbench.reverting')
+                                : t('agentWorkbench.revertConfirmAction')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyKey !== null}
+                              onClick={() => setConfirmKey(null)}
+                            >
+                              {t('agentWorkbench.revertCancel')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              }
+              const item = entry.item;
               const draftStatus = item.draft_id ? localizeDraftStatus(t, item.draft_status) : '';
+              const canRevertOne =
+                isRevertibleAppliedNotice(item) && typeof item.draft_version === 'number';
+              const confirmingOne = canRevertOne && confirmKey === item.id;
+              const busyOne = busyKey === item.id;
               return (
                 <article className="notification-row" key={item.id}>
                   <span
@@ -398,6 +635,7 @@ export function Notifications({
                     {(Boolean(item.actions?.length) ||
                       Boolean(item.draft_id) ||
                       Boolean(item.task_id) ||
+                      canRevertOne ||
                       !item.read_at) && (
                       <div className="workspace-actions notification-row-actions">
                         {(item.actions || []).map((action) => (
@@ -443,6 +681,25 @@ export function Notifications({
                             {t('notificationsPage.viewTask')}
                           </button>
                         )}
+                        {canRevertOne && !confirmingOne && (
+                          <button
+                            type="button"
+                            disabled={busyKey !== null}
+                            onClick={() => {
+                              setActionError('');
+                              setActionNotice('');
+                              if (item.draft_kind === 'metadata_batch') {
+                                setConfirmKey(item.id);
+                              } else {
+                                void runSingleRevert(item);
+                              }
+                            }}
+                          >
+                            {busyOne
+                              ? t('agentWorkbench.reverting')
+                              : t('notificationsPage.revertOne')}
+                          </button>
+                        )}
                         {!item.read_at && (
                           <button
                             type="button"
@@ -454,6 +711,30 @@ export function Notifications({
                             {t('notificationsPage.markRead')}
                           </button>
                         )}
+                      </div>
+                    )}
+                    {confirmingOne && (
+                      <div className="notification-confirm">
+                        <p>{t('agentWorkbench.revertConfirmBatch')}</p>
+                        <div className="workspace-actions notification-row-actions">
+                          <button
+                            type="button"
+                            className="danger"
+                            disabled={busyKey !== null}
+                            onClick={() => void runSingleRevert(item)}
+                          >
+                            {busyOne
+                              ? t('agentWorkbench.reverting')
+                              : t('agentWorkbench.revertConfirmAction')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey !== null}
+                            onClick={() => setConfirmKey(null)}
+                          >
+                            {t('agentWorkbench.revertCancel')}
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
