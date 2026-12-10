@@ -75,9 +75,16 @@ def server_icons() -> list[Icon]:
 
 
 class BridgeError(Exception):
-    def __init__(self, code: str, *, issues: list[dict] | None = None):
+    def __init__(
+        self,
+        code: str,
+        *,
+        issues: list[dict] | None = None,
+        conflicts: list[dict] | None = None,
+    ):
         super().__init__(code)
         self.issues = issues
+        self.conflicts = conflicts
 
 
 class BridgeProtocol(ABC):
@@ -147,8 +154,12 @@ class BridgeProtocol(ABC):
                 )
                 return CallToolResult(content=content, structured_content=result)
             except BridgeError as error:
-                if error.issues:
-                    payload = {"error": str(error), "issues": error.issues}
+                if error.issues or error.conflicts:
+                    payload: dict = {"error": str(error)}
+                    if error.issues:
+                        payload["issues"] = error.issues
+                    if error.conflicts:
+                        payload["conflicts"] = error.conflicts
                     return CallToolResult(
                         content=[
                             TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
@@ -260,16 +271,22 @@ class Bridge(BridgeProtocol):
             return result
         except HTTPError as error:
             code = "tool_request_failed"
+            conflicts = None
             try:
                 raw = error.read(4097)
                 detail = json.loads(raw).get("detail") if len(raw) <= 4096 else None
+                if isinstance(detail, dict):
+                    maybe_conflicts = detail.get("conflicts")
+                    if isinstance(maybe_conflicts, list):
+                        conflicts = maybe_conflicts
+                    detail = detail.get("code")
                 if isinstance(detail, str) and re.fullmatch(r"[a-z0-9_]{1,100}", detail):
                     code = detail
             except (ValueError, OSError, AttributeError):
                 code = "tool_request_failed"
             finally:
                 error.close()
-            raise BridgeError(code) from None
+            raise BridgeError(code, conflicts=conflicts) from None
         except (OutboundError, OSError, ValueError, AttributeError) as error:
             raise BridgeError(
                 error.code if isinstance(error, OutboundError) else "invalid_server_response"

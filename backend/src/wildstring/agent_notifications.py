@@ -169,9 +169,14 @@ class Notifications:
             "UPDATE agent_notifications SET changed_seq=? WHERE id=?", (change, identity)
         )
 
-    def settle_draft_notifications(self, connection, draft_id, *, stamp=None):
-        """Auto-read pending notifications and bump change sequences when a draft settles."""
+    def settle_draft_notifications(
+        self, connection, draft_id, *, stamp=None, mark_applied_read=False
+    ):
+        """Auto-read pending (and optionally applied) notifications and bump change sequences."""
         resolved_at = stamp or now()
+        target_kinds = (
+            {"draft.pending", "draft.applied"} if mark_applied_read else {"draft.pending"}
+        )
         rows = connection.execute(
             """SELECT n.id,n.user_id,n.read_at,e.kind
                FROM agent_notifications n
@@ -180,7 +185,7 @@ class Notifications:
             (draft_id,),
         ).fetchall()
         for row in rows:
-            if row["kind"] == "draft.pending" and row["read_at"] is None:
+            if row["kind"] in target_kinds and row["read_at"] is None:
                 connection.execute(
                     "UPDATE agent_notifications SET read_at=?,version=version+1 WHERE id=?",
                     (resolved_at, row["id"]),

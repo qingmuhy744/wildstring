@@ -1,0 +1,1088 @@
+"""Tests for schema 71, atomic draft revert, session batch revert, and gated MCP revert_draft."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from conftest import seed_test_music_library
+from fastapi.testclient import TestClient
+from test_assets import image, put_lyrics
+from test_cover_preview import suggestion
+from test_mcp_http import rpc
+from test_mcp_music import BASE, create_token, result, tool
+from test_metadata_review import seed as seed_review
+from test_personal_library import HEADERS, music
+from test_source_plugins import BASE as PLUGINS
+from test_source_plugins import package
+
+from wildstring.agent_platform import AgentPlatform
+from wildstring.agent_schema import migrate_draft_revert
+from wildstring.database import SCHEMA_VERSION
+from wildstring.library.artwork import CoverSelections
+from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
+from wildstring.library.lyric_edits import LyricsEditor, LyricsUpdate
+from wildstring.library.playlists import PlaylistStore
+from wildstring.library.scanner import scan_library
+from wildstring.management import Management
+from wildstring.providers import Providers
+
+
+def _approve_and_apply(api, draft, key_prefix="revert-apply"):
+    if draft["status"] == "pending":
+        app_res = api.post(
+            BASE + f"/drafts/{draft['id']}/approve",
+            headers=HEADERS,
+            json={
+                "version": draft["version"],
+                **(
+                    {"preview_digest": draft["preview_digest"]}
+                    if draft.get("preview_digest")
+                    else {}
+                ),
+            },
+        )
+        assert app_res.status_code == 200, app_res.text
+        draft = app_res.json()
+    res = api.post(
+        BASE + f"/drafts/{draft['id']}/apply",
+        headers=HEADERS,
+        json={
+            "version": draft["version"],
+            "idempotency_key": f"{key_prefix}-{draft['id']}",
+            **({"preview_digest": draft["preview_digest"]} if draft.get("preview_digest") else {}),
+        },
+    )
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_schema_70_to_71_migration_idempotent(tmp_path):
+    db_file = tmp_path / "wildstring.sqlite3"
+    with sqlite3.connect(db_file) as conn:
+        conn.executescript(
+            """
+            PRAGMA user_version = 70;
+            CREATE TABLE agent_drafts (
+                id TEXT PRIMARY KEY, user_id TEXT NOT NULL, library_id TEXT,
+                kind TEXT NOT NULL, title TEXT NOT NULL, payload TEXT NOT NULL,
+                evidence TEXT NOT NULL, before_values TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending', version INTEGER NOT NULL DEFAULT 1,
+                approved_version INTEGER, approved_by TEXT, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL, result TEXT, idempotency_key TEXT, trace_id TEXT NOT NULL
+            );
+            """
+        )
+        migrate_draft_revert(conn)
+        migrate_draft_revert(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 71
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_drafts)")}
+        assert {"revert_values", "reverted_at"} <= cols
+
+
+def test_revert_metadata_restores_empty_and_prior_overrides_and_terminal_guards(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    music(settings, "track-a.flac", ["Alpha"], ["Alpha"], album="Album A", number=1)
+    music(settings, "track-b.flac", ["Beta"], ["Beta"], album="Album B", number=2)
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        editor = MetadataEditor(service.repository)
+
+        # Case 1: Empty overrides before apply -> reverted back to {}
+        tracks = result(api, token, "search_tracks")["items"]
+        ta = next(t for t in tracks if t["title"] == "track-a.flac")
+        tb = next(t for t in tracks if t["title"] == "track-b.flac")
+
+        d1 = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata",
+                "title": "Set album A",
+                "payload": {
+                    "track_id": ta["id"],
+                    "metadata_version": 1,
+                    "overrides": {"album": "Album A Updated", "description": "added"},
+                },
+            },
+        )
+        a1 = _approve_and_apply(api, d1)
+        assert a1["status"] == "applied"
+        assert a1["revertible"] is True
+        assert a1["reverted_at"] is None
+        assert "revert_values" not in a1
+        assert editor.read(ta["id"])["effective"]["album"] == "Album A Updated"
+
+        # Case 2: Prior overrides preserved and reverted accurately
+        editor.save(
+            tb["id"],
+            MetadataUpdate(
+                version=1, overrides=Overrides(album="Prior B", composers=["Orig Composer"])
+            ),
+        )
+        d2 = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata",
+                "title": "Overwrite B",
+                "payload": {
+                    "track_id": tb["id"],
+                    "metadata_version": 2,
+                    "overrides": {"album": "New B", "description": "temp"},
+                },
+            },
+        )
+        a2 = _approve_and_apply(api, d2)
+        assert editor.read(tb["id"])["overrides"] == {
+            "album": "New B",
+            "composers": ["Orig Composer"],
+            "description": "temp",
+        }
+
+        # External edit causes 409 draft_revert_conflict and preserves state
+        editor.save(
+            tb["id"],
+            MetadataUpdate(version=3, overrides=Overrides(album="Manual Drift")),
+            source="manual",
+        )
+        conflict = api.post(
+            BASE + f"/drafts/{a2['id']}/revert",
+            headers=HEADERS,
+            json={"version": a2["version"]},
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"]["code"] == "draft_revert_conflict"
+        assert conflict.json()["detail"]["conflicts"][0]["object_id"] == tb["id"]
+        assert editor.read(tb["id"])["overrides"]["album"] == "Manual Drift"
+
+        # Revert d1 cleanly -> restores empty {}
+        rev1 = api.post(
+            BASE + f"/drafts/{a1['id']}/revert",
+            headers=HEADERS,
+            json={"version": a1["version"]},
+        )
+        assert rev1.status_code == 200, rev1.text
+        rev1_body = rev1.json()
+        assert rev1_body["status"] == "reverted"
+        assert rev1_body["revertible"] is False
+        assert rev1_body["reverted_at"] is not None
+        assert rev1_body["version"] == a1["version"] + 1
+        assert editor.read(ta["id"])["overrides"] == {}
+        assert editor.read(ta["id"])["effective"]["album"] == "Album A"
+        assert editor.read(ta["id"])["version"] == 3
+
+        # Terminal reverted state cannot be patched, approved, rejected, applied, or re-reverted
+        assert (
+            api.patch(
+                BASE + f"/drafts/{a1['id']}",
+                headers=HEADERS,
+                json={"version": rev1_body["version"], "title": "Nope"},
+            ).status_code
+            == 409
+        )
+        assert (
+            api.post(
+                BASE + f"/drafts/{a1['id']}/approve",
+                headers=HEADERS,
+                json={"version": rev1_body["version"]},
+            ).status_code
+            == 409
+        )
+        assert (
+            api.post(
+                BASE + f"/drafts/{a1['id']}/reject",
+                headers=HEADERS,
+                json={"version": rev1_body["version"]},
+            ).status_code
+            == 409
+        )
+        reapply = api.post(
+            BASE + f"/drafts/{a1['id']}/apply",
+            headers=HEADERS,
+            json={"version": rev1_body["version"], "idempotency_key": "reapply-key-1"},
+        )
+        assert reapply.status_code == 409 and reapply.json()["detail"] == "draft_already_reverted"
+        rerevert_stale = api.post(
+            BASE + f"/drafts/{a1['id']}/revert",
+            headers=HEADERS,
+            json={"version": a1["version"]},
+        )
+        assert (
+            rerevert_stale.status_code == 409
+            and rerevert_stale.json()["detail"] == "draft_already_reverted"
+        )
+
+        # Filtered history & reverted status listing includes reverted drafts
+        hist = api.get(BASE + "/drafts", params={"status": "history"}).json()
+        assert any(
+            item["id"] == a1["id"] and item["status"] == "reverted" for item in hist["items"]
+        )
+        revs = result(api, token, "list_drafts", {"status": "reverted"})
+        assert revs["total"] == 1 and revs["items"][0]["id"] == a1["id"]
+        assert revs["items"][0]["revertible"] is False
+
+
+def test_revert_metadata_batch_and_linked_cover_child_draft(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    for n in (1, 2):
+        music(settings, f"batch-{n}.flac", ["Artist"], ["Artist"], album="Batch", number=n)
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        review = seed_review(api, service)
+        items = review["items"]
+        monkeypatch.setattr(service.providers, "request", lambda *args, **kwargs: image("red"))
+        cover = api.post(
+            BASE + "/metadata-review/cover",
+            headers=HEADERS,
+            json={
+                "kind": "cover",
+                "title": "Cover preview",
+                "payload": {
+                    "suggestion_id": items[0]["suggestions"][0]["id"],
+                    "metadata_version": items[0]["metadata_version"],
+                    "targets": [
+                        {"track_id": item["id"], "metadata_version": item["metadata_version"]}
+                        for item in items
+                    ],
+                },
+            },
+        ).json()
+        chosen = {
+            "idempotency_key": "batch-with-cover-1",
+            "cover_draft_id": cover["id"],
+            "items": [
+                {
+                    "track_id": item["id"],
+                    "suggestion_id": item["suggestions"][0]["id"],
+                    "metadata_version": item["metadata_version"],
+                    "candidate_digest": item["suggestions"][0]["candidate_digest"],
+                    "fields": ["genres"],
+                }
+                for item in items
+            ],
+        }
+        applied = api.post(BASE + "/metadata-review/accept", headers=HEADERS, json=chosen)
+        assert applied.status_code == 200, applied.text
+        parent = applied.json()["draft"]
+        assert parent["revertible"] is True
+
+        # Child cover draft cannot be reverted independently
+        child_before = api.get(BASE + f"/drafts/{cover['id']}", headers=HEADERS).json()
+        assert child_before["status"] == "applied" and child_before["revertible"] is False
+        assert (
+            api.post(
+                BASE + f"/drafts/{cover['id']}/revert",
+                headers=HEADERS,
+                json={"version": child_before["version"]},
+            ).status_code
+            == 409
+        )
+
+        # Revert parent metadata_batch -> restores metadata + cover AND transitions child to reverted
+        rev = api.post(
+            BASE + f"/drafts/{parent['id']}/revert",
+            headers=HEADERS,
+            json={"version": parent["version"]},
+        )
+        assert rev.status_code == 200, rev.text
+        assert rev.json()["status"] == "reverted"
+        child_after = api.get(BASE + f"/drafts/{cover['id']}", headers=HEADERS).json()
+        assert child_after["status"] == "reverted"
+        assert child_after["reverted_at"] is not None
+        editor = MetadataEditor(service.repository)
+        for item in items:
+            assert editor.read(item["id"])["overrides"] == {}
+            assert editor.read(item["id"])["version"] == 3
+        with service.database.connect() as db:
+            assert db.execute("SELECT count(*) FROM artwork_choices").fetchone()[0] == 0
+            assert all(r[0] == 0 for r in db.execute("SELECT has_cover FROM tracks"))
+            audits = db.execute("SELECT action FROM agent_audit WHERE action='revert'").fetchall()
+            assert len(audits) == 3  # 2 tracks + child cover draft
+
+
+def test_revert_cover_absent_present_and_missing_snapshot(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    music(settings, "cover-track.flac", ["Band"], ["Band"])
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        monkeypatch.setattr(service.providers, "cover_data", lambda _url: (image("blue"), b"thumb"))
+        _, track_obj, cand, _ = suggestion(api)
+        selections = CoverSelections(service.providers)
+
+        # Initially has no cover -> apply cover -> revert removes artwork_choices & has_cover=0
+        d1 = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Cover 1",
+                "payload": {"suggestion_id": cand["id"], "metadata_version": 1},
+            },
+        )
+        a1 = _approve_and_apply(api, d1, "cov-1")
+        with service.database.connect() as db:
+            assert db.execute("SELECT has_cover FROM tracks").fetchone()[0] == 1
+        r1 = api.post(
+            BASE + f"/drafts/{a1['id']}/revert",
+            headers=HEADERS,
+            json={"version": a1["version"]},
+        )
+        assert r1.status_code == 200, r1.text
+        with service.database.connect() as db:
+            assert db.execute("SELECT count(*) FROM artwork_choices").fetchone()[0] == 0
+            assert db.execute("SELECT has_cover FROM tracks").fetchone()[0] == 0
+
+        # Track starts with existing chosen cover green -> draft replaces with blue
+        green_bytes = image("green")
+        green_sha = selections.store(green_bytes)
+        track_id = track_obj["id"]
+        with service.database.connect(write=True) as db:
+            db.execute(
+                "INSERT INTO artwork_choices(track_id,filename,source_url,mode) VALUES (?,?,?,?)",
+                (track_id, green_sha, "https://example.com/green.jpg", "chosen"),
+            )
+            db.execute("UPDATE tracks SET has_cover=1 WHERE id=?", (track_id,))
+        service.providers.enqueue([track_id])
+        service.providers.step()
+        all_suggs = api.get(f"/api/v1/manage/providers/tracks/{track_id}").json()["suggestions"]
+        cand2 = next(s for s in all_suggs if s["metadata_version"] == 3)
+        d2 = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Cover 2",
+                "payload": {"suggestion_id": cand2["id"], "metadata_version": 3},
+            },
+        )
+        a2 = _approve_and_apply(api, d2, "cov-2")
+
+        # Deleting old artwork snapshot returns 409 cover_snapshot_unavailable without partial changes
+        old_file = selections.folder / green_sha
+        old_file.unlink()
+        missing = api.post(
+            BASE + f"/drafts/{a2['id']}/revert",
+            headers=HEADERS,
+            json={"version": a2["version"]},
+        )
+        assert (
+            missing.status_code == 409 and missing.json()["detail"] == "cover_snapshot_unavailable"
+        )
+        assert api.get(BASE + f"/drafts/{a2['id']}").json()["status"] == "applied"
+
+        # Restore file -> revert succeeds and restores green_sha
+        old_file.write_bytes(green_bytes)
+        r2 = api.post(
+            BASE + f"/drafts/{a2['id']}/revert",
+            headers=HEADERS,
+            json={"version": a2["version"]},
+        )
+        assert r2.status_code == 200, r2.text
+        with service.database.connect() as db:
+            assert (
+                db.execute(
+                    "SELECT filename FROM artwork_choices WHERE track_id=?", (track_id,)
+                ).fetchone()[0]
+                == green_sha
+            )
+
+
+def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(Management, "start", lambda self: None)
+    path_a = music(settings, "lyric-a.flac", ["Band"], ["Band"])
+    music(settings, "lyric-b.flac", ["Band"], ["Band"])
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        assert api.post(PLUGINS + "/import", headers=HEADERS, content=package()).status_code == 200
+        assert (
+            api.put(
+                PLUGINS + "/fixture-source", headers=HEADERS, json={"version": 1, "enabled": True}
+            ).status_code
+            == 200
+        )
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        tracks = result(api, token, "search_tracks")["items"]
+        ta = next(t for t in tracks if t["title"] == "lyric-a.flac")
+        tb = next(t for t in tracks if t["title"] == "lyric-b.flac")
+
+        # Existing lyrics on track B before draft
+        le = LyricsEditor(service.repository)
+        b_info = le.read(tb["id"])
+        le.save(
+            tb["id"],
+            LyricsUpdate(
+                version=b_info["version"],
+                file_version=b_info["file_version"],
+                text="[00:01.00]Original B",
+            ),
+        )
+
+        for track in (ta, tb):
+            result(api, token, "request_lyrics_lookup", {"track_id": track["id"]})
+            assert api.app.state.providers.sources.step()
+
+        cand_a = result(api, token, "get_lyric_candidates", {"track_id": ta["id"]})["items"][0]
+        cand_b = result(api, token, "get_lyric_candidates", {"track_id": tb["id"]})["items"][0]
+
+        da = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "lyrics",
+                    "title": "Lyrics A",
+                    "payload": {
+                        "candidate_id": cand_a["id"],
+                        "version": cand_a["lyrics_version"],
+                        "file_version": cand_a["file_version"],
+                        "offset_ms": 0,
+                    },
+                },
+            ),
+            "lyr-a",
+        )
+        db_draft = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "lyrics",
+                    "title": "Lyrics B",
+                    "payload": {
+                        "candidate_id": cand_b["id"],
+                        "version": cand_b["lyrics_version"],
+                        "file_version": cand_b["file_version"],
+                        "offset_ms": 0,
+                    },
+                },
+            ),
+            "lyr-b",
+        )
+
+        # MCP cannot revert lyrics drafts (403 draft_revert_session_required)
+        mcp_res = tool(api, token, "revert_draft", {"draft_id": da["id"], "version": da["version"]})
+        assert (
+            mcp_res.status_code == 403
+            and mcp_res.json()["detail"] == "draft_revert_session_required"
+        )
+
+        # Session revert on B restores prior user text & bumps version
+        rev_b = api.post(
+            BASE + f"/drafts/{db_draft['id']}/revert",
+            headers=HEADERS,
+            json={"version": db_draft["version"]},
+        )
+        assert rev_b.status_code == 200, rev_b.text
+        b_after = le.read(tb["id"])
+        assert b_after["override"] == "[00:01.00]Original B"
+        assert b_after["version"] == 4
+
+        # Modifying underlying audio lyrics triggers 409 lyrics_file_changed
+        put_lyrics(path_a, "[00:05.00]Modified source file")
+        scan_library(settings)
+        file_changed = api.post(
+            BASE + f"/drafts/{da['id']}/revert",
+            headers=HEADERS,
+            json={"version": da["version"]},
+        )
+        assert (
+            file_changed.status_code == 409
+            and file_changed.json()["detail"] == "lyrics_file_changed"
+        )
+
+        # Verify existed=False revert on fresh track clears override monotonically (version 1 -> 2 -> 3)
+        path_c = music(settings, "lyric-c.flac", ["Band"], ["Band"])
+        scan_library(settings)
+        tc = next(
+            t
+            for t in result(api, token, "search_tracks")["items"]
+            if t["id"] not in {ta["id"], tb["id"]}
+        )
+        result(api, token, "request_lyrics_lookup", {"track_id": tc["id"]})
+        assert api.app.state.providers.sources.step()
+        cand_c = result(api, token, "get_lyric_candidates", {"track_id": tc["id"]})["items"][0]
+        dc = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "lyrics",
+                    "title": "Lyrics C",
+                    "payload": {
+                        "candidate_id": cand_c["id"],
+                        "version": cand_c["lyrics_version"],
+                        "file_version": cand_c["file_version"],
+                        "offset_ms": 0,
+                    },
+                },
+            ),
+            "lyr-c",
+        )
+        rev_c = api.post(
+            BASE + f"/drafts/{dc['id']}/revert",
+            headers=HEADERS,
+            json={"version": dc["version"]},
+        )
+        assert rev_c.status_code == 200, rev_c.text
+        c_after = le.read(tc["id"])
+        assert c_after["version"] == 3
+        assert c_after["override"] is None
+        assert (
+            result(api, token, "get_lyrics_quality", {"track_id": tc["id"]})["quality"]["level"]
+            == 0
+        )
+        assert path_c.exists()
+
+
+def test_revert_playlist_update_preserves_hidden_tracks_and_create(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    music(settings, "vis.flac", ["Band"], ["Band"])
+    hidden_path = music(settings, "hidden.flac", ["Band"], ["Band"])
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        store = PlaylistStore(service.repository)
+        tracks = api.get("/api/v1/tracks").json()["items"]
+        vis_id = next(t["id"] for t in tracks if t["title"] == "vis.flac")
+        hid_id = next(t["id"] for t in tracks if t["title"] == "hidden.flac")
+
+        # Create playlist draft -> revert deletes it while version == 1
+        d_create = _approve_and_apply(
+            api,
+            api.post(
+                BASE + "/drafts",
+                headers=HEADERS,
+                json={
+                    "kind": "playlist",
+                    "title": "New list",
+                    "payload": {"name": "Temp Mix", "track_ids": [vis_id]},
+                },
+            ).json(),
+            "pl-create",
+        )
+        created_pid = d_create["result"]["playlist_id"]
+        assert api.get(f"/api/v1/playlists/{created_pid}").status_code == 200
+        rev_create = api.post(
+            BASE + f"/drafts/{d_create['id']}/revert",
+            headers=HEADERS,
+            json={"version": d_create["version"]},
+        )
+        assert rev_create.status_code == 200, rev_create.text
+        assert api.get(f"/api/v1/playlists/{created_pid}").status_code == 404
+
+        # Created playlist modified later (version 2) -> 409 draft_revert_conflict
+        d_create2 = _approve_and_apply(
+            api,
+            api.post(
+                BASE + "/drafts",
+                headers=HEADERS,
+                json={
+                    "kind": "playlist",
+                    "title": "Keep list",
+                    "payload": {"name": "Keep Mix", "track_ids": [vis_id]},
+                },
+            ).json(),
+            "pl-create2",
+        )
+        pid2 = d_create2["result"]["playlist_id"]
+        store.edit_tracks(pid2, 1, append=[hid_id])
+        conflict_create = api.post(
+            BASE + f"/drafts/{d_create2['id']}/revert",
+            headers=HEADERS,
+            json={"version": d_create2["version"]},
+        )
+        assert conflict_create.status_code == 409
+        assert conflict_create.json()["detail"]["code"] == "draft_revert_conflict"
+
+        # Update playlist that has a missing/invisible track -> both apply & revert keep hidden slot intact
+        pl = api.post(
+            "/api/v1/playlists",
+            headers=HEADERS,
+            json={"name": "Before Name", "kind": "manual"},
+        ).json()
+        store.edit_tracks(pl["id"], pl["version"], append=[hid_id, vis_id])
+        hidden_path.unlink()
+        scan_library(settings)
+        pl_before = store.get(pl["id"])
+
+        d_update = _approve_and_apply(
+            api,
+            api.post(
+                BASE + "/drafts",
+                headers=HEADERS,
+                json={
+                    "kind": "playlist",
+                    "title": "Rename playlist",
+                    "payload": {
+                        "name": "After Name",
+                        "playlist_id": pl["id"],
+                        "playlist_version": pl_before["version"],
+                        "track_ids": [vis_id],
+                    },
+                },
+            ).json(),
+            "pl-upd",
+        )
+        assert store.get(pl["id"])["name"] == "After Name"
+
+        rev_upd = api.post(
+            BASE + f"/drafts/{d_update['id']}/revert",
+            headers=HEADERS,
+            json={"version": d_update["version"]},
+        )
+        assert rev_upd.status_code == 200, rev_upd.text
+        assert store.get(pl["id"])["name"] == "Before Name"
+        with service.database.connect() as db:
+            raw_ids = [
+                r[0]
+                for r in db.execute(
+                    "SELECT track_id FROM playlist_tracks WHERE playlist_id=? ORDER BY position",
+                    (pl["id"],),
+                ).fetchall()
+            ]
+        assert raw_ids == [hid_id, vis_id]
+
+
+def test_revert_batch_chaining_mixed_libraries_conflict_rollback_and_session_guard(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=True, with_source=False)
+    music(settings, "lib1.flac", ["Band"], ["Band"])
+    scan_library(settings)
+    lib2_source = tmp_path / "lib2-source"
+    lib2_source.mkdir(parents=True, exist_ok=True)
+    fixture_audio = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.flac"
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        created_lib = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Second", "source_roots": [str(lib2_source)]},
+        )
+        assert created_lib.status_code == 201, created_lib.text
+        lib2 = created_lib.json()
+        shutil.copyfile(fixture_audio, Path(lib2["managed_root"]) / "lib2.flac")
+        scan_library(settings.model_copy(update={"library_dir": Path(lib2["managed_root"])}))
+
+        libs = result(api, token, "list_music_libraries")["items"]
+        lib1_id = next(i["id"] for i in libs if i["id"] != lib2["id"])
+        t1 = result(api, token, "search_tracks", {"library_id": lib1_id})["items"][0]
+        t2 = result(api, token, "search_tracks", {"library_id": lib2["id"]})["items"][0]
+
+        # Sequential edits on t1 (same trace, identical timestamps possible), t2 in lib2, and playlist
+        d1 = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata",
+                    "title": "Step 1",
+                    "library_id": lib1_id,
+                    "payload": {
+                        "track_id": t1["id"],
+                        "metadata_version": 1,
+                        "overrides": {"album": "Step 1"},
+                    },
+                },
+            ),
+            "b1",
+        )
+        d2 = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata",
+                    "title": "Step 2",
+                    "library_id": lib1_id,
+                    "payload": {
+                        "track_id": t1["id"],
+                        "metadata_version": 2,
+                        "overrides": {"album": "Step 2"},
+                    },
+                },
+            ),
+            "b2",
+        )
+        # Force identical updated_at on d1 and d2 to test max_applied_version tie-breaker
+        with service.database.connect(write=True) as db:
+            db.execute(
+                "UPDATE agent_drafts SET updated_at=? WHERE id IN (?,?)",
+                (d2["updated_at"], d1["id"], d2["id"]),
+            )
+
+        d3 = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata",
+                    "title": "Lib 2 edit",
+                    "library_id": lib2["id"],
+                    "payload": {
+                        "track_id": t2["id"],
+                        "metadata_version": 1,
+                        "overrides": {"album": "Lib2 Updated"},
+                    },
+                },
+            ),
+            "b3",
+        )
+        d4 = _approve_and_apply(
+            api,
+            result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "playlist",
+                    "title": "Batch PL",
+                    "payload": {"name": "Batch PL", "track_ids": [t1["id"]]},
+                },
+            ),
+            "b4",
+        )
+
+        # Bearer token blocked from both /revert and /revert-batch
+        assert (
+            api.post(
+                BASE + "/drafts/revert-batch",
+                headers=token,
+                json={"draft_ids": [d1["id"], d2["id"]]},
+            ).status_code
+            == 403
+        )
+        assert (
+            api.post(
+                BASE + f"/drafts/{d1['id']}/revert",
+                headers=token,
+                json={"version": d1["version"]},
+            ).status_code
+            == 403
+        )
+
+        # Duplicate IDs rejected with 422
+        assert (
+            api.post(
+                BASE + "/drafts/revert-batch",
+                headers=HEADERS,
+                json={"draft_ids": [d1["id"], d1["id"]]},
+            ).status_code
+            == 422
+        )
+
+        # Drift on d3 causes entire batch to roll back atomically (nothing reverted!)
+        from wildstring.library.scope import library_context
+
+        with library_context("admin", lib2["id"]):
+            MetadataEditor(service.repository_for(service.current_actor("admin"))).save(
+                t2["id"], MetadataUpdate(version=2, overrides=Overrides(album="Drifted"))
+            )
+        failed = api.post(
+            BASE + "/drafts/revert-batch",
+            headers=HEADERS,
+            json={"draft_ids": [d1["id"], d2["id"], d3["id"], d4["id"]]},
+        )
+        assert (
+            failed.status_code == 409 and failed.json()["detail"]["code"] == "draft_revert_conflict"
+        )
+        assert api.get(BASE + f"/drafts/{d1['id']}").json()["status"] == "applied"
+        assert api.get(BASE + f"/drafts/{d2['id']}").json()["status"] == "applied"
+        assert api.get(f"/api/v1/playlists/{d4['result']['playlist_id']}").status_code == 200
+
+        # Batch of [d1, d2, d4] across chained t1 + playlist succeeds atomically
+        ok = api.post(
+            BASE + "/drafts/revert-batch",
+            headers=HEADERS,
+            json={"draft_ids": [d1["id"], d2["id"], d4["id"]]},
+        )
+        assert ok.status_code == 200, ok.text
+        assert set(ok.json()["reverted_ids"]) == {d1["id"], d2["id"], d4["id"]}
+        with library_context("admin", lib1_id):
+            assert (
+                MetadataEditor(service.repository_for(service.current_actor("admin"))).read(
+                    t1["id"]
+                )["overrides"]
+                == {}
+            )
+        assert api.get(f"/api/v1/playlists/{d4['result']['playlist_id']}").status_code == 404
+
+
+def test_mcp_revert_draft_privacy_window_permissions_and_notifications(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    music(settings, "mcp-track.flac", ["Artist"], ["Artist"], number=1)
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        # Enable automatic policy for playlist + metadata
+        assert (
+            api.put(
+                BASE + "/application-policy",
+                headers=HEADERS,
+                json={"mode": "automatic", "kinds": ["playlist", "metadata"], "version": 1},
+            ).status_code
+            == 200
+        )
+        write_only = create_token(api, ["library:read", "drafts:write"])
+        full_tok = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        bearer = full_tok["Authorization"][7:]
+        track = result(api, full_tok, "search_tracks")["items"][0]
+
+        # Auto-applied metadata draft
+        auto_meta = result(
+            api,
+            full_tok,
+            "create_draft",
+            {
+                "kind": "metadata",
+                "title": "Auto title",
+                "payload": {
+                    "track_id": track["id"],
+                    "metadata_version": 1,
+                    "overrides": {"album": "MCP Album"},
+                },
+            },
+        )
+        assert auto_meta["status"] == "applied"
+        assert auto_meta["revertible"] is True
+        assert "revert_values" not in json.dumps(auto_meta)
+
+        # Notification shows draft_revertible=True and draft_version
+        inbox_before = api.get(BASE + "/notifications").json()
+        applied_notice = next(
+            i
+            for i in inbox_before["items"]
+            if i["draft_id"] == auto_meta["id"] and i["event_type"] == "draft.applied"
+        )
+        assert applied_notice["draft_revertible"] is True
+        assert applied_notice["draft_version"] == auto_meta["version"]
+        assert applied_notice["draft_kind"] == "metadata"
+        assert applied_notice["read_at"] is None
+
+        # Without drafts:apply scope -> 403
+        assert (
+            tool(
+                api,
+                write_only,
+                "revert_draft",
+                {"draft_id": auto_meta["id"], "version": auto_meta["version"]},
+            ).status_code
+            == 403
+        )
+
+        # Simulate legacy draft (revert_values=NULL) -> 409 draft_not_revertible
+        legacy_pl = result(
+            api,
+            full_tok,
+            "create_draft",
+            {
+                "kind": "playlist",
+                "title": "Legacy PL",
+                "payload": {"name": "Legacy", "track_ids": [track["id"]]},
+            },
+        )
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE agent_drafts SET revert_values=NULL WHERE id=?", (legacy_pl["id"],))
+        assert (
+            tool(
+                api,
+                full_tok,
+                "revert_draft",
+                {"draft_id": legacy_pl["id"], "version": legacy_pl["version"]},
+            ).status_code
+            == 409
+        )
+
+        # Revert via real HTTP MCP /mcp RPC
+        mcp_ok = rpc(
+            api,
+            bearer,
+            "tools/call",
+            {
+                "name": "revert_draft",
+                "arguments": {"draft_id": auto_meta["id"], "version": auto_meta["version"]},
+            },
+        ).json()["result"]
+        assert not mcp_ok.get("isError"), mcp_ok
+        reverted_payload = mcp_ok["structuredContent"]["result"]
+        assert reverted_payload["status"] == "reverted"
+        assert reverted_payload["revertible"] is False
+        assert "revert_values" not in json.dumps(reverted_payload)
+
+        # Notifications updated & draft.reverted emitted
+        inbox_after = api.get(BASE + "/notifications").json()
+        by_type = {
+            i["event_type"]: i for i in inbox_after["items"] if i["draft_id"] == auto_meta["id"]
+        }
+        assert by_type["draft.applied"]["draft_status"] == "reverted"
+        assert by_type["draft.applied"]["draft_revertible"] is False
+        assert by_type["draft.applied"]["read_at"] is not None
+        assert by_type["draft.reverted"]["draft_status"] == "reverted"
+        assert by_type["draft.reverted"]["read_at"] is None  # MCP-triggered -> unread alert
+
+        # 7-day window exceeded -> MCP rejected with draft_revert_window_expired, while session succeeds
+        expired_pl = result(
+            api,
+            full_tok,
+            "create_draft",
+            {
+                "kind": "playlist",
+                "title": "Old PL",
+                "payload": {"name": "Old Mix", "track_ids": [track["id"]]},
+            },
+        )
+        old_stamp = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+        with service.database.connect(write=True) as db:
+            row = db.execute(
+                "SELECT revert_values FROM agent_drafts WHERE id=?", (expired_pl["id"],)
+            ).fetchone()
+            snap = json.loads(row[0])
+            snap["applied_at"] = old_stamp
+            db.execute(
+                "UPDATE agent_drafts SET revert_values=?, updated_at=? WHERE id=?",
+                (json.dumps(snap), old_stamp, expired_pl["id"]),
+            )
+        expired_res = rpc(
+            api,
+            bearer,
+            "tools/call",
+            {
+                "name": "revert_draft",
+                "arguments": {"draft_id": expired_pl["id"], "version": expired_pl["version"]},
+            },
+        ).json()["result"]
+        assert expired_res["isError"] is True
+        assert "draft_revert_window_expired" in expired_res["content"][0]["text"]
+        assert (
+            api.post(
+                BASE + f"/drafts/{expired_pl['id']}/revert",
+                headers=HEADERS,
+                json={"version": expired_pl["version"]},
+            ).status_code
+            == 200
+        )
+
+        # MCP structured conflicts passthrough on draft_revert_conflict
+        conflict_pl = result(
+            api,
+            full_tok,
+            "create_draft",
+            {
+                "kind": "playlist",
+                "title": "Conflict PL",
+                "payload": {"name": "C1", "track_ids": [track["id"]]},
+            },
+        )
+        PlaylistStore(service.repository).edit_tracks(
+            conflict_pl["result"]["playlist_id"], 1, append=[track["id"]]
+        )
+        mcp_conflict = rpc(
+            api,
+            bearer,
+            "tools/call",
+            {
+                "name": "revert_draft",
+                "arguments": {"draft_id": conflict_pl["id"], "version": conflict_pl["version"]},
+            },
+        ).json()["result"]
+        assert mcp_conflict["isError"] is True
+        assert mcp_conflict["structuredContent"]["error"] == "draft_revert_conflict"
+        assert (
+            mcp_conflict["structuredContent"]["conflicts"][0]["object_id"]
+            == conflict_pl["result"]["playlist_id"]
+        )
+
+        # Another user cannot see or revert owner's draft
+        created = api.post(
+            "/api/v1/manage/users",
+            headers=HEADERS,
+            json={
+                "username": "other_revert",
+                "password": "other-password-123",
+                "profile": "listener",
+            },
+        )
+        assert created.status_code == 201
+        with TestClient(api.app) as other:
+            assert (
+                other.post(
+                    "/api/v1/auth/login",
+                    headers=HEADERS,
+                    json={"username": "other_revert", "password": "other-password-123"},
+                ).status_code
+                == 200
+            )
+            otok = create_token(other, ["library:read", "drafts:write", "drafts:apply"])
+            assert (
+                tool(
+                    other,
+                    otok,
+                    "revert_draft",
+                    {"draft_id": conflict_pl["id"], "version": conflict_pl["version"]},
+                ).status_code
+                == 404
+            )

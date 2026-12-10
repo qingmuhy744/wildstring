@@ -855,12 +855,12 @@ class Core:
                 raw = connection.execute(
                     "SELECT * FROM agent_drafts WHERE id=?", (identity,)
                 ).fetchone()
+                if record["status"] == "reverted":
+                    raise HTTPException(409, "draft_already_reverted")
                 if body.version != record["version"] or (
                     record["kind"] in BOOK_DRAFTS and raw["version"] != locked_version
                 ):
                     raise HTTPException(409, "draft_version_conflict")
-                if record["status"] == "reverted":
-                    raise HTTPException(409, "draft_already_reverted")
                 if record["status"] == "applied":
                     if raw["idempotency_key"] != body.idempotency_key:
                         raise HTTPException(409, "draft_already_applied")
@@ -894,10 +894,15 @@ class Core:
                     or record["approved_version"] != record["version"]
                 ):
                     raise HTTPException(409, "draft_approval_required")
+                from wildstring import agent_revert
+
                 payload = record["payload"]
                 books = []
+                revert_snapshot = None
                 if record["kind"] == "playlist":
-                    result = self.apply_playlist(connection, actor, payload)
+                    result, revert_snapshot = agent_revert.apply_playlist(
+                        self, connection, actor, payload
+                    )
                 elif record["kind"] == "book_rule":
                     result = agent_book_curation.apply_rule(self, actor, connection, payload)
                 elif record["kind"] == "book_curation":
@@ -910,34 +915,22 @@ class Core:
                 elif record["kind"] in {"cover", "metadata_batch"}:
                     from wildstring.agent_curation import apply
 
-                    result = apply(self, actor, connection, record["kind"], payload)
+                    result, revert_snapshot = agent_revert.apply_curation(
+                        self, actor, connection, record["kind"], payload, apply
+                    )
                 elif record["kind"] in {"intake", "lyrics"}:
                     from wildstring.agent_music_drafts import apply
 
-                    result = apply(self, actor, connection, record["kind"], payload)
+                    if record["kind"] == "lyrics":
+                        result, revert_snapshot = agent_revert.apply_lyrics(
+                            self, actor, connection, payload, apply
+                        )
+                    else:
+                        result = apply(self, actor, connection, record["kind"], payload)
                 else:
-                    existing = connection.execute(
-                        "SELECT overrides FROM track_metadata WHERE track_id=?",
-                        (payload["track_id"],),
-                    ).fetchone()
-                    if existing is None:
-                        raise HTTPException(404, "track_not_found")
-                    changes = json.loads(existing["overrides"]) | payload["overrides"]
-                    update = validate(
-                        MetadataUpdate,
-                        {"version": payload["metadata_version"], "overrides": changes},
+                    result, revert_snapshot = agent_revert.apply_metadata(
+                        self, actor, connection, payload
                     )
-                    MetadataEditor(self.repository_for(actor)).save_in_transaction(
-                        connection,
-                        payload["track_id"],
-                        update,
-                        user_id=actor.user_id,
-                        source="agent_draft",
-                    )
-                    result = {
-                        "track_id": payload["track_id"],
-                        "metadata_version": update.version + 1,
-                    }
                 result["application_mode"] = "automatic" if automatic else "manual"
                 if automatic:
                     result["policy_version"] = self.application_policy(actor, connection)["version"]
@@ -977,9 +970,17 @@ class Core:
                     if superseded:
                         result["superseded_draft_ids"] = superseded
                 stamp = now()
+                if revert_snapshot is not None:
+                    revert_snapshot["applied_at"] = stamp
                 connection.execute(
-                    "UPDATE agent_drafts SET status='applied',result=?,idempotency_key=?,updated_at=? WHERE id=?",
-                    (encoded(result), body.idempotency_key, stamp, identity),
+                    "UPDATE agent_drafts SET status='applied',result=?,idempotency_key=?,updated_at=?,revert_values=? WHERE id=?",
+                    (
+                        encoded(result),
+                        body.idempotency_key,
+                        stamp,
+                        encoded(revert_snapshot) if revert_snapshot is not None else None,
+                        identity,
+                    ),
                 )
                 self.settle_draft_notifications(connection, identity, stamp=stamp)
                 self.emit(
@@ -1002,6 +1003,16 @@ class Core:
 
             refresh_music_tracks(self.repository_for(actor), object_ids)
         return self.draft(actor, identity)
+
+    def revert_draft(self, actor, identity, version, *, via_mcp=False):
+        from wildstring import agent_revert
+
+        return agent_revert.revert_draft(self, actor, identity, version, via_mcp=via_mcp)
+
+    def revert_drafts_batch(self, actor, draft_ids):
+        from wildstring import agent_revert
+
+        return agent_revert.revert_drafts_batch(self, actor, draft_ids)
 
     def apply_playlist(self, connection, actor, payload):
         body = validate(PlaylistPayload, payload)
