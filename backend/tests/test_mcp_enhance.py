@@ -276,12 +276,11 @@ def test_inspect_library_only_issues_severity_and_library_summary(
     monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
     _seed_two_albums(settings)
 
-    lyrics_calls = 0
+    lyrics_calls: list[object] = []
     original_lyrics = AgentPlatform.lyrics_present
 
     def counted_lyrics(self, identity):
-        nonlocal lyrics_calls
-        lyrics_calls += 1
+        lyrics_calls.append(identity)
         return original_lyrics(self, identity)
 
     monkeypatch.setattr(AgentPlatform, "lyrics_present", counted_lyrics)
@@ -295,7 +294,7 @@ def test_inspect_library_only_issues_severity_and_library_summary(
             "inspect_library",
             {"rules": ["missing_cover"], "only_issues": True},
         )
-        assert lyrics_calls == 0
+        assert len(lyrics_calls) == 0
         assert covers["scanned_tracks"] == 4
         assert covers["total"] == 2
         assert covers["issue_counts"] == {"missing_cover": 2}
@@ -307,13 +306,13 @@ def test_inspect_library_only_issues_severity_and_library_summary(
             "inspect_library",
             {"severity": "warning", "only_issues": True},
         )
-        assert lyrics_calls == 0
+        assert len(lyrics_calls) == 0
         assert warnings["total"] == 2
         assert warnings["issue_counts"] == {"track_number_conflict": 2}
         assert all(item["issues"] == ["track_number_conflict"] for item in warnings["items"])
 
         summary = result(api, token, "get_library_summary")
-        assert lyrics_calls == 0
+        assert len(lyrics_calls) == 0
         assert summary["tracks_total"] == 4
         assert summary["albums_total"] == 2
         assert summary["artists_total"] == 2
@@ -331,7 +330,7 @@ def test_inspect_library_only_issues_severity_and_library_summary(
             "inspect_library",
             {"rules": ["missing_lyrics"], "only_issues": True},
         )
-        assert lyrics_calls == 4
+        assert len(lyrics_calls) == 4
         assert lyrics_only["total"] == 3
         assert all(item["issues"] == ["missing_lyrics"] for item in lyrics_only["items"])
 
