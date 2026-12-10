@@ -34,6 +34,8 @@ AUTH_CODE_TTL_SECONDS = 60
 ACCESS_TOKEN_TTL_SECONDS = 3600
 REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60
 MAX_REDIRECT_URIS = 16
+MAX_STATE_LENGTH = 4096
+MAX_SCOPE_LENGTH = 2048
 MAX_UNGRANTED_DYNAMIC_CLIENTS = 500
 DYNAMIC_CLIENT_IDLE_TTL_SECONDS = 24 * 60 * 60
 DCR_RATE_LIMIT_WINDOW_SECONDS = 3600
@@ -200,7 +202,7 @@ class DynamicClientRegistration(BaseModel):
     token_endpoint_auth_method: Literal["none", "client_secret_post", "client_secret_basic"] = (
         "none"
     )
-    scope: str | None = Field(default=None, max_length=512)
+    scope: str | None = Field(default=None, max_length=MAX_SCOPE_LENGTH)
 
     @field_validator("redirect_uris")
     @classmethod
@@ -245,8 +247,8 @@ class AuthorizeContextRequest(BaseModel):
     response_type: str = Field(default="", max_length=64)
     code_challenge: str = Field(default="", max_length=128)
     code_challenge_method: str = Field(default="", max_length=32)
-    scope: str | None = Field(default=None, max_length=512)
-    state: str | None = Field(default=None, max_length=512)
+    scope: str | None = Field(default=None, max_length=MAX_SCOPE_LENGTH)
+    state: str | None = Field(default=None, max_length=MAX_STATE_LENGTH)
     resource: str | None = Field(default=None, max_length=2048)
 
 
@@ -258,7 +260,7 @@ class AuthorizeDecision(BaseModel):
     code_challenge: str = Field(min_length=43, max_length=128)
     code_challenge_method: Literal["S256"] = "S256"
     scopes: list[str] = Field(default_factory=list, max_length=len(SCOPES))
-    state: str | None = Field(default=None, max_length=512)
+    state: str | None = Field(default=None, max_length=MAX_STATE_LENGTH)
     resource: str | None = Field(default=None, max_length=2048)
 
 
