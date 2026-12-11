@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, UdpSocket as StdUdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +13,7 @@ use uuid::Uuid;
 
 use crate::audio::{alac_magic_cookie, AudioSource, DecoupledAudioPipeline, TrackMetadata};
 use crate::discovery::AirPlayDevice;
-use crate::ptp::{run_bmca_yield_flow, PTP_EVENT_PORT};
+use crate::ptp::{run_bmca_yield_flow, PtpWorker, PTP_EVENT_PORT};
 use crate::rtsp::{
     build_volume_body, decode_bplist, encode_bplist, RtspClient, RtspRequest, SetupPhase1Request,
     SetupPhase1Response, SetupPhase2Request, SetupPhase2Response, StreamDef, TimingPeerInfo,
@@ -29,8 +28,7 @@ struct ActiveAirPlaySession {
     request_uri: String,
     rtsp: Arc<Mutex<RtspClient>>,
     _events_stream: Option<TcpStream>,
-    ptp_stop: Arc<AtomicBool>,
-    ptp_task: Option<JoinHandle<()>>,
+    ptp: PtpWorker,
     feedback_task: Option<JoinHandle<()>>,
     pipeline: DecoupledAudioPipeline,
     state: PlaybackState,
@@ -42,13 +40,10 @@ impl ActiveAirPlaySession {
     async fn shutdown(mut self) {
         self.pipeline.stop();
         drop(self.source);
-        self.ptp_stop.store(true, Ordering::Release);
         if let Some(handle) = self.feedback_task.take() {
             handle.abort();
         }
-        if let Some(handle) = self.ptp_task.take() {
-            let _ = timeout(Duration::from_millis(400), handle).await;
-        }
+        self.ptp.shutdown().await;
         let mut rtsp = self.rtsp.lock().await;
         teardown_rtsp(&mut rtsp, self.request_uri).await;
     }
@@ -74,8 +69,7 @@ struct EstablishedHandshake {
     data_dest: SocketAddr,
     control_dest: SocketAddr,
     event_port: u16,
-    ptp_stop: Arc<AtomicBool>,
-    ptp_task: JoinHandle<()>,
+    ptp: PtpWorker,
     offset_rx: watch::Receiver<i64>,
     ptp_clock_id: [u8; 8],
 }
@@ -198,27 +192,15 @@ async fn establish_airplay_handshake(
         .header("RTP-Info", "seq=0;rtptime=0");
     let _ = timeout(Duration::from_secs(2), rtsp.send(record_req)).await;
 
-    let ptp_stop = Arc::new(AtomicBool::new(false));
-    let (offset_tx, mut offset_rx) = watch::channel(0i64);
+    let (offset_tx, offset_rx) = watch::channel(0i64);
     let (clock_id_tx, clock_id_rx) = oneshot::channel::<[u8; 8]>();
-    let ptp_stop_task = Arc::clone(&ptp_stop);
-    let ptp_task = tokio::spawn(async move {
-        if let Err(err) =
-            run_bmca_yield_flow(dest_ip, 250, offset_tx, clock_id_tx, ptp_stop_task).await
-        {
+    let ptp = PtpWorker(tokio::spawn(async move {
+        if let Err(err) = run_bmca_yield_flow(dest_ip, 250, offset_tx, clock_id_tx).await {
             tracing::debug!("PTP BMCA loop ended: {err}");
         }
-    });
-
-    let ptp_clock_id = timeout(clock_wait, clock_id_rx)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or([0u8; 8]);
-    // Give the one-way Follow_Up / DelayResp clock lock up to `offset_wait` if not yet populated.
-    if *offset_rx.borrow() == 0 {
-        let _ = timeout(offset_wait, offset_rx.changed()).await;
-    }
+    }));
+    let (ptp, offset_rx, ptp_clock_id) =
+        wait_for_ptp_sync(ptp, offset_rx, clock_id_rx, clock_wait, offset_wait).await;
 
     Ok(EstablishedHandshake {
         request_uri,
@@ -229,11 +211,28 @@ async fn establish_airplay_handshake(
         data_dest,
         control_dest,
         event_port: phase1.event_port,
-        ptp_stop,
-        ptp_task,
+        ptp,
         offset_rx,
         ptp_clock_id,
     })
+}
+
+async fn wait_for_ptp_sync(
+    ptp: PtpWorker,
+    mut offset_rx: watch::Receiver<i64>,
+    clock_id_rx: oneshot::Receiver<[u8; 8]>,
+    clock_wait: Duration,
+    offset_wait: Duration,
+) -> (PtpWorker, watch::Receiver<i64>, [u8; 8]) {
+    let clock_id = timeout(clock_wait, clock_id_rx)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or([0; 8]);
+    if *offset_rx.borrow() == 0 {
+        let _ = timeout(offset_wait, offset_rx.changed()).await;
+    }
+    (ptp, offset_rx, clock_id)
 }
 
 async fn teardown_rtsp(rtsp: &mut RtspClient, request_uri: String) {
@@ -287,8 +286,7 @@ impl NativeAirPlaySender {
             control_port: est.control_dest.port(),
             event_port: est.event_port,
         };
-        est.ptp_stop.store(true, Ordering::Release);
-        let _ = timeout(Duration::from_millis(400), est.ptp_task).await;
+        est.ptp.shutdown().await;
         teardown_rtsp(&mut est.rtsp, est.request_uri).await;
         tokio::time::sleep(Duration::from_millis(250)).await;
         Ok(probe)
@@ -331,7 +329,9 @@ impl AirPlaySender for NativeAirPlaySender {
                 tracing::debug!("initial SET_PARAMETER volume skipped: {err}");
             }
 
-            let pipeline = match DecoupledAudioPipeline::start(
+            // Once audio starts, install the session without another cancellation point.
+            let mut sessions = self.sessions.lock().await;
+            let pipeline = DecoupledAudioPipeline::start(
                 request.source.clone(),
                 request.mime_type.clone(),
                 request.start_position_ms,
@@ -342,14 +342,7 @@ impl AirPlaySender for NativeAirPlaySender {
                 22_050,
                 est.offset_rx,
                 est.ptp_clock_id,
-            ) {
-                Ok(p) => p,
-                Err(err) => {
-                    est.ptp_stop.store(true, Ordering::Release);
-                    est.ptp_task.abort();
-                    return Err(err);
-                }
-            };
+            )?;
 
             let shared_rtsp = Arc::new(Mutex::new(est.rtsp));
             let fb_rtsp = Arc::clone(&shared_rtsp);
@@ -377,18 +370,14 @@ impl AirPlaySender for NativeAirPlaySender {
                 request_uri: est.request_uri,
                 rtsp: shared_rtsp,
                 _events_stream: est.events_stream,
-                ptp_stop: est.ptp_stop,
-                ptp_task: Some(est.ptp_task),
+                ptp: est.ptp,
                 feedback_task: Some(feedback_task),
                 pipeline,
                 state: PlaybackState::Playing,
                 volume: request.volume.clamp(0.0, 1.0),
                 muted: request.muted,
             };
-            self.sessions
-                .lock()
-                .await
-                .insert(request.device.id, session);
+            sessions.insert(request.device.id, session);
             Ok(())
         })
     }
@@ -547,4 +536,44 @@ fn random_mac_string() -> String {
         bytes[4],
         bytes[5]
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::UdpSocket;
+
+    #[tokio::test]
+    async fn cancelling_handshake_during_ptp_sync_releases_worker_socket() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let (clock_tx, clock_rx) = oneshot::channel();
+        let (offset_tx, mut observer) = watch::channel(0);
+        let (worker_offset_tx, offset_rx) = watch::channel(0);
+        let worker = PtpWorker(tokio::spawn(async move {
+            offset_tx.send(1).unwrap();
+            let mut data = [0; 16];
+            let _ = socket.recv_from(&mut data).await;
+            drop((clock_tx, worker_offset_tx));
+        }));
+
+        let mut handshake = Box::pin(wait_for_ptp_sync(
+            worker,
+            offset_rx,
+            clock_rx,
+            Duration::from_secs(4),
+            Duration::from_secs(1),
+        ));
+        tokio::select! {
+            biased;
+            _ = &mut handshake => panic!("handshake finished without a clock"),
+            result = observer.changed() => result.unwrap(),
+        }
+        drop(handshake);
+        let ended = timeout(Duration::from_secs(1), observer.changed())
+            .await
+            .expect("PTP worker must exit during clock wait");
+        assert!(ended.is_err());
+        UdpSocket::bind(addr).await.expect("PTP socket released");
+    }
 }

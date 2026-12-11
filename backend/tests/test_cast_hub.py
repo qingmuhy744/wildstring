@@ -469,6 +469,42 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
         assert after_revoke["states"] == {}
 
 
+@pytest.mark.parametrize("queue", [("A", "B", "A"), ("A", "A", "B")])
+def test_cast_reports_queue_occurrence_in_snapshot(settings, authenticated_client, queue):
+    with authenticated_client(settings) as client:
+        paired = client.post("/api/v1/cast/nodes", headers=HEADERS, json={"name": "Bridge"}).json()
+        node_id = paired["node"]["id"]
+        headers = {"Authorization": f"Bearer {paired['token']}"}
+        device = "dlna:one"
+        with client.websocket_connect("/api/cast/ws", headers=headers) as ws:
+            ws.send_json(
+                {
+                    "type": "device_snapshot",
+                    "devices": [{"id": device, "name": "Speaker", "protocol": "dlna"}],
+                }
+            )
+            report = {"type": "playback_state_update", "device_id": device, "state": "playing"}
+            for index, track in enumerate(queue):
+                ws.send_json(report | {"track_id": track, "queue_index": index})
+                ws.send_json({"type": "heartbeat"})
+                assert ws.receive_json() == {"type": "heartbeat_ack"}
+                state = client.get("/api/v1/cast/devices").json()["states"][f"{node_id}:{device}"]
+                assert (state["track_id"], state["queue_index"]) == (track, index)
+
+            for extra in (
+                {},
+                {"queue_index": -1},
+                {"queue_index": True},
+                {"queue_index": "2"},
+                {"queue_index": 2.0},
+            ):
+                ws.send_json(report | extra)
+                ws.send_json({"type": "heartbeat"})
+                assert ws.receive_json() == {"type": "heartbeat_ack"}
+                state = client.get("/api/v1/cast/devices").json()["states"][f"{node_id}:{device}"]
+                assert state["queue_index"] is None
+
+
 def test_cast_snapshot_restored_on_reconnect(settings, authenticated_client):
     with authenticated_client(settings) as client:
         paired = client.post("/api/v1/cast/nodes", headers=HEADERS, json={"name": "Bridge"}).json()

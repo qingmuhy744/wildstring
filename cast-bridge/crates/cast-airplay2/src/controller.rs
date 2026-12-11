@@ -7,17 +7,20 @@ use cast_core::{
     BoundedAudioCache, CastDevice, CommandAction, CommandHandler, NodeMessage, PlaybackState,
     QueueTrack, ServerCommand, WildStringClient,
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
+use tokio::time::{sleep_until, Duration, Instant};
 
 use crate::audio::{AudioSource, TrackMetadata};
 use crate::discovery::AirPlayDevice;
 use crate::{AirPlaySender, StartTrackRequest};
 
 const DISCOVERY_MISS_LIMIT: u8 = 3;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(9);
 
 struct DiscoveredDevice {
     device: AirPlayDevice,
     controls: Arc<Mutex<()>>,
+    stop_requested: Arc<Notify>,
     discovery_misses: u8,
 }
 
@@ -63,6 +66,7 @@ impl AirPlayPlaybackSession {
             device_id: device_id.to_string(),
             state: self.state,
             track_id: self.current_track_id(),
+            queue_index: self.is_active().then_some(self.current_index),
             position_ms: self.position_ms,
             duration_ms: self.duration_ms.or_else(|| {
                 self.queue
@@ -112,6 +116,7 @@ impl AirPlayPlaybackController {
                 .or_insert_with(|| DiscoveredDevice {
                     device: device.clone(),
                     controls: Arc::default(),
+                    stop_requested: Arc::default(),
                     discovery_misses: 0,
                 });
             known.device = device;
@@ -155,28 +160,74 @@ impl AirPlayPlaybackController {
     }
 
     pub async fn execute_command(&self, cmd: ServerCommand) -> Result<Vec<NodeMessage>, String> {
+        self.execute_command_until(cmd, Instant::now() + COMMAND_TIMEOUT)
+            .await
+    }
+
+    pub async fn execute_command_until(
+        &self,
+        cmd: ServerCommand,
+        deadline: Instant,
+    ) -> Result<Vec<NodeMessage>, String> {
+        tokio::select! {
+            biased;
+            _ = sleep_until(deadline) => Err("airplay_command_timeout".into()),
+            result = self.run_command(cmd) => result,
+        }
+    }
+
+    async fn run_command(&self, cmd: ServerCommand) -> Result<Vec<NodeMessage>, String> {
         if matches!(cmd.action, CommandAction::RefreshDevices) {
             return Ok(Vec::new());
         }
 
-        let unknown_device = || format!("unknown AirPlay 2 device '{}'", cmd.device_id);
-        let controls = self
+        let unknown_device = |id: &str| format!("unknown AirPlay 2 device '{id}'");
+        let (controls, stop_requested) = self
             .devices
             .lock()
             .await
             .get(&cmd.device_id)
-            .map(|known| known.controls.clone())
-            .ok_or_else(unknown_device)?;
-        let _control = controls.lock().await;
-        let device = self
-            .devices
-            .lock()
-            .await
-            .get(&cmd.device_id)
-            .filter(|known| known.discovery_misses == 0)
-            .map(|known| known.device.clone())
-            .ok_or_else(unknown_device)?;
+            .map(|known| (known.controls.clone(), known.stop_requested.clone()))
+            .ok_or_else(|| unknown_device(&cmd.device_id))?;
+        let cancelled = stop_requested.notified();
+        if matches!(cmd.action, CommandAction::Stop) {
+            stop_requested.notify_waiters();
+        }
+        let can_be_interrupted = matches!(
+            cmd.action,
+            CommandAction::PlayQueue { .. }
+                | CommandAction::Next
+                | CommandAction::Previous
+                | CommandAction::Seek { .. }
+        );
+        let execute = async {
+            let _control = controls.lock().await;
+            let device = self
+                .devices
+                .lock()
+                .await
+                .get(&cmd.device_id)
+                .filter(|known| known.discovery_misses == 0)
+                .map(|known| known.device.clone())
+                .ok_or_else(|| unknown_device(&cmd.device_id))?;
+            self.apply_command(cmd, device).await
+        };
+        if can_be_interrupted {
+            tokio::select! {
+                biased;
+                _ = cancelled => Err("airplay_start_cancelled".into()),
+                result = execute => result,
+            }
+        } else {
+            execute.await
+        }
+    }
 
+    async fn apply_command(
+        &self,
+        cmd: ServerCommand,
+        device: AirPlayDevice,
+    ) -> Result<Vec<NodeMessage>, String> {
         match cmd.action {
             CommandAction::PlayQueue {
                 tracks,
@@ -416,14 +467,22 @@ impl AirPlayPlaybackController {
                 .filter_map(|(id, _)| {
                     let known = devs.get(id)?;
                     let device = (known.discovery_misses == 0).then(|| known.device.clone());
-                    Some((id.clone(), device, known.controls.clone()))
+                    Some((
+                        id.clone(),
+                        device,
+                        known.controls.clone(),
+                        known.stop_requested.clone(),
+                    ))
                 })
                 .collect()
         };
 
         let mut updates = Vec::new();
-        for (device_id, device, controls) in tracked {
-            let _control = controls.lock().await;
+        for (device_id, device, controls, stop_requested) in tracked {
+            let stopping = stop_requested.notified();
+            let Ok(_control) = controls.try_lock() else {
+                continue;
+            };
             let Some(status) = self.sender.status(&device_id).await else {
                 // Replacement (or seek restart) can stop the sender before a
                 // download or handshake fails. Publish the resulting stop once.
@@ -471,10 +530,14 @@ impl AirPlayPlaybackController {
                     updates.push(sess.state_message(&device_id, None));
                 }
             } else if let Some((device, queue, next_idx)) = advance_queue {
-                match self
-                    .load_and_play(&device, &device_id, queue, next_idx, None)
-                    .await
-                {
+                let deadline = Instant::now() + COMMAND_TIMEOUT;
+                let result = tokio::select! {
+                    biased;
+                    _ = stopping => continue,
+                    _ = sleep_until(deadline) => Err("airplay_command_timeout".into()),
+                    result = self.load_and_play(&device, &device_id, queue, next_idx, None) => result,
+                };
+                match result {
                     Ok(msg) => updates.push(msg),
                     Err(err) => {
                         let mut guard = self.sessions.lock().await;
@@ -494,9 +557,10 @@ impl CommandHandler for AirPlayPlaybackController {
     fn handle_command<'a>(
         &'a self,
         cmd: ServerCommand,
+        deadline: Instant,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
-            let _ = self.execute_command(cmd).await?;
+            let _ = self.execute_command_until(cmd, deadline).await?;
             Ok(())
         })
     }

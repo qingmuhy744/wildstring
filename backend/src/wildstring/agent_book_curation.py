@@ -882,16 +882,29 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
 
 
 def path_sanitizer(roots):
-    # Metadata and imported text can themselves contain local paths.
-    absolute_path = re.compile(
-        r"""(?<![\w:/\\])(?:[A-Za-z]:[/\\][^\s"<>|,;。，；]+|[/\\]{2}[^\s"<>|,;。，；]+|/[A-Za-z0-9._~-]+/[^\s"<>|,;。，；]*)"""
+    # Protect URL spans before matching filesystem paths, including configured roots.
+    urls = re.compile(r"""https?://[^\s<>"'，。；]+""", re.IGNORECASE)
+    component = r"""[^/\\\s"'<>|,;:!?()[\]{}。，；：！？]+"""
+    paths = re.compile(
+        rf"""(?<![\w:/\\])(?:[A-Za-z]:[/\\]{component}(?:[/\\]{component})*"""
+        rf"""|\\\\{component}\\{component}(?:\\{component})*"""
+        rf"""|/(?={component}[/]|{component}\.[\w-]+\b){component}(?:/{component})*/?)"""
     )
+
+    def redact_local(text):
+        for root in roots:
+            text = text.replace(root, "[redacted]")
+        return paths.sub("[redacted]", text)
 
     def sanitize(value):
         if isinstance(value, str):
-            for root in roots:
-                value = value.replace(root, "[redacted]")
-            return absolute_path.sub("[redacted]", value)
+            pieces = []
+            end = 0
+            for url in urls.finditer(value):
+                pieces.extend((redact_local(value[end : url.start()]), url[0]))
+                end = url.end()
+            pieces.append(redact_local(value[end:]))
+            return "".join(pieces)
         if isinstance(value, list):
             return [sanitize(item) for item in value]
         if isinstance(value, dict):

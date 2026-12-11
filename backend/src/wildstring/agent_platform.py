@@ -872,10 +872,12 @@ class Core:
             agent_book_curation.rule_library(connection, actor, row["library_id"])
         elif row["kind"] in {"book_curation", "book_curation_batch"}:
             agent_book_curation.require_curation_draft_access(connection, actor, row)
-        return self.draft_public(row)
+        return self.draft_public(row, actor)
 
     @staticmethod
-    def draft_public(row):
+    def draft_public(row, actor):
+        from wildstring.permissions import scopes_for
+
         keys = set(row.keys())
         result = {
             key: row[key]
@@ -895,6 +897,14 @@ class Core:
         for key in ("payload", "evidence", "result"):
             result[key] = json.loads(result[key]) if result[key] else None
         result["before"] = json.loads(row["before_values"])
+        if result["kind"] in {"book_curation", "book_curation_batch"} and (
+            "books:manage_libraries" not in scopes_for(actor)
+        ):
+            before = result["before"]
+            snapshots = before["items"] if result["kind"] == "book_curation_batch" else [before]
+            for snapshot in snapshots:
+                for item in snapshot.get("skipped_files", []):
+                    item.pop("cleaned_preview", None)
         revert_values_raw = row["revert_values"] if "revert_values" in keys else None
         has_snapshot = bool(revert_values_raw)
         result["revertible"] = bool(row["status"] == "applied" and has_snapshot)
@@ -1117,7 +1127,10 @@ class Core:
                 (*params, limit, offset),
             ).fetchall()
             total = connection.execute("SELECT count(*)" + visible, params).fetchone()[0]
-            items = [self.draft_summary(row) if summary else self.draft_public(row) for row in rows]
+            items = [
+                self.draft_summary(row) if summary else self.draft_public(row, actor)
+                for row in rows
+            ]
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def patch_draft(self, actor, identity, body):

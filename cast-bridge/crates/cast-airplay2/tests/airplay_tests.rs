@@ -251,6 +251,7 @@ struct MockSenderState {
     statuses: HashMap<String, AirPlayPlaybackStatus>,
     sources: HashMap<String, AudioSource>,
     reopened_byte: Option<u8>,
+    startup_gate: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 struct MockAirPlaySender {
@@ -266,6 +267,11 @@ impl AirPlaySender for MockAirPlaySender {
         let muted = req.muted;
         let dur = req.metadata.duration_ms;
         Box::pin(async move {
+            let gate = self.state.lock().unwrap().startup_gate.take();
+            if let Some((started, finish)) = gate {
+                started.notify_one();
+                finish.notified().await;
+            }
             let mut g = self.state.lock().unwrap();
             g.started.push((id.clone(), title, pos, vol, muted));
             g.sources.insert(id.clone(), req.source);
@@ -677,18 +683,20 @@ async fn airplay_replaces_large_tracks_and_releases_paused_lease_after_three_mis
         cover_url: None,
     };
 
-    for (action, expected, evicted) in [
+    for (action, expected, index, evicted) in [
         (
             CommandAction::PlayQueue {
-                tracks: vec![track("first"), track("second")],
+                tracks: vec![track("first"), track("first"), track("second")],
                 start_index: 0,
                 position_ms: None,
             },
             "first",
+            0,
             "second",
         ),
-        (CommandAction::Next, "second", "first"),
-        (CommandAction::Previous, "first", "second"),
+        (CommandAction::Next, "first", 1, "second"),
+        (CommandAction::Next, "second", 2, "first"),
+        (CommandAction::Previous, "first", 1, "second"),
         (
             CommandAction::PlayQueue {
                 tracks: vec![track("second")],
@@ -696,13 +704,14 @@ async fn airplay_replaces_large_tracks_and_releases_paused_lease_after_three_mis
                 position_ms: None,
             },
             "second",
+            0,
             "first",
         ),
     ] {
         let messages = controller.execute_command(command(action)).await.unwrap();
         assert!(matches!(&messages[..],
-            [NodeMessage::PlaybackStateUpdate { track_id: Some(id), state: PlaybackState::Playing, .. }]
-                if id == expected
+            [NodeMessage::PlaybackStateUpdate { track_id: Some(id), state: PlaybackState::Playing, queue_index: Some(actual), .. }]
+                if id == expected && *actual == index
         ));
         assert!(cache.get(&format!("track:{evicted}")).is_none());
         assert_eq!(cache.current_bytes(), TRACK_SIZE);
@@ -790,4 +799,115 @@ fn paused_audio_pipeline_joins_workers_on_stop() {
         .recv_timeout(Duration::from_secs(3))
         .expect("paused pipeline should stop promptly");
     worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn airplay_discards_startup_at_deadline_or_on_stop() {
+    use axum::extract::Path;
+    use tokio::sync::Notify;
+    use tokio::time::{timeout, Duration, Instant};
+
+    let download_entered = Arc::new(Notify::new());
+    let finish_download = Arc::new(Notify::new());
+    let app = Router::new().route(
+        "/api/v1/tracks/{id}/stream",
+        get({
+            let download_entered = download_entered.clone();
+            let finish_download = finish_download.clone();
+            move |Path(id): Path<String>| {
+                let download_entered = download_entered.clone();
+                let finish_download = finish_download.clone();
+                async move {
+                    if id == "slow" {
+                        download_entered.notify_one();
+                        finish_download.notified().await;
+                    }
+                    ([("content-type", "audio/wav")], "audio")
+                }
+            }
+        }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let upstream = WildStringClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "cast_node_secret",
+    )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+    let sender = Arc::new(MockAirPlaySender {
+        state: Arc::default(),
+    });
+    let controller = AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+    let device = AirPlayDevice::direct("127.0.0.1", 7000, None);
+    let device_id = controller.update_devices(vec![device]).await.remove(0).id;
+
+    let sender_entered = Arc::new(Notify::new());
+    let finish_handshake = Arc::new(Notify::new());
+    for (id, entered, stop) in [
+        ("slow", &download_entered, false),
+        ("ready", &sender_entered, false),
+        ("ready", &sender_entered, true),
+    ] {
+        sender.state.lock().unwrap().startup_gate =
+            Some((sender_entered.clone(), finish_handshake.clone()));
+        let command = ServerCommand {
+            command_id: 1,
+            device_id: device_id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![QueueTrack {
+                    track_id: id.into(),
+                    title: id.into(),
+                    artist: String::new(),
+                    album: String::new(),
+                    duration_ms: None,
+                    mime_type: None,
+                    cover_url: None,
+                }],
+                start_index: 0,
+                position_ms: None,
+            },
+        };
+        let deadline = if stop {
+            Instant::now() + Duration::from_secs(5)
+        } else {
+            Instant::now() + Duration::from_millis(500)
+        };
+        let (outcome, ()) =
+            tokio::join!(controller.execute_command_until(command, deadline), async {
+                timeout(Duration::from_secs(1), entered.notified())
+                    .await
+                    .unwrap();
+                if stop {
+                    let stopped = timeout(
+                        Duration::from_secs(1),
+                        controller.execute_command(ServerCommand {
+                            command_id: 2,
+                            device_id: device_id.clone(),
+                            action: CommandAction::Stop,
+                        }),
+                    )
+                    .await
+                    .expect("stop interrupts the handshake")
+                    .unwrap();
+                    assert!(matches!(
+                        stopped.as_slice(),
+                        [NodeMessage::PlaybackStateUpdate {
+                            state: PlaybackState::Stopped,
+                            queue_index: None,
+                            ..
+                        }]
+                    ));
+                }
+            },);
+        let expected = if stop {
+            "airplay_start_cancelled"
+        } else {
+            "airplay_command_timeout"
+        };
+        assert_eq!(outcome, Err(expected.into()));
+        assert!(sender.state.lock().unwrap().started.is_empty());
+        assert!(controller.poll_states().await.is_empty());
+    }
+    server.abort();
 }

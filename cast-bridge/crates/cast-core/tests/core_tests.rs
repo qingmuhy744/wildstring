@@ -300,6 +300,7 @@ impl CommandHandler for RecordingHandler {
     fn handle_command<'a>(
         &'a self,
         cmd: ServerCommand,
+        _deadline: tokio::time::Instant,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
@@ -441,6 +442,7 @@ fn playback_report(device_id: &str, position_ms: u64) -> NodeMessage {
         device_id: device_id.into(),
         state: cast_core::PlaybackState::Playing,
         track_id: Some("track".into()),
+        queue_index: None,
         position_ms,
         duration_ms: None,
         volume: None,
@@ -459,6 +461,7 @@ async fn ws_client_coalesces_disconnected_reports_and_acks_commands_on_reconnect
         fn handle_command(
             &self,
             cmd: ServerCommand,
+            _deadline: tokio::time::Instant,
         ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
             Box::pin(async move {
                 self.0.publish(playback_report(&cmd.device_id, 2_000));
@@ -593,6 +596,7 @@ async fn ws_dispatches_distinct_speakers_in_parallel_and_counts_same_speaker_que
         fn handle_command(
             &self,
             cmd: ServerCommand,
+            _deadline: tokio::time::Instant,
         ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
             Box::pin(async move {
                 tokio::time::sleep(Duration::from_secs(6)).await;
@@ -667,6 +671,111 @@ async fn ws_dispatches_distinct_speakers_in_parallel_and_counts_same_speaker_que
     assert!(!renderer.0.lock().unwrap().contains(&3));
     shutdown_tx.send(true).unwrap();
     bridge.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn airplay_stop_cancels_running_and_queued_startups() {
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct StartingRenderer {
+        started: Notify,
+        executed: Mutex<Vec<u64>>,
+    }
+
+    impl CommandHandler for StartingRenderer {
+        fn handle_command(
+            &self,
+            cmd: ServerCommand,
+            _deadline: tokio::time::Instant,
+        ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+            Box::pin(async move {
+                self.executed.lock().unwrap().push(cmd.command_id);
+                if cmd.action != CommandAction::Stop {
+                    self.started.notify_one();
+                    std::future::pending().await
+                } else {
+                    Ok(())
+                }
+            })
+        }
+    }
+
+    let hub = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let options = WsClientOptions::new(
+        format!("ws://{}", hub.local_addr().unwrap()),
+        "node_tok_123456",
+        NodeMessage::Heartbeat,
+    );
+    let (_devices_tx, devices_rx) = watch::channel(vec![]);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let renderer = Arc::new(StartingRenderer::default());
+    let bridge = tokio::spawn(run_ws_loop(
+        options,
+        renderer.clone(),
+        devices_rx,
+        Arc::default(),
+        shutdown_rx,
+    ));
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let mut ws = tokio_tungstenite::accept_async(hub.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        read_node_message(&mut ws).await;
+        read_node_message(&mut ws).await;
+        for (command_id, action) in [
+            (1, CommandAction::Next),
+            (2, CommandAction::Previous),
+            (3, CommandAction::Stop),
+        ] {
+            let command = ServerMessage::Command(ServerCommand {
+                command_id,
+                device_id: "airplay2:speaker".into(),
+                action,
+            });
+            ws.send(Message::Text(
+                serde_json::to_string(&command).unwrap().into(),
+            ))
+            .await
+            .unwrap();
+            if command_id == 1 {
+                renderer.started.notified().await;
+            }
+        }
+        for command_id in 1..=3 {
+            let ok = command_id == 3;
+            assert_eq!(
+                read_node_message(&mut ws).await,
+                NodeMessage::CommandAck {
+                    command_id,
+                    ok,
+                    error: (!ok).then(|| "airplay_start_cancelled".into()),
+                }
+            );
+        }
+        assert_eq!(*renderer.executed.lock().unwrap(), [1, 3]);
+        shutdown_tx.send(true).unwrap();
+        bridge.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[test]
+fn playback_queue_index_is_optional_on_the_wire() {
+    let previous = serde_json::json!({
+        "type": "playback_state_update", "device_id": "dlna:speaker", "state": "stopped"
+    });
+    let report: NodeMessage = serde_json::from_value(previous.clone()).unwrap();
+    let encoded = serde_json::to_value(report).unwrap();
+    assert!(encoded.get("queue_index").is_none());
+
+    let mut current = previous;
+    current["state"] = "playing".into();
+    current["queue_index"] = 2.into();
+    let report: NodeMessage = serde_json::from_value(current).unwrap();
+    assert_eq!(serde_json::to_value(report).unwrap()["queue_index"], 2);
 }
 
 #[tokio::test]

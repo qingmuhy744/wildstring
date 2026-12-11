@@ -12,6 +12,7 @@ use tokio::time::{interval, sleep_until, Instant, MissedTickBehavior};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_util::sync::CancellationToken;
 
 use crate::idempotency::CommandDeduplicator;
 use crate::protocol::{CastDevice, CommandAction, NodeMessage, ServerCommand, ServerMessage};
@@ -22,6 +23,7 @@ pub trait CommandHandler: Send + Sync {
     fn handle_command<'a>(
         &'a self,
         cmd: ServerCommand,
+        deadline: Instant,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
     fn after_ack(&self, _device_id: &str) {}
 }
@@ -33,6 +35,20 @@ const COMMAND_BUDGET: Duration = Duration::from_secs(9);
 struct QueuedCommand {
     command: ServerCommand,
     deadline: Instant,
+    startup: Option<CancellationToken>,
+}
+
+#[derive(Default)]
+struct DeviceQueue {
+    pending: VecDeque<QueuedCommand>,
+    airplay_startups: CancellationToken,
+}
+
+fn starts_track(action: &CommandAction) -> bool {
+    matches!(
+        action,
+        CommandAction::PlayQueue { .. } | CommandAction::Next | CommandAction::Previous
+    )
 }
 
 struct CommandOutcome {
@@ -47,20 +63,20 @@ impl QueuedCommand {
         let device_id = self.command.device_id.clone();
         let result = if Instant::now() >= self.deadline {
             Err("cast_command_timeout".into())
-        } else if device_id.starts_with("dlna:") {
-            let timeout_error = match self.command.action {
-                CommandAction::PlayQueue { .. } | CommandAction::Next | CommandAction::Previous => {
-                    "dlna_start_timeout"
-                }
-                _ => "dlna_command_timeout",
-            };
+        } else if let Some(startup) = self.startup {
             tokio::select! {
                 biased;
-                _ = sleep_until(self.deadline) => Err(timeout_error.into()),
-                result = handler.handle_command(self.command) => result,
+                _ = startup.cancelled() => Err("airplay_start_cancelled".into()),
+                result = handler.handle_command(self.command, self.deadline) => result,
+            }
+        } else if device_id.starts_with("dlna:") && !starts_track(&self.command.action) {
+            tokio::select! {
+                biased;
+                _ = sleep_until(self.deadline) => Err("dlna_command_timeout".into()),
+                result = handler.handle_command(self.command, self.deadline) => result,
             }
         } else {
-            handler.handle_command(self.command).await
+            handler.handle_command(self.command, self.deadline).await
         };
         CommandOutcome {
             command_id,
@@ -248,7 +264,7 @@ async fn connect_once(
     heartbeat_tick.tick().await;
     let mut last_activity = Instant::now();
     let mut running = FuturesUnordered::new();
-    let mut queues = HashMap::<String, VecDeque<QueuedCommand>>::new();
+    let mut queues = HashMap::<String, DeviceQueue>::new();
     let mut pending_acks = HashMap::<u64, usize>::new();
 
     loop {
@@ -290,7 +306,7 @@ async fn connect_once(
                 if matches!(ack, NodeMessage::CommandAck { ok: true, .. }) {
                     handler.after_ack(&device_id);
                 }
-                if let Some(next) = queues.get_mut(&device_id).and_then(VecDeque::pop_front) {
+                if let Some(next) = queues.get_mut(&device_id).and_then(|queue| queue.pending.pop_front()) {
                     running.push(next.run(handler.as_ref()));
                 } else {
                     queues.remove(&device_id);
@@ -322,18 +338,27 @@ async fn connect_once(
                                 } else {
                                     pending_acks.insert(command_id, 1);
                                     let device_id = cmd.device_id.clone();
+                                    let already_running = queues.contains_key(&device_id);
+                                    let queue = queues.entry(device_id.clone()).or_default();
+                                    let startup = if device_id.starts_with("airplay2:") {
+                                        if matches!(cmd.action, CommandAction::Stop) {
+                                            queue.airplay_startups.cancel();
+                                            queue.airplay_startups = CancellationToken::new();
+                                        }
+                                        (starts_track(&cmd.action) || matches!(cmd.action, CommandAction::Seek { .. }))
+                                            .then(|| queue.airplay_startups.clone())
+                                    } else {
+                                        None
+                                    };
                                     let queued = QueuedCommand {
                                         command: cmd,
                                         deadline: last_activity + COMMAND_BUDGET,
+                                        startup,
                                     };
-                                    match queues.entry(device_id) {
-                                        std::collections::hash_map::Entry::Occupied(mut entry) => {
-                                            entry.get_mut().push_back(queued);
-                                        }
-                                        std::collections::hash_map::Entry::Vacant(entry) => {
-                                            entry.insert(VecDeque::new());
-                                            running.push(queued.run(handler.as_ref()));
-                                        }
+                                    if already_running {
+                                        queue.pending.push_back(queued);
+                                    } else {
+                                        running.push(queued.run(handler.as_ref()));
                                     }
                                 }
                             }
@@ -391,6 +416,7 @@ mod tests {
         fn handle_command(
             &self,
             _cmd: ServerCommand,
+            _deadline: Instant,
         ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
             panic!("expired command reached the renderer");
         }
@@ -409,6 +435,7 @@ mod tests {
                 },
             },
             deadline: Instant::now(),
+            startup: None,
         }]);
         let completed = same_speaker_queue.pop_front().unwrap().run(&Renderer).await;
         assert_eq!(completed.result, Err("cast_command_timeout".into()));
