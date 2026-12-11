@@ -5,6 +5,7 @@ import shutil
 import wave
 from pathlib import Path
 
+import pytest
 from conftest import seed_test_music_library
 from mutagen.flac import FLAC
 
@@ -204,7 +205,7 @@ def test_valid_wav_direct_upload_is_rejected_without_creating_an_unindexed_file(
         assert client.get("/api/v1/tracks").json()["items"] == []
 
 
-def test_configure_temp_dir_and_compose_tmpdir(tmp_path, monkeypatch):
+def test_configure_temp_dir(tmp_path, monkeypatch):
     import os
     import tempfile
     from types import SimpleNamespace
@@ -249,6 +250,12 @@ def test_configure_temp_dir_and_compose_tmpdir(tmp_path, monkeypatch):
     _configure_temp_dir(data_dir)
     assert "TMPDIR" not in os.environ
 
+
+@pytest.mark.skipif(
+    not (Path(__file__).resolve().parents[2] / "deploy/compose.yaml").is_file(),
+    reason="the container test image omits deploy/; the host run covers this",
+)
+def test_compose_sets_tmpdir():
     compose_text = (Path(__file__).resolve().parents[2] / "deploy/compose.yaml").read_text(
         encoding="utf-8"
     )
