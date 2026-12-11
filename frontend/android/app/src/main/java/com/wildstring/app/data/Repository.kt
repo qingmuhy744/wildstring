@@ -82,7 +82,10 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     @Volatile private var libraryAccessFingerprint = ""
     @Volatile private var fingerprintOwner: String? = null
     private fun libraryInterceptor(owner: String, selection: String) = okhttp3.Interceptor { chain ->
-        val response = chain.proceed(chain.request().newBuilder().header("X-Wildstring-Library", selection).build())
+        val request = chain.request()
+        val response = chain.proceed(if (request.header("X-Wildstring-Library") == null) {
+            request.newBuilder().header("X-Wildstring-Library", selection).build()
+        } else request)
         if (owner == session.cacheScope()) response.header("X-Wildstring-Library-Access")?.let { fingerprint ->
             synchronized(this) {
                 if (fingerprintOwner == owner && libraryAccessFingerprint.isNotEmpty() && libraryAccessFingerprint != fingerprint) accessChanges.tryEmit(Unit)
@@ -512,6 +515,16 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         if (owner != session.cacheScope() || base != session.endpoint) throw CancellationException(AppLanguage.string(R.string.repo_session_changed))
         if (!response.isSuccessful) throw HttpException(response)
     }
+    suspend fun findArtist(name: String, role: String, trackLibraryId: String?): Artist? {
+        val owner = session.cacheScope()
+        val libraryId = trackLibraryId?.takeIf { selectedLibraryId == "all" && it.isNotBlank() }
+        val items = api().artists(name, limit = 20, role = role, libraryId = libraryId).items
+        requireProfile(owner)
+        return items.firstOrNull { it.name == name }
+            ?: items.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            ?: items.singleOrNull()
+    }
+
     suspend fun tracks(query: String = "", offset: Int = 0, collection: String? = null, collectionId: String? = null, recent: Boolean = false, role: String = "artist", sort: String = if (recent) "last_played_at" else "title", limit: Int = 50, albumFilter: String? = null, order: String? = null,
         tagFilter: String? = null, genreFilter: String? = null, labelFilter: String? = null): Page<Track> {
         val profile = session.cacheScope()

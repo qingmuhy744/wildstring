@@ -15,6 +15,8 @@ import coil.ImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.wildstring.app.data.*
+import com.wildstring.app.playback.CastSessionBinding
+import com.wildstring.app.playback.LOCAL_MUSIC_CONTROLLER
 import com.wildstring.app.playback.HeartBatch
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
 import com.wildstring.app.playback.heartBatch
@@ -54,6 +56,7 @@ data class MusicState(
 
     val pendingFavorites: Set<String> = emptySet(), val mutationMessage: String? = null,
     val handoff: SharedPlayback? = null, val serverVersion: String? = null, val serverBuild: ServerBuild? = null,
+    val supportsRichMetadataFilters: Boolean = false,
     val podcastId: String? = null,
     val readingBook: Boolean = false,
     val focusedBookId: String? = null,
@@ -63,18 +66,25 @@ data class MusicState(
 
 @HiltViewModel
 class MusicViewModel @Inject constructor(
-    val repository: Repository, val imageLoader: ImageLoader, val settings: AppSettings,
+    val repository: Repository, val imageLoader: ImageLoader, val settings: AppSettings, private val castSession: CastSessionBinding,
     val sharing: PlaybackSharing, val podcastProgress: PodcastProgress, val sleep: com.wildstring.app.playback.SleepTimer, val audioCache: AudioCache, val playbackHealth: com.wildstring.app.playback.PlaybackHealth, val playbackResolver: com.wildstring.app.playback.PlaybackResolver, @ApplicationContext private val context: Context,
 ) : ViewModel() {
     /** Player-only landscape the user asked for; most phones keep system auto-rotate off. Reset when the player collapses. */
     val playerLandscape = MutableStateFlow(false)
-    val agent = AgentPlatform(repository)
+    val agent = AgentPlatform(repository) { owner, draft ->
+        val deleted = revertedCreatedPlaylistId(draft)
+        if (deleted != null) refreshCatalogAfterPlaylistDeletion(deleted, owner)
+        else {
+            invalidateCatalog(owner)
+            load()
+        }
+    }
     val cast = com.wildstring.app.cast.CastCoordinator(
         context = context,
         repository = repository,
         scope = viewModelScope,
         onPauseLocalPlayback = { pausePlayback() },
-    )
+    ).also { castSession.coordinator.value = it }
     internal lateinit var bookPlayback: BookPlaybackController
         private set
     private var agentJob: Job? = null
@@ -91,7 +101,8 @@ class MusicViewModel @Inject constructor(
     val buffered = mutableBuffered.asStateFlow()
     var controller: MediaController? = null
         private set
-    private val controllerFuture = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
+    private val controllerFuture = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java)))
+        .setConnectionHints(android.os.Bundle().apply { putBoolean(LOCAL_MUSIC_CONTROLLER, true) }).buildAsync()
     private var selectionJob: Job? = null
     private var loadJob: Job? = null
     private var lyricJob: Job? = null
@@ -221,7 +232,7 @@ class MusicViewModel @Inject constructor(
                 if (st.isCasting) st.activeState?.trackId?.takeIf { it.isNotBlank() } else null
             }.distinctUntilChanged().collect { remoteTrackId ->
                 val c = controller ?: return@collect
-                if (c.isPlaying || c.playWhenReady) return@collect
+                if (mutable.value.current?.isPodcast == true) return@collect
                 val idx = (0 until c.mediaItemCount).firstOrNull {
                     c.getMediaItemAt(it).mediaMetadata.extras?.getString("track_id") == remoteTrackId
                 }
@@ -277,7 +288,7 @@ class MusicViewModel @Inject constructor(
                         pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); controller?.stop(); controller?.clearMediaItems()
                         mutable.update { connectionState().copy(account = status.user, connected = true) }
                     }
-                    mutable.update { it.copy(connected = true, offline = false, account = status.user, serverVersion = status.version, serverBuild = status.build) }; load()
+                    mutable.update { it.copy(connected = true, offline = false, account = status.user, serverVersion = status.version, serverBuild = status.build, supportsRichMetadataFilters = status.supportsRichMetadataFilters) }; load()
                 } else repository.session.invalidate()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (generation == authGeneration) mutable.update { it.copy(error = if (it.connected && e is IOException) null else friendlyError(e), offline = it.connected) } }
@@ -394,7 +405,7 @@ class MusicViewModel @Inject constructor(
                 check(authenticated.authenticated) { AppLanguage.string(R.string.vm_login_failed) }
                 repository.acceptAccount(authenticated.user)
                 if (generation != authGeneration) return@launch
-                mutable.value = connectionState().copy(account = authenticated.user, connected = true, serverVersion = authenticated.version, serverBuild = authenticated.build)
+                mutable.value = connectionState().copy(account = authenticated.user, connected = true, serverVersion = authenticated.version, serverBuild = authenticated.build, supportsRichMetadataFilters = authenticated.supportsRichMetadataFilters)
                 load()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (generation == authGeneration) mutable.update { it.copy(error = if (e is HttpException && e.code() == 401) AppLanguage.string(R.string.vm_invalid_credentials) else if (e is IllegalStateException) e.message else friendlyError(e)) } }
@@ -808,15 +819,12 @@ class MusicViewModel @Inject constructor(
         }
     }
     fun openArtist(artist: Artist) = open(query().withoutMetadataFilters().copy(kind = "albums", albumFilter = null, collection = "artists", collectionId = artist.id, title = artist.name, query = "", offset = 0, playlist = null))
-    fun openArtistName(name: String, role: String = "artist", onOpened: () -> Unit = {}) {
+    fun openArtistName(name: String, role: String = "artist", libraryId: String? = null, onOpened: () -> Unit = {}) {
         val query = name.trim()
         if (query.isBlank()) return
         viewModelScope.launch {
             try {
-                val result = repository.api().artists(query, limit = 20, offset = 0, role = role)
-                val item = result.items.firstOrNull { it.name == query }
-                    ?: result.items.firstOrNull { it.name.equals(query, ignoreCase = true) }
-                    ?: result.items.singleOrNull()
+                val item = repository.findArtist(query, role, libraryId)
                 if (item == null) {
                     notify(AppLanguage.string(R.string.vm_artist_not_found, query))
                     return@launch
@@ -1625,9 +1633,20 @@ class MusicViewModel @Inject constructor(
     suspend fun deletePlaylist(playlist: Playlist) {
         val owner = repository.session.cacheScope(); requireOwner(owner)
         repository.api().deletePlaylist(repository.url("api", "v1", "playlists", playlist.id), playlist.version).let { if (!it.isSuccessful) throw HttpException(it) }
-        requireOwner(owner); withContext(Dispatchers.IO) { repository.downloads.followPlaylist(playlist.id, false, owner) }; invalidateCatalog(owner)
-        if (mutable.value.collectionId == playlist.id) back() else load()
+        refreshCatalogAfterPlaylistDeletion(playlist.id, owner)
         notify(AppLanguage.string(R.string.vm_playlist_deleted))
+    }
+
+    private suspend fun refreshCatalogAfterPlaylistDeletion(id: String, owner: String?) {
+        requireOwner(owner)
+        withContext(Dispatchers.IO) { repository.downloads.followPlaylist(id, false, owner) }
+        invalidateCatalog(owner)
+        tabs.values.removeAll { it.collection == "playlists" && it.collectionId == id }
+        history.values.forEach { stack -> stack.removeAll { it.collection == "playlists" && it.collectionId == id } }
+        val current = mutable.value
+        if (current.collection == "playlists" && current.collectionId == id) {
+            show(history[current.tab]?.removeLastOrNull() ?: tabHome(current.tab))
+        } else load()
     }
     suspend fun removePlaylistTrack(track: Track, playlist: Playlist) {
         val owner = repository.session.cacheScope(); requireOwner(owner)
@@ -1761,6 +1780,7 @@ class MusicViewModel @Inject constructor(
     }
     override fun onCleared() {
         diskBufferJob?.cancel()
+        castSession.coordinator.compareAndSet(cast, null)
         cast.close()
         agentNetworkCallback?.let { callback -> runCatching { context.getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(callback) } }
         bookPlayback.release()

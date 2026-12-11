@@ -2,6 +2,7 @@ import { useLyricPreferences } from './lyric-preferences';
 import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time, type Lyrics, type Track } from './api';
+import type { CastController } from './cast';
 import { Icon } from './icons';
 import { Cover, coverUrl } from './cover';
 import { usePlaybackPosition } from './playback-state';
@@ -63,6 +64,7 @@ function coverPalette(image: HTMLImageElement): string[] | null {
 export function NowPlaying({
   active = true,
   player,
+  cast,
   onClose,
   favorites,
   onOpenAlbum,
@@ -73,10 +75,11 @@ export function NowPlaying({
 }: {
   active?: boolean;
   player: Player;
+  cast: CastController;
   onClose: () => void;
   favorites: Favorites;
   onOpenAlbum: (track: NonNullable<Player['current']>) => void;
-  onOpenArtist: (name: string) => void;
+  onOpenArtist: (name: string, track: Track) => void;
   onOpenPodcast?: (id: string) => void;
   onTrackInfo: (track: Track) => void;
   statusMessage: string;
@@ -405,7 +408,7 @@ export function NowPlaying({
                             <button
                               type="button"
                               className="player-meta-link player-artist-link"
-                              onClick={() => onOpenArtist(name)}
+                              onClick={() => onOpenArtist(name, current)}
                             >
                               {name}
                             </button>
@@ -443,6 +446,9 @@ export function NowPlaying({
                   key={current.id}
                   player={player}
                   visible={active}
+                  onSeek={(seconds) =>
+                    cast.activeTargetId ? void cast.seekRemote(seconds) : player.seek(seconds)
+                  }
                   onTogglePanel={() => setPanel(null)}
                 />
               )}
@@ -498,7 +504,7 @@ export function NowPlaying({
               </small>
             </span>
           </div>
-          <PlaybackControls player={player} active={active} />
+          <PlaybackControls player={player} cast={cast} active={active} />
           <div className="fullscreen-options">
             {isPodcast && <PlaybackRateControl player={player} />}
             <SleepControl player={player} />
@@ -543,7 +549,7 @@ export function NowPlaying({
               </button>
             </div>
           </div>
-          <PlaybackError player={player} />
+          <PlaybackError player={player} cast={cast} />
         </footer>
         {(statusMessage || notice) && (
           <p className="fullscreen-notice" role="status">
@@ -605,10 +611,12 @@ type LyricSize = 'small' | 'medium' | 'large';
 function LyricsPanel({
   player,
   visible,
+  onSeek,
   onTogglePanel,
 }: {
   player: Player;
   visible: boolean;
+  onSeek: (seconds: number) => void;
   onTogglePanel: () => void;
 }) {
   const { t } = useTranslation();
@@ -955,7 +963,7 @@ function LyricsPanel({
                         if (coarse) {
                           onTogglePanel();
                         } else if (line.time_ms !== null) {
-                          player.seek(line.time_ms / 1000);
+                          onSeek(line.time_ms / 1000);
                           setFollow(true);
                           setPreview(null);
                         }
@@ -1011,7 +1019,7 @@ function LyricsPanel({
                 time: time(lyrics.lines[preview].time_ms! / 1000),
               })}
               onClick={() => {
-                player.seek(lyrics.lines[preview!].time_ms! / 1000);
+                onSeek(lyrics.lines[preview!].time_ms! / 1000);
                 setPreview(null);
                 setFollow(true);
               }}

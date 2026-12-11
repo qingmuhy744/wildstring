@@ -132,7 +132,8 @@ export function useCast(userId: string, player: Player) {
   const activeTargetRef = useRef<string | null>(activeTargetId);
   activeTargetRef.current = activeTargetId;
 
-  const activeNodeIdRef = useRef<string | null>(null);
+  const activeDeviceRef = useRef<CastDevice | null>(null);
+  const handingOff = useRef(false);
 
   const snapshotRef = useRef<CastSnapshot>(snapshot);
   snapshotRef.current = snapshot;
@@ -144,10 +145,11 @@ export function useCast(userId: string, player: Player) {
     setLoaded(true);
     const activeId = activeTargetRef.current;
     if (activeId) {
-      const activeNodeId = activeNodeIdRef.current;
+      const activeNodeId = activeDeviceRef.current?.node_id;
       const nodeExists = activeNodeId ? next.nodes.some((n) => n.id === activeNodeId) : false;
       if (!nodeExists) {
-        activeNodeIdRef.current = null;
+        activeDeviceRef.current = null;
+        activeTargetRef.current = null;
         lastForwardRef.current = '';
         setActiveTargetId(null);
         setError('');
@@ -181,7 +183,8 @@ export function useCast(userId: string, player: Player) {
   );
 
   useEffect(() => {
-    activeNodeIdRef.current = null;
+    activeDeviceRef.current = null;
+    activeTargetRef.current = null;
     setActiveTargetId(null);
     setError('');
     setSnapshot(EMPTY_SNAPSHOT);
@@ -246,8 +249,10 @@ export function useCast(userId: string, player: Player) {
     setError('');
     try {
       await sendCastCommand(body);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : i18n.t('cast.commandFailed'));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -270,55 +275,59 @@ export function useCast(userId: string, player: Player) {
     [dispatchFor],
   );
 
-  const selectDevice = useCallback(
-    async (device: CastDevice) => {
-      const curPlayer = playerRef.current;
-      curPlayer.pause();
-      activeNodeIdRef.current = device.node_id;
-      setActiveTargetId(device.target_id);
-      setError('');
+  const selectOutput = useCallback(
+    async (device: CastDevice | null) => {
+      const previous = activeDeviceRef.current;
+      if (handingOff.current || previous?.target_id === device?.target_id) return;
+      handingOff.current = true;
+      try {
+        if (
+          previous &&
+          !(await dispatchFor({
+            node_id: previous.node_id,
+            device_id: previous.id,
+            action: 'stop',
+          }))
+        )
+          return;
 
-      const activeTrack = curPlayer.current;
-      if (activeTrack && !activeTrack.podcast_id) {
-        lastForwardRef.current = `${device.target_id}:${activeTrack.id}`;
-        const musicTracks = curPlayer.queue.filter((item) => !item.podcast_id);
-        const targetIdx = musicTracks.findIndex((item) => item.id === activeTrack.id);
-        await playQueueOnDevice(
-          device,
-          musicTracks.length ? musicTracks : [activeTrack],
-          targetIdx >= 0 ? targetIdx : 0,
-          curPlayer.position.read() * 1000,
-        );
-      } else {
+        activeDeviceRef.current = device;
+        activeTargetRef.current = device?.target_id ?? null;
         lastForwardRef.current = '';
+        setActiveTargetId(activeTargetRef.current);
+        setError('');
+        if (!device) return;
+
+        const curPlayer = playerRef.current;
+        curPlayer.pause();
+        const activeTrack = curPlayer.current;
+        if (activeTrack && !activeTrack.podcast_id) {
+          lastForwardRef.current = `${device.target_id}:${activeTrack.id}`;
+          const musicTracks = curPlayer.queue.filter((item) => !item.podcast_id);
+          const targetIdx = musicTracks.findIndex((item) => item.id === activeTrack.id);
+          await playQueueOnDevice(
+            device,
+            musicTracks.length ? musicTracks : [activeTrack],
+            targetIdx >= 0 ? targetIdx : 0,
+            curPlayer.position.read() * 1000,
+          );
+        }
+      } finally {
+        handingOff.current = false;
       }
     },
-    [playQueueOnDevice],
+    [dispatchFor, playQueueOnDevice],
   );
 
-  const selectLocal = useCallback(async () => {
-    const previous = snapshotRef.current.devices.find(
-      (dev) => dev.target_id === activeTargetRef.current,
-    );
-    lastForwardRef.current = '';
-    activeNodeIdRef.current = null;
-    setActiveTargetId(null);
-    setError('');
-    if (previous) {
-      try {
-        await sendCastCommand({
-          node_id: previous.node_id,
-          device_id: previous.id,
-          action: 'stop',
-        });
-      } catch {
-        // Returning to local playback always succeeds even if the speaker is offline.
-      }
-    }
-  }, []);
-
   useEffect(() => {
-    if (!activeDevice || !player.playing || !player.current || player.current.podcast_id) return;
+    if (
+      handingOff.current ||
+      !activeDevice ||
+      !player.playing ||
+      !player.current ||
+      player.current.podcast_id
+    )
+      return;
     playerRef.current.pause();
     const key = `${activeDevice.target_id}:${player.current.id}`;
     if (lastForwardRef.current === key) return;
@@ -334,6 +343,7 @@ export function useCast(userId: string, player: Player) {
   }, [activeDevice, player.playing, player.current, player.queue, playQueueOnDevice]);
 
   const toggleRemote = useCallback(async () => {
+    if (handingOff.current) return;
     if (!activeDevice) {
       setError(i18n.t('cast.deviceOffline'));
       return;
@@ -493,8 +503,8 @@ export function useCast(userId: string, player: Player) {
     connectionStatus,
     clearError: () => setError(''),
     refresh,
-    selectLocal,
-    selectDevice,
+    selectLocal: () => selectOutput(null),
+    selectDevice: selectOutput,
     playQueueOnDevice,
     toggleRemote,
     seekRemote,

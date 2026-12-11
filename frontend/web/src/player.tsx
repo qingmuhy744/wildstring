@@ -407,11 +407,14 @@ export function usePlayer(userId: string) {
     if (!state) return;
     const controller = new AbortController();
     const restore = async () => {
-      const track = state.tracks[state.index];
+      let track = state.tracks[state.index];
       // A saved queue restores paused, with a fresh authorization check while online.
       if (navigator.onLine && !usingOfflineAccess() && !track.id.startsWith('podcast_ep_'))
-        await api<Track>(`/tracks/${encodeURIComponent(track.id)}`, { signal: controller.signal });
+        track = await api<Track>(`/tracks/${encodeURIComponent(track.id)}`, {
+          signal: controller.signal,
+        });
       if (!controller.signal.aborted) {
+        setQueue((items) => items.map((item) => (item.id === track.id ? track : item)));
         podcastTrack.current = track;
         tracker.current.start(track, audio.current!);
         await loadSource(track, state.position, false);
@@ -2037,7 +2040,7 @@ export function PlayerBar({
   onLyrics: () => void;
   lyricsOpen: boolean;
   favorites: Favorites;
-  onOpenArtist: (name: string) => void;
+  onOpenArtist: (name: string, track: Track) => void;
   onOpenPodcast?: (id: string) => void;
   onOpenAlbum: (track: Track) => void;
   bookAudio?: BookAudioSession;
@@ -2120,7 +2123,7 @@ export function PlayerBar({
                               className="now-playing-link"
                               title={name}
                               aria-label={t('library.viewArtistAria', { name })}
-                              onClick={() => onOpenArtist(name)}
+                              onClick={() => onOpenArtist(name, current)}
                             >
                               {name}
                             </button>

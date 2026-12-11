@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { trackUnavailableReason, listeningTime, time, type TrackPage } from './api';
+import { trackUnavailableReason, listeningTime, time, type Track, type TrackPage } from './api';
 import { TrackActions, type TrackOperations } from './track-actions';
 import { Cover } from './cover';
 import type { Player } from './player';
@@ -36,7 +36,7 @@ export function TrackList({
   albumTracks?: boolean;
   groupDiscs?: boolean;
   onPlay?: (track: TrackPage['items'][number]) => void;
-  onOpenArtist?: (name: string) => void;
+  onOpenArtist?: (name: string, track: Track) => void;
 }) {
   const { t } = useTranslation();
   const listSize = useTrackListSize();
@@ -165,7 +165,7 @@ export function TrackList({
                             type="button"
                             onClick={(event) => {
                               event.stopPropagation();
-                              onOpenArtist(name);
+                              onOpenArtist(name, track);
                             }}
                           >
                             {name}

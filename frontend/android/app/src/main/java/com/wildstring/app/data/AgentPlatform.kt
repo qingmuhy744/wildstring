@@ -121,7 +121,10 @@ data class AgentInboxState(val owner: String? = null, val items: List<JsonObject
     val supported: Boolean? = null, val error: String? = null)
 
 /** Inbox reads never change read state. A cursor belongs to one selected server and account. */
-class AgentPlatform(private val repository: Repository) {
+class AgentPlatform(
+    private val repository: Repository,
+    private val onDraftReverted: suspend (owner: String?, draft: JsonObject) -> Unit = { _, _ -> },
+) {
     private val inboxMutable = MutableStateFlow(AgentInboxState())
     val inbox = inboxMutable.asStateFlow()
     private val syncLock = Mutex()
@@ -210,10 +213,19 @@ class AgentPlatform(private val repository: Repository) {
         refreshInbox()
     }
     suspend fun revertDraft(draftId: String, version: Long): JsonObject {
+        val owner = repository.session.cacheScope()
         val result = request("drafts/$draftId/revert", "POST", jsonBody("version" to version))
+        onDraftReverted(owner, result)
         refreshInbox(force = true)
         return result
     }
+}
+
+internal fun revertedCreatedPlaylistId(draft: JsonObject): String? {
+    if (draft.text("kind") != "playlist") return null
+    val payload = draft.objectOrNull("payload") ?: return null
+    if (payload.text("playlist_id").isNotBlank()) return null
+    return draft.objectOrNull("result")?.text("playlist_id")?.takeIf(String::isNotBlank)
 }
 
 internal fun mergeInbox(existing: List<JsonObject>, changes: List<JsonObject>): List<JsonObject> {

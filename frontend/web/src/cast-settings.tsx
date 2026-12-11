@@ -88,8 +88,9 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
   }
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-server';
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
   const pairCommand = revealed
-    ? `wildstring-cast pair --server ${origin} --token ${revealed.token} --name "${revealed.node.name}" --interface br-lan`
+    ? `wildstring-cast pair --server ${quote(origin)} --token ${quote(revealed.token)} --name ${quote(revealed.node.name)} --interface br-lan --config /etc/wildstring-cast/config.toml`
     : '';
 
   return (

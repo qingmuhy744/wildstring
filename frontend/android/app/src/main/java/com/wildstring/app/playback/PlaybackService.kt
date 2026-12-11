@@ -85,6 +85,7 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var podcastProgress: PodcastProgress
     @Inject lateinit var sleep: SleepTimer
     @Inject lateinit var settings: AppSettings
+    @Inject lateinit var castSession: CastSessionBinding
     private lateinit var player: AbsolutePlayer
     private lateinit var engine: ExoPlayer
     private val gainProcessor = GainAudioProcessor()
@@ -314,7 +315,12 @@ class PlaybackService : MediaSessionService() {
             override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) { health.audioUnderruns.incrementAndGet() }
         })
         val activity = PendingIntent.getActivity(this, 0, MainActivity.resumeIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player).setSessionActivity(activity)
+        val sessionPlayer = CastSessionPlayer(player, castSession, isSystemRequest = {
+            val controller = session?.controllerForCurrentRequest
+            controller != null && !(controller.uid == Process.myUid() &&
+                controller.connectionHints.getBoolean(LOCAL_MUSIC_CONTROLLER))
+        }, trackById = repository.knownTracks::get)
+        session = MediaSession.Builder(this, sessionPlayer).setSessionActivity(activity)
             .setBitmapLoader(AuthenticatedBitmapLoader(repository, executor))
             .setCallback(object : MediaSession.Callback {
                 override fun onAddMediaItems(session: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {
@@ -336,6 +342,12 @@ class PlaybackService : MediaSessionService() {
                     return com.google.common.util.concurrent.Futures.immediateFuture(result)
                 }
             }).build()
+        scope.launch {
+            castSession.coordinator.collectLatest { coordinator ->
+                if (coordinator == null) sessionPlayer.updateCastState(com.wildstring.app.cast.CastUiState())
+                else coordinator.state.collect(sessionPlayer::updateCastState)
+            }
+        }
         val platform = android.media.session.MediaController(this, checkNotNull(session).platformToken)
         health.diagnostics = {
             val metadata = platform.metadata

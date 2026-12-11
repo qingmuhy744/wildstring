@@ -1,5 +1,5 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
-import { audio, section, test } from './helpers';
+import { audio, login, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 const title = '夜晚测试曲';
@@ -85,6 +85,7 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
   const tracks = (await (await admin.get('/api/v1/tracks')).json()).items as {
     title: string;
     id: string;
+    library_id: string;
   }[];
   const target = tracks.find((track) => track.title === title)!;
   const endpoint = `/api/v1/manage/tracks/${target.id}/metadata`;
@@ -99,6 +100,11 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     await account(admin, page, 'listener', testInfo.project.name);
     await page.getByRole('button', { name: `播放 ${title}`, exact: true }).click();
     await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.2);
+    const restore = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === `/api/v1/tracks/${target.id}`,
+    );
+    await page.reload();
+    expect((await restore).ok()).toBe(true);
     await page.getByRole('button', { name: '全屏播放', exact: true }).click();
     const player = page.locator('.fullscreen-player');
     await openInfo(player);
@@ -112,8 +118,13 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     await expect(player).toBeVisible();
     await openInfo(player);
 
-    if (mobile) await screenshot(page, 'track-info-mobile-light');
-    else {
+    if (mobile) {
+      await screenshot(page, 'track-info-mobile-light');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await screenshot(page, 'track-info-mobile-dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+    } else {
       await screenshot(page, 'track-info-desktop-light');
       await page.emulateMedia({ colorScheme: 'dark' });
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -131,11 +142,43 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
       await screenshot(page, 'tag-filter-desktop-light');
     }
+    const search = page.getByRole('searchbox', { name: '搜索曲库' });
+    await search.fill('找不到这首歌');
+    await search.press('Enter');
+    await expect(page.getByRole('heading', { name: '没有找到匹配的歌曲' })).toBeVisible();
+    const clear = page.getByRole('button', { name: '清除搜索', exact: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await screenshot(page, `clear-search-${mobile ? 'mobile' : 'desktop'}-${theme}`);
+    }
+    await clear.click();
+    await expect(search).toHaveValue('');
+    await expect(page.getByRole('button', { name: '移除筛选 标签：伤感' })).toBeVisible();
+    await expect(table(page)).toContainText(title);
+    await expect(table(page)).not.toContainText(other);
+
     await page.getByRole('button', { name: '播放全部', exact: true }).click();
     await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.2);
     await expect.poll(async () => (await audio(page)).source).toContain(target.id);
 
     await openInfo(table(page));
+    await page.route('**/api/v1/artists?*', (route) => {
+      const request = route.request();
+      if (
+        new URL(request.url()).searchParams.get('q') !== writer ||
+        request.headers()['x-wildstring-library'] === target.library_id
+      )
+        return route.fallback();
+      return route.fulfill({
+        json: {
+          items: [{ id: 'same-name-other-library', name: writer }],
+          total: 1,
+          offset: 0,
+          limit: 20,
+        },
+      });
+    });
     const works = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return (
@@ -143,7 +186,12 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
         url.searchParams.get('role') === 'lyricist'
       );
     });
+    const lookup = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/v1/artists' && url.searchParams.get('q') === writer;
+    });
     await dialog.getByRole('button', { name: writer, exact: true }).click();
+    expect((await lookup).headers()['x-wildstring-library']).toBe(target.library_id);
     expect((await works).ok()).toBe(true);
     await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveValue('lyricist');
     await expect(table(page)).toContainText(title);
@@ -191,6 +239,32 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
   }
 });
 
+test('队列恢复后切换歌曲，打开曲目资料时补齐详情', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.2);
+  const firstStream = (await audio(page)).source;
+  await page.reload();
+  await expect.poll(async () => (await audio(page)).source).toBe(firstStream);
+
+  await page.getByRole('button', { name: '下一首', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).source).not.toBe(firstStream);
+  const secondStream = (await audio(page)).source;
+  const id = new URL(secondStream).pathname.split('/').at(-2);
+  expect(id).toBeTruthy();
+  const description = '恢复队列中的第二首歌曲详情。';
+  await page.route(`**/api/v1/tracks/${id}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), description } });
+  });
+
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  const fullscreen = page.locator('.fullscreen-player');
+  await fullscreen.getByRole('button', { name: /^歌曲操作 / }).click();
+  await fullscreen.getByRole('button', { name: '曲目资料', exact: true }).click();
+  await expect(infoDialog(page).getByText(description)).toBeVisible();
+});
+
 test('编辑员保存丰富资料字段并将标签和年份用于规则歌单', async ({
   page,
   playwright,
@@ -227,10 +301,7 @@ test('编辑员保存丰富资料字段并将标签和年份用于规则歌单',
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await editor.getByRole('textbox', { name: '简介', exact: true }).scrollIntoViewIfNeeded();
-      await page.screenshot({
-        path: testInfo.outputPath(`metadata-editor-${theme}.png`),
-        scale: 'css',
-      });
+      await screenshot(page, `metadata-editor-${testInfo.project.name}-${theme}`);
     }
     await editor.getByRole('button', { name: '预览修改', exact: true }).click();
     await editor.getByRole('button', { name: '保存修改', exact: true }).click();
@@ -277,10 +348,7 @@ test('编辑员保存丰富资料字段并将标签和年份用于规则歌单',
       : (['light', 'dark'] as const)) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await page.screenshot({
-        path: testInfo.outputPath(`playlist-editor-${theme}.png`),
-        scale: 'css',
-      });
+      await screenshot(page, `playlist-editor-${testInfo.project.name}-${theme}`);
     }
     await playlist.getByRole('button', { name: '保存歌单', exact: true }).click();
     await expect(playlist).not.toBeVisible();

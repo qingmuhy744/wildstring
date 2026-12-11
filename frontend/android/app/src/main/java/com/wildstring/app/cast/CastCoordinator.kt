@@ -1,6 +1,7 @@
 package com.wildstring.app.cast
 
 import android.content.Context
+import androidx.media3.common.Player
 import com.wildstring.app.data.CastCommandRequest
 import com.wildstring.app.data.CastDevice
 import com.wildstring.app.data.CastNode
@@ -120,6 +121,7 @@ class CastCoordinator(
         onConnectionChange = { connected ->
             mutable.update { it.copy(sseConnected = connected) }
         },
+        onReconnected = { refreshBridge(silent = true) },
     )
 
     private var discoveryJob: Job? = null
@@ -381,18 +383,33 @@ class CastCoordinator(
     }
 
     fun toggle(queueTracks: List<Track>, activeTrack: Track?, positionMs: Long) {
+        val playing = mutable.value.activeState?.state in listOf("playing", "buffering")
+        setPlaying(!playing, queueTracks, activeTrack, positionMs)
+    }
+
+    internal fun setPlaying(playing: Boolean, queueTracks: List<Track>, activeTrack: Track?, positionMs: Long) {
         val target = mutable.value.activeTarget ?: return
-        val curState = mutable.value.activeState?.state
-        scope.launch {
-            when (curState) {
-                "playing", "buffering" -> sendTransportAction(target, "pause")
-                "paused" -> sendTransportAction(target, "resume")
-                else -> {
-                    lastForwardedKey = ""
-                    forwardIfCasting(queueTracks, activeTrack, positionMs)
-                }
+        when {
+            !playing -> scope.launch { sendTransportAction(target, "pause") }
+            mutable.value.activeState?.state == "paused" -> scope.launch { sendTransportAction(target, "resume") }
+            mutable.value.activeState?.state in listOf("playing", "buffering") -> Unit
+            else -> {
+                lastForwardedKey = ""
+                forwardIfCasting(queueTracks, activeTrack, positionMs)
             }
         }
+    }
+
+    internal fun seekFromMediaSession(command: Int, positionMs: Long): Boolean {
+        if (!mutable.value.isCasting) return false
+        when (command) {
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> step(1)
+            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> step(-1)
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK,
+            Player.COMMAND_SEEK_FORWARD -> seek(positionMs)
+            else -> return false
+        }
+        return true
     }
 
     fun seek(positionMs: Long) {
@@ -568,12 +585,13 @@ class CastCoordinator(
                     val stillListed = snapshot.devices.firstOrNull { it.targetId == activeDev.targetId }
                     if (stillListed != null) {
                         nextTarget = ActiveCastTarget.Bridge(stillListed)
-                        nextActiveState = snapshot.states[stillListed.targetId] ?: nextActiveState
+                        nextActiveState = snapshot.states[stillListed.targetId]
                         if (nextErrorCode == "device_offline") {
                             nextError = null
                             nextErrorCode = null
                         }
                     } else {
+                        nextActiveState = null
                         nextErrorCode = "device_offline"
                         nextError = null
                     }
@@ -584,7 +602,7 @@ class CastCoordinator(
                 nodes = snapshot.nodes,
                 bridgeDevices = snapshot.devices,
                 directDevices = deduped,
-                states = cur.states + snapshot.states,
+                states = cur.states.filterValues { it.nodeId == DirectDlnaController.LOCAL_NODE_ID } + snapshot.states,
                 activeTarget = nextTarget,
                 activeState = nextActiveState,
                 loaded = true,
