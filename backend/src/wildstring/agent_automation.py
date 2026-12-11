@@ -266,16 +266,22 @@ class Automation:
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             expired = connection.execute(
-                "SELECT id,stage FROM agent_tasks WHERE status IN ('running','cancel_requested') AND lease_until<?",
+                "SELECT id,status,stage FROM agent_tasks WHERE status IN ('running','cancel_requested') AND lease_until<?",
                 (now(),),
             ).fetchall()
             for row in expired:
-                # A request may have consumed model budget even if its response was lost.
-                status = "paused_budget" if row["stage"] == "model_call" else "queued"
-                code = "model_outcome_unknown" if row["stage"] == "model_call" else "lease_expired"
+                if row["status"] == "cancel_requested":
+                    status = "cancelled"
+                    code = "model_outcome_unknown" if row["stage"] == "model_call" else None
+                else:
+                    # A request may have consumed model budget even if its response was lost.
+                    status = "paused_budget" if row["stage"] == "model_call" else "queued"
+                    code = (
+                        "model_outcome_unknown" if row["stage"] == "model_call" else "lease_expired"
+                    )
                 connection.execute(
-                    "UPDATE agent_tasks SET status=?,error_code=?,lease_token=NULL,lease_until=NULL WHERE id=?",
-                    (status, code, row["id"]),
+                    "UPDATE agent_tasks SET status=?,error_code=?,lease_token=NULL,lease_until=NULL,updated_at=? WHERE id=?",
+                    (status, code, now(), row["id"]),
                 )
             row = connection.execute(
                 "SELECT * FROM agent_tasks WHERE status='queued' ORDER BY created_at,id LIMIT 1"
@@ -596,6 +602,21 @@ class Automation:
 
     def save_schedule(self, actor, body, identity=None):
         actor.require("tasks:write")
+        library_id = None
+        if not identity:
+            library_id = self.repository_for(actor).library_id()
+            if library_id is None:
+                if actor.profile == "owner":
+                    with self.database.connect(scoped=False) as check_conn:
+                        has_any = (
+                            check_conn.execute(
+                                "SELECT 1 FROM libraries WHERE enabled=1 LIMIT 1"
+                            ).fetchone()
+                            is not None
+                        )
+                    if not has_any:
+                        raise HTTPException(409, "music_library_required")
+                raise HTTPException(403, "library_access_required")
         if body.parameters.use_ai:
             if not body.parameters.connection_id:
                 raise HTTPException(422, "background_connection_required")
@@ -605,7 +626,7 @@ class Automation:
         with self.database.connect(write=True) as connection:
             if identity:
                 result = connection.execute(
-                    "UPDATE agent_schedules SET name=?,enabled=?,interval_hours=?,timezone=?,parameters=?,version=version+1,next_run_at=? WHERE id=? AND user_id=? AND version=?",
+                    "UPDATE agent_schedules SET name=?,enabled=?,interval_hours=?,timezone=?,parameters=?,version=version+1,next_run_at=? WHERE id=? AND user_id=? AND version=? AND library_visible(library_id)",
                     (
                         body.name,
                         body.enabled,
@@ -623,10 +644,11 @@ class Automation:
             else:
                 identity = uuid4().hex
                 connection.execute(
-                    "INSERT INTO agent_schedules(id,user_id,name,enabled,interval_hours,timezone,parameters,next_run_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO agent_schedules(id,user_id,library_id,name,enabled,interval_hours,timezone,parameters,next_run_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (
                         identity,
                         actor.user_id,
+                        library_id,
                         body.name,
                         body.enabled,
                         body.interval_hours,

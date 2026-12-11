@@ -6,13 +6,15 @@ import { podcastEpisodeToTrack } from './podcast-track';
 import {
   getPodcastQueue,
   getQueuePreferences,
+  isQueueConflict,
   normalizeDeliveryAction,
   putPodcastQueue,
+  queueConflictVersion,
   saveQueueDefaults,
   saveShowDelivery,
   type NewEpisodeAction,
-  type QueuePreferences,
   type QueueWriteResult,
+  type RemoteQueue,
 } from './podcast-remote';
 
 const ACTION_KEYS: { value: NewEpisodeAction; key: string }[] = [
@@ -65,7 +67,6 @@ function ActionSelect({
 export function PodcastDeliverySelect({ showId }: { showId: string }) {
   const { t } = useTranslation();
   const [action, setAction] = useState<NewEpisodeAction>('queue_last');
-  const [limit, setLimit] = useState(3);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -78,7 +79,6 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
         if (controller.signal.aborted) return;
         const show = prefs.shows[showId];
         setAction(normalizeDeliveryAction(show?.action ?? prefs.default_action));
-        setLimit(show?.auto_limit ?? prefs.auto_limit);
         setStatus('ready');
       })
       .catch(() => {
@@ -87,18 +87,16 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
     return () => controller.abort();
   }, [showId, reloadKey]);
 
-  async function save(nextAction: NewEpisodeAction, nextLimit: number) {
-    const bounded = Math.max(1, Math.min(100, Number.isFinite(nextLimit) ? nextLimit : 3));
+  async function save(nextAction: NewEpisodeAction) {
     if (saving) return;
+    const previous = action;
     setSaving(true);
     setAction(nextAction);
-    setLimit(bounded);
     try {
-      await saveShowDelivery(showId, nextAction, bounded);
+      await saveShowDelivery(showId, nextAction);
       setStatus('ready');
     } catch {
-      setAction(action);
-      setLimit(limit);
+      setAction(previous);
       setStatus('error');
     } finally {
       setSaving(false);
@@ -114,7 +112,7 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
           label={t('podcastInbox.deliveryLabel')}
           value={action}
           disabled={saving}
-          onChange={(value) => void save(value, limit)}
+          onChange={(value) => void save(value)}
         />
       )}
       {status === 'error' && (
@@ -136,7 +134,6 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
 export function PodcastQueueDefaults() {
   const { t } = useTranslation();
   const [action, setAction] = useState<NewEpisodeAction>('queue_last');
-  const [limit, setLimit] = useState(3);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -147,7 +144,6 @@ export function PodcastQueueDefaults() {
       .then((prefs) => {
         if (controller.signal.aborted) return;
         setAction(normalizeDeliveryAction(prefs.default_action));
-        setLimit(prefs.auto_limit);
         setStatus('ready');
       })
       .catch(() => {
@@ -156,14 +152,14 @@ export function PodcastQueueDefaults() {
     return () => controller.abort();
   }, [reloadKey]);
 
-  async function save(nextAction: NewEpisodeAction, nextLimit: number) {
-    const bounded = Math.max(1, Math.min(100, Number.isFinite(nextLimit) ? nextLimit : 3));
+  async function save(nextAction: NewEpisodeAction) {
+    const previous = action;
     setAction(nextAction);
-    setLimit(bounded);
     try {
-      await saveQueueDefaults(nextAction, bounded);
+      await saveQueueDefaults(nextAction);
       setStatus('ready');
     } catch {
+      setAction(previous);
       setStatus('error');
     }
   }
@@ -176,7 +172,7 @@ export function PodcastQueueDefaults() {
         <ActionSelect
           label={t('podcastInbox.defaultDeliveryLabel')}
           value={action}
-          onChange={(value) => void save(value, limit)}
+          onChange={(value) => void save(value)}
         />
       )}
       {status === 'error' && (
@@ -224,32 +220,39 @@ export function PodcastInboxDialog({
   const [queueVersion, setQueueVersion] = useState(0);
   const [followedShows, setFollowedShows] = useState<PodcastSummary[]>([]);
   const [defaultAction, setDefaultAction] = useState<NewEpisodeAction>('queue_last');
-  const [defaultLimit, setDefaultLimit] = useState(3);
   const [showActions, setShowActions] = useState<Record<string, NewEpisodeAction>>({});
-  const [showLimits, setShowLimits] = useState<Record<string, number>>({});
+  const [prefsError, setPrefsError] = useState(false);
   const [selectedShows, setSelectedShows] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [savingShow, setSavingShow] = useState(false);
+  const [conflict, setConflict] = useState<{
+    serverVersion: number | null;
+    localRows: UnifiedPendingRow[];
+  } | null>(null);
+  const [conflictBusy, setConflictBusy] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [problem, setProblem] = useState('');
   const [queueFull, setQueueFull] = useState(false);
   const pointerDrag = useRef<number | null>(null);
   const loadGeneration = useRef(0);
 
-  async function load(savedQueue?: QueueWriteResult) {
+  async function load(savedQueue?: RemoteQueue | QueueWriteResult) {
     const generation = ++loadGeneration.current;
     if (!savedQueue) setStatus('loading');
     setProblem('');
     try {
-      const [remoteQueue, prefs, followed] = await Promise.all([
+      const [remoteQueue, prefsResult, followedResult] = await Promise.all([
         savedQueue ?? getPodcastQueue(),
-        getQueuePreferences().catch((): QueuePreferences => ({
-          default_action: 'queue_last',
-          auto_limit: 3,
-          shows: {},
-        })),
-        api<PodcastSummary[]>('/podcasts').catch(() => [] as PodcastSummary[]),
+        getQueuePreferences().then(
+          (value) => ({ ok: true as const, value }),
+          () => ({ ok: false as const }),
+        ),
+        api<PodcastSummary[]>('/podcasts').then(
+          (value) => ({ ok: true as const, value }),
+          () => ({ ok: false as const }),
+        ),
       ]);
+      const followed = followedResult.ok ? followedResult.value : [];
       const podcastCache = new Map<string, Promise<PodcastSummary>>();
       for (const show of followed) {
         podcastCache.set(show.id, Promise.resolve(show));
@@ -289,31 +292,33 @@ export function PodcastInboxDialog({
           }
         }),
       );
-      const nextShowActions: Record<string, NewEpisodeAction> = {};
-      const nextShowLimits: Record<string, number> = {};
-      for (const show of followed) {
-        nextShowActions[show.id] = normalizeDeliveryAction(
-          prefs.shows?.[show.id]?.action ?? prefs.default_action,
-        );
-        nextShowLimits[show.id] = prefs.shows?.[show.id]?.auto_limit ?? prefs.auto_limit;
-      }
-      for (const [id, pref] of Object.entries(prefs.shows || {})) {
-        nextShowActions[id] = normalizeDeliveryAction(pref.action);
-        nextShowLimits[id] = pref.auto_limit;
-      }
-      const sortedShows = [...followed].sort((a, b) =>
-        Boolean(a.followed) === Boolean(b.followed) ? 0 : a.followed ? -1 : 1,
-      );
-      // A completed save supersedes an older GET, including its pending row lookups.
       if (generation !== loadGeneration.current) return;
       setRows(resolvedQueue);
       setQueueVersion(remoteQueue.version);
       setQueueFull(remoteQueue.notice === 'queue_full');
-      setFollowedShows(sortedShows);
-      setDefaultAction(normalizeDeliveryAction(prefs.default_action));
-      setDefaultLimit(prefs.auto_limit);
-      setShowActions(nextShowActions);
-      setShowLimits(nextShowLimits);
+      setConflict(null);
+      if (prefsResult.ok && followedResult.ok) {
+        const prefs = prefsResult.value;
+        const nextShowActions: Record<string, NewEpisodeAction> = {};
+        for (const show of followed) {
+          nextShowActions[show.id] = normalizeDeliveryAction(
+            prefs.shows?.[show.id]?.action ?? prefs.default_action,
+          );
+        }
+        for (const [id, pref] of Object.entries(prefs.shows || {})) {
+          nextShowActions[id] = normalizeDeliveryAction(pref.action);
+        }
+        const sortedShows = [...followed].sort((a, b) =>
+          Boolean(a.followed) === Boolean(b.followed) ? 0 : a.followed ? -1 : 1,
+        );
+        setFollowedShows(sortedShows);
+        setDefaultAction(normalizeDeliveryAction(prefs.default_action));
+        setShowActions(nextShowActions);
+        setPrefsError(false);
+      } else {
+        setFollowedShows([]);
+        setPrefsError(true);
+      }
       setStatus('ready');
     } catch {
       if (generation === loadGeneration.current) setStatus('error');
@@ -351,27 +356,39 @@ export function PodcastInboxDialog({
     onClose();
   }
 
+  function serializeQueueRows(list: UnifiedPendingRow[]) {
+    return list.map((entry) => ({
+      episode_id: entry.episode_id,
+      origin: entry.origin,
+      added_at: entry.addedAt,
+    }));
+  }
+
   async function removeRow(item: UnifiedPendingRow) {
+    if (conflict || conflictBusy) return;
+    const remaining = rows.filter((entry) => entry.episode_id !== item.episode_id);
+    setProblem('');
     try {
-      const nextItems = rows
-        .filter((entry) => entry.episode_id !== item.episode_id)
-        .map((entry) => ({
-          episode_id: entry.episode_id,
-          origin: entry.origin,
-          added_at: entry.addedAt,
-        }));
-      const saved = await putPodcastQueue(queueVersion, nextItems);
+      const saved = await putPodcastQueue(queueVersion, serializeQueueRows(remaining));
       setQueueVersion(saved.version);
       setQueueFull(saved.notice === 'queue_full');
       window.dispatchEvent(new CustomEvent('wildstring:podcast-queue-updated', { detail: saved }));
-      setRows((current) => current.filter((entry) => entry.episode_id !== item.episode_id));
-    } catch {
+      setRows(remaining);
+    } catch (error) {
+      if (isQueueConflict(error)) {
+        setRows(remaining);
+        setConflict({
+          serverVersion: queueConflictVersion(error) ?? null,
+          localRows: remaining,
+        });
+        return;
+      }
       setProblem(t('podcastInbox.removeFailed'));
     }
   }
 
   async function moveRow(from: number, to: number) {
-    if (from === to || to < 0 || to >= rows.length) return;
+    if (conflict || conflictBusy || from === to || to < 0 || to >= rows.length) return;
     const previous = rows;
     const next = [...rows];
     const [moved] = next.splice(from, 1);
@@ -379,23 +396,69 @@ export function PodcastInboxDialog({
     setRows(next);
     setProblem('');
     try {
-      const saved = await putPodcastQueue(
-        queueVersion,
-        next.map((item) => ({
-          episode_id: item.episode_id,
-          origin: item.origin,
-          added_at: item.addedAt,
-        })),
-      );
+      const saved = await putPodcastQueue(queueVersion, serializeQueueRows(next));
       setQueueVersion(saved.version);
       window.dispatchEvent(new CustomEvent('wildstring:podcast-queue-updated', { detail: saved }));
-    } catch {
+    } catch (error) {
+      if (isQueueConflict(error)) {
+        setConflict({
+          serverVersion: queueConflictVersion(error) ?? null,
+          localRows: next,
+        });
+        return;
+      }
       setRows(previous);
       setProblem(t('podcastInbox.reorderFailed'));
-      // Another device may have advanced the queue; refresh the version so a retry can apply.
-      const fresh = await getPodcastQueue().catch(() => null);
-      if (fresh) setQueueVersion(fresh.version);
     }
+  }
+
+  async function useServerQueue() {
+    if (!conflict || conflictBusy) return;
+    setConflictBusy(true);
+    setProblem('');
+    try {
+      const fresh = await getPodcastQueue();
+      window.dispatchEvent(new CustomEvent('wildstring:podcast-queue-updated', { detail: fresh }));
+      await load(fresh);
+      setConflict(null);
+    } catch {
+      setProblem(t('podcastInbox.readInboxFailed'));
+    } finally {
+      setConflictBusy(false);
+    }
+  }
+
+  async function overwriteWithLocalQueue() {
+    if (!conflict || conflictBusy) return;
+    setConflictBusy(true);
+    setProblem('');
+    try {
+      const targetVersion = conflict.serverVersion ?? (await getPodcastQueue()).version;
+      const saved = await putPodcastQueue(targetVersion, serializeQueueRows(conflict.localRows));
+      setQueueVersion(saved.version);
+      setQueueFull(saved.notice === 'queue_full');
+      setRows(conflict.localRows);
+      setConflict(null);
+      window.dispatchEvent(new CustomEvent('wildstring:podcast-queue-updated', { detail: saved }));
+    } catch (error) {
+      if (isQueueConflict(error)) {
+        setConflict({
+          serverVersion: queueConflictVersion(error) ?? null,
+          localRows: conflict.localRows,
+        });
+        return;
+      }
+      setProblem(t('podcastInbox.reorderFailed'));
+    } finally {
+      setConflictBusy(false);
+    }
+  }
+
+  function keepLocalQueue() {
+    if (!conflict || conflictBusy) return;
+    setRows(conflict.localRows);
+    setConflict(null);
+    setProblem(t('podcastInbox.localOrderRetained'));
   }
 
   async function playAllPending() {
@@ -422,13 +485,12 @@ export function PodcastInboxDialog({
 
   async function updateShowDelivery(showId: string, nextAction: NewEpisodeAction) {
     if (savingShow || bulkBusy) return;
-    const limit = showLimits[showId] ?? defaultLimit;
     const previous = showActions[showId] ?? defaultAction;
     setSavingShow(true);
     setProblem('');
     setShowActions((current) => ({ ...current, [showId]: nextAction }));
     try {
-      await saveShowDelivery(showId, nextAction, limit);
+      await saveShowDelivery(showId, nextAction);
     } catch {
       setShowActions((current) => ({ ...current, [showId]: previous }));
       setProblem(t('podcastInbox.saveShowDeliveryFailed'));
@@ -449,9 +511,7 @@ export function PodcastInboxDialog({
       for (const id of targets) next[id] = nextAction;
       return next;
     });
-    const results = await Promise.allSettled(
-      targets.map((id) => saveShowDelivery(id, nextAction, showLimits[id] ?? defaultLimit)),
-    );
+    const results = await Promise.allSettled(targets.map((id) => saveShowDelivery(id, nextAction)));
     const failed = targets.filter((_, index) => results[index].status === 'rejected');
     setShowActions((current) => {
       const next = { ...current };
@@ -525,7 +585,8 @@ export function PodcastInboxDialog({
               className={`podcast-inbox-tab${tab === 'rules' ? ' active' : ''}`}
               onClick={() => setTab('rules')}
             >
-              {t('podcastInbox.autoQueueSectionTitle')} <small>{followedShows.length}</small>
+              {t('podcastInbox.autoQueueSectionTitle')}
+              {!prefsError && <small>{followedShows.length}</small>}
             </button>
           </div>
         )}
@@ -552,6 +613,37 @@ export function PodcastInboxDialog({
           <p className="podcast-inbox-problem" role="alert">
             {problem}
           </p>
+        )}
+        {status === 'ready' && conflict && tab === 'episodes' && (
+          <div className="podcast-inbox-conflict" role="alert">
+            <p>{t('podcastInbox.queueConflict')}</p>
+            <div className="podcast-inbox-conflict-actions">
+              <button
+                type="button"
+                className="podcasts-action-btn primary"
+                disabled={conflictBusy}
+                onClick={() => void useServerQueue()}
+              >
+                {t('podcastInbox.useServerQueue')}
+              </button>
+              <button
+                type="button"
+                className="podcasts-action-btn"
+                disabled={conflictBusy}
+                onClick={() => void overwriteWithLocalQueue()}
+              >
+                {t('podcastInbox.overwriteWithLocalQueue')}
+              </button>
+              <button
+                type="button"
+                className="podcasts-action-btn"
+                disabled={conflictBusy}
+                onClick={keepLocalQueue}
+              >
+                {t('podcastInbox.keepLocalQueue')}
+              </button>
+            </div>
+          </div>
         )}
         {status === 'ready' && queueFull && (
           <p className="podcast-inbox-problem" role="status">
@@ -611,7 +703,7 @@ export function PodcastInboxDialog({
                       <button
                         type="button"
                         aria-label={t('podcastInbox.moveUp', { title: item.title })}
-                        disabled={index === 0}
+                        disabled={Boolean(conflict) || conflictBusy || index === 0}
                         onClick={() => void moveRow(index, index - 1)}
                       >
                         ↑
@@ -619,7 +711,7 @@ export function PodcastInboxDialog({
                       <button
                         type="button"
                         aria-label={t('podcastInbox.moveDown', { title: item.title })}
-                        disabled={index === rows.length - 1}
+                        disabled={Boolean(conflict) || conflictBusy || index === rows.length - 1}
                         onClick={() => void moveRow(index, index + 1)}
                       >
                         ↓
@@ -641,6 +733,7 @@ export function PodcastInboxDialog({
                     <button
                       type="button"
                       className="podcasts-action-btn"
+                      disabled={Boolean(conflict) || conflictBusy}
                       onClick={() => void removeRow(item)}
                     >
                       {t('podcastInbox.remove')}
@@ -656,7 +749,14 @@ export function PodcastInboxDialog({
             className="podcast-inbox-section"
             aria-label={t('podcastInbox.autoQueueSectionAria')}
           >
-            {sortedRuleShows.length === 0 ? (
+            {prefsError ? (
+              <div className="podcast-inbox-rules-error" role="alert">
+                <p>{t('podcastInbox.readDeliveryFailed')}</p>
+                <button type="button" className="podcasts-action-btn" onClick={() => void load()}>
+                  {t('podcastInbox.retry')}
+                </button>
+              </div>
+            ) : sortedRuleShows.length === 0 ? (
               <div className="podcasts-empty" role="status">
                 <p>{t('podcastInbox.emptyInbox')}</p>
                 <button type="button" className="podcasts-action-btn" onClick={onBrowse}>

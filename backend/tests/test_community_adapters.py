@@ -270,3 +270,29 @@ def test_kugou_combined_lyrics_uses_single_bridge_call_and_respects_base_url(mon
     fallback = plugin.lyrics(ctx_custom, candidate)
     assert [path for path, _ in calls] == ["/search/lyric", "/lyric"]
     assert fallback["original"] == "[00:01]fallback"
+
+
+def test_bridge_classifies_truncated_json_vs_rejected_provider_code(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    context = SimpleNamespace(
+        directory=tmp_path,
+        data={"config": {}, "proxy_mode": "environment", "secrets": {}},
+    )
+    monkeypatch.setattr(
+        adapters.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b'{"code":200,"data":"abc'),
+    )
+    with pytest.raises(adapters.PluginError) as truncated:
+        adapters.bridge(context, "/song/detail", {})
+    assert truncated.value.code == "source_plugin_invalid_response"
+
+    monkeypatch.setattr(
+        adapters.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=b'{"code":401}'),
+    )
+    with pytest.raises(adapters.PluginError) as rejected:
+        adapters.bridge(context, "/song/detail", {})
+    assert rejected.value.code == "source_plugin_auth_or_rejected"

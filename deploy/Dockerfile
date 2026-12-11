@@ -51,8 +51,9 @@ RUN apt-get update --error-on=any \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 wildstring \
     && useradd --uid 10001 --gid wildstring --no-create-home wildstring \
-    && mkdir /data /music /podcasts \
-    && chown wildstring:wildstring /data /podcasts
+    && mkdir -p /data/.tmp /music /podcasts \
+    && chmod 700 /data/.tmp \
+    && chown -R wildstring:wildstring /data /podcasts
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
 COPY --from=web /usr/local/LICENSE /usr/share/doc/node/LICENSE
 COPY --from=dependencies /app/.venv /app/.venv

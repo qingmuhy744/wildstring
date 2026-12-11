@@ -4065,6 +4065,36 @@
   color: var(--danger);
 }
 
+.podcast-inbox-conflict,
+.podcast-inbox-rules-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--podcast-line);
+  border-radius: 10px;
+  background: var(--podcast-panel);
+}
+
+.podcast-inbox-conflict p {
+  margin: 0;
+  color: var(--podcast-ink);
+  font-size: 0.86rem;
+}
+
+.podcast-inbox-rules-error p {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.86rem;
+}
+
+.podcast-inbox-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .episode-row-actions {
   display: flex;
   align-items: center;

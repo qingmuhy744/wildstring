@@ -704,6 +704,8 @@ class Core:
             raise HTTPException(404, "draft_not_found")
         if row["kind"] == "book_rule":
             agent_book_curation.rule_library(connection, actor, row["library_id"])
+        elif row["kind"] in {"book_curation", "book_curation_batch"}:
+            agent_book_curation.require_curation_draft_access(connection, actor, row)
         return self.draft_public(row)
 
     @staticmethod
@@ -757,17 +759,44 @@ class Core:
         }
 
     def drafts(self, actor, limit=50, offset=0, status=None, *, summary=False):
+        from wildstring.permissions import scopes_for
+
+        books_readable = int("books:read" in scopes_for(actor))
         visible = """ FROM agent_drafts WHERE user_id=? AND (
-            kind IN ('book_curation','book_curation_batch')
+            (kind IN ('book_curation','book_curation_batch') AND ?=1 AND
+                COALESCE(json_array_length(CASE WHEN agent_drafts.library_id IS NULL
+                    THEN json_extract(agent_drafts.before_values,'$.library_ids')
+                    ELSE json_array(agent_drafts.library_id) END), 0) > 0
+                AND NOT EXISTS (
+                    SELECT 1 FROM json_each(CASE WHEN agent_drafts.library_id IS NULL
+                        THEN json_extract(agent_drafts.before_values,'$.library_ids')
+                        ELSE json_array(agent_drafts.library_id) END) AS target
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM book_libraries l
+                        WHERE l.id=target.value AND (?='owner' OR l.default_access='all' OR EXISTS (
+                            SELECT 1 FROM book_library_access a
+                            WHERE a.user_id=agent_drafts.user_id AND a.library_id=l.id
+                        ))
+                    )
+                ))
             OR (kind='book_rule' AND ? IN ('owner','librarian') AND EXISTS (
                 SELECT 1 FROM book_libraries l WHERE l.id=agent_drafts.library_id AND
                 (?='owner' OR l.default_access='all' OR EXISTS (SELECT 1 FROM book_library_access a
                 WHERE a.library_id=l.id AND a.user_id=agent_drafts.user_id))))
             OR (kind='playlist' AND library_id IS NULL)
-            OR (kind!='book_rule' AND library_visible(library_id)))
+            OR (kind NOT IN ('book_curation','book_curation_batch','book_rule') AND library_visible(library_id)))
             AND status!='preview' AND (? IS NULL OR status=? OR (?='history'
             AND status IN ('approved','applied','rejected','reverted')))"""
-        params = (actor.user_id, actor.profile, actor.profile, status, status, status)
+        params = (
+            actor.user_id,
+            books_readable,
+            actor.profile,
+            actor.profile,
+            actor.profile,
+            status,
+            status,
+            status,
+        )
         columns = (
             "id,kind,title,status,version,approved_version,created_at,updated_at,"
             "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot"

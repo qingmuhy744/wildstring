@@ -763,6 +763,62 @@ def test_batch_notifications_require_all_book_libraries(shelf):
         assert local["id"] not in visible()
 
 
+def test_book_curation_drafts_require_all_book_libraries(shelf):
+    api, service, library, book, _ = shelf
+    second = create_library(api, "Second archive")
+    with service.database.connect(write=True) as db:
+        other = dict(db.execute("SELECT id FROM books WHERE id!=?", (book["id"],)).fetchone())
+        db.execute("UPDATE books SET library_id=? WHERE id=?", (second["id"], other["id"]))
+    member, user_id = listener(api, [], profile="editor")
+    with member:
+        for target in (library, second):
+            grant(api, target, user_id)
+        single = make_draft(member, book, metadata={"title": "Single library curation"}).json()
+        across = batch_draft(member, book, other)
+        token = create_token(member, ["library:read", "drafts:write"])
+        bearer = token["Authorization"].split()[1]
+
+        def rest_ids():
+            listing = member.get(BASE + "/drafts").json()
+            assert listing["total"] == len(listing["items"])
+            return {item["id"] for item in listing["items"]}
+
+        def mcp_ids():
+            res = rpc(
+                member,
+                bearer,
+                "tools/call",
+                {"name": "list_drafts", "arguments": {"limit": 50}},
+            )
+            return {
+                item["id"] for item in res.json()["result"]["structuredContent"]["result"]["items"]
+            }
+
+        assert {single["id"], across["id"]} <= rest_ids()
+        assert {single["id"], across["id"]} <= mcp_ids()
+        assert member.get(BASE + f"/drafts/{across['id']}").status_code == 200
+
+        # Revoke access to the second library -> multi-library batch draft becomes invisible.
+        grant(api, second, user_id, False)
+        assert single["id"] in rest_ids() and across["id"] not in rest_ids()
+        assert single["id"] in mcp_ids() and across["id"] not in mcp_ids()
+        assert member.get(BASE + f"/drafts/{across['id']}").status_code == 404
+        assert member.get(BASE + f"/drafts/{single['id']}").status_code == 200
+        mcp_across = rpc(
+            member,
+            bearer,
+            "tools/call",
+            {"name": "get_draft", "arguments": {"draft_id": across["id"]}},
+        )
+        assert mcp_across.json()["result"]["isError"] is True
+
+        # Revoke access to the first library -> single curation draft becomes invisible too.
+        grant(api, library, user_id, False)
+        assert single["id"] not in rest_ids()
+        assert single["id"] not in mcp_ids()
+        assert member.get(BASE + f"/drafts/{single['id']}").status_code == 404
+
+
 def test_batch_jobs_scan_selection_and_model_privacy(shelf):
     import time
 

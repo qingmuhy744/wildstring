@@ -1435,3 +1435,165 @@ test('失败单集显示翻译后的下载重试并重新保存', async ({ page,
   await expect.poll(() => retried).toBe(true);
   await expect(retry).toHaveCount(0);
 });
+
+test('待播列表重排冲突不静默覆盖，规则读取失败支持重试且不重置上限', async ({
+  page,
+  isMobile,
+}, info) => {
+  if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  let serverVersion = 1;
+  let serverItems = [
+    { episode_id: 'radio-6', origin: 'manual', added_at: '2026-10-01T00:00:00Z' },
+    { episode_id: 'radio-4', origin: 'manual', added_at: '2026-10-01T00:01:00Z' },
+  ];
+  const queueWrites: { version: number; episodeIds: string[]; status: number }[] = [];
+  await page.route('**/api/v1/podcasts/queue', (route) => {
+    const method = route.request().method();
+    if (method === 'GET') {
+      return route.fulfill({
+        json: {
+          version: serverVersion,
+          device_id: 'test-device',
+          items: serverItems,
+          updated_at: null,
+          notice: '',
+        },
+      });
+    }
+    if (method === 'PUT') {
+      const body = route.request().postDataJSON() as {
+        version: number;
+        items: { episode_id: string; origin: string; added_at?: string }[];
+      };
+      if (body.version !== serverVersion) {
+        queueWrites.push({
+          version: body.version,
+          episodeIds: body.items.map((item) => item.episode_id),
+          status: 409,
+        });
+        return route.fulfill({
+          status: 409,
+          json: {
+            detail: {
+              code: 'podcast_queue_conflict',
+              current: { version: serverVersion, items: serverItems },
+            },
+          },
+        });
+      }
+      serverVersion += 1;
+      serverItems = body.items.map((item, idx) => ({
+        episode_id: item.episode_id,
+        origin: item.origin,
+        added_at: item.added_at ?? `2026-10-01T00:02:0${idx}Z`,
+      }));
+      queueWrites.push({
+        version: body.version,
+        episodeIds: serverItems.map((item) => item.episode_id),
+        status: 200,
+      });
+      return route.fulfill({ json: { version: serverVersion, items: serverItems, notice: '' } });
+    }
+    return route.continue();
+  });
+
+  let failPrefsLoad = true;
+  let savedPrefsBody: {
+    default_action: string;
+    auto_limit: number;
+    shows: Record<string, { action: string; auto_limit: number }>;
+  } | null = null;
+  await page.route('**/api/v1/podcasts/queue/preferences', (route) => {
+    if (route.request().method() === 'GET') {
+      if (failPrefsLoad) {
+        return route.fulfill({ status: 500, json: { detail: 'temporary_failure' } });
+      }
+      return route.fulfill({
+        json: {
+          default_action: 'queue_last',
+          auto_limit: 5,
+          auto_continue: true,
+          shows: {
+            'radio-test': {
+              action: 'queue_last',
+              auto_limit: 20,
+              order: 'follow',
+              skip_completed: true,
+              auto_continue: true,
+            },
+          },
+        },
+      });
+    }
+    if (route.request().method() === 'PUT') {
+      savedPrefsBody = route.request().postDataJSON();
+      return route.fulfill({ json: savedPrefsBody });
+    }
+    return route.continue();
+  });
+
+  await podcastCatalog(page);
+  await page.getByRole('button', { name: '待播列表', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '待播列表' });
+  const pendingRegion = dialog.getByRole('region', { name: '待播单集' });
+  await expect(pendingRegion.locator('.podcast-inbox-item strong')).toHaveText([
+    '第 6 集：给午后的一封声音来信',
+    '第 4 集：给午后的一封声音来信',
+  ]);
+
+  // Another device appends radio-5 before Web reorders.
+  serverVersion = 2;
+  serverItems = [
+    ...serverItems,
+    { episode_id: 'radio-5', origin: 'rule', added_at: '2026-10-01T00:02:00Z' },
+  ];
+
+  await pendingRegion.getByRole('button', { name: /上移.*第 4 集/ }).click();
+  const conflictBanner = dialog.locator('.podcast-inbox-conflict');
+  await expect(conflictBanner).toBeVisible();
+  await expect(conflictBanner.getByRole('button', { name: '使用服务器列表' })).toBeVisible();
+  await expect(conflictBanner.getByRole('button', { name: '用本机列表覆盖' })).toBeVisible();
+  await expect(conflictBanner.getByRole('button', { name: '仅保留本机' })).toBeVisible();
+  await expect
+    .poll(() => serverItems.map((item) => item.episode_id))
+    .toEqual(['radio-6', 'radio-4', 'radio-5']);
+  await captureThemes(page, dialog, info, 'audit-inbox-conflict');
+
+  // Keep local order, then retry move -> must still hit 409 and never erase radio-5!
+  await conflictBanner.getByRole('button', { name: '仅保留本机' }).click();
+  await expect(conflictBanner).toBeHidden();
+  await expect(dialog.getByRole('alert')).toContainText('已保留本机待播顺序');
+  await pendingRegion.getByRole('button', { name: /上移.*第 6 集/ }).click();
+  await expect(conflictBanner).toBeVisible();
+  expect(queueWrites.every((entry) => entry.status === 409)).toBe(true);
+  expect(serverItems.map((item) => item.episode_id)).toEqual(['radio-6', 'radio-4', 'radio-5']);
+
+  // Accept server list -> refreshes to full 3 items.
+  await conflictBanner.getByRole('button', { name: '使用服务器列表' }).click();
+  await expect(conflictBanner).toBeHidden();
+  await expect(pendingRegion.locator('.podcast-inbox-item strong')).toHaveText([
+    '第 6 集：给午后的一封声音来信',
+    '第 4 集：给午后的一封声音来信',
+    '第 5 集：给午后的一封声音来信',
+  ]);
+
+  // Rules tab shows retryable error when preferences failed to load, and preserves custom limit on save after retry.
+  await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
+  const rulesError = dialog.locator('.podcast-inbox-rules-error');
+  await expect(rulesError).toBeVisible();
+  await captureThemes(page, dialog, info, 'audit-inbox-rules-error');
+
+  failPrefsLoad = false;
+  await rulesError.getByRole('button', { name: '重试', exact: true }).click();
+  const deliveryRegion = dialog.getByRole('region', { name: '新集自动加入待播' });
+  const showSelect = deliveryRegion.getByRole('combobox', { name: '午后广播测试新集自动待播' });
+  await expect(showSelect).toHaveValue('queue_last');
+  await showSelect.selectOption('ignore');
+  await expect
+    .poll(() => savedPrefsBody?.shows?.['radio-test'])
+    .toMatchObject({
+      action: 'ignore',
+      auto_limit: 20,
+    });
+});

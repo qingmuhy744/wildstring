@@ -166,7 +166,7 @@ IGNORE_STRINGS = {
 }
 
 
-def git_output(args: list[str]) -> str:
+def git_output(args: list[str], *, check: bool = True) -> str:
     result = subprocess.run(  # nosec B603 B607
         ["git", *args],
         cwd=ROOT,
@@ -174,7 +174,23 @@ def git_output(args: list[str]) -> str:
         text=True,
         check=False,
     )
+    if check and result.returncode != 0:
+        detail = (
+            result.stderr.strip() or result.stdout.strip() or f"exit status {result.returncode}"
+        )
+        raise SystemExit(f"git {' '.join(args)} failed: {detail}")
     return result.stdout
+
+
+def _has_parent_commit() -> bool:
+    result = subprocess.run(  # nosec B603 B607
+        ["git", "rev-parse", "--verify", "--quiet", "HEAD~1"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode == 0
 
 
 def changed_files(base: str | None) -> list[str]:
@@ -189,7 +205,7 @@ def changed_files(base: str | None) -> list[str]:
                 if " -> " in path:
                     path = path.split(" -> ", 1)[1]
                 files.append(path)
-        if not files:
+        if not files and _has_parent_commit():
             out = git_output(["diff", "--name-only", "HEAD~1", "HEAD"])
             files = [line.strip() for line in out.splitlines() if line.strip()]
         return sorted(set(files))
@@ -214,7 +230,7 @@ def extract_removed_ui_strings(base: str | None) -> set[str]:
         else ["diff", "-U0", "HEAD", "--", "frontend/web/src/"]
     )
     diff_text = git_output(diff_args)
-    if not diff_text and not base:
+    if not diff_text and not base and _has_parent_commit():
         diff_text = git_output(["diff", "-U0", "HEAD~1", "HEAD", "--", "frontend/web/src/"])
 
     removed: set[str] = set()

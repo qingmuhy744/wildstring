@@ -3805,7 +3805,7 @@
     "playEpisodeFailed": "Unable to play this episode right now. Please try again.",
     "playQueueFailed": "Unable to start playing the queue right now. Please try again.",
     "queueFull": "The queue is full, so these new episodes were not added. Remove some, then refresh the show.",
-    "readDeliveryFailed": "Unable to read auto-queue settings for new episodes.",
+    "readDeliveryFailed": "Unable to read auto-queue settings for new episodes. Please try again.",
     "readInboxFailed": "Unable to read queue right now. Please try again.",
     "readingDelivery": "Reading auto-queue settings for new episodes",
     "readingInboxAria": "Reading queue",
@@ -3826,7 +3826,12 @@
     "selectShowAria": "Select {{title}}",
     "selectedShows": "{{count}} selected",
     "clearSelection": "Clear selection",
-    "bulkDeliveryFailed": "{{count}} shows could not be saved; their previous setting was restored."
+    "bulkDeliveryFailed": "{{count}} shows could not be saved; their previous setting was restored.",
+    "queueConflict": "The queue was updated on another device. Use the server list, overwrite with your local list, or keep your local order for now.",
+    "useServerQueue": "Use server list",
+    "overwriteWithLocalQueue": "Overwrite with local list",
+    "keepLocalQueue": "Keep local only",
+    "localOrderRetained": "Kept the local queue order without overwriting the server."
   },
   "podcastOpml": {
     "closeDialog": "Close OPML import",

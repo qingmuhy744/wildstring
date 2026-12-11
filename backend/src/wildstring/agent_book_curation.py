@@ -844,6 +844,40 @@ def path_sanitizer(roots):
     return sanitize
 
 
+def curation_draft_library_ids(row) -> list[str]:
+    before = json.loads(row["before_values"]) if row["before_values"] else {}
+    ids: set[str] = set()
+    if row["library_id"]:
+        ids.add(row["library_id"])
+    if isinstance(before.get("library_id"), str) and before["library_id"]:
+        ids.add(before["library_id"])
+    if isinstance(before.get("library_ids"), list):
+        ids.update(item for item in before["library_ids"] if isinstance(item, str) and item)
+    if isinstance(before.get("items"), list):
+        for item in before["items"]:
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("library_id"), str)
+                and item["library_id"]
+            ):
+                ids.add(item["library_id"])
+    return sorted(ids)
+
+
+def require_curation_draft_access(db, actor, row) -> None:
+    if "books:read" not in scopes_for(actor):
+        raise HTTPException(404, "draft_not_found")
+    user = {"id": actor.user_id, "profile": actor.profile}
+    library_ids = curation_draft_library_ids(row)
+    if not library_ids:
+        raise HTTPException(404, "draft_not_found")
+    for library_id in library_ids:
+        try:
+            library_record(db, library_id, user)
+        except HTTPException:
+            raise HTTPException(404, "draft_not_found") from None
+
+
 def rule_library(db, actor, library_id):
     return library_record(db, library_id, book_user(actor, "books:manage_libraries"))
 
