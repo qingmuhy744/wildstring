@@ -1208,9 +1208,16 @@ class Core:
             record = self.draft(actor, identity, connection)
             if record["kind"] in BOOK_DRAFTS:
                 self.check_application_actor(actor, connection)
+                needs_management = record["kind"] == "book_rule"
+                if not reject and not needs_management:
+                    payload = record["payload"]
+                    changes = (
+                        payload["items"] if record["kind"] == "book_curation_batch" else [payload]
+                    )
+                    needs_management = any(item.get("skipped_files") for item in changes)
                 agent_book_curation.book_user(
                     actor,
-                    "books:manage_libraries" if record["kind"] == "book_rule" else "books:write",
+                    "books:manage_libraries" if needs_management else "books:write",
                 )
             elif record["kind"] != "playlist" and actor.profile != "owner":
                 raise HTTPException(403, "admin_required")

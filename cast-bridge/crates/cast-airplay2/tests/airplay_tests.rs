@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::http::StatusCode;
@@ -11,7 +12,7 @@ use cast_airplay2::audio::{
     build_ptp_sync_packet, decode_and_resample_to_alac_frames, parse_retransmit_request,
 };
 use cast_airplay2::crypto::{
-    derive_control_keys, AudioCipher, ControlCipher, SrpClient, SrpParams,
+    derive_control_keys, pad_to_n, AudioCipher, ControlCipher, SrpClient, SrpParams,
 };
 use cast_airplay2::discovery::{
     clean_instance_name, parse_airplay_features_u64, summarize_airplay_features, AirPlayDevice,
@@ -21,13 +22,14 @@ use cast_airplay2::ptp::{
     apply_ptp_offset, compute_one_way_offset, compute_two_way_offset, PtpHeader, PtpMessageType,
     PtpTimestamp,
 };
+use cast_airplay2::rtsp::encode_bplist;
 use cast_airplay2::tlv8::{
     decode_tlv8, encode_tlv8, pair_setup_m1_transient, pair_setup_m3, TAG_PROOF, TAG_PUBLIC_KEY,
-    TAG_STATE,
+    TAG_SALT, TAG_STATE,
 };
 use cast_airplay2::{
     AirPlayError, AirPlayPlaybackController, AirPlayPlaybackStatus, AirPlaySender, AudioSource,
-    BoxFuture, StartTrackRequest,
+    BoxFuture, NativeAirPlaySender, StartTrackRequest,
 };
 use cast_core::{
     BoundedAudioCache, CacheMode, CommandAction, NodeMessage, PlaybackState, QueueTrack,
@@ -36,7 +38,8 @@ use cast_core::{
 use num_bigint::BigUint;
 use sha2::{Digest, Sha512};
 use tempfile::NamedTempFile;
-use tokio::net::TcpListener;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 
 #[test]
 fn tlv8_roundtrip_splits_and_reassembles_large_values() {
@@ -55,42 +58,61 @@ fn tlv8_roundtrip_splits_and_reassembles_large_values() {
     assert_eq!(m3_map.get(&TAG_PROOF).unwrap(), &[0x55; 64]);
 }
 
+struct TestSrpPeer {
+    params: SrpParams,
+    salt: [u8; 16],
+    private_key: BigUint,
+    public_key: Vec<u8>,
+    verifier: BigUint,
+}
+
+impl TestSrpPeer {
+    fn new() -> Self {
+        let params = SrpParams::default();
+        let salt = [0x11u8; 16];
+        let private_key = BigUint::from_bytes_be(&[0x22u8; 32]);
+
+        let mut outer = Sha512::new();
+        outer.update(salt);
+        outer.update(Sha512::digest(b"Pair-Setup:3939"));
+        let x = BigUint::from_bytes_be(&outer.finalize());
+        let verifier = params.g.modpow(&x, &params.n);
+
+        let mut k_h = Sha512::new();
+        k_h.update(pad_to_n(&params.n));
+        k_h.update(pad_to_n(&params.g));
+        let k = BigUint::from_bytes_be(&k_h.finalize());
+        let public_key =
+            pad_to_n(&((&k * &verifier + params.g.modpow(&private_key, &params.n)) % &params.n));
+        Self {
+            params,
+            salt,
+            private_key,
+            public_key,
+            verifier,
+        }
+    }
+
+    fn shared_secret(&self, client_public_key: &[u8]) -> Vec<u8> {
+        let mut u_h = Sha512::new();
+        u_h.update(client_public_key);
+        u_h.update(&self.public_key);
+        let u = BigUint::from_bytes_be(&u_h.finalize());
+        let n = &self.params.n;
+        let client_key = BigUint::from_bytes_be(client_public_key);
+        let secret = ((client_key * self.verifier.modpow(&u, n)) % n).modpow(&self.private_key, n);
+        Sha512::digest(pad_to_n(&secret)).to_vec()
+    }
+}
+
 #[test]
 fn srp_3072_and_hap_ciphers_roundtrip() {
-    let params = SrpParams::default();
-    let salt = [0x11u8; 16];
-    let b_priv = BigUint::from_bytes_be(&[0x22u8; 32]);
-
-    // Simulate server B = k*v + g^b mod N for transient PIN "3939"
-    let mut inner = Sha512::new();
-    inner.update(b"Pair-Setup:3939");
-    let inner_h = inner.finalize();
-    let mut outer = Sha512::new();
-    outer.update(salt);
-    outer.update(inner_h);
-    let x = BigUint::from_bytes_be(&outer.finalize());
-    let v = params.g.modpow(&x, &params.n);
-
-    let mut k_h = Sha512::new();
-    k_h.update(cast_airplay2::crypto::pad_to_n(&params.n));
-    k_h.update(cast_airplay2::crypto::pad_to_n(&params.g));
-    let k = BigUint::from_bytes_be(&k_h.finalize());
-    let b_pub = (&k * &v + params.g.modpow(&b_priv, &params.n)) % &params.n;
-
+    let peer = TestSrpPeer::new();
     let client = SrpClient::with_private_key(b"Pair-Setup", b"3939", &[0x33u8; 32]);
     let proof = client
-        .process_challenge(&salt, &cast_airplay2::crypto::pad_to_n(&b_pub))
+        .process_challenge(&peer.salt, &peer.public_key)
         .unwrap();
-
-    // Server side computes S = (A * v^u)^b mod N and verifies client proof
-    let a_pub = BigUint::from_bytes_be(&client.public_key());
-    let mut u_h = Sha512::new();
-    u_h.update(cast_airplay2::crypto::pad_to_n(&a_pub));
-    u_h.update(cast_airplay2::crypto::pad_to_n(&b_pub));
-    let u = BigUint::from_bytes_be(&u_h.finalize());
-
-    let s_srv = ((&a_pub * v.modpow(&u, &params.n)) % &params.n).modpow(&b_priv, &params.n);
-    let k_srv = Sha512::digest(cast_airplay2::crypto::pad_to_n(&s_srv)).to_vec();
+    let k_srv = peer.shared_secret(&client.public_key());
     assert_eq!(proof.shared_secret, k_srv);
 
     let mut m2_h = Sha512::new();
@@ -366,6 +388,171 @@ impl AirPlaySender for MockAirPlaySender {
         let id = device_id.to_string();
         Box::pin(async move { self.state.lock().unwrap().statuses.get(&id).cloned() })
     }
+}
+
+#[tokio::test]
+async fn record_timeout_fails_play_queue_without_installing_a_session() {
+    async fn request(
+        stream: &mut TcpStream,
+        mut cipher: Option<&mut ControlCipher>,
+    ) -> (String, Vec<u8>) {
+        let mut bytes = Vec::new();
+        let (method, header_end, total_len) = loop {
+            if let Some(cipher) = cipher.as_deref_mut() {
+                let len = stream.read_u16_le().await.unwrap();
+                let mut block = vec![0; usize::from(len) + 16];
+                stream.read_exact(&mut block).await.unwrap();
+                bytes.extend(cipher.decrypt_block(&block, len).unwrap());
+            } else {
+                bytes.push(stream.read_u8().await.unwrap());
+            }
+            if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = std::str::from_utf8(&bytes[..end]).unwrap();
+                let method = head.lines().next().unwrap().to_string();
+                let body_len = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Content-Length: "))
+                    .map_or(0, |len| len.parse::<usize>().unwrap());
+                break (method, end + 4, end + 4 + body_len);
+            }
+        };
+        if cipher.is_none() {
+            bytes.resize(total_len, 0);
+            stream.read_exact(&mut bytes[header_end..]).await.unwrap();
+        }
+        assert_eq!(bytes.len(), total_len);
+        (method, bytes.split_off(header_end))
+    }
+
+    fn reply(status: &str, body: &[u8]) -> Vec<u8> {
+        let mut response = format!(
+            "RTSP/1.0 {status}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend_from_slice(body);
+        response
+    }
+
+    let receiver = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let device = AirPlayDevice::direct("127.0.0.1", receiver.local_addr().unwrap().port(), None);
+    let peer_task = tokio::spawn(async move {
+        let (mut stream, _) = receiver.accept().await.unwrap();
+        assert_eq!(request(&mut stream, None).await.0, "GET /info RTSP/1.0");
+        stream.write_all(&reply("200 OK", &[])).await.unwrap();
+
+        let peer = TestSrpPeer::new();
+        let m2 = encode_tlv8(&[(TAG_SALT, &peer.salt), (TAG_PUBLIC_KEY, &peer.public_key)]);
+        assert_eq!(
+            request(&mut stream, None).await.0,
+            "POST /pair-setup RTSP/1.0"
+        );
+        stream.write_all(&reply("200 OK", &m2)).await.unwrap();
+
+        let (line, m3) = request(&mut stream, None).await;
+        assert_eq!(line, "POST /pair-setup RTSP/1.0");
+        let m3 = decode_tlv8(&m3).unwrap();
+        let secret = peer.shared_secret(&m3[&TAG_PUBLIC_KEY]);
+        let mut proof = Sha512::new();
+        proof.update(&m3[&TAG_PUBLIC_KEY]);
+        proof.update(&m3[&TAG_PROOF]);
+        proof.update(&secret);
+        let m4 = encode_tlv8(&[(TAG_PROOF, &proof.finalize())]);
+        stream.write_all(&reply("200 OK", &m4)).await.unwrap();
+
+        let (write_key, read_key) = derive_control_keys(&secret).unwrap();
+        let mut cipher = ControlCipher::new(read_key, write_key);
+        assert_eq!(
+            request(&mut stream, Some(&mut cipher)).await.0,
+            "OPTIONS * RTSP/1.0"
+        );
+        stream
+            .write_all(&cipher.encrypt(&reply("501 Not Implemented", &[])).unwrap())
+            .await
+            .unwrap();
+
+        let phase1 = encode_bplist(&BTreeMap::from([("eventPort", 0u16)])).unwrap();
+        let phase2 = encode_bplist(&BTreeMap::from([(
+            "streams",
+            [BTreeMap::from([
+                ("type", 96u16),
+                ("dataPort", 7000),
+                ("controlPort", 7001),
+            ])],
+        )]))
+        .unwrap();
+        for body in [phase1, phase2] {
+            assert!(request(&mut stream, Some(&mut cipher))
+                .await
+                .0
+                .starts_with("SETUP "));
+            stream
+                .write_all(&cipher.encrypt(&reply("200 OK", &body)).unwrap())
+                .await
+                .unwrap();
+        }
+
+        assert!(request(&mut stream, Some(&mut cipher))
+            .await
+            .0
+            .starts_with("RECORD "));
+        // The receiver stalls at RECORD. The sender must retire the socket at its deadline.
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(4), stream.read(&mut [0u8; 1]))
+                .await
+                .unwrap()
+                .unwrap(),
+            0
+        );
+    });
+
+    let audio = Router::new().route(
+        "/api/v1/tracks/{id}/stream",
+        get(|| async {
+            (
+                [("content-type", "audio/mpeg")],
+                Bytes::from_static(include_bytes!(
+                    "../../../../tests/fixtures/audio/playback.mp3"
+                )),
+            )
+        }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let upstream = WildStringClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "cast_node_secret",
+    )
+    .unwrap();
+    let audio_task = tokio::spawn(async move { axum::serve(listener, audio).await.unwrap() });
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024 * 1024, false).unwrap();
+    let sender = Arc::new(NativeAirPlaySender::new());
+    let controller = AirPlayPlaybackController::new(sender.clone(), cache, Some(upstream));
+    controller.update_devices(vec![device.clone()]).await;
+    let result = controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: device.id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![QueueTrack {
+                    track_id: "record-timeout".into(),
+                    title: "Track".into(),
+                    artist: String::new(),
+                    album: String::new(),
+                    duration_ms: None,
+                    mime_type: Some("audio/mpeg".into()),
+                    cover_url: None,
+                }],
+                start_index: 0,
+                position_ms: None,
+            },
+        })
+        .await;
+    audio_task.abort();
+
+    assert_eq!(result, Err("RTSP protocol error: RECORD timed out".into()));
+    assert!(sender.status(&device.id).await.is_none());
+    assert!(controller.poll_states().await.is_empty());
+    peer_task.await.unwrap();
 }
 
 #[tokio::test]

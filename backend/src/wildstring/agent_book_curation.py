@@ -524,11 +524,11 @@ def export(service, db, book):
 
 
 def _book_path_roots(db):
-    return sorted(
-        {row[0] for row in db.execute("SELECT root FROM book_library_sources") if row[0]}
-        | {row[0] for row in db.execute("SELECT managed_root FROM book_libraries") if row[0]},
-        key=len,
-        reverse=True,
+    return (
+        row[0]
+        for row in db.execute(
+            "SELECT root FROM book_library_sources UNION SELECT managed_root FROM book_libraries"
+        )
     )
 
 
@@ -717,8 +717,6 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
     observed_digests = {}
     draft_ids = []
     tool_calls = 0
-    roots = []
-    sanitize = path_sanitizer(roots)
 
     def dispatch(current, name, arguments):
         nonlocal tool_calls
@@ -780,7 +778,7 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
             allowed_tools.add(SKIPPED_TOOL)
         with service.database.connect(scoped=False) as db:
             library_record(db, library_id, user)
-            roots[:] = _book_path_roots(db)
+            sanitize = path_sanitizer(_book_path_roots(db))
             source_roots = [
                 Path(row[0])
                 for row in db.execute(
@@ -892,33 +890,30 @@ def path_sanitizer(roots):
     quoted_url = rf"""'{url_origin}(?:[/?#]{url_char}*?)?'(?=$|[\s.,;:!?<>")\]}}，。；：！？])"""
     local_prefix = r"(?:file:|/|~/|[A-Za-z]:[/\\]|\\\\)"
     component = r"""[^/\\\s"'<>|,;:!?()[\]{}。，；：！？]+"""
+    normalized_roots = {root.strip().rstrip("/") for root in roots if root}
+    root_literals = "|".join(
+        re.escape(root) for root in sorted(normalized_roots - {""}, key=len, reverse=True)
+    )
+    configured_path = (
+        rf"(?:(?<!\w)file:(?://)?)?(?:{root_literals})(?:[/\\]{component})*[/\\]?(?!{component})|"
+        if root_literals
+        else ""
+    )
     tokens = re.compile(
         rf"""(?P<url>{quoted_url}|{url})|"""
         rf"""(?P<quote>["']){local_prefix}(?:(?!(?P=quote))[^\r\n])*(?P=quote)"""
-        rf"""|(?<!\w)file:(?://)?[^\s<>"'，。；]+"""
+        rf"""|{configured_path}(?<!\w)file:(?://)?[^\s<>"'，。；]+"""
         rf"""|(?<![\w:/\\])(?:[A-Za-z]:[/\\]{component}(?:[/\\]{component})*"""
         rf"""|\\\\{component}\\{component}(?:\\{component})*"""
         rf"""|(?:~/|/){component}(?:/{component})*/?)""",
         re.IGNORECASE,
     )
 
-    def redact_roots(text):
-        for root in roots:
-            text = text.replace(root, "[redacted]")
-        return text
-
     def sanitize(value, *, evidence=False):
         if isinstance(value, str):
             if evidence and evidence_url.fullmatch(value):
                 return value
-            pieces = []
-            end = 0
-            for token in tokens.finditer(value):
-                pieces.append(redact_roots(value[end : token.start()]))
-                pieces.append(token[0] if token.group("url") else "[redacted]")
-                end = token.end()
-            pieces.append(redact_roots(value[end:]))
-            return "".join(pieces)
+            return tokens.sub(lambda token: token[0] if token.group("url") else "[redacted]", value)
         if isinstance(value, list):
             return [sanitize(item, evidence=evidence) for item in value]
         if isinstance(value, dict):
@@ -1019,13 +1014,7 @@ def generate_rule(service, actor, library_id, body, trace_id):
     with service.database.connect(scoped=False) as db:
         library = rule_library(db, actor, library_id)
         base = stored_rules(library["book_rules_json"])
-        roots = [
-            row[0]
-            for row in db.execute(
-                "SELECT root FROM book_library_sources UNION SELECT managed_root FROM book_libraries ORDER BY 1"
-            )
-            if row[0]
-        ]
+        sanitize = path_sanitizer(_book_path_roots(db))
         groups = [
             dict(row)
             for row in db.execute(
@@ -1074,7 +1063,7 @@ def generate_rule(service, actor, library_id, body, trace_id):
                 }
                 if fields:
                     accepted.append({"book_id": item["book_id"], **fields})
-    context = path_sanitizer(sorted(roots, key=len, reverse=True))(
+    context = sanitize(
         {
             "rules": base,
             "series_groups": overview,

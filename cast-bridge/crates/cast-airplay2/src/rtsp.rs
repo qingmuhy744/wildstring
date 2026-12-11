@@ -333,7 +333,7 @@ impl RtspClient {
 
         let (write_key, read_key) = derive_control_keys(&proof.shared_secret)?;
         self.set_cipher(ControlCipher::new(write_key, read_key));
-        let _ = self.send(RtspRequest::new("OPTIONS", "*")).await;
+        self.send(RtspRequest::new("OPTIONS", "*")).await?;
         Ok(())
     }
 

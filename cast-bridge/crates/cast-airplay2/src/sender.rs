@@ -190,7 +190,12 @@ async fn establish_airplay_handshake(
         .header("X-Apple-ProtocolVersion", "1")
         .header("Range", "npt=0-")
         .header("RTP-Info", "seq=0;rtptime=0");
-    let _ = timeout(Duration::from_secs(2), rtsp.send(record_req)).await;
+    let record_resp = timeout(Duration::from_secs(2), rtsp.send(record_req))
+        .await
+        .map_err(|_| AirPlayError::Rtsp("RECORD timed out".into()))??;
+    if record_resp.status_code != 200 {
+        tracing::debug!(status = record_resp.status_code, "receiver rejected RECORD");
+    }
 
     let (offset_tx, offset_rx) = watch::channel(0i64);
     let (clock_id_tx, clock_id_rx) = oneshot::channel::<[u8; 8]>();
@@ -315,7 +320,13 @@ impl AirPlaySender for NativeAirPlaySender {
             let flush_req = RtspRequest::new("FLUSH", est.request_uri.clone())
                 .header("Range", "npt=0-")
                 .header("RTP-Info", "seq=0;rtptime=0");
-            let _ = est.rtsp.send(flush_req).await;
+            let flush_resp = est.rtsp.send(flush_req).await?;
+            if flush_resp.status_code != 200 {
+                tracing::debug!(
+                    status = flush_resp.status_code,
+                    "receiver rejected initial FLUSH"
+                );
+            }
 
             let effective_vol = if request.muted {
                 0.0
@@ -325,8 +336,12 @@ impl AirPlaySender for NativeAirPlaySender {
             let vol_req = RtspRequest::new("SET_PARAMETER", est.request_uri.clone())
                 .header("Content-Type", "text/parameters")
                 .body(build_volume_body(effective_vol));
-            if let Err(err) = est.rtsp.send(vol_req).await {
-                tracing::debug!("initial SET_PARAMETER volume skipped: {err}");
+            let vol_resp = est.rtsp.send(vol_req).await?;
+            if vol_resp.status_code != 200 {
+                tracing::debug!(
+                    status = vol_resp.status_code,
+                    "receiver rejected initial SET_PARAMETER volume"
+                );
             }
 
             // Once audio starts, install the session without another cancellation point.
