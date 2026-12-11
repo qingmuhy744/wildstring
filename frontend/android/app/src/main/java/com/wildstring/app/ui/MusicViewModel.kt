@@ -47,6 +47,7 @@ data class MusicState(
     val playbackError: String? = null, val lyrics: Lyrics = Lyrics(), val lyricsLoading: Boolean = false,
     val lyricsError: String? = null, val offline: Boolean = false, val hasContent: Boolean = false,
     val discs: List<DiscSummary> = emptyList(), val order: String = "asc", val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val collecting: Boolean = false, val preparingTrackId: String? = null,
+    val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null,
     val contentKey: String = "", val canGoBack: Boolean = false, val navigationDepth: Int = 0,
     val window: CatalogWindow = CatalogWindow(), val rangeLoading: Set<Int> = emptySet(),
     val rangeErrors: Map<Int, String> = emptyMap(), val browseIndex: BrowseIndex? = null,
@@ -139,7 +140,8 @@ class MusicViewModel @Inject constructor(
     private val pages = object : LinkedHashMap<String, CatalogPage>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CatalogPage>?) = size > 24
     }
-    private fun query() = mutable.value.let { CatalogQuery(it.tab, it.kind, it.title, it.query, it.offset, it.collection, it.collectionId, it.activePlaylist, it.role, it.sort, it.albumFilter, it.order, repository.selectedLibraryId) }
+    private fun query() = mutable.value.let { CatalogQuery(it.tab, it.kind, it.title, it.query, it.offset, it.collection, it.collectionId, it.activePlaylist, it.role, it.sort, it.albumFilter, it.order, repository.selectedLibraryId,
+        it.tagFilter, it.genreFilter, it.labelFilter) }
     private fun MusicState.withPage(page: CatalogPage) = copy(tracks = page.tracks.map { track -> track.copy(loved = optimisticFavorites[track.id] ?: repository.knownTracks[track.id]?.loved ?: track.loved) }, albums = page.albums, artists = page.artists,
         addedTracks = page.addedTracks.orEmpty(), playlists = page.playlists, total = page.total, discs = page.discs.orEmpty(), hasContent = true)
     private fun MusicState.withWindow(value: CatalogWindow): MusicState {
@@ -547,7 +549,8 @@ class MusicViewModel @Inject constructor(
         invalidateCatalog()
         tabs.clear(); history.clear()
         mutable.update { it.copy(selectedLibraryId = id, tracks = emptyList(), albums = emptyList(), artists = emptyList(), hasContent = false,
-            collection = null, collectionId = null, albumFilter = null, query = "", offset = 0) }
+            collection = null, collectionId = null, albumFilter = null, query = "", offset = 0,
+            tagFilter = null, genreFilter = null, labelFilter = null) }
         load()
     }
     fun browseAlbums() {
@@ -563,6 +566,7 @@ class MusicViewModel @Inject constructor(
         mutable.update { current ->
             val next = current.copy(tab = target.tab, kind = target.kind, title = target.title, query = target.query, offset = target.offset,
                 collection = target.collection, collectionId = target.collectionId, activePlaylist = target.playlist, role = target.role, sort = target.sort, order = target.order, albumFilter = target.albumFilter, discs = emptyList(),
+                tagFilter = target.tagFilter, genreFilter = target.genreFilter, labelFilter = target.labelFilter,
                 contentKey = target.key, canGoBack = history[target.tab]?.isNotEmpty() == true,
                 navigationDepth = history[target.tab]?.size ?: 0, error = null,
                 window = CatalogWindow(), rangeLoading = emptySet(), rangeErrors = emptyMap(), browseIndex = browseIndices[target.key],
@@ -572,7 +576,7 @@ class MusicViewModel @Inject constructor(
         load(delayMs, preserveWindow = true)
     }
     fun back() {
-        if (mutable.value.tab == "podcast" && mutable.value.podcastId != null) mutable.update { it.copy(podcastId = null) }
+        if (mutable.value.kind == "podcast" && mutable.value.podcastId != null) mutable.update { it.copy(podcastId = null) }
         else history[mutable.value.tab]?.removeLastOrNull()?.let { show(it) }
     }
     fun setReadingBook(active: Boolean) {
@@ -743,7 +747,10 @@ class MusicViewModel @Inject constructor(
         history.getOrPut(mutable.value.tab) { ArrayDeque() }.apply { if (size >= 20) removeFirst(); addLast(query()) }
         show(target)
     }
-    fun kind(kind: String) { if (kind != mutable.value.kind) show(query().copy(kind = kind, offset = 0, sort = "title")) }
+    fun kind(kind: String) {
+        val current = query()
+        if (kind != current.kind) show(current.withoutMetadataFilters().copy(kind = kind, offset = 0, sort = "title"))
+    }
     fun role(value: String) { show(query().copy(role = value, offset = 0)) }
     fun sort(value: String) {
         val current = query()
@@ -758,11 +765,11 @@ class MusicViewModel @Inject constructor(
         show(current)
     }
     fun search(query: String) {
-        show(this.query().copy(kind = if (query.isBlank()) "discover" else "tracks", query = query.take(256), offset = 0,
-            title = AppLanguage.string(R.string.vm_title_discover), collection = null, collectionId = null, playlist = null), 300)
+        show(this.query().withoutMetadataFilters().copy(kind = if (query.isBlank()) "discover" else "tracks", query = query.take(256), offset = 0,
+            title = AppLanguage.string(R.string.vm_title_discover), collection = null, collectionId = null, playlist = null, albumFilter = null), 300)
     }
-    fun openAlbum(album: Album) = open(if (mutable.value.collection == "artists") query().copy(kind = "tracks", albumFilter = album.id, title = album.title, query = "", offset = 0, sort = "title")
-        else query().copy(kind = "tracks", collection = "albums", collectionId = album.id, title = album.title, query = "", offset = 0, playlist = null, albumFilter = null, sort = "title"))
+    fun openAlbum(album: Album) = open(if (mutable.value.collection == "artists") query().withoutMetadataFilters().copy(kind = "tracks", albumFilter = album.id, title = album.title, query = "", offset = 0, sort = "title")
+        else query().withoutMetadataFilters().copy(kind = "tracks", collection = "albums", collectionId = album.id, title = album.title, query = "", offset = 0, playlist = null, albumFilter = null, sort = "title"))
     fun cancelAlbumNavigation() { albumNavigationJob?.cancel() }
     fun openTrackAlbum(track: Track, fromPlayer: Boolean = false, onOpened: () -> Unit = {}) {
         albumNavigationJob?.cancel()
@@ -782,7 +789,7 @@ class MusicViewModel @Inject constructor(
                 }
                 // Open the whole album, clearing any artist/playlist/search constraints.
                 val preference = settings.catalogSort(owner, "album-tracks")
-                val destination = query().copy(kind = "tracks", collection = "albums", collectionId = id,
+                val destination = query().withoutMetadataFilters().copy(kind = "tracks", collection = "albums", collectionId = id,
                     title = current.album ?: AppLanguage.string(R.string.vm_unknown_album), query = "", offset = 0, playlist = null,
                     albumFilter = null, sort = preference.sort, order = preference.order)
                 // Resolve the first page before dismissing the player. A failed lookup leaves it visible.
@@ -800,13 +807,13 @@ class MusicViewModel @Inject constructor(
             }
         }
     }
-    fun openArtist(artist: Artist) = open(query().copy(kind = "albums", albumFilter = null, collection = "artists", collectionId = artist.id, title = artist.name, query = "", offset = 0, playlist = null))
-    fun openArtistName(name: String, onOpened: () -> Unit = {}) {
+    fun openArtist(artist: Artist) = open(query().withoutMetadataFilters().copy(kind = "albums", albumFilter = null, collection = "artists", collectionId = artist.id, title = artist.name, query = "", offset = 0, playlist = null))
+    fun openArtistName(name: String, role: String = "artist", onOpened: () -> Unit = {}) {
         val query = name.trim()
         if (query.isBlank()) return
         viewModelScope.launch {
             try {
-                val result = repository.api().artists(query, limit = 20, offset = 0)
+                val result = repository.api().artists(query, limit = 20, offset = 0, role = role)
                 val item = result.items.firstOrNull { it.name == query }
                     ?: result.items.firstOrNull { it.name.equals(query, ignoreCase = true) }
                     ?: result.items.singleOrNull()
@@ -814,7 +821,9 @@ class MusicViewModel @Inject constructor(
                     notify(AppLanguage.string(R.string.vm_artist_not_found, query))
                     return@launch
                 }
-                open(query().copy(kind = "albums", role = "artist", albumFilter = null, collection = "artists", collectionId = item.id, title = item.name, query = "", offset = 0, playlist = null))
+                val kind = if (role in setOf("lyricist", "composer", "arranger", "vocalist")) "tracks" else "albums"
+                open(query().withoutMetadataFilters().copy(kind = kind, role = role, albumFilter = null, collection = "artists",
+                    collectionId = item.id, title = item.name, query = "", offset = 0, playlist = null, sort = "title"))
                 onOpened()
             } catch (error: CancellationException) {
                 throw error
@@ -823,14 +832,33 @@ class MusicViewModel @Inject constructor(
             }
         }
     }
-    fun openPlaylist(playlist: Playlist) = open(query().copy(kind = "tracks", collection = "playlists", collectionId = playlist.id, playlist = playlist, title = playlist.name, query = "", offset = 0))
-    fun recent() = open(query().copy(kind = "recent", title = AppLanguage.string(R.string.vm_title_recent_played), collection = null, collectionId = null, offset = 0, query = "",
+    fun openPlaylist(playlist: Playlist) = open(query().withoutMetadataFilters().copy(kind = "tracks", collection = "playlists", collectionId = playlist.id, playlist = playlist, title = playlist.name, query = "", offset = 0, albumFilter = null))
+    fun recent() = open(query().withoutMetadataFilters().copy(kind = "recent", title = AppLanguage.string(R.string.vm_title_recent_played), collection = null, collectionId = null, offset = 0, query = "",
         sort = "last_played_at", playlist = null, albumFilter = null))
 
     fun recentlyAdded(kind: String) {
         settings.catalogSort(repository.session.cacheScope(), kind, CatalogSort("added_at", "desc"))
-        open(query().copy(kind = kind, title = if (kind == "albums") AppLanguage.string(R.string.vm_title_recent_albums) else AppLanguage.string(R.string.vm_title_recent_tracks),
+        open(query().withoutMetadataFilters().copy(kind = kind, title = if (kind == "albums") AppLanguage.string(R.string.vm_title_recent_albums) else AppLanguage.string(R.string.vm_title_recent_tracks),
             collection = null, collectionId = null, query = "", playlist = null, albumFilter = null, sort = "added_at", order = "desc"))
+    }
+
+    fun openTagFilter(tag: String, onOpened: () -> Unit = {}) =
+        openMetadataFilter(tag, onOpened, tag = tag)
+
+    fun openGenreFilter(genre: String, onOpened: () -> Unit = {}) =
+        openMetadataFilter(genre, onOpened, genre = genre)
+
+    fun openLabelFilter(label: String, onOpened: () -> Unit = {}) =
+        openMetadataFilter(label, onOpened, label = label)
+
+    private fun openMetadataFilter(title: String, onOpened: () -> Unit, tag: String? = null, genre: String? = null, label: String? = null) {
+        open(query().copy(kind = "tracks", title = title, collection = null, collectionId = null, playlist = null,
+            albumFilter = null, query = "", sort = "title", order = "asc", tagFilter = tag, genreFilter = genre, labelFilter = label))
+        onOpened()
+    }
+
+    fun clearMetadataFilter() {
+        show(query().withoutMetadataFilters().copy(title = AppLanguage.string(R.string.tracks)))
     }
 
     fun load(delayMs: Long = 0, preserveWindow: Boolean = false) {
@@ -848,7 +876,7 @@ class MusicViewModel @Inject constructor(
         }
         loadJob = viewModelScope.launch {
             if (!mutable.value.connected) return@launch
-            if (request.tab in listOf("podcast", "books", "assistant")) {
+            if (request.kind in listOf("podcast", "books", "assistant")) {
                 mutable.update {
                     it.copy(
                         tab = request.tab,

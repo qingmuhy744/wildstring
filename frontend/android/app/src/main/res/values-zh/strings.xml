@@ -1301,6 +1301,7 @@
     <string name="pl_tools_create_manual_first">请先创建普通歌单。</string>
     <string name="pl_tools_days_unplayed">多少天没有听过（留空不限）</string>
     <string name="pl_tools_drag_to_reorder">拖动排序，或移除曲目</string>
+    <string name="pl_tools_genre_contains">流派包含（可选）</string>
     <string name="pl_tools_only_loved">只选我喜欢的音乐</string>
     <string name="pl_tools_playlist_name">歌单名称</string>
     <string name="pl_tools_rules_label">规则（all / any、排序与数量）</string>
@@ -1313,6 +1314,7 @@
     <string name="pl_tools_smart_playlist">规则歌单</string>
     <string name="pl_tools_smart_playlist_hint">根据当前曲库自动选歌；修改规则不打断已有播放。</string>
     <string name="pl_tools_smart_sort_hint">按最近播放从旧到新，最多 100 首。</string>
+    <string name="pl_tools_tag_contains">标签包含（可选）</string>
     <string name="pl_tools_track_count">%1$d 首</string>
     <string name="pod_brw_episodes_failed">加载单集列表失败：%1$s</string>
     <string name="pod_brw_fetch_failed">获取播客订阅失败：%1$s</string>
@@ -2150,4 +2152,16 @@
     <string name="cast_err_command_timeout">投放节点响应超时，请稍后重试。</string>
     <string name="cast_err_command_failed">投放设备未能执行该指令。</string>
     <string name="cast_err_invalid_name">请输入 1 到 64 个字符的节点名称。</string>
+    <string name="track_info">曲目资料</string>
+    <string name="track_info_catalog_number">目录编号</string>
+    <string name="track_info_clear_filter">清除筛选</string>
+    <string name="track_info_empty">暂无更多曲目资料</string>
+    <string name="track_info_filter_genre">流派：%1$s</string>
+    <string name="track_info_filter_label">厂牌：%1$s</string>
+    <string name="track_info_filter_tag">标签：%1$s</string>
+    <string name="track_info_genres">流派</string>
+    <string name="track_info_label">厂牌</string>
+    <string name="track_info_original_date">首次发行日期</string>
+    <string name="track_info_release_date">发行日期</string>
+    <string name="track_info_tags">标签</string>
 </resources>

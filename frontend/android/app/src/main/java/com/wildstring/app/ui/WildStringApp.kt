@@ -517,6 +517,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var albumActions by remember { mutableStateOf<Album?>(null) }
     val playlistAction = remember { FeatureAction() }
     var actions by remember { mutableStateOf<Track?>(null) }
+    var trackInfoTarget by remember { mutableStateOf<Track?>(null) }
     val offlineConfirmation by vm.offlineConfirmation.collectAsStateWithLifecycle()
     var selectedTracks by remember(state.contentKey, state.server, state.account?.id) {
         mutableStateOf<Map<String, Track>?>(null)
@@ -556,13 +557,13 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         // A player opened from a full-screen feature returns to that feature, not the catalog.
         playerReturnFeature?.let { feature = it; playerReturnFeature = null }
     }
-    fun openTrackAlbum(track: Track) {
+    fun openTrackDestination(open: (fromPlayer: Boolean, onOpened: () -> Unit) -> Unit) {
         actions = null
         val fromPlayer = expanded
         val originalLyrics = lyrics
         val originalQueue = queue
         val originalSettings = playerFromSettings
-        vm.openTrackAlbum(track, fromPlayer = fromPlayer) {
+        open(fromPlayer) {
             if (fromPlayer) {
                 playerReturnDepth = vm.state.value.navigationDepth - 1
                 playerReturnTab = vm.state.value.tab
@@ -571,20 +572,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             expanded = false; queue = false; lyrics = false; settings = false; playerFromSettings = false
         }
     }
-    fun openTrackArtist(name: String) {
-        actions = null
-        val fromPlayer = expanded
-        val originalLyrics = lyrics
-        val originalQueue = queue
-        val originalSettings = playerFromSettings
-        vm.openArtistName(name) {
-            if (fromPlayer) {
-                playerReturnDepth = vm.state.value.navigationDepth - 1
-                playerReturnTab = vm.state.value.tab
-                returnLyrics = originalLyrics; returnQueue = originalQueue; returnFromSettings = originalSettings
-            }
-            expanded = false; queue = false; lyrics = false; settings = false; playerFromSettings = false
-        }
+    fun openTrackAlbum(track: Track) = openTrackDestination { fromPlayer, onOpened ->
+        vm.openTrackAlbum(track, fromPlayer, onOpened)
+    }
+    fun openTrackArtist(name: String, role: String = "artist") = openTrackDestination { _, onOpened ->
+        vm.openArtistName(name, role, onOpened)
     }
     LaunchedEffect(state.tab, state.navigationDepth) {
         if (playerReturnDepth >= 0) {
@@ -764,7 +756,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 expanded && vm.playerLandscape.value -> vm.playerLandscape.value = false
                 expanded -> collapsePlayer()
                 selectedTracks != null -> exitTrackSelection()
-                state.tab == "podcast" && state.podcastId != null -> vm.back()
+                state.kind == "podcast" && state.podcastId != null -> vm.back()
                 state.canGoBack -> vm.back()
                 state.tab == "assistant" -> exitAssistant()
                 else -> vm.navigate("search")
@@ -864,7 +856,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 (state.tab != "podcast" || state.podcastId == null || rail)
                             ) {
                                 CatalogTopBar(
-                                    state = if (rail && state.tab == "podcast") state.copy(canGoBack = false) else state,
+                                    state = if (rail && state.kind == "podcast") state.copy(canGoBack = false) else state,
                                     back = vm::back,
                                     settings = { settings = true },
                                     compact = true,
@@ -920,9 +912,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         },
                     ) { padding ->
                         Box(Modifier.fillMaxSize().padding(padding)) {
-                            if (state.tab == "podcast") {
+                            if (state.kind == "podcast") {
                                 savedPages.SaveableStateProvider("podcast") { PodcastChannelPage(vm, tabReselections, Modifier.fillMaxSize()) }
-                            } else if (state.tab == "books") {
+                            } else if (state.kind == "books") {
                                 savedPages.SaveableStateProvider("books") {
                                     BookshelfScreen(
                                         vm = vm,
@@ -934,7 +926,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         onExpandBookPlayer = { bookExpanded = true; bookChaptersOpen = false },
                                     )
                                 }
-                            } else if (state.tab == "assistant") {
+                            } else if (state.kind == "assistant") {
                                 savedPages.SaveableStateProvider("assistant") {
                                 MobileAssistantPage(vm, unread, { feature = "notifications" }, { settings = true }, onBack = if (!rail) ::exitAssistant else null) {
                                     playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
@@ -1036,7 +1028,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         order = { featurePlaylist = state.activePlaylist; feature = "order" },
                                         delete = { deletingPlaylist = state.activePlaylist },
                                         albumLyrics = null,
-                                        albumRefresh = null)
+                                        albumRefresh = null, clearMetadataFilter = vm::clearMetadataFilter)
                                 }
                             }
                             var manualRefresh by remember { mutableStateOf(false) }
@@ -1142,7 +1134,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         onDismiss = ::collapsePlayer,
                         onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { castSheetOpen = true },
                         onAlbum = { state.current?.let(::openTrackAlbum) },
-                        onArtist = ::openTrackArtist,
+                        onArtist = { openTrackArtist(it) },
                         onAdd = { actions = state.current }, onSleep = { sleepDialog = true },
                         onOpenShow = ::openPlayingShowFromPlayer)
                 }
@@ -1363,10 +1355,20 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     if (sleepDialog) SleepDialog(vm) { sleepDialog = false }
     if (crashReportOpen) CrashReportsDialog { crashReportOpen = false }
     deletingPlaylist?.let { playlist -> AlertDialog(onDismissRequest = { if (!playlistAction.busy) deletingPlaylist = null }, title = { Text(stringResource(R.string.playlist_delete_title)) }, text = { Column { Text(playlist.name); ActionStatus(playlistAction) } }, confirmButton = { TextButton({ scope.launch { playlistAction.run { vm.deletePlaylist(playlist); deletingPlaylist = null } } }, enabled = !playlistAction.busy, destructive = true) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ deletingPlaylist = null }, enabled = !playlistAction.busy) { Text(stringResource(R.string.cancel)) } }) }
-    actions?.let { track -> ModalBottomSheet(
+    trackInfoTarget?.let { track ->
+        TrackInfoSheet(vm, track, onDismiss = { trackInfoTarget = null }, onAlbum = { openTrackAlbum(track) },
+            onArtist = ::openTrackArtist,
+            onTag = { tag -> openTrackDestination { _, opened -> vm.openTagFilter(tag, opened) } },
+            onGenre = { genre -> openTrackDestination { _, opened -> vm.openGenreFilter(genre, opened) } },
+            onLabel = { label -> openTrackDestination { _, opened -> vm.openLabelFilter(label, opened) } },
+        )
+    }
+    actions?.let { track ->
+        val songSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
         onDismissRequest = { actions = null },
         modifier = Modifier.testTag("song-actions-sheet"),
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = songSheet,
         // Only the list consumes vertical flings; the sheet must not share their velocity.
         sheetGesturesEnabled = false,
         dragHandle = {
@@ -1382,6 +1384,15 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(track.artist, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (!track.isPodcast) {
+            SongAction(stringResource(R.string.track_info), Icons.Default.Info, navigate = true) {
+                scope.launch {
+                    songSheet.hide()
+                    actions = null
+                    trackInfoTarget = track
+                }
             }
         }
         if (expanded && track.id == state.current?.id && !track.isPodcast) {
@@ -1698,7 +1709,13 @@ internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tag
 @Composable
 internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) -> Unit, reverse: () -> Unit, multi: () -> Unit,
     download: () -> Unit, edit: () -> Unit, order: () -> Unit, delete: () -> Unit,
-    albumLyrics: (() -> Unit)? = null, albumRefresh: (() -> Unit)? = null) {
+    albumLyrics: (() -> Unit)? = null, albumRefresh: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}) {
+    val filter = when {
+        state.tagFilter != null -> stringResource(R.string.track_info_filter_tag, state.tagFilter)
+        state.genreFilter != null -> stringResource(R.string.track_info_filter_genre, state.genreFilter)
+        state.labelFilter != null -> stringResource(R.string.track_info_filter_label, state.labelFilter)
+        else -> null
+    }
     var more by remember { mutableStateOf(false) }
     val showMore = state.collection != null || state.albumFilter != null || albumLyrics != null || albumRefresh != null
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).testTag("catalog-toolbar")) {
@@ -1747,11 +1764,22 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
                 }
             }
         }
-        if (stacked) Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = playback)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = actions)
-        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            playback(); actions()
+        Column {
+            if (filter != null) {
+                InputChip(
+                    selected = true,
+                    onClick = clearMetadataFilter,
+                    label = { Text(filter, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingIcon = { Icon(Icons.Default.Close, stringResource(R.string.track_info_clear_filter), Modifier.size(18.dp)) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("catalog-metadata-filter"),
+                )
+            }
+            if (stacked) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = playback)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = actions)
+            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                playback(); actions()
+            }
         }
     }
 }

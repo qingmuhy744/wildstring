@@ -53,7 +53,24 @@ data class Track(
     @SerializedName("disc_number") val discNumber: Int? = null,
     val podcast: PodcastTrackInfo? = null,
     @SerializedName("library_id") val libraryId: String? = null,
+    @SerializedName("artist_credit") val artistCredit: String = "",
+    @SerializedName("album_artist_credit") val albumArtistCredit: String = "",
+    val composers: List<String> = emptyList(),
+    val lyricists: List<String> = emptyList(),
+    val arrangers: List<String> = emptyList(),
+    val vocalists: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    @SerializedName("release_date") val releaseDate: String? = null,
+    @SerializedName("original_date") val originalDate: String? = null,
+    val label: String = "",
+    @SerializedName("catalog_number") val catalogNumber: String = "",
+    val description: String = "",
 ) {
+    // Gson uses this constructor for cached and network tracks with absent fields.
+    @androidx.annotation.Keep
+    private constructor() : this("", "", emptyList(), null, 0)
+
     val artist: String get() = artists.joinToString(" / ").ifBlank { AppLanguage.string(R.string.model_artist_unknown) }
     val podcastEpisodeId: String? get() = podcastEpisodeId(id)
     val isPodcast: Boolean get() = podcastEpisodeId != null

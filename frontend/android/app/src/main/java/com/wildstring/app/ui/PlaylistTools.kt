@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wildstring.app.data.*
@@ -24,6 +25,8 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, dismiss: ()
     var smart by remember { mutableStateOf(existing?.kind == "smart") }
     var definition by remember { mutableStateOf(existing?.definition?.toString() ?: "{\"all\":[{\"is\":{\"loved\":true}}],\"sort\":\"lastPlayed\",\"order\":\"asc\",\"limit\":100}") }
     var artist by remember { mutableStateOf("") }
+    var tag by remember { mutableStateOf("") }
+    var genre by remember { mutableStateOf("") }
     var onlyLoved by remember { mutableStateOf(true) }
     var days by remember { mutableStateOf("30") }
     var advanced by remember { mutableStateOf(existing?.kind == "smart") }
@@ -44,23 +47,40 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, dismiss: ()
             else {
                 Row(Modifier.fillMaxWidth().clickable { onlyLoved = !onlyLoved }, verticalAlignment = Alignment.CenterVertically) { Checkbox(onlyLoved, { onlyLoved = it }); Text(stringResource(R.string.pl_tools_only_loved)) }
                 OutlinedTextField(artist, { artist = it.take(200) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_artist_contains)) })
+                OutlinedTextField(tag, { tag = it.take(200) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_tag_contains)) }, singleLine = true)
+                OutlinedTextField(genre, { genre = it.take(200) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_genre_contains)) }, singleLine = true)
                 OutlinedTextField(days, { days = it.filter(Char::isDigit).take(4) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_days_unplayed)) })
                 Text(stringResource(R.string.pl_tools_smart_sort_hint), style = MaterialTheme.typography.bodySmall)
             }
         }
         ActionStatus(action)
         Button({ scope.launch { action.run {
-            val rule = if (!smart) null else if (advanced) JsonParser.parseString(definition).asJsonObject else JsonObject().apply {
-                val all = com.google.gson.JsonArray()
-                if (onlyLoved) all.add(JsonObject().apply { add("is", JsonObject().apply { addProperty("loved", true) }) })
-                if (artist.isNotBlank()) all.add(JsonObject().apply { add("contains", JsonObject().apply { addProperty("artist", artist.trim()) }) })
-                days.toIntOrNull()?.takeIf { it > 0 }?.let { number -> all.add(JsonObject().apply { add("notInTheLast", JsonObject().apply { addProperty("lastPlayed", number) }) }) }
-                require(all.size() > 0) { AppLanguage.string(R.string.pl_tools_set_at_least_one_condition) }
-                add("all", all); addProperty("sort", "lastPlayed"); addProperty("order", "asc"); addProperty("limit", 100)
+            val rule = when {
+                !smart -> null
+                advanced -> JsonParser.parseString(definition).asJsonObject
+                else -> simplePlaylistRules(onlyLoved, artist, tag, genre, days)
             }
             vm.savePlaylist(name.trim(), rule, serverRecord); dismiss()
         } } }, enabled = !action.busy && name.isNotBlank()) { Text(if (action.busy) stringResource(R.string.pl_tools_saving) else stringResource(R.string.pl_tools_save_playlist)) }
     }
+}
+
+internal fun simplePlaylistRules(onlyLoved: Boolean, artist: String, tag: String, genre: String, days: String) = JsonObject().apply {
+    val all = JsonArray()
+    if (onlyLoved) all.add(JsonObject().apply { add("is", JsonObject().apply { addProperty("loved", true) }) })
+    for ((field, value) in listOf("artist" to artist, "tag" to tag, "genre" to genre)) {
+        if (value.isNotBlank()) all.add(JsonObject().apply {
+            add("contains", JsonObject().apply { addProperty(field, value.trim()) })
+        })
+    }
+    days.toIntOrNull()?.takeIf { it > 0 }?.let { number ->
+        all.add(JsonObject().apply { add("notInTheLast", JsonObject().apply { addProperty("lastPlayed", number) }) })
+    }
+    require(all.size() > 0) { AppLanguage.string(R.string.pl_tools_set_at_least_one_condition) }
+    add("all", all)
+    addProperty("sort", "lastPlayed")
+    addProperty("order", "asc")
+    addProperty("limit", 100)
 }
 
 @Composable
