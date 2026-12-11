@@ -25,16 +25,37 @@ COUNTERS = ("visited", "added", "updated", "unchanged", "errors", "missing", "sk
 
 # Reuse each selection for both the paginated rows and the global letter index.
 # This keeps literal search, contributor roles, availability and library scope equal.
-PERSONAL_TRACKS = """SELECT t.id, t.library_id, t.path, t.title, t.title_sort, t.title_group, t.title_source, t.artists, t.album, t.album_artists,
-    t.track_number, t.disc_number, t.duration_ms, t.format, t.sample_rate, t.channels,
-    CASE WHEN t.has_cover OR EXISTS(SELECT 1 FROM artwork_choices a WHERE a.track_id=t.id AND a.filename IS NOT NULL)
+EFFECTIVE_HAS_COVER = """CASE WHEN t.has_cover OR EXISTS(SELECT 1 FROM artwork_choices a WHERE a.track_id=t.id AND a.filename IS NOT NULL)
     OR EXISTS(SELECT 1 FROM tracks sibling WHERE sibling.album_id=t.album_id AND sibling.id<>t.id AND sibling.status='available'
         AND (sibling.has_cover OR EXISTS(SELECT 1 FROM artwork_choices a WHERE a.track_id=sibling.id AND a.filename IS NOT NULL)))
-    THEN 1 ELSE 0 END AS has_cover, t.size_bytes, t.mtime_ns, t.status, t.seen_run, t.search_text, t.album_id,
+    THEN 1 ELSE 0 END"""
+PERSONAL_TRACKS = "".join(
+    (
+        """SELECT t.id, t.library_id, t.path, t.title, t.title_sort, t.title_group, t.title_source, t.artists, t.album, t.album_artists,
+    t.track_number, t.disc_number, t.duration_ms, t.format, t.sample_rate, t.channels,
+    """,
+        EFFECTIVE_HAS_COVER,
+        """ AS has_cover, t.size_bytes, t.mtime_ns, t.status, t.seen_run, t.search_text, t.album_id,
     t.extra, t.added_at, COALESCE(s.loved,0) AS loved, s.loved_at,
     COALESCE(s.play_count,0) AS play_count, COALESCE(s.listened_ms,0) AS listened_ms,
     s.last_played_at
-FROM tracks t LEFT JOIN user_track_state s ON s.track_id=t.id AND s.user_id=:user_id"""
+FROM tracks t LEFT JOIN user_track_state s ON s.track_id=t.id AND s.user_id=:user_id""",
+    )
+)
+TRACK_BASE_COLUMNS = """t.id, t.library_id, t.path, t.title, t.title_sort, t.title_group, t.title_source, t.artists, t.album, t.album_artists,
+    t.track_number, t.disc_number, t.duration_ms, t.format, t.sample_rate, t.channels,
+    t.has_cover AS raw_has_cover, t.size_bytes, t.mtime_ns, t.status, t.seen_run, t.search_text, t.album_id,
+    t.extra, t.added_at"""
+USER_STATE_JOIN = " LEFT JOIN user_track_state s ON s.track_id=t.id AND s.user_id=:user_id"
+ARTIST_EXISTS_T = (
+    " AND EXISTS(SELECT 1 FROM track_credits c JOIN people p ON p.id=c.person_id "
+    "WHERE c.track_id=t.id AND p.id=:artist_id AND (:role IS NULL OR c.role=:role))"
+)
+ARTIST_EXISTS_TRACKS = (
+    " AND EXISTS(SELECT 1 FROM track_credits c JOIN people p ON p.id=c.person_id "
+    "WHERE c.track_id=tracks.id AND p.id=:artist_id AND (:role IS NULL OR c.role=:role))"
+)
+PLAYBACK_SORT_KEYS = frozenset({"play_count", "listened_ms", "last_played_at"})
 TRACK_SELECTION = "".join(
     (
         "SELECT * FROM (",
@@ -75,10 +96,78 @@ ARTIST_SELECTION = (
 )
 
 
-TRACK_SOURCE = """SELECT t.path,t.format,t.size_bytes,t.mtime_ns,t.sha256,t.status,t.library_id,
+TRACK_SOURCE = """SELECT t.id,t.path,t.format,t.size_bytes,t.mtime_ns,t.sha256,t.status,t.library_id,
     t.album_id,l.storage_backend,l.root AS library_root,a.filename AS artwork_choice
     FROM tracks t JOIN libraries l ON l.id=t.library_id
     LEFT JOIN artwork_choices a ON a.track_id=t.id"""
+
+
+def _track_where(
+    *,
+    query: str,
+    album_id: str | None,
+    artist_id: str | None,
+    played_only: bool,
+    missing_cover: bool | None,
+    missing_release_date: bool | None,
+) -> str:
+    clauses = [
+        "t.library_id IN (SELECT value FROM json_each(:selected_libraries))",
+        "t.status IN (SELECT value FROM json_each(:statuses))",
+    ]
+    if query:
+        clauses.append("t.search_text LIKE :pattern ESCAPE '\\'")
+    if album_id is not None:
+        clauses.append("t.album_id = :album_id")
+    if played_only:
+        clauses.append("s.last_played_at IS NOT NULL")
+    if missing_cover is not None:
+        clauses.append("(((" + EFFECTIVE_HAS_COVER + ") = 0) = (:missing_cover != 0))")
+    if missing_release_date is not None:
+        clauses.append(
+            "(NULLIF(json_extract(t.extra, '$.release_date'), '') IS NULL) = (:missing_release_date != 0)"
+        )
+    where = " WHERE " + " AND ".join(clauses)
+    if artist_id is not None:
+        where += ARTIST_EXISTS_T
+    return where
+
+
+def _album_selection(
+    *,
+    query: str,
+    artist_id: str | None,
+    missing_cover: bool | None,
+    missing_release_date: bool | None,
+) -> str:
+    parts = [
+        """SELECT album_id AS id,
+    min(COALESCE(NULLIF(album, ''), '未命名专辑')) AS title,
+    count(*) AS track_count, sum(duration_ms) AS duration_ms,
+    min(added_at) AS added_at,
+    min(NULLIF(json_extract(extra, '$.release_date'), '')) AS release_date,
+    min(album_sort) AS album_sort, min(album_group) AS album_group,
+    COALESCE(min(CASE WHEN album_artists != '[]' THEN album_artist_sort END),
+        min(track_artist_sort)) AS sort_artist
+    FROM tracks
+    WHERE library_id IN (SELECT value FROM json_each(:selected_libraries))
+    AND status IN (SELECT value FROM json_each(:statuses))"""
+    ]
+    if artist_id is not None:
+        parts.append(ARTIST_EXISTS_TRACKS)
+    parts.append(" GROUP BY album_id")
+    having = []
+    if query:
+        having.append("max(search_text LIKE :pattern ESCAPE '\\')")
+    if missing_cover is not None:
+        having.append("(max(has_cover) = 0) = (:missing_cover != 0)")
+    if missing_release_date is not None:
+        having.append(
+            "(min(NULLIF(json_extract(extra, '$.release_date'), '')) IS NULL) = (:missing_release_date != 0)"
+        )
+    if having:
+        parts.append(" HAVING " + " AND ".join(having))
+    return "".join(parts)
 
 
 def now() -> str:
@@ -377,22 +466,86 @@ class LibraryRepository:
             "missing_release_date": missing_release_date,
             "sort": sort,
         }
+        where = _track_where(
+            query=query,
+            album_id=album_id,
+            artist_id=artist_id,
+            played_only=played_only,
+            missing_cover=missing_cover,
+            missing_release_date=missing_release_date,
+        )
+        order_sql = track_order(sort, order, album=album_id is not None)
+        needs_state_before_page = played_only or sort in PLAYBACK_SORT_KEYS
+        count_from = "FROM tracks t" + (USER_STATE_JOIN if played_only else "")
         with self.database.connect(scoped=False) as connection:
             parameters.update(
                 self._query_scope(connection, role=role, include_unavailable=include_unavailable)
             )
             total = connection.execute(
-                "".join((ARTIST_CREDITS, "SELECT count(*) FROM (", TRACK_SELECTION, ")")),
+                "".join(("SELECT count(*) ", count_from, where)),
                 parameters,
             ).fetchone()[0]
-            rows = connection.execute(
-                ARTIST_CREDITS
-                + TRACK_SELECTION
-                + " ORDER BY "
-                + track_order(sort, order, album=album_id is not None)
-                + " LIMIT :limit OFFSET :offset",
-                parameters,
-            ).fetchall()
+            if needs_state_before_page:
+                inner = "".join(
+                    (
+                        "SELECT * FROM (SELECT ",
+                        TRACK_BASE_COLUMNS,
+                        ", COALESCE(s.loved,0) AS loved, s.loved_at, "
+                        "COALESCE(s.play_count,0) AS play_count, "
+                        "COALESCE(s.listened_ms,0) AS listened_ms, s.last_played_at "
+                        "FROM tracks t",
+                        USER_STATE_JOIN,
+                        where,
+                        ") ORDER BY ",
+                        order_sql,
+                        " LIMIT :limit OFFSET :offset",
+                    )
+                )
+                page_sql = "".join(
+                    (
+                        "SELECT t.id, t.library_id, t.path, t.title, t.title_sort, t.title_group, "
+                        "t.title_source, t.artists, t.album, t.album_artists, t.track_number, "
+                        "t.disc_number, t.duration_ms, t.format, t.sample_rate, t.channels, ",
+                        EFFECTIVE_HAS_COVER.replace("t.has_cover", "t.raw_has_cover"),
+                        " AS has_cover, t.size_bytes, t.mtime_ns, t.status, t.seen_run, "
+                        "t.search_text, t.album_id, t.extra, t.added_at, t.loved, t.loved_at, "
+                        "t.play_count, t.listened_ms, t.last_played_at FROM (",
+                        inner,
+                        ") t ORDER BY ",
+                        order_sql,
+                    )
+                )
+            else:
+                inner = "".join(
+                    (
+                        "SELECT ",
+                        TRACK_BASE_COLUMNS,
+                        " FROM tracks t",
+                        where,
+                        " ORDER BY ",
+                        order_sql,
+                        " LIMIT :limit OFFSET :offset",
+                    )
+                )
+                page_sql = "".join(
+                    (
+                        "SELECT t.id, t.library_id, t.path, t.title, t.title_sort, t.title_group, "
+                        "t.title_source, t.artists, t.album, t.album_artists, t.track_number, "
+                        "t.disc_number, t.duration_ms, t.format, t.sample_rate, t.channels, ",
+                        EFFECTIVE_HAS_COVER.replace("t.has_cover", "t.raw_has_cover"),
+                        " AS has_cover, t.size_bytes, t.mtime_ns, t.status, t.seen_run, "
+                        "t.search_text, t.album_id, t.extra, t.added_at, "
+                        "COALESCE(s.loved,0) AS loved, s.loved_at, "
+                        "COALESCE(s.play_count,0) AS play_count, "
+                        "COALESCE(s.listened_ms,0) AS listened_ms, s.last_played_at FROM (",
+                        inner,
+                        ") t",
+                        USER_STATE_JOIN,
+                        " ORDER BY ",
+                        order_sql,
+                    )
+                )
+            rows = connection.execute(page_sql, parameters).fetchall()
             discs = []
             if album_id is not None:
                 # All matching tracks, not just the loaded page; headers remain
@@ -400,11 +553,11 @@ class LibraryRepository:
                 summaries = connection.execute(
                     "".join(
                         (
-                            ARTIST_CREDITS,
-                            "SELECT COALESCE(disc_number, 1) AS number, "
-                            "count(*) AS track_count, sum(duration_ms) AS duration_ms FROM (",
-                            TRACK_SELECTION,
-                            ") GROUP BY COALESCE(disc_number, 1) ORDER BY number",
+                            "SELECT COALESCE(t.disc_number, 1) AS number, "
+                            "count(*) AS track_count, sum(t.duration_ms) AS duration_ms ",
+                            count_from,
+                            where,
+                            " GROUP BY COALESCE(t.disc_number, 1) ORDER BY number",
                         )
                     ),
                     parameters,
@@ -444,31 +597,57 @@ class LibraryRepository:
             ).fetchone()
         return dict(row) if row else None
 
-    def _album(self, connection, row, parameters) -> dict:
+    @staticmethod
+    def _album_from_members(row, members) -> dict:
         result = dict(row)
         for key in ("sort_artist", "album_sort", "album_group"):
             result.pop(key, None)
-        members = connection.execute(
-            """SELECT id, artists, album_artists,library_id FROM tracks
-            WHERE library_id IN (SELECT value FROM json_each(:visible_libraries)) AND album_id = :album_id
-            AND status IN (SELECT value FROM json_each(:statuses))
-            ORDER BY has_cover DESC, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title, id""",
-            parameters | {"album_id": result["id"]},
-        ).fetchall()
-        explicit = next(
-            (
-                json.loads(member["album_artists"])
-                for member in members
-                if json.loads(member["album_artists"])
-            ),
-            [],
-        )
+        explicit = []
+        for member in members:
+            raw = member["album_artists"]
+            if raw and raw != "[]":
+                parsed = json.loads(raw)
+                if parsed:
+                    explicit = parsed
+                    break
         result["artists"] = explicit or list(
-            dict.fromkeys(artist for member in members for artist in json.loads(member["artists"]))
+            dict.fromkeys(
+                artist
+                for member in members
+                if member["artists"] and member["artists"] != "[]"
+                for artist in json.loads(member["artists"])
+            )
         )
         result["cover_track_id"] = members[0]["id"]
         result["library_id"] = members[0]["library_id"]
         return result
+
+    def _album(self, connection, row, parameters) -> dict:
+        members = connection.execute(
+            """SELECT id, artists, album_artists, library_id FROM tracks
+            WHERE library_id IN (SELECT value FROM json_each(:visible_libraries)) AND album_id = :album_id
+            AND status IN (SELECT value FROM json_each(:statuses))
+            ORDER BY has_cover DESC, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title, id""",
+            parameters | {"album_id": row["id"]},
+        ).fetchall()
+        return self._album_from_members(row, members)
+
+    def _hydrate_albums(self, connection, rows, parameters) -> list[dict]:
+        if not rows:
+            return []
+        album_ids = [row["id"] for row in rows]
+        members = connection.execute(
+            """SELECT album_id, id, artists, album_artists, library_id FROM tracks
+            WHERE library_id IN (SELECT value FROM json_each(:visible_libraries))
+            AND album_id IN (SELECT value FROM json_each(:album_ids))
+            AND status IN (SELECT value FROM json_each(:statuses))
+            ORDER BY album_id, has_cover DESC, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title, id""",
+            parameters | {"album_ids": json.dumps(album_ids)},
+        ).fetchall()
+        grouped: dict[str, list] = {}
+        for member in members:
+            grouped.setdefault(member["album_id"], []).append(member)
+        return [self._album_from_members(row, grouped[row["id"]]) for row in rows]
 
     def albums(
         self,
@@ -494,26 +673,33 @@ class LibraryRepository:
             "limit": limit,
             "offset": offset,
         }
+        album_sql = _album_selection(
+            query=query,
+            artist_id=artist_id,
+            missing_cover=missing_cover,
+            missing_release_date=missing_release_date,
+        )
         with self.database.connect(scoped=False) as connection:
             parameters.update(
                 self._query_scope(connection, role=role, include_unavailable=include_unavailable)
             )
             total = connection.execute(
-                "".join((ARTIST_CREDITS, "SELECT count(*) FROM (", ALBUM_SELECTION, ")")),
+                "".join(("SELECT count(*) FROM (", album_sql, ")")),
                 parameters,
             ).fetchone()[0]
             rows = connection.execute(
                 "".join(
                     (
-                        ARTIST_CREDITS,
                         "SELECT * FROM (",
-                        ALBUM_SELECTION,
-                        ") ORDER BY " + album_order(sort, order) + " LIMIT :limit OFFSET :offset",
+                        album_sql,
+                        ") ORDER BY ",
+                        album_order(sort, order),
+                        " LIMIT :limit OFFSET :offset",
                     )
                 ),
                 parameters,
             ).fetchall()
-            items = [self._album(connection, row, parameters) for row in rows]
+            items = self._hydrate_albums(connection, rows, parameters)
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def artists(
@@ -583,34 +769,50 @@ class LibraryRepository:
             "missing_cover": None,
             "missing_release_date": None,
         }
-        selection = {
-            "tracks": TRACK_SELECTION,
-            "albums": ALBUM_SELECTION,
-            "artists": ARTIST_SELECTION,
-        }[kind]
-        group_expression = {
-            "artists": "name_group",
-            "albums": "album_group",
-            "tracks": "title_group",
-        }[kind]
         with self.database.connect(scoped=False) as connection:
             parameters.update(
                 self._query_scope(connection, role=role, include_unavailable=include_unavailable)
             )
-            rows = connection.execute(
-                "".join(
+            if kind == "tracks":
+                where = _track_where(
+                    query=query,
+                    album_id=None,
+                    artist_id=artist_id,
+                    played_only=False,
+                    missing_cover=None,
+                    missing_release_date=None,
+                )
+                browse_sql = "".join(
+                    (
+                        "SELECT t.title_group AS key, count(*) AS count FROM tracks t",
+                        where,
+                        " GROUP BY t.title_group",
+                    )
+                )
+            elif kind == "albums":
+                album_sql = _album_selection(
+                    query=query,
+                    artist_id=artist_id,
+                    missing_cover=None,
+                    missing_release_date=None,
+                )
+                browse_sql = "".join(
+                    (
+                        "SELECT album_group AS key, count(*) AS count FROM (",
+                        album_sql,
+                        ") GROUP BY album_group",
+                    )
+                )
+            else:
+                browse_sql = "".join(
                     (
                         ARTIST_CREDITS,
-                        "SELECT ",
-                        group_expression,
-                        " AS key, count(*) AS count FROM (",
-                        selection,
-                        ") GROUP BY ",
-                        group_expression,
+                        "SELECT name_group AS key, count(*) AS count FROM (",
+                        ARTIST_SELECTION,
+                        ") GROUP BY name_group",
                     )
-                ),
-                parameters,
-            ).fetchall()
+                )
+            rows = connection.execute(browse_sql, parameters).fetchall()
         counts = {row["key"]: row["count"] for row in rows}
         groups = []
         offset = 0

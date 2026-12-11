@@ -213,7 +213,9 @@ def wait_for(check, timeout, condition):
         except urllib.error.HTTPError:
             raise
         except (OSError, urllib.error.URLError):
-            pass
+            # Container port may not be accepting connections yet; retry until deadline.
+            time.sleep(0.1)
+            continue
         time.sleep(0.1)
     raise RuntimeError(f"Timed out waiting for {condition}")
 
@@ -614,10 +616,12 @@ def main():
         parser.error(
             "A workload requires at least 25 tracks and positive duration, rate and timeout"
         )
+    selected = []
     try:
         selected = targets(args.targets)
     except ValueError as error:
         parser.error(str(error))
+        return 2
     if args.k6_bin:
         args.k6_bin = shutil.which(args.k6_bin)
         if args.k6_bin is None:
