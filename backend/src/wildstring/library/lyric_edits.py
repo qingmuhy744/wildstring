@@ -2,14 +2,13 @@
 
 import hashlib
 import json
-import re
 from contextlib import suppress
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from wildstring.library.assets import TrackAssets
-from wildstring.library.lyrics import MAX_LINES, MAX_TEXT_BYTES, META, TIMESTAMP, parse_lyrics
+from wildstring.library.lyrics import MAX_TEXT_BYTES, lyric_text, parse_lyrics, validate_lyrics_text
 
 
 class LyricsText(BaseModel):
@@ -18,44 +17,13 @@ class LyricsText(BaseModel):
 
     @model_validator(mode="after")
     def bounded_lyrics(self):
-        if self.text is None:
-            return self
-        try:
-            size = len(self.text.encode("utf-8"))
-        except UnicodeError:
-            raise ValueError("Invalid lyric encoding") from None
-        self.text = self.text.replace("\r\n", "\n").replace("\r", "\n")
-        lines = self.text.splitlines()
-        if size > MAX_TEXT_BYTES or len(lines) > MAX_LINES or "\x00" in self.text:
-            raise ValueError("Lyrics exceed limits or contain null bytes")
-        timestamps = list(TIMESTAMP.finditer(self.text))
-        if len(timestamps) > MAX_LINES:
-            raise ValueError("Too many timed lines")
-        for line in lines:
-            line = line.strip().lstrip("\ufeff")
-            if re.match(r"^\[\d+:", line) and not TIMESTAMP.search(line):
-                raise ValueError("Invalid lyric timestamp")
-            if timestamps and line and not TIMESTAMP.search(line) and not META.fullmatch(line):
-                raise ValueError("Each lyric line must have a timestamp")
+        self.text = validate_lyrics_text(self.text)
         return self
 
 
 class LyricsUpdate(LyricsText):
     version: int = Field(ge=1, strict=True)
     file_version: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-def lyric_text(lyrics):
-    lines = []
-    for line in lyrics["lines"]:
-        timestamp = line["time_ms"]
-        prefix = ""
-        if timestamp is not None:
-            minutes, rest = divmod(timestamp, 60_000)
-            seconds, milliseconds = divmod(rest, 1000)
-            prefix = f"[{minutes:02}:{seconds:02}.{milliseconds:03}]"
-        lines.extend(prefix + text for text in line["text"].split("\n"))
-    return "\n".join(lines)
 
 
 class LyricsEditor:
