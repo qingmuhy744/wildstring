@@ -142,6 +142,13 @@ class AgentWorkspaceTest {
         openPreferences()
         compose.onNodeWithTag("setting-inbox").performScrollTo().performClick()
     }
+    private fun closeNotifications() {
+        compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
+        val settingsBack = compose.onNodeWithTag("settings-back")
+        settingsBack.performClick()
+        if (settingsBack.isDisplayed()) settingsBack.performClick()
+        compose.onNodeWithContentDescription(uiString(R.string.settings_title)).assertIsDisplayed()
+    }
     @Test fun heavyApplicationPolicyAndConnectionsAreNotExposedOnPhone() {
         val vm = vm()
         Fixture().use { fixture -> try {
@@ -233,12 +240,17 @@ class AgentWorkspaceTest {
             fixture.rejectHistoryDelete = true
             connect(vm, fixture)
             compose.onNodeWithTag("nav-assistant").performClick()
-            compose.waitUntil(15_000) { compose.onAllNodes(hasText(uiString(R.string.agent_ws_history)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(uiString(R.string.agent_ws_history), substring = false).performClick()
+            val usesHistoryDialog = !compose.onNodeWithTag("agent-two-pane").isDisplayed()
+            fun openHistoryDialog() {
+                val button = hasText(uiString(R.string.agent_ws_history)) and hasClickAction() and isEnabled()
+                compose.waitUntil(15_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(button).performClick()
+            }
+            if (usesHistoryDialog) openHistoryDialog()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("history-open-history-b").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("history-open-history-b").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("保留内容 b").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(uiString(R.string.agent_ws_history), substring = false).performClick()
+            if (usesHistoryDialog) openHistoryDialog()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("history-actions-history-a").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("history-actions-history-a").performClick()
             compose.onNodeWithText(uiString(R.string.agent_ws_rename), substring = false).performClick()
@@ -260,7 +272,9 @@ class AgentWorkspaceTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_plat_err_conversation_busy), substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(uiString(R.string.agent_ws_delete), substring = false).performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("history-open-history-a").fetchSemanticsNodes().isEmpty() }
-            compose.onNode(hasText(uiString(R.string.agent_ws_close), substring = false) and hasAnyAncestor(hasTestTag("agent-history-dialog"))).performClick()
+            if (usesHistoryDialog) {
+                compose.onNode(hasText(uiString(R.string.agent_ws_close), substring = false) and hasAnyAncestor(hasTestTag("agent-history-dialog"))).performClick()
+            }
             compose.onNodeWithText("保留内容 b", substring = false).assertExists()
             compose.onNodeWithContentDescription(uiString(R.string.agent_ws_more)).performClick()
             compose.onNodeWithText(uiString(R.string.agent_ws_delete), substring = false).performClick()
@@ -356,9 +370,7 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("notice-filter-read").performClick()
             compose.onNodeWithText("新草案待确认").assertExists()
             assertEquals("History filtering must not write", 1, fixture.writes.get())
-            compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
-            compose.onNodeWithTag("settings-back").performClick()
-            compose.onNodeWithTag("settings-back").performClick()
+            closeNotifications()
             compose.onNodeWithTag("nav-assistant").performClick()
             // The chat tab independently loads connection permissions and history.
             // Wait for the actual editor to leave its loading/disabled state.
@@ -409,9 +421,7 @@ class AgentWorkspaceTest {
                 assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") || it.first.endsWith("/draft-one/reject") || it.first.endsWith("/draft-one/cover-preview") })
                 if (kind == "lyrics") capture("candidate-web-only-phone.png")
                 compose.onNodeWithText(uiString(R.string.close), substring = false).performClick()
-                compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
-                compose.onNodeWithTag("settings-back").performClick()
-                compose.onNodeWithTag("settings-back").performClick()
+                closeNotifications()
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
         }
     }
@@ -463,9 +473,7 @@ class AgentWorkspaceTest {
                 assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") || it.first.endsWith("/draft-one/reject") })
                 if (shouldCapture) capture("book-rule-draft-web-only-phone.png")
                 compose.onNodeWithText(uiString(R.string.close), substring = false).performClick()
-                compose.onNode(hasContentDescription(uiString(R.string.back)) and hasAnyAncestor(hasTestTag("feature-notifications"))).performClick()
-                compose.onNodeWithTag("settings-back").performClick()
-                compose.onNodeWithTag("settings-back").performClick()
+                closeNotifications()
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
         }
     }
@@ -519,6 +527,13 @@ class AgentWorkspaceTest {
     }
     @Test fun appliedRevertibleNotificationShowsChangeSummaryAndSupportsRevert() {
         val vm = vm()
+        fun captureBothThemes(name: String) {
+            compose.runOnIdle { vm.settings.appearance("dark") }
+            capture("$name-dark.png", dark = true)
+            compose.runOnIdle { vm.settings.appearance("light") }
+            capture("$name-light.png")
+        }
+
         Fixture().use { fixture -> try {
             fixture.status = "applied"
             fixture.version = 1
@@ -535,16 +550,19 @@ class AgentWorkspaceTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_view_change)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).assertDoesNotExist()
             compose.onNodeWithTag("notice-revert-notice-one").assertExists()
+            captureBothThemes("notice-revert-list")
 
             compose.onNodeWithText(uiString(R.string.agent_ws_view_change)).performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_change_track_count, 20)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(uiString(R.string.metadata_review_on_web)).assertDoesNotExist()
+            captureBothThemes("notice-change-summary")
             compose.onNodeWithTag("draft-revert").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("draft-revert-confirm").fetchSemanticsNodes().isNotEmpty() }
+            captureBothThemes("notice-revert-confirm")
             compose.onNodeWithTag("draft-revert-confirm").performClick()
             compose.waitUntil(15_000) { fixture.status == "reverted" }
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_draft_status_reverted)).fetchSemanticsNodes().isNotEmpty() }
             assertEquals(1, fixture.requests.count { it.first.endsWith("/draft-one/revert") && it.second.number("version") == 1L })
-        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+        } finally { compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() } } }
     }
 }
