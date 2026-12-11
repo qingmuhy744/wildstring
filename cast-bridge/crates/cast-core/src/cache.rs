@@ -47,6 +47,7 @@ struct StoredItem {
 struct Inner {
     max_bytes: usize,
     used_bytes: usize,
+    reserved_bytes: usize,
     storage: StorageKind,
     order: VecDeque<String>,
     entries: HashMap<String, StoredItem>,
@@ -65,6 +66,7 @@ impl Inner {
 
     fn available_bytes(&self) -> usize {
         self.max_bytes
+            - self.reserved_bytes
             - self
                 .entries
                 .values()
@@ -83,15 +85,9 @@ impl Inner {
         Ok(())
     }
 
-    fn insert(
-        &mut self,
-        key: String,
-        content_type: String,
-        len: usize,
-        payload: CachePayload,
-    ) -> CachedEntry {
-        self.evict_key(&key);
-        while len > self.max_bytes - self.used_bytes {
+    fn make_room(&mut self, needed: usize) -> Result<(), CastError> {
+        self.check_capacity(needed)?;
+        while needed > self.max_bytes - self.used_bytes - self.reserved_bytes {
             let key = self
                 .order
                 .iter()
@@ -100,6 +96,17 @@ impl Inner {
                 .expect("capacity checked before insertion");
             self.evict_key(&key);
         }
+        Ok(())
+    }
+
+    fn insert(
+        &mut self,
+        key: String,
+        content_type: String,
+        len: usize,
+        payload: CachePayload,
+    ) -> CachedEntry {
+        self.evict_key(&key);
         let entry = CachedEntry {
             meta: CachedMeta {
                 key: key.clone(),
@@ -141,6 +148,33 @@ impl Drop for CacheLease {
         item.leases -= 1;
         if item.leases == 0 {
             guard.evict_key(key);
+        }
+    }
+}
+
+struct Reservation<'a> {
+    cache: &'a BoundedAudioCache,
+    bytes: usize,
+}
+
+impl Reservation<'_> {
+    fn grow_to(&mut self, total: usize) -> Result<(), CastError> {
+        if total > self.bytes {
+            let added = total - self.bytes;
+            let mut inner = self.cache.inner.lock().expect("cache mutex poisoned");
+            inner.make_room(added)?;
+            inner.reserved_bytes += added;
+            self.bytes = total;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if self.bytes > 0 {
+            let mut inner = self.cache.inner.lock().expect("cache mutex poisoned");
+            inner.reserved_bytes -= self.bytes;
         }
     }
 }
@@ -188,6 +222,7 @@ impl BoundedAudioCache {
             inner: Arc::new(Mutex::new(Inner {
                 max_bytes,
                 used_bytes: 0,
+                reserved_bytes: 0,
                 storage,
                 order: VecDeque::new(),
                 entries: HashMap::new(),
@@ -236,7 +271,7 @@ impl BoundedAudioCache {
         if let Some(item) = guard.entries.get(&key).filter(|item| item.leases > 0) {
             return Ok(item.entry.clone());
         }
-        guard.check_capacity(len)?;
+        guard.make_room(len)?;
         let payload = match &guard.storage {
             StorageKind::Memory => CachePayload::Memory(data),
             StorageKind::TempDir(dir) => {
@@ -252,6 +287,7 @@ impl BoundedAudioCache {
         &self,
         key: impl Into<String>,
         content_type: impl Into<String>,
+        content_length: Option<u64>,
         mut stream: S,
     ) -> Result<CacheLease, CastError>
     where
@@ -260,45 +296,47 @@ impl BoundedAudioCache {
     {
         let key = key.into();
         let content_type = content_type.into();
-        let (max_bytes, mut temp_file) = {
+        let mut reservation = Reservation {
+            cache: self,
+            bytes: 0,
+        };
+        let mut temp_file = {
             let mut guard = self.inner.lock().expect("cache mutex poisoned");
             if let Some(entry) = self.lease_entry(&mut guard, &key) {
                 return Ok(entry);
             }
-            let temp_file = match &guard.storage {
+            match &guard.storage {
                 StorageKind::Memory => None,
                 StorageKind::TempDir(dir) => Some(create_temp_cache_file(dir)?),
-            };
-            (guard.available_bytes(), temp_file)
+            }
         };
 
+        if let Some(len) = content_length {
+            reservation.grow_to(usize::try_from(len).unwrap_or(usize::MAX))?;
+        }
         let mut buf = Vec::new();
         let mut total = 0;
         while let Some(chunk) = stream.next().await {
             let chunk =
                 chunk.map_err(|err| CastError::Upstream(format!("stream read error: {err}")))?;
-            if chunk.len() > max_bytes - total {
-                return Err(CastError::Cache(format!(
-                    "stream exceeds available cache capacity ({max_bytes} bytes)"
-                )));
-            }
+            total += chunk.len();
+            reservation.grow_to(total)?;
             if let Some(file) = &mut temp_file {
                 file.write_all(&chunk).map_err(cache_write_error)?;
             } else {
                 buf.extend_from_slice(&chunk);
             }
-            total += chunk.len();
         }
 
         let mut guard = self.inner.lock().expect("cache mutex poisoned");
         if let Some(entry) = self.lease_entry(&mut guard, &key) {
             return Ok(entry);
         }
-        guard.check_capacity(total)?;
         let payload = match temp_file {
             Some(file) => keep_temp_cache_file(file, total)?,
             None => CachePayload::Memory(Bytes::from(buf)),
         };
+        guard.reserved_bytes -= std::mem::take(&mut reservation.bytes);
         guard.insert(key.clone(), content_type, total, payload);
         Ok(self.lease_entry(&mut guard, &key).expect("entry inserted"))
     }

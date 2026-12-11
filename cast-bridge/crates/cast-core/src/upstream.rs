@@ -157,7 +157,12 @@ impl WildStringClient {
         let url = self.stream_url(track_id, format, bitrate_kbps)?;
         let resp = self.open_track(track_id, url).await?;
         cache
-            .lease_stream(cache_key, stream_content_type(&resp), resp.bytes_stream())
+            .lease_stream(
+                cache_key,
+                stream_content_type(&resp),
+                resp.content_length(),
+                resp.bytes_stream(),
+            )
             .await
     }
 

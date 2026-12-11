@@ -41,6 +41,7 @@ struct ActiveAirPlaySession {
 impl ActiveAirPlaySession {
     async fn shutdown(mut self) {
         self.pipeline.stop();
+        drop(self.source);
         self.ptp_stop.store(true, Ordering::Release);
         if let Some(handle) = self.feedback_task.take() {
             handle.abort();

@@ -13,6 +13,14 @@ use crate::audio::{AudioSource, TrackMetadata};
 use crate::discovery::AirPlayDevice;
 use crate::{AirPlaySender, StartTrackRequest};
 
+const DISCOVERY_MISS_LIMIT: u8 = 3;
+
+struct DiscoveredDevice {
+    device: AirPlayDevice,
+    controls: Arc<Mutex<()>>,
+    discovery_misses: u8,
+}
+
 #[derive(Debug)]
 struct AirPlayPlaybackSession {
     queue: Vec<QueueTrack>,
@@ -35,6 +43,13 @@ impl AirPlayPlaybackSession {
             volume: Some(25),
             muted: Some(false),
         }
+    }
+
+    fn is_active(&self) -> bool {
+        matches!(
+            self.state,
+            PlaybackState::Playing | PlaybackState::Paused | PlaybackState::Buffering
+        )
     }
 
     fn current_track_id(&self) -> Option<String> {
@@ -65,7 +80,7 @@ pub struct AirPlayPlaybackController {
     sender: Arc<dyn AirPlaySender>,
     cache: BoundedAudioCache,
     upstream: Option<WildStringClient>,
-    devices: Arc<Mutex<HashMap<String, AirPlayDevice>>>,
+    devices: Arc<Mutex<HashMap<String, DiscoveredDevice>>>,
     sessions: Arc<Mutex<HashMap<String, AirPlayPlaybackSession>>>,
 }
 
@@ -85,20 +100,56 @@ impl AirPlayPlaybackController {
     }
 
     pub async fn update_devices(&self, found: Vec<AirPlayDevice>) -> Vec<CastDevice> {
-        let mut map = self.devices.lock().await;
-        map.clear();
+        let mut devices = self.devices.lock().await;
         let mut out = Vec::with_capacity(found.len());
-        for dev in found {
-            let cast_dev = dev.to_cast_device();
-            map.insert(cast_dev.id.clone(), dev);
+        for known in devices.values_mut() {
+            known.discovery_misses += 1;
+        }
+        for device in found {
+            let cast_dev = device.to_cast_device();
+            let known = devices
+                .entry(cast_dev.id.clone())
+                .or_insert_with(|| DiscoveredDevice {
+                    device: device.clone(),
+                    controls: Arc::default(),
+                    discovery_misses: 0,
+                });
+            known.device = device;
+            known.discovery_misses = 0;
             out.push(cast_dev);
+        }
+
+        let mut expired = Vec::new();
+        devices.retain(|id, known| {
+            if known.discovery_misses >= DISCOVERY_MISS_LIMIT {
+                expired.push((id.clone(), known.controls.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        drop(devices);
+        for (id, controls) in expired {
+            let _control = controls.lock().await;
+            if self.sessions.lock().await.remove(&id).is_some() {
+                if let Err(err) = self.sender.stop(&id).await {
+                    tracing::debug!(
+                        device_id = id,
+                        "AirPlay discovery expiry teardown failed: {err}"
+                    );
+                }
+            }
         }
         out
     }
 
     pub async fn list_cast_devices(&self) -> Vec<CastDevice> {
         let map = self.devices.lock().await;
-        let mut out: Vec<CastDevice> = map.values().map(AirPlayDevice::to_cast_device).collect();
+        let mut out: Vec<_> = map
+            .values()
+            .filter(|known| known.discovery_misses == 0)
+            .map(|known| known.device.to_cast_device())
+            .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
         out
     }
@@ -108,11 +159,23 @@ impl AirPlayPlaybackController {
             return Ok(Vec::new());
         }
 
-        let device = {
-            let map = self.devices.lock().await;
-            map.get(&cmd.device_id).cloned()
-        }
-        .ok_or_else(|| format!("unknown AirPlay 2 device '{}'", cmd.device_id))?;
+        let unknown_device = || format!("unknown AirPlay 2 device '{}'", cmd.device_id);
+        let controls = self
+            .devices
+            .lock()
+            .await
+            .get(&cmd.device_id)
+            .map(|known| known.controls.clone())
+            .ok_or_else(unknown_device)?;
+        let _control = controls.lock().await;
+        let device = self
+            .devices
+            .lock()
+            .await
+            .get(&cmd.device_id)
+            .filter(|known| known.discovery_misses == 0)
+            .map(|known| known.device.clone())
+            .ok_or_else(unknown_device)?;
 
         match cmd.action {
             CommandAction::PlayQueue {
@@ -291,14 +354,6 @@ impl AirPlayPlaybackController {
             (None, None, format!("track:{}", track.track_id))
         };
 
-        let lease = upstream
-            .fetch_track_into_cache(&track.track_id, transcode, bitrate, &self.cache, &cache_key)
-            .await
-            .map_err(|err| err.to_string())?;
-
-        let mime_type = lease.entry().meta.content_type.clone();
-        let source = AudioSource::Cached(Arc::new(lease));
-
         let (volume_pct, muted) = {
             let guard = self.sessions.lock().await;
             guard
@@ -306,6 +361,18 @@ impl AirPlayPlaybackController {
                 .map(|s| (s.volume.unwrap_or(25), s.muted.unwrap_or(false)))
                 .unwrap_or((25, false))
         };
+        self.sender
+            .stop(device_id)
+            .await
+            .map_err(|err| err.to_string())?;
+
+        let lease = upstream
+            .fetch_track_into_cache(&track.track_id, transcode, bitrate, &self.cache, &cache_key)
+            .await
+            .map_err(|err| err.to_string())?;
+
+        let mime_type = lease.entry().meta.content_type.clone();
+        let source = AudioSource::Cached(Arc::new(lease));
 
         let start_pos = position_ms.unwrap_or(0);
         self.sender
@@ -345,19 +412,27 @@ impl AirPlayPlaybackController {
             let sess_map = self.sessions.lock().await;
             sess_map
                 .iter()
-                .filter(|(_, s)| {
-                    matches!(
-                        s.state,
-                        PlaybackState::Playing | PlaybackState::Paused | PlaybackState::Buffering
-                    )
+                .filter(|(_, session)| session.is_active())
+                .filter_map(|(id, _)| {
+                    let known = devs.get(id)?;
+                    let device = (known.discovery_misses == 0).then(|| known.device.clone());
+                    Some((id.clone(), device, known.controls.clone()))
                 })
-                .map(|(id, _)| (id.clone(), devs.get(id).cloned()))
                 .collect()
         };
 
         let mut updates = Vec::new();
-        for (device_id, device) in tracked {
+        for (device_id, device, controls) in tracked {
+            let _control = controls.lock().await;
             let Some(status) = self.sender.status(&device_id).await else {
+                // Replacement (or seek restart) can stop the sender before a
+                // download or handshake fails. Publish the resulting stop once.
+                let mut sessions = self.sessions.lock().await;
+                if let Some(session) = sessions.get_mut(&device_id).filter(|s| s.is_active()) {
+                    session.state = PlaybackState::Stopped;
+                    session.position_ms = 0;
+                    updates.push(session.state_message(&device_id, None));
+                }
                 continue;
             };
 
@@ -387,10 +462,8 @@ impl AirPlayPlaybackController {
                 }
             }
 
-            if status.eof_reached {
-                let _ = self.sender.stop(&device_id).await;
-            }
             if stop_last {
+                let _ = self.sender.stop(&device_id).await;
                 let mut guard = self.sessions.lock().await;
                 if let Some(sess) = guard.get_mut(&device_id) {
                     sess.state = PlaybackState::Stopped;

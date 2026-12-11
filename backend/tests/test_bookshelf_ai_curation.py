@@ -7,12 +7,15 @@ import shutil
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_bookshelf import create_library
 from test_mcp_http import rpc
 from test_mcp_music import BASE, create_token, result, tool
 from test_multiple_libraries import HEADERS, listener
 
+from wildstring import agent_book_curation
+from wildstring.agent_book_models import CurateBatchRequest, GenerateBookCuration
 from wildstring.agent_models import Evidence
 from wildstring.library import sidecar
 
@@ -402,7 +405,13 @@ def test_book_draft_stays_visible_when_switching_music_libraries(shelf, tmp_path
 
 @pytest.mark.parametrize("summary", [True, False, "true"], ids=["compact", "full", "string"])
 def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
-    api, service, _, book, _ = shelf
+    api, service, _, book, source = shelf
+    seeded = api.patch(
+        f"/api/v1/books/{book['id']}/metadata",
+        json={"description": f"From {source}/Disc 2/chapter.txt"},
+        headers=HEADERS,
+    )
+    assert seeded.status_code == 200, seeded.text
     configured = api.post(
         BASE + "/connections",
         headers=HEADERS,
@@ -448,17 +457,25 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
         if last["role"] == "user":
             message = model_call("get_book_detail", {"book_id": book["id"]})
         elif last["tool_call_id"] == "get_book_detail":
+            no_paths(last, shelf)
             detail = json.loads(last["content"])
             message = model_call(
                 "create_draft",
                 {
                     "kind": "book_curation",
-                    "title": "AI proposal",
+                    "title": f"AI proposal from {source}/notes.txt",
+                    "evidence": [
+                        {
+                            "source": "Book",
+                            "summary": f"From {source}/evidence.txt",
+                            "url": "https://example.org/catalog/books",
+                        }
+                    ],
                     "summary": summary,
                     "payload": {
                         "book_id": book["id"],
                         "state_digest": detail["state_digest"],
-                        "metadata": {"title": "AI reviewed"},
+                        "metadata": {"description": f"AI reviewed {source}/draft.txt"},
                     },
                 },
             )
@@ -470,6 +487,14 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
                 assert feedback["preview_digest"]
                 assert ("payload" in feedback) is (not summary)
                 assert ("before" in feedback) is (not summary)
+                no_paths(feedback, shelf)
+                assert "[redacted]" in feedback["title"]
+                if not summary:
+                    assert feedback["payload"]["book_id"] == book["id"]
+                    assert feedback["payload"]["metadata"]["description"].startswith("AI reviewed ")
+                    assert "[redacted]" in feedback["before"]["metadata"]["description"]
+                    assert "[redacted]" in feedback["evidence"][0]["summary"]
+                    assert feedback["evidence"][0]["url"] == "https://example.org/catalog/books"
                 message = {"content": "Draft ready for review."}
             else:
                 assert feedback == SUMMARY_BOOL_ERROR
@@ -485,7 +510,6 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
         assert run["draft"]["status"] == "pending"
     else:
         assert run["draft"] is None
-    no_paths(run, shelf)
     service.transport = lambda *_, **__: {
         "choices": [{"message": {"content": "No changes needed."}}]
     }
@@ -516,6 +540,102 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
     assert disabled.status_code == 200, disabled.text
     failure = api.post(url, json=payload, headers=HEADERS)
     assert failure.status_code == 403 and failure.json()["detail"] == "ai_connection_disabled"
+
+
+@pytest.mark.parametrize("kind", ["book_curation", "book_curation_batch"])
+def test_curation_idempotent_retry_rejects_retargeted_draft(shelf, monkeypatch, kind):
+    api, service, library, book, _ = shelf
+    other = next(
+        item for item in api.get("/api/v1/books").json()["items"] if item["id"] != book["id"]
+    )
+    actor = service.current_actor(api.get("/api/v1/auth/status").json()["user"]["id"])
+    monkeypatch.setattr(service, "connection_for", lambda *_: {})
+    trace_id = "retargeted-draft"
+    job = {"library_id": library["id"], "job_id": trace_id, "trace_id": trace_id}
+
+    def model_loop(current, *_args, tool_dispatch, **_kwargs):
+        detail = tool_dispatch(current, "get_book_detail", {"book_id": book["id"]})
+        item = {
+            "book_id": book["id"],
+            "state_digest": detail["state_digest"],
+            "metadata": {"title": "First title"},
+        }
+        original = {
+            "title": "Original",
+            "kind": kind,
+            "idempotency_key": "retargeted-draft",
+            "payload": {"items": [item]} if kind == "book_curation_batch" else item,
+        }
+        created = api.post(BASE + "/drafts", json=original, headers=HEADERS)
+        assert created.status_code == 200, created.text
+        existing = created.json()
+        changed = {"book_id": other["id"], "metadata": {"title": "Other title"}}
+        edited = api.patch(
+            BASE + f"/drafts/{existing['id']}",
+            headers=HEADERS,
+            json={
+                "version": existing["version"],
+                "payload": {"items": [changed]} if kind == "book_curation_batch" else changed,
+            },
+        )
+        assert edited.status_code == 200, edited.text
+        with pytest.raises(HTTPException, match="book_curation_conflict") as exc:
+            tool_dispatch(current, "create_draft", original | {"summary": False})
+        assert exc.value.status_code == 409
+        return {"content": "No draft in scope", "tool_calls": 2}
+
+    monkeypatch.setattr(service, "model_loop", model_loop)
+    if kind == "book_curation":
+        outcome = agent_book_curation.generate(
+            service, actor, book["id"], GenerateBookCuration(connection_id="synthetic"), trace_id
+        )
+        assert outcome["draft"] is None
+    else:
+        body = CurateBatchRequest(mode="selection", book_ids=[book["id"]])
+        service.book_curation_jobs[trace_id] = actor.user_id, job
+        agent_book_curation._run_batch(service, actor, body, {}, job, [{"book_id": book["id"]}], {})
+        assert job["status"] == "completed"
+        assert job["draft_ids"] == []
+
+
+def test_single_book_cached_retry_checks_revoked_library_grant(shelf, monkeypatch):
+    api, service, library, book, _ = shelf
+    member, user_id = listener(api, [], profile="editor")
+    with member:
+        grant(api, library, user_id)
+        actor = service.current_actor(user_id)
+        monkeypatch.setattr(service, "connection_for", lambda *_: {})
+
+        def model_loop(current, *_args, tool_dispatch, **_kwargs):
+            detail = tool_dispatch(current, "get_book_detail", {"book_id": book["id"]})
+            proposal = {
+                "title": "Original",
+                "kind": "book_curation",
+                "payload": {
+                    "book_id": book["id"],
+                    "state_digest": detail["state_digest"],
+                    "metadata": {"title": "Proposed title"},
+                },
+            }
+            assert tool_dispatch(current, "create_draft", proposal)["status"] == "pending"
+            grant(api, library, user_id, False)
+            with pytest.raises(HTTPException, match="draft_not_found") as exc:
+                tool_dispatch(
+                    service.refresh_actor(current), "create_draft", proposal | {"summary": False}
+                )
+            assert exc.value.status_code == 404
+            return {"content": "Access revoked", "tool_calls": 3}
+
+        monkeypatch.setattr(service, "model_loop", model_loop)
+        with pytest.raises(HTTPException, match="draft_not_found") as exc:
+            agent_book_curation.generate(
+                service,
+                actor,
+                book["id"],
+                GenerateBookCuration(connection_id="synthetic"),
+                "revoked",
+            )
+        assert exc.value.status_code == 404
 
 
 @pytest.mark.parametrize("url", ["", "  \t\n"])
@@ -872,7 +992,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                             {
                                 "book_id": detail["book"]["id"],
                                 "state_digest": detail["state_digest"],
-                                "metadata": {"series_name": "Reviewed by AI"},
+                                "metadata": {"description": "Reviewed by AI"},
                             }
                         ]
                     },
@@ -889,10 +1009,10 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                     assert "payload" not in feedback and "before" not in feedback
                 else:
                     assert (
-                        feedback["payload"]["items"][0]["metadata"]["series_name"]
+                        feedback["payload"]["items"][0]["metadata"]["description"]
                         == "Reviewed by AI"
                     )
-                    assert "before" in feedback
+                    assert "[redacted]" in feedback["before"]["items"][0]["metadata"]["description"]
                 content = "Review prepared"
             else:
                 assert feedback == SUMMARY_BOOL_ERROR

@@ -1412,3 +1412,110 @@ async fn repeated_discovery_misses_release_current_and_preloaded_leases() {
     assert_eq!(proxy.active_sessions(), 0);
     assert_eq!(cache.current_bytes(), 0);
 }
+
+#[tokio::test]
+async fn delayed_auto_advance_cannot_overwrite_or_revoke_manual_playback() {
+    use tokio::sync::Notify;
+    use tokio::time::{timeout, Duration};
+
+    for (replace, fail_staging) in [(false, false), (true, false), (true, true)] {
+        let staging = Arc::new(Notify::new());
+        let finish = Arc::new(Notify::new());
+        let app = Router::new().route(
+            "/api/v1/tracks/{id}/stream",
+            get({
+                let staging = staging.clone();
+                let finish = finish.clone();
+                move |Path(id): Path<String>| {
+                    let staging = staging.clone();
+                    let finish = finish.clone();
+                    async move {
+                        if id == "delayed" {
+                            staging.notify_one();
+                            finish.notified().await;
+                            if fail_staging {
+                                return StatusCode::NOT_FOUND.into_response();
+                            }
+                        }
+                        ([(header::CONTENT_TYPE, "audio/mpeg")], id).into_response()
+                    }
+                }
+            }),
+        );
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let upstream = WildStringClient::new(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "cast_node_secret",
+        )
+        .unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let renderer = Arc::new(Mutex::new(MockRendererState::default()));
+        let dlna = DlnaClient::new();
+        let (speaker, renderer_task) = start_mock_renderer(&dlna, renderer.clone()).await;
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let proxy = Arc::new(
+            LanProxy::start(Ipv4Addr::LOCALHOST, 0, cache.clone())
+                .await
+                .unwrap(),
+        );
+        let controller =
+            DlnaPlaybackController::new(dlna, proxy.clone(), cache.clone(), Some(upstream));
+        let device_id = controller.update_devices(vec![speaker]).await.remove(0).id;
+        let send = |action| ServerCommand {
+            command_id: 1,
+            device_id: device_id.clone(),
+            action,
+        };
+        controller
+            .execute_command(send(play_fixture_tracks(&["first", "delayed"])))
+            .await
+            .unwrap();
+        renderer.lock().unwrap().transport_state = "STOPPED".into();
+        let polling = tokio::spawn({
+            let controller = controller.clone();
+            async move { controller.poll_states().await }
+        });
+        timeout(Duration::from_secs(3), staging.notified())
+            .await
+            .unwrap();
+
+        let replacement = if replace {
+            play_fixture_tracks(&["replacement"])
+        } else {
+            CommandAction::Stop
+        };
+        timeout(
+            Duration::from_secs(3),
+            controller.execute_command(send(replacement)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let (uri, call_count) = {
+            let renderer = renderer.lock().unwrap();
+            (renderer.current_uri.clone(), renderer.calls.len())
+        };
+        finish.notify_one();
+        assert!(timeout(Duration::from_secs(3), polling)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_empty());
+        {
+            let renderer = renderer.lock().unwrap();
+            assert_eq!(renderer.current_uri, uri);
+            assert_eq!(renderer.calls.len(), call_count);
+            assert_eq!(
+                renderer.transport_state,
+                if replace { "PLAYING" } else { "STOPPED" }
+            );
+        }
+        assert_eq!(proxy.active_sessions(), usize::from(replace));
+        assert!(cache.get("dlna:track:delayed").is_none());
+        if replace {
+            assert_fixture_audio(&reqwest::Client::new(), &uri, b"replacement").await;
+        }
+        renderer_task.abort();
+        server.abort();
+    }
+}

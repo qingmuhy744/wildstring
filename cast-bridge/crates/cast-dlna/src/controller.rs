@@ -33,7 +33,6 @@ struct DevicePlaybackSession {
     current_track: Option<TrackSession>,
     preloaded_next: Option<(usize, TrackSession)>,
     preload_attempted: bool,
-    discovery_misses: u8,
     last_transport: Option<TransportState>,
     paused_by_controller: bool,
     state: PlaybackState,
@@ -52,7 +51,6 @@ impl DevicePlaybackSession {
             current_track: None,
             preloaded_next: None,
             preload_attempted: false,
-            discovery_misses: 0,
             last_transport: None,
             paused_by_controller: false,
             state: PlaybackState::Stopped,
@@ -89,12 +87,19 @@ impl DevicePlaybackSession {
 }
 
 #[derive(Clone)]
+struct DiscoveredDevice {
+    device: DlnaDevice,
+    controls: Arc<Mutex<()>>,
+    discovery_misses: u8,
+}
+
+#[derive(Clone)]
 pub struct DlnaPlaybackController {
     dlna: DlnaClient,
     proxy: Arc<LanProxy>,
     cache: BoundedAudioCache,
     upstream: Option<WildStringClient>,
-    devices: Arc<Mutex<HashMap<String, DlnaDevice>>>,
+    devices: Arc<Mutex<HashMap<String, DiscoveredDevice>>>,
     sessions: Arc<Mutex<HashMap<String, DevicePlaybackSession>>>,
     next_uri_unsupported: Arc<Mutex<HashSet<String>>>,
 }
@@ -119,31 +124,45 @@ impl DlnaPlaybackController {
 
     pub async fn update_devices(&self, found: Vec<DlnaDevice>) -> Vec<CastDevice> {
         let mut map = self.devices.lock().await;
-        map.clear();
+        for known in map.values_mut() {
+            known.discovery_misses += 1;
+        }
         let mut out = Vec::with_capacity(found.len());
-        for dev in found {
-            let cast_dev = dev.to_cast_device();
-            map.insert(cast_dev.id.clone(), dev);
+        for device in found {
+            let cast_dev = device.to_cast_device();
+            let controls = map
+                .remove(&cast_dev.id)
+                .map(|known| known.controls)
+                .unwrap_or_default();
+            map.insert(
+                cast_dev.id.clone(),
+                DiscoveredDevice {
+                    device,
+                    controls,
+                    discovery_misses: 0,
+                },
+            );
             out.push(cast_dev);
         }
-        self.sessions.lock().await.retain(|id, session| {
-            if map.contains_key(id) {
-                session.discovery_misses = 0;
-            } else {
-                session.discovery_misses += 1;
-            }
-            session.discovery_misses < DISCOVERY_MISS_LIMIT
-        });
+        map.retain(|_, known| known.discovery_misses < DISCOVERY_MISS_LIMIT);
+        self.sessions
+            .lock()
+            .await
+            .retain(|id, _| map.contains_key(id));
         self.next_uri_unsupported
             .lock()
             .await
-            .retain(|id| map.contains_key(id));
+            .retain(|id| map.get(id).is_some_and(|known| known.discovery_misses == 0));
         out
     }
 
     pub async fn list_cast_devices(&self) -> Vec<CastDevice> {
         let map = self.devices.lock().await;
-        let mut out: Vec<CastDevice> = map.values().map(DlnaDevice::to_cast_device).collect();
+        let mut out: Vec<CastDevice> = map
+            .values()
+            .filter(|known| known.discovery_misses == 0)
+            .map(|known| known.device.to_cast_device())
+            .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
         out
     }
@@ -153,12 +172,17 @@ impl DlnaPlaybackController {
             return Ok(Vec::new());
         }
 
-        let device = {
+        let DiscoveredDevice {
+            device, controls, ..
+        } = {
             let map = self.devices.lock().await;
-            map.get(&cmd.device_id).cloned()
+            map.get(&cmd.device_id)
+                .filter(|known| known.discovery_misses == 0)
+                .cloned()
         }
         .ok_or_else(|| format!("unknown DLNA device '{}'", cmd.device_id))?;
 
+        let _control = controls.lock().await;
         match cmd.action {
             CommandAction::PlayQueue {
                 tracks,
@@ -175,9 +199,16 @@ impl DlnaPlaybackController {
                     ));
                 }
                 let msg = self
-                    .load_and_play(&device, &cmd.device_id, tracks, start_index, position_ms)
+                    .load_and_play(
+                        &device,
+                        &cmd.device_id,
+                        tracks,
+                        start_index,
+                        position_ms,
+                        None,
+                    )
                     .await?;
-                Ok(vec![msg])
+                Ok(msg.into_iter().collect())
             }
             CommandAction::Seek { position_ms } => {
                 self.dlna
@@ -233,9 +264,9 @@ impl DlnaPlaybackController {
                     (sess.queue.clone(), next_idx)
                 };
                 let msg = self
-                    .load_and_play(&device, &cmd.device_id, queue, next_idx, None)
+                    .load_and_play(&device, &cmd.device_id, queue, next_idx, None, None)
                     .await?;
-                Ok(vec![msg])
+                Ok(msg.into_iter().collect())
             }
             CommandAction::Previous => {
                 let (queue, prev_idx) = {
@@ -249,9 +280,9 @@ impl DlnaPlaybackController {
                     (sess.queue.clone(), sess.current_index - 1)
                 };
                 let msg = self
-                    .load_and_play(&device, &cmd.device_id, queue, prev_idx, None)
+                    .load_and_play(&device, &cmd.device_id, queue, prev_idx, None, None)
                     .await?;
-                Ok(vec![msg])
+                Ok(msg.into_iter().collect())
             }
             CommandAction::SetVolume { volume } => {
                 let rc = device
@@ -287,11 +318,11 @@ impl DlnaPlaybackController {
                 Ok(vec![sess.state_message(&cmd.device_id, None)])
             }
             CommandAction::Stop => {
-                let mut guard = self.sessions.lock().await;
                 self.dlna
                     .stop(&device.av_transport_control_url)
                     .await
                     .map_err(|err| err.to_string())?;
+                let mut guard = self.sessions.lock().await;
                 let sess = guard
                     .entry(cmd.device_id.clone())
                     .or_insert_with(DevicePlaybackSession::new_stopped);
@@ -315,7 +346,8 @@ impl DlnaPlaybackController {
         queue: Vec<QueueTrack>,
         index: usize,
         position_ms: Option<u64>,
-    ) -> Result<NodeMessage, String> {
+        auto_advance: Option<(&Mutex<()>, &str)>,
+    ) -> Result<Option<NodeMessage>, String> {
         let track = queue
             .get(index)
             .cloned()
@@ -326,10 +358,19 @@ impl DlnaPlaybackController {
             .ok_or_else(|| "server upstream client is not configured".to_string())?;
 
         let deadline = Instant::now() + STARTUP_TIMEOUT;
-        let (primary, mut guard) = timeout_at(deadline, async {
+        let Some((primary, _control)) = timeout_at(deadline, async {
             let (primary, primary_meta) = self.stage_track(upstream, &track).await?;
-            // Serialize URI changes with installation of a prepared next track.
-            let guard = self.sessions.lock().await;
+            // Manual commands already hold the device's control lock. Auto-advance
+            // stages outside it so stop/replacement can invalidate the staged track.
+            let control = if let Some((controls, token)) = auto_advance {
+                let control = controls.lock().await;
+                if !self.is_current_track(device_id, token).await {
+                    return Ok(None);
+                }
+                Some(control)
+            } else {
+                None
+            };
             self.dlna
                 .set_av_transport_uri(&device.av_transport_control_url, &primary_meta)
                 .await
@@ -338,10 +379,13 @@ impl DlnaPlaybackController {
                 .play(&device.av_transport_control_url)
                 .await
                 .map_err(|err| err.to_string())?;
-            Ok::<_, String>((primary, guard))
+            Ok::<_, String>(Some((primary, control)))
         })
         .await
-        .map_err(|_| "dlna_start_timeout".to_string())??;
+        .map_err(|_| "dlna_start_timeout".to_string())??
+        else {
+            return Ok(None);
+        };
 
         let mut initial_pos = 0;
         if let Some(pos) = position_ms.filter(|p| *p > 0) {
@@ -354,6 +398,7 @@ impl DlnaPlaybackController {
                 Err(_) => tracing::debug!("initial DLNA seek timed out"),
             }
         }
+        let mut guard = self.sessions.lock().await;
         let sess = guard
             .entry(device_id.to_string())
             .or_insert_with(DevicePlaybackSession::new_stopped);
@@ -369,7 +414,16 @@ impl DlnaPlaybackController {
         sess.max_position_ms = initial_pos;
         sess.duration_ms = track.duration_ms;
 
-        Ok(sess.state_message(device_id, None))
+        Ok(Some(sess.state_message(device_id, None)))
+    }
+
+    async fn is_current_track(&self, device_id: &str, token: &str) -> bool {
+        self.sessions
+            .lock()
+            .await
+            .get(device_id)
+            .and_then(|session| session.current_track.as_ref())
+            .is_some_and(|track| track.token == token)
     }
 
     pub fn spawn_preload(&self, device_id: String) {
@@ -381,7 +435,16 @@ impl DlnaPlaybackController {
         let Some(upstream) = &self.upstream else {
             return;
         };
-        let Some(device) = self.devices.lock().await.get(device_id).cloned() else {
+        let Some(DiscoveredDevice {
+            device, controls, ..
+        }) = self
+            .devices
+            .lock()
+            .await
+            .get(device_id)
+            .filter(|known| known.discovery_misses == 0)
+            .cloned()
+        else {
             return;
         };
         if self.next_uri_unsupported.lock().await.contains(device_id) {
@@ -409,15 +472,8 @@ impl DlnaPlaybackController {
             return;
         };
 
-        let mut sessions = self.sessions.lock().await;
-        let Some(session) = sessions.get_mut(device_id) else {
-            return;
-        };
-        if !session
-            .current_track
-            .as_ref()
-            .is_some_and(|current| current.token == token)
-        {
+        let _control = controls.lock().await;
+        if !self.is_current_track(device_id, &token).await {
             return;
         }
 
@@ -425,7 +481,11 @@ impl DlnaPlaybackController {
             .dlna
             .set_next_av_transport_uri(&device.av_transport_control_url, &meta);
         match timeout(Duration::from_secs(2), set_next).await {
-            Ok(Ok(())) => session.preloaded_next = Some((index, next)),
+            Ok(Ok(())) => {
+                if let Some(session) = self.sessions.lock().await.get_mut(device_id) {
+                    session.preloaded_next = Some((index, next));
+                }
+            }
             Ok(Err(_)) => {
                 self.next_uri_unsupported
                     .lock()
@@ -498,7 +558,7 @@ impl DlnaPlaybackController {
                     )
                 })
                 .filter_map(|(id, session)| {
-                    let device = devs.get(id)?;
+                    let device = devs.get(id).filter(|known| known.discovery_misses == 0)?;
                     let token = session
                         .current_track
                         .as_ref()
@@ -509,7 +569,14 @@ impl DlnaPlaybackController {
         };
 
         let mut updates = Vec::new();
-        for (device_id, device, track_token) in tracked {
+        for (
+            device_id,
+            DiscoveredDevice {
+                device, controls, ..
+            },
+            track_token,
+        ) in tracked
+        {
             let Ok(info) = self
                 .dlna
                 .get_transport_info(&device.av_transport_control_url)
@@ -537,6 +604,7 @@ impl DlnaPlaybackController {
             let mut stop_looped_end = false;
             let mut promoted_preload = false;
             {
+                let _control = controls.lock().await;
                 let mut guard = self.sessions.lock().await;
                 let Some(sess) = guard.get_mut(&device_id) else {
                     continue;
@@ -661,6 +729,12 @@ impl DlnaPlaybackController {
             }
 
             if stop_looped_end {
+                let _control = controls.lock().await;
+                if let Some(token) = &track_token {
+                    if !self.is_current_track(&device_id, token).await {
+                        continue;
+                    }
+                }
                 if let Err(err) = self.dlna.stop(&device.av_transport_control_url).await {
                     tracing::debug!(
                         device = %device.friendly_name,
@@ -678,18 +752,32 @@ impl DlnaPlaybackController {
                     sess.max_position_ms = 0;
                     updates.push(sess.state_message(&device_id, None));
                 }
-            } else if let Some((queue, next_idx)) = advance_queue {
+            } else if let (Some((queue, next_idx)), Some(token)) = (advance_queue, track_token) {
                 match self
-                    .load_and_play(&device, &device_id, queue, next_idx, None)
+                    .load_and_play(
+                        &device,
+                        &device_id,
+                        queue,
+                        next_idx,
+                        None,
+                        Some((&controls, &token)),
+                    )
                     .await
                 {
-                    Ok(msg) => {
+                    Ok(Some(msg)) => {
                         self.spawn_preload(device_id);
                         updates.push(msg);
                     }
+                    Ok(None) => {}
                     Err(err) => {
+                        let _control = controls.lock().await;
                         let mut guard = self.sessions.lock().await;
-                        if let Some(sess) = guard.get_mut(&device_id) {
+                        if let Some(sess) = guard.get_mut(&device_id).filter(|session| {
+                            session
+                                .current_track
+                                .as_ref()
+                                .is_some_and(|track| track.token == token)
+                        }) {
                             sess.current_track = None;
                             sess.preloaded_next = None;
                             sess.state = PlaybackState::Error;

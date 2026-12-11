@@ -479,6 +479,8 @@ async fn ws_client_coalesces_disconnected_reports_and_acks_commands_on_reconnect
         read_node_message(&mut ws).await;
         read_node_message(&mut ws).await;
         ws.close(None).await.unwrap();
+        // Wait for the client to leave the old connection before publishing.
+        while matches!(ws.next().await, Some(Ok(frame)) if !frame.is_close()) {}
         drop(ws);
         disconnected_tx.send(()).unwrap();
         reconnect_rx.await.unwrap();
@@ -524,7 +526,6 @@ async fn ws_client_coalesces_disconnected_reports_and_acks_commands_on_reconnect
                     assert_eq!(position_ms, 2_000);
                     command_update = true;
                 }
-                NodeMessage::PlaybackStateUpdate { .. } => {}
                 other => panic!("unexpected message {other:?}"),
             }
         }
@@ -541,7 +542,17 @@ async fn ws_client_coalesces_disconnected_reports_and_acks_commands_on_reconnect
         },
     );
     options.initial_backoff = Duration::from_millis(50);
-    let (_devices_tx, devices_rx) = watch::channel(Vec::new());
+    let devices = ["dlna:polled", "dlna:command", "dlna:retired"].map(|id| CastDevice {
+        id: id.into(),
+        protocol: CastProtocol::Dlna,
+        name: id.into(),
+        manufacturer: String::new(),
+        model: String::new(),
+        host: "127.0.0.1".into(),
+        port: 80,
+        capabilities: Default::default(),
+    });
+    let (_devices_tx, devices_rx) = watch::channel(devices.to_vec());
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let client = tokio::spawn(run_ws_loop(
         options,
@@ -559,6 +570,12 @@ async fn ws_client_coalesces_disconnected_reports_and_acks_commands_on_reconnect
             ));
             reports.publish(playback_report("dlna:polled", position));
         }
+        reports.publish(playback_report("dlna:retired", 500));
+        reports.update_devices(&devices[..2]);
+        reports.publish(playback_report("dlna:retired", 600));
+        // Rediscover before reconnecting. Neither report from the earlier
+        // discovery generation should be sent even though the ID is valid again.
+        reports.update_devices(&devices);
         reconnect_tx.send(()).unwrap();
         server.await.unwrap();
         shutdown_tx.send(true).unwrap();
@@ -566,4 +583,223 @@ async fn ws_client_coalesces_disconnected_reports_and_acks_commands_on_reconnect
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn ws_dispatches_distinct_speakers_in_parallel_and_counts_same_speaker_queue_time() {
+    #[derive(Default)]
+    struct SlowRenderer(Mutex<Vec<u64>>);
+    impl CommandHandler for SlowRenderer {
+        fn handle_command(
+            &self,
+            cmd: ServerCommand,
+        ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                self.0.lock().unwrap().push(cmd.command_id);
+                Ok(())
+            })
+        }
+    }
+
+    let hub = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let options = WsClientOptions::new(
+        format!("ws://{}", hub.local_addr().unwrap()),
+        "node_tok_123456",
+        NodeMessage::Heartbeat,
+    );
+    let (_devices_tx, devices_rx) = watch::channel(vec![]);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let renderer = Arc::new(SlowRenderer::default());
+    let bridge = tokio::spawn(run_ws_loop(
+        options,
+        renderer.clone(),
+        devices_rx,
+        Arc::default(),
+        shutdown_rx,
+    ));
+    let mut ws = tokio_tungstenite::accept_async(hub.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    read_node_message(&mut ws).await;
+    read_node_message(&mut ws).await;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        for (command_id, device_id) in [(1, "dlna:1"), (2, "dlna:2"), (3, "dlna:1")] {
+            let command = ServerMessage::Command(ServerCommand {
+                command_id,
+                device_id: device_id.into(),
+                action: CommandAction::Stop,
+            });
+            ws.send(Message::Text(
+                serde_json::to_string(&command).unwrap().into(),
+            ))
+            .await
+            .unwrap();
+        }
+        let mut acknowledged = Vec::new();
+        for _ in 0..2 {
+            let NodeMessage::CommandAck {
+                command_id,
+                ok: true,
+                error: None,
+            } = read_node_message(&mut ws).await
+            else {
+                panic!("expected successful command acknowledgment");
+            };
+            acknowledged.push(command_id);
+        }
+        acknowledged.sort_unstable();
+        assert_eq!(acknowledged, [1, 2]);
+    })
+    .await
+    .expect("both six-second commands should finish within eight seconds");
+    let expired = tokio::time::timeout(Duration::from_secs(5), read_node_message(&mut ws))
+        .await
+        .expect("queued command must expire before its six seconds of work can finish");
+    assert_eq!(
+        expired,
+        NodeMessage::CommandAck {
+            command_id: 3,
+            ok: false,
+            error: Some("dlna_command_timeout".into()),
+        }
+    );
+    assert!(!renderer.0.lock().unwrap().contains(&3));
+    shutdown_tx.send(true).unwrap();
+    bridge.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_cache_downloads_reserve_space_and_release_it_on_cancel() {
+    use futures_util::{future, stream};
+    use tokio::sync::oneshot;
+
+    const MIB: usize = 1024 * 1024;
+    const TRACK: usize = 40 * MIB;
+    let dir = tempfile::tempdir().unwrap();
+    for known_length in [Some(TRACK as u64), None] {
+        let cache =
+            BoundedAudioCache::new(CacheMode::TempDir, dir.path(), 64 * MIB, false).unwrap();
+        let (staged_tx, staged_rx) = oneshot::channel();
+        let first_cache = cache.clone();
+        let first = tokio::spawn(async move {
+            let stream = stream::once(future::ready(Ok::<_, std::io::Error>(Bytes::from(
+                vec![0; TRACK],
+            ))))
+            .chain(stream::once(Box::pin(async {
+                staged_tx.send(()).unwrap();
+                future::pending().await
+            })));
+            first_cache
+                .lease_stream("first", "audio/mpeg", known_length, stream)
+                .await
+        });
+        staged_rx.await.unwrap();
+
+        let audio = Bytes::from(vec![1; TRACK]);
+        let second = || stream::once(future::ready(Ok::<_, std::io::Error>(audio.clone())));
+        assert!(cache
+            .lease_stream("second", "audio/mpeg", known_length, second())
+            .await
+            .is_err());
+        let cache_dir = dir
+            .path()
+            .read_dir()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let staged_bytes: u64 = cache_dir
+            .read_dir()
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap().len())
+            .sum();
+        assert_eq!(staged_bytes, TRACK as u64);
+
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        let invalid = stream::once(future::ready(Err::<Bytes, _>("interrupted body")));
+        assert!(cache
+            .lease_stream("failed", "audio/mpeg", known_length, invalid)
+            .await
+            .is_err());
+        let lease = cache
+            .lease_stream("second", "audio/mpeg", known_length, second())
+            .await
+            .unwrap();
+        assert_eq!(cache.current_bytes(), TRACK);
+        drop(lease);
+        assert_eq!(cache.current_bytes(), 0);
+        assert_eq!(cache_dir.read_dir().unwrap().count(), 0);
+    }
+}
+
+#[tokio::test]
+async fn slow_cacheable_track_starts_with_upstream_range_streaming() {
+    use axum::body::Body;
+    use cast_core::proxy::ProxyTrack;
+    use futures_util::stream;
+
+    const MIB: usize = 1024 * 1024;
+    let app = Router::new().route(
+        "/api/v1/tracks/{id}/stream",
+        get(|headers: HeaderMap| async move {
+            if let Some(range) = headers.get(header::RANGE) {
+                assert_eq!(range, "bytes=0-2");
+                return (
+                    StatusCode::PARTIAL_CONTENT,
+                    [(header::CONTENT_RANGE, "bytes 0-2/31457280")],
+                    "abc",
+                )
+                    .into_response();
+            }
+            let body = stream::iter([Ok::<_, std::io::Error>(Bytes::from_static(b"abc"))])
+                .chain(stream::pending());
+            (
+                [
+                    (header::CONTENT_TYPE, "audio/mpeg"),
+                    (header::CONTENT_LENGTH, "31457280"),
+                ],
+                Body::from_stream(body),
+            )
+                .into_response()
+        }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let upstream = WildStringClient::new(&base, "node_tok_123456").unwrap();
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 64 * MIB, false).unwrap();
+    let proxy = LanProxy::start(Ipv4Addr::LOCALHOST, 0, cache.clone())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(4), async {
+        let track = ProxyTrack::prepare(&cache, &upstream, "slow")
+            .await
+            .unwrap();
+        let token = proxy
+            .register_track_session(track, String::new(), None)
+            .unwrap();
+        let response = Client::new()
+            .get(proxy.stream_url(&token))
+            .header(header::RANGE, "bytes=0-2")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.headers()[header::CONTENT_RANGE],
+            "bytes 0-2/31457280"
+        );
+        assert_eq!(response.bytes().await.unwrap(), "abc");
+    })
+    .await
+    .expect("startup should fall back before the renderer budget expires");
+    assert_eq!(cache.current_bytes(), 0);
+    cache
+        .put_bytes("whole-cache", "audio/mpeg", Bytes::from(vec![0; 64 * MIB]))
+        .unwrap();
+    proxy.shutdown().await;
+    server.abort();
 }
