@@ -276,6 +276,109 @@ def test_inspection_fingerprint_cache_and_singleflight(settings, monkeypatch):
         database.close()
 
 
+def test_library_fingerprint_handles_large_mtime_ns_without_overflow(settings):
+    from wildstring.library import inspection
+    from wildstring.library.repository import LibraryRepository
+
+    database = Database(settings.data_dir)
+    database.initialize()
+    repo = LibraryRepository(database, settings.library_dir)
+    library_id = repo.library_id(create=True)
+    inspection.clear_inspection_cache()
+    try:
+        base_ns = 1_795_330_757_200_158_626
+        with closing(sqlite3.connect(database.path)) as conn, conn:
+            conn.execute(
+                "INSERT INTO scan_runs VALUES ('run1', ?, 'completed', '2026-01-01', '2026-01-01', '{}')",
+                (library_id,),
+            )
+            tracks = [
+                (
+                    f"t{i}",
+                    library_id,
+                    f"track-{i}.mp3",
+                    f"Track {i}",
+                    "tag",
+                    "[]",
+                    "Album",
+                    "[]",
+                    i + 1,
+                    1,
+                    180_000,
+                    "mp3",
+                    44100,
+                    2,
+                    1,
+                    1000,
+                    base_ns + i * 1_000_000_001,
+                    "available",
+                    "run1",
+                    f"track {i}",
+                    "alb1",
+                    "2026-01-01",
+                )
+                for i in range(12)
+            ]
+            # Include a negative pre-1970 timestamp as well; 12 positive tracks alone already exceed INT64_MAX.
+            tracks.append(
+                (
+                    "t_pre",
+                    library_id,
+                    "track-pre.mp3",
+                    "Track Pre",
+                    "tag",
+                    "[]",
+                    "Album",
+                    "[]",
+                    13,
+                    1,
+                    180_000,
+                    "mp3",
+                    44100,
+                    2,
+                    1,
+                    1000,
+                    -base_ns,
+                    "available",
+                    "run1",
+                    "track pre",
+                    "alb1",
+                    "2026-01-01",
+                )
+            )
+            conn.executemany(
+                "INSERT INTO tracks (id, library_id, path, title, title_source, artists, album, "
+                "album_artists, track_number, disc_number, duration_ms, format, sample_rate, channels, "
+                "has_cover, size_bytes, mtime_ns, status, seen_run, search_text, album_id, added_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                tracks,
+            )
+            conn.executemany(
+                "INSERT INTO track_metadata (track_id, observed, overrides, version) "
+                "VALUES (?, '{}', '{}', 1)",
+                [(row[0],) for row in tracks],
+            )
+
+        fp0 = inspection.library_fingerprint(repo)
+        assert fp0[0] == 13
+        idx = inspection.cached_inspection_index(repo)
+        assert len(idx.tracks) == 13
+
+        # Mutate a middle track (neither min nor max) by +1 ns and then +1 s.
+        with closing(sqlite3.connect(database.path)) as external, external:
+            external.execute("UPDATE tracks SET mtime_ns = mtime_ns + 1 WHERE id = 't6'")
+        fp1 = inspection.library_fingerprint(repo)
+        assert fp1 != fp0
+
+        with closing(sqlite3.connect(database.path)) as external, external:
+            external.execute("UPDATE tracks SET mtime_ns = mtime_ns + 1000000000 WHERE id = 't6'")
+        fp2 = inspection.library_fingerprint(repo)
+        assert fp2 != fp1
+    finally:
+        inspection.clear_inspection_cache()
+        database.close()
+
+
 def test_cover_revert_helpers_deduplicate_shared_album_filename(monkeypatch):
     from types import SimpleNamespace
 
