@@ -544,6 +544,16 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await expect(rowOnline).toContainText('在线');
     await expect(rowOnline).toContainText('192.168.21.1');
 
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      const settingsSelects = settingsAgain.locator('.theme-control select');
+      expect(await settingsSelects.count()).toBeGreaterThan(0);
+      for (const select of await settingsSelects.all()) {
+        await expect(select).toHaveCSS('background-image', /data:image\/svg\+xml/);
+        await expect(select).toHaveCSS('padding-right', '32px');
+      }
+    }
+
     if (SHOTS_DIR) {
       const cardAgain = settingsAgain.getByTestId('cast-nodes-settings');
       await cardAgain.scrollIntoViewIfNeeded();

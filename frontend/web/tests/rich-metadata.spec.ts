@@ -199,12 +199,30 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     await expect(table(page)).toContainText(title);
     await expect(table(page)).not.toContainText(other);
     if (!mobile) {
-      await page.emulateMedia({ colorScheme: 'light' });
-      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-      await screenshot(page, 'lyricist-works-desktop-light');
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-      await screenshot(page, 'lyricist-works-desktop-dark');
+      const sidebar = page.locator('.sidebar-navigation');
+      const allSongs = sidebar.getByRole('button', { name: '全部歌曲', exact: true });
+      const artists = sidebar.getByRole('button', { name: '艺人', exact: true });
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await expect(artists).toHaveAttribute('aria-current', 'page');
+        await expect(allSongs).not.toHaveAttribute('aria-current', 'page');
+        await expect(allSongs).toHaveCSS('transition-duration', '0s');
+        await expect(allSongs).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(allSongs).toHaveCSS(
+          'color',
+          theme === 'light' ? 'rgb(98, 100, 87)' : 'rgb(170, 165, 154)',
+        );
+        await expect(artists).toHaveCSS(
+          'background-color',
+          theme === 'light' ? 'rgb(221, 226, 208)' : 'rgb(52, 47, 42)',
+        );
+        await expect(artists).toHaveCSS(
+          'color',
+          theme === 'light' ? 'rgb(87, 73, 47)' : 'rgb(240, 220, 198)',
+        );
+        await screenshot(page, `lyricist-works-desktop-${theme}`);
+      }
     }
 
     await page.goBack();
@@ -452,6 +470,11 @@ test('编辑员保存丰富资料字段并将标签和年份用于规则歌单',
       : (['light', 'dark'] as const)) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(firstField).toHaveCSS('background-image', /data:image\/svg\+xml/);
+      await expect(playlist.getByLabel('条件 1 运算')).toHaveCSS(
+        'background-image',
+        /data:image\/svg\+xml/,
+      );
       await screenshot(page, `playlist-editor-${testInfo.project.name}-${theme}`);
     }
     await playlist.getByRole('button', { name: '保存歌单', exact: true }).click();
