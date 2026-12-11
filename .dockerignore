@@ -20,3 +20,5 @@ tests
 **/tests
 **/*.egg-info
 .DS_Store
+
+benchmarks

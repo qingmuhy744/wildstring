@@ -42,6 +42,12 @@ make ci                   # 全量后端、Web 与构建检查
 
 修改依赖后同步对应锁文件：Python 使用 `uv lock --project backend`，Web 在 `frontend/web` 更新 npm 锁文件，Android 使用 `make android-locks`。Gradle 跨平台校验的补充步骤见 `AGENTS.md` §4。
 
+手动性能基准的镜像配置、指标口径和命令见 [WildString 手动性能基准](../benchmarks/README.md)。
+
+### 后端请求耗时
+
+启动服务时设定 `WILDSTRING_SERVER_TIMING=1`，HTTP 响应会包含 `Server-Timing`。`db` 为请求中的 SQLite 操作耗时，`app` 为其余耗时，`total` 计至响应头发出。流式响应的后续传输时间不计入。默认关闭。
+
 ### 本地 AI 测试
 
 运行 `make test-ai-local` 并打开命令显示的回环地址。首次启动时按提示设置 `admin` 的密码，也可在 `.env.test.local` 预填 `WILDSTRING_TEST_ADMIN_PASSWORD`。测试账号、模型连接和合成曲库存放在已忽略的 `runtime/ai-test/`。在「个人设置 → 助手与通知 → 模型连接」手动保存的连接，重启后用同一账号登录即可继续使用。用 `make test-ai-local AI_TEST_PORT=新端口` 可调整监听端口，复用同一份数据。

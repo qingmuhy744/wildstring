@@ -50,6 +50,18 @@ DOCKER = $(COMPOSE) --project-directory "$(CURDIR)" --env-file .env -p "$(PROJEC
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
+BENCH_SIZE ?= small
+BENCH_TARGETS ?= python-1w=wildstring:dev
+export BENCH_SIZE BENCH_TARGETS BENCH_OUT BENCH_COMPARE BENCH_CACHE BENCH_TRACKS BENCH_SECONDS BENCH_RATE
+export K6_BIN K6_IMAGE BENCH_POSTGRES_IMAGE
+
+.PHONY: bench bench-compare
+bench: ## Run the isolated k6 benchmark manually
+	$(RUN) python benchmarks/run.py
+
+bench-compare: ## Render BENCH_COMPARE JSON reports as Markdown
+	$(PYTHON) benchmarks/compare.py
+
 env: ## Create local .env and directories without overwriting settings
 	$(PYTHON) scripts/setup.py
 

@@ -37,3 +37,7 @@ local.properties
 *.keystore
 *.apk
 *.aab
+
+# Manual benchmark reports and disposable fixtures
+/benchmarks/results/
+/benchmarks/fixture-*/
