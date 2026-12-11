@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -169,14 +170,20 @@ func TestPluginLifecyclePostgres(t *testing.T) {
 	}
 	var upload bytes.Buffer
 	form := multipart.NewWriter(&upload)
-	audio, err := form.CreateFormFile("file", "试听.wav")
+	encoder := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "wav", "-i", "pipe:0", "-f", "flac", "pipe:1")
+	encoder.Stdin = bytes.NewReader(rssFixtureWAV())
+	fixture, err := encoder.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := audio.Write(rssFixtureWAV()); err != nil {
+	audio, err := form.CreateFormFile("file", "试听.flac")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := form.WriteField("relative_path", "fixture/试听.wav"); err != nil {
+	if _, err := audio.Write(fixture); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.WriteField("relative_path", "fixture/试听.flac"); err != nil {
 		t.Fatal(err)
 	}
 	if err := form.Close(); err != nil {
