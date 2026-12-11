@@ -24,7 +24,10 @@ use cast_dlna::{
 #[derive(Default)]
 struct MockRendererState {
     next_uri_fails: bool,
+    next_uri_fault_code: Option<String>,
+    pause_reports_stopped: bool,
     transport_state: String,
+    track_duration: Option<String>,
     current_uri: String,
     next_uri: String,
     rel_time: String,
@@ -117,12 +120,18 @@ async fn mock_soap(
         }
         "SetNextAVTransportURI" => {
             if guard.next_uri_fails {
-                let fault = r#"<?xml version="1.0"?>
+                let code = guard
+                    .next_uri_fault_code
+                    .as_deref()
+                    .unwrap_or("711");
+                let fault = format!(
+                    r#"<?xml version="1.0"?>
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
   <s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring>
-    <detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>711</errorCode><errorDescription>Illegal seek target or unsupported next URI</errorDescription></UPnPError></detail>
+    <detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>{code}</errorCode><errorDescription>Illegal seek target or unsupported next URI</errorDescription></UPnPError></detail>
   </s:Fault></s:Body>
-</s:Envelope>"#;
+</s:Envelope>"#
+                );
                 return (StatusCode::INTERNAL_SERVER_ERROR, [("content-type", "text/xml")], fault)
                     .into_response();
             }
@@ -134,7 +143,12 @@ async fn mock_soap(
             ("urn:schemas-upnp-org:service:AVTransport:1", String::new())
         }
         "Pause" => {
-            guard.transport_state = "PAUSED_PLAYBACK".to_string();
+            if guard.pause_reports_stopped {
+                guard.transport_state = "STOPPED".to_string();
+                guard.rel_time = "0:00:00".to_string();
+            } else {
+                guard.transport_state = "PAUSED_PLAYBACK".to_string();
+            }
             ("urn:schemas-upnp-org:service:AVTransport:1", String::new())
         }
         "Stop" => {
@@ -152,14 +166,18 @@ async fn mock_soap(
                 guard.transport_state
             ),
         ),
-        "GetPositionInfo" => (
-            "urn:schemas-upnp-org:service:AVTransport:1",
-            format!(
-                "<Track>1</Track><TrackDuration>0:03:20</TrackDuration><TrackMetaData></TrackMetaData><TrackURI>{}</TrackURI><RelTime>{}</RelTime>",
-                escape_xml(&guard.current_uri),
-                escape_xml(&guard.rel_time)
-            ),
-        ),
+        "GetPositionInfo" => {
+            let dur = guard.track_duration.as_deref().unwrap_or("0:03:20");
+            (
+                "urn:schemas-upnp-org:service:AVTransport:1",
+                format!(
+                    "<Track>1</Track><TrackDuration>{}</TrackDuration><TrackMetaData></TrackMetaData><TrackURI>{}</TrackURI><RelTime>{}</RelTime>",
+                    escape_xml(dur),
+                    escape_xml(&guard.current_uri),
+                    escape_xml(&guard.rel_time)
+                ),
+            )
+        }
         "SetVolume" => {
             guard.volume = xml_tag_text(&body, "DesiredVolume")
                 .and_then(|s| s.parse().ok())
@@ -492,6 +510,403 @@ async fn end_to_end_dlna_client_and_playback_controller_with_mock_speaker() {
         TransportState::from_upnp("PLAYING"),
         TransportState::Playing
     );
+
+    mock_task.abort();
+    up_task.abort();
+}
+
+async fn setup_mock_controller(
+    renderer_state: Arc<Mutex<MockRendererState>>,
+) -> (
+    DlnaPlaybackController,
+    Arc<LanProxy>,
+    String,
+    tokio::task::JoinHandle<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let addr_slot = Arc::new(Mutex::new(None::<SocketAddr>));
+    let listener = TcpListener::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)))
+        .await
+        .unwrap();
+    let local_addr = listener.local_addr().unwrap();
+    *addr_slot.lock().unwrap() = Some(local_addr);
+
+    let renderer_app = Router::new()
+        .route(
+            "/description.xml",
+            get(mock_device_xml).with_state(addr_slot),
+        )
+        .route(
+            "/upnp/control/AVTransport1",
+            post(mock_soap).with_state(renderer_state.clone()),
+        )
+        .route(
+            "/upnp/control/RenderingControl1",
+            post(mock_soap).with_state(renderer_state.clone()),
+        )
+        .route(
+            "/upnp/control/ConnectionManager1",
+            post(mock_soap).with_state(renderer_state),
+        );
+    let mock_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, renderer_app).await;
+    });
+
+    let upstream_app = Router::new()
+        .route(
+            "/api/v1/tracks/{id}/stream",
+            get(|| async {
+                (
+                    StatusCode::OK,
+                    [("content-type", "audio/mpeg")],
+                    Bytes::from_static(b"ID3-mock-mp3-audio-payload"),
+                )
+            }),
+        )
+        .route(
+            "/api/v1/tracks/{id}/cover",
+            get(|| async { StatusCode::NOT_FOUND }),
+        );
+    let up_listener = TcpListener::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)))
+        .await
+        .unwrap();
+    let up_addr = up_listener.local_addr().unwrap();
+    let up_task = tokio::spawn(async move {
+        let _ = axum::serve(up_listener, upstream_app).await;
+    });
+
+    let client = DlnaClient::new();
+    let loc = Url::parse(&format!("http://{local_addr}/description.xml")).unwrap();
+    let mut dev = fetch_device_description(client.http(), &loc).await.unwrap();
+    client.probe_capabilities(&mut dev).await.unwrap();
+
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024 * 1024, false).unwrap();
+    let proxy = Arc::new(
+        LanProxy::start(Ipv4Addr::LOCALHOST, 0, cache.clone())
+            .await
+            .unwrap(),
+    );
+    let upstream =
+        cast_core::WildStringClient::new(&format!("http://{up_addr}"), "cast_node_secret").unwrap();
+    let controller =
+        DlnaPlaybackController::new(client, proxy.clone(), cache, Some(upstream), None);
+    let cast_devices = controller.update_devices(vec![dev]).await;
+    let dev_id = cast_devices[0].id.clone();
+
+    (controller, proxy, dev_id, mock_task, up_task)
+}
+
+#[tokio::test]
+async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
+    let renderer_state = Arc::new(Mutex::new(MockRendererState {
+        next_uri_fails: true,
+        next_uri_fault_code: Some("401".into()),
+        pause_reports_stopped: true,
+        transport_state: "STOPPED".into(),
+        track_duration: Some("0:00:15".into()),
+        rel_time: "0:00:00".into(),
+        volume: 25,
+        ..Default::default()
+    }));
+    let (controller, _proxy, dev_id, mock_task, up_task) =
+        setup_mock_controller(renderer_state.clone()).await;
+
+    controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: dev_id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![
+                    QueueTrack {
+                        track_id: "t1".into(),
+                        title: "Track One".into(),
+                        artist: "Artist".into(),
+                        album: "Album".into(),
+                        duration_ms: Some(15_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                    QueueTrack {
+                        track_id: "t2".into(),
+                        title: "Track Two".into(),
+                        artist: "Artist".into(),
+                        album: "Album".into(),
+                        duration_ms: Some(15_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                ],
+                start_index: 0,
+                position_ms: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    {
+        let mut g = renderer_state.lock().unwrap();
+        g.rel_time = "0:00:06".into();
+    }
+    let _ = controller.poll_states().await;
+
+    // XiaoAi reports STOPPED and rel_time=0:00:00 right after Pause
+    let paused = controller
+        .execute_command(ServerCommand {
+            command_id: 2,
+            device_id: dev_id.clone(),
+            action: CommandAction::Pause,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        paused[0],
+        cast_core::NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Paused,
+            ..
+        }
+    ));
+
+    let updates = controller.poll_states().await;
+    assert_eq!(updates.len(), 1);
+    match &updates[0] {
+        cast_core::NodeMessage::PlaybackStateUpdate {
+            state,
+            track_id,
+            position_ms,
+            ..
+        } => {
+            assert_eq!(*state, PlaybackState::Paused);
+            assert_eq!(track_id.as_deref(), Some("t1"));
+            assert_eq!(*position_ms, 6_000);
+        }
+        other => panic!("unexpected update {other:?}"),
+    }
+
+    // Resume transitions cleanly back to Playing
+    let resumed = controller
+        .execute_command(ServerCommand {
+            command_id: 3,
+            device_id: dev_id,
+            action: CommandAction::Resume,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        resumed[0],
+        cast_core::NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Playing,
+            ..
+        }
+    ));
+
+    mock_task.abort();
+    up_task.abort();
+}
+
+#[tokio::test]
+async fn xiaoai_loop_wraparound_advances_queue_and_stops_after_last_track() {
+    let renderer_state = Arc::new(Mutex::new(MockRendererState {
+        next_uri_fails: true,
+        next_uri_fault_code: Some("401".into()),
+        transport_state: "STOPPED".into(),
+        track_duration: Some("0:00:07".into()),
+        rel_time: "0:00:00".into(),
+        volume: 25,
+        ..Default::default()
+    }));
+    let (controller, proxy, dev_id, mock_task, up_task) =
+        setup_mock_controller(renderer_state.clone()).await;
+
+    controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: dev_id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![
+                    QueueTrack {
+                        track_id: "t1".into(),
+                        title: "Track One".into(),
+                        artist: "Artist".into(),
+                        album: "Album".into(),
+                        duration_ms: Some(7_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                    QueueTrack {
+                        track_id: "t2".into(),
+                        title: "Track Two".into(),
+                        artist: "Artist".into(),
+                        album: "Album".into(),
+                        duration_ms: Some(5_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                ],
+                start_index: 0,
+                position_ms: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    // Advance to 6s then execute an explicit backward Seek to 1s: must stay on t1
+    {
+        renderer_state.lock().unwrap().rel_time = "0:00:06".into();
+    }
+    let _ = controller.poll_states().await;
+    controller
+        .execute_command(ServerCommand {
+            command_id: 2,
+            device_id: dev_id,
+            action: CommandAction::Seek { position_ms: 1_000 },
+        })
+        .await
+        .unwrap();
+    let after_seek = controller.poll_states().await;
+    match &after_seek[0] {
+        cast_core::NodeMessage::PlaybackStateUpdate {
+            state,
+            track_id,
+            position_ms,
+            ..
+        } => {
+            assert_eq!(*state, PlaybackState::Playing);
+            assert_eq!(track_id.as_deref(), Some("t1"));
+            assert_eq!(*position_ms, 1_000);
+        }
+        other => panic!("unexpected update {other:?}"),
+    }
+
+    // Track 1 reaches 5s then loops back to 0s while staying PLAYING -> auto-advance to t2
+    {
+        renderer_state.lock().unwrap().rel_time = "0:00:05".into();
+    }
+    let _ = controller.poll_states().await;
+    {
+        let mut g = renderer_state.lock().unwrap();
+        g.rel_time = "0:00:00".into();
+        g.track_duration = Some("0:00:00".into());
+    }
+    let advanced = controller.poll_states().await;
+    match &advanced[0] {
+        cast_core::NodeMessage::PlaybackStateUpdate {
+            state, track_id, ..
+        } => {
+            assert_eq!(*state, PlaybackState::Playing);
+            assert_eq!(track_id.as_deref(), Some("t2"));
+        }
+        other => panic!("unexpected update {other:?}"),
+    }
+
+    // Last track t2 (duration 5s) reaches 4s then loops to 0s -> must Stop and revoke tokens
+    {
+        let mut g = renderer_state.lock().unwrap();
+        g.track_duration = Some("0:00:05".into());
+        g.rel_time = "0:00:04".into();
+    }
+    let _ = controller.poll_states().await;
+    {
+        let mut g = renderer_state.lock().unwrap();
+        g.rel_time = "0:00:00".into();
+        g.track_duration = Some("0:00:00".into());
+    }
+    let stopped = controller.poll_states().await;
+    match &stopped[0] {
+        cast_core::NodeMessage::PlaybackStateUpdate {
+            state, position_ms, ..
+        } => {
+            assert_eq!(*state, PlaybackState::Stopped);
+            assert_eq!(*position_ms, 0);
+        }
+        other => panic!("unexpected update {other:?}"),
+    }
+    assert_eq!(proxy.active_sessions(), 0);
+    let stop_calls = renderer_state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .filter(|(act, _)| act == "Stop")
+        .count();
+    assert!(stop_calls >= 1);
+
+    mock_task.abort();
+    up_task.abort();
+}
+
+#[tokio::test]
+async fn set_next_uri_failure_is_cached_per_device() {
+    let renderer_state = Arc::new(Mutex::new(MockRendererState {
+        next_uri_fails: true,
+        next_uri_fault_code: Some("401".into()),
+        transport_state: "STOPPED".into(),
+        track_duration: Some("0:03:00".into()),
+        rel_time: "0:00:00".into(),
+        volume: 25,
+        ..Default::default()
+    }));
+    let (controller, _proxy, dev_id, mock_task, up_task) =
+        setup_mock_controller(renderer_state.clone()).await;
+
+    controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: dev_id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![
+                    QueueTrack {
+                        track_id: "t1".into(),
+                        title: "One".into(),
+                        artist: "A".into(),
+                        album: "B".into(),
+                        duration_ms: Some(180_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                    QueueTrack {
+                        track_id: "t2".into(),
+                        title: "Two".into(),
+                        artist: "A".into(),
+                        album: "B".into(),
+                        duration_ms: Some(180_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                    QueueTrack {
+                        track_id: "t3".into(),
+                        title: "Three".into(),
+                        artist: "A".into(),
+                        album: "B".into(),
+                        duration_ms: Some(180_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                ],
+                start_index: 0,
+                position_ms: None,
+            },
+        })
+        .await
+        .unwrap();
+
+    // Advancing to t2 (with t3 next) must NOT retry SetNextAVTransportURI again
+    controller
+        .execute_command(ServerCommand {
+            command_id: 2,
+            device_id: dev_id,
+            action: CommandAction::Next,
+        })
+        .await
+        .unwrap();
+
+    let next_uri_calls = renderer_state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .filter(|(act, _)| act == "SetNextAVTransportURI")
+        .count();
+    assert_eq!(next_uri_calls, 1);
 
     mock_task.abort();
     up_task.abort();
