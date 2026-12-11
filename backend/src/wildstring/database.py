@@ -918,26 +918,27 @@ class Database:
                 from wildstring.library.tag_fields import DETAIL_DEFAULTS
 
                 connection.execute("BEGIN IMMEDIATE")
-                tagged = connection.execute(
-                    """SELECT id, title, artists, album, album_artists, extra FROM tracks
-                    WHERE json_array_length(extra, '$.tags') > 0"""
-                )
-                for row in tagged:
-                    fields = (
-                        DETAIL_DEFAULTS
-                        | json.loads(row["extra"])
-                        | {
-                            "title": row["title"],
-                            "artists": json.loads(row["artists"]),
-                            "album": row["album"],
-                            "album_artists": json.loads(row["album_artists"]),
-                        }
-                    )
-                    connection.execute(
-                        "UPDATE tracks SET search_text=? WHERE id=?",
-                        (effective_search_text(fields), row["id"]),
-                    )
-                connection.execute("PRAGMA user_version = 74")
+                if connection.execute("PRAGMA user_version").fetchone()[0] < 74:
+                    tagged = connection.execute(
+                        """SELECT id, title, artists, album, album_artists, extra FROM tracks
+                        WHERE json_array_length(extra, '$.tags') > 0"""
+                    ).fetchall()
+                    for row in tagged:
+                        fields = (
+                            DETAIL_DEFAULTS
+                            | json.loads(row["extra"])
+                            | {
+                                "title": row["title"],
+                                "artists": json.loads(row["artists"]),
+                                "album": row["album"],
+                                "album_artists": json.loads(row["album_artists"]),
+                            }
+                        )
+                        connection.execute(
+                            "UPDATE tracks SET search_text=? WHERE id=?",
+                            (effective_search_text(fields), row["id"]),
+                        )
+                    connection.execute("PRAGMA user_version = 74")
                 connection.commit()
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS tracks_by_album ON tracks(album_id, status)"
