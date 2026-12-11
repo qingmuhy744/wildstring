@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/cast-core",
     "crates/cast-dlna",
+    "crates/cast-airplay2",
     "crates/wildstring-cast",
 ]
 
@@ -12,20 +13,30 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
+alac-encoder = "0.3"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 bytes = "1"
+chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
 getrandom = "0.2"
+hkdf = "0.12"
 http = "1"
 if-addrs = "0.13"
 mdns-sd = "0.13"
+num-bigint = { version = "0.4", features = ["rand"] }
+plist = "1.7"
+rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream", "json"] }
 roxmltree = "0.20"
 rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
 serde_json = "1"
+sha2 = "0.10"
 socket2 = "0.5"
+subtle = "2"
+symphonia = { version = "0.5", features = ["all"] }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs", "io-util"] }
@@ -35,6 +46,8 @@ toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
+uuid = { version = "1", features = ["v4"] }
+zeroize = { version = "1", features = ["derive"] }
 
 [profile.release]
 opt-level = "z"

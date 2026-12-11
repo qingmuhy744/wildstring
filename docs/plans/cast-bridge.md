@@ -8,7 +8,7 @@
 
 1. **脱离浏览器保持连接**：由局域网边缘核接管音箱发现、鉴权拉流、本地缓存与播放推进，避免合盖或切走 PWA 后断流，同时无需把 WildString 公网地址或私有鉴权令牌直接暴露给音箱。
 2. **双协议覆盖**：原生支持 **DLNA（UPnP AVTransport / RenderingControl）** 与 **AirPlay 2**，统一抽象为服务端可调度的投放设备列表。
-3. **极端轻量与双形态分发**：采用纯 Rust 核心（仅在 AirPlay 2 底层发送引擎通过清晰 trait 隔离静态链接的 `cliraop` C 库），同时提供：
+3. **极端轻量与纯 Rust 双形态分发**：采用纯 Rust 实现（无 OpenSSL 与 C FFI 依赖），同时提供：
    - **静态 musl 二进制**：直接运行于 OpenWrt 等内存和存储受限的路由器/Linux 节点（目标二进制体积约 4–8 MB，常驻 RSS 约 10–25 MB）；
    - **多架构 Docker 镜像**：`ghcr.io/qingmuhy744/wildstring-cast`（`linux/amd64` / `linux/arm64`），配合独立 compose 示例在 NAS、软路由或桌面容器环境中零依赖启动。
 4. **职责分离的双通道架构（Receiver 用原生 WebSocket，控制端用 REST + 统一单向 SSE）**：
@@ -33,10 +33,10 @@
 - `cast-bridge/Cargo.toml`：workspace 清单与共享依赖版本锁定（统一开启 `rustls`，禁用默认 `native-tls` / `openssl`）。
 - `cast-bridge/crates/cast-core/`：核心模型、配置加载、本地 HTTP 局域网代理、有界预缓冲缓存（内存 / `/tmp`）、与服务端的 WebSocket 长连接状态机、`command_id` 幂等校验与心跳管理。
 - `cast-bridge/crates/cast-dlna/`：SSDP 组播发现、XML 设备描述解析、DIDL-Lite 元数据构造、SOAP `AVTransport:1` / `RenderingControl:1` 控制与曲目推进调度。
-- `cast-bridge/crates/cast-airplay2/`：`mdns-sd` 设备发现与 TXT capabilities（`features` / `flags` / `pk`）解析、`AirPlaySender` trait 抽象、基于 `symphonia` 的纯 Rust PCM 解码流水线，以及封装 `cliraop`（AirPlay 2 / HAP 瞬态配对、NTP/PTP 时钟同步、封面与音量）的默认发送器实现。
+- `cast-bridge/crates/cast-airplay2/`：`mdns-sd` 与 `/info` bplist 发现、TXT capabilities 解析、`AirPlaySender` trait 抽象、前置异步解耦的 `symphonia` 解码与重采样流水线、纯 Rust ALAC 编码与 HAP/RTSP + PTP/RTCP 发送器，以及 `AirPlayPlaybackController` 队列与状态机。
 - `cast-bridge/crates/wildstring-cast/`：CLI 入口（`run`、`pair`、`discover`、`doctor`、`version`）、多接口绑定校验、优雅退出信号处理，以及 OpenWrt `procd` 初始化脚本与容器入口支持。
 - `backend/`：新增 Cast Node 认证与生命周期管理、`/api/cast/ws` 边缘节点 WebSocket Hub、控制端投放 REST 接口，以及可扩展的账号级单向 SSE 事件代理（`/api/v1/events`）；`pyproject.toml` 补齐标准 `websockets` 依赖（不再依赖仅靠 ASGI 握手的隐式能力）。
-- `frontend/web/`：新增共享账号级 SSE 订阅器（首发接入 Cast 设备与状态事件，后续逐步承接分散的轮询定时器），并在播放控制栏与设备选择器中集成远程投放设备列表、选定投屏与遥控进度/音量同步，无在线边缘节点时保持界面静默收起。
+- `frontend/web/` & `frontend/android/`：Web 端接入共享 `/api/v1/events` SSE 订阅器与统一「播放输出」选择器（无在线节点时底部控制栏静默隐藏，设置页保留配对入口）；Android 端除复用同一套个人账号 Bridge 列表与 SSE 控制通道外，在独立伴随分支上补充零新增 Gradle 依赖的纯 Kotlin 本地 DLNA 直连兜底，并在同局域网同时发现时按 UPnP `UDN` 自动去重优先走 Bridge。
 - `deploy/compose.cast.yaml`：面向 Docker 部署的独立示例，明确声明 `network_mode: host`（确保 SSDP/mDNS 二层组播可达）与有界 `tmpfs` 缓存挂载。
 
 ### 2. 系统架构与数据流
@@ -49,7 +49,7 @@ flowchart TB
   Server -->|可选复用服务端实时转码| Transcode["现有播放与转码链路"]
   Edge --> Cache["有界预缓冲 (内存 / /tmp, 默认 64 MB)"]
   Cache -->|本地局域网 HTTP 代理 (无服务端鉴权头)| Dlna["DLNA 音箱 (SSDP + SOAP AVTransport)"]
-  Cache -->|symphonia PCM 解码 + cliraop 发送| Ap2["AirPlay 2 音箱 (mDNS + HAP / RTSP)"]
+  Cache -->|异步 symphonia 解码重采样 + 纯 Rust ALAC/AirPlay2| Ap2["AirPlay 2 音箱 (mDNS + HAP / RTSP / PTP)"]
 ```
 
 1. **控制面（被控节点原生 WebSocket + 控制端 REST & 统一单向 SSE）**：
@@ -62,6 +62,7 @@ flowchart TB
      - 采用**「初始 REST 快照 + SSE 增量事件 + 断线重连重新拉取快照」**模型，不在内存维护重型全量事件回放队列；按 `event:` 名称路由：
        - **首批投放事件**：`cast.devices`（音箱发现/上下线）、`cast.state`（投放播放进度、状态与音量）。
        - **预留统一收口命名空间**：`job.updated`、`podcast_download.updated`、`notification.created`、`handoff.updated`，用于后续逐步替代分散在 `management.tsx`（2s 任务轮询）、`agent-workbench.tsx`（2s/5s AI 任务轮询）、`podcasts.tsx` / `podcast-downloads.tsx`（2s/3s/10s 播客下载队列）、`notifications.tsx`（通知轮询）与 `playback-sync.tsx`（15s 播放接力提示）上的独立定时器。
+   - **节点个人归属（`owner_user_id`）**：Cast Node Token 由**各登录用户个人**在设置页生成、命名、轮换或吊销，节点数据库记录显式关联 `owner_user_id`。节点上线后自动在所属局域网发现 SSDP / mDNS 设备，但仅能拉取 `owner_user_id` 有权限访问的曲目元数据与音频流，其 `cast.devices` / `cast.state` 事件也严格只推送给该账号本人登录的 Web 与 Android 会话，确保多用户实例下的设备隔离。
 2. **数据面（局域网隔离拉流与缓存）**：
    - 播放指令中服务端仅下发真实 `track_id` 与必要元数据，不把用户主会话 Cookie 或长期凭证发给音箱；`wildstring-cast` 复用自身节点令牌向 WildString 拉取音频流（直出原始文件或按设备能力参数请求服务端转码，具体策略复用 [AAC 实时转码与缓存设计](../architecture/playback-transcoding.md)）。
    - 拉取的音频进入有界预缓冲（默认上限 `64 MB`，可配置纯内存或写入 `/tmp/wildstring-cast-cache`），并在播放切换或停止时立刻驱逐旧分片。
@@ -78,8 +79,8 @@ flowchart TB
 
 ### 4. 安全、配对与 OpenWrt / Docker 交付形态
 
-1. **节点授权与配对**：
-   - 管理员在 Web 设置中生成一次性或可吊销的 Cast Node Token（携带可见前缀便于识别，服务端仅持久化 `SHA-256` 哈希、节点名称、权限范围与最后心跳时间；仅限调用投放相关只读曲目元信息与受控音频流接口）。
+1. **节点授权与配对（按个人账号隔离）**：
+   - 登录用户在 Web 或 Android 设置页中生成可命名、可吊销的个人 Cast Node Token（携带可见前缀便于识别，服务端仅持久化 `SHA-256` 哈希、`owner_user_id`、节点名称、权限范围与最后心跳时间；仅限调用 `owner_user_id` 权限内的投放只读元信息与受控音频流接口）。
    - `wildstring-cast pair` 支持向导式写入配置并校验接口绑定、服务器连通性与本地权限；配置文件默认权限 `0600`，日志绝不打印完整令牌。
 2. **静态二进制与 OpenWrt 运行时**：
    - 通过 `cargo-zigbuild` 交叉编译静态链接 `musl` 产物：`aarch64-unknown-linux-musl`、`x86_64-unknown-linux-musl`、`armv7-unknown-linux-musleabihf`，随 GitHub Release 发布并附带 SHA-256 校验文件。
@@ -95,7 +96,7 @@ flowchart TB
 | Phase 1（`cast-core` + `cast-dlna`） | 完成 Cargo workspace、配置与 `rustls` 客户端、有界缓存、本地 HTTP 局域网代理与完整 DLNA 发现/控制/切歌闭环，适配小爱等渲染器的 `Pause->STOPPED`、循环回绕与 `SetNextAVTransportURI` 退避，并先用 CLI 在局域网音箱跑通播放与控制 | `cast-dlna` 单元测试通过；OpenWrt ARM64 真机连续播放无 OOM、切歌与音量控制正常 |
 | Phase 2（`cast-airplay2`） | 接入 `mdns-sd` 发现、前置异步 `symphonia` 解码/重采样流水线与 `AirPlaySender` 封装（默认推荐纯 Rust ALAC + 实机验证的 PTP/RTCP 修正，详见 [真机协议与格式互通调研](../research/cast-bridge-device-interop.md)），跑通漫步者 S260 AirPlay 2 投放、时钟同步与音量控制 | AirPlay 2 发现、瞬态配对、44.1/48/96 kHz 无抖动连续播放与音量/暂停恢复在 S260 上验证通过 |
 | Phase 3（服务端 Cast Hub 与账号级 SSE 代理） | 补齐结构化数据库表（按 additive migration 增量扩展，表结构与版本号以后端代码常量为准）、`websockets` 依赖、`/api/cast/ws` 双向通道、节点配对与吊销 API、控制端 REST 指令接口，以及可扩展的账号级单向 SSE 事件代理（`/api/v1/events`，首发发布 `cast.devices` 与 `cast.state`，带账号隔离与 `: ping` 心跳），并沉淀接口契约文档 | 后端单测（含 WebSocket 重连/幂等与 `/api/v1/events` 账号隔离/心跳清理测试）及 `make check` 全绿 |
-| Phase 4（Web 共享 SSE 订阅与投放遥控） | 在 Web 端实现共享 `/api/v1/events` SSE 订阅器，接入投放设备列表、选定投屏与遥控进度/音量反馈；补齐无节点、节点离线、音箱掉线与配对失败的平静错误提示 | 受影响 Playwright 桌面与手机冒烟测试及浅深主题视觉验收通过 |
+| Phase 4（Web + Android 统一播放输出 UI 与本地 DLNA 伴随实现） | 接入共享 `/api/v1/events` SSE 与统一「播放输出」选择器：Web 展示「此浏览器」与「我的投放节点」（无在线节点时入口静默收起，设置页可配对节点）；Android 展示「此设备」、「我的投放节点」与纯 Kotlin 本地 DLNA「附近设备」，同局域网重名设备按 UPnP `UDN` 自动去重并优先走 Bridge；面板内含独立远程音量控制及 `搜索中`/`未发现设备`/`未连 Wi-Fi`/`节点离线`/`断连重试` 冷静边界态（Web 与 Android UI/直连 DLNA 在独立伴随分支落地） | Web Playwright（含浅深主题）与 Android 模拟器/真机输出切换、本地 DLNA 投小爱、Bridge 优先去重及全边界状态验收通过 |
 | Phase 5（轮询收口、CI/Release 与文档收口） | 逐步把前端分散的状态定时器（曲库任务、AI 工作台任务、播客下载队列、通知收件箱及可选的播放接力提示加速）收敛到 `/api/v1/events`（保留重连 REST 快照兜底）；接入 CI 交叉编译 `musl` 与多架构 Docker 构建发布流程，并同步更新 [产品范围](../product/scope.md) 与 [开发与本地部署](../development.md) 入口文档 | `make ci` 全量通过；二进制与容器产物可复现构建与启动，且各受控页面断线重连状态一致 |
 
 ## 验收（按 AGENTS.md §3 定级）

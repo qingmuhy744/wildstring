@@ -1,0 +1,505 @@
+use std::collections::HashMap;
+use std::io::Write;
+use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex as StdMutex};
+
+use axum::body::Bytes;
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::Router;
+use cast_airplay2::audio::{
+    build_ptp_sync_packet, decode_and_resample_to_alac_frames, parse_retransmit_request,
+};
+use cast_airplay2::crypto::{
+    derive_control_keys, AudioCipher, ControlCipher, SrpClient, SrpParams,
+};
+use cast_airplay2::discovery::{
+    clean_instance_name, parse_airplay_features_u64, summarize_airplay_features, AirPlayDevice,
+    RAOP_SERVICE_TYPE,
+};
+use cast_airplay2::ptp::{
+    apply_ptp_offset, compute_one_way_offset, compute_two_way_offset, PtpHeader, PtpMessageType,
+    PtpTimestamp,
+};
+use cast_airplay2::tlv8::{
+    decode_tlv8, encode_tlv8, pair_setup_m1_transient, pair_setup_m3, TAG_PROOF, TAG_PUBLIC_KEY,
+    TAG_STATE,
+};
+use cast_airplay2::{
+    AirPlayError, AirPlayPlaybackController, AirPlayPlaybackStatus, AirPlaySender, BoxFuture,
+    StartTrackRequest,
+};
+use cast_core::{
+    BoundedAudioCache, CacheMode, CommandAction, NodeMessage, PlaybackState, QueueTrack,
+    ServerCommand, WildStringClient,
+};
+use num_bigint::BigUint;
+use sha2::{Digest, Sha512};
+use tempfile::NamedTempFile;
+use tokio::net::TcpListener;
+
+#[test]
+fn tlv8_roundtrip_splits_and_reassembles_large_values() {
+    let big_pk = vec![0xABu8; 384];
+    let encoded = encode_tlv8(&[(TAG_STATE, &[0x03]), (TAG_PUBLIC_KEY, &big_pk)]);
+    let decoded = decode_tlv8(&encoded).unwrap();
+    assert_eq!(decoded.get(&TAG_STATE).unwrap(), &[0x03]);
+    assert_eq!(decoded.get(&TAG_PUBLIC_KEY).unwrap(), &big_pk);
+
+    let m1 = pair_setup_m1_transient();
+    let m1_map = decode_tlv8(&m1).unwrap();
+    assert_eq!(m1_map.get(&0x13).unwrap(), &0x0000_0010u32.to_le_bytes());
+
+    let m3 = pair_setup_m3(&big_pk, &[0x55; 64]);
+    let m3_map = decode_tlv8(&m3).unwrap();
+    assert_eq!(m3_map.get(&TAG_PROOF).unwrap(), &[0x55; 64]);
+}
+
+#[test]
+fn srp_3072_and_hap_ciphers_roundtrip() {
+    let params = SrpParams::default();
+    let salt = [0x11u8; 16];
+    let b_priv = BigUint::from_bytes_be(&[0x22u8; 32]);
+
+    // Simulate server B = k*v + g^b mod N for transient PIN "3939"
+    let mut inner = Sha512::new();
+    inner.update(b"Pair-Setup:3939");
+    let inner_h = inner.finalize();
+    let mut outer = Sha512::new();
+    outer.update(salt);
+    outer.update(inner_h);
+    let x = BigUint::from_bytes_be(&outer.finalize());
+    let v = params.g.modpow(&x, &params.n);
+
+    let mut k_h = Sha512::new();
+    k_h.update(cast_airplay2::crypto::pad_to_n(&params.n));
+    k_h.update(cast_airplay2::crypto::pad_to_n(&params.g));
+    let k = BigUint::from_bytes_be(&k_h.finalize());
+    let b_pub = (&k * &v + params.g.modpow(&b_priv, &params.n)) % &params.n;
+
+    let client = SrpClient::with_private_key(b"Pair-Setup", b"3939", &[0x33u8; 32]);
+    let proof = client
+        .process_challenge(&salt, &cast_airplay2::crypto::pad_to_n(&b_pub))
+        .unwrap();
+
+    // Server side computes S = (A * v^u)^b mod N and verifies client proof
+    let a_pub = BigUint::from_bytes_be(&client.public_key());
+    let mut u_h = Sha512::new();
+    u_h.update(cast_airplay2::crypto::pad_to_n(&a_pub));
+    u_h.update(cast_airplay2::crypto::pad_to_n(&b_pub));
+    let u = BigUint::from_bytes_be(&u_h.finalize());
+
+    let s_srv = ((&a_pub * v.modpow(&u, &params.n)) % &params.n).modpow(&b_priv, &params.n);
+    let k_srv = Sha512::digest(cast_airplay2::crypto::pad_to_n(&s_srv)).to_vec();
+    assert_eq!(proof.shared_secret, k_srv);
+
+    let mut m2_h = Sha512::new();
+    m2_h.update(client.public_key());
+    m2_h.update(&proof.client_proof);
+    m2_h.update(&k_srv);
+    let m2_srv = m2_h.finalize().to_vec();
+    assert!(client.verify_server_proof(&m2_srv, &proof.expected_server_proof));
+
+    // HAP ControlCipher multi-block encryption/decryption
+    let (write_key, read_key) = derive_control_keys(&proof.shared_secret).unwrap();
+    let mut sender_cipher = ControlCipher::new(write_key, read_key);
+    let mut peer_cipher = ControlCipher::new(read_key, write_key);
+    let large_msg = vec![b'A'; 1500];
+    let framed = sender_cipher.encrypt(&large_msg).unwrap();
+    let recovered = peer_cipher.decrypt_framed(&framed).unwrap();
+    assert_eq!(recovered, large_msg);
+
+    // AudioCipher per-packet encryption/decryption
+    let audio_cipher = AudioCipher::new([0x7Au8; 32]);
+    let payload = b"alac-frame-bytes";
+    let (ct, nonce_8, tag_16) = audio_cipher
+        .encrypt_with_seq(payload, 352 * 4, 0, 42)
+        .unwrap();
+    assert_eq!(&nonce_8[0..2], &42u16.to_le_bytes());
+    let pt = audio_cipher
+        .decrypt_with_trailer(&ct, 352 * 4, 0, &nonce_8, &tag_16)
+        .unwrap();
+    assert_eq!(pt, payload);
+}
+
+#[test]
+fn ptp_offset_sign_and_rtcp_pt87_wire_format_match_s260() {
+    // Two-way offset: remote clock is +1_000_000 ns ahead of local clock
+    let offset_2w = compute_two_way_offset(
+        10_000_000, // t1 (remote)
+        8_500_000,  // t2 (local) -> t1 - t2 = +1.5ms (1ms offset + 0.5ms delay)
+        9_000_000,  // t3 (local)
+        10_500_000, // t4 (remote) -> t4 - t3 = +1.5ms (1ms offset + 0.5ms... wait t3->t4 adds delay, so offset=(1.5+1.5)/2? wait delay makes t4 - t3 = offset - delay? Check!)
+    );
+    assert_eq!(offset_2w, 1_500_000);
+
+    // Explicit symmetric propagation delay d = 500_000ns, remote = local + 1_000_000:
+    // t1=10_000_000, t2=9_500_000 (delay 0.5ms => t1-t2=+0.5ms)
+    // t3=11_000_000, t4=12_500_000 (delay 0.5ms => t4-t3=+1.5ms)
+    let sym = compute_two_way_offset(10_000_000, 9_500_000, 11_000_000, 12_500_000);
+    assert_eq!(sym, 1_000_000);
+
+    // One-way S260 fallback: t1 - t2
+    let one_way = compute_one_way_offset(50_000_000_000, 1_790_000_000_000_000_000);
+    let adjusted = apply_ptp_offset(1_790_000_000_000_000_500, one_way);
+    assert_eq!(adjusted, 50_000_000_500);
+
+    // PT=87 packet format check
+    let clock_id = [0xAA, 0xBB, 0xCC, 0xFF, 0xFE, 0x11, 0x22, 0x33];
+    let pkt = build_ptp_sync_packet(true, 1000, 0x0102_0304_0506_0708, 12_025, &clock_id);
+    assert_eq!(pkt[0], 0x90);
+    assert_eq!(pkt[1], 0xD7);
+    assert_eq!(&pkt[2..4], &[0x00, 0x06]);
+    assert_eq!(&pkt[4..8], &1000u32.to_be_bytes());
+    assert_eq!(&pkt[8..16], &0x0102_0304_0506_0708u64.to_be_bytes());
+    assert_eq!(&pkt[16..20], &12_025u32.to_be_bytes());
+    assert_eq!(&pkt[20..28], &clock_id);
+
+    // Retransmit 8-byte PT=85 parsing
+    let req = parse_retransmit_request(&[0x80, 0x80 | 85, 0x00, 0x01, 0x01, 0x2C, 0x00, 0x03]);
+    assert_eq!(req, Some((300, 3)));
+
+    // PTP timestamp + header serialization roundtrip
+    let ts = PtpTimestamp::from_nanos(1_234_567_890_123);
+    let parsed_ts = PtpTimestamp::parse(&ts.serialize()).unwrap();
+    assert_eq!(parsed_ts, ts);
+    let hdr = PtpHeader::new(PtpMessageType::FollowUp, 77);
+    let parsed_hdr = PtpHeader::parse(&hdr.serialize()).unwrap();
+    assert_eq!(parsed_hdr.sequence_id, 77);
+}
+
+#[test]
+fn discovery_parsers_decode_s260_features_and_raop_names() {
+    let mask = parse_airplay_features_u64("0x445F8A00,0x801C340").unwrap();
+    assert_eq!(mask, 0x0801_C340_445F_8A00);
+    let flags = summarize_airplay_features(mask);
+    assert!(flags.iter().any(|f| f == "bit41:ptp_clock"));
+    assert!(flags.iter().any(|f| f == "bit48:transient_pairing"));
+    assert_eq!(
+        clean_instance_name(
+            "6C1629026BD9@EDIFIER S260 6BD9._raop._tcp.local.",
+            RAOP_SERVICE_TYPE
+        ),
+        "EDIFIER S260 6BD9"
+    );
+}
+
+fn write_test_wav(sample_rate: u32, channels: u16, duration_ms: u32) -> NamedTempFile {
+    let mut file = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    let total_frames = (sample_rate * duration_ms) / 1000;
+    let data_bytes = total_frames * (channels as u32) * 2;
+    let byte_rate = sample_rate * (channels as u32) * 2;
+    let block_align = channels * 2;
+
+    let mut hdr = Vec::with_capacity(44);
+    hdr.extend_from_slice(b"RIFF");
+    hdr.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    hdr.extend_from_slice(b"WAVE");
+    hdr.extend_from_slice(b"fmt ");
+    hdr.extend_from_slice(&16u32.to_le_bytes());
+    hdr.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    hdr.extend_from_slice(&channels.to_le_bytes());
+    hdr.extend_from_slice(&sample_rate.to_le_bytes());
+    hdr.extend_from_slice(&byte_rate.to_le_bytes());
+    hdr.extend_from_slice(&block_align.to_le_bytes());
+    hdr.extend_from_slice(&16u16.to_le_bytes());
+    hdr.extend_from_slice(b"data");
+    hdr.extend_from_slice(&data_bytes.to_le_bytes());
+    file.write_all(&hdr).unwrap();
+
+    let mut pcm = Vec::with_capacity(data_bytes as usize);
+    for i in 0..total_frames {
+        let phase = 2.0 * std::f32::consts::PI * 440.0 * (i as f32) / (sample_rate as f32);
+        let sample = (phase.sin() * 12000.0) as i16;
+        for _ in 0..channels {
+            pcm.extend_from_slice(&sample.to_le_bytes());
+        }
+    }
+    file.write_all(&pcm).unwrap();
+    file.flush().unwrap();
+    file
+}
+
+#[test]
+fn decoupled_decoder_resamples_44k_48k_96k_into_alac_frames() {
+    for (rate, ch) in [(44_100, 2), (48_000, 2), (96_000, 1)] {
+        let wav = write_test_wav(rate, ch, 200);
+        let (dur_ms, packets) = decode_and_resample_to_alac_frames(wav.path(), 0).unwrap();
+        assert!(dur_ms.unwrap_or(0) >= 190);
+        // 200ms @ 44.1kHz = 8820 samples => ~25..26 packets of 352 frames
+        assert!(
+            packets.len() >= 24 && packets.len() <= 27,
+            "unexpected ALAC packet count {} for {}Hz/{}ch",
+            packets.len(),
+            rate,
+            ch
+        );
+        assert!(packets.iter().all(|p| !p.is_empty()));
+    }
+}
+
+#[derive(Default)]
+struct MockSenderState {
+    started: Vec<(String, String, u64, f32, bool)>,
+    paused: usize,
+    resumed: usize,
+    seeks: Vec<u64>,
+    volumes: Vec<f32>,
+    mutes: Vec<bool>,
+    stopped: usize,
+    statuses: HashMap<String, AirPlayPlaybackStatus>,
+}
+
+struct MockAirPlaySender {
+    state: Arc<StdMutex<MockSenderState>>,
+}
+
+impl AirPlaySender for MockAirPlaySender {
+    fn start_track(&self, req: StartTrackRequest) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let id = req.device.id.clone();
+        let title = req.metadata.title.clone();
+        let pos = req.start_position_ms;
+        let vol = req.volume;
+        let muted = req.muted;
+        let dur = req.metadata.duration_ms;
+        Box::pin(async move {
+            let mut g = self.state.lock().unwrap();
+            g.started.push((id.clone(), title, pos, vol, muted));
+            g.statuses.insert(
+                id,
+                AirPlayPlaybackStatus {
+                    state: PlaybackState::Playing,
+                    position_ms: pos,
+                    duration_ms: dur,
+                    eof_reached: false,
+                    packets_sent: 0,
+                    max_encode_us: 0,
+                    error: None,
+                },
+            );
+            Ok(())
+        })
+    }
+
+    fn pause(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let id = device_id.to_string();
+        Box::pin(async move {
+            let mut g = self.state.lock().unwrap();
+            g.paused += 1;
+            if let Some(st) = g.statuses.get_mut(&id) {
+                st.state = PlaybackState::Paused;
+            }
+            Ok(())
+        })
+    }
+
+    fn resume(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let id = device_id.to_string();
+        Box::pin(async move {
+            let mut g = self.state.lock().unwrap();
+            g.resumed += 1;
+            if let Some(st) = g.statuses.get_mut(&id) {
+                st.state = PlaybackState::Playing;
+            }
+            Ok(())
+        })
+    }
+
+    fn seek(&self, device_id: &str, position_ms: u64) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let id = device_id.to_string();
+        Box::pin(async move {
+            let mut g = self.state.lock().unwrap();
+            g.seeks.push(position_ms);
+            if let Some(st) = g.statuses.get_mut(&id) {
+                st.position_ms = position_ms;
+            }
+            Ok(())
+        })
+    }
+
+    fn set_volume(&self, _device_id: &str, volume: f32) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        Box::pin(async move {
+            self.state.lock().unwrap().volumes.push(volume);
+            Ok(())
+        })
+    }
+
+    fn set_mute(&self, _device_id: &str, muted: bool) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        Box::pin(async move {
+            self.state.lock().unwrap().mutes.push(muted);
+            Ok(())
+        })
+    }
+
+    fn stop(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let id = device_id.to_string();
+        Box::pin(async move {
+            let mut g = self.state.lock().unwrap();
+            g.stopped += 1;
+            g.statuses.remove(&id);
+            Ok(())
+        })
+    }
+
+    fn status(&self, device_id: &str) -> BoxFuture<'_, Option<AirPlayPlaybackStatus>> {
+        let id = device_id.to_string();
+        Box::pin(async move { self.state.lock().unwrap().statuses.get(&id).cloned() })
+    }
+}
+
+#[tokio::test]
+async fn airplay_controller_queue_controls_opus_transcode_and_eof_advance() {
+    let requested_queries = Arc::new(StdMutex::new(Vec::<String>::new()));
+    let queries_clone = Arc::clone(&requested_queries);
+    let upstream_app = Router::new().route(
+        "/api/v1/tracks/{id}/stream",
+        get(move |req: axum::extract::Request| {
+            let q = req.uri().query().unwrap_or("").to_string();
+            queries_clone.lock().unwrap().push(q);
+            async {
+                (
+                    StatusCode::OK,
+                    [("content-type", "audio/mp4")],
+                    Bytes::from_static(b"mock-aac-or-audio-bytes"),
+                )
+            }
+        }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let up_addr = listener.local_addr().unwrap();
+    let up_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, upstream_app).await;
+    });
+
+    let sender_state = Arc::new(StdMutex::new(MockSenderState::default()));
+    let sender = Arc::new(MockAirPlaySender {
+        state: Arc::clone(&sender_state),
+    });
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024 * 1024, false).unwrap();
+    let upstream = WildStringClient::new(&format!("http://{up_addr}"), "cast_node_secret").unwrap();
+    let controller = AirPlayPlaybackController::new(sender, cache, Some(upstream));
+
+    let dev = AirPlayDevice::direct("192.168.21.123", 7000, Some("EDIFIER S260"));
+    let cast_devs = controller.update_devices(vec![dev]).await;
+    assert_eq!(cast_devs.len(), 1);
+    let dev_id = cast_devs[0].id.clone();
+
+    let msg = controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: dev_id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![
+                    QueueTrack {
+                        track_id: "t-opus".into(),
+                        title: "Opus Song".into(),
+                        artist: "Artist".into(),
+                        album: "Album".into(),
+                        duration_ms: Some(12_000),
+                        mime_type: Some("audio/opus".into()),
+                        cover_url: None,
+                    },
+                    QueueTrack {
+                        track_id: "t-flac".into(),
+                        title: "FLAC Song".into(),
+                        artist: "Artist".into(),
+                        album: "Album".into(),
+                        duration_ms: Some(15_000),
+                        mime_type: Some("audio/flac".into()),
+                        cover_url: None,
+                    },
+                ],
+                start_index: 0,
+                position_ms: Some(2_000),
+            },
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        msg[0],
+        NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Playing,
+            ..
+        }
+    ));
+    let first_query = requested_queries.lock().unwrap().first().unwrap().clone();
+    assert!(
+        first_query.contains("format=aac") && first_query.contains("bitrate_kbps=256"),
+        "expected AAC transcode query params, got {first_query:?}"
+    );
+
+    // Volume, Pause, Resume, Seek
+    controller
+        .execute_command(ServerCommand {
+            command_id: 2,
+            device_id: dev_id.clone(),
+            action: CommandAction::SetVolume { volume: 20 },
+        })
+        .await
+        .unwrap();
+    controller
+        .execute_command(ServerCommand {
+            command_id: 3,
+            device_id: dev_id.clone(),
+            action: CommandAction::Pause,
+        })
+        .await
+        .unwrap();
+    controller
+        .execute_command(ServerCommand {
+            command_id: 4,
+            device_id: dev_id.clone(),
+            action: CommandAction::Resume,
+        })
+        .await
+        .unwrap();
+    controller
+        .execute_command(ServerCommand {
+            command_id: 5,
+            device_id: dev_id.clone(),
+            action: CommandAction::Seek { position_ms: 5_000 },
+        })
+        .await
+        .unwrap();
+
+    // EOF triggers auto-advance to Track 2 ("t-flac")
+    {
+        let mut g = sender_state.lock().unwrap();
+        g.statuses.get_mut(&dev_id).unwrap().eof_reached = true;
+    }
+    let updates = controller.poll_states().await;
+    assert_eq!(updates.len(), 1);
+    match &updates[0] {
+        NodeMessage::PlaybackStateUpdate {
+            state, track_id, ..
+        } => {
+            assert_eq!(*state, PlaybackState::Playing);
+            assert_eq!(track_id.as_deref(), Some("t-flac"));
+        }
+        other => panic!("unexpected update {other:?}"),
+    }
+
+    // EOF on last track stops cleanly
+    {
+        let mut g = sender_state.lock().unwrap();
+        g.statuses.get_mut(&dev_id).unwrap().eof_reached = true;
+    }
+    let final_updates = controller.poll_states().await;
+    assert!(matches!(
+        final_updates[0],
+        NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Stopped,
+            ..
+        }
+    ));
+
+    let g = sender_state.lock().unwrap();
+    assert_eq!(g.started.len(), 2);
+    assert_eq!(g.paused, 1);
+    assert_eq!(g.resumed, 1);
+    assert_eq!(g.seeks, vec![5_000]);
+    assert!(g.volumes.iter().any(|v| (*v - 0.20).abs() < 0.01));
+    assert!(g.stopped >= 1);
+
+    up_task.abort();
+}
