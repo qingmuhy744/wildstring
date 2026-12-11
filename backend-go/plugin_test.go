@@ -170,9 +170,13 @@ func TestPluginLifecyclePostgres(t *testing.T) {
 	}
 	var upload bytes.Buffer
 	form := multipart.NewWriter(&upload)
-	encoder := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "wav", "-i", "pipe:0", "-f", "flac", "pipe:1")
+	fixturePath := filepath.Join(t.TempDir(), "fixture.flac")
+	encoder := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "wav", "-i", "pipe:0", fixturePath)
 	encoder.Stdin = bytes.NewReader(rssFixtureWAV())
-	fixture, err := encoder.Output()
+	if output, err := encoder.CombinedOutput(); err != nil {
+		t.Fatalf("encode FLAC fixture: %v %s", err, output)
+	}
+	fixture, err := os.ReadFile(fixturePath)
 	if err != nil {
 		t.Fatal(err)
 	}
