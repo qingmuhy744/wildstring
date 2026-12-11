@@ -541,7 +541,114 @@ fn random_mac_string() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::net::UdpSocket;
+    use cast_core::{BoundedAudioCache, CacheMode, CommandAction, ServerCommand};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, UdpSocket};
+    use tokio::time::Instant;
+
+    use crate::AirPlayPlaybackController;
+
+    #[tokio::test]
+    async fn command_deadline_retires_partial_rtsp_exchange_before_seek_reconnects() {
+        async fn read_request(stream: &mut TcpStream) -> String {
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            String::from_utf8(request).unwrap()
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let device = AirPlayDevice::direct("127.0.0.1", address.port(), None);
+        let rtsp = RtspClient::connect(address, "test").await.unwrap();
+        let (mut original, _) = listener.accept().await.unwrap();
+        let (closed_tx, closed_rx) = oneshot::channel();
+        let peer = tokio::spawn(async move {
+            assert!(read_request(&mut original).await.starts_with("FLUSH "));
+            original
+                .write_all(b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 5\r\n\r\nst")
+                .await
+                .unwrap();
+            assert_eq!(original.read(&mut [0]).await.unwrap(), 0);
+            closed_tx.send(()).unwrap();
+
+            let (mut fresh, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut fresh).await;
+            assert!(request.starts_with("GET /info RTSP/1.0\r\nCSeq: 1\r\n"));
+            // Stop the fresh handshake at its first response.
+            fresh
+                .write_all(b"RTSP/1.0 503 Retry Later\r\nCSeq: 1\r\n\r\n")
+                .await
+                .unwrap();
+        });
+
+        let source = AudioSource::Memory(
+            include_bytes!("../../../../tests/fixtures/audio/playback.mp3").to_vec(),
+        );
+        let (_offset_tx, offset_rx) = watch::channel(0);
+        let pipeline = DecoupledAudioPipeline::start(
+            source.clone(),
+            Some("audio/mpeg".into()),
+            0,
+            address,
+            address,
+            StdUdpSocket::bind("127.0.0.1:0").unwrap(),
+            [0; 32],
+            22_050,
+            offset_rx,
+            [0; 8],
+        )
+        .unwrap();
+        let sender = Arc::new(NativeAirPlaySender::new());
+        sender.sessions.lock().await.insert(
+            device.id.clone(),
+            ActiveAirPlaySession {
+                device: device.clone(),
+                source,
+                mime_type: Some("audio/mpeg".into()),
+                metadata: TrackMetadata::default(),
+                request_uri: "rtsp://127.0.0.1/session".into(),
+                rtsp: Arc::new(Mutex::new(rtsp)),
+                _events_stream: None,
+                ptp: PtpWorker(tokio::spawn(std::future::pending())),
+                feedback_task: None,
+                pipeline,
+                state: PlaybackState::Playing,
+                volume: 0.25,
+                muted: false,
+            },
+        );
+        let command = |command_id, action| ServerCommand {
+            command_id,
+            device_id: device.id.clone(),
+            action,
+        };
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let controller = AirPlayPlaybackController::new(sender, cache, None);
+        controller.update_devices(vec![device.clone()]).await;
+
+        let paused = controller
+            .execute_command_until(
+                command(1, CommandAction::Pause),
+                Instant::now() + Duration::from_millis(500),
+            )
+            .await;
+        assert_eq!(paused, Err("airplay_command_timeout".into()));
+        timeout(Duration::from_secs(1), closed_rx)
+            .await
+            .expect("partial RTSP reply must retire the old socket")
+            .unwrap();
+
+        let seek = controller
+            .execute_command(command(2, CommandAction::Seek { position_ms: 1_000 }))
+            .await;
+        assert_eq!(
+            seek,
+            Err("RTSP protocol error: GET /info returned HTTP 503".into())
+        );
+        peer.await.unwrap();
+    }
 
     #[tokio::test]
     async fn cancelling_handshake_during_ptp_sync_releases_worker_socket() {

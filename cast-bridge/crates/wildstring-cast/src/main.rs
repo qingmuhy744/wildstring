@@ -1429,6 +1429,8 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
                     }
                 }
                 _ = poll_tick.tick() => {
+                    // A command can publish while these batches wait for other renderers.
+                    // PlaybackReports compares the original snapshot sequences.
                     for msg in bg_dlna.poll_states().await {
                         bg_reports.publish(msg);
                     }

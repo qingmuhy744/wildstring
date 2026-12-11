@@ -212,7 +212,7 @@ pub fn decode_bplist<T: for<'de> Deserialize<'de>>(data: &[u8]) -> Result<T, Air
 }
 
 pub struct RtspClient {
-    stream: TcpStream,
+    stream: Option<TcpStream>,
     cseq: u32,
     session_headers: BTreeMap<String, String>,
     cipher: Option<ControlCipher>,
@@ -235,7 +235,7 @@ impl RtspClient {
         headers.insert("Active-Remote".into(), "1234567890".into());
 
         Ok(Self {
-            stream,
+            stream: Some(stream),
             cseq: 0,
             session_headers: headers,
             cipher: None,
@@ -243,7 +243,11 @@ impl RtspClient {
     }
 
     pub fn local_ip(&self) -> Option<String> {
-        self.stream.local_addr().ok().map(|sa| sa.ip().to_string())
+        self.stream
+            .as_ref()?
+            .local_addr()
+            .ok()
+            .map(|sa| sa.ip().to_string())
     }
 
     pub fn set_session_header(&mut self, key: impl Into<String>, value: impl Into<String>) {
@@ -334,6 +338,11 @@ impl RtspClient {
     }
 
     pub async fn send(&mut self, mut req: RtspRequest) -> Result<RtspResponse, AirPlayError> {
+        // The future owns the socket until the full response is parsed. Cancellation
+        // or an I/O error drops it, along with any unread bytes from this exchange.
+        let mut stream = self.stream.take().ok_or_else(|| {
+            AirPlayError::Rtsp("RTSP connection retired; start a new playback session".into())
+        })?;
         for (k, v) in &self.session_headers {
             if !req.headers.keys().any(|ek| ek.eq_ignore_ascii_case(k)) {
                 req.headers.insert(k.clone(), v.clone());
@@ -347,27 +356,35 @@ impl RtspClient {
         } else {
             plain
         };
-        self.stream.write_all(&wire).await?;
-        self.stream.flush().await?;
+        stream.write_all(&wire).await?;
+        stream.flush().await?;
 
-        let raw_resp = if self.cipher.is_some() {
-            timeout(Duration::from_secs(10), self.read_encrypted_response())
-                .await
-                .map_err(|_| AirPlayError::Rtsp("encrypted RTSP response timeout".into()))??
+        let raw_resp = if let Some(cipher) = &mut self.cipher {
+            timeout(
+                Duration::from_secs(10),
+                Self::read_encrypted_response(&mut stream, cipher),
+            )
+            .await
+            .map_err(|_| AirPlayError::Rtsp("encrypted RTSP response timeout".into()))??
         } else {
-            timeout(Duration::from_secs(10), self.read_plaintext_response())
-                .await
-                .map_err(|_| AirPlayError::Rtsp("plaintext RTSP response timeout".into()))??
+            timeout(
+                Duration::from_secs(10),
+                Self::read_plaintext_response(&mut stream),
+            )
+            .await
+            .map_err(|_| AirPlayError::Rtsp("plaintext RTSP response timeout".into()))??
         };
 
-        RtspResponse::parse(&raw_resp)
+        let response = RtspResponse::parse(&raw_resp)?;
+        self.stream = Some(stream);
+        Ok(response)
     }
 
-    async fn read_plaintext_response(&mut self) -> Result<Vec<u8>, AirPlayError> {
+    async fn read_plaintext_response(stream: &mut TcpStream) -> Result<Vec<u8>, AirPlayError> {
         let mut buf = Vec::with_capacity(512);
         let mut byte = [0u8; 1];
         loop {
-            let n = self.stream.read(&mut byte).await?;
+            let n = stream.read(&mut byte).await?;
             if n == 0 {
                 return Err(AirPlayError::Rtsp(
                     "EOF reading plaintext RTSP headers".into(),
@@ -384,25 +401,24 @@ impl RtspClient {
         let content_len = parse_content_length(&buf).unwrap_or(0);
         if content_len > 0 {
             let mut body = vec![0u8; content_len];
-            self.stream.read_exact(&mut body).await?;
+            stream.read_exact(&mut body).await?;
             buf.extend_from_slice(&body);
         }
         Ok(buf)
     }
 
-    async fn read_encrypted_response(&mut self) -> Result<Vec<u8>, AirPlayError> {
+    async fn read_encrypted_response(
+        stream: &mut TcpStream,
+        cipher: &mut ControlCipher,
+    ) -> Result<Vec<u8>, AirPlayError> {
         let mut raw = Vec::new();
         loop {
             let mut len_buf = [0u8; 2];
-            self.stream.read_exact(&mut len_buf).await?;
+            stream.read_exact(&mut len_buf).await?;
             let block_len = u16::from_le_bytes(len_buf);
             let mut block = vec![0u8; block_len as usize + 16];
-            self.stream.read_exact(&mut block).await?;
-            let plain = self
-                .cipher
-                .as_mut()
-                .ok_or_else(|| AirPlayError::Rtsp("missing control cipher".into()))?
-                .decrypt_block(&block, block_len)?;
+            stream.read_exact(&mut block).await?;
+            let plain = cipher.decrypt_block(&block, block_len)?;
             raw.extend_from_slice(&plain);
 
             if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {

@@ -12,7 +12,9 @@
 - Hub 的 `command_id` 从每次启动的新随机起点递增，保持在 JSON 安全整数范围内。Bridge 对近期处理过的 ID 重放原始 `command_ack` 的 `ok` 与 `error`，重复命令不再次执行。
 - 控制端读取 `GET /api/v1/cast/devices`，通过 `POST /api/v1/cast/commands` 控制播放。请求成功返回 `{ok, command_id}`。节点返回失败时，HTTP 返回 502 与节点的失败原因。Hub 从发送阶段起等待 ACK，10 秒超时返回 504 `cast_command_timeout`。Bridge 按音箱顺序执行命令，不同音箱并行。9 秒预算从 Bridge 收到命令时起算，排队耗尽预算时直接返回失败 ACK `cast_command_timeout`。
 - AirPlay 2 命令在同一预算内完成，含音频下载与 RTSP/PTP 握手，超时返回 `airplay_command_timeout`。收到 Stop 时，Bridge 取消该音箱当前及先前排队的启动和定位重建，取消的命令返回 `airplay_start_cancelled`。
+- 中途取消或传输失败的 AirPlay RTSP 交换会关闭该连接。重新播放或定位时重新建立 RTSP 会话。
 - DLNA 启动超时返回 `dlna_start_timeout`，其他命令超时返回 `dlna_command_timeout`。渲染器确认 Play 时，Bridge 提交当前播放会话和流租约。初始 Seek 使用命令的剩余预算。Seek 超时或失败时，播放与流租约继续有效，Bridge 发出 `playing` 状态并返回失败 ACK `dlna_initial_seek_timeout` 或 `dlna_initial_seek_failed`，状态的 `error` 使用同一值。后继曲目由 Bridge 异步预载。
+- DLNA 初始 Seek 成功时，Bridge 丢弃定位前采集、尚未提交的轮询结果。Bridge 按状态快照的生成顺序合并每台设备的待发报告，迟到的旧快照不会覆盖已发布的新状态。
 
 ## 账号事件流
 
