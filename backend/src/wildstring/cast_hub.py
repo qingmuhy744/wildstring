@@ -602,12 +602,16 @@ class CastHub:
                 return
             if not any(device.get("id") == device_id for device in conn.devices):
                 return
+            queue_index = payload.get("queue_index")
             normalized = {
                 "node_id": conn.node_id,
                 "device_id": device_id,
                 "target_id": f"{conn.node_id}:{device_id}",
                 "state": state,
                 "track_id": payload.get("track_id"),
+                "queue_index": queue_index
+                if type(queue_index) is int and queue_index >= 0
+                else None,
                 "position_ms": int(payload.get("position_ms") or 0),
                 "duration_ms": payload.get("duration_ms"),
                 "volume": payload.get("volume"),

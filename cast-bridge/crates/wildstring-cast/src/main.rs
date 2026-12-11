@@ -27,7 +27,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::sync::watch;
-use tokio::time::MissedTickBehavior;
+use tokio::time::{Instant, MissedTickBehavior};
 use tracing_subscriber::EnvFilter;
 use url::Url;
 
@@ -308,6 +308,7 @@ impl CommandHandler for AppHandler {
     fn handle_command<'a>(
         &'a self,
         cmd: ServerCommand,
+        deadline: Instant,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
             if matches!(cmd.action, CommandAction::RefreshDevices) {
@@ -317,14 +318,30 @@ impl CommandHandler for AppHandler {
                     .map_err(|_| "device discovery stopped".to_string());
             }
             let msgs = if cmd.device_id.starts_with("airplay2:") {
-                self.airplay_controller.execute_command(cmd).await?
+                self.airplay_controller
+                    .execute_command_until(cmd, deadline)
+                    .await?
             } else {
-                self.dlna_controller.execute_command(cmd).await?
+                self.dlna_controller
+                    .execute_command_until(cmd, deadline)
+                    .await?
             };
+            let mut result = Ok(());
             for msg in msgs {
+                if let NodeMessage::PlaybackStateUpdate {
+                    state: cast_core::PlaybackState::Playing,
+                    device_id,
+                    error: Some(error),
+                    ..
+                } = &msg
+                {
+                    // Play succeeded even though the requested initial Seek failed.
+                    self.dlna_controller.spawn_preload(device_id.clone());
+                    result = Err(error.clone());
+                }
                 self.reports.publish(msg);
             }
-            Ok(())
+            result
         })
     }
 

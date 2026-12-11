@@ -1,11 +1,10 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket as StdUdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 use tokio::sync::{oneshot, watch};
+use tokio::task::JoinHandle;
 
 use crate::AirPlayError;
 
@@ -355,12 +354,26 @@ async fn send_stop_signaling(
     Ok(())
 }
 
+pub(crate) struct PtpWorker(pub(crate) JoinHandle<()>);
+
+impl PtpWorker {
+    pub(crate) async fn shutdown(mut self) {
+        self.0.abort();
+        let _ = (&mut self.0).await;
+    }
+}
+
+impl Drop for PtpWorker {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 pub async fn run_bmca_yield_flow(
     master_ip: IpAddr,
     priority1: u8,
     offset_tx: watch::Sender<i64>,
     clock_id_tx: oneshot::Sender<[u8; 8]>,
-    stop: Arc<AtomicBool>,
 ) -> Result<(), AirPlayError> {
     let event_socket = bind_reusable_udp(PTP_EVENT_PORT).await?;
     let general_socket = bind_reusable_udp(PTP_GENERAL_PORT).await?;
@@ -371,9 +384,6 @@ pub async fn run_bmca_yield_flow(
     let mut signaling_seq: u16 = 0;
 
     for i in 0..3 {
-        if stop.load(Ordering::Acquire) {
-            return Ok(());
-        }
         send_sync_and_followup(
             &event_socket,
             &general_socket,
@@ -410,9 +420,6 @@ pub async fn run_bmca_yield_flow(
     let bmca_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
 
     loop {
-        if stop.load(Ordering::Acquire) {
-            return Ok(());
-        }
         tokio::select! {
             _ = tokio::time::sleep_until(bmca_deadline) => break,
             res = general_socket.recv_from(&mut general_buf) => {
@@ -453,9 +460,8 @@ pub async fn run_bmca_yield_flow(
     let mut delay_req_seq: u16 = 0;
     let mut delay_resp_count: u64 = 0;
 
-    while !stop.load(Ordering::Acquire) {
+    loop {
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(250)) => {}
             res = event_socket.recv_from(&mut event_buf) => {
                 if let Ok((len, src)) = res {
                     if src.ip() != master_ip {
@@ -519,6 +525,4 @@ pub async fn run_bmca_yield_flow(
             }
         }
     }
-
-    Ok(())
 }

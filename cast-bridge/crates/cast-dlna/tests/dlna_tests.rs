@@ -24,6 +24,11 @@ use cast_dlna::{
 
 #[derive(Default)]
 struct MockRendererState {
+    stall: Option<(
+        &'static str,
+        Arc<tokio::sync::Notify>,
+        Arc<tokio::sync::Notify>,
+    )>,
     next_uri_fails: bool,
     next_uri_fault_code: Option<String>,
     pause_reports_stopped: bool,
@@ -101,6 +106,23 @@ async fn mock_soap(
         .nth(1)
         .unwrap_or("Unknown")
         .to_string();
+
+    let stall = {
+        let mut guard = state.lock().unwrap();
+        if guard
+            .stall
+            .as_ref()
+            .is_some_and(|(name, _, _)| *name == action)
+        {
+            guard.stall.take()
+        } else {
+            None
+        }
+    };
+    if let Some((_, entered, resume)) = stall {
+        entered.notify_one();
+        resume.notified().await;
+    }
 
     let mut guard = state.lock().unwrap();
     guard.calls.push((action.clone(), body.clone()));
@@ -985,6 +1007,19 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
     }
     let _ = controller.poll_states().await;
 
+    let current_uri = renderer_state.lock().unwrap().current_uri.clone();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let finish_poll = Arc::new(tokio::sync::Notify::new());
+    renderer_state.lock().unwrap().stall =
+        Some(("GetPositionInfo", entered.clone(), finish_poll.clone()));
+    let stale_poll = tokio::spawn({
+        let controller = controller.clone();
+        async move { controller.poll_states().await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
+        .await
+        .expect("poll read PLAYING and began reading position");
+
     // XiaoAi reports STOPPED and rel_time=0:00:00 right after Pause
     let paused = controller
         .execute_command(ServerCommand {
@@ -1002,6 +1037,9 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
         }
     ));
 
+    finish_poll.notify_one();
+    assert!(stale_poll.await.unwrap().is_empty());
+
     let updates = controller.poll_states().await;
     assert_eq!(updates.len(), 1);
     match &updates[0] {
@@ -1017,6 +1055,18 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
         }
         other => panic!("unexpected update {other:?}"),
     }
+
+    assert_eq!(renderer_state.lock().unwrap().current_uri, current_uri);
+    assert_eq!(
+        DlnaClient::new()
+            .http()
+            .get(current_uri)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
 
     // Resume transitions cleanly back to Playing
     let resumed = controller
@@ -1034,6 +1084,96 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
             ..
         }
     ));
+
+    mock_task.abort();
+    up_task.abort();
+}
+
+#[tokio::test]
+async fn initial_seek_timeout_keeps_playing_proxy_lease() {
+    use tokio::sync::Notify;
+    use tokio::time::{timeout, Duration, Instant};
+
+    let entered = Arc::new(Notify::new());
+    let finish_seek = Arc::new(Notify::new());
+    let renderer = Arc::new(Mutex::new(MockRendererState {
+        stall: Some(("Seek", entered.clone(), finish_seek)),
+        ..Default::default()
+    }));
+    let (controller, _, device_id, mock_task, up_task) =
+        setup_mock_controller(renderer.clone()).await;
+    let CommandAction::PlayQueue { tracks, .. } = play_fixture_tracks(&["a", "b", "a"]) else {
+        unreachable!();
+    };
+    let startup = tokio::spawn({
+        let controller = controller.clone();
+        let device_id = device_id.clone();
+        async move {
+            controller
+                .execute_command_until(
+                    ServerCommand {
+                        command_id: 1,
+                        device_id,
+                        action: CommandAction::PlayQueue {
+                            tracks,
+                            start_index: 2,
+                            position_ms: Some(5_000),
+                        },
+                    },
+                    Instant::now() + Duration::from_secs(1),
+                )
+                .await
+                .unwrap()
+        }
+    });
+    timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .unwrap();
+    let uri = renderer.lock().unwrap().current_uri.clone();
+    let reports = startup.await.unwrap();
+    assert!(
+        matches!(reports.as_slice(), [NodeMessage::PlaybackStateUpdate {
+        track_id: Some(id),
+        queue_index: Some(2),
+        position_ms: 0,
+        state: PlaybackState::Playing,
+        error: Some(error),
+        ..
+    }] if id == "a" && error == "dlna_initial_seek_timeout")
+    );
+    let http = DlnaClient::new();
+    assert_eq!(
+        http.http().get(&uri).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert!(matches!(
+        controller.poll_states().await.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            queue_index: Some(2),
+            state: PlaybackState::Playing,
+            ..
+        }]
+    ));
+    let stopped = controller
+        .execute_command(ServerCommand {
+            command_id: 2,
+            device_id,
+            action: CommandAction::Stop,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        stopped.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            queue_index: None,
+            state: PlaybackState::Stopped,
+            ..
+        }]
+    ));
+    assert_eq!(
+        http.http().get(&uri).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
 
     mock_task.abort();
     up_task.abort();
@@ -1267,8 +1407,14 @@ async fn play_queue_acks_before_starting_slow_next_track_preload() {
         fn handle_command(
             &self,
             cmd: ServerCommand,
+            deadline: tokio::time::Instant,
         ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
-            Box::pin(async move { self.0.execute_command(cmd).await.map(|_| ()) })
+            Box::pin(async move {
+                self.0
+                    .execute_command_until(cmd, deadline)
+                    .await
+                    .map(|_| ())
+            })
         }
 
         fn after_ack(&self, device_id: &str) {
