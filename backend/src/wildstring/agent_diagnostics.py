@@ -6,6 +6,7 @@ import re
 from fastapi import HTTPException
 
 from wildstring import get_app_version
+from wildstring.agent_models import input_error
 
 DEFINITIONS = {
     "get_system_status": ("读取服务版本、数据库及诊断状态", "diagnostics:read", True, {}),
@@ -135,8 +136,6 @@ def safe_code(value):
 
 
 def execute(service, actor, name, arguments):
-    from wildstring.agent_common import input_error
-
     actor.require("diagnostics:read", admin=True)
     for key, value in arguments.items():
         if key != "limit" and (

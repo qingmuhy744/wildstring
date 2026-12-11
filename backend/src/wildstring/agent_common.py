@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from wildstring.agent_diagnostics import DEFINITIONS as DIAGNOSTIC_TOOLS
-from wildstring.agent_models import SCOPES
+from wildstring.agent_models import SCOPES, AgentInputError, input_error
 
 
 def encoded(value):
@@ -25,46 +25,6 @@ def future(seconds):
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
-
-
-class AgentInputError(HTTPException):
-    def __init__(
-        self,
-        failure: ValidationError | None = None,
-        *,
-        issues: list[dict[str, str]] | None = None,
-    ):
-        super().__init__(422, "agent_invalid_input")
-        if issues is not None:
-            self.issues = [
-                {
-                    "field": str(item.get("field") or "$")[:120],
-                    "type": str(item.get("type") or "value_error")[:60],
-                    "message": str(item.get("message") or "Invalid input")[:160],
-                }
-                for item in issues[:8]
-            ]
-        elif failure is not None:
-            self.issues = [
-                {
-                    "field": ".".join(str(part) for part in issue["loc"])[:120] or "$",
-                    "type": issue["type"],
-                    "message": issue["msg"][:160],
-                }
-                for issue in failure.errors(
-                    include_url=False, include_input=False, include_context=False
-                )[:8]
-            ]
-        else:
-            self.issues = []
-
-    @classmethod
-    def from_issues(cls, issues: list[dict[str, str]]) -> AgentInputError:
-        return cls(issues=issues)
-
-
-def input_error(field: str, issue_type: str, message: str) -> AgentInputError:
-    return AgentInputError(issues=[{"field": field, "type": issue_type, "message": message}])
 
 
 def validate(model, value):
