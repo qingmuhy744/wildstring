@@ -39,7 +39,7 @@ class DirectDlnaController(
                 targetId = "$LOCAL_NODE_ID:${device.normalizedId}",
                 state = state,
                 trackId = currentTrack?.id,
-                queueIndex = currentIndex.takeIf { currentTrack != null },
+                queueIndex = currentIndex.takeIf { currentTrack != null && state != "stopped" },
                 positionMs = positionMs,
                 durationMs = durationMs ?: currentTrack?.durationMs,
                 volume = volume,
@@ -145,8 +145,12 @@ class DirectDlnaController(
         }
     }
 
-    suspend fun stop(device: DlnaDevice, offline: Boolean = false): CastPlaybackState = withContext(Dispatchers.IO) {
-        if (!offline) soap.stop(device.avTransportControlUrl)
+    suspend fun stop(
+        device: DlnaDevice,
+        offline: Boolean = false,
+        timeoutMs: Long? = null,
+    ): CastPlaybackState = withContext(Dispatchers.IO) {
+        if (!offline) soap.stop(device.avTransportControlUrl, timeoutMs)
         mutex.withLock {
             val sess = sessions.getOrPut(device.normalizedId) { DeviceSession() }
             revokeSessionTokens(sess)

@@ -2330,7 +2330,7 @@ export function Library({
                                   <button
                                     type="button"
                                     className="album-artist-link"
-                                    onClick={() => void openArtistName(name)}
+                                    onClick={() => void openArtistName(name, '', browseLibraryId)}
                                   >
                                     {name}
                                   </button>

@@ -65,6 +65,7 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
         serviceType: String,
         action: String,
         argsXml: String,
+        timeoutMs: Long? = null,
     ): Map<String, String> {
         val envelope = buildSoapEnvelope(serviceType, action, argsXml)
         val request = Request.Builder()
@@ -74,7 +75,9 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
             .post(envelope.toRequestBody("text/xml; charset=utf-8".toMediaType()))
             .build()
 
-        httpClient.newCall(request).execute().use { resp ->
+        val call = httpClient.newCall(request)
+        if (timeoutMs != null) call.timeout().timeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        call.execute().use { resp ->
             val status = resp.code
             val body = resp.body.string()
             val faultOrParsed = runCatching { parseSoapResponse(action, body) }
@@ -118,8 +121,8 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
         call(controlUrl, ST_AV_TRANSPORT, "Pause", "<InstanceID>0</InstanceID>")
     }
 
-    fun stop(controlUrl: String) {
-        call(controlUrl, ST_AV_TRANSPORT, "Stop", "<InstanceID>0</InstanceID>")
+    fun stop(controlUrl: String, timeoutMs: Long? = null) {
+        call(controlUrl, ST_AV_TRANSPORT, "Stop", "<InstanceID>0</InstanceID>", timeoutMs)
     }
 
     fun seekRelTime(controlUrl: String, positionMs: Long) {

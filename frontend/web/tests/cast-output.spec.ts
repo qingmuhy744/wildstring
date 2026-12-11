@@ -616,6 +616,9 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await expect(queue.locator('li').nth(2)).toHaveAttribute('aria-current', 'true');
     await expect(queue.locator('li').first()).not.toHaveAttribute('aria-current', 'true');
     await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    const addedTitle = localTitle === '晴天测试曲' ? '夜晚测试曲' : '晴天测试曲';
+    await catalog.getByRole('button', { name: `歌曲操作 ${addedTitle}` }).click();
+    await page.getByRole('button', { name: `将 ${addedTitle} 加入队列`, exact: true }).click();
     await trigger.click();
     await edifier.click();
     await expect
@@ -625,9 +628,18 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
         device_id: 'airplay2:edifier-s260',
         start_index: 2,
       });
+    const editedTracks = mockNode.commands.at(-1)?.tracks as { track_id: string }[];
+    expect(editedTracks.map((track) => track.track_id)).toEqual([
+      ...xiaoQueue.map((track) => track.track_id),
+      xiaoQueue[1].track_id,
+    ]);
     await local.click();
     await expect(local).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    await expect(queue.locator('li')).toHaveCount(4);
+    await expect(queue.locator('li').nth(2)).toHaveAttribute('aria-current', 'true');
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
 
     const settingsAgain = await personalSettings(page, 'playback');
     const rowOnline = settingsAgain.getByTestId(`cast-node-row-${nodeName}`);
@@ -793,8 +805,35 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   await expect(trigger).toHaveCount(0);
 
   // A appeared between the REST read and the first SSE connection.
-  snapshot = { nodes: [node], devices: [deviceA], states: {} };
+  snapshot = { nodes: [node], devices: [deviceA, deviceB], states: {} };
+  let releaseInitial!: () => void;
+  holdSnapshot = new Promise<void>((resolve) => {
+    releaseInitial = resolve;
+  });
+  const beforeOpen = restReads;
   await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+  await expect.poll(() => restReads).toBeGreaterThan(beforeOpen);
+  const sendState = (detail: CastSnapshot['states'][string]) =>
+    page.evaluate(
+      (detail) => window.dispatchEvent(new CustomEvent('test-sse-state', { detail })),
+      detail,
+    );
+  const initialState: CastSnapshot['states'][string] = {
+    node_id: node.id,
+    device_id: deviceA.id,
+    target_id: deviceA.target_id,
+    state: 'stopped',
+    track_id: null,
+    queue_index: null,
+    position_ms: 0,
+    duration_ms: null,
+    volume: 62,
+    muted: false,
+    error: null,
+  };
+  await sendState(initialState);
+  releaseInitial();
+  holdSnapshot = undefined;
   await expect(trigger).toBeVisible();
   await trigger.click();
   const popover = page.getByTestId('cast-output-popover');
@@ -809,6 +848,17 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   await first.click();
   await expect(first).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => commands.length).toBe(1);
+  await expect(popover.locator('#cast-volume-range')).toHaveValue('62');
+
+  const second = popover.getByRole('button', { name: /合成音箱 B/ });
+  await page.route('**/api/v1/tracks/missing-cast-track', (route) =>
+    route.fulfill({ status: 404, json: { detail: 'Synthetic track lookup failure' } }),
+  );
+  await sendState({ ...initialState, track_id: 'missing-cast-track', state: 'playing' });
+  await second.click();
+  await expect(popover.getByRole('alert').first()).toContainText('Synthetic track lookup failure');
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  expect(commands).toHaveLength(1);
 
   const tracks = await (await page.request.get('/api/v1/tracks')).json();
   const other = tracks.items.find((item: { title: string }) => item.title === '夜晚测试曲');
@@ -857,6 +907,14 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   await expect(fullscreen.getByRole('slider', { name: '播放进度' })).toHaveValue('97');
   await page.keyboard.press('Escape');
   await trigger.click();
+  await expect(popover.locator('#cast-volume-range')).toHaveValue('25');
+  await sendState({ ...newerState, volume: 62 });
+  await expect(popover.locator('#cast-volume-range')).toHaveValue('62');
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test-sse-devices', { detail })),
+    { ...snapshot, states: {} },
+  );
+  await expect(popover.locator('#cast-volume-range')).toHaveValue('25');
   await page.evaluate(() => window.dispatchEvent(new Event('test-sse-drop')));
   await expect(popover.getByText('实时状态重连中…')).toBeVisible();
   let releaseSnapshot!: () => void;
@@ -879,7 +937,6 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   await expect(popover.getByText('实时状态重连中…')).toHaveCount(0);
   await expect(first).toHaveCount(0);
   await expect(popover.getByRole('alert')).toContainText('投放设备已离线');
-  const second = popover.getByRole('button', { name: /合成音箱 B/ });
   await second.click();
   await expect(second).toHaveAttribute('aria-pressed', 'true');
   await expect
@@ -896,4 +953,61 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   await popover.getByRole('button', { name: '切回本机', exact: true }).click();
   await expect(trigger).toHaveCount(0);
   expect(commands).toHaveLength(2);
+
+  snapshot = { nodes: [node], devices: [deviceA], states: {} };
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test-sse-devices', { detail })),
+    snapshot,
+  );
+  await expect(trigger).toBeVisible();
+  const firstTitle = '晴天测试曲';
+  const secondTitle = other.title as string;
+  const table = page.getByRole('table', { name: '歌曲列表' });
+  const localQueueButton = page
+    .locator('.player')
+    .getByRole('button', { name: '播放队列', exact: true });
+  const rows = page.getByRole('complementary', { name: '播放队列' }).locator('li');
+  for (const [append, duplicateIndex] of [
+    [[secondTitle, firstTitle], 2],
+    [[firstTitle, secondTitle], 1],
+  ] as const) {
+    await search.fill(firstTitle);
+    await search.press('Enter');
+    await expect(table.getByRole('row')).toHaveCount(2);
+    await table.getByRole('button', { name: `播放 ${firstTitle}`, exact: true }).click();
+    await search.fill('');
+    await search.press('Enter');
+    await expect(table.getByRole('row')).toHaveCount(3);
+    for (const title of append) {
+      await table.getByRole('button', { name: `歌曲操作 ${title}` }).click();
+      await page.getByRole('button', { name: `将 ${title} 加入队列`, exact: true }).click();
+    }
+
+    const start = commands.length;
+    await trigger.click();
+    await first.click();
+    await expect.poll(() => commands.length).toBe(start + 1);
+    const forwarded = commands.at(-1)?.track_ids ?? [];
+    expect(forwarded).toHaveLength(3);
+    expect(forwarded[duplicateIndex]).toBe(forwarded[0]);
+    await page.keyboard.press('Escape');
+    await localQueueButton.click();
+    await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+    await sendState({
+      ...initialState,
+      state: 'paused',
+      track_id: forwarded[0],
+      queue_index: duplicateIndex,
+      position_ms: 7_000,
+    });
+    await expect(rows.nth(duplicateIndex)).toHaveAttribute('aria-current', 'true');
+    await localQueueButton.click();
+    await trigger.click();
+    await popover.getByRole('button', { name: /本机浏览器/ }).click();
+    await expect(trigger).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Escape');
+    await localQueueButton.click();
+    await expect(rows.nth(duplicateIndex)).toHaveAttribute('aria-current', 'true');
+    await localQueueButton.click();
+  }
 });

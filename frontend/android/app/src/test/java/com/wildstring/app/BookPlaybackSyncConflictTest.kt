@@ -15,9 +15,12 @@ import com.wildstring.app.cast.CastUiState
 import com.wildstring.app.data.*
 import com.wildstring.app.playback.CastSessionBinding
 import com.wildstring.app.playback.CastSessionPlayer
+import com.wildstring.app.playback.HeartBatch
+import com.wildstring.app.playback.heartBatch
 import com.wildstring.app.ui.BookMediaTransport
 import com.wildstring.app.ui.BookPlaybackController
 import com.wildstring.app.ui.refreshBookBar
+import com.wildstring.app.ui.restorePausedCastPosition
 import java.net.InetAddress
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -214,6 +217,23 @@ class BookPlaybackSyncConflictTest {
                     assertTrue(bookBarActive)
                     repeat(2) { bookBarActive = refreshBookBar(bookBarActive, binding, book::pause) }
                     assertTrue(bookBarActive)
+                    assertTrue(transport.isPlaying)
+                    assertTrue(book.state.value.playing)
+
+                    val heart = HeartBatch("lib-1", recommended = true)
+                    val original = handset.getMediaItemAt(0)
+                    handset.replaceMediaItem(0, original.buildUpon().setMediaMetadata(
+                        original.mediaMetadata.buildUpon().setExtras(Bundle(original.mediaMetadata.extras).apply {
+                            heart.write(this)
+                        }).build(),
+                    ).build())
+                    handset.addMediaItem(original.buildUpon().setMediaId("appended").build())
+                    assertTrue(restorePausedCastPosition(handset, original.mediaId, 1_500))
+                    assertEquals(2, handset.mediaItemCount)
+                    assertEquals(heart, handset.currentMediaItem.heartBatch())
+                    assertEquals(1_500L, handset.currentPosition)
+                    assertFalse(handset.playWhenReady)
+                    assertTrue(refreshBookBar(bookBarActive, binding, book::pause))
                     assertTrue(transport.isPlaying)
                     assertTrue(book.state.value.playing)
 
