@@ -39,7 +39,7 @@ from wildstring.library.repository import now
 from wildstring.permissions import profile_for, scopes_for
 
 BOOK_DRAFTS = {"book_curation", "book_curation_batch", "book_rule"}
-PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch"} | BOOK_DRAFTS)
+PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch", "lyrics_batch"} | BOOK_DRAFTS)
 
 
 class Core:
@@ -274,7 +274,7 @@ class Core:
         severity=None,
         index=None,
     ):
-        from wildstring.library.inspection import RULES, InspectionIndex
+        from wildstring.library.inspection import RULES, cached_inspection_index
 
         actor.require("library:read")
         if rules is not None and (not isinstance(rules, list) or set(rules) - RULES.keys()):
@@ -292,7 +292,7 @@ class Core:
             or len(set(identities)) != len(identities)
         ):
             raise HTTPException(422, "inspection_limit")
-        index = index or InspectionIndex(repository)
+        index = index or cached_inspection_index(repository)
 
         if not only_issues and severity is None:
             if identities is None:
@@ -418,7 +418,7 @@ class Core:
         }
 
     def library_summary(self, actor):
-        from wildstring.library.inspection import InspectionIndex
+        from wildstring.library.inspection import cached_inspection_index
 
         actor.require("library:read")
         repository = self.repository_for(actor)
@@ -464,7 +464,7 @@ class Core:
                 (library_id,),
             ).fetchall()
         artists_total = repository.artists(limit=1)["total"]
-        index = InspectionIndex(repository)
+        index = cached_inspection_index(repository)
         issue_counts: Counter[str] = Counter()
         for row in rows:
             findings = index.findings(
@@ -512,12 +512,53 @@ class Core:
             from wildstring.agent_curation import check
 
             return check(self, actor, kind, payload)
-        if kind in {"intake", "lyrics"}:
+        if kind in {"intake", "lyrics", "lyrics_batch"}:
             from wildstring.agent_music_drafts import check
 
             return check(self, actor, kind, payload)
         if kind == "playlist":
             body = validate(PlaylistPayload, payload)
+            if body.operation == "patch":
+                adds = body.add_track_ids or []
+                removes = body.remove_track_ids or []
+                with self.database.connect() as connection:
+                    for identity in (*adds, *removes):
+                        if (
+                            connection.execute(
+                                "SELECT 1 FROM tracks WHERE id=? AND library_visible(library_id) AND status='available'",
+                                (identity,),
+                            ).fetchone()
+                            is None
+                        ):
+                            raise HTTPException(404, "track_not_found")
+                    store = PlaylistStore(repository)
+                    record = store.get(body.playlist_id)
+                    if record["kind"] != "manual":
+                        raise HTTPException(409, "playlist_kind_immutable")
+                    if body.playlist_version != record["version"]:
+                        raise HTTPException(409, "playlist_version_conflict")
+                    physical_count = connection.execute(
+                        "SELECT count(*) FROM playlist_tracks WHERE playlist_id=?",
+                        (body.playlist_id,),
+                    ).fetchone()[0]
+                visible_ids = [
+                    track["id"] for track in store.tracks(body.playlist_id, limit=5000)["items"]
+                ]
+                visible_set = set(visible_ids)
+                if set(removes) - visible_set:
+                    raise HTTPException(404, "playlist_track_not_found")
+                effective_adds = [tid for tid in adds if tid not in visible_set]
+                effective_removes = [tid for tid in removes if tid in visible_set]
+                name_changed = body.name is not None and body.name != record["name"]
+                if not (effective_adds or effective_removes or name_changed):
+                    raise HTTPException(422, "playlist_patch_empty")
+                if physical_count - len(effective_removes) + len(effective_adds) > 5000:
+                    raise HTTPException(422, "playlist_track_limit")
+                return body.model_dump(exclude_none=True), {
+                    "name": record["name"],
+                    "track_count": len(visible_ids),
+                    "operation": "patch",
+                }
             if len(body.track_ids) != len(set(body.track_ids)):
                 raise HTTPException(422, "duplicate_track_id")
             with self.database.connect() as connection:
@@ -589,6 +630,8 @@ class Core:
         if body.kind == "cover" and set(body.payload) - {
             "suggestion_id",
             "metadata_version",
+            "source_track_id",
+            "source_metadata_version",
             "targets",
         }:
             raise HTTPException(422, "cover_snapshot_server_owned")
@@ -661,25 +704,45 @@ class Core:
             raise HTTPException(404, "draft_not_found")
         if row["kind"] == "book_rule":
             agent_book_curation.rule_library(connection, actor, row["library_id"])
+        elif row["kind"] in {"book_curation", "book_curation_batch"}:
+            agent_book_curation.require_curation_draft_access(connection, actor, row)
         return self.draft_public(row)
 
     @staticmethod
     def draft_public(row):
+        keys = set(row.keys())
         result = {
             key: row[key]
             for key in row.keys()
             if key
-            not in {"user_id", "library_id", "approved_by", "before_values", "idempotency_key"}
+            not in {
+                "user_id",
+                "library_id",
+                "approved_by",
+                "before_values",
+                "revert_values",
+                "idempotency_key",
+            }
         }
         for key in ("payload", "evidence", "result"):
             result[key] = json.loads(result[key]) if result[key] else None
         result["before"] = json.loads(row["before_values"])
+        result["revertible"] = bool(
+            row["status"] == "applied" and ("revert_values" in keys and row["revert_values"])
+        )
+        result.setdefault("reverted_at", None)
         if result["kind"] in PREVIEW_REQUIRED:
             result["preview_digest"] = digest(encoded(result["payload"]))
         return result
 
     @staticmethod
     def draft_summary(row):
+        keys = set(row.keys())
+        has_snapshot = (
+            bool(row["has_revert_snapshot"])
+            if "has_revert_snapshot" in keys
+            else ("revert_values" in keys and bool(row["revert_values"]))
+        )
         return {
             "id": row["id"],
             "kind": row["kind"],
@@ -691,23 +754,58 @@ class Core:
             "updated_at": row["updated_at"],
             "trace_id": row["trace_id"],
             "result": json.loads(row["result"]) if row["result"] else None,
+            "revertible": bool(row["status"] == "applied" and has_snapshot),
+            "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
 
     def drafts(self, actor, limit=50, offset=0, status=None, *, summary=False):
+        from wildstring.permissions import scopes_for
+
+        books_readable = int("books:read" in scopes_for(actor))
         visible = """ FROM agent_drafts WHERE user_id=? AND (
-            kind IN ('book_curation','book_curation_batch')
+            (kind IN ('book_curation','book_curation_batch') AND ?=1 AND
+                COALESCE(json_array_length(CASE WHEN agent_drafts.library_id IS NULL
+                    THEN json_extract(agent_drafts.before_values,'$.library_ids')
+                    ELSE json_array(agent_drafts.library_id) END), 0) > 0
+                AND NOT EXISTS (
+                    SELECT 1 FROM json_each(CASE WHEN agent_drafts.library_id IS NULL
+                        THEN json_extract(agent_drafts.before_values,'$.library_ids')
+                        ELSE json_array(agent_drafts.library_id) END) AS target
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM book_libraries l
+                        WHERE l.id=target.value AND (?='owner' OR l.default_access='all' OR EXISTS (
+                            SELECT 1 FROM book_library_access a
+                            WHERE a.user_id=agent_drafts.user_id AND a.library_id=l.id
+                        ))
+                    )
+                ))
             OR (kind='book_rule' AND ? IN ('owner','librarian') AND EXISTS (
                 SELECT 1 FROM book_libraries l WHERE l.id=agent_drafts.library_id AND
                 (?='owner' OR l.default_access='all' OR EXISTS (SELECT 1 FROM book_library_access a
                 WHERE a.library_id=l.id AND a.user_id=agent_drafts.user_id))))
             OR (kind='playlist' AND library_id IS NULL)
-            OR (kind!='book_rule' AND library_visible(library_id)))
+            OR (kind NOT IN ('book_curation','book_curation_batch','book_rule') AND library_visible(library_id)))
             AND status!='preview' AND (? IS NULL OR status=? OR (?='history'
-            AND status IN ('approved','applied','rejected')))"""
-        params = (actor.user_id, actor.profile, actor.profile, status, status, status)
+            AND status IN ('approved','applied','rejected','reverted')))"""
+        params = (
+            actor.user_id,
+            books_readable,
+            actor.profile,
+            actor.profile,
+            actor.profile,
+            status,
+            status,
+            status,
+        )
+        columns = (
+            "id,kind,title,status,version,approved_version,created_at,updated_at,"
+            "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot"
+            if summary
+            else "*"
+        )
         with self.database.connect() as connection:
             rows = connection.execute(
-                "SELECT *"
+                f"SELECT {columns}"
                 + visible
                 + """ ORDER BY CASE WHEN status IN ('pending','approved')
                 THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT ? OFFSET ?""",
@@ -723,7 +821,14 @@ class Core:
         if (
             existing["kind"] == "cover"
             and body.payload is not None
-            and set(body.payload) - {"suggestion_id", "metadata_version", "targets"}
+            and set(body.payload)
+            - {
+                "suggestion_id",
+                "metadata_version",
+                "source_track_id",
+                "source_metadata_version",
+                "targets",
+            }
             and body.payload != existing["payload"]
         ):
             raise HTTPException(422, "cover_snapshot_server_owned")
@@ -751,7 +856,10 @@ class Core:
                 library = agent_book_curation.rule_library(connection, actor, payload["library_id"])
                 if library["version"] != payload["version"]:
                     raise HTTPException(409, "book_rule_preview_stale")
-            if existing["status"] in {"applied", "preview"} or existing["version"] != body.version:
+            if (
+                existing["status"] in {"applied", "reverted", "preview"}
+                or existing["version"] != body.version
+            ):
                 raise HTTPException(409, "draft_version_conflict")
             connection.execute(
                 "UPDATE agent_drafts SET payload=?,before_values=?,library_id=CASE WHEN kind IN ('book_curation','book_curation_batch','book_rule') THEN ? ELSE library_id END,title=?,evidence=?,version=version+1,status='pending',approved_version=NULL,approved_by=NULL,result=NULL,updated_at=? WHERE id=?",
@@ -788,7 +896,11 @@ class Core:
                 and preview_digest != record["preview_digest"]
             ):
                 raise HTTPException(409, "draft_preview_required")
-            if record["version"] != version or record["status"] in {"applied", "preview"}:
+            if record["version"] != version or record["status"] in {
+                "applied",
+                "reverted",
+                "preview",
+            }:
                 raise HTTPException(409, "draft_version_conflict")
             stamp = now()
             connection.execute(
@@ -831,6 +943,8 @@ class Core:
                 raw = connection.execute(
                     "SELECT * FROM agent_drafts WHERE id=?", (identity,)
                 ).fetchone()
+                if record["status"] == "reverted":
+                    raise HTTPException(409, "draft_already_reverted")
                 if body.version != record["version"] or (
                     record["kind"] in BOOK_DRAFTS and raw["version"] != locked_version
                 ):
@@ -868,10 +982,15 @@ class Core:
                     or record["approved_version"] != record["version"]
                 ):
                     raise HTTPException(409, "draft_approval_required")
+                from wildstring import agent_revert
+
                 payload = record["payload"]
                 books = []
+                revert_snapshot = None
                 if record["kind"] == "playlist":
-                    result = self.apply_playlist(connection, actor, payload)
+                    result, revert_snapshot = agent_revert.apply_playlist(
+                        self, connection, actor, payload
+                    )
                 elif record["kind"] == "book_rule":
                     result = agent_book_curation.apply_rule(self, actor, connection, payload)
                 elif record["kind"] == "book_curation":
@@ -884,34 +1003,26 @@ class Core:
                 elif record["kind"] in {"cover", "metadata_batch"}:
                     from wildstring.agent_curation import apply
 
-                    result = apply(self, actor, connection, record["kind"], payload)
-                elif record["kind"] in {"intake", "lyrics"}:
+                    result, revert_snapshot = agent_revert.apply_curation(
+                        self, actor, connection, record["kind"], payload, apply
+                    )
+                elif record["kind"] in {"intake", "lyrics", "lyrics_batch"}:
                     from wildstring.agent_music_drafts import apply
 
-                    result = apply(self, actor, connection, record["kind"], payload)
+                    if record["kind"] == "lyrics":
+                        result, revert_snapshot = agent_revert.apply_lyrics(
+                            self, actor, connection, payload, apply
+                        )
+                    elif record["kind"] == "lyrics_batch":
+                        result, revert_snapshot = agent_revert.apply_lyrics_batch(
+                            self, actor, connection, payload, apply
+                        )
+                    else:
+                        result = apply(self, actor, connection, record["kind"], payload)
                 else:
-                    existing = connection.execute(
-                        "SELECT overrides FROM track_metadata WHERE track_id=?",
-                        (payload["track_id"],),
-                    ).fetchone()
-                    if existing is None:
-                        raise HTTPException(404, "track_not_found")
-                    changes = json.loads(existing["overrides"]) | payload["overrides"]
-                    update = validate(
-                        MetadataUpdate,
-                        {"version": payload["metadata_version"], "overrides": changes},
+                    result, revert_snapshot = agent_revert.apply_metadata(
+                        self, actor, connection, payload
                     )
-                    MetadataEditor(self.repository_for(actor)).save_in_transaction(
-                        connection,
-                        payload["track_id"],
-                        update,
-                        user_id=actor.user_id,
-                        source="agent_draft",
-                    )
-                    result = {
-                        "track_id": payload["track_id"],
-                        "metadata_version": update.version + 1,
-                    }
                 result["application_mode"] = "automatic" if automatic else "manual"
                 if automatic:
                     result["policy_version"] = self.application_policy(actor, connection)["version"]
@@ -951,9 +1062,17 @@ class Core:
                     if superseded:
                         result["superseded_draft_ids"] = superseded
                 stamp = now()
+                if revert_snapshot is not None:
+                    revert_snapshot["applied_at"] = stamp
                 connection.execute(
-                    "UPDATE agent_drafts SET status='applied',result=?,idempotency_key=?,updated_at=? WHERE id=?",
-                    (encoded(result), body.idempotency_key, stamp, identity),
+                    "UPDATE agent_drafts SET status='applied',result=?,idempotency_key=?,updated_at=?,revert_values=? WHERE id=?",
+                    (
+                        encoded(result),
+                        body.idempotency_key,
+                        stamp,
+                        encoded(revert_snapshot) if revert_snapshot is not None else None,
+                        identity,
+                    ),
                 )
                 self.settle_draft_notifications(connection, identity, stamp=stamp)
                 self.emit(
@@ -977,10 +1096,61 @@ class Core:
             refresh_music_tracks(self.repository_for(actor), object_ids)
         return self.draft(actor, identity)
 
+    def revert_draft(self, actor, identity, version, *, via_mcp=False):
+        from wildstring import agent_revert
+
+        return agent_revert.revert_draft(self, actor, identity, version, via_mcp=via_mcp)
+
+    def revert_drafts_batch(self, actor, draft_ids):
+        from wildstring import agent_revert
+
+        return agent_revert.revert_drafts_batch(self, actor, draft_ids)
+
     def apply_playlist(self, connection, actor, payload):
         body = validate(PlaylistPayload, payload)
         identity = body.playlist_id or uuid4().hex
         store = PlaylistStore(self.repository_for(actor))
+        if body.operation == "patch":
+            record = store._record(connection, identity, body.playlist_version, editable=True)
+            if record["kind"] != "manual":
+                raise HTTPException(409, "smart_playlist_tracks_readonly")
+            adds = body.add_track_ids or []
+            removes = body.remove_track_ids or []
+            for track_id in (*adds, *removes):
+                if (
+                    connection.execute(
+                        "SELECT 1 FROM tracks WHERE id=? AND library_visible(library_id) AND status='available'",
+                        (track_id,),
+                    ).fetchone()
+                    is None
+                ):
+                    raise HTTPException(404, "track_not_found")
+            old = connection.execute(
+                "SELECT p.track_id,library_visible(t.library_id) AND t.status='available' AS visible "
+                "FROM playlist_tracks p JOIN tracks t ON t.id=p.track_id "
+                "WHERE p.playlist_id=? ORDER BY p.position",
+                (identity,),
+            ).fetchall()
+            visible_existing = {row[0] for row in old if row[1]}
+            remove_set = set(removes)
+            if remove_set - visible_existing:
+                raise HTTPException(404, "playlist_track_not_found")
+            kept = [row[0] for row in old if not (row[1] and row[0] in remove_set)]
+            kept_set = set(kept)
+            track_ids = kept + [tid for tid in adds if tid not in kept_set]
+            if len(track_ids) > 5000:
+                raise HTTPException(422, "playlist_track_limit")
+            new_name = body.name if body.name is not None else record["name"]
+            connection.execute(
+                "UPDATE playlists SET name=?,version=version+1,updated_at=? WHERE id=?",
+                (new_name, now(), identity),
+            )
+            connection.execute("DELETE FROM playlist_tracks WHERE playlist_id=?", (identity,))
+            connection.executemany(
+                "INSERT INTO playlist_tracks VALUES (?,?,?)",
+                [(identity, track_id, index) for index, track_id in enumerate(track_ids)],
+            )
+            return {"playlist_id": identity}
         track_ids = body.track_ids
         if body.playlist_id:
             record = store._record(connection, identity, body.playlist_version, editable=True)
@@ -995,6 +1165,8 @@ class Core:
             replacements = iter(body.track_ids)
             track_ids = [row[0] if not row[1] else next(replacements, None) for row in old]
             track_ids = [track for track in track_ids if track is not None] + list(replacements)
+        if len(track_ids) > 5000:
+            raise HTTPException(422, "playlist_track_limit")
         for track_id in body.track_ids:
             if (
                 connection.execute(

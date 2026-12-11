@@ -1,5 +1,6 @@
 """Authenticated UI routes and an independently scoped tool transport."""
 
+import json
 from typing import Annotated
 from uuid import uuid4
 
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Res
 
 from wildstring.agent_book_curation import curation_job, generate, generate_rule, start_batch
 from wildstring.agent_book_models import CurateBatchRequest, GenerateBookCuration, GenerateBookRule
-from wildstring.agent_common import SCOPES, tool_definitions
+from wildstring.agent_common import SCOPES, AgentInputError, tool_definitions
 from wildstring.agent_models import (
     ApplicationPolicy,
     Apply,
@@ -18,6 +19,7 @@ from wildstring.agent_models import (
     CredentialCreate,
     DraftCreate,
     DraftPatch,
+    DraftRevertBatch,
     EndpointPolicy,
     Inspection,
     Memory,
@@ -55,6 +57,11 @@ def agent_router(service):
             service.auth.require_client(request)
         return actor
 
+    def revert_session(request: Request):
+        if request.headers.get("authorization"):
+            raise HTTPException(403, "draft_revert_session_required")
+        return session(request)
+
     def transport_actor(request: Request):
         return service.actor(request)
 
@@ -67,6 +74,7 @@ def agent_router(service):
             "features": {
                 "drafts": True,
                 "draft_accept_and_apply": True,
+                "draft_revert": True,
                 "automatic_application": True,
                 "notifications": True,
                 "telegram": True,
@@ -94,7 +102,19 @@ def agent_router(service):
         if not actor.credential_id:
             service.auth.require_client(request)
         trace_id = getattr(request.state, "trace_id", None) or uuid4().hex
-        result = service.execute_tool(actor, name, arguments)
+        try:
+            result = service.execute_tool(actor, name, arguments)
+        except AgentInputError as error:
+            if error.issues:
+                headers = {
+                    "X-Wildstring-Input-Issues": json.dumps(
+                        error.issues, ensure_ascii=True, separators=(",", ":")
+                    )
+                }
+                raise HTTPException(
+                    error.status_code, detail=error.detail, headers=headers
+                ) from None
+            raise
         service.log("agent.tool.executed", actor, trace_id=trace_id, tool=name)
         return {"result": result, "trace_id": trace_id}
 
@@ -260,9 +280,17 @@ def agent_router(service):
     def reject(identity: str, body: Version, actor: Annotated[object, Depends(session)]):
         return service.approve_draft(actor, identity, body.version, reject=True)
 
+    @router.post("/drafts/revert-batch")
+    def revert_batch(body: DraftRevertBatch, actor: Annotated[object, Depends(revert_session)]):
+        return service.revert_drafts_batch(actor, body.draft_ids)
+
     @router.post("/drafts/{identity}/apply")
     def apply(identity: str, body: Apply, actor: Annotated[object, Depends(session)]):
         return service.apply_draft(actor, identity, body)
+
+    @router.post("/drafts/{identity}/revert")
+    def revert(identity: str, body: Version, actor: Annotated[object, Depends(revert_session)]):
+        return service.revert_draft(actor, identity, body.version)
 
     @router.get("/notifications")
     def notifications(

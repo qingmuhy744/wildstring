@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.0-alpha.7](docs/releases/v0.9.0-alpha.7.md)** · Enhances MCP tools and OAuth 2.1 cloud client compatibility (relaxed parameter limits, inline server icons, summary list slimming, and new library summary, playlist, and draft rejection tools), settles draft notifications automatically, improves Android offline/cache buffering, background/notification resume, and grouped book details, and archives the native macOS and iOS clients; distributed only on the Pre-release channel without affecting stable updates.
+- **Pre-release [v0.9.0-alpha.9](docs/releases/v0.9.0-alpha.9.md)** · Upgrades the database to schema 71 with atomic draft revert and one-click undo (single, batch, `lyrics_batch`, and gated MCP `revert_draft`) across notifications and the curation workbench, adds incremental playlist `patch` drafts, SQL-fingerprinted inspection caching, manual-only `lyrics_batch`, and same-album cover reuse, hardens cross-library undo, cover snapshot retention, lyric draft version guards, and excerpt exposure, and adds Android bookshelf series grouping, series autoplay, and draft revert support; distributed only on the Pre-release channel without affecting stable updates.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 

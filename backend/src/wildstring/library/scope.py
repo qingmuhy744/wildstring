@@ -87,6 +87,7 @@ def object_library(connection, identity):
         "SELECT library_id FROM lyric_scan_batches WHERE id=?",
         "SELECT library_id FROM library_trash WHERE id=?",
         "SELECT t.library_id FROM lyric_lookup_jobs j JOIN tracks t ON t.id=j.track_id WHERE j.id=?",
+        "SELECT t.library_id FROM lyric_candidates c JOIN tracks t ON t.id=c.track_id WHERE c.id=?",
     ):
         row = connection.execute(query, (identity,)).fetchone()
         if row:
@@ -159,15 +160,21 @@ def references(arguments):
         if not isinstance(value, dict):
             return
         for key, item in value.items():
-            if key in {"track_id", "album_id"} and isinstance(item, str):
-                identities.append(("id" if key == "track_id" else key, item))
+            if key in {"track_id", "album_id", "source_track_id"} and isinstance(item, str):
+                identities.append(("album_id" if key == "album_id" else "id", item))
             elif key == "track_ids" and isinstance(item, list):
                 identities.extend(
                     ("id", identity) for identity in item if isinstance(identity, str)
                 )
-            elif key in {"draft_id", "task_id", "item_id", "identity", "id"} and isinstance(
-                item, str
-            ):
+            elif key in {
+                "draft_id",
+                "task_id",
+                "item_id",
+                "identity",
+                "id",
+                "candidate_id",
+                "scan_id",
+            } and isinstance(item, str):
                 objects.append(item)
             elif isinstance(item, (dict, list)):
                 collect(item)

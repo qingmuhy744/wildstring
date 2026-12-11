@@ -15,9 +15,9 @@
 - **曲库与专辑检索（`library:read`）**：`list_music_libraries`（列出可访问音乐库及曲目/专辑计数，不含路径）, `get_library_summary`（快速聚合健康概览与结构规则计数，不扫磁盘歌词）, `search_tracks`（支持 `q`、`album_id`、`artist_id`、`missing_cover`、`missing_release_date`）, `search_albums`（支持 `q`、`artist_id`、`missing_cover`、`missing_release_date`）, `search_artists`, `get_track`, `get_album_tracks`, `get_inspection_rules`, `inspect_library`（支持 `only_issues`、`severity`、`rules`、`album_id`）, `get_lyrics_quality`, `get_loudness`
 - **书架（`library:read` / `library:manage`）**：`list_book_libraries`、`list_books`、`get_book_detail`、`list_book_skipped_files`。书架工具使用独立书库授权，筛选参数是 `book_library_id`。所有者和曲库管理员可为待确认文件工具授权 `library:manage`；音乐管理工具仍按各自的角色校验。详见[书架契约](bookshelf.md#ai-书目整理)。
 - **个人曲库与响度偏好（`personal:read` / `personal:write`）**：`get_personal_library {kind:playlists|favorites|history}`, `get_playlist`（单歌单详情含 `version`、`kind` 与分页曲目）, `get_gain_settings`, `set_gain_settings`, `adjust_gain`
-- **整理草案与策略（`drafts:write` / `drafts:apply`）**：`get_application_policy`, `create_draft`, `get_draft`, `list_drafts`（默认 `summary=true` 仅返回摘要，省略 `payload` 与 `before`）, `reject_draft`, `apply_draft`
+- **整理草案与策略（`drafts:write` / `drafts:apply`）**：`get_application_policy`, `create_draft`, `get_draft`, `list_drafts`（默认 `summary=true` 仅返回摘要，省略 `payload` 与 `before`）, `reject_draft`, `apply_draft`, `revert_draft`（仅限显式白名单内的 7 天内本人可逆非歌词单/批量元数据、封面与歌单草案：`metadata`、`metadata_batch`、`cover`、`playlist`，底层私有快照永不出网）
 - **曲库管理、导入、封面与歌词候选（`library:manage`，仅所有者/管理员）**：`get_metadata_suggestions`, `request_metadata_refresh`（同时产生元数据与封面候选）, `get_album_release_lock`, `set_album_release_lock`, `clear_album_release_lock`, `get_cover_candidates`, `get_cover_preview`, `get_import_settings`, `set_import_settings`, `discover_imports`, `list_intake_items`, `get_intake_item`, `submit_library_task`, `list_library_tasks`, `get_library_task`, `get_lyric_candidates`, `request_lyrics_lookup`, `get_lyric_scan_settings`, `set_lyric_scan_settings`, `submit_lyric_scan`, `list_lyric_scans`, `get_lyric_scan`, `control_lyric_scan`, `request_loudness_analysis`
-- **巡检任务与站内通知（`tasks:write` / `notifications:read`）**：`submit_inspection`, `get_task`（支持 `result_offset`、`limit`、`group_by_issue`、`issue`、`only_issues`）, `list_tasks`（默认 `summary=true` 仅返回状态与 `counts`）, `cancel_task`, `resume_task`, `list_notifications`
+- **巡检任务与站内通知（`tasks:write` / `notifications:read`）**：`submit_inspection`（支持 `scope: recent|library`）, `get_task`（支持 `result_offset`、`limit`、`group_by_issue`、`issue`、`only_issues`）, `list_tasks`（默认 `summary=true` 仅返回状态与 `counts`）, `cancel_task`, `resume_task`, `list_notifications`
 - **受控联网检索（`web:search`）**：`get_search_settings`, `search_web`, `read_webpage`（仅读取最近 24 小时检索返回的 `source_id`，不接受任意 URL）
 - **系统诊断（`diagnostics:read`，管理员专属）**：`get_system_status`, `search_log_events`, `get_operation_trace`, `get_task_diagnostics`, `test_external_services`
 
@@ -25,23 +25,24 @@
 
 ## 草案
 
-`GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[]}`；`GET /drafts/{id}`。支持 7 种草案类型（`kind`）：
+`GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[]}`；`GET /drafts/{id}`。支持 8 种草案类型（`kind`）：
 
-- `playlist`：歌单创建或追加（`{name,track_ids:[真实ID],playlist_id?,playlist_version?}`）
+- `playlist`：歌单创建、全量替换（`{name,track_ids:[真实ID],playlist_id?,playlist_version?}`）或增量编辑（`{operation:"patch",playlist_id,playlist_version,add_track_ids?,remove_track_ids?,name?}`）
 - `metadata`：单曲元数据覆盖（`{track_id,metadata_version,overrides}`）
 - `metadata_batch`：专辑/多曲原子批量元数据修改
-- `cover`：固定封面候选快照草案
+- `cover`：固定封面候选快照草案（`{suggestion_id,metadata_version,targets?}`），或同专辑已有封面曲目复用草案（`{source_track_id,source_metadata_version,targets}`）
 - `intake`：待整理导入项修复草案（`{item_id,version,overrides}`）
-- `lyrics`：歌词候选选用草案（`{candidate_id,...}`）
+- `lyrics`：单曲歌词候选选用草案（`{candidate_id,...}`）
+- `lyrics_batch`：基于已有 `lyric_scan` 就绪条目的同库批量歌词草案（`{scan_id,items:[{item_id,candidate_id,offset_ms?}]}`，1–50 首；固定人工确认并校验 `preview_digest`，单事务原子应用与整批撤销，不加入自动整理授权，不可经 MCP `revert_draft` 撤销）
 - `book_curation`：书目元数据、章节批量变更及待确认文本处置。支持 `books:write` 的账号可操作自己的草案，与当前音乐库无关。
 
-草案字段：`id,kind,title,payload,evidence,status:pending|approved|applied|rejected,version,approved_version,created_at,updated_at,result,trace_id`。`result` 为对象或 null；客户端必须接受显式 null。列表待处理（pending/approved）优先，其余按 updated_at 倒序；按 status 过滤时也按最近处理时间排列。Android 默认待处理视图，已应用/已拒绝自动进入处理记录；Web 既有已应用/已拒绝视图保留。共享曲库修改（元数据、封面、歌词、导入项）仅管理员可创建和应用。证据为 `{source,summary,url?}`，最多 20 项。来源链接须为 HTTPS，空串和纯空白按未提供处理。`book_curation` 的 payload 仅接受 `book_id`、`state_digest`、`metadata`、`chapters`、`skipped_files`，其中两份列表传 null 按空列表处理。元数据更新合并既有人工覆盖，不清空无关修改。
+草案字段：`id,kind,title,payload,evidence,status:pending|approved|applied|rejected|reverted,version,approved_version,created_at,updated_at,reverted_at,revertible,result,trace_id`。`revert_values` 私有回滚快照仅存服务端内部，绝不进入公开投影或 MCP 输出。`result` 为对象或 null；客户端必须接受显式 null。列表待处理（pending/approved）优先，其余按 updated_at 倒序；按 status 过滤时也按最近处理时间排列（`status=history` 包含 `approved|applied|rejected|reverted`）。Android 默认待处理视图，已应用/已拒绝/已撤销自动进入处理记录（只读展示）；Web 在手动审核模式下默认待确认，在自动整理模式下默认进入处理记录（若有待确认项则显示待确认数量并可一键切换），保留已应用/已拒绝/已撤销视图。共享曲库修改（元数据、封面、歌词、导入项）仅管理员可创建和应用。证据为 `{source,summary,url?}`，最多 20 项。来源链接须为 HTTPS，空串和纯空白按未提供处理。`book_curation` 的 payload 仅接受 `book_id`、`state_digest`、`metadata`、`chapters`、`skipped_files`，其中两份列表传 null 按空列表处理。元数据更新合并既有人工覆盖，不清空无关修改。
 
-`PATCH /drafts/{id} {version,title?,payload?,evidence?}` 修改后回到 pending 并清除批准；已应用不可修改。`POST /drafts/{id}/approve {version}` 只能从站内 Cookie 批准当前具体版本；`POST /drafts/{id}/reject {version}`；`POST /drafts/{id}/apply {version,idempotency_key}` 返回草案（result 包含 playlist_id 或 track_id）。重复同幂等键返回原结果；其他对象版本过期 409。应用、审计、事件、站内通知一个事务。书目草案结果提供 `book_id` 和 `library_id`，批准或通过 `/accept` 接受时须传回 `preview_digest`。单书 AI 整理入口提交的草案先保留为待确认。同一用户针对同一 `book_id` 成功应用一份 `book_curation` 草案后，同事务将本人其它 `state_digest` 已过期的 `pending`/`approved` 书目草案自动归档为 `rejected`（`result` 含 `superseded_by` 与 `reason:"book_state_changed"`），将其未读 `draft.pending` 通知标为已读，并在存在归档项时于已应用草案 `result` 返回 `superseded_draft_ids`；手工修改书目等外部变更导致的过期仍返回 409 `book_curation_conflict`。
+`PATCH /drafts/{id} {version,title?,payload?,evidence?}` 修改后回到 pending 并清除批准；已应用或已撤销不可修改。`POST /drafts/{id}/approve {version}` 只能从站内 Cookie 批准当前具体版本；`POST /drafts/{id}/reject {version}`；`POST /drafts/{id}/apply {version,idempotency_key}` 返回草案（result 包含 playlist_id 或 track_id）。重复同幂等键返回原结果；其他对象版本过期 409，`reverted` 终态不可再次应用（返回 409 `draft_already_reverted`）。应用、审计、事件、站内通知一个事务。仅站内 Cookie 会话支持 `POST /drafts/{id}/revert {version}` 与 `POST /drafts/revert-batch {draft_ids}`（1–50 项，单事务逆序全成全败），覆盖 `metadata`、`metadata_batch`（含连带 `cover` 子草案）、`cover`、`lyrics`、`lyrics_batch`（任一目标音频变化返回 `409 lyrics_file_changed`）与 `playlist`；任意目标版本漂移返回 `409 {"code":"draft_revert_conflict","conflicts":[...]}`，旧封面缓存缺失返回 `409 cover_snapshot_unavailable`，`intake` / `book_*` 显式不可撤销（`409 draft_not_revertible`）；成功后草案进入 `reverted` 终态并记录 `revert` 审计与 `draft.reverted` 通知。书目草案结果提供 `book_id` 和 `library_id`，批准或通过 `/accept` 接受时须传回 `preview_digest`。单书 AI 整理入口提交的草案先保留为待确认。同一用户针对同一 `book_id` 成功应用一份 `book_curation` 草案后，同事务将本人其它 `state_digest` 已过期的 `pending`/`approved` 书目草案自动归档为 `rejected`（`result` 含 `superseded_by` 与 `reason:"book_state_changed"`），将其未读 `draft.pending` 通知标为已读，并在存在归档项时于已应用草案 `result` 返回 `superseded_draft_ids`；手工修改书目等外部变更导致的过期仍返回 409 `book_curation_conflict`。
 
 ## 通知
 
-`GET /notifications?limit=&offset=&cursor=` 返回 `{items,total,limit,offset,next_cursor,unread_count,high_watermark}`。`cursor` 是上次响应的 next_cursor；全量首次不传，增量按收件箱变更序列递增返回，包含跨设备已读变化及草案状态更新。游标过期 410 `notification_cursor_expired`，应全量重拉。item：`id,event_id,event_type,title,summary,severity:info|warning|error,task_id,draft_id,draft_status,trace_id,created_at,read_at,version,detail_route`（关联草案时 `draft_status` 为 `pending|approved|applied|rejected`，否则为 `null`）。
+`GET /notifications?limit=&offset=&cursor=` 返回 `{items,total,limit,offset,next_cursor,unread_count,high_watermark}`。`cursor` 是上次响应的 next_cursor；全量首次不传，增量按收件箱变更序列递增返回，包含跨设备已读变化及草案状态更新。游标过期 410 `notification_cursor_expired`，应全量重拉。item：`id,event_id,event_type,title,summary,severity:info|warning|error,task_id,draft_id,draft_status,draft_version,draft_kind,draft_revertible,trace_id,created_at,read_at,version,detail_route`（关联草案时 `draft_status` 为 `pending|approved|applied|rejected|reverted`，否则为 `null`；`draft_revertible` 仅当 `draft_status='applied'` 且存在服务端回滚快照时为 `true`）。
 
 Web／Android 默认仅显示未读通知，已读通知保留在「已读记录」，不删除事件或草案依据。读取列表不标已读。在站内通过 `/accept`、`/apply` 或 `/reject` 处理草案后，同事务自动将该草案的未读 `draft.pending` 通知标为已读并推进变更序列；站内手动应用产生的 `draft.applied` 在收件箱中初始即记为已读（保留在已读记录与全部通知），仅策略自动应用或凭据触发的 `draft.applied` 维持未读提醒。`POST /notifications/read {ids:[…]}` 只处理本人消息；`POST /notifications/read-all {high_watermark}` 仅已拉取快照内消息。`GET /notification-preferences` 和 `PUT /notification-preferences {telegram_enabled:false,event_types:[],min_severity:info,quiet_start:null,quiet_end:null,timezone:Asia/Shanghai}`。站内不关闭。`GET /deliveries`；`POST /deliveries/{id}/retry {acknowledge_unknown:true?}`，unknown 必须明确确认。投递字段 `id,event_id,target_id,status,attempt,next_attempt_at,error_code,message_id,trace_id`。
 
@@ -89,7 +90,7 @@ Web／Android 默认仅显示未读通知，已读通知保留在「已读记录
 
 ## 安全和运行边界
 
-共享曲库只有一份，个人对象全部用户隔离；角色和 enabled 在每个调用及后台批次重新检查。外部输出仅业务投影，无绝对路径、密钥、歌词或音频。模型/Telegram 明确启用后才调用。Telegram 已确认 sent 不重发；响应丢失记 unknown，不自动重试。真实服务验证与合成自动化结果分别记录。
+共享曲库只有一份，个人对象全部用户隔离；角色和 enabled 在每个调用及后台批次重新检查。外部输出仅业务投影，无绝对路径、密钥、原始音频或服务端内部撤销快照（`revert_values`）；歌词内容与有界摘录允许按需读取用于质量核对。模型/Telegram 明确启用后才调用。Telegram 已确认 sent 不重发；响应丢失记 unknown，不自动重试。真实服务验证与合成自动化结果分别记录。
 
 ## 0.5.0 助手扩展
 

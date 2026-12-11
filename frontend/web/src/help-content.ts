@@ -270,6 +270,9 @@ export const stateHelp: Record<string, string> = {
   get applied() {
     return i18n.t('helpContent.state_applied');
   },
+  get reverted() {
+    return i18n.t('helpContent.state_reverted');
+  },
   get partial() {
     return i18n.t('helpContent.state_partial');
   },

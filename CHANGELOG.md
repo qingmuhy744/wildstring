@@ -4,6 +4,17 @@
 
 ## [未发布]
 
+## [0.9.0-alpha.9]
+
+- **草案原子撤销与一键撤回体系（PR #260）**：服务端升至 schema 71，为 `agent_drafts` 引入 `reverted` 终态、`reverted_at` 与仅服务端可读的 `revert_values` 回滚快照；新增单条撤销（`POST /api/v1/agent/drafts/{id}/revert`）、同事务原子批量撤销（`POST /api/v1/agent/drafts/revert-batch`）与受限 MCP 工具 `revert_draft`（校验 `drafts:apply`、管理员权限、限时窗口与 `MCP_REVERTIBLE_KINDS` 白名单）；Web 通知中心与整理工作台接入一键撤销、批量合并撤销（按 `trace_id` 聚合）及结构化 `409` 冲突提示，并在自动应用模式下默认进入整理历史视图；Android 草案详情同步补齐撤销展示与操作入口。
+- **撤销／封面／歌词安全加固、增量歌单与巡检缓存（PR #261）**：修复跨曲库场景下 Web 撤销查询越界、上传／侧车封面原图快照清理竞态以及单曲歌词应用绕过版本守卫与缺失 `candidate_id` 作用域校验问题；在策略与契约上对齐 MCP 歌词有界摘录（保留绝对路径、密钥与回滚快照严禁出网）；为 `playlist` 草案新增 `operation: "patch"` 增量增删改名而不破坏不可见曲目，并为全库巡检接入基于 SQL 指纹的 `InspectionIndex` LRU 缓存、`submit_inspection.scope`、`list_drafts(summary=true)` 列投影、HTTP/stdio `422 issues` 透传与 `inspect-library` MCP Prompt。
+- **批量歌词整理（`lyrics_batch`）与同专辑封面复用（PR #262）**：新增仅支持人工审阅确认（显式排除出自动应用策略、强制 `preview_digest` 与事务级版本守卫、仅限会话撤销并还原 `lyric_scan_items` 状态）的 `lyrics_batch` 批量歌词草案（1–50 首）；为 `cover` 草案新增同专辑封面复用模式（`source_track_id` + `source_metadata_version` + `targets`，通过 `TrackAssets.raw_cover()` 读取原图而不回退兄弟曲目）及 Web/Android 预览、差异列表与二次撤销确认界面。
+- **Android 书架系列分组、连播与模拟器断网恢复修复（PR #256 / #259 / #264）**：Android 书架接入多卷系列自动分组折叠、系列内连续播放与书目 AI 整理草案护栏，仓库补充 GitHub Issue 结构化分类模板；修复 `ArtworkNetworkTest` 禁网测试在 `mobile_data=null` 与 API 35 模拟器上未能恢复系统网络连接并重新关联 `AndroidWifi`，避免影响后续实机后端集成测试。
+
+## [0.9.0-alpha.8]
+
+- 标签已创建，Android 模拟器第 1 分片中因 `ArtworkNetworkTest` 禁网后未等待并恢复 Wi-Fi 重连，阻断同分片 `PlaybackIndicatorRealBackendTest` 与 `RecommendationRealBackendTest` 连接测试，未发布产物。功能由 [0.9.0-alpha.9](docs/releases/v0.9.0-alpha.9.md) 承接。
+
 ## [0.9.0-alpha.7]
 
 - **MCP 协议增强、OAuth 2.1 兼容性修复与服务端图标（PR #257）**：放宽 OAuth 2.1 `state`（4096 字符）与 `scope`（2048 字符）上限以适配 Gemini 等云端 MCP 客户端长授权请求；MCP `initialize` 响应的 `serverInfo.icons` 下发与网页 favicon 一致的 `64×64` PNG 及矢量 SVG 内联图标；`list_tasks` 与 `list_drafts` 默认返回轻量摘要并支持全量按需展开，`get_task` 与 `inspect_library` 支持问题分页与过滤，新增 `get_library_summary`、`list_music_libraries`、`get_playlist` 与 `reject_draft`，`search_tracks` / `search_albums` 支持按专辑、艺人及缺失封面/年份筛选；MCP 工具调用在 `422` 校验失败时透传结构化 `issues` 明细，并补充后续草案原子撤销与一键撤回方案说明。

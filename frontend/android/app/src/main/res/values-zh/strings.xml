@@ -735,6 +735,7 @@
     <string name="agent_ws_draft_status_approved">已批准，尚未应用</string>
     <string name="agent_ws_draft_status_pending">待确认</string>
     <string name="agent_ws_draft_status_rejected">已拒绝</string>
+    <string name="agent_ws_draft_status_reverted">已撤销</string>
     <string name="agent_ws_draft_version_hint">版本 %1$d · 导入仅复制；资料与歌词更新保存在应用内，不写回音乐文件。</string>
     <string name="agent_ws_drafts_hint">已应用、已拒绝的草案自动收进处理记录，按最近处理时间排列，差异与依据保留。</string>
     <string name="agent_ws_drafts_tab_history">处理记录 · %1$d</string>
@@ -758,6 +759,7 @@
     <string name="agent_ws_enabled">已启用</string>
     <string name="agent_ws_event_draft_applied">草案已应用</string>
     <string name="agent_ws_event_draft_pending">草案待确认</string>
+    <string name="agent_ws_event_draft_reverted">草案已撤销</string>
     <string name="agent_ws_event_task_completed">巡检完成</string>
     <string name="agent_ws_event_task_failed">失败</string>
     <string name="agent_ws_event_task_partial">部分完成</string>
@@ -766,6 +768,7 @@
     <string name="agent_ws_every_n_hours">每 %1$d 小时 · %2$s</string>
     <string name="agent_ws_evidence_format">%1$s · %2$s</string>
     <string name="agent_ws_expand_curation">整理方式</string>
+    <string name="agent_ws_field_add_track_ids">将新增的歌曲</string>
     <string name="agent_ws_field_album">专辑</string>
     <string name="agent_ws_field_album_artists">专辑艺人</string>
     <string name="agent_ws_field_arrangers">编曲</string>
@@ -777,6 +780,7 @@
     <string name="agent_ws_field_key_value">%1$s：%2$s</string>
     <string name="agent_ws_field_lyricists">作词</string>
     <string name="agent_ws_field_name">歌单名</string>
+    <string name="agent_ws_field_remove_track_ids">将移出的歌曲</string>
     <string name="agent_ws_field_title">歌名</string>
     <string name="agent_ws_field_track_ids">歌曲</string>
     <string name="agent_ws_field_track_number">曲号</string>
@@ -1800,6 +1804,7 @@
     <string name="agent_ws_notice_title_lyric_album_done">专辑歌词扫描已完成</string>
     <string name="agent_ws_notice_title_curation_draft_pending">曲库整理草案待确认</string>
     <string name="agent_ws_notice_title_curation_auto_applied">曲库整理已自动应用</string>
+    <string name="agent_ws_notice_title_draft_reverted">草案已撤销</string>
     <string name="agent_ws_notice_title_policy_updated">整理结果的自动处理方式已更新</string>
     <string name="agent_ws_notice_title_inspection_done">曲库巡检已完成</string>
     <string name="agent_ws_notice_title_inspection_partial">曲库巡检未完全完成</string>
@@ -2069,6 +2074,7 @@
     <string name="agent_ws_draft_kind_metadata_batch">批量元数据</string>
     <string name="agent_ws_draft_kind_cover">封面候选</string>
     <string name="agent_ws_draft_kind_lyrics">歌词校对</string>
+    <string name="agent_ws_draft_kind_lyrics_batch">批量歌词</string>
     <string name="agent_ws_draft_kind_intake">入库整理</string>
     <string name="agent_ws_book_curation_changes">待修改：元数据 %1$d 项 · 章节 %2$d 条 · 待确认文件 %3$d 个</string>
     <string name="agent_ws_book_batch_count">涉及 %1$d 本书</string>

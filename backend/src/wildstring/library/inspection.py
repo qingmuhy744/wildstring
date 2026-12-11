@@ -2,7 +2,8 @@
 
 import json
 import re
-from collections import defaultdict
+import threading
+from collections import OrderedDict, defaultdict
 from typing import Literal
 
 from wildstring.library.metadata import normalize
@@ -195,3 +196,45 @@ class InspectionIndex:
                 album_key=re.sub(r"[^\w]+", "", normalize(row["album"] or ""), flags=re.UNICODE),
             )
         return findings
+
+
+_INDEX_CACHE_MAX = 8
+_INDEX_CACHE: OrderedDict[tuple[str, str | None, bool], tuple[tuple, InspectionIndex]] = (
+    OrderedDict()
+)
+_INDEX_CACHE_LOCK = threading.Lock()
+
+
+def library_fingerprint(repository) -> tuple:
+    with repository.database.connect() as db:
+        row = db.execute(
+            "SELECT count(*), coalesce(sum(m.version), 0), coalesce(sum(t.mtime_ns), 0), "
+            "coalesce(sum(t.has_cover), 0), coalesce(max(t.seen_run), ''), "
+            "coalesce(max(t.rowid), 0), coalesce(sum(t.rowid), 0) "
+            "FROM tracks t JOIN track_metadata m ON m.track_id = t.id "
+            "WHERE t.library_id = ? AND t.status = 'available'",
+            (repository.library_id(),),
+        ).fetchone()
+    return tuple(row) if row else (0, 0, 0, 0, "", 0, 0)
+
+
+def cached_inspection_index(repository, *, full_library: bool = False) -> InspectionIndex:
+    key = (str(repository.database.path), repository.library_id(), bool(full_library))
+    fp = library_fingerprint(repository)
+    with _INDEX_CACHE_LOCK:
+        cached = _INDEX_CACHE.get(key)
+        if cached is not None and cached[0] == fp:
+            _INDEX_CACHE.move_to_end(key)
+            return cached[1]
+    built = InspectionIndex(repository, full_library=full_library)
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE[key] = (fp, built)
+        _INDEX_CACHE.move_to_end(key)
+        while len(_INDEX_CACHE) > _INDEX_CACHE_MAX:
+            _INDEX_CACHE.popitem(last=False)
+    return built
+
+
+def clear_inspection_cache() -> None:
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE.clear()

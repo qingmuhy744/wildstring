@@ -576,6 +576,35 @@ def test_restart_leases_preserve_checkpoint_and_model_unknown_is_not_retried(age
     result = service.task(actor, unknown["id"])
     assert result["status"] == "paused_budget" and result["error_code"] == "model_outcome_unknown"
 
+    # Expired cancel_requested leases settle directly to cancelled instead of queued/paused_budget.
+    rules_cancelled = post(client, "/tasks", {})
+    assert service.claim_task() is not None
+    post(client, f"/tasks/{rules_cancelled['id']}/cancel", {})
+    with service.database.connect(write=True) as connection:
+        connection.execute(
+            "UPDATE agent_tasks SET lease_until='2000-01-01' WHERE id=?",
+            (rules_cancelled["id"],),
+        )
+    assert service.claim_task() is None
+    rules_settled = service.task(actor, rules_cancelled["id"])
+    assert rules_settled["status"] == "cancelled" and rules_settled["error_code"] is None
+
+    model_cancelled = post(client, "/tasks", {})
+    claimed_model = service.claim_task()
+    service.checkpoint_task(claimed_model, 0, [], {}, stage="model_call")
+    post(client, f"/tasks/{model_cancelled['id']}/cancel", {})
+    with service.database.connect(write=True) as connection:
+        connection.execute(
+            "UPDATE agent_tasks SET lease_until='2000-01-01' WHERE id=?",
+            (model_cancelled["id"],),
+        )
+    assert service.claim_task() is None
+    model_settled = service.task(actor, model_cancelled["id"])
+    assert (
+        model_settled["status"] == "cancelled"
+        and model_settled["error_code"] == "model_outcome_unknown"
+    )
+
 
 def test_inspection_scopes_use_ingest_order_and_resume_the_original_library(
     agent, settings, monkeypatch

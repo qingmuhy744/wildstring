@@ -399,6 +399,7 @@ internal class BookSync(
             val fresh = repository.api().bookProgress(id, kind, RequestOwner(profile))
             version = fresh.version
             val pending = localStored?.pendingPayload
+            var preservePending = false
             val effective = if (pending != null && localStored.baseVersion == fresh.version) {
                 try {
                     val push = pending.deepCopy().apply {
@@ -410,16 +411,31 @@ internal class BookSync(
                     }
                     repository.api().saveBookProgress(id, kind, push, RequestOwner(profile)).also {
                         version = it.version
+                        conflict = false
                     }
                 } catch (_: IOException) {
-                    fresh
-                } catch (_: HttpException) {
-                    fresh
+                    preservePending = true
+                    localStored.checkpoint ?: fresh
+                } catch (cause: HttpException) {
+                    when {
+                        cause.code() == 409 -> {
+                            blocked = true
+                            conflict = true
+                            repository.bookSyncConflict.value = id
+                            preservePending = true
+                            localStored.checkpoint ?: fresh
+                        }
+                        cause.code() == 408 || cause.code() == 429 || cause.code() >= 500 -> {
+                            preservePending = true
+                            localStored.checkpoint ?: fresh
+                        }
+                        else -> fresh
+                    }
                 }
             } else {
                 fresh
             }
-            if (owner != null) {
+            if (owner != null && !preservePending) {
                 repository.database.books().saveProgress(
                     BookProgressSyncEntity(owner, id, kind, gson.toJson(StoredProgress(checkpoint = effective))),
                 )

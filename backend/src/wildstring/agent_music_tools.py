@@ -90,6 +90,8 @@ def execute(service, actor, name, arguments):
         )
     if name == "reject_draft":
         return service.approve_draft(actor, body.draft_id, body.version, reject=True)
+    if name == "revert_draft":
+        return service.revert_draft(actor, body.draft_id, body.version, via_mcp=True)
     if name == "list_tasks":
         return service.tasks(actor, limit=body.limit, offset=body.offset, summary=body.summary)
     if name == "get_task":

@@ -99,7 +99,7 @@ private fun JsonObject.showTrace(): Boolean {
     }
 }
 private fun taskLabel(status: String): String = mapOf("queued" to AppLanguage.string(R.string.agent_ws_task_status_queued), "running" to AppLanguage.string(R.string.agent_ws_task_status_running), "retry_wait" to AppLanguage.string(R.string.agent_ws_task_status_retry_wait), "paused_authorization" to AppLanguage.string(R.string.agent_ws_task_status_paused_authorization), "paused_budget" to AppLanguage.string(R.string.agent_ws_task_status_paused_budget), "cancel_requested" to AppLanguage.string(R.string.agent_ws_task_status_cancel_requested), "cancelled" to AppLanguage.string(R.string.agent_ws_task_status_cancelled), "succeeded" to AppLanguage.string(R.string.agent_ws_task_status_succeeded), "partial" to AppLanguage.string(R.string.agent_ws_task_status_partial), "failed" to AppLanguage.string(R.string.agent_ws_task_status_failed), "interrupted" to AppLanguage.string(R.string.agent_ws_task_status_interrupted))[status] ?: status
-private fun draftLabel(status: String): String = mapOf("pending" to AppLanguage.string(R.string.agent_ws_draft_status_pending), "approved" to AppLanguage.string(R.string.agent_ws_draft_status_approved), "applied" to AppLanguage.string(R.string.agent_ws_draft_status_applied), "rejected" to AppLanguage.string(R.string.agent_ws_draft_status_rejected))[status] ?: status
+private fun draftLabel(status: String): String = mapOf("pending" to AppLanguage.string(R.string.agent_ws_draft_status_pending), "approved" to AppLanguage.string(R.string.agent_ws_draft_status_approved), "applied" to AppLanguage.string(R.string.agent_ws_draft_status_applied), "rejected" to AppLanguage.string(R.string.agent_ws_draft_status_rejected), "reverted" to AppLanguage.string(R.string.agent_ws_draft_status_reverted))[status] ?: status
 private fun localAgentTime(value: String): String = runCatching { Instant.parse(value).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrDefault(value)
 
 @Composable
@@ -264,7 +264,7 @@ internal fun SimpleNotificationsSheet(
     selected?.let { current -> AgentDraftDetail(vm, current, { selected = null }) { updated -> selected = updated; drafts = drafts.map { if (it.text("id") == updated.text("id")) updated else it } } }
 }
 
-internal fun fieldName(key: String) = mapOf("title" to AppLanguage.string(R.string.agent_ws_field_title), "artists" to AppLanguage.string(R.string.agent_ws_field_artists), "album" to AppLanguage.string(R.string.agent_ws_field_album), "album_artists" to AppLanguage.string(R.string.agent_ws_field_album_artists), "track_number" to AppLanguage.string(R.string.agent_ws_field_track_number), "disc_number" to AppLanguage.string(R.string.agent_ws_field_disc_number), "genre" to AppLanguage.string(R.string.agent_ws_field_genre), "date" to AppLanguage.string(R.string.agent_ws_field_date), "lyricists" to AppLanguage.string(R.string.agent_ws_field_lyricists), "composers" to AppLanguage.string(R.string.agent_ws_field_composers), "arrangers" to AppLanguage.string(R.string.agent_ws_field_arrangers), "name" to AppLanguage.string(R.string.agent_ws_field_name), "track_ids" to AppLanguage.string(R.string.agent_ws_field_track_ids))[key] ?: key
+internal fun fieldName(key: String) = mapOf("title" to AppLanguage.string(R.string.agent_ws_field_title), "artists" to AppLanguage.string(R.string.agent_ws_field_artists), "album" to AppLanguage.string(R.string.agent_ws_field_album), "album_artists" to AppLanguage.string(R.string.agent_ws_field_album_artists), "track_number" to AppLanguage.string(R.string.agent_ws_field_track_number), "disc_number" to AppLanguage.string(R.string.agent_ws_field_disc_number), "genre" to AppLanguage.string(R.string.agent_ws_field_genre), "date" to AppLanguage.string(R.string.agent_ws_field_date), "lyricists" to AppLanguage.string(R.string.agent_ws_field_lyricists), "composers" to AppLanguage.string(R.string.agent_ws_field_composers), "arrangers" to AppLanguage.string(R.string.agent_ws_field_arrangers), "name" to AppLanguage.string(R.string.agent_ws_field_name), "track_ids" to AppLanguage.string(R.string.agent_ws_field_track_ids), "add_track_ids" to AppLanguage.string(R.string.agent_ws_field_add_track_ids), "remove_track_ids" to AppLanguage.string(R.string.agent_ws_field_remove_track_ids))[key] ?: key
 internal fun displayValue(value: com.google.gson.JsonElement?): String = when { value == null || value.isJsonNull -> AppLanguage.string(R.string.agent_ws_not_set); value.isJsonPrimitive -> value.asString; value.isJsonArray -> value.asJsonArray.joinToString(" / ") { displayValue(it) }; else -> value.toString() }
 private fun JsonObject.arraySize(key: String): Int =
     get(key)?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
@@ -278,6 +278,7 @@ internal fun draftKindLabel(kind: String): String? = when (kind) {
     "metadata_batch" -> AppLanguage.string(R.string.agent_ws_draft_kind_metadata_batch)
     "cover" -> AppLanguage.string(R.string.agent_ws_draft_kind_cover)
     "lyrics" -> AppLanguage.string(R.string.agent_ws_draft_kind_lyrics)
+    "lyrics_batch" -> AppLanguage.string(R.string.agent_ws_draft_kind_lyrics_batch)
     "intake" -> AppLanguage.string(R.string.agent_ws_draft_kind_intake)
     else -> null
 }
@@ -363,7 +364,7 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
         )
         return
     }
-    if (kind in setOf("metadata", "metadata_batch", "cover", "lyrics", "intake")) {
+    if (kind in setOf("metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch", "intake")) {
         AlertDialog(onDismissRequest = dismiss,
             title = { Text(initial.text("title")) },
             text = { Text(stringResource(R.string.metadata_review_on_web)) },
@@ -379,7 +380,12 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
     val before = draft.getAsJsonObject("before") ?: JsonObject()
     val changes = if (draft.text("kind") in listOf("metadata", "intake")) payload.getAsJsonObject("overrides") ?: JsonObject() else payload
     LaunchedEffect(draft.text("id"), draft.number("version")) {
-        val ids = payload.getAsJsonArray("track_ids")?.map { it.asString } ?: listOfNotNull(payload.text("track_id").takeIf { it.isNotBlank() })
+        val ids = (
+            payload.getAsJsonArray("track_ids")?.map { it.asString }.orEmpty() +
+                payload.getAsJsonArray("add_track_ids")?.map { it.asString }.orEmpty() +
+                payload.getAsJsonArray("remove_track_ids")?.map { it.asString }.orEmpty() +
+                listOfNotNull(payload.text("track_id").takeIf { it.isNotBlank() })
+        ).distinct()
         val names = linkedMapOf<String, String>()
         ids.forEach { id -> try { names[id] = vm.repository.track(id).title } catch (error: CancellationException) { throw error } catch (_: Exception) { names[id] = id } }
         tracks = names
@@ -401,20 +407,20 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
                 before.objects("candidate_lines").forEach { Text(listOf(it.text("text"), it.text("translation")).filter { v -> v.isNotBlank() }.joinToString(" / "), style = MaterialTheme.typography.bodySmall) }
             }
             if (draft.text("kind") in listOf("cover", "metadata_batch")) CurationDraftPreview(vm, draft) { coverReady = it }
-            changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "cover", "metadata_batch") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "file_version", "candidate_id") }.forEach { (field, value) ->
+            changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "lyrics_batch", "cover", "metadata_batch") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "operation", "file_version", "candidate_id") }.forEach { (field, value) ->
                 Text(fieldName(field), fontWeight = FontWeight.Medium)
-                if (field == "track_ids") {
+                if (field in listOf("track_ids", "add_track_ids", "remove_track_ids")) {
                     value.asJsonArray.forEachIndexed { index, id -> Text("${index + 1}. ${tracks[id.asString] ?: id.asString}", style = MaterialTheme.typography.bodySmall) }
                 } else Text(stringResource(R.string.agent_ws_field_value_change, displayValue(before.get(field)), displayValue(value)), style = MaterialTheme.typography.bodyMedium)
             }
             draft.objects("evidence").forEach { evidence -> Text(stringResource(R.string.agent_ws_evidence_format, evidence.text("source"), evidence.text("summary")), style = MaterialTheme.typography.bodySmall); evidence.text("url").takeIf { it.isNotBlank() }?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.labelSmall) } } }
             Text(stringResource(R.string.agent_ws_draft_version_hint, draft.number("version")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             draft.objectOrNull("result")?.text("automatic_error")?.takeIf { it.isNotBlank() }?.let { Text(stringResource(R.string.agent_ws_automatic_apply_error, agentError(409, it, null)), color = MaterialTheme.colorScheme.error) }
-            if (draft.text("kind") in listOf("metadata_batch", "intake")) Text(stringResource(R.string.agent_ws_batch_intake_web_hint), style = MaterialTheme.typography.bodySmall)
+            if (draft.text("kind") in listOf("metadata_batch", "lyrics_batch", "intake")) Text(stringResource(R.string.agent_ws_batch_intake_web_hint), style = MaterialTheme.typography.bodySmall)
             AgentTrace(draft); ActionStatus(action)
         }
     }, confirmButton = {
-        if (draft.text("status") in listOf("pending", "approved") && draft.text("kind") !in listOf("metadata_batch", "intake")) TextButton({ scope.launch { action.run {
+        if (draft.text("status") in listOf("pending", "approved") && draft.text("kind") !in listOf("metadata_batch", "lyrics_batch", "intake")) TextButton({ scope.launch { action.run {
             val body = jsonBody("version" to draft.number("version"), "idempotency_key" to "android-${draft.text("id")}-${draft.number("version")}")
             if (draft.text("preview_digest").isNotBlank()) body.addProperty("preview_digest", draft.text("preview_digest"))
             draft = vm.agent.request("drafts/${draft.text("id")}/accept", "POST", body); updated(draft); vm.agent.refreshInbox(force = true)
@@ -1347,7 +1353,7 @@ internal fun connectionBudget(connection: JsonObject): String {
     var enabled by remember { mutableStateOf(initial.flag("telegram_enabled")) }; var severity by remember { mutableStateOf(initial.text("min_severity", "info")) }
     var start by remember { mutableStateOf(initial.text("quiet_start")) }; var end by remember { mutableStateOf(initial.text("quiet_end")) }; var timezone by remember { mutableStateOf(initial.text("timezone", java.util.TimeZone.getDefault().id)) }
     var events by remember { mutableStateOf(initial.getAsJsonArray("event_types")?.map { it.asString }?.toSet() ?: emptySet()) }
-    val choices = listOf("draft.pending" to stringResource(R.string.agent_ws_event_draft_pending), "draft.applied" to stringResource(R.string.agent_ws_event_draft_applied), "task.completed" to stringResource(R.string.agent_ws_event_task_completed), "task.partial" to stringResource(R.string.agent_ws_event_task_partial), "task.failed" to stringResource(R.string.agent_ws_event_task_failed), "task.paused" to stringResource(R.string.agent_ws_event_task_paused))
+    val choices = listOf("draft.pending" to stringResource(R.string.agent_ws_event_draft_pending), "draft.applied" to stringResource(R.string.agent_ws_event_draft_applied), "draft.reverted" to stringResource(R.string.agent_ws_event_draft_reverted), "task.completed" to stringResource(R.string.agent_ws_event_task_completed), "task.partial" to stringResource(R.string.agent_ws_event_task_partial), "task.failed" to stringResource(R.string.agent_ws_event_task_failed), "task.paused" to stringResource(R.string.agent_ws_event_task_paused))
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
     AlertDialog(onDismissRequest = { if (!action.busy) dismiss() }, title = { Text(stringResource(R.string.agent_ws_telegram_sub_title)) }, text = {
         Column(Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1375,6 +1381,7 @@ internal fun localizeNoticeTitle(title: String): String = when (title) {
     "系列识别规则草案待确认", "系列规则草案待确认" -> AppLanguage.string(R.string.agent_ws_notice_title_book_rule_pending)
     "书目整理草案待确认", "整批书目整理草案待确认", "单书整理草案待确认" -> AppLanguage.string(R.string.agent_ws_notice_title_book_curation_pending)
     "草案已应用", "曲库整理已自动应用" -> AppLanguage.string(R.string.agent_ws_notice_title_curation_auto_applied)
+    "草案已撤销" -> AppLanguage.string(R.string.agent_ws_notice_title_draft_reverted)
     "歌词补全与洗版扫描结束", "全库歌词扫描已完成", "专辑歌词扫描已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_lyric_library_done)
     "导入任务结束", "扫描任务结束", "曲库导入或扫描已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_import_done)
     "元数据查询结束", "元数据批量查询已完成" -> AppLanguage.string(R.string.agent_ws_notice_title_metadata_batch_done)

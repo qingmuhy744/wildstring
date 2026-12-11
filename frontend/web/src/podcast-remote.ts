@@ -170,14 +170,14 @@ export function saveShowPlaybackPreference(showId: string, preference: PodcastPr
   });
 }
 
-export function saveShowDelivery(showId: string, action: NewEpisodeAction, autoLimit: number) {
+export function saveShowDelivery(showId: string, action: NewEpisodeAction, autoLimit?: number) {
   return serializePreferenceWrite(async () => {
     const current = await getQueuePreferences();
     const previous = current.shows[showId];
     const accountAutoContinue = current.auto_continue !== false;
     current.shows[showId] = {
       action,
-      auto_limit: autoLimit,
+      auto_limit: autoLimit ?? previous?.auto_limit ?? current.auto_limit,
       order: previous?.order ?? (accountAutoContinue ? 'follow' : 'off'),
       skip_completed: previous?.skip_completed ?? true,
       auto_continue: previous?.auto_continue ?? accountAutoContinue,
@@ -208,11 +208,13 @@ export function queueConflictVersion(error: unknown) {
   return typeof version === 'number' ? version : null;
 }
 
-export function saveQueueDefaults(action: NewEpisodeAction, autoLimit: number) {
+export function saveQueueDefaults(action: NewEpisodeAction, autoLimit?: number) {
   return serializePreferenceWrite(async () => {
     const current = await getQueuePreferences();
     current.default_action = action;
-    current.auto_limit = Math.max(0, Math.min(100, autoLimit));
+    if (autoLimit !== undefined) {
+      current.auto_limit = Math.max(0, Math.min(100, autoLimit));
+    }
     return putQueuePreferences(current);
   });
 }

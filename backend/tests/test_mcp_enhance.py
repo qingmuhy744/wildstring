@@ -276,12 +276,11 @@ def test_inspect_library_only_issues_severity_and_library_summary(
     monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
     _seed_two_albums(settings)
 
-    lyrics_calls = 0
+    lyrics_calls: list[object] = []
     original_lyrics = AgentPlatform.lyrics_present
 
     def counted_lyrics(self, identity):
-        nonlocal lyrics_calls
-        lyrics_calls += 1
+        lyrics_calls.append(identity)
         return original_lyrics(self, identity)
 
     monkeypatch.setattr(AgentPlatform, "lyrics_present", counted_lyrics)
@@ -295,7 +294,7 @@ def test_inspect_library_only_issues_severity_and_library_summary(
             "inspect_library",
             {"rules": ["missing_cover"], "only_issues": True},
         )
-        assert lyrics_calls == 0
+        assert len(lyrics_calls) == 0
         assert covers["scanned_tracks"] == 4
         assert covers["total"] == 2
         assert covers["issue_counts"] == {"missing_cover": 2}
@@ -307,13 +306,13 @@ def test_inspect_library_only_issues_severity_and_library_summary(
             "inspect_library",
             {"severity": "warning", "only_issues": True},
         )
-        assert lyrics_calls == 0
+        assert len(lyrics_calls) == 0
         assert warnings["total"] == 2
         assert warnings["issue_counts"] == {"track_number_conflict": 2}
         assert all(item["issues"] == ["track_number_conflict"] for item in warnings["items"])
 
         summary = result(api, token, "get_library_summary")
-        assert lyrics_calls == 0
+        assert len(lyrics_calls) == 0
         assert summary["tracks_total"] == 4
         assert summary["albums_total"] == 2
         assert summary["artists_total"] == 2
@@ -331,7 +330,7 @@ def test_inspect_library_only_issues_severity_and_library_summary(
             "inspect_library",
             {"rules": ["missing_lyrics"], "only_issues": True},
         )
-        assert lyrics_calls == 4
+        assert len(lyrics_calls) == 4
         assert lyrics_only["total"] == 3
         assert all(item["issues"] == ["missing_lyrics"] for item in lyrics_only["items"])
 
@@ -521,3 +520,614 @@ def test_mcp_422_issues_passthrough_and_tool_descriptions(
         assert "get_cover_candidates" in catalog["request_metadata_refresh"]
         assert "request_metadata_refresh" in catalog["get_cover_candidates"]
         assert "get_application_policy" in catalog["create_draft"]
+
+
+def test_playlist_patch_draft_preserves_hidden_tracks_and_reverts(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(Management, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    music(settings, "p-one.flac", ["A"], ["A"], album="Mix", number=1)
+    music(settings, "p-two.flac", ["A"], ["A"], album="Mix", number=2)
+    music(settings, "p-three.flac", ["A"], ["A"], album="Mix", number=3)
+    scan_library(settings)
+
+    lib2_source = tmp_path / "pl-lib2-src"
+    lib2_source.mkdir()
+    fixture_mp3 = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.mp3"
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        lib1_id = api.get("/api/v1/libraries").json()[0]["id"]
+        lib2 = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Hidden PL Lib", "source_roots": [str(lib2_source)]},
+        ).json()
+        shutil.copyfile(fixture_mp3, Path(lib2["managed_root"]) / "hidden.mp3")
+        scan_library(settings.model_copy(update={"library_dir": Path(lib2["managed_root"])}))
+
+        owner_tok = create_token(
+            api, ["library:read", "personal:read", "drafts:write", "drafts:apply"]
+        )
+        t1, t2, t3 = [
+            item["id"]
+            for item in sorted(
+                result(api, owner_tok, "search_tracks", {"library_id": lib1_id})["items"],
+                key=lambda r: r["title"],
+            )
+        ]
+        t_hidden = result(api, owner_tok, "search_tracks", {"library_id": lib2["id"]})["items"][0][
+            "id"
+        ]
+
+        # Create a scoped listener who sees ONLY lib1_id
+        assert (
+            api.post(
+                "/api/v1/manage/users",
+                headers=HEADERS,
+                json={
+                    "username": "pl_patch_user",
+                    "password": "patch-password-123",
+                    "profile": "listener",
+                    "library_ids": [lib1_id],
+                },
+            ).status_code
+            == 201
+        )
+        with TestClient(api.app) as scoped:
+            assert (
+                scoped.post(
+                    "/api/v1/auth/login",
+                    headers=HEADERS,
+                    json={"username": "pl_patch_user", "password": "patch-password-123"},
+                ).status_code
+                == 200
+            )
+            stoken = create_token(
+                scoped, ["library:read", "personal:read", "drafts:write", "drafts:apply"]
+            )
+            # Enable automatic playlist application
+            assert (
+                scoped.put(
+                    BASE + "/application-policy",
+                    headers=HEADERS,
+                    json={"mode": "automatic", "kinds": ["playlist"], "version": 1},
+                ).status_code
+                == 200
+            )
+            with service.database.connect() as db:
+                uid = db.execute("SELECT id FROM users WHERE username='pl_patch_user'").fetchone()[
+                    0
+                ]
+            with service.database.connect(write=True) as db:
+                pid = "patch-pl-1"
+                db.execute(
+                    "INSERT INTO playlists(id,library_id,name,kind,created_at,updated_at,user_id) VALUES (?,NULL,'Before Mix','manual','2026-01-01','2026-01-01',?)",
+                    (pid, uid),
+                )
+                for idx, tid in enumerate([t1, t_hidden, t2]):
+                    db.execute("INSERT INTO playlist_tracks VALUES (?,?,?)", (pid, tid, idx))
+
+            # Validation errors
+            for bad_payload in (
+                {
+                    "operation": "patch",
+                    "playlist_id": pid,
+                    "playlist_version": 1,
+                    "track_ids": [t2],
+                    "add_track_ids": [t3],
+                },
+                {"operation": "patch", "name": "Missing Target"},
+                {"operation": "patch", "playlist_id": pid, "playlist_version": 1},
+                {
+                    "operation": "patch",
+                    "playlist_id": pid,
+                    "playlist_version": 1,
+                    "add_track_ids": [t3, t3],
+                },
+                {
+                    "operation": "patch",
+                    "playlist_id": pid,
+                    "playlist_version": 1,
+                    "add_track_ids": [t3],
+                    "remove_track_ids": [t3],
+                },
+            ):
+                assert (
+                    tool(
+                        scoped,
+                        stoken,
+                        "create_draft",
+                        {"kind": "playlist", "title": "Bad", "payload": bad_payload},
+                    ).status_code
+                    == 422
+                )
+            # Removing hidden or non-member track returns 404
+            for missing_id in (t_hidden, t3):
+                assert (
+                    tool(
+                        scoped,
+                        stoken,
+                        "create_draft",
+                        {
+                            "kind": "playlist",
+                            "title": "Missing",
+                            "payload": {
+                                "operation": "patch",
+                                "playlist_id": pid,
+                                "playlist_version": 1,
+                                "remove_track_ids": [missing_id],
+                            },
+                        },
+                    ).status_code
+                    == 404
+                )
+
+            # No-op patch rejected with 422
+            assert (
+                tool(
+                    scoped,
+                    stoken,
+                    "create_draft",
+                    {
+                        "kind": "playlist",
+                        "title": "Noop",
+                        "payload": {
+                            "operation": "patch",
+                            "playlist_id": pid,
+                            "playlist_version": 1,
+                            "add_track_ids": [t1],
+                        },
+                    },
+                ).status_code
+                == 422
+            )
+
+            # Physical 5000 limit enforced on patch (including hidden members)
+            big_pid = "patch-pl-full"
+            with service.database.connect(write=True) as db:
+                db.execute("PRAGMA foreign_keys = OFF")
+                db.execute(
+                    "INSERT INTO playlists(id,library_id,name,kind,created_at,updated_at,user_id) VALUES (?,NULL,'Full Mix','manual','2026-01-01','2026-01-01',?)",
+                    (big_pid, uid),
+                )
+                db.executemany(
+                    "INSERT INTO playlist_tracks VALUES (?,?,?)",
+                    [(big_pid, f"synthetic-{i}", i) for i in range(5000)],
+                )
+            assert (
+                tool(
+                    scoped,
+                    stoken,
+                    "create_draft",
+                    {
+                        "kind": "playlist",
+                        "title": "Over 5000 limit",
+                        "payload": {
+                            "operation": "patch",
+                            "playlist_id": big_pid,
+                            "playlist_version": 1,
+                            "add_track_ids": [t3],
+                        },
+                    },
+                ).status_code
+                == 422
+            )
+
+            # Valid patch draft -> auto-applied -> preserves t_hidden, removes t1, keeps t2, appends t3
+            patched = result(
+                scoped,
+                stoken,
+                "create_draft",
+                {
+                    "kind": "playlist",
+                    "title": "Rename and patch mix",
+                    "payload": {
+                        "operation": "patch",
+                        "playlist_id": pid,
+                        "playlist_version": 1,
+                        "name": "After Mix",
+                        "add_track_ids": [t3],
+                        "remove_track_ids": [t1],
+                    },
+                },
+            )
+            assert patched["status"] == "applied"
+            assert patched["before"] == {
+                "name": "Before Mix",
+                "track_count": 2,
+                "operation": "patch",
+            }
+            assert patched["revertible"] is True
+            with service.database.connect() as db:
+                prow = db.execute(
+                    "SELECT name, version FROM playlists WHERE id=?", (pid,)
+                ).fetchone()
+                physical_after = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT track_id FROM playlist_tracks WHERE playlist_id=? ORDER BY position",
+                        (pid,),
+                    ).fetchall()
+                ]
+            assert prow["name"] == "After Mix" and prow["version"] == 2
+            assert physical_after == [t_hidden, t2, t3]
+
+            # Revert via MCP revert_draft restores original name and exact physical list incl. t_hidden
+            reverted = result(
+                scoped,
+                stoken,
+                "revert_draft",
+                {"draft_id": patched["id"], "version": patched["version"]},
+            )
+            assert reverted["status"] == "reverted"
+            with service.database.connect() as db:
+                prow_rev = db.execute(
+                    "SELECT name, version FROM playlists WHERE id=?", (pid,)
+                ).fetchone()
+                physical_rev = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT track_id FROM playlist_tracks WHERE playlist_id=? ORDER BY position",
+                        (pid,),
+                    ).fetchall()
+                ]
+            assert prow_rev["name"] == "Before Mix" and prow_rev["version"] == 3
+            assert physical_rev == [t1, t_hidden, t2]
+
+
+def test_inspection_index_lru_cache_hits_and_invalidates(
+    settings, authenticated_client, monkeypatch
+):
+    from wildstring.library import inspection
+    from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    _seed_two_albums(settings)
+    inspection.clear_inspection_cache()
+
+    builds = 0
+    orig_init = inspection.InspectionIndex.__init__
+
+    def counted_init(self, *args, **kwargs):
+        nonlocal builds
+        builds += 1
+        return orig_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(inspection.InspectionIndex, "__init__", counted_init)
+
+    with authenticated_client(settings) as api:
+        token = create_token(api, ["library:read"])
+        result(api, token, "inspect_library", {"limit": 2, "offset": 0})
+        result(api, token, "inspect_library", {"limit": 2, "offset": 2})
+        result(api, token, "get_library_summary")
+        assert builds == 1
+
+        # Edit track metadata -> version fingerprint changes -> rebuilds once on next call
+        track = result(api, token, "search_tracks", {"limit": 1})["items"][0]
+        editor = MetadataEditor(api.app.state.agent_platform.repository)
+        editor.save(
+            track["id"], MetadataUpdate(version=1, overrides=Overrides(album="Cache Broken"))
+        )
+        result(api, token, "inspect_library", {"limit": 2, "offset": 0})
+        assert builds == 2
+
+
+def test_summary_sql_projection_and_submit_inspection_scope_library(
+    settings, authenticated_client, monkeypatch
+):
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    _seed_two_albums(settings)
+
+    with authenticated_client(settings) as api:
+        token = create_token(api, ["library:read", "drafts:write", "drafts:apply", "tasks:write"])
+        service = api.app.state.agent_platform
+        assert (
+            api.put(
+                BASE + "/application-policy",
+                headers=HEADERS,
+                json={"mode": "automatic", "kinds": ["playlist"], "version": 1},
+            ).status_code
+            == 200
+        )
+        track = result(api, token, "search_tracks")["items"][0]
+        pl_draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "playlist",
+                "title": "Summary SQL Check",
+                "payload": {"name": "Summary SQL Check", "track_ids": [track["id"]]},
+            },
+        )
+        assert pl_draft["status"] == "applied"
+        listed = result(api, token, "list_drafts", {"summary": True})
+        summary_row = next(item for item in listed["items"] if item["id"] == pl_draft["id"])
+        assert summary_row["revertible"] is True
+        assert "payload" not in summary_row and "before" not in summary_row
+        assert "revert_values" not in json.dumps(summary_row)
+
+        # submit_inspection supports scope='library' with all available tracks beyond max_tracks=1
+        submitted = result(
+            api,
+            token,
+            "submit_inspection",
+            {"scope": "library", "max_tracks": 1, "use_ai": False},
+        )
+        service.execute_task(service.claim_task())
+        detail = result(api, token, "get_task", {"task_id": submitted["id"]})
+        assert detail["counts"]["total"] == 4
+
+
+def test_cover_reuse_same_album_preview_apply_and_revert(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    from wildstring.library.scope import library_context
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(Management, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    p1 = music(settings, "reuse-1.flac", ["Band"], ["Band"], album="Reuse Album", number=1)
+    put_picture(p1, image((35, 110, 175)))
+    music(settings, "reuse-2.flac", ["Band"], ["Band"], album="Reuse Album", number=2)
+    music(settings, "reuse-3.flac", ["Band"], ["Band"], album="Reuse Album", number=3)
+    music(settings, "other-album.flac", ["Band"], ["Band"], album="Other Album", number=1)
+    scan_library(settings)
+
+    lib2_source = tmp_path / "cover-lib2-src"
+    lib2_source.mkdir()
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        lib1_id = api.get("/api/v1/libraries").json()[0]["id"]
+        lib2 = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Cover Lib 2", "source_roots": [str(lib2_source)]},
+        ).json()
+        lib2_root = settings.model_copy(update={"library_dir": Path(lib2["managed_root"])})
+        music(lib2_root, "lib2-track.flac", ["Other"], ["Other"], album="Lib2 Album")
+        scan_library(lib2_root)
+
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        tracks = {
+            t["title"]: t
+            for t in result(api, token, "search_tracks", {"library_id": lib1_id})["items"]
+        }
+        r1 = tracks["reuse-1.flac"]
+        r2 = tracks["reuse-2.flac"]
+        r3 = tracks["reuse-3.flac"]
+        other = tracks["other-album.flac"]
+
+        # Reject invalid combinations and missing/cross-album/no-cover edge cases
+        assert (
+            tool(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "cover",
+                    "title": "Mixed",
+                    "library_id": lib1_id,
+                    "payload": {
+                        "suggestion_id": "s1",
+                        "metadata_version": 1,
+                        "source_track_id": r1["id"],
+                        "source_metadata_version": 1,
+                        "targets": [{"track_id": r2["id"], "metadata_version": 1}],
+                    },
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            tool(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "cover",
+                    "title": "Missing targets",
+                    "library_id": lib1_id,
+                    "payload": {"source_track_id": r1["id"], "source_metadata_version": 1},
+                },
+            ).status_code
+            == 422
+        )
+        self_target = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Self target",
+                "library_id": lib1_id,
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [{"track_id": r1["id"], "metadata_version": 1}],
+                },
+            },
+        )
+        assert (
+            self_target.status_code == 422
+            and self_target.json()["detail"] == "invalid_cover_targets"
+        )
+        server_owned = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Forged sha",
+                "library_id": lib1_id,
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [{"track_id": r2["id"], "metadata_version": 1}],
+                    "image_sha256": "a" * 64,
+                },
+            },
+        )
+        assert (
+            server_owned.status_code == 422
+            and server_owned.json()["detail"] == "cover_snapshot_server_owned"
+        )
+        no_own = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Target lacks own cover",
+                "library_id": lib1_id,
+                "payload": {
+                    "source_track_id": r2["id"],
+                    "source_metadata_version": 1,
+                    "targets": [{"track_id": r3["id"], "metadata_version": 1}],
+                },
+            },
+        )
+        assert no_own.status_code == 409 and no_own.json()["detail"] == "source_track_has_no_cover"
+        cross_album = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Cross album",
+                "library_id": lib1_id,
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [{"track_id": other["id"], "metadata_version": 1}],
+                },
+            },
+        )
+        assert (
+            cross_album.status_code == 409
+            and cross_album.json()["detail"] == "album_membership_changed"
+        )
+
+        # Valid same-album cover reuse created WITHOUT passing library_id (inferred from source_track_id)
+        draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Reuse Album Cover",
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [
+                        {"track_id": r2["id"], "metadata_version": 1},
+                        {"track_id": r3["id"], "metadata_version": 1},
+                    ],
+                },
+            },
+        )
+        assert draft["status"] == "pending"
+        assert draft["preview_digest"]
+        assert draft["before"]["provider"] == "album_track"
+        assert draft["before"]["source_url"] is None
+        assert draft["before"]["source_track_id"] == r1["id"]
+        assert [item["track_id"] for item in draft["before"]["items"]] == [r2["id"], r3["id"]]
+        preview = api.get(BASE + f"/drafts/{draft['id']}/cover-preview", headers=HEADERS)
+        assert preview.status_code == 200 and preview.headers["content-type"] == "image/jpeg"
+
+        # If source track cover is replaced before apply, apply must fail with 409 cover_candidate_changed
+        with library_context("admin", lib1_id):
+            from wildstring.library.artwork import CoverSelections
+
+            sel = CoverSelections(api.app.state.providers)
+            alt_sha = sel.store(image((200, 30, 30)))
+            with service.database.connect(write=True) as db:
+                db.execute(
+                    "INSERT INTO artwork_choices(track_id,filename,source_url,mode) VALUES (?,?,?,?)",
+                    (r1["id"], alt_sha, "upload", "chosen"),
+                )
+        stale_apply = api.post(
+            BASE + f"/drafts/{draft['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": draft["version"],
+                "idempotency_key": "reuse-stale",
+                "preview_digest": draft["preview_digest"],
+            },
+        )
+        assert (
+            stale_apply.status_code == 409
+            and stale_apply.json()["detail"] == "cover_candidate_changed"
+        )
+
+        # Create a fresh draft using the new uploaded cover on r1 and accept atomically
+        fresh = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "cover",
+                "title": "Reuse Uploaded Album Cover",
+                "payload": {
+                    "source_track_id": r1["id"],
+                    "source_metadata_version": 1,
+                    "targets": [
+                        {"track_id": r2["id"], "metadata_version": 1},
+                        {"track_id": r3["id"], "metadata_version": 1},
+                    ],
+                },
+            },
+        )
+        applied = api.post(
+            BASE + f"/drafts/{fresh['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": fresh["version"],
+                "idempotency_key": "reuse-apply-1",
+                "preview_digest": fresh["preview_digest"],
+            },
+        )
+        assert applied.status_code == 200, applied.text
+        app_data = applied.json()
+        assert app_data["status"] == "applied"
+        assert app_data["revertible"] is True
+        assert app_data["result"]["track_ids"] == [r2["id"], r3["id"]]
+        with service.database.connect() as db:
+            for tid in (r2["id"], r3["id"]):
+                trow = db.execute("SELECT has_cover FROM tracks WHERE id=?", (tid,)).fetchone()
+                crow = db.execute(
+                    "SELECT filename,source_url FROM artwork_choices WHERE track_id=?", (tid,)
+                ).fetchone()
+                assert trow["has_cover"] == 1
+                assert crow["filename"] == alt_sha and crow["source_url"] is None
+
+        # MCP revert_draft reverts both targets back to has_cover=0 and removes choices
+        reverted = result(
+            api,
+            token,
+            "revert_draft",
+            {
+                "draft_id": app_data["id"],
+                "version": app_data["version"],
+                "library_id": lib1_id,
+            },
+        )
+        assert reverted["status"] == "reverted"
+        with service.database.connect() as db:
+            for tid in (r2["id"], r3["id"]):
+                assert (
+                    db.execute("SELECT has_cover FROM tracks WHERE id=?", (tid,)).fetchone()[0] == 0
+                )
+                assert (
+                    db.execute("SELECT 1 FROM artwork_choices WHERE track_id=?", (tid,)).fetchone()
+                    is None
+                )

@@ -2308,7 +2308,7 @@ def test_book_management_permissions_and_personal_progress(
         with db.connect(write=True) as sql:
             sql.execute(
                 """INSERT INTO book_library_migrations(id,library_id,source_root,target_root,
-                   library_version,created_by,created_at,updated_at) VALUES (?,?,?,?,1,'admin',0,0)""",
+                   library_version,status,created_by,created_at,updated_at) VALUES (?,?,?,?,1,'running','admin',0,0)""",
                 (
                     "test-book-migration",
                     lib["id"],

@@ -3,7 +3,12 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { BookRuleDraftPreview, GenerateRule } from './book-library-rules';
 import { Icon } from './icons';
-import { CurationDraftPreview, DraftEvidence } from './curation-drafts';
+import {
+  CurationDraftPreview,
+  DraftEvidence,
+  LyricLinesDiff,
+  lyricQualityLabel,
+} from './curation-drafts';
 import { BookCurationBatchDraftPreview, BookCurationDraftPreview } from './book-curation-draft';
 import { MetadataReviewDialog } from './metadata-review';
 import { notifyInboxChanged } from './notifications';
@@ -19,6 +24,7 @@ import type {
 import {
   DiagnosticId,
   errorText,
+  formatRevertError,
   localDate,
   RefreshWorkspace,
   StateBadge,
@@ -81,20 +87,6 @@ const findingKeys: Record<string, string> = {
   possible_multidisc_split: 'agentWorkbench.findingPossibleMultidiscSplit',
   possible_album_split: 'agentWorkbench.findingPossibleAlbumSplit',
 };
-const lyricLevelKeys = [
-  'lyricScans.levelNone',
-  'lyricScans.levelStatic',
-  'lyricScans.levelSyncedLine',
-  'lyricScans.levelBilingualLine',
-  'lyricScans.levelSyncedWord',
-  'lyricScans.levelBilingualWord',
-];
-const lyricQualityLabel = (t: (key: string) => string, value: unknown) => {
-  const q = value as { level?: number; label?: string } | undefined;
-  if (!q) return '';
-  if (typeof q.level === 'number' && lyricLevelKeys[q.level]) return t(lyricLevelKeys[q.level]);
-  return String(q.label || '');
-};
 const localizeAnalysis = (t: TFunction, text: string) => {
   const skipped = text.match(/^本地规则已检查 (\d+) 首，未发现待解释的问题，已跳过本次 AI 分析。/);
   if (skipped) return t('agentWorkbench.ruleCheckSkippedAi', { count: Number(skipped[1]) });
@@ -112,7 +104,10 @@ function DraftDetail({
 }: {
   draft: AgentDraft;
   user: User;
-  onUpdated: (value: AgentDraft, kind: 'accept' | 'reject' | 'edit') => void | Promise<void>;
+  onUpdated: (
+    value: AgentDraft,
+    kind: 'accept' | 'reject' | 'edit' | 'revert',
+  ) => void | Promise<void>;
   onApplied: () => void;
   onGenerated: (draft: AgentDraft) => void;
 }) {
@@ -122,10 +117,12 @@ function DraftDetail({
     [error, setError] = useState(''),
     [ruleStale, setRuleStale] = useState(false),
     [editing, setEditing] = useState(false),
+    [confirmRevert, setConfirmRevert] = useState(false),
     [coverReady, setCoverReady] = useState(false),
     [name, setName] = useState(draft.title),
     [values, setValues] = useState<Record<string, string>>({}),
     [tracks, setTracks] = useState<Track[]>([]);
+  const isPlaylistPatch = draft.kind === 'playlist' && draft.payload.operation === 'patch';
   const original = useWorkspaceResource<{ effective: Record<string, unknown> }>(
     draft.kind === 'metadata' && user.profile !== 'listener'
       ? `/manage/tracks/${encodeURIComponent(String(draft.payload.track_id))}/metadata`
@@ -133,7 +130,9 @@ function DraftDetail({
   );
   const idempotency = useRef(eventId());
   useEffect(() => {
-    setName(String(draft.payload.name || draft.title));
+    setName(
+      String(draft.payload.name ?? (isPlaylistPatch ? (draft.before?.name ?? '') : draft.title)),
+    );
     setValues(
       Object.fromEntries(
         Object.entries((draft.payload.overrides || {}) as Record<string, unknown>).map(([k, v]) => [
@@ -144,20 +143,55 @@ function DraftDetail({
     );
     setRuleStale(false);
     setEditing(false);
+    setConfirmRevert(false);
     setCoverReady(false);
     setError('');
     idempotency.current = eventId();
   }, [draft.id, draft.version]);
+  async function revert() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<AgentDraft>(`/agent/drafts/${draft.id}/revert`, {
+        method: 'POST',
+        body: JSON.stringify({ version: draft.version }),
+      });
+      setConfirmRevert(false);
+      onApplied();
+      notifyInboxChanged();
+      await onUpdated(result, 'revert');
+    } catch (reason) {
+      setError(formatRevertError(reason, t));
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     const controller = new AbortController();
     setTracks([]);
     if (draft.kind === 'playlist') {
-      const ids = [
-        ...new Set([
-          ...(Array.isArray(draft.payload.track_ids) ? (draft.payload.track_ids as string[]) : []),
-          ...(Array.isArray(draft.before?.track_ids) ? (draft.before.track_ids as string[]) : []),
-        ]),
-      ];
+      const ids = isPlaylistPatch
+        ? [
+            ...new Set([
+              ...(Array.isArray(draft.payload.add_track_ids)
+                ? (draft.payload.add_track_ids as string[])
+                : []),
+              ...(Array.isArray(draft.payload.remove_track_ids)
+                ? (draft.payload.remove_track_ids as string[])
+                : []),
+            ]),
+          ]
+        : [
+            ...new Set([
+              ...(Array.isArray(draft.payload.track_ids)
+                ? (draft.payload.track_ids as string[])
+                : []),
+              ...(Array.isArray(draft.before?.track_ids)
+                ? (draft.before.track_ids as string[])
+                : []),
+            ]),
+          ];
       void Promise.all(
         ids.map((id) =>
           api<Track>(`/tracks/${encodeURIComponent(id)}`, { signal: controller.signal }),
@@ -179,8 +213,19 @@ function DraftDetail({
     try {
       let payload = draft.payload;
       if (kind === 'edit' && draft.kind !== 'book_rule') {
-        if (draft.kind === 'playlist') payload = { ...payload, name };
-        else
+        if (draft.kind === 'playlist') {
+          if (isPlaylistPatch) {
+            const trimmed = name.trim();
+            const baseName = String(draft.before?.name ?? '');
+            if (trimmed && trimmed !== baseName) payload = { ...payload, name: trimmed };
+            else {
+              const { name: _drop, ...rest } = payload;
+              payload = rest;
+            }
+          } else {
+            payload = { ...payload, name };
+          }
+        } else
           payload = {
             ...payload,
             overrides: Object.fromEntries(
@@ -212,7 +257,10 @@ function DraftDetail({
               : {}),
             ...(kind === 'accept' ? { idempotency_key: idempotency.current } : {}),
             ...(kind === 'edit' && draft.kind !== 'book_rule'
-              ? { payload, title: draft.kind === 'playlist' ? name : draft.title }
+              ? {
+                  payload,
+                  title: draft.kind === 'playlist' && !isPlaylistPatch ? name : draft.title,
+                }
               : {}),
           }),
         },
@@ -237,7 +285,7 @@ function DraftDetail({
   const ruleManager = user.profile === 'owner' || user.profile === 'librarian';
   const sourceLibrary = draft.before?.library_id;
   const needsRuleRefresh =
-    (ruleStale && draft.status !== 'rejected') ||
+    (ruleStale && draft.status !== 'rejected' && draft.status !== 'reverted') ||
     (draft.kind === 'book_rule' && draft.result?.reason === 'book_rule_preview_stale');
   const permitted =
     (draft.kind === 'book_rule' && ruleManager) ||
@@ -259,6 +307,7 @@ function DraftDetail({
                 metadata: t('agentWorkbench.kindMetadata'),
                 intake: t('agentWorkbench.kindIntake'),
                 lyrics: t('agentWorkbench.kindLyrics'),
+                lyrics_batch: t('agentWorkbench.kindLyricsBatch'),
                 cover: t('agentWorkbench.kindCover'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
                 book_rule: t('agentWorkbench.kindBookRule'),
@@ -281,15 +330,19 @@ function DraftDetail({
             ? draft.result?.application_mode === 'automatic'
               ? t('agentWorkbench.statusAppliedAuto')
               : t('agentWorkbench.statusApplied')
-            : draft.status === 'rejected'
-              ? t(
-                  draft.result?.superseded_by
-                    ? 'agentWorkbench.statusSuperseded'
-                    : 'agentWorkbench.statusRejected',
-                )
-              : draft.status === 'approved'
-                ? t('agentWorkbench.statusApproved')
-                : t('agentWorkbench.statusPending')}
+            : draft.status === 'reverted'
+              ? draft.reverted_at
+                ? t('agentWorkbench.statusRevertedAt', { date: localDate(draft.reverted_at) })
+                : t('agentWorkbench.statusReverted')
+              : draft.status === 'rejected'
+                ? t(
+                    draft.result?.superseded_by
+                      ? 'agentWorkbench.statusSuperseded'
+                      : 'agentWorkbench.statusRejected',
+                  )
+                : draft.status === 'approved'
+                  ? t('agentWorkbench.statusApproved')
+                  : t('agentWorkbench.statusPending')}
         </p>
       )}
       {bookCuration &&
@@ -299,81 +352,160 @@ function DraftDetail({
           <GenerateRule libraryId={sourceLibrary} sourceId={draft.id} onDraft={onGenerated} />
         )}
       {draft.kind === 'playlist' ? (
-        <>
-          <p>
-            {t('agentWorkbench.playlistSummary', {
-              name: String(draft.payload.name || draft.title),
-              count: Array.isArray(draft.payload.track_ids) ? draft.payload.track_ids.length : 0,
-            })}
-          </p>
-          {editing && (
-            <label>
-              {t('agentWorkbench.playlistNameLabel')}
-              <input
-                aria-label={t('agentWorkbench.playlistNameAriaLabel')}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={100}
-              />
-            </label>
-          )}
-          {draft.before?.name != null && (
-            <p className="muted">
-              {t('agentWorkbench.playlistDiffNote', {
-                beforeName: String(draft.before.name),
-                beforeCount: Array.isArray(draft.before.track_ids)
-                  ? draft.before.track_ids.length
-                  : 0,
-                afterName: String(draft.payload.name || draft.title),
-                afterCount: Array.isArray(draft.payload.track_ids)
-                  ? draft.payload.track_ids.length
-                  : 0,
+        isPlaylistPatch ? (
+          <>
+            {(() => {
+              const addIds = Array.isArray(draft.payload.add_track_ids)
+                ? (draft.payload.add_track_ids as string[])
+                : [];
+              const removeIds = Array.isArray(draft.payload.remove_track_ids)
+                ? (draft.payload.remove_track_ids as string[])
+                : [];
+              const beforeName = String(draft.before?.name || '');
+              const afterName =
+                typeof draft.payload.name === 'string' && draft.payload.name
+                  ? draft.payload.name
+                  : beforeName;
+              const trackById = new Map(tracks.map((item) => [item.id, item]));
+              const renderPatchTrack = (id: string) => {
+                const item = trackById.get(id);
+                return (
+                  <li key={id}>
+                    <strong>{item ? item.title : id}</strong>
+                    {item && (
+                      <span>
+                        {item.artists.join(' / ')} ·{' '}
+                        {item.album || t('agentWorkbench.unknownAlbum')}
+                      </span>
+                    )}
+                  </li>
+                );
+              };
+              return (
+                <>
+                  <p>
+                    {t('agentWorkbench.playlistPatchSummary', {
+                      name: afterName || draft.title,
+                      addCount: addIds.length,
+                      removeCount: removeIds.length,
+                    })}
+                  </p>
+                  {editing && (
+                    <label>
+                      {t('agentWorkbench.playlistNameLabel')}
+                      <input
+                        aria-label={t('agentWorkbench.playlistNameAriaLabel')}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        maxLength={100}
+                      />
+                    </label>
+                  )}
+                  {draft.before?.name != null && (
+                    <p className="muted">
+                      {t('agentWorkbench.playlistPatchDiffNote', {
+                        beforeName,
+                        beforeCount: Number(draft.before.track_count || 0),
+                        afterName,
+                      })}
+                    </p>
+                  )}
+                  {removeIds.length > 0 && (
+                    <details open>
+                      <summary>{t('agentWorkbench.tracksToRemove')}</summary>
+                      <ul className="draft-track-list">{removeIds.map(renderPatchTrack)}</ul>
+                    </details>
+                  )}
+                  {addIds.length > 0 && (
+                    <details open>
+                      <summary>{t('agentWorkbench.tracksToAdd')}</summary>
+                      <ol className="draft-track-list">{addIds.map(renderPatchTrack)}</ol>
+                    </details>
+                  )}
+                </>
+              );
+            })()}
+          </>
+        ) : (
+          <>
+            <p>
+              {t('agentWorkbench.playlistSummary', {
+                name: String(draft.payload.name || draft.title),
+                count: Array.isArray(draft.payload.track_ids) ? draft.payload.track_ids.length : 0,
               })}
             </p>
-          )}
-          {Array.isArray(draft.before?.track_ids) &&
-            tracks.some(
-              (track) =>
-                (draft.before!.track_ids as string[]).includes(track.id) &&
-                !(draft.payload.track_ids as string[]).includes(track.id),
-            ) && (
-              <details open>
-                <summary>{t('agentWorkbench.tracksToRemove')}</summary>
-                <ul>
-                  {tracks
-                    .filter(
-                      (track) =>
-                        (draft.before!.track_ids as string[]).includes(track.id) &&
-                        !(draft.payload.track_ids as string[]).includes(track.id),
-                    )
-                    .map((track) => (
-                      <li key={track.id}>
-                        {track.title} · {track.artists.join(' / ')}
-                      </li>
-                    ))}
-                </ul>
-              </details>
+            {editing && (
+              <label>
+                {t('agentWorkbench.playlistNameLabel')}
+                <input
+                  aria-label={t('agentWorkbench.playlistNameAriaLabel')}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={100}
+                />
+              </label>
             )}
-          <ol className="draft-track-list">
-            {tracks
-              .filter((track) => ((draft.payload.track_ids as string[]) || []).includes(track.id))
-              .map((track) => (
-                <li key={track.id}>
-                  <strong>{track.title}</strong>
-                  <span>
-                    {track.artists.join(' / ')} · {track.album || t('agentWorkbench.unknownAlbum')}
-                  </span>
-                </li>
-              ))}
-          </ol>
-        </>
+            {draft.before?.name != null && (
+              <p className="muted">
+                {t('agentWorkbench.playlistDiffNote', {
+                  beforeName: String(draft.before.name),
+                  beforeCount: Array.isArray(draft.before.track_ids)
+                    ? draft.before.track_ids.length
+                    : 0,
+                  afterName: String(draft.payload.name || draft.title),
+                  afterCount: Array.isArray(draft.payload.track_ids)
+                    ? draft.payload.track_ids.length
+                    : 0,
+                })}
+              </p>
+            )}
+            {Array.isArray(draft.before?.track_ids) &&
+              tracks.some(
+                (track) =>
+                  (draft.before!.track_ids as string[]).includes(track.id) &&
+                  !(draft.payload.track_ids as string[]).includes(track.id),
+              ) && (
+                <details open>
+                  <summary>{t('agentWorkbench.tracksToRemove')}</summary>
+                  <ul>
+                    {tracks
+                      .filter(
+                        (track) =>
+                          (draft.before!.track_ids as string[]).includes(track.id) &&
+                          !(draft.payload.track_ids as string[]).includes(track.id),
+                      )
+                      .map((track) => (
+                        <li key={track.id}>
+                          {track.title} · {track.artists.join(' / ')}
+                        </li>
+                      ))}
+                  </ul>
+                </details>
+              )}
+            <ol className="draft-track-list">
+              {tracks
+                .filter((track) => ((draft.payload.track_ids as string[]) || []).includes(track.id))
+                .map((track) => (
+                  <li key={track.id}>
+                    <strong>{track.title}</strong>
+                    <span>
+                      {track.artists.join(' / ')} ·{' '}
+                      {track.album || t('agentWorkbench.unknownAlbum')}
+                    </span>
+                  </li>
+                ))}
+            </ol>
+          </>
+        )
       ) : draft.kind === 'book_rule' ? (
         <BookRuleDraftPreview draft={draft} />
       ) : draft.kind === 'book_curation_batch' ? (
         <BookCurationBatchDraftPreview draft={draft} />
       ) : bookCuration ? (
         <BookCurationDraftPreview draft={draft} />
-      ) : draft.kind === 'cover' || draft.kind === 'metadata_batch' ? (
+      ) : draft.kind === 'cover' ||
+        draft.kind === 'metadata_batch' ||
+        draft.kind === 'lyrics_batch' ? (
         <CurationDraftPreview
           key={`${draft.id}:${draft.version}`}
           draft={draft}
@@ -402,20 +534,12 @@ function DraftDetail({
           <p>
             {t('agentWorkbench.lyricsMatchBasis', { match: JSON.stringify(draft.before?.match) })}
           </p>
-          <div className="workspace-diff">
-            <strong>{t('agentWorkbench.lyricsCurrentPreview')}</strong>
-            <pre>
-              {((draft.before?.current_lines as { text: string }[]) || [])
-                .map((line) => line.text)
-                .join('\n')}
-            </pre>
-            <strong>{t('agentWorkbench.lyricsCandidatePreview')}</strong>
-            <pre>
-              {((draft.before?.candidate_lines as { text: string; translation?: string }[]) || [])
-                .map((line) => [line.text, line.translation].filter(Boolean).join(' / '))
-                .join('\n')}
-            </pre>
-          </div>
+          <LyricLinesDiff
+            currentLines={draft.before?.current_lines as { text: string }[]}
+            candidateLines={
+              draft.before?.candidate_lines as { text: string; translation?: string }[]
+            }
+          />
           <p className="muted">{t('agentWorkbench.lyricsNote')}</p>
         </div>
       ) : (
@@ -478,7 +602,7 @@ function DraftDetail({
           </button>
         </div>
       )}
-      {!needsRuleRefresh && draft.status !== 'applied' && draft.status !== 'rejected' && (
+      {!needsRuleRefresh && (draft.status === 'pending' || draft.status === 'approved') && (
         <div className="workspace-actions">
           {editing ? (
             <>
@@ -497,7 +621,7 @@ function DraftDetail({
                     busy ||
                     !permitted ||
                     bookCuration ||
-                    ['lyrics', 'cover', 'metadata_batch'].includes(draft.kind)
+                    ['lyrics', 'lyrics_batch', 'cover', 'metadata_batch'].includes(draft.kind)
                   }
                   onClick={() => setEditing(true)}
                 >
@@ -544,26 +668,71 @@ function DraftDetail({
             ? t('agentWorkbench.resultPlaylistSaved')
             : draft.result.book_id || draft.result.book_ids
               ? t('bookCuration.updated')
-              : draft.result.track_id
+              : draft.result.track_id ||
+                  (Array.isArray(draft.result.track_ids) && draft.result.track_ids.length > 0)
                 ? t('agentWorkbench.resultTrackUpdated')
                 : t('agentWorkbench.resultRecorded')}
         </p>
       )}
+      {draft.status === 'applied' &&
+        permitted &&
+        (draft.revertible ? (
+          ['metadata_batch', 'lyrics_batch'].includes(draft.kind) && confirmRevert ? (
+            <div className="workspace-confirm">
+              <p>
+                {draft.kind === 'lyrics_batch'
+                  ? t('agentWorkbench.revertConfirmLyricsBatch')
+                  : t('agentWorkbench.revertConfirmBatch')}
+              </p>
+              <div className="workspace-actions">
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => void revert()}
+                >
+                  {busy ? t('agentWorkbench.reverting') : t('agentWorkbench.revertConfirmAction')}
+                </button>
+                <button type="button" disabled={busy} onClick={() => setConfirmRevert(false)}>
+                  {t('agentWorkbench.revertCancel')}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="workspace-actions">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  ['metadata_batch', 'lyrics_batch'].includes(draft.kind)
+                    ? setConfirmRevert(true)
+                    : void revert()
+                }
+              >
+                {busy ? t('agentWorkbench.reverting') : t('agentWorkbench.revert')}
+              </button>
+            </div>
+          )
+        ) : (
+          <p className="muted">{t('agentWorkbench.statusNotRevertible')}</p>
+        ))}
     </article>
   );
 }
 export function Drafts({
   user,
   selectedId,
+  initialFilter,
   onChanged,
 }: {
   user: User;
   selectedId?: string;
+  initialFilter?: 'pending' | 'history';
   onChanged: () => void;
 }) {
   const { t } = useTranslation();
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [filter, setFilter] = useState('pending'),
+  const [filter, setFilter] = useState<string>(initialFilter || 'pending'),
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<AgentDraft | null>(null),
     [error, setError] = useState(''),
@@ -572,6 +741,8 @@ export function Drafts({
   const queueSeq = useRef(0);
   const pendingEdgeSelection = useRef<'first' | 'last' | null>(null);
   const mountedRef = useRef(true);
+  const userSelectedFilter = useRef(Boolean(initialFilter));
+  const autoDefaulted = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -579,9 +750,38 @@ export function Drafts({
       ++queueSeq.current;
     };
   }, []);
+  const policy = useWorkspaceResource<{ mode: 'manual' | 'automatic'; kinds: string[] }>(
+    '/agent/application-policy',
+  );
+  useEffect(() => {
+    if (initialFilter === 'pending') {
+      userSelectedFilter.current = true;
+      setFilter('pending');
+      setOffset(0);
+      setSelected(null);
+    }
+  }, [initialFilter]);
+  useEffect(() => {
+    if (
+      initialFilter ||
+      selectedId ||
+      userSelectedFilter.current ||
+      autoDefaulted.current ||
+      policy.value?.mode !== 'automatic'
+    ) {
+      return;
+    }
+    autoDefaulted.current = true;
+    setFilter('history');
+    setOffset(0);
+  }, [initialFilter, selectedId, policy.value?.mode]);
   const list = useWorkspaceResource<AgentPage<AgentDraft>>(
     `/agent/drafts?limit=20&offset=${offset}${filter ? `&status=${filter}` : ''}`,
   );
+  const pendingSummary = useWorkspaceResource<AgentPage<AgentDraft>>(
+    filter !== 'pending' ? '/agent/drafts?limit=1&status=pending' : null,
+  );
+  const pendingCount = !pendingSummary.error ? (pendingSummary.value?.total ?? 0) : 0;
   const fetchDraftPage = (targetOffset: number, targetFilter = filter) =>
     api<AgentPage<AgentDraft>>(
       `/agent/drafts?limit=20&offset=${targetOffset}${targetFilter ? `&status=${targetFilter}` : ''}`,
@@ -605,7 +805,12 @@ export function Drafts({
     setQueueNotice('');
     setQueueBusy(false);
     void api<AgentDraft>(`/agent/drafts/${encodeURIComponent(selectedId)}`, { signal: c.signal })
-      .then(setSelected)
+      .then((fetched) => {
+        autoDefaulted.current = true;
+        setFilter(['pending', 'approved'].includes(fetched.status) ? 'pending' : 'history');
+        setOffset(0);
+        setSelected(fetched);
+      })
       .catch((reason) => {
         if (!c.signal.aborted) setError(errorText(reason));
       });
@@ -642,16 +847,23 @@ export function Drafts({
     setQueueBusy(true);
     setOffset(delta > 0 ? offset + 20 : Math.max(0, offset - 20));
   }
-  async function handleDraftUpdated(updated: AgentDraft, kind: 'accept' | 'reject' | 'edit') {
+  async function handleDraftUpdated(
+    updated: AgentDraft,
+    kind: 'accept' | 'reject' | 'edit' | 'revert',
+  ) {
     const seq = ++queueSeq.current;
     if (
       kind === 'edit' ||
+      kind === 'revert' ||
       filter !== 'pending' ||
-      (updated.status !== 'applied' && updated.status !== 'rejected')
+      (updated.status !== 'applied' &&
+        updated.status !== 'rejected' &&
+        updated.status !== 'reverted')
     ) {
-      setQueueNotice('');
+      setQueueNotice(kind === 'revert' ? t('agentWorkbench.revertedNotice') : '');
       setSelected(updated);
       void list.reload();
+      if (filter !== 'pending') void pendingSummary.reload();
       return;
     }
     const currentIndex = items.findIndex((item) => item.id === updated.id);
@@ -713,6 +925,7 @@ export function Drafts({
           onClick={() => {
             ++queueSeq.current;
             pendingEdgeSelection.current = null;
+            userSelectedFilter.current = true;
             setQueueNotice('');
             setQueueBusy(false);
             setFilter(filter === 'pending' ? 'history' : 'pending');
@@ -720,15 +933,18 @@ export function Drafts({
             setSelected(null);
           }}
         >
-          {t(
-            filter === 'pending' ? 'agentWorkbench.reviewHistory' : 'agentWorkbench.backToPending',
-          )}
+          {filter === 'pending'
+            ? t('agentWorkbench.reviewHistory')
+            : pendingCount > 0
+              ? t('agentWorkbench.pendingWithCount', { count: pendingCount })
+              : t('agentWorkbench.backToPending')}
         </button>
         <RefreshWorkspace
           busy={loading || queueBusy}
           onClick={() => {
             void list.reload();
             void metadata.reload();
+            if (filter !== 'pending') void pendingSummary.reload();
           }}
         />
       </div>
@@ -740,6 +956,7 @@ export function Drafts({
             ['approved', t('agentWorkbench.tabApproved')],
             ['applied', t('agentWorkbench.tabApplied')],
             ['rejected', t('agentWorkbench.tabRejected')],
+            ['reverted', t('agentWorkbench.tabReverted')],
           ].map(([key, label]) => (
             <button
               key={key}
@@ -747,6 +964,7 @@ export function Drafts({
               onClick={() => {
                 ++queueSeq.current;
                 pendingEdgeSelection.current = null;
+                userSelectedFilter.current = true;
                 setQueueNotice('');
                 setQueueBusy(false);
                 setFilter(key);
@@ -839,6 +1057,7 @@ export function Drafts({
                       metadata: t('agentWorkbench.kindMetadataShort'),
                       intake: t('agentWorkbench.kindIntakeShort'),
                       lyrics: t('agentWorkbench.kindLyricsShort'),
+                      lyrics_batch: t('agentWorkbench.kindLyricsBatchShort'),
                       cover: t('agentWorkbench.kindCoverShort'),
                       metadata_batch: t('agentWorkbench.kindMetadataBatchShort'),
                       book_rule: t('agentWorkbench.kindBookRuleShort'),

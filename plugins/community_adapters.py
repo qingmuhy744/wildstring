@@ -80,31 +80,31 @@ def bridge(context, path, parameters):
         raise PluginError("source_plugin_worker_failed")
     try:
         value = json.loads(result.stdout)
-        if isinstance(value, dict) and value.get("wildstring_error"):
-            code = value["wildstring_error"]
-            raise PluginError(
-                code
-                if code
-                in {
-                    "lyric_scan_paused",
-                    "source_plugin_rate_limited",
-                    "source_plugin_auth_or_rejected",
-                    "source_plugin_timeout",
-                }
-                else "source_plugin_unavailable",
-                upstream_429=value.get("upstream_429", False),
-                retry_after=value.get("retry_after"),
-                cooldown_until=value.get("cooldown_until"),
-            )
-        if (
-            not isinstance(value, dict)
-            or value.get("code") not in (None, 0, 200)
-            or value.get("error_code") not in (None, 0)
-        ):
-            raise ValueError
-        return value
-    except ValueError:
-        raise PluginError("source_plugin_auth_or_rejected") from None
+    except json.JSONDecodeError:
+        raise PluginError("source_plugin_invalid_response") from None
+    if isinstance(value, dict) and value.get("wildstring_error"):
+        code = value["wildstring_error"]
+        raise PluginError(
+            code
+            if code
+            in {
+                "lyric_scan_paused",
+                "source_plugin_rate_limited",
+                "source_plugin_auth_or_rejected",
+                "source_plugin_timeout",
+            }
+            else "source_plugin_unavailable",
+            upstream_429=value.get("upstream_429", False),
+            retry_after=value.get("retry_after"),
+            cooldown_until=value.get("cooldown_until"),
+        )
+    if (
+        not isinstance(value, dict)
+        or value.get("code") not in (None, 0, 200)
+        or value.get("error_code") not in (None, 0)
+    ):
+        raise PluginError("source_plugin_auth_or_rejected")
+    return value
 
 
 def positive(value):

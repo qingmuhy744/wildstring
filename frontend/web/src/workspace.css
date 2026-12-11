@@ -104,6 +104,9 @@
   justify-content: space-between;
   margin-bottom: 18px;
 }
+.organize-toolbar .text-button {
+  font-variant-numeric: tabular-nums;
+}
 .inspection-modes button[aria-pressed='true'] {
   background: var(--workspace-selected);
   color: var(--workspace-text);
@@ -234,6 +237,9 @@
 .workspace-badge.state-sent,
 .workspace-badge.state-ok {
   color: var(--success, #9da981);
+}
+.workspace-badge.state-reverted {
+  color: var(--muted);
 }
 .workspace-connection-strip {
   display: flex;
@@ -533,7 +539,8 @@
   font-size: 12px;
   color: var(--muted);
 }
-.notification-popover > .workspace-notice {
+.notification-popover > .workspace-notice,
+.notification-popover > .workspace-error {
   margin: 12px 16px 0;
 }
 .notification-popover-body {
@@ -599,7 +606,8 @@
   background: var(--accent-container);
   color: var(--on-accent-container);
 }
-.notification-status.state-rejected {
+.notification-status.state-rejected,
+.notification-status.state-reverted {
   color: var(--muted);
 }
 .notification-row p {
@@ -622,6 +630,42 @@
   min-height: 30px;
   padding: 4px 10px;
   font-size: 12px;
+}
+.notification-group-list {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.notification-group-list li + li {
+  margin-top: 2px;
+}
+.notification-confirm,
+.workspace-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--workspace-bg);
+}
+.notification-confirm p,
+.workspace-confirm p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.workspace-confirm .workspace-actions {
+  gap: 8px;
+}
+.workspace-actions button.danger:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+.workspace-actions button.danger:not(:disabled):hover {
+  border-color: var(--danger);
 }
 .notification-nav {
   display: flex;
@@ -974,6 +1018,7 @@
 }
 .workspace-diff {
   width: 100%;
+  margin-bottom: 20px;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: 13px;
@@ -1471,6 +1516,7 @@
   width: min(220px, 100%);
   height: 220px;
   object-fit: contain;
+  border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
 }
@@ -1483,6 +1529,12 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   overflow-wrap: anywhere;
+}
+.batch-draft-preview details .workspace-diff {
+  margin-bottom: 0;
+}
+.batch-draft-preview details .workspace-diff pre:last-child {
+  margin-bottom: 0;
 }
 .batch-draft-preview summary {
   cursor: pointer;

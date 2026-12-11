@@ -16,6 +16,7 @@ export interface AgentDraft {
     | 'metadata'
     | 'intake'
     | 'lyrics'
+    | 'lyrics_batch'
     | 'cover'
     | 'metadata_batch'
     | 'book_curation'
@@ -25,7 +26,7 @@ export interface AgentDraft {
   payload: Record<string, unknown>;
   evidence: Evidence[];
   before?: Record<string, unknown>;
-  status: 'pending' | 'approved' | 'applied' | 'rejected';
+  status: 'pending' | 'approved' | 'applied' | 'rejected' | 'reverted';
   version: number;
   approved_version: number | null;
   preview_digest?: string;
@@ -33,6 +34,8 @@ export interface AgentDraft {
   updated_at: string;
   result: Record<string, unknown> | null;
   trace_id?: string;
+  revertible?: boolean;
+  reverted_at?: string | null;
 }
 export interface BookCurationJob {
   job_id: string | null;
@@ -102,7 +105,10 @@ export interface AgentNotification {
   severity: string;
   task_id: string | null;
   draft_id: string | null;
-  draft_status?: 'pending' | 'approved' | 'applied' | 'rejected' | null;
+  draft_status?: 'pending' | 'approved' | 'applied' | 'rejected' | 'reverted' | null;
+  draft_version?: number | null;
+  draft_kind?: AgentDraft['kind'] | null;
+  draft_revertible?: boolean;
   trace_id: string | null;
   created_at: string;
   read_at: string | null;

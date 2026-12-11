@@ -20,6 +20,7 @@ EVENT_TITLES_EN = {
     "曲库巡检需要处理": "Library inspection needs attention",
     "草案待确认": "Draft pending review",
     "草案已应用": "Draft applied",
+    "草案已撤销": "Draft reverted",
     "歌词补全与洗版扫描结束": "Lyric scan completed",
     "导入任务结束": "Import task completed",
     "扫描任务结束": "Scan task completed",
@@ -168,9 +169,14 @@ class Notifications:
             "UPDATE agent_notifications SET changed_seq=? WHERE id=?", (change, identity)
         )
 
-    def settle_draft_notifications(self, connection, draft_id, *, stamp=None):
-        """Auto-read pending notifications and bump change sequences when a draft settles."""
+    def settle_draft_notifications(
+        self, connection, draft_id, *, stamp=None, mark_applied_read=False
+    ):
+        """Auto-read pending (and optionally applied) notifications and bump change sequences."""
         resolved_at = stamp or now()
+        target_kinds = (
+            {"draft.pending", "draft.applied"} if mark_applied_read else {"draft.pending"}
+        )
         rows = connection.execute(
             """SELECT n.id,n.user_id,n.read_at,e.kind
                FROM agent_notifications n
@@ -179,7 +185,7 @@ class Notifications:
             (draft_id,),
         ).fetchall()
         for row in rows:
-            if row["kind"] == "draft.pending" and row["read_at"] is None:
+            if row["kind"] in target_kinds and row["read_at"] is None:
                 connection.execute(
                     "UPDATE agent_notifications SET read_at=?,version=version+1 WHERE id=?",
                     (resolved_at, row["id"]),
@@ -246,7 +252,10 @@ class Notifications:
             )
             columns = (
                 "n.*,e.kind AS event_type,e.title,e.summary,e.severity,e.task_id,e.draft_id,e.trace_id,e.counts,e.actions,"
-                "(SELECT status FROM agent_drafts WHERE id=e.draft_id) AS draft_status"
+                "(SELECT status FROM agent_drafts WHERE id=e.draft_id) AS draft_status,"
+                "(SELECT version FROM agent_drafts WHERE id=e.draft_id) AS draft_version,"
+                "(SELECT kind FROM agent_drafts WHERE id=e.draft_id) AS draft_kind,"
+                "(SELECT CASE WHEN status='applied' AND revert_values IS NOT NULL THEN 1 ELSE 0 END FROM agent_drafts WHERE id=e.draft_id) AS draft_revertible"
             )
             query = "SELECT " + columns + base  # nosec B608
             if cursor is not None:
@@ -281,6 +290,7 @@ class Notifications:
             }
             item["counts"] = json.loads(row["counts"])
             item["actions"] = json.loads(row["actions"] or "[]")
+            item["draft_revertible"] = bool(row["draft_revertible"]) if row["draft_id"] else False
             if is_en:
                 item["title"], item["summary"] = translate_event_en(item["title"], item["summary"])
                 for action in item["actions"]:
@@ -736,7 +746,7 @@ class Notifications:
         with self.database.connect(write=True) as connection:
             # Pending proposals and unresolved failure notifications are retained.
             rows = connection.execute(
-                "SELECT n.id,n.user_id FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id LEFT JOIN agent_drafts d ON d.id=e.draft_id LEFT JOIN agent_tasks t ON t.id=e.task_id WHERE n.created_at<? AND (d.id IS NULL OR d.status IN ('applied','rejected')) AND (e.severity='info' OR t.status IN ('succeeded','cancelled'))",
+                "SELECT n.id,n.user_id FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id LEFT JOIN agent_drafts d ON d.id=e.draft_id LEFT JOIN agent_tasks t ON t.id=e.task_id WHERE n.created_at<? AND (d.id IS NULL OR d.status IN ('applied','rejected','reverted')) AND (e.severity='info' OR t.status IN ('succeeded','cancelled'))",
                 (cutoff,),
             ).fetchall()
             connection.executemany(

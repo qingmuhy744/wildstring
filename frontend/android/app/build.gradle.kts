@@ -56,7 +56,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = buildNumber
-        versionName = "0.9.0-alpha.7"
+        versionName = "0.9.0-alpha.9"
         buildConfigField("String", "GIT_SHA", buildStringLiteral(gitSha))
         buildConfigField("String", "COMMIT_TIME", buildStringLiteral(commitTime))
         buildConfigField("boolean", "BUILD_DIRTY", buildDirty.toString())

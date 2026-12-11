@@ -25,6 +25,17 @@ class LyricsPayload(LyricChoice):
     candidate_id: Identifier
 
 
+class LyricsBatchItem(Input):
+    item_id: Identifier
+    candidate_id: Identifier
+    offset_ms: int = Field(default=0, ge=-60_000, le=60_000)
+
+
+class LyricsBatchPayload(Input):
+    scan_id: Identifier
+    items: list[LyricsBatchItem] = Field(min_length=1, max_length=50)
+
+
 class Empty(Input):
     pass
 
@@ -35,7 +46,7 @@ class Page(Input):
 
 
 class DraftPage(Page):
-    status: Literal["pending", "approved", "rejected", "applied"] | None = None
+    status: Literal["pending", "approved", "rejected", "applied", "reverted"] | None = None
     summary: bool = True
 
 
@@ -58,6 +69,11 @@ class PlaylistDetail(Page):
 
 
 class DraftReject(Input):
+    draft_id: Identifier
+    version: int = Field(ge=1)
+
+
+class DraftRevert(Input):
     draft_id: Identifier
     version: int = Field(ge=1)
 
@@ -196,6 +212,12 @@ DEFINITIONS = {
         "drafts:write",
         False,
         DraftReject,
+    ),
+    "revert_draft": (
+        "在7天内原子撤回本人近期已应用的单条草案（排除歌词草案，仅限未发生版本或文件漂移的对象）",
+        "drafts:apply",
+        False,
+        DraftRevert,
     ),
     "list_tasks": (
         "分页读取本人巡检任务（默认 summary=true 只含状态与计数；明细请用 get_task）",
