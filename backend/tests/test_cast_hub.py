@@ -18,7 +18,6 @@ from starlette.websockets import WebSocketDisconnect
 from test_assets import image
 
 from wildstring.cast_schema import migrate as migrate_cast_nodes
-from wildstring.database import SCHEMA_VERSION
 from wildstring.library.scanner import scan_library
 
 HEADERS = {"X-Wildstring-Client": "web"}
@@ -78,7 +77,7 @@ def test_schema_71_to_72_migration_idempotent(tmp_path):
         conn.execute("PRAGMA user_version = 71")
         migrate_cast_nodes(conn)
         migrate_cast_nodes(conn)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 72
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 72
         tables = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }

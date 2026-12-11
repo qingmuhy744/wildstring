@@ -25,7 +25,7 @@
 
 ## 草案
 
-`GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[]}`；`GET /drafts/{id}`。支持 10 种草案类型（`kind`）：
+`GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[],idempotency_key?}`；`GET /drafts/{id}`。`idempotency_key` 为可选创建幂等键（8–128 安全字符），同键同 `kind` 同 `title`（及同归属库/同目标书目）重试返回原草案，误复用给不同草案返回 `409 draft_idempotency_conflict`。支持 10 种草案类型（`kind`）：
 
 - `playlist`：歌单创建、全量替换（`{name,track_ids:[真实ID],playlist_id?,playlist_version?}`）或增量编辑（`{operation:"patch",playlist_id,playlist_version,add_track_ids?,remove_track_ids?,name?}`）
 - `metadata`：单曲元数据覆盖（`{track_id,metadata_version,overrides}`）

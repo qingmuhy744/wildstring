@@ -84,6 +84,13 @@ class DraftCreate(Input):
     title: str = Field(min_length=1, max_length=200)
     payload: dict
     evidence: list[Evidence] = Field(default_factory=list, max_length=20)
+    idempotency_key: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_.:-]+$",
+        description="可选的创建幂等键（8–128 字符）；同键同类型同标题重试返回原草案，复用给不同草案返回 409 draft_idempotency_conflict。",
+    )
 
 
 class DraftPatch(Input):

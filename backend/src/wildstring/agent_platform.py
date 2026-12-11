@@ -701,6 +701,26 @@ class Core:
             "overrides": body.overrides.model_dump(exclude_unset=True),
         }, record["effective"]
 
+    def _existing_creation_draft(self, actor, body, connection):
+        if not body.idempotency_key:
+            return None
+        row = connection.execute(
+            "SELECT * FROM agent_drafts WHERE user_id=? AND creation_key=?",
+            (actor.user_id, body.idempotency_key),
+        ).fetchone()
+        if row is None:
+            return None
+        if row["kind"] != body.kind or row["title"] != body.title:
+            raise HTTPException(409, "draft_idempotency_conflict")
+        if body.kind not in BOOK_DRAFTS | {"playlist"} and row["library_id"] != self.library_id:
+            raise HTTPException(409, "draft_idempotency_conflict")
+        if body.kind == "book_curation":
+            if json.loads(row["payload"]).get("book_id") != body.payload.get("book_id"):
+                raise HTTPException(409, "draft_idempotency_conflict")
+        elif body.kind == "book_rule" and row["library_id"] != body.payload.get("library_id"):
+            raise HTTPException(409, "draft_idempotency_conflict")
+        return self.draft(actor, row["id"], connection)
+
     def create_draft(
         self,
         actor,
@@ -714,6 +734,12 @@ class Core:
         rule_version=None,
     ):
         actor.require("drafts:write")
+        creation_key = body.idempotency_key
+        if creation_key:
+            with self.database.connect() as connection:
+                existing = self._existing_creation_draft(actor, body, connection)
+                if existing is not None:
+                    return existing
         if body.kind == "cover" and set(body.payload) - {
             "suggestion_id",
             "metadata_version",
@@ -740,24 +766,33 @@ class Core:
                     rule_version is not None and library["version"] != rule_version
                 ):
                     raise HTTPException(409, "book_rule_preview_stale")
-            connection.execute(
-                "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,idempotency_key,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    identity,
-                    actor.user_id,
-                    library_id,
-                    body.kind,
-                    body.title,
-                    encoded(payload),
-                    encoded([e.model_dump() for e in body.evidence]),
-                    encoded(before),
-                    now(),
-                    now(),
-                    trace_id,
-                    application_key,
-                    "preview" if cover_preview else "pending",
-                ),
-            )
+            try:
+                connection.execute(
+                    "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,idempotency_key,creation_key,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        identity,
+                        actor.user_id,
+                        library_id,
+                        body.kind,
+                        body.title,
+                        encoded(payload),
+                        encoded([e.model_dump() for e in body.evidence]),
+                        encoded(before),
+                        now(),
+                        now(),
+                        trace_id,
+                        application_key,
+                        creation_key,
+                        "preview" if cover_preview else "pending",
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                connection.rollback()
+                if creation_key:
+                    existing = self._existing_creation_draft(actor, body, connection)
+                    if existing is not None:
+                        return existing
+                raise
         result = (
             self.maybe_apply_created_draft(actor, identity)
             if auto_apply and not cover_preview
@@ -809,6 +844,7 @@ class Core:
                 "before_values",
                 "revert_values",
                 "idempotency_key",
+                "creation_key",
             }
         }
         for key in ("payload", "evidence", "result"):
