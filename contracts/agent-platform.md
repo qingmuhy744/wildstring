@@ -26,7 +26,9 @@
 
 不存在任意 URL/SQL/Shell 工具。
 
-待确认和已批准草案的 MCP 摘要在已知时返回顶层 `track_count`（批量元数据、批量歌词、批量封面和歌单替换）或 `book_count`（批量书目），此时 `result` 可为 `null`。单书和批量书目均支持 `create_draft` 的 `summary` 参数。
+`get_playlist` 与 `get_personal_library` 可初始化或整理默认收藏歌单，因此在派发时重新校验凭据与权限。相同创建键的重试即使与首次自动应用重叠，也返回已创建草案。创建键对应的请求内容不一致时返回 409 `draft_idempotency_conflict`。
+
+待确认和已批准草案的 MCP 摘要在已知时返回顶层 `track_count`（批量元数据、批量歌词、批量封面和歌单替换）或 `book_count`（批量书目），此时 `result` 可为 `null`。站内单书与批量 AI 整理工具同样遵循 `create_draft` 的 `summary` 参数，默认返回摘要，`summary=false` 返回完整草案。
 
 ## 草案
 

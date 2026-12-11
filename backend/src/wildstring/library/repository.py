@@ -745,10 +745,20 @@ class LibraryRepository:
         *,
         role: str | None = None,
         include_unavailable: bool = False,
+        exact: bool = False,
     ) -> dict:
-        query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+        normalized = normalize(q)
+        if exact and not normalized:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
+        selection = (
+            ARTIST_SUMMARY + "WHERE c.normalized = :exact_norm GROUP BY c.artist_id"
+            if exact
+            else ARTIST_SELECTION
+        )
+        query = normalized.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         parameters = {
             "query": query,
+            "exact_norm": normalized,
             "pattern": f"%{query}%",
             "limit": limit,
             "offset": offset,
@@ -758,7 +768,7 @@ class LibraryRepository:
                 self._query_scope(connection, role=role, include_unavailable=include_unavailable)
             )
             total = connection.execute(
-                "".join((ARTIST_CREDITS, "SELECT count(*) FROM (", ARTIST_SELECTION, ")")),
+                "".join((ARTIST_CREDITS, "SELECT count(*) FROM (", selection, ")")),
                 parameters,
             ).fetchone()[0]
             rows = connection.execute(
@@ -766,7 +776,7 @@ class LibraryRepository:
                     (
                         ARTIST_CREDITS,
                         "SELECT * FROM (",
-                        ARTIST_SELECTION,
+                        selection,
                         ") ORDER BY name_sort, id LIMIT :limit OFFSET :offset",
                     )
                 ),

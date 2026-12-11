@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -26,8 +26,8 @@ use cast_airplay2::tlv8::{
     TAG_STATE,
 };
 use cast_airplay2::{
-    AirPlayError, AirPlayPlaybackController, AirPlayPlaybackStatus, AirPlaySender, BoxFuture,
-    StartTrackRequest,
+    AirPlayError, AirPlayPlaybackController, AirPlayPlaybackStatus, AirPlaySender, AudioSource,
+    BoxFuture, StartTrackRequest,
 };
 use cast_core::{
     BoundedAudioCache, CacheMode, CommandAction, NodeMessage, PlaybackState, QueueTrack,
@@ -249,6 +249,8 @@ struct MockSenderState {
     mutes: Vec<bool>,
     stopped: usize,
     statuses: HashMap<String, AirPlayPlaybackStatus>,
+    sources: HashMap<String, AudioSource>,
+    reopened_byte: Option<u8>,
 }
 
 struct MockAirPlaySender {
@@ -266,6 +268,7 @@ impl AirPlaySender for MockAirPlaySender {
         Box::pin(async move {
             let mut g = self.state.lock().unwrap();
             g.started.push((id.clone(), title, pos, vol, muted));
+            g.sources.insert(id.clone(), req.source);
             g.statuses.insert(
                 id,
                 AirPlayPlaybackStatus {
@@ -310,6 +313,16 @@ impl AirPlaySender for MockAirPlaySender {
         let id = device_id.to_string();
         Box::pin(async move {
             let mut g = self.state.lock().unwrap();
+            // Mirror the native sender's restart from a cloned source on seek.
+            if let Some(AudioSource::Cached(lease)) = g.sources.get(&id).cloned() {
+                if let cast_core::CachePayload::File { path, len } = &lease.entry().payload {
+                    let mut file = std::fs::File::open(path)?;
+                    file.seek(SeekFrom::Start(len / 2))?;
+                    let mut byte = [0];
+                    file.read_exact(&mut byte)?;
+                    g.reopened_byte = Some(byte[0]);
+                }
+            }
             g.seeks.push(position_ms);
             if let Some(st) = g.statuses.get_mut(&id) {
                 st.position_ms = position_ms;
@@ -338,6 +351,7 @@ impl AirPlaySender for MockAirPlaySender {
             let mut g = self.state.lock().unwrap();
             g.stopped += 1;
             g.statuses.remove(&id);
+            g.sources.remove(&id);
             Ok(())
         })
     }
@@ -378,7 +392,7 @@ async fn airplay_controller_queue_controls_opus_transcode_and_eof_advance() {
     });
     let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024 * 1024, false).unwrap();
     let upstream = WildStringClient::new(&format!("http://{up_addr}"), "cast_node_secret").unwrap();
-    let controller = AirPlayPlaybackController::new(sender, cache, Some(upstream));
+    let controller = AirPlayPlaybackController::new(sender, cache.clone(), Some(upstream));
 
     let dev = AirPlayDevice::direct("192.168.21.123", 7000, Some("EDIFIER S260"));
     let cast_devs = controller.update_devices(vec![dev]).await;
@@ -480,7 +494,11 @@ async fn airplay_controller_queue_controls_opus_transcode_and_eof_advance() {
         other => panic!("unexpected update {other:?}"),
     }
 
-    // EOF on last track stops cleanly
+    assert!(cache.get("track:t-opus:aac").is_none());
+    assert!(cache.get("track:t-flac").is_some());
+
+    // EOF releases the local sender even when discovery misses the speaker.
+    controller.update_devices(vec![]).await;
     {
         let mut g = sender_state.lock().unwrap();
         g.statuses.get_mut(&dev_id).unwrap().eof_reached = true;
@@ -494,6 +512,7 @@ async fn airplay_controller_queue_controls_opus_transcode_and_eof_advance() {
         }
     ));
 
+    assert_eq!(cache.current_bytes(), 0);
     let g = sender_state.lock().unwrap();
     assert_eq!(g.started.len(), 2);
     assert_eq!(g.paused, 1);
@@ -503,4 +522,102 @@ async fn airplay_controller_queue_controls_opus_transcode_and_eof_advance() {
     assert!(g.stopped >= 1);
 
     up_task.abort();
+}
+
+#[tokio::test]
+async fn shared_cache_streams_dlna_and_keeps_airplay_seekable_under_pressure() {
+    use axum::extract::Path;
+    use cast_core::proxy::ProxyTrack;
+    use cast_core::LanProxy;
+
+    const MIB: usize = 1024 * 1024;
+    let app = Router::new().route(
+        "/api/v1/tracks/{id}/stream",
+        get(|Path(id): Path<String>| async move {
+            let (size, byte) = match id.as_str() {
+                "airplay" => (30 * MIB, b'a'),
+                "dlna" => (40 * MIB, b'd'),
+                _ => panic!("unexpected source {id}"),
+            };
+            (
+                [("content-type", "audio/wav")],
+                Bytes::from(vec![byte; size]),
+            )
+        }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let upstream = WildStringClient::new(&format!("http://{addr}"), "cast_node_secret").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = BoundedAudioCache::new(CacheMode::TempDir, dir.path(), 64 * MIB, false).unwrap();
+    let proxy = LanProxy::start(Ipv4Addr::LOCALHOST, 0, cache.clone())
+        .await
+        .unwrap();
+    let sender = Arc::new(MockAirPlaySender {
+        state: Arc::default(),
+    });
+    let controller =
+        AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream.clone()));
+    let devices = controller
+        .update_devices(vec![AirPlayDevice::direct("127.0.0.1", 7000, None)])
+        .await;
+    let command = |action| ServerCommand {
+        command_id: 1,
+        device_id: devices[0].id.clone(),
+        action,
+    };
+
+    controller
+        .execute_command(command(CommandAction::PlayQueue {
+            tracks: vec![QueueTrack {
+                track_id: "airplay".into(),
+                title: "AirPlay track".into(),
+                artist: String::new(),
+                album: String::new(),
+                duration_ms: Some(30_000),
+                mime_type: Some("audio/wav".into()),
+                cover_url: None,
+            }],
+            start_index: 0,
+            position_ms: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(cache.current_bytes(), 30 * MIB);
+
+    let dlna = ProxyTrack::prepare(&cache, &upstream, "dlna")
+        .await
+        .unwrap();
+    let token = proxy
+        .register_track_session(dlna, String::new(), None)
+        .unwrap();
+    let response = reqwest::get(proxy.stream_url(&token)).await.unwrap();
+    assert_eq!(response.content_length(), Some(40 * MIB as u64));
+    let audio = response.bytes().await.unwrap();
+    assert_eq!(audio.len(), 40 * MIB);
+    assert_eq!(audio[0], b'd');
+    assert_eq!(cache.current_bytes(), 30 * MIB);
+
+    cache
+        .put_bytes("churn", "audio/wav", Bytes::from(vec![0; 34 * MIB]))
+        .unwrap();
+    assert_eq!(cache.current_bytes(), 64 * MIB);
+    assert!(cache
+        .put_bytes("too-large", "audio/wav", Bytes::from(vec![0; 35 * MIB]))
+        .is_err());
+    controller
+        .execute_command(command(CommandAction::Seek { position_ms: 5_000 }))
+        .await
+        .unwrap();
+    assert_eq!(sender.state.lock().unwrap().reopened_byte, Some(b'a'));
+
+    controller
+        .execute_command(command(CommandAction::Stop))
+        .await
+        .unwrap();
+    assert!(cache.get("track:airplay").is_none());
+    assert_eq!(cache.current_bytes(), 34 * MIB);
+    proxy.shutdown().await;
+    task.abort();
 }

@@ -83,13 +83,6 @@ impl Inner {
         Ok(())
     }
 
-    fn leased_entry(&self, key: &str) -> Option<CachedEntry> {
-        self.entries
-            .get(key)
-            .filter(|item| item.leases > 0)
-            .map(|item| item.entry.clone())
-    }
-
     fn insert(
         &mut self,
         key: String,
@@ -129,9 +122,15 @@ impl Inner {
 }
 
 #[derive(Debug)]
-pub(crate) struct CacheLease {
+pub struct CacheLease {
     pub(crate) entry: CachedEntry,
     cache: BoundedAudioCache,
+}
+
+impl CacheLease {
+    pub fn entry(&self) -> &CachedEntry {
+        &self.entry
+    }
 }
 
 impl Drop for CacheLease {
@@ -212,8 +211,11 @@ impl BoundedAudioCache {
     }
 
     pub(crate) fn lease(&self, key: &str) -> Option<CacheLease> {
-        let mut guard = self.inner.lock().expect("cache mutex poisoned");
-        let item = guard.entries.get_mut(key)?;
+        self.lease_entry(&mut self.inner.lock().expect("cache mutex poisoned"), key)
+    }
+
+    fn lease_entry(&self, inner: &mut Inner, key: &str) -> Option<CacheLease> {
+        let item = inner.entries.get_mut(key)?;
         item.leases += 1;
         Some(CacheLease {
             entry: item.entry.clone(),
@@ -231,8 +233,8 @@ impl BoundedAudioCache {
         let content_type = content_type.into();
         let len = data.len();
         let mut guard = self.inner.lock().expect("cache mutex poisoned");
-        if let Some(entry) = guard.leased_entry(&key) {
-            return Ok(entry);
+        if let Some(item) = guard.entries.get(&key).filter(|item| item.leases > 0) {
+            return Ok(item.entry.clone());
         }
         guard.check_capacity(len)?;
         let payload = match &guard.storage {
@@ -246,12 +248,12 @@ impl BoundedAudioCache {
         Ok(guard.insert(key, content_type, len, payload))
     }
 
-    pub async fn put_stream<S, E>(
+    pub async fn lease_stream<S, E>(
         &self,
         key: impl Into<String>,
         content_type: impl Into<String>,
         mut stream: S,
-    ) -> Result<CachedEntry, CastError>
+    ) -> Result<CacheLease, CastError>
     where
         S: Stream<Item = Result<Bytes, E>> + Unpin,
         E: std::fmt::Display,
@@ -259,8 +261,8 @@ impl BoundedAudioCache {
         let key = key.into();
         let content_type = content_type.into();
         let (max_bytes, mut temp_file) = {
-            let guard = self.inner.lock().expect("cache mutex poisoned");
-            if let Some(entry) = guard.leased_entry(&key) {
+            let mut guard = self.inner.lock().expect("cache mutex poisoned");
+            if let Some(entry) = self.lease_entry(&mut guard, &key) {
                 return Ok(entry);
             }
             let temp_file = match &guard.storage {
@@ -289,7 +291,7 @@ impl BoundedAudioCache {
         }
 
         let mut guard = self.inner.lock().expect("cache mutex poisoned");
-        if let Some(entry) = guard.leased_entry(&key) {
+        if let Some(entry) = self.lease_entry(&mut guard, &key) {
             return Ok(entry);
         }
         guard.check_capacity(total)?;
@@ -297,7 +299,8 @@ impl BoundedAudioCache {
             Some(file) => keep_temp_cache_file(file, total)?,
             None => CachePayload::Memory(Bytes::from(buf)),
         };
-        Ok(guard.insert(key, content_type, total, payload))
+        guard.insert(key.clone(), content_type, total, payload);
+        Ok(self.lease_entry(&mut guard, &key).expect("entry inserted"))
     }
 
     pub fn get(&self, key: &str) -> Option<CachedEntry> {

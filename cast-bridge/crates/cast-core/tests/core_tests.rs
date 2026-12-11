@@ -26,7 +26,7 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::Client;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::Message;
 
 #[test]
@@ -282,8 +282,8 @@ async fn upstream_client_sends_bearer_token_and_caches_stream() {
         .fetch_track_into_cache("trk-42", Some("aac"), Some(256), &cache, "sess-1")
         .await
         .unwrap();
-    assert_eq!(entry.meta.total_len, 13);
-    assert_eq!(entry.meta.content_type, "audio/mpeg");
+    assert_eq!(entry.entry().meta.total_len, 13);
+    assert_eq!(entry.entry().meta.content_type, "audio/mpeg");
     assert_eq!(
         seen_auth.lock().unwrap().as_slice(),
         &["Bearer ws_node_abc123456"]
@@ -417,14 +417,14 @@ async fn ws_client_republishes_devices_and_replays_command_results_across_reconn
         dedup_capacity: 64,
     };
 
-    let (_out_tx, out_rx) = mpsc::channel(8);
+    let reports = Arc::new(cast_core::PlaybackReports::default());
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     let loop_task = tokio::spawn(run_ws_loop(
         options,
         handler.clone(),
         devices_rx,
-        out_rx,
+        reports,
         shutdown_rx,
     ));
     tokio::time::timeout(Duration::from_secs(5), server)
@@ -434,4 +434,136 @@ async fn ws_client_republishes_devices_and_replays_command_results_across_reconn
     shutdown_tx.send(true).unwrap();
     loop_task.await.unwrap().unwrap();
     assert_eq!(handler.calls.load(Ordering::SeqCst), 2);
+}
+
+fn playback_report(device_id: &str, position_ms: u64) -> NodeMessage {
+    NodeMessage::PlaybackStateUpdate {
+        device_id: device_id.into(),
+        state: cast_core::PlaybackState::Playing,
+        track_id: Some("track".into()),
+        position_ms,
+        duration_ms: None,
+        volume: None,
+        muted: None,
+        error: None,
+    }
+}
+
+#[tokio::test]
+async fn ws_client_coalesces_disconnected_reports_and_acks_commands_on_reconnect() {
+    use cast_core::PlaybackReports;
+    use tokio::sync::oneshot;
+
+    struct PublishingHandler(Arc<PlaybackReports>);
+    impl CommandHandler for PublishingHandler {
+        fn handle_command(
+            &self,
+            cmd: ServerCommand,
+        ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+            Box::pin(async move {
+                self.0.publish(playback_report(&cmd.device_id, 2_000));
+                Ok(())
+            })
+        }
+    }
+
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (disconnected_tx, disconnected_rx) = oneshot::channel();
+    let (reconnect_tx, reconnect_rx) = oneshot::channel();
+    let reports = Arc::new(PlaybackReports::default());
+    let server = tokio::spawn(async move {
+        let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        read_node_message(&mut ws).await;
+        read_node_message(&mut ws).await;
+        ws.close(None).await.unwrap();
+        drop(ws);
+        disconnected_tx.send(()).unwrap();
+        reconnect_rx.await.unwrap();
+
+        let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        read_node_message(&mut ws).await;
+        read_node_message(&mut ws).await;
+        let cmd = ServerMessage::Command(ServerCommand {
+            command_id: 7,
+            device_id: "dlna:command".into(),
+            action: CommandAction::Pause,
+        });
+        ws.send(Message::Text(serde_json::to_string(&cmd).unwrap().into()))
+            .await
+            .unwrap();
+
+        let mut ack = false;
+        let mut latest = false;
+        let mut command_update = false;
+        while !(ack && latest && command_update) {
+            match read_node_message(&mut ws).await {
+                NodeMessage::CommandAck {
+                    command_id: 7,
+                    ok: true,
+                    error: None,
+                } => ack = true,
+                NodeMessage::PlaybackStateUpdate {
+                    device_id,
+                    position_ms,
+                    ..
+                } if device_id == "dlna:polled" => {
+                    assert_eq!(position_ms, 999);
+                    latest = true;
+                }
+                NodeMessage::PlaybackStateUpdate {
+                    device_id,
+                    position_ms,
+                    ..
+                } if device_id == "dlna:command" => {
+                    assert!(ack);
+                    assert_eq!(position_ms, 2_000);
+                    command_update = true;
+                }
+                NodeMessage::PlaybackStateUpdate { .. } => {}
+                other => panic!("unexpected message {other:?}"),
+            }
+        }
+    });
+    let mut options = WsClientOptions::new(
+        format!("ws://{addr}/api/cast/ws"),
+        "node_tok_123456",
+        NodeMessage::NodeHello {
+            node_name: "test-node".into(),
+            version: "0.1.0".into(),
+            protocols: vec![CastProtocol::Dlna],
+            lan_ip: "127.0.0.1".into(),
+            capabilities: vec![],
+        },
+    );
+    options.initial_backoff = Duration::from_millis(50);
+    let (_devices_tx, devices_rx) = watch::channel(Vec::new());
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let client = tokio::spawn(run_ws_loop(
+        options,
+        Arc::new(PublishingHandler(reports.clone())),
+        devices_rx,
+        reports.clone(),
+        shutdown_rx,
+    ));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        disconnected_rx.await.unwrap();
+        for position in 0..1_000 {
+            reports.publish(playback_report(
+                &format!("dlna:transient-{position}"),
+                position,
+            ));
+            reports.publish(playback_report("dlna:polled", position));
+        }
+        reconnect_tx.send(()).unwrap();
+        server.await.unwrap();
+        shutdown_tx.send(true).unwrap();
+        client.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
 }

@@ -36,6 +36,7 @@ const PACKET_HISTORY_SIZE: usize = 512;
 pub enum AudioSource {
     File(PathBuf),
     Memory(Vec<u8>),
+    Cached(Arc<cast_core::CacheLease>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -93,6 +94,14 @@ fn open_media_source(
             let file = File::open(path)?;
             MediaSourceStream::new(Box::new(file), Default::default())
         }
+        AudioSource::Cached(lease) => match &lease.entry().payload {
+            cast_core::CachePayload::File { path, .. } => {
+                MediaSourceStream::new(Box::new(File::open(path)?), Default::default())
+            }
+            cast_core::CachePayload::Memory(bytes) => {
+                MediaSourceStream::new(Box::new(Cursor::new(bytes.clone())), Default::default())
+            }
+        },
         AudioSource::Memory(bytes) => {
             MediaSourceStream::new(Box::new(Cursor::new(bytes.clone())), Default::default())
         }

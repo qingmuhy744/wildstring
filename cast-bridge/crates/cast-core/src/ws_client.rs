@@ -1,11 +1,12 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use http::HeaderValue;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{watch, Notify};
 use tokio::time::{interval, Instant, MissedTickBehavior};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -21,6 +22,54 @@ pub trait CommandHandler: Send + Sync {
         &'a self,
         cmd: ServerCommand,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+    fn after_ack(&self, _device_id: &str) {}
+}
+
+const MAX_PENDING_DEVICES: usize = 256;
+
+/// Latest replaceable report for each device. Producers never wait for the socket.
+#[derive(Default)]
+pub struct PlaybackReports {
+    pending: Mutex<HashMap<String, (Instant, NodeMessage)>>,
+    wake: Notify,
+}
+
+impl PlaybackReports {
+    pub fn publish(&self, report: NodeMessage) {
+        let NodeMessage::PlaybackStateUpdate { device_id, .. } = &report else {
+            unreachable!("only playback state can be coalesced");
+        };
+        let mut pending = self
+            .pending
+            .lock()
+            .expect("playback reports mutex poisoned");
+        if pending.len() == MAX_PENDING_DEVICES && !pending.contains_key(device_id) {
+            let oldest = pending
+                .iter()
+                .min_by_key(|(_, (time, _))| *time)
+                .map(|(id, _)| id.clone())
+                .unwrap();
+            pending.remove(&oldest);
+        }
+        pending.insert(device_id.clone(), (Instant::now(), report));
+        self.wake.notify_one();
+    }
+
+    fn take_next(&self) -> Option<NodeMessage> {
+        let mut pending = self
+            .pending
+            .lock()
+            .expect("playback reports mutex poisoned");
+        let id = pending
+            .iter()
+            .min_by_key(|(_, (time, _))| *time)
+            .map(|(id, _)| id.clone())?;
+        let (_, report) = pending.remove(&id).unwrap();
+        if !pending.is_empty() {
+            self.wake.notify_one();
+        }
+        Some(report)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -54,7 +103,7 @@ pub async fn run_ws_loop(
     options: WsClientOptions,
     handler: Arc<dyn CommandHandler>,
     mut devices_rx: watch::Receiver<Vec<CastDevice>>,
-    mut outbound_rx: mpsc::Receiver<NodeMessage>,
+    reports: Arc<PlaybackReports>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), CastError> {
     ensure_rustls_provider();
@@ -67,7 +116,7 @@ pub async fn run_ws_loop(
             &handler,
             &mut dedup,
             &mut devices_rx,
-            &mut outbound_rx,
+            &reports,
             &mut shutdown_rx,
         )
         .await;
@@ -107,7 +156,7 @@ async fn connect_once(
     handler: &Arc<dyn CommandHandler>,
     dedup: &mut CommandDeduplicator,
     devices_rx: &mut watch::Receiver<Vec<CastDevice>>,
-    outbound_rx: &mut mpsc::Receiver<NodeMessage>,
+    reports: &PlaybackReports,
     shutdown_rx: &mut watch::Receiver<bool>,
 ) -> Result<bool, CastError> {
     let mut req = options
@@ -155,15 +204,9 @@ async fn connect_once(
                 let devices = devices_rx.borrow_and_update().clone();
                 send_json_message(&mut write, &NodeMessage::DeviceSnapshot { devices }).await?;
             }
-            maybe_out = outbound_rx.recv() => {
-                match maybe_out {
-                    Some(msg) => {
-                        send_json_message(&mut write, &msg).await?;
-                    }
-                    None => {
-                        let _ = write.send(Message::Close(None)).await;
-                        return Ok(true);
-                    }
+            _ = reports.wake.notified() => {
+                if let Some(report) = reports.take_next() {
+                    send_json_message(&mut write, &report).await?;
                 }
             }
             _ = heartbeat_tick.tick() => {
@@ -181,6 +224,7 @@ async fn connect_once(
                         match serde_json::from_str::<ServerMessage>(&text) {
                             Ok(ServerMessage::Command(cmd)) => {
                                 let command_id = cmd.command_id;
+                                let device_id = cmd.device_id.clone();
                                 let result = match dedup.get(command_id) {
                                     Some(result) => result.clone(),
                                     None => {
@@ -189,12 +233,16 @@ async fn connect_once(
                                         result
                                     }
                                 };
+                                let ok = result.is_ok();
                                 let ack = NodeMessage::CommandAck {
                                     command_id,
-                                    ok: result.is_ok(),
+                                    ok,
                                     error: result.err(),
                                 };
                                 send_json_message(&mut write, &ack).await?;
+                                if ok {
+                                    handler.after_ack(&device_id);
+                                }
                             }
                             Ok(ServerMessage::HeartbeatAck) => {}
                             Ok(ServerMessage::NodeError { code, message }) => {

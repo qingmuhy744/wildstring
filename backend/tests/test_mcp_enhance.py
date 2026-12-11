@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
+import pytest
 from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from mutagen.flac import FLAC
@@ -2571,3 +2574,115 @@ def test_create_draft_idempotency_key_migration_retry_and_conflict(
         assert conflict.status_code == 409 and conflict.json() == {
             "detail": "draft_idempotency_conflict"
         }
+
+
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_overlapping_draft_creation_rechecks_key_after_auto_apply(
+    settings, authenticated_client, monkeypatch, mismatch
+):
+    from wildstring.agent_platform import Core
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    seed_test_music_library(settings)
+    music(settings, "retry.flac", ["Singer"], ["Singer"])
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        token = create_token(api, ["library:read", "drafts:write", "drafts:apply"])
+        track = api.get("/api/v1/tracks").json()["items"][0]
+        assert api.put(
+            f"{BASE}/application-policy",
+            headers=HEADERS,
+            json={"mode": "automatic", "kinds": ["metadata"], "version": 1},
+        ).is_success
+        validate = Core.check_draft_payload
+        retry_entered = Event()
+        resume_retry = Event()
+
+        def pause_first_validation(self, actor, kind, payload):
+            if not retry_entered.is_set():
+                retry_entered.set()
+                assert resume_retry.wait(10)
+            return validate(self, actor, kind, payload)
+
+        monkeypatch.setattr(Core, "check_draft_payload", pause_first_validation)
+        args = {
+            "kind": "metadata",
+            "title": "Concurrent metadata",
+            "payload": {
+                "track_id": track["id"],
+                "metadata_version": 1,
+                "overrides": {"tags": ["night"]},
+            },
+            "idempotency_key": "concurrent-metadata",
+        }
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            overlapping = pool.submit(tool, api, token, "create_draft", args)
+            try:
+                assert retry_entered.wait(10)
+                winner_args = args | {"title": "Different draft"} if mismatch else args
+                winner = result(api, token, "create_draft", winner_args)
+                assert winner["status"] == "applied"
+            finally:
+                resume_retry.set()
+            response = overlapping.result(timeout=10)
+        if mismatch:
+            assert response.status_code == 409
+            assert response.json() == {"detail": "draft_idempotency_conflict"}
+        else:
+            assert response.is_success, response.text
+            assert response.json()["result"]["id"] == winner["id"]
+            assert response.json()["result"]["status"] == "applied"
+
+
+def test_overlapping_book_rule_creation_rechecks_key_when_preview_becomes_stale(
+    settings, authenticated_client, monkeypatch
+):
+    from test_bookshelf import create_library
+
+    from wildstring.agent_platform import Core
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    with authenticated_client(settings) as api:
+        library = create_library(api, "Rules")
+        endpoint = f"{BASE}/drafts"
+        body = {
+            "title": "Update series rules",
+            "kind": "book_rule",
+            "payload": {
+                "library_id": library["id"],
+                "proposed_rules": {"noise_words": ["proposal"]},
+            },
+            "idempotency_key": "overlapping-rule",
+        }
+        validate = Core.check_draft_payload
+        preview_ready = Event()
+        resume_retry = Event()
+
+        def pause_first_preview(self, actor, kind, payload):
+            checked = validate(self, actor, kind, payload)
+            if not preview_ready.is_set():
+                preview_ready.set()
+                assert resume_retry.wait(10)
+            return checked
+
+        monkeypatch.setattr(Core, "check_draft_payload", pause_first_preview)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            overlapping = pool.submit(api.post, endpoint, headers=HEADERS, json=body)
+            try:
+                assert preview_ready.wait(10)
+                winner = api.post(endpoint, headers=HEADERS, json=body)
+                assert winner.is_success, winner.text
+                updated = api.put(
+                    f"/api/v1/book-libraries/{library['id']}/rules",
+                    headers=HEADERS,
+                    json={"rules": {"noise_words": ["manual"]}, "version": library["version"]},
+                )
+                assert updated.is_success, updated.text
+            finally:
+                resume_retry.set()
+            response = overlapping.result(timeout=10)
+        assert response.is_success, response.text
+        assert response.json()["id"] == winner.json()["id"]

@@ -26,7 +26,7 @@ use cast_dlna::{
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use socket2::{Domain, Protocol, Socket, Type};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 use tracing_subscriber::EnvFilter;
 use url::Url;
@@ -300,8 +300,8 @@ struct DoctorReport {
 struct AppHandler {
     dlna_controller: Arc<DlnaPlaybackController>,
     airplay_controller: Arc<AirPlayPlaybackController>,
-    refresh_tx: mpsc::Sender<()>,
-    outbound_tx: mpsc::Sender<NodeMessage>,
+    refresh_tx: watch::Sender<()>,
+    reports: Arc<cast_core::PlaybackReports>,
 }
 
 impl CommandHandler for AppHandler {
@@ -314,7 +314,6 @@ impl CommandHandler for AppHandler {
                 return self
                     .refresh_tx
                     .send(())
-                    .await
                     .map_err(|_| "device discovery stopped".to_string());
             }
             let msgs = if cmd.device_id.starts_with("airplay2:") {
@@ -323,10 +322,16 @@ impl CommandHandler for AppHandler {
                 self.dlna_controller.execute_command(cmd).await?
             };
             for msg in msgs {
-                let _ = self.outbound_tx.send(msg).await;
+                self.reports.publish(msg);
             }
             Ok(())
         })
+    }
+
+    fn after_ack(&self, device_id: &str) {
+        if device_id.starts_with("dlna:") {
+            self.dlna_controller.spawn_preload(device_id.to_string());
+        }
     }
 }
 
@@ -1170,7 +1175,8 @@ async fn cmd_play_url_dlna(
     );
 
     let cache_key = "smoke:track".to_string();
-    let mime_type = if args.url.starts_with("http://") || args.url.starts_with("https://") {
+    let (mime_type, lease) = if args.url.starts_with("http://") || args.url.starts_with("https://")
+    {
         let resp = dlna
             .http()
             .get(&args.url)
@@ -1187,11 +1193,11 @@ async fn cmd_play_url_dlna(
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| infer_mime_from_path(&args.url))
         });
-        cache
-            .put_stream(&cache_key, &detected, resp.bytes_stream())
+        let lease = cache
+            .lease_stream(&cache_key, &detected, resp.bytes_stream())
             .await
             .map_err(|e| e.to_string())?;
-        detected
+        (detected, Some(lease))
     } else {
         let data = tokio::fs::read(&args.url)
             .await
@@ -1203,7 +1209,7 @@ async fn cmd_play_url_dlna(
         cache
             .put_bytes(&cache_key, &detected, Bytes::from(data))
             .map_err(|e| e.to_string())?;
-        detected
+        (detected, None)
     };
 
     let token = proxy
@@ -1213,6 +1219,7 @@ async fn cmd_play_url_dlna(
             cover: None,
         })
         .map_err(|e| e.to_string())?;
+    drop(lease);
     let stream_url = proxy.stream_url(&token);
     println!(
         "Casting to '{}' ({}) via LAN proxy {}",
@@ -1353,14 +1360,13 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
     let upstream = WildStringClient::new(&cfg.server_url, &cfg.token).map_err(|e| e.to_string())?;
     let ws_url = upstream.ws_url().map_err(|e| e.to_string())?;
 
-    let (outbound_tx, outbound_rx) = mpsc::channel::<NodeMessage>(64);
-    let (refresh_tx, mut refresh_rx) = mpsc::channel::<()>(8);
+    let reports = Arc::new(cast_core::PlaybackReports::default());
+    let (refresh_tx, mut refresh_rx) = watch::channel(());
     let dlna_controller = Arc::new(DlnaPlaybackController::new(
         DlnaClient::new(),
         proxy.clone(),
         cache.clone(),
         Some(upstream.clone()),
-        Some(outbound_tx.clone()),
     ));
     let airplay_controller = Arc::new(AirPlayPlaybackController::new(
         Arc::new(NativeAirPlaySender::new()),
@@ -1371,7 +1377,7 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
         dlna_controller: dlna_controller.clone(),
         airplay_controller: airplay_controller.clone(),
         refresh_tx,
-        outbound_tx: outbound_tx.clone(),
+        reports: reports.clone(),
     });
 
     let initial_devices =
@@ -1382,7 +1388,7 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
     let discover_period = Duration::from_secs(args.discover_interval_secs.max(10));
     let bg_dlna = dlna_controller.clone();
     let bg_airplay = airplay_controller.clone();
-    let bg_outbound = outbound_tx.clone();
+    let bg_reports = reports.clone();
     let mut bg_shutdown = shutdown_rx.clone();
     let lan_ip = iface.ip;
     let bg_task = tokio::spawn(async move {
@@ -1401,14 +1407,14 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
                 }
                 _ = poll_tick.tick() => {
                     for msg in bg_dlna.poll_states().await {
-                        let _ = bg_outbound.send(msg).await;
+                        bg_reports.publish(msg);
                     }
                     for msg in bg_airplay.poll_states().await {
-                        let _ = bg_outbound.send(msg).await;
+                        bg_reports.publish(msg);
                     }
                 }
-                maybe_refresh = refresh_rx.recv() => {
-                    if maybe_refresh.is_none() {
+                refresh = refresh_rx.changed() => {
+                    if refresh.is_err() {
                         break;
                     }
                     let devices = discover_merged_devices(lan_ip, &bg_dlna, &bg_airplay).await;
@@ -1441,7 +1447,7 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
         options,
         handler,
         devices_rx,
-        outbound_rx,
+        reports,
         shutdown_rx,
     ));
 

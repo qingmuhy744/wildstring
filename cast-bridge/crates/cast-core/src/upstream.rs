@@ -5,7 +5,7 @@ use bytes::Bytes;
 use reqwest::{header, Client, Method, Response, StatusCode};
 use url::Url;
 
-use crate::cache::{BoundedAudioCache, CachedEntry};
+use crate::cache::{BoundedAudioCache, CacheLease};
 use crate::CastError;
 
 static RUSTLS_INIT: Once = Once::new();
@@ -150,11 +150,14 @@ impl WildStringClient {
         bitrate_kbps: Option<u32>,
         cache: &BoundedAudioCache,
         cache_key: &str,
-    ) -> Result<CachedEntry, CastError> {
+    ) -> Result<CacheLease, CastError> {
+        if let Some(lease) = cache.lease(cache_key) {
+            return Ok(lease);
+        }
         let url = self.stream_url(track_id, format, bitrate_kbps)?;
         let resp = self.open_track(track_id, url).await?;
         cache
-            .put_stream(cache_key, stream_content_type(&resp), resp.bytes_stream())
+            .lease_stream(cache_key, stream_content_type(&resp), resp.bytes_stream())
             .await
     }
 

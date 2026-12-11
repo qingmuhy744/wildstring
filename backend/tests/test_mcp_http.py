@@ -154,6 +154,44 @@ def test_native_http_rechecks_credential_after_request_authentication(
             assert db.execute("SELECT count(*) FROM agent_drafts").fetchone()[0] == 0
 
 
+def test_get_playlist_rechecks_revocation_before_initializing_favorites(
+    settings, authenticated_client, monkeypatch
+):
+    with authenticated_client(settings) as api:
+        saved = credential(api, ["personal:read"])
+        service = api.app.state.agent_platform
+        authenticate = service.actor
+
+        def revoke_after_authentication(request):
+            actor = authenticate(request)
+            with service.database.connect(write=True) as db:
+                db.execute(
+                    "DELETE FROM playlists WHERE user_id=? AND kind='favorites'", (actor.user_id,)
+                )
+                db.execute(
+                    "UPDATE agent_credentials SET revoked_at=created_at WHERE id=?",
+                    (saved["id"],),
+                )
+            return actor
+
+        monkeypatch.setattr(service, "actor", revoke_after_authentication)
+        response = rpc(
+            api,
+            saved["token"],
+            "tools/call",
+            {"name": "get_playlist", "arguments": {"playlist_id": "missing"}},
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()["result"]
+        assert result["isError"]
+        assert result["content"][0]["text"] == "agent_authorization_revoked"
+        with service.database.connect() as db:
+            assert (
+                db.execute("SELECT count(*) FROM playlists WHERE kind='favorites'").fetchone()[0]
+                == 0
+            )
+
+
 def test_native_http_credentials_origins_limits_and_parallel_scope_isolation(
     settings, authenticated_client
 ):

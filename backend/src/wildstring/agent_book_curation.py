@@ -544,7 +544,7 @@ def generate(service, actor, book_id, body, trace_id):
             if not isinstance(summary, bool):
                 raise input_error("summary", "bool_type", "Input should be a valid boolean")
             if draft is not None:
-                return {"id": draft["id"], "status": draft["status"]}
+                return service.draft_tool_summary(draft) if summary else draft
             draft_args = {k: v for k, v in arguments.items() if k != "summary"}
             proposal = validate(DraftCreate, draft_args)
             if proposal.kind != "book_curation" or proposal.payload.get("book_id") != target:
@@ -552,7 +552,7 @@ def generate(service, actor, book_id, body, trace_id):
             if observed is None or proposal.payload.get("state_digest") != observed:
                 raise HTTPException(409, "book_curation_conflict")
             draft = service.create_draft(current, proposal, trace_id, auto_apply=False)
-            return {"id": draft["id"], "status": draft["status"]}
+            return service.draft_tool_summary(draft) if summary else draft
         if arguments.get("book_id", target) != target:
             raise HTTPException(403, "ai_tool_not_allowed")
         if name == "get_book_detail":
@@ -697,7 +697,7 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
                         raise HTTPException(409, "book_curation_conflict")
             draft = service.create_draft(current, proposal, job["trace_id"], auto_apply=False)
             draft_ids.append(draft["id"])
-            return {"id": draft["id"], "status": draft["status"]}
+            return service.draft_tool_summary(draft) if summary else draft
         if name not in allowed_tools:
             raise HTTPException(403, "ai_tool_not_allowed")
         if name != "get_book_detail":
