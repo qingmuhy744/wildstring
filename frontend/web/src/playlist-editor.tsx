@@ -4,11 +4,28 @@ import { DialogCloseButton } from './dialog-close';
 import { useTranslation } from 'react-i18next';
 
 type Row = { field: string; operator: string; value: string; end: string };
-const fields: Record<string, { label: string; type: 'text' | 'number' | 'boolean' | 'date' }> = {
+const yearBounds = { min: 1, max: 9999, step: 1 };
+const fields: Record<
+  string,
+  {
+    label: string;
+    type: 'text' | 'number' | 'boolean' | 'date';
+    bounds?: typeof yearBounds;
+  }
+> = {
   title: { label: 'playlistEditor.fieldTitle', type: 'text' },
   artist: { label: 'playlistEditor.fieldArtist', type: 'text' },
   albumartist: { label: 'playlistEditor.fieldAlbumArtist', type: 'text' },
   album: { label: 'playlistEditor.fieldAlbum', type: 'text' },
+  tag: { label: 'playlistEditor.fieldTag', type: 'text' },
+  genre: { label: 'playlistEditor.fieldGenre', type: 'text' },
+  lyricist: { label: 'playlistEditor.fieldLyricist', type: 'text' },
+  composer: { label: 'playlistEditor.fieldComposer', type: 'text' },
+  arranger: { label: 'playlistEditor.fieldArranger', type: 'text' },
+  vocalist: { label: 'playlistEditor.fieldVocalist', type: 'text' },
+  label: { label: 'playlistEditor.fieldLabel', type: 'text' },
+  releaseYear: { label: 'playlistEditor.fieldReleaseYear', type: 'number', bounds: yearBounds },
+  originalYear: { label: 'playlistEditor.fieldOriginalYear', type: 'number', bounds: yearBounds },
   filetype: { label: 'playlistEditor.fieldFormat', type: 'text' },
   duration: { label: 'playlistEditor.fieldDuration', type: 'number' },
   loved: { label: 'playlistEditor.fieldLoved', type: 'boolean' },
@@ -36,7 +53,7 @@ function choices(field: string) {
     case 'boolean':
       return ['is'];
     case 'number':
-      return ['gt', 'lt', 'is', 'inTheRange'];
+      return ['gt', 'lt', 'is', 'isNot', 'inTheRange'];
     case 'date':
       return ['inTheLast', 'notInTheLast'];
     default:
@@ -167,8 +184,7 @@ export function PlaylistEditor({
       <form className="scroll-dialog-frame" onSubmit={(event) => void save(event)}>
         <div className="editor-heading scroll-dialog-header">
           <div>
-            <span className="eyebrow">{t('playlistEditor.eyebrow')}</span>
-            <h2>{initial ? t('playlistEditor.editTitle') : t('playlistEditor.createTagline')}</h2>
+            <h2>{initial ? t('playlistEditor.editTitle') : t('playlistEditor.newTitle')}</h2>
           </div>
           <DialogCloseButton
             onClick={onClose}
@@ -259,6 +275,7 @@ export function PlaylistEditor({
                           type={fields[row.field].type === 'text' ? 'text' : 'number'}
                           step={fields[row.field].type === 'date' ? '1' : 'any'}
                           min={fields[row.field].type === 'date' ? '1' : undefined}
+                          {...fields[row.field].bounds}
                           maxLength={256}
                           required
                           value={row.value}
@@ -271,6 +288,8 @@ export function PlaylistEditor({
                           aria-label={t('playlistEditor.ruleEndAria', { index: index + 1 })}
                           required
                           type="number"
+                          step="any"
+                          {...fields[row.field].bounds}
                           value={row.end}
                           onChange={(event) => update(index, { end: event.target.value })}
                         />

@@ -5,8 +5,26 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-TEXT = {"title": "t.title", "album": "t.album", "filetype": "t.format"}
-ARRAY = {"artist": "t.artists", "albumartist": "t.album_artists"}
+from wildstring.library.tag_fields import ROLE_FIELDS
+
+TEXT = {
+    "title": "t.title",
+    "album": "t.album",
+    "filetype": "t.format",
+    "label": "json_extract(t.extra, '$.label')",
+}
+ARRAY = {
+    "artist": "t.artists",
+    "albumartist": "t.album_artists",
+    **{
+        field: f"COALESCE(json_extract(t.extra, '$.{key}'), '[]')"
+        for field, key in {"tag": "tags", "genre": "genres", **ROLE_FIELDS}.items()
+    },
+}
+YEARS = {
+    "releaseYear": "json_extract(t.extra, '$.release_date')",
+    "originalYear": "json_extract(t.extra, '$.original_date')",
+}
 NUMBER = {
     "duration": "t.duration_ms / 1000.0",
     "playCount": "t.play_count",
@@ -102,21 +120,40 @@ def compile_rules(root: dict) -> tuple[str, dict]:
                     )
                 )
             return f"({'NOT ' if negative else ''}({clause}))"
-        if field in NUMBER:
+        if field in NUMBER or field in YEARS:
+            date = YEARS.get(field)
+            column = NUMBER.get(field)
+            if date is not None:
+                column = f"CAST(substr({date}, 1, 4) AS INTEGER)"
+                valid_year = (
+                    f"COALESCE({date}, '') GLOB '[0-9][0-9][0-9][0-9]*' "
+                    f"AND (length({date}) = 4 OR substr({date}, 5) GLOB '-[0-9][0-9]' "
+                    f"OR substr({date}, 5) GLOB '-[0-9][0-9]-[0-9][0-9]') "
+                    f"AND {column} BETWEEN 1 AND 9999"
+                )
 
             def numeric(item):
+                if date is not None:
+                    if type(item) is not int or not 1 <= item <= 9999:
+                        raise ValueError("Year must be an integer from 1 to 9999")
+                    return bind(item)
                 if type(item) not in (int, float) or not math.isfinite(item) or abs(item) > 1e12:
                     raise ValueError("Invalid numeric rule")
                 return bind(item)
 
             if operator in ("is", "isNot", "gt", "lt"):
                 comparison = {"is": "=", "isNot": "!=", "gt": ">", "lt": "<"}[operator]
-                return f"({NUMBER[field]} {comparison} {numeric(value)})"
+                clause = f"{column} {comparison} {numeric(value)}"
+                if date is not None:
+                    guard = f"NOT ({valid_year}) OR" if operator == "isNot" else f"{valid_year} AND"
+                    clause = f"{guard} {clause}"
+                return f"({clause})"
             if operator == "inTheRange" and isinstance(value, list) and len(value) == 2:
                 low, high = numeric(value[0]), numeric(value[1])
                 if value[0] > value[1]:
                     raise ValueError("Invalid range")
-                return f"({NUMBER[field]} BETWEEN {low} AND {high})"
+                guard = f"{valid_year} AND " if date is not None else ""
+                return f"({guard}{column} BETWEEN {low} AND {high})"
         if (
             field in DATES
             and operator in ("inTheLast", "notInTheLast")

@@ -17,6 +17,22 @@ BASE_FIELDS = ("title", "artists", "album", "album_artists", "track_number", "di
 FIELDS = (*BASE_FIELDS, *DETAIL_DEFAULTS)
 
 
+def effective_search_text(fields):
+    return normalize(
+        " ".join(
+            [
+                fields["title"],
+                *fields["artists"],
+                fields["album"] or "",
+                *fields["album_artists"],
+                *[person for key in ROLE_FIELDS.values() for person in fields[key]],
+                *fields["genres"],
+                *fields["tags"],
+            ]
+        )
+    )
+
+
 def apply_effective(connection, track_id):
     row = connection.execute(
         "SELECT t.library_id, t.path, t.album_id AS old_album_id, m.observed, m.overrides FROM tracks t "
@@ -41,18 +57,7 @@ def apply_effective(connection, track_id):
         from wildstring.album_release_locks import transfer
 
         transfer(connection, row["library_id"], row["old_album_id"], fields["album_id"])
-    fields["search_text"] = normalize(
-        " ".join(
-            [
-                fields["title"],
-                *fields["artists"],
-                fields["album"] or "",
-                *fields["album_artists"],
-                *[person for key in ROLE_FIELDS.values() for person in fields[key]],
-                *fields["genres"],
-            ]
-        )
-    )
+    fields["search_text"] = effective_search_text(fields)
     if "title" in json.loads(row["overrides"]):
         fields["title_source"] = "user"
     from wildstring.library.artists import artist_key

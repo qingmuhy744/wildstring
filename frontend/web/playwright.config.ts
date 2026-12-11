@@ -31,6 +31,7 @@ export default defineConfig({
         'mobile-title-and-errors.spec.ts',
         'mcp-oauth.spec.ts',
         'playback.spec.ts',
+        'rich-metadata.spec.ts',
         'organize-inbox-and-web-fixes.spec.ts',
       ],
     },

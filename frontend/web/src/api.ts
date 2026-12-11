@@ -27,6 +27,8 @@ export interface Track {
   release_date: string | null;
   original_date: string | null;
   external_ids: Record<string, string | string[]>;
+  label?: string;
+  catalog_number?: string;
   description: string;
   cover_url?: string;
   track_number: number | null;

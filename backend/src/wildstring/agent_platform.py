@@ -19,6 +19,8 @@ from wildstring.agent_common import (
     LIBRARY_TARGET_REQUIRED,
     REQUIRED_TOOL_FIELDS,
     TOOLS,
+    TRACK_FILTER_LENGTHS,
+    TRACK_SEARCH_ROLES,
     Actor,
     AgentInputError,
     digest,
@@ -268,6 +270,14 @@ class Core:
             "play_count",
             "listened_ms",
             "last_played_at",
+            "tags",
+            "genres",
+            "label",
+            "catalog_number",
+            "composers",
+            "lyricists",
+            "arrangers",
+            "vocalists",
         )
         return {key: track[key] for key in keys if key in track}
 
@@ -1610,6 +1620,22 @@ class Core:
                         if not isinstance(arguments[flag], bool):
                             raise input_error(flag, "bool_type", "Input should be a valid boolean")
                         filters[flag] = arguments[flag]
+            if name == "search_tracks":
+                for key, length in TRACK_FILTER_LENGTHS.items():
+                    if key in arguments:
+                        value = arguments[key]
+                        if not isinstance(value, str):
+                            raise input_error(key, "string_type", "Input should be a valid string")
+                        if len(value) > length:
+                            raise input_error(key, "string_too_long", f"Maximum length is {length}")
+                        filters[key] = value
+                if "role" in arguments:
+                    role = arguments["role"]
+                    if role not in TRACK_SEARCH_ROLES:
+                        raise input_error(
+                            "role", "literal_error", "Expected " + ", ".join(TRACK_SEARCH_ROLES)
+                        )
+                    filters["role"] = role
             method = {
                 "search_tracks": repository.tracks,
                 "search_albums": repository.albums,

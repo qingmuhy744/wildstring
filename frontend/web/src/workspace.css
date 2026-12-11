@@ -1753,3 +1753,128 @@
   font-size: 0.9rem;
   color: var(--muted);
 }
+
+.track-info-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+}
+.track-info-dialog::backdrop {
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+}
+:root[data-theme='dark'] .track-info-dialog::backdrop {
+  background: color-mix(in srgb, var(--bg) 65%, transparent);
+}
+.track-info-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+.track-info-content {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.track-info-content :is(h3, h4, p, dl, dd) {
+  margin: 0;
+}
+.track-info-heading {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+.track-info-heading .cover {
+  width: 64px;
+  height: 64px;
+}
+.track-info-heading h3 {
+  font-family: var(--font-display);
+  text-wrap: balance;
+}
+.track-info-section {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.track-info-section h4 {
+  margin-bottom: 4px;
+}
+.track-info-fields {
+  display: grid;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.track-info-fields > div {
+  display: grid;
+  grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+.track-info-fields dt {
+  color: var(--muted);
+}
+.track-info-values,
+.track-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.track-filter-bar {
+  margin-bottom: 8px;
+}
+.track-info-chip,
+.track-info-link {
+  max-width: 100%;
+  min-height: 32px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.track-info-chip {
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--tag-bg);
+  color: var(--text);
+}
+.track-info-chip .ui-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-block;
+  vertical-align: middle;
+}
+.track-info-link {
+  border: 0;
+  padding: 4px 0;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.track-info-description {
+  white-space: pre-wrap;
+  text-wrap: pretty;
+}
+.fullscreen-track-menu {
+  justify-self: end;
+}
+.fullscreen-track-menu > button {
+  color: inherit;
+}
+.fullscreen-track-menu .track-popover {
+  inset: 68px 24px auto auto;
+}
+@media (max-width: 760px) {
+  .track-info-chip,
+  .track-info-link {
+    min-height: 44px;
+  }
+  .track-info-fields > div {
+    grid-template-columns: minmax(0, 6rem) minmax(0, 1fr);
+  }
+  .fullscreen-track-menu .track-popover {
+    inset: 52px 16px auto auto;
+  }
+}

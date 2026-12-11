@@ -145,6 +145,15 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
         )
         assert created.status_code == 200
         credential = created.json()
+        track = api.get("/api/v1/tracks").json()["items"][0]
+        assert api.put(
+            f"/api/v1/manage/tracks/{track['id']}/metadata",
+            headers=HEADERS,
+            json={
+                "version": 1,
+                "overrides": {"tags": ["伤感"], "label": "北窗唱片", "lyricists": ["合成词作者"]},
+            },
+        ).is_success
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -195,8 +204,13 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
                 assert {"search_tracks", "create_draft", "apply_draft", "get_system_status"} <= {
                     item.name for item in tools.tools
                 }
-                search = await client.call_tool("search_tracks", {"q": "MCP合成"})
+                search = await client.call_tool(
+                    "search_tracks", {"tag": "伤感", "label": "北窗唱片", "role": "lyricist"}
+                )
                 identity = search.structured_content["result"]["items"][0]["id"]
+                bad_filter = await client.call_tool("search_tracks", {"tag": "x" * 129})
+                assert bad_filter.is_error
+                assert bad_filter.structured_content["issues"][0]["field"] == "tag"
                 draft = await client.call_tool(
                     "create_draft",
                     {
