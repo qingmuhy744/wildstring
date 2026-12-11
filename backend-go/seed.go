@@ -117,7 +117,7 @@ func seedPreview(ctx context.Context, db *pgxpool.Pool, media string) error {
 	}
 
 	now := time.Now().UTC()
-	if _, err := tx.Exec(ctx, `INSERT INTO podcast_shows VALUES('demo-radio','合成电台',$1)
+	if _, err := tx.Exec(ctx, `INSERT INTO podcast_shows(id,title,metadata) VALUES('demo-radio','合成电台',$1)
 		ON CONFLICT DO NOTHING`, object{
 		"author": "WildString", "description": "用合成音频体验播客播放和续听。",
 		"feed_url": "", "cover_url": "", "auto_update": false, "update_interval_minutes": 60,
@@ -129,7 +129,7 @@ func seedPreview(ctx context.Context, db *pgxpool.Pool, media string) error {
 		id := fmt.Sprintf("demo-episode-%d", n+1)
 		media := fmt.Sprintf("demo-%02d.mp3", n+1)
 		published := now.AddDate(0, 0, n-2)
-		if _, err := tx.Exec(ctx, `INSERT INTO podcast_episodes VALUES($1,'demo-radio',$2,$3,$4)
+		if _, err := tx.Exec(ctx, `INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata) VALUES($1,'demo-radio',$2,$3,$4)
 			ON CONFLICT DO NOTHING`, id, media, published, object{"guid": id, "title": title, "description": "合成验收音频",
 			"duration_seconds": 45, "episode_number": n + 1, "season_number": 1, "pub_date": published, "created_at": now}); err != nil {
 			return err
@@ -137,6 +137,9 @@ func seedPreview(ctx context.Context, db *pgxpool.Pool, media string) error {
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO podcast_follows VALUES('admin','demo-radio'),('demo-listener','demo-radio')
 		ON CONFLICT DO NOTHING`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO podcast_catalog_access SELECT user_id,show_id FROM podcast_follows WHERE show_id='demo-radio' ON CONFLICT DO NOTHING`); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

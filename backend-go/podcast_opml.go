@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"encoding/xml"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type opmlOutline struct {
+	Title string `xml:"title,attr"`
+	Text  string `xml:"text,attr"`
+	Type  string `xml:"type,attr"`
+	Feed  string `xml:"xmlUrl,attr"`
+}
+
+type opmlFeed struct {
+	FeedURL string `json:"feed_url"`
+}
+
+func (s *server) registerOPML(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/podcasts/opml/parse", s.protected(s.parseOPML))
+	mux.HandleFunc("POST /api/v1/podcasts/opml/import", s.protected(s.importOPML))
+	mux.HandleFunc("GET /api/v1/podcasts/opml/export", s.protected(s.exportOPML))
+}
+
+func readOPML(content string) ([]object, int, int, error) {
+	if len(content) > 1_000_000 {
+		return nil, 0, 0, failure(413, "podcast_opml_too_large")
+	}
+	decoder := xml.NewDecoder(strings.NewReader(content))
+	seen := map[string]bool{}
+	result := []object{}
+	root := false
+	invalid, duplicate := 0, 0
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, 0, 0, failure(422, "podcast_opml_invalid")
+		}
+		switch value := token.(type) {
+		case xml.Directive:
+			return nil, 0, 0, failure(422, "podcast_opml_invalid")
+		case xml.StartElement:
+			name := strings.ToLower(value.Name.Local)
+			if !root {
+				if name != "opml" {
+					return nil, 0, 0, failure(422, "podcast_opml_invalid")
+				}
+				root = true
+			}
+			if name != "outline" {
+				continue
+			}
+			attrs := map[string]string{}
+			for _, attr := range value.Attr {
+				attrs[strings.ToLower(attr.Name.Local)] = strings.TrimSpace(attr.Value)
+			}
+			raw := attrs["xmlurl"]
+			if raw == "" && strings.EqualFold(attrs["type"], "rss") {
+				raw = attrs["url"]
+			}
+			if raw == "" {
+				continue
+			}
+			u, err := feedURL(raw)
+			if err != nil {
+				invalid++
+				continue
+			}
+			host := u.Hostname()
+			if port := u.Port(); port != "" && port != "80" && port != "443" {
+				host += ":" + port
+			}
+			key := host + strings.TrimRight(u.EscapedPath(), "/") + "?" + u.RawQuery
+			if seen[key] {
+				duplicate++
+				continue
+			}
+			if len(result) >= 1000 {
+				return nil, 0, 0, failure(413, "podcast_opml_too_many")
+			}
+			seen[key] = true
+			title := attrs["text"]
+			if title == "" {
+				title = attrs["title"]
+			}
+			if title == "" {
+				title = u.String()
+			}
+			result = append(result, object{"title": trimText(title, 500), "feed_url": u.String(), "html_url": trimText(attrs["htmlurl"], 2048),
+				"in_catalog": false, "catalog_podcast_id": nil, "followed": false})
+		}
+	}
+	if !root {
+		return nil, 0, 0, failure(422, "podcast_opml_invalid")
+	}
+	if len(result) == 0 {
+		return nil, 0, 0, failure(422, "podcast_opml_empty")
+	}
+	return result, invalid, duplicate, nil
+}
+
+func (s *server) parseOPML(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		Content string `json:"content"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	items, invalid, duplicates, err := readOPML(body.Content)
+	if err != nil {
+		return err
+	}
+	feeds := make([]string, 0, len(items))
+	for _, item := range items {
+		feeds = append(feeds, item["feed_url"].(string))
+	}
+	rows, err := s.db.Query(r.Context(), `SELECT s.feed_url,s.id,EXISTS(
+		SELECT 1 FROM podcast_follows WHERE show_id=s.id AND user_id=$1)
+		FROM podcast_shows s WHERE s.feed_url=ANY($2) AND ($3 OR EXISTS(
+		SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1))`, u.ID, feeds, managesPodcasts(u))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	byURL := map[string]object{}
+	for _, item := range items {
+		byURL[item["feed_url"].(string)] = item
+	}
+	for rows.Next() {
+		var feed, id string
+		var followed bool
+		if err := rows.Scan(&feed, &id, &followed); err != nil {
+			return err
+		}
+		item := byURL[feed]
+		item["in_catalog"], item["catalog_podcast_id"], item["followed"] = true, id, followed
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"feeds": items, "invalid": invalid, "duplicates": duplicates})
+	return nil
+}
+
+func (s *server) importOPML(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		Feeds []opmlFeed `json:"feeds"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if len(body.Feeds) < 1 || len(body.Feeds) > 10 {
+		return failure(422, "invalid_request")
+	}
+	if err := s.canSubscribeRSS(r.Context(), u, feedInput{}); err != nil {
+		return err
+	}
+	result := make([]object, 0, len(body.Feeds))
+	for _, item := range body.Feeds {
+		v := object{"feed_url": item.FeedURL}
+		id, title, status, err := s.subscribeRSSAddress(r.Context(), u, feedInput{FeedURL: item.FeedURL})
+		if err != nil {
+			var problem apiError
+			if !errors.As(err, &problem) {
+				return err
+			}
+			v["status"], v["code"] = "failed", problem.code
+		} else {
+			v["status"], v["podcast_id"], v["title"] = status, id, title
+		}
+		result = append(result, v)
+	}
+	writeJSON(w, 200, object{"results": result})
+	return nil
+}
+
+func (s *server) exportOPML(w http.ResponseWriter, r *http.Request, u user) error {
+	rows, err := s.db.Query(r.Context(), `SELECT s.title,s.feed_url FROM podcast_shows s
+		JOIN podcast_follows f ON f.show_id=s.id WHERE f.user_id=$1 AND s.feed_url<>'' ORDER BY s.title,s.id`, u.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var doc struct {
+		XMLName  xml.Name      `xml:"opml"`
+		Version  string        `xml:"version,attr"`
+		Title    string        `xml:"head>title"`
+		Outlines []opmlOutline `xml:"body>outline"`
+	}
+	doc.Version, doc.Title = "2.0", "WildString 播客关注"
+	for rows.Next() {
+		var outline opmlOutline
+		if err := rows.Scan(&outline.Title, &outline.Feed); err != nil {
+			return err
+		}
+		outline.Text, outline.Type = outline.Title, "rss"
+		doc.Outlines = append(doc.Outlines, outline)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	data, err := xml.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "text/x-opml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="wildstring-podcasts.opml"`)
+	_, err = w.Write(append([]byte(xml.Header), data...))
+	return err
+}
+
+// Check the viewer's distinct catalog memberships without leaking another
+// account's follows through OPML preview or subscription status.
+func (s *server) findSubscribedFeed(rctx context.Context, address, actor string) (id, title string, followed bool, err error) {
+	err = s.db.QueryRow(rctx, `SELECT s.id,s.title,EXISTS(SELECT 1 FROM podcast_follows f WHERE f.show_id=s.id AND f.user_id=$2)
+		FROM podcast_shows s WHERE s.feed_url=$1`, address, actor).Scan(&id, &title, &followed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return
+}

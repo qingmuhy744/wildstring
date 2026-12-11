@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,22 +39,54 @@ func (s *server) playlists(w http.ResponseWriter, r *http.Request, u user) error
 	if err != nil {
 		return err
 	}
-	var items []json.RawMessage
+	q := normalize(r.URL.Query().Get("q"))
+	var ids []string
 	var count int
-	err = s.db.QueryRow(r.Context(), playlistList+`, numbered AS (
-		SELECT document,row_number() OVER(ORDER BY kind='favorites' DESC,updated_at DESC,id) AS position
-		FROM listed WHERE strpos(lower(name),$5)>0
-	) SELECT (SELECT count(*) FROM numbered),coalesce(jsonb_agg(document ORDER BY position),'[]'::jsonb)
-	FROM numbered WHERE position>$6 AND position<=$6::bigint+$7::bigint`,
-		append(playlistArgs(r, u), normalize(r.URL.Query().Get("q")), offset, limit)...).Scan(&count, &items)
+	err = s.db.QueryRow(r.Context(), `WITH listed AS (SELECT id,name,updated_at,false AS favorite FROM playlists WHERE user_id=$1 UNION ALL SELECT 'favorites-'||$1,'♥ 我喜欢',NULL,true), numbered AS (SELECT id,row_number() OVER (ORDER BY favorite DESC,updated_at DESC,id) AS position FROM listed WHERE strpos(lower(name),$2)>0) SELECT (SELECT count(*) FROM numbered), coalesce(array_agg(id ORDER BY position),'{}') FROM numbered WHERE position>$3 AND position<=$3::bigint+$4::bigint`, u.ID, q, offset, limit).Scan(&count, &ids)
 	if err != nil {
 		return err
+	}
+	items := []json.RawMessage{}
+	for _, id := range ids {
+		doc, err := playlistDocument(r, s.db, u, id)
+		if err != nil {
+			return err
+		}
+		items = append(items, doc)
 	}
 	writeJSON(w, 200, page(items, count, limit, offset))
 	return nil
 }
 
 func playlistDocument(r *http.Request, db queryable, u user, id string) (json.RawMessage, error) {
+	if id != "favorites-"+u.ID {
+		var kind, name string
+		var definition json.RawMessage
+		var version int
+		err := db.QueryRow(r.Context(), "SELECT kind,name,definition,version FROM playlists WHERE id=$1 AND user_id=$2", id, u.ID).Scan(&kind, &name, &definition, &version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, failure(404, "playlist_not_found")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if kind == "smart" {
+			plan, err := parseSmart(definition)
+			if err != nil {
+				return nil, err
+			}
+			query, args := smartSelection(plan, u)
+			var count int
+			var duration int64
+			var cover *string
+			err = db.QueryRow(r.Context(), query+` SELECT count(*),coalesce(sum((metadata->>'duration_ms')::bigint),0),coalesce(min(id) FILTER (WHERE (metadata->>'has_cover')::boolean),min(id)) FROM selected`, args...).Scan(&count, &duration, &cover)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(object{"id": id, "name": name, "kind": "smart", "definition": definition, "version": version, "track_count": count, "duration_ms": duration, "cover_track_id": cover})
+		}
+	}
+
 	var doc json.RawMessage
 	err := db.QueryRow(r.Context(), playlistList+` SELECT document FROM listed WHERE id=$5`,
 		append(playlistArgs(r, u), id)...).Scan(&doc)
@@ -81,6 +114,33 @@ func (s *server) playlistTracks(w http.ResponseWriter, r *http.Request, u user) 
 	if _, err := playlistDocument(r, s.db, u, id); err != nil {
 		return err
 	}
+	var kind string
+	var definition json.RawMessage
+	if id != "favorites-"+u.ID {
+		if err := s.db.QueryRow(r.Context(), "SELECT kind,definition FROM playlists WHERE id=$1 AND user_id=$2", id, u.ID).Scan(&kind, &definition); err != nil {
+			return err
+		}
+	}
+	if kind == "smart" {
+		plan, err := parseSmart(definition)
+		if err != nil {
+			return err
+		}
+		query, args := smartSelection(plan, u)
+		args = append(args, normalize(r.URL.Query().Get("q")), offset, limit)
+		qidx := len(args) - 2
+		offidx := len(args) - 1
+		limidx := len(args)
+		sql := fmt.Sprintf(query+`, filtered AS (SELECT *,row_number() OVER(ORDER BY smart_position) AS position FROM selected WHERE strpos(search_text,$%d)>0) SELECT (SELECT count(*) FROM filtered),coalesce(jsonb_agg(`+trackJSON+` ORDER BY position),'[]'::jsonb) FROM filtered WHERE position>$%d AND position<=$%d::bigint+$%d::bigint`, qidx, offidx, offidx, limidx)
+		var count int
+		var tracks []json.RawMessage
+		if err := s.db.QueryRow(r.Context(), sql, args...).Scan(&count, &tracks); err != nil {
+			return err
+		}
+		writeJSON(w, 200, page(tracks, count, limit, offset))
+		return nil
+	}
+
 	var count int
 	var tracks []json.RawMessage
 	err = s.db.QueryRow(r.Context(), `WITH visible AS (`+visibleTracks+`), numbered AS (
@@ -112,15 +172,25 @@ func (s *server) createPlaylist(w http.ResponseWriter, r *http.Request, u user) 
 	if body.Name == "" || len([]rune(body.Name)) > 120 {
 		return failure(422, "invalid_playlist_name")
 	}
-	if body.Kind != "" && body.Kind != "manual" {
-		return failure(501, "go_preview_smart_playlist_unimplemented")
+	if body.Kind == "" {
+		body.Kind = "manual"
+	}
+	var definition any
+	if body.Kind == "smart" {
+		plan, err := parseSmart(body.Definition)
+		if err != nil {
+			return err
+		}
+		definition = plan.definition
+	} else if body.Kind != "manual" || (len(body.Definition) > 0 && string(body.Definition) != "null") {
+		return failure(422, "invalid_playlist_definition")
 	}
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return err
 	}
 	id := hex.EncodeToString(buf)
-	if _, err := s.db.Exec(r.Context(), "INSERT INTO playlists(id,user_id,name) VALUES($1,$2,$3)", id, u.ID, body.Name); err != nil {
+	if _, err := s.db.Exec(r.Context(), "INSERT INTO playlists(id,user_id,name,kind,definition) VALUES($1,$2,$3,$4,$5)", id, u.ID, body.Name, body.Kind, definition); err != nil {
 		return err
 	}
 	doc, err := playlistDocument(r, s.db, u, id)
@@ -189,10 +259,13 @@ func (s *server) appendPlaylistTracks(w http.ResponseWriter, r *http.Request, u 
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if len(body.TrackIDs) == 0 || len(body.TrackIDs) > 1000 {
+	if len(body.TrackIDs) == 0 || len(body.TrackIDs) > 5000 {
 		return failure(422, "invalid_playlist_tracks")
 	}
 	return s.mutatePlaylist(w, r, u, body.Version, func(tx pgx.Tx, id string) error {
+		if err := requireManualPlaylist(r, tx, id); err != nil {
+			return err
+		}
 		available, err := visibleDurations(r.Context(), tx, u, body.TrackIDs)
 		if err != nil {
 			return err
@@ -201,6 +274,13 @@ func (s *server) appendPlaylistTracks(w http.ResponseWriter, r *http.Request, u 
 			if _, ok := available[trackID]; !ok {
 				return failure(404, "track_not_found")
 			}
+		}
+		var count int
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT track_id FROM playlist_tracks WHERE playlist_id=$1 UNION SELECT unnest($2::text[])) members`, id, body.TrackIDs).Scan(&count); err != nil {
+			return err
+		}
+		if count > 5000 {
+			return failure(422, "playlist_track_limit")
 		}
 		_, err = tx.Exec(r.Context(), `INSERT INTO playlist_tracks(playlist_id,track_id,position)
 			SELECT $1,input.id,base.pos+input.ordinality FROM unnest($2::text[]) WITH ORDINALITY input(id,ordinality)
@@ -214,6 +294,7 @@ func (s *server) renamePlaylist(w http.ResponseWriter, r *http.Request, u user) 
 	var body struct {
 		Version    int             `json:"version"`
 		Name       string          `json:"name"`
+		Kind       string          `json:"kind"`
 		Definition json.RawMessage `json:"definition"`
 	}
 	if err := readJSON(w, r, &body); err != nil {
@@ -224,7 +305,24 @@ func (s *server) renamePlaylist(w http.ResponseWriter, r *http.Request, u user) 
 		return failure(422, "invalid_playlist_name")
 	}
 	return s.mutatePlaylist(w, r, u, body.Version, func(tx pgx.Tx, id string) error {
-		_, err := tx.Exec(r.Context(), "UPDATE playlists SET name=$2 WHERE id=$1", id, body.Name)
+		var kind string
+		if err := tx.QueryRow(r.Context(), "SELECT kind FROM playlists WHERE id=$1", id).Scan(&kind); err != nil {
+			return err
+		}
+		if body.Kind != "" && body.Kind != kind {
+			return failure(422, "invalid_playlist_definition")
+		}
+		var definition any
+		if kind == "smart" {
+			plan, err := parseSmart(body.Definition)
+			if err != nil {
+				return err
+			}
+			definition = plan.definition
+		} else if len(body.Definition) > 0 && string(body.Definition) != "null" {
+			return failure(422, "invalid_playlist_definition")
+		}
+		_, err := tx.Exec(r.Context(), "UPDATE playlists SET name=$2,definition=$3 WHERE id=$1", id, body.Name, definition)
 		return err
 	}, false)
 }
@@ -240,7 +338,165 @@ func (s *server) deletePlaylist(w http.ResponseWriter, r *http.Request, u user) 
 func (s *server) removePlaylistTrack(w http.ResponseWriter, r *http.Request, u user) error {
 	version, _ := strconv.Atoi(r.URL.Query().Get("version"))
 	return s.mutatePlaylist(w, r, u, version, func(tx pgx.Tx, id string) error {
-		_, err := tx.Exec(r.Context(), "DELETE FROM playlist_tracks WHERE playlist_id=$1 AND track_id=$2", id, r.PathValue("track"))
+		if err := requireManualPlaylist(r, tx, id); err != nil {
+			return err
+		}
+		result, err := tx.Exec(r.Context(), "DELETE FROM playlist_tracks WHERE playlist_id=$1 AND track_id=$2", id, r.PathValue("track"))
+		if err == nil && result.RowsAffected() == 0 {
+			return failure(404, "playlist_track_not_found")
+		}
 		return err
 	}, false)
+}
+
+func playlistIDs(r *http.Request, tx pgx.Tx, id string) ([]string, error) {
+	rows, err := tx.Query(r.Context(), "SELECT track_id FROM playlist_tracks WHERE playlist_id=$1 ORDER BY position,track_id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var track string
+		if err := rows.Scan(&track); err != nil {
+			return nil, err
+		}
+		ids = append(ids, track)
+	}
+	return ids, rows.Err()
+}
+
+func setPlaylistOrder(r *http.Request, tx pgx.Tx, id string, ids []string) error {
+	_, err := tx.Exec(r.Context(), `UPDATE playlist_tracks p SET position=input.position FROM unnest($2::text[]) WITH ORDINALITY input(track_id,position) WHERE p.playlist_id=$1 AND p.track_id=input.track_id`, id, ids)
+	return err
+}
+
+func (s *server) orderPlaylist(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		Version  int      `json:"version"`
+		TrackIDs []string `json:"track_ids"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.TrackIDs == nil || len(body.TrackIDs) > 5000 {
+		return failure(422, "invalid_playlist_tracks")
+	}
+	return s.mutatePlaylist(w, r, u, body.Version, func(tx pgx.Tx, id string) error {
+		if err := requireManualPlaylist(r, tx, id); err != nil {
+			return err
+		}
+		ids, err := playlistIDs(r, tx, id)
+		if err != nil {
+			return err
+		}
+		requested := map[string]bool{}
+		for _, track := range body.TrackIDs {
+			if requested[track] {
+				return failure(409, "playlist_order_conflict")
+			}
+			requested[track] = true
+		}
+		all := map[string]bool{}
+		for _, track := range ids {
+			all[track] = true
+		}
+		matches := func(set map[string]bool) bool {
+			if len(set) != len(requested) {
+				return false
+			}
+			for track := range set {
+				if !requested[track] {
+					return false
+				}
+			}
+			return true
+		}
+		if matches(all) {
+			return setPlaylistOrder(r, tx, id, body.TrackIDs)
+		}
+		rows, err := tx.Query(r.Context(), `WITH visible AS (`+visibleTracks+`) SELECT v.id, v.metadata->>'status' FROM visible v JOIN playlist_tracks p ON p.track_id=v.id WHERE p.playlist_id=$4`, u.ID, u.Profile, "", id)
+		if err != nil {
+			return err
+		}
+		visible, available := map[string]bool{}, map[string]bool{}
+		for rows.Next() {
+			var track, status string
+			if err := rows.Scan(&track, &status); err != nil {
+				rows.Close()
+				return err
+			}
+			if status == "available" || status == "missing" || status == "unreadable" {
+				visible[track] = true
+			}
+			if status == "available" {
+				available[track] = true
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if !matches(available) && !matches(visible) {
+			return failure(409, "playlist_order_conflict")
+		}
+		n := 0
+		for i, track := range ids {
+			if requested[track] {
+				ids[i] = body.TrackIDs[n]
+				n++
+			}
+		}
+		return setPlaylistOrder(r, tx, id, ids)
+	}, false)
+}
+
+func (s *server) movePlaylistTrack(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		Version   int    `json:"version"`
+		TrackID   string `json:"track_id"`
+		Direction int    `json:"direction"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.TrackID == "" || len(body.TrackID) > 128 || (body.Direction != -1 && body.Direction != 1) {
+		return failure(422, "invalid_playlist_move")
+	}
+	return s.mutatePlaylist(w, r, u, body.Version, func(tx pgx.Tx, id string) error {
+		if err := requireManualPlaylist(r, tx, id); err != nil {
+			return err
+		}
+		ids, err := playlistIDs(r, tx, id)
+		if err != nil {
+			return err
+		}
+		index := -1
+		for i, track := range ids {
+			if track == body.TrackID {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return failure(404, "playlist_track_not_found")
+		}
+		target := index + body.Direction
+		if target >= 0 && target < len(ids) {
+			ids[index], ids[target] = ids[target], ids[index]
+		}
+		return setPlaylistOrder(r, tx, id, ids)
+	}, false)
+}
+
+func requireManualPlaylist(r *http.Request, tx pgx.Tx, id string) error {
+	var kind string
+	if err := tx.QueryRow(r.Context(), "SELECT kind FROM playlists WHERE id=$1", id).Scan(&kind); err != nil {
+		return err
+	}
+	if kind != "manual" {
+		return failure(409, "smart_playlist_tracks_readonly")
+	}
+	return nil
 }

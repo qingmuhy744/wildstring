@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -22,11 +23,25 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed rss_schema.sql
+var rssSchema string
+
+//go:embed books.sql
+var booksSchema string
+
+//go:embed music_schema.sql
+var musicSchema string
+
+//go:embed drive.sql
+var driveSchema string
+
 type server struct {
 	db           *pgxpool.Pool
 	media        *os.Root
 	secureCookie bool
 	dummyHash    string
+	podcastHTTP  *http.Client
+	transcoding  *transcodeCache
 }
 
 type object map[string]any
@@ -52,7 +67,7 @@ func run() error {
 	defer db.Close()
 	setup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := db.Exec(setup, schema); err != nil {
+	if _, err := db.Exec(setup, schema+rssSchema+booksSchema+musicSchema+agentSchema+agentMCPSchema+agentModelSchema+agentDraftSchema+pluginSchema+pluginLyricsSchema+driveSchema); err != nil {
 		return fmt.Errorf("initialize PostgreSQL: %w", err)
 	}
 	mediaDir := environment("WILDSTRING_GO_MEDIA_DIR", "media")
@@ -65,6 +80,9 @@ func run() error {
 	if len(os.Args) != 1 {
 		return errors.New("usage: wildstring-go [seed-preview | import-music LIBRARY SOURCE]")
 	}
+	if err := os.MkdirAll(mediaDir, 0700); err != nil {
+		return err
+	}
 	media, err := os.OpenRoot(mediaDir)
 	if err != nil {
 		return err
@@ -74,7 +92,8 @@ func run() error {
 	if _, err := os.Stat(webDir + "/index.html"); err != nil {
 		return fmt.Errorf("locate built Web client: %w", err)
 	}
-	s := &server{db: db, media: media, secureCookie: os.Getenv("WILDSTRING_COOKIE_SECURE") == "true"}
+	s := &server{db: db, media: media, podcastHTTP: podcastHTTP(), secureCookie: os.Getenv("WILDSTRING_COOKIE_SECURE") == "true"}
+	s.transcoding = newTranscodeCache(ctx, db, filepath.Join(mediaDir, "cache", "transcoding"))
 	s.dummyHash, err = hashPassword("wildstring-unused-dummy-password")
 	if err != nil {
 		return err
@@ -94,6 +113,9 @@ func run() error {
 		defer done()
 		_ = httpServer.Shutdown(shutdown)
 	}()
+	go s.runPodcastJobs(ctx)
+	go s.runPodcastRefresh(ctx)
+	go s.runPluginLyricJobs(ctx)
 	log.Printf("WildString Go preview listening on %s", httpServer.Addr)
 	if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -161,15 +183,28 @@ func (s *server) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/v1/artists/{artist}/albums", s.protected(s.albums))
 	mux.HandleFunc("GET /api/v1/browse-index", s.protected(s.browseIndex))
 	s.registerPersonal(mux)
+	s.registerMusicUpload(mux)
+	s.registerTranscoding(mux)
 	s.registerAccounts(mux)
 	s.registerPodcasts(mux)
+	s.registerBooks(mux)
+	s.registerAgent(mux)
+	s.registerAgentMCP(mux)
+	s.registerAgentModels(mux)
+	s.registerAgentDrafts(mux)
+	s.registerPlugins(mux)
+	s.registerPluginLyrics(mux)
+	s.registerDrive(mux)
 	for _, path := range []string{
-		"/api/", "GET /api/v1/podcasts/catalog-settings", "GET /api/v1/podcasts/playback-settings",
+		"/api/", "GET /api/v1/podcasts/playback-settings",
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 			writeError(w, failure(501, "go_preview_endpoint_unimplemented"))
 		})
 	}
+	mux.HandleFunc("GET /books/{book}/read", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, webDir+"/index.html")
+	})
 	mux.Handle("/", http.FileServer(http.Dir(webDir)))
 	return mux
 }

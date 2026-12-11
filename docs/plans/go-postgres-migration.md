@@ -4,18 +4,18 @@
 
 ## 目标
 
-在独立 test worktree 逐步实现 WildString 服务端的 Go 与 PostgreSQL 版本。首批交付用现有 Web 验证账号、曲库与原音播放。
+在独立 test worktree 补齐 Go 与 PostgreSQL 服务端的新装功能。使用空数据库安装后，现有客户端可以完成音乐、播客、书架、助手与 MCP、插件和 Drive 的正常使用流程。
 
 ## 边界
 
-使用隔离的数据库和合成媒体。保留现有 Web、Android、MCP 与数据源插件契约。现有 ZIP 插件使用兼容的 Python 运行器。
+使用隔离的数据库和合成媒体。历史 SQLite 数据迁移另行交付。保留现有 Web、Android、MCP 与数据源插件契约。现有 ZIP 插件使用兼容的 Python 运行器。
 
 ## 方案
 
 1. 建立 Go 服务、原生 PostgreSQL schema 和隔离验收入口。
 2. 依次实现认证、曲库权限、目录查询、播放、个人数据及导入。
 3. 继续实现播客、书架、远端存储、助手、MCP、任务与插件。
-4. 增加从 SQLite 一致快照导入的离线工具，保留已有业务 ID 和用户状态。
+4. 用全新 PostgreSQL 实例逐项验收，记录现有客户端覆盖、跨账号隔离和重启持久化。
 
 ## 验收
 
@@ -27,4 +27,4 @@
 
 ## 当前进度
 
-首个 Go 与 PostgreSQL 试用版本已覆盖音乐主链路和本地播客状态。启动方式及已实现范围见 [Go 试用说明](../../backend-go/README.md)。完整迁移仍在进行。
+音乐、RSS 播客、EPUB／TXT、助手与只读 MCP、ZIP 插件和 Drive 音乐均已有可运行路径。新装验收范围、部分实现与剩余缺口见 [Go 试用说明](../../backend-go/README.md)。

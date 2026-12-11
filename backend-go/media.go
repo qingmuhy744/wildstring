@@ -1,20 +1,27 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type sourceType struct {
 	media, codec string
 	lossless     bool
 }
+
+var transcodeSlots = make(chan struct{}, 2)
 
 var mediaTypes = map[string]sourceType{
 	"mp3":  {"audio/mpeg", "mp3", false},
@@ -25,54 +32,113 @@ var mediaTypes = map[string]sourceType{
 	"wav":  {"audio/wav", "pcm", true},
 }
 
-func originalPlan(r *http.Request, t trackRecord) (object, error) {
+// playbackPlan probes the opened file so M4A/ALAC is distinguished from AAC.
+func playbackPlan(r *http.Request, t trackRecord, f *os.File) (object, error) {
 	q := r.URL.Query()
 	start := 0
 	if q.Has("start_ms") {
 		var err error
 		start, err = strconv.Atoi(q.Get("start_ms"))
 		if err != nil || start < 0 || start > 86_400_000 {
-			return nil, failure(422, "invalid_playback_position")
+			return nil, failure(422, "invalid_transcoding_parameters")
 		}
 	}
-	var bitrate any
-	reason := "original_requested"
-	format := q.Get("format")
-	if format != "" && format != "aac" {
-		return nil, failure(422, "invalid_playback_format")
+	format, rate := q.Get("format"), q.Get("bitrate_kbps")
+	if (format == "" && (rate != "" || start != 0)) || (format != "" && format != "aac") || (format == "aac" && rate == "") {
+		return nil, failure(422, "invalid_transcoding_parameters")
 	}
-	if format == "aac" || q.Has("bitrate_kbps") {
-		kbps := 192
-		if q.Has("bitrate_kbps") {
-			var err error
-			kbps, err = strconv.Atoi(q.Get("bitrate_kbps"))
-			if err != nil || (kbps != 128 && kbps != 192 && kbps != 256 && kbps != 320) {
-				return nil, failure(422, "invalid_bitrate")
-			}
+	var requested any
+	kbps := 0
+	if format == "aac" {
+		var err error
+		kbps, err = strconv.Atoi(rate)
+		if err != nil || (kbps != 128 && kbps != 192 && kbps != 256 && kbps != 320) {
+			return nil, failure(422, "invalid_transcoding_parameters")
 		}
-		bitrate = kbps
-		reason = "lossy_passthrough"
-		if mediaTypes[t.Format].lossless {
-			return nil, failure(501, "go_preview_transcoding_unimplemented")
-		}
-	}
-	if t.Status != "available" {
-		return nil, failure(409, "track_unavailable")
+		requested = kbps
 	}
 	var metadata struct {
-		SampleRate *int `json:"sample_rate"`
-		Channels   *int `json:"channels"`
-		Bitrate    *int `json:"bitrate_kbps"`
+		SampleRate *int   `json:"sample_rate"`
+		Channels   *int   `json:"channels"`
+		Bitrate    *int   `json:"bitrate_kbps"`
+		Codec      string `json:"codec"`
 	}
 	if err := json.Unmarshal(t.Metadata, &metadata); err != nil {
 		return nil, err
 	}
 	kind := mediaTypes[t.Format]
-	source := object{"codec": kind.codec, "lossless": kind.lossless, "container": t.Format, "duration_ms": t.Duration,
-		"bitrate_kbps": metadata.Bitrate, "sample_rate": metadata.SampleRate, "channels": metadata.Channels}
-	return object{"mode": "original", "reason": reason, "source": source, "output": source, "duration_ms": t.Duration,
-		"start_ms": start, "requested_bitrate_kbps": bitrate, "cache_state": "none",
-		"stream_url": "/api/v1/tracks/" + url.PathEscape(r.PathValue("track")) + "/stream"}, nil
+	if metadata.Codec != "" {
+		kind.codec = metadata.Codec
+		kind.lossless = metadata.Codec == "flac" || metadata.Codec == "alac" || strings.HasPrefix(metadata.Codec, "pcm_")
+	}
+	if format == "aac" {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels,sample_rate", "-of", "json", "/dev/fd/3")
+		cmd.ExtraFiles = []*os.File{f}
+		output, err := cmd.Output()
+		if err != nil {
+			return nil, failure(503, "audio_probe_failed")
+		}
+		var probe struct {
+			Streams []struct {
+				Codec      string `json:"codec_name"`
+				Channels   int    `json:"channels"`
+				SampleRate string `json:"sample_rate"`
+			} `json:"streams"`
+		}
+		if json.Unmarshal(output, &probe) != nil || len(probe.Streams) == 0 || probe.Streams[0].Channels < 1 {
+			return nil, failure(503, "audio_probe_failed")
+		}
+		stream := probe.Streams[0]
+		kind.codec = stream.Codec
+		kind.lossless = stream.Codec == "flac" || stream.Codec == "alac" || strings.HasPrefix(stream.Codec, "pcm_")
+		metadata.Channels = &stream.Channels
+		if n, err := strconv.Atoi(stream.SampleRate); err == nil {
+			metadata.SampleRate = &n
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+	source := object{"codec": kind.codec, "lossless": kind.lossless, "container": t.Format, "duration_ms": t.Duration, "bitrate_kbps": metadata.Bitrate, "sample_rate": metadata.SampleRate, "channels": metadata.Channels, "bit_depth": nil}
+	streamURL := "/api/v1/tracks/" + url.PathEscape(r.PathValue("track")) + "/stream"
+	if format == "aac" && kind.lossless {
+		if int64(start) >= t.Duration {
+			return nil, failure(416, "invalid_playback_position")
+		}
+		channels := min(*metadata.Channels, 2)
+		target := kbps
+		if channels == 1 && target > 256 {
+			target = 256
+		}
+		values := url.Values{"format": {"aac"}, "bitrate_kbps": {rate}, "start_ms": {strconv.Itoa(start)}}
+		return object{"mode": "transcode", "reason": "lossless_to_aac", "source": source, "output": object{"codec": "aac", "container": "m4a", "profile": "LC", "bitrate_kbps": target, "sample_rate": 48000, "channels": channels}, "duration_ms": t.Duration, "start_ms": start, "requested_bitrate_kbps": requested, "cache_state": "miss", "stream_url": streamURL + "?" + values.Encode()}, nil
+	}
+	reason := "original_requested"
+	if format == "aac" {
+		reason = "lossy_passthrough"
+	}
+	return object{"mode": "original", "reason": reason, "source": source, "output": source, "duration_ms": t.Duration, "start_ms": 0, "requested_bitrate_kbps": requested, "cache_state": "none", "stream_url": streamURL}, nil
+}
+
+func (s *server) openTrack(t trackRecord) (*os.File, error) {
+	if t.Status != "available" {
+		return nil, failure(409, "track_unavailable")
+	}
+	f, err := s.media.Open(t.RelativePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, failure(404, "track_not_found")
+	}
+	if err != nil {
+		return nil, failure(409, "track_unavailable")
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != t.Size || info.ModTime().UnixNano() != t.Mtime {
+		f.Close()
+		return nil, failure(409, "track_changed")
+	}
+	return f, nil
 }
 
 func (s *server) playback(w http.ResponseWriter, r *http.Request, u user) error {
@@ -80,46 +146,128 @@ func (s *server) playback(w http.ResponseWriter, r *http.Request, u user) error 
 	if err != nil {
 		return err
 	}
-	plan, err := originalPlan(r, t)
+	if strings.HasPrefix(t.RelativePath, "gdrive/") {
+		if handled, err := s.drivePlayback(w, r, u, r.PathValue("track")); handled {
+			return err
+		}
+		return failure(409, "track_unavailable")
+	}
+	f, err := s.openTrack(t)
 	if err != nil {
 		return err
+	}
+	defer f.Close()
+	plan, err := playbackPlan(r, t, f)
+	if err != nil {
+		return err
+	}
+	if plan["mode"] == "transcode" && s.transcoding != nil {
+		plan["cache_state"] = s.transcoding.cacheState(r.Context(), cacheKey(r.PathValue("track"), t, plan))
 	}
 	writeJSON(w, 200, plan)
 	return nil
 }
 
 func (s *server) stream(w http.ResponseWriter, r *http.Request, u user) error {
-	// Media elements cannot set the selected-library header. The account grants
-	// still apply, and the globally unique track ID determines the library.
 	t, err := findTrack(r.Context(), s.db, []any{u.ID, u.Profile, ""}, r.PathValue("track"))
 	if err != nil {
 		return err
 	}
-	if _, err := originalPlan(r, t); err != nil {
-		return err
-	}
-	f, err := s.media.Open(t.RelativePath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return failure(404, "track_not_found")
-	}
-	if err != nil {
+	if strings.HasPrefix(t.RelativePath, "gdrive/") {
+		if handled, err := s.streamDriveTrack(w, r, u, r.PathValue("track")); handled {
+			return err
+		}
 		return failure(409, "track_unavailable")
 	}
+	f, err := s.openTrack(t)
+	if err != nil {
+		return err
+	}
 	defer f.Close()
+	plan, err := playbackPlan(r, t, f)
+	if err != nil {
+		return err
+	}
+	if plan["mode"] == "transcode" {
+		if s.transcoding != nil {
+			return s.transcoding.serve(w, r, f, t, plan, r.PathValue("track"))
+		}
+		return transcodeStream(w, r, f, plan)
+	}
+	if r.URL.Query().Get("format") == "aac" {
+		w.Header().Set("X-Wildstring-Playback", "original")
+		w.Header().Set("X-Wildstring-Codec", plan["source"].(object)["codec"].(string))
+	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != t.Size || info.ModTime().UnixNano() != t.Mtime {
-		return failure(409, "track_changed")
+	if err != nil {
+		return failure(409, "track_unavailable")
 	}
 	if kind := mediaTypes[t.Format]; kind.media != "" {
 		w.Header().Set("Content-Type", kind.media)
 	}
 	w.Header().Set("ETag", fmt.Sprintf("\"%x-%x\"", t.Size, t.Mtime))
-	if header := r.Header.Get("Range"); r.Method == http.MethodHead || strings.Contains(header, ",") ||
-		(header != "" && !strings.HasPrefix(header, "bytes=")) {
+	if header := r.Header.Get("Range"); r.Method == http.MethodHead || strings.Contains(header, ",") || (header != "" && !strings.HasPrefix(header, "bytes=")) {
 		r = r.Clone(r.Context())
 		r.Header.Del("Range")
 	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	return nil
+}
+
+func transcodeStream(w http.ResponseWriter, r *http.Request, f *os.File, plan object) error {
+	output := plan["output"].(object)
+	bitrate, channels, start := output["bitrate_kbps"].(int), output["channels"].(int), plan["start_ms"].(int)
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return failure(503, "transcoding_unavailable")
+	}
+	w.Header().Set("Content-Type", "audio/mp4")
+	w.Header().Set("Accept-Ranges", "none")
+	w.Header().Set("X-Wildstring-Playback", "transcode")
+	w.Header().Set("X-Wildstring-Codec", "aac")
+	w.Header().Set("X-Wildstring-Bitrate-Kbps", strconv.Itoa(bitrate))
+	w.Header().Set("X-Wildstring-Start-Ms", strconv.Itoa(start))
+	w.Header().Set("X-Wildstring-Duration-Ms", strconv.FormatInt(plan["duration_ms"].(int64), 10))
+	w.Header().Set("X-Wildstring-Cache", "encoding")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return nil
+	}
+	wait := time.NewTimer(5 * time.Second)
+	defer wait.Stop()
+	select {
+	case transcodeSlots <- struct{}{}:
+		defer func() { <-transcodeSlots }()
+	case <-r.Context().Done():
+		return r.Context().Err()
+	case <-wait.C:
+		w.Header().Set("Retry-After", "5")
+		return failure(429, "transcoding_busy")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Hour)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", fmt.Sprintf("%.3f", float64(start)/1000), "-i", "/dev/fd/3", "-map", "0:a:0", "-vn", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", strconv.Itoa(bitrate)+"k", "-ar", "48000", "-ac", strconv.Itoa(channels), "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1")
+	cmd.ExtraFiles = []*os.File{f}
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return failure(503, "transcoding_unavailable")
+	}
+	if err := cmd.Start(); err != nil {
+		return failure(503, "transcoding_unavailable")
+	}
+	buf := make([]byte, 32768)
+	n, readErr := pipe.Read(buf)
+	if n == 0 {
+		_ = cmd.Wait()
+		return failure(503, "transcoding_failed")
+	}
+	_, writeErr := w.Write(buf[:n])
+	if writeErr == nil && readErr == nil {
+		_, writeErr = io.Copy(w, pipe)
+	}
+	if writeErr != nil {
+		_ = cmd.Process.Kill()
+	}
+	_ = cmd.Wait()
 	return nil
 }
 

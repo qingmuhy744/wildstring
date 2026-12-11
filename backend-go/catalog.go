@@ -18,7 +18,7 @@ const allowedLibrary = `l.enabled AND ($2='owner' OR EXISTS (
 	SELECT 1 FROM user_library_access a WHERE a.library_id=l.id AND a.user_id=$1))`
 const visibleTracks = `
 	SELECT t.*, coalesce(p.loved,false) AS loved, coalesce(p.play_count,0) AS play_count,
-		coalesce(p.listened_ms,0) AS listened_ms,p.last_played_at
+		coalesce(p.listened_ms,0) AS listened_ms,p.last_played_at,p.loved_at
 	FROM tracks t JOIN libraries l ON l.id=t.library_id
 	LEFT JOIN user_track_state p ON p.track_id=t.id AND p.user_id=$1
 	WHERE ` + allowedLibrary + ` AND ($3='' OR l.id=$3)`
@@ -42,9 +42,17 @@ func normalize(value string) string {
 }
 
 func (s *server) libraries(w http.ResponseWriter, r *http.Request, u user) error {
-	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',l.id,'name',l.name,
-		'enabled',l.enabled,'version',l.version,'storage_backend','local')
-		FROM libraries l WHERE `+allowedLibrary+` ORDER BY l.name,l.id`, u.ID, u.Profile)
+	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',l.id,'name',l.name,'enabled',l.enabled,'version',l.version,
+		'storage_backend',CASE WHEN d.library_id IS NULL THEN 'local' ELSE 'gdrive' END) ||
+		CASE WHEN $2='owner' THEN jsonb_build_object('default_access',l.default_access,'sources','[]'::jsonb,
+			'storage_mode','copy','managed_root',$4::text,'remote',CASE WHEN d.library_id IS NOT NULL THEN
+			jsonb_build_object('collection','music','library_id',l.id,'account_id',d.account_id,
+				'root_folder_name',d.root_folder_name,'last_synced_at',d.last_synced_at,
+				'cache_max_mb',d.cache_max_mb,'cache_used_bytes',0,'scope_mode',a.scope_mode,
+				'account_status',a.status,'last_error',a.last_error) END) ELSE '{}'::jsonb END
+		FROM libraries l LEFT JOIN drive_music_libraries d ON d.library_id=l.id
+		LEFT JOIN drive_accounts a ON a.id=d.account_id WHERE (`+allowedLibrary+`) OR ($2='owner' AND $3)
+		ORDER BY l.name,l.id`, u.ID, u.Profile, r.URL.Query().Get("include_disabled") == "true", s.media.Name())
 	if err != nil {
 		return err
 	}

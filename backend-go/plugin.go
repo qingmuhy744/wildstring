@@ -1,0 +1,600 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/mod/semver"
+)
+
+const pluginSchema = `
+CREATE TABLE IF NOT EXISTS source_plugins (
+ id text PRIMARY KEY, manifest jsonb NOT NULL, package bytea NOT NULL,
+ version integer NOT NULL DEFAULT 1, enabled boolean NOT NULL DEFAULT false,
+ metadata_enabled boolean NOT NULL DEFAULT true, lyrics_enabled boolean NOT NULL DEFAULT true,
+ priority integer NOT NULL DEFAULT 50, config jsonb NOT NULL DEFAULT '{}', credential_file text
+);
+`
+
+type pluginManifest struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Version          string   `json:"version"`
+	APIVersion       int      `json:"api_version"`
+	Entrypoint       string   `json:"entrypoint"`
+	Upstream         string   `json:"upstream"`
+	License          string   `json:"license"`
+	Capabilities     []string `json:"capabilities"`
+	RequiresModules  []string `json:"requires_modules"`
+	RequiresPrograms []string `json:"requires_programs"`
+	RequestPacing    bool     `json:"request_pacing"`
+	Settings         []struct {
+		Key      string `json:"key"`
+		Label    string `json:"label"`
+		Type     string `json:"type"`
+		Required bool   `json:"required"`
+	} `json:"settings"`
+}
+type pluginConfig struct {
+	Manifest                                pluginManifest
+	Package                                 []byte
+	Enabled, MetadataEnabled, LyricsEnabled bool
+	Version, Priority                       int
+	Config                                  map[string]string
+	CredentialFile                          *string
+}
+
+var pluginIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,40}$`)
+var pluginEntryPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*:[A-Za-z_][A-Za-z0-9_]*$`)
+var pluginVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+`)
+var pluginKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+var pluginErrorPattern = regexp.MustCompile(`^source_plugin_[a-z0-9_]{1,64}$`)
+
+const pluginZipLimit = 16 << 20
+
+func readPluginArchive(data []byte) (pluginManifest, []*zip.File, error) {
+	invalid := failure(422, "source_plugin_invalid_zip")
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || len(reader.File) == 0 || len(reader.File) > 300 {
+		return pluginManifest{}, nil, invalid
+	}
+	var manifest pluginManifest
+	var total uint64
+	names := map[string]bool{}
+	sizes := map[*zip.File]uint64{}
+	for _, file := range reader.File {
+		name := strings.TrimSuffix(file.Name, "/")
+		dir := file.FileInfo().IsDir()
+		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") || file.Flags&1 != 0 ||
+			(!dir && !file.Mode().IsRegular()) {
+			return manifest, nil, invalid
+		}
+		if _, seen := names[name]; seen {
+			return manifest, nil, invalid
+		}
+		names[name] = dir
+		if file.UncompressedSize64 > 32<<20 || total+file.UncompressedSize64 > 32<<20 {
+			return manifest, nil, failure(413, "source_plugin_zip_too_large")
+		}
+		total += file.UncompressedSize64
+		sizes[file] = file.UncompressedSize64
+	}
+	for _, file := range reader.File {
+		for dir := filepath.ToSlash(filepath.Dir(strings.TrimSuffix(file.Name, "/"))); dir != "."; dir = filepath.ToSlash(filepath.Dir(dir)) {
+			if isDir, exists := names[dir]; exists && !isDir {
+				return manifest, nil, invalid
+			}
+		}
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		input, err := file.Open()
+		if err != nil {
+			return manifest, nil, invalid
+		}
+		content, err := io.ReadAll(io.LimitReader(input, int64(sizes[file])+1))
+		input.Close()
+		if err != nil || uint64(len(content)) != sizes[file] {
+			return manifest, nil, invalid
+		}
+		if file.Name == "manifest.json" {
+			if len(content) > 64<<10 || json.Unmarshal(content, &manifest) != nil {
+				return manifest, nil, invalid
+			}
+		}
+	}
+	module, _, _ := strings.Cut(manifest.Entrypoint, ":")
+	entryIsDir, exists := names[module+".py"]
+	if manifest.APIVersion != 2 || !pluginIDPattern.MatchString(manifest.ID) || !pluginEntryPattern.MatchString(manifest.Entrypoint) ||
+		!pluginVersionPattern.MatchString(manifest.Version) || !semver.IsValid("v"+manifest.Version) || !exists || entryIsDir ||
+		strings.TrimSpace(manifest.Name) == "" || len([]rune(manifest.Name)) > 100 {
+		return manifest, nil, failure(422, "source_plugin_invalid_manifest")
+	}
+	seen := map[string]bool{}
+	for _, field := range manifest.Settings {
+		if seen[field.Key] || !pluginKeyPattern.MatchString(field.Key) || (field.Type != "text" && field.Type != "url" && field.Type != "secret") {
+			return manifest, nil, failure(422, "source_plugin_invalid_manifest")
+		}
+		seen[field.Key] = true
+	}
+	return manifest, reader.File, nil
+}
+
+func (s *server) registerPlugins(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/manage/source-plugins", s.protected(s.listPlugins))
+	mux.HandleFunc("POST /api/v1/manage/source-plugins/import", s.protected(s.importPlugin))
+	mux.HandleFunc("PUT /api/v1/manage/source-plugins/{plugin}", s.protected(s.savePlugin))
+	mux.HandleFunc("GET /api/v1/manage/source-plugins/{plugin}/export", s.protected(s.exportPlugin))
+	mux.HandleFunc("DELETE /api/v1/manage/source-plugins/{plugin}", s.protected(s.deletePlugin))
+	mux.HandleFunc("POST /api/v1/manage/source-plugins/{plugin}/test", s.protected(s.testPlugin))
+}
+
+func (p *pluginConfig) fields() []any {
+	return []any{&p.Manifest, &p.Version, &p.Enabled, &p.MetadataEnabled, &p.LyricsEnabled, &p.Priority, &p.Config, &p.CredentialFile}
+}
+
+const pluginColumns = "manifest,version,enabled,metadata_enabled,lyrics_enabled,priority,config,credential_file"
+
+func getPlugin(ctx context.Context, db queryable, id string, full, lock bool) (pluginConfig, error) {
+	var p pluginConfig
+	fields := p.fields()
+	columns := pluginColumns
+	if full {
+		fields = append(fields, &p.Package)
+		columns += ",package"
+	}
+	query := "SELECT " + columns + " FROM source_plugins WHERE id=$1"
+	if lock {
+		query += " FOR UPDATE"
+	}
+	err := db.QueryRow(ctx, query, id).Scan(fields...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = failure(404, "source_plugin_not_found")
+	}
+	return p, err
+}
+
+func (s *server) pluginSecrets(p pluginConfig) (map[string]string, error) {
+	value := map[string]string{}
+	if p.CredentialFile == nil {
+		return value, nil
+	}
+	raw, err := s.media.ReadFile(*p.CredentialFile)
+	if err != nil {
+		return nil, err
+	}
+	return value, json.Unmarshal(raw, &value)
+}
+
+func pluginExecutable() (string, error) {
+	return exec.LookPath(environment("WILDSTRING_GO_PLUGIN_PYTHON", "python3"))
+}
+
+func pluginAvailable(p pluginManifest) bool {
+	if _, err := pluginExecutable(); err != nil {
+		return false
+	}
+	for _, program := range p.RequiresPrograms {
+		if _, err := exec.LookPath(program); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *server) pluginPublic(p pluginConfig) (object, error) {
+	secrets, err := s.pluginSecrets(p)
+	if err != nil {
+		return nil, err
+	}
+	keys := []string{}
+	for key := range secrets {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	settings := any(p.Manifest.Settings)
+	if p.Manifest.Settings == nil {
+		settings = []any{}
+	}
+	return object{"id": p.Manifest.ID, "name": p.Manifest.Name, "plugin_version": p.Manifest.Version,
+		"api_version": p.Manifest.APIVersion, "priority": p.Priority, "version": p.Version, "enabled": p.Enabled,
+		"metadata_enabled": p.MetadataEnabled, "lyrics_enabled": p.LyricsEnabled, "config": p.Config,
+		"configured_secrets": keys, "upstream": p.Manifest.Upstream, "license": p.Manifest.License,
+		"available": pluginAvailable(p.Manifest), "request_pacing": p.Manifest.RequestPacing,
+		"capabilities": p.Manifest.Capabilities, "settings": settings}, nil
+}
+
+func (s *server) listPlugins(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	rows, err := s.db.Query(r.Context(), "SELECT "+pluginColumns+" FROM source_plugins ORDER BY priority,id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	items := []object{}
+	for rows.Next() {
+		var p pluginConfig
+		if err := rows.Scan(p.fields()...); err != nil {
+			return err
+		}
+		public, err := s.pluginPublic(p)
+		if err != nil {
+			return err
+		}
+		items = append(items, public)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"items": items, "api_version": 2})
+	return nil
+}
+
+func (s *server) importPlugin(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, pluginZipLimit))
+	var limit *http.MaxBytesError
+	if errors.As(err, &limit) {
+		return failure(413, "source_plugin_zip_too_large")
+	}
+	if err != nil {
+		return failure(422, "source_plugin_invalid_zip")
+	}
+	manifest, _, err := readPluginArchive(data)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if r.URL.Query().Has("expected_version") || r.URL.Query().Has("expected_id") {
+		version, err := strconv.Atoi(r.URL.Query().Get("expected_version"))
+		if err != nil || version < 1 || r.URL.Query().Get("expected_id") != manifest.ID {
+			return failure(409, "source_plugin_version_conflict")
+		}
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		previous, err := getPlugin(ctx, tx, manifest.ID, false, true)
+		if err != nil {
+			return err
+		}
+		if previous.Version != version || semver.Compare("v"+manifest.Version, "v"+previous.Manifest.Version) <= 0 {
+			return failure(409, "source_plugin_version_conflict")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE source_plugins SET manifest=$2,package=$3,version=version+1,enabled=false WHERE id=$1`,
+			manifest.ID, manifest, data); err != nil {
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+	} else {
+		tag, err := s.db.Exec(ctx, `INSERT INTO source_plugins(id,manifest,package) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, manifest.ID, manifest, data)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return failure(409, "source_plugin_upgrade_confirmation_required")
+		}
+	}
+	value, err := getPlugin(ctx, s.db, manifest.ID, false, false)
+	if err != nil {
+		return err
+	}
+	public, err := s.pluginPublic(value)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, public)
+	return nil
+}
+
+func (s *server) savePlugin(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	var body struct {
+		Version         int               `json:"version"`
+		Enabled         bool              `json:"enabled"`
+		MetadataEnabled bool              `json:"metadata_enabled"`
+		LyricsEnabled   bool              `json:"lyrics_enabled"`
+		Priority        int               `json:"priority"`
+		Config          map[string]string `json:"config"`
+		ClearSecrets    []string          `json:"clear_secrets"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.Version < 1 || body.Priority < 0 || body.Priority > 100 {
+		return failure(422, "source_plugin_invalid_config")
+	}
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	id := r.PathValue("plugin")
+	p, err := getPlugin(ctx, tx, id, false, true)
+	if err != nil {
+		return err
+	}
+	if p.Version != body.Version {
+		return failure(409, "source_plugin_version_conflict")
+	}
+	secrets, err := s.pluginSecrets(p)
+	if err != nil {
+		return err
+	}
+	types := map[string]string{}
+	for _, field := range p.Manifest.Settings {
+		types[field.Key] = field.Type
+	}
+	changed := false
+	for key, value := range body.Config {
+		kind := types[key]
+		if kind == "" || len(value) > 8000 || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return failure(422, "source_plugin_invalid_config")
+		}
+		if kind == "secret" {
+			if value != "" && value != secrets[key] {
+				secrets[key] = value
+				changed = true
+			}
+			continue
+		}
+		if kind == "url" && value != "" {
+			u, err := url.Parse(value)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+				u.User != nil || u.Fragment != "" {
+				return failure(422, "source_plugin_invalid_config")
+			}
+		}
+		p.Config[key] = value
+	}
+	for _, key := range body.ClearSecrets {
+		if types[key] != "secret" {
+			return failure(422, "source_plugin_invalid_config")
+		}
+		if _, exists := secrets[key]; exists {
+			delete(secrets, key)
+			changed = true
+		}
+	}
+	if body.Enabled {
+		if !pluginAvailable(p.Manifest) {
+			return failure(409, "source_plugin_dependency_missing")
+		}
+		for _, field := range p.Manifest.Settings {
+			value := p.Config[field.Key]
+			if field.Type == "secret" {
+				value = secrets[field.Key]
+			}
+			if field.Required && value == "" {
+				return failure(422, "source_plugin_invalid_config")
+			}
+		}
+	}
+	old := p.CredentialFile
+	var pending string
+	if changed {
+		p.CredentialFile = nil
+		if len(secrets) > 0 {
+			if err := s.media.MkdirAll("plugin-secrets", 0700); err != nil {
+				return err
+			}
+			pending = "plugin-secrets/" + id + "-" + strconv.Itoa(body.Version+1) + ".json"
+			raw, err := json.Marshal(secrets)
+			if err != nil {
+				return err
+			}
+			if err := s.media.WriteFile(pending, raw, 0600); err != nil {
+				return err
+			}
+			p.CredentialFile = &pending
+		}
+	}
+	_, err = tx.Exec(ctx, `UPDATE source_plugins SET enabled=$2,metadata_enabled=$3,lyrics_enabled=$4,priority=$5,
+		config=$6,credential_file=$7,version=version+1 WHERE id=$1`, id, body.Enabled, body.MetadataEnabled, body.LyricsEnabled,
+		body.Priority, p.Config, p.CredentialFile)
+	if err != nil {
+		if pending != "" {
+			_ = s.media.Remove(pending)
+		}
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if changed && old != nil {
+		_ = s.media.Remove(*old)
+	}
+	p.Version++
+	p.Enabled, p.MetadataEnabled, p.LyricsEnabled, p.Priority = body.Enabled, body.MetadataEnabled, body.LyricsEnabled, body.Priority
+	public, err := s.pluginPublic(p)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, public)
+	return nil
+}
+
+func (s *server) exportPlugin(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	p, err := getPlugin(r.Context(), s.db, r.PathValue("plugin"), true, false)
+	if err != nil {
+		return err
+	}
+	name := "wildstring-" + p.Manifest.ID + "-" + p.Manifest.Version + ".zip"
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(p.Package))
+	return nil
+}
+
+func (s *server) deletePlugin(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	version, err := strconv.Atoi(r.URL.Query().Get("version"))
+	if err != nil || version < 1 {
+		return failure(422, "source_plugin_invalid_config")
+	}
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	id := r.PathValue("plugin")
+	p, err := getPlugin(ctx, tx, id, false, true)
+	if err != nil {
+		return err
+	}
+	if p.Version != version {
+		return failure(409, "source_plugin_version_conflict")
+	}
+	if p.Enabled {
+		return failure(409, "source_plugin_disable_first")
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM source_plugins WHERE id=$1", id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if p.CredentialFile != nil {
+		_ = s.media.Remove(*p.CredentialFile)
+	}
+	_ = s.media.RemoveAll("plugin-state/" + id)
+	writeJSON(w, 200, object{"ok": true})
+	return nil
+}
+
+func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, value any) (json.RawMessage, error) {
+	python, err := pluginExecutable()
+	if err != nil {
+		return nil, failure(409, "source_plugin_dependency_missing")
+	}
+	secrets, err := s.pluginSecrets(p)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := zip.NewReader(bytes.NewReader(p.Package), int64(len(p.Package)))
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "wildstring-plugin-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	for _, file := range reader.File {
+		target := filepath.Join(dir, filepath.FromSlash(file.Name))
+		if file.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0700); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			return nil, err
+		}
+		input, err := file.Open()
+		if err != nil {
+			return nil, err
+		}
+		content, err := io.ReadAll(io.LimitReader(input, int64(file.UncompressedSize64)+1))
+		input.Close()
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(target, content, 0600); err != nil {
+			return nil, err
+		}
+	}
+	state := "plugin-state/" + p.Manifest.ID
+	if err := s.media.MkdirAll(state, 0700); err != nil {
+		return nil, err
+	}
+	request, err := json.Marshal(object{"path": dir, "entrypoint": p.Manifest.Entrypoint, "method": method, "value": value,
+		"config": p.Config, "secrets": secrets, "proxy_mode": "direct", "directory": filepath.Join(s.media.Name(), state)})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-m", "wildstring.plugin_worker")
+	cmd.Stdin = bytes.NewReader(request)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PYTHONPATH=" + environment("WILDSTRING_GO_PLUGIN_PYTHONPATH", os.Getenv("PYTHONPATH")),
+		"PYTHONUTF8=1", "TMPDIR=" + dir, "HOME=" + filepath.Join(s.media.Name(), state)}
+	output, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, failure(502, "source_plugin_timeout")
+	}
+	if err != nil {
+		return nil, failure(502, "source_plugin_worker_failed")
+	}
+	var result struct {
+		Error string          `json:"error"`
+		Value json.RawMessage `json:"value"`
+	}
+	if len(output) > 2<<20 || json.Unmarshal(output, &result) != nil {
+		return nil, failure(502, "source_plugin_invalid_response")
+	}
+	if result.Error != "" {
+		if !pluginErrorPattern.MatchString(result.Error) {
+			result.Error = "source_plugin_worker_failed"
+		}
+		return nil, failure(502, result.Error)
+	}
+	return result.Value, nil
+}
+
+func (s *server) testPlugin(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	p, err := getPlugin(r.Context(), s.db, r.PathValue("plugin"), true, false)
+	if err != nil {
+		return err
+	}
+	if !p.Enabled {
+		return failure(409, "source_plugin_disabled")
+	}
+	value, err := s.callPlugin(r.Context(), p, "search", "摇滚")
+	if err != nil {
+		return err
+	}
+	var candidates []json.RawMessage
+	if err := json.Unmarshal(value, &candidates); err != nil || candidates == nil {
+		return failure(502, "source_plugin_invalid_response")
+	}
+	writeJSON(w, 200, object{"ok": true, "count": min(3, len(candidates))})
+	return nil
+}

@@ -29,6 +29,7 @@ type probeResult struct {
 	} `json:"format"`
 	Streams []struct {
 		Type       string `json:"codec_type"`
+		Codec      string `json:"codec_name"`
 		Channels   int    `json:"channels"`
 		SampleRate string `json:"sample_rate"`
 	} `json:"streams"`
@@ -94,7 +95,7 @@ func importMusic(ctx context.Context, db *pgxpool.Pool, mediaDir, library, sourc
 		if !entry.Type().IsRegular() || mediaTypes[format].media == "" {
 			return nil
 		}
-		if err := importTrack(ctx, db, source, mediaDir, managed, library, sourceDir, name, format); err != nil {
+		if err := importTrack(ctx, db, source, mediaDir, managed, library, sourceDir, name, format, importOverrides{}); err != nil {
 			failed++
 			fmt.Fprintf(os.Stderr, "import %q: %v\n", name, err)
 		} else {
@@ -112,7 +113,9 @@ func importMusic(ctx context.Context, db *pgxpool.Pool, mediaDir, library, sourc
 	return nil
 }
 
-func importTrack(ctx context.Context, db *pgxpool.Pool, source *os.Root, media, managed, library, sourceDir, name, format string) error {
+type importOverrides struct{ artist, album string }
+
+func importTrack(ctx context.Context, db *pgxpool.Pool, source *os.Root, media, managed, library, sourceDir, name, format string, overrides importOverrides) error {
 	in, err := source.Open(name)
 	if err != nil {
 		return err
@@ -156,9 +159,11 @@ func importTrack(ctx context.Context, db *pgxpool.Pool, source *os.Root, media, 
 		return errors.New("invalid audio duration")
 	}
 	var channels, rate int
+	var codec string
 	for _, stream := range info.Streams {
 		if stream.Type == "audio" {
 			channels = stream.Channels
+			codec = stream.Codec
 			rate, _ = strconv.Atoi(stream.SampleRate)
 			break
 		}
@@ -176,6 +181,12 @@ func importTrack(ctx context.Context, db *pgxpool.Pool, source *os.Root, media, 
 		titleSource = "filename"
 	}
 	artist, albumArtist, album := tags["artist"], tags["album_artist"], tags["album"]
+	if overrides.artist != "" {
+		artist, albumArtist = overrides.artist, overrides.artist
+	}
+	if overrides.album != "" {
+		album = overrides.album
+	}
 	if albumArtist == "" {
 		albumArtist = artist
 	}
@@ -215,7 +226,7 @@ func importTrack(ctx context.Context, db *pgxpool.Pool, source *os.Root, media, 
 		"title": title, "title_source": titleSource, "album": album, "album_id": albumID, "album_sort_key": normalize(album),
 		"artists": artistNames, "album_artists": albumArtists, "artist_credit": artist, "album_artist_credit": albumArtist,
 		"track_number": number("track"), "disc_number": number("disc"), "track_total": nil, "disc_total": nil,
-		"duration_ms": int64(duration * 1000), "format": format, "sample_rate": rate, "channels": channels, "bitrate_kbps": bitrate / 1000,
+		"duration_ms": int64(duration * 1000), "format": format, "codec": codec, "sample_rate": rate, "channels": channels, "bitrate_kbps": bitrate / 1000,
 		"size_bytes": finalInfo.Size(), "relative_path": name, "status": "available", "has_cover": false, "added_at": time.Now().UTC(),
 		"composers": []string{}, "lyricists": []string{}, "arrangers": []string{}, "vocalists": []string{}, "genres": []string{}, "tags": []string{},
 		"release_date": nil, "original_date": nil, "external_ids": object{}, "description": "",
@@ -236,7 +247,7 @@ func importTrack(ctx context.Context, db *pgxpool.Pool, source *os.Root, media, 
 	_, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,lyrics)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO UPDATE SET relative_path=excluded.relative_path,
 		size_bytes=excluded.size_bytes,mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
-		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=excluded.lyrics`,
+		metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at'),lyrics=CASE WHEN tracks.lyrics->>'source'='online' OR excluded.lyrics IS NULL THEN tracks.lyrics ELSE excluded.lyrics END`,
 		id, library, relative, finalInfo.Size(), finalInfo.ModTime().UnixNano(), normalize(title),
 		normalize(title+" "+artist+" "+album+" "+albumArtist), metadata, lyrics)
 	if err != nil {
@@ -310,14 +321,7 @@ func (s *server) createLibrary(w http.ResponseWriter, r *http.Request, u user) e
 	if u.Profile != "owner" {
 		return failure(403, "owner_required")
 	}
-	var input struct {
-		Name          string   `json:"name"`
-		Enabled       *bool    `json:"enabled"`
-		DefaultAccess bool     `json:"default_access"`
-		SourceRoots   []string `json:"source_roots"`
-		ManagedRoot   string   `json:"managed_root"`
-		StorageMode   string   `json:"storage_mode"`
-	}
+	var input localLibraryInput
 
 	if err := readJSON(w, r, &input); err != nil {
 		return err
@@ -326,14 +330,15 @@ func (s *server) createLibrary(w http.ResponseWriter, r *http.Request, u user) e
 	if input.Name == "" || len([]rune(input.Name)) > 120 {
 		return failure(422, "invalid_library_name")
 	}
-	if len(input.SourceRoots) > 0 || input.ManagedRoot != "" || (input.StorageMode != "" && input.StorageMode != "copy") {
+	if !input.basicStorage() {
 		return failure(501, "go_preview_library_storage_unimplemented")
 	}
 	enabled := input.Enabled == nil || *input.Enabled
+	defaultAccess := input.DefaultAccess != nil && *input.DefaultAccess
 	id := importID(input.Name, time.Now().UTC().Format(time.RFC3339Nano))
-	if _, err := s.db.Exec(r.Context(), "INSERT INTO libraries(id,name,enabled,default_access) VALUES($1,$2,$3,$4)", id, input.Name, enabled, input.DefaultAccess); err != nil {
+	if _, err := s.db.Exec(r.Context(), "INSERT INTO libraries(id,name,enabled,default_access) VALUES($1,$2,$3,$4)", id, input.Name, enabled, defaultAccess); err != nil {
 		return err
 	}
-	writeJSON(w, 201, object{"id": id, "name": input.Name, "enabled": enabled, "version": 1, "storage_backend": "local", "default_access": input.DefaultAccess, "sources": []any{}, "storage_mode": "copy"})
+	writeJSON(w, 201, localLibraryDocument(id, input.Name, enabled, defaultAccess, 1, s.media.Name()))
 	return nil
 }

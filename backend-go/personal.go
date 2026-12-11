@@ -26,6 +26,8 @@ func (s *server) registerPersonal(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/playlists/{playlist}", s.protected(s.renamePlaylist))
 	mux.HandleFunc("DELETE /api/v1/playlists/{playlist}", s.protected(s.deletePlaylist))
 	mux.HandleFunc("DELETE /api/v1/playlists/{playlist}/tracks/{track}", s.protected(s.removePlaylistTrack))
+	mux.HandleFunc("PUT /api/v1/playlists/{playlist}/order", s.protected(s.orderPlaylist))
+	mux.HandleFunc("POST /api/v1/playlists/{playlist}/move", s.protected(s.movePlaylistTrack))
 }
 
 func (s *server) favoriteIDs(w http.ResponseWriter, r *http.Request, u user) error {
@@ -51,9 +53,10 @@ func (s *server) favorite(w http.ResponseWriter, r *http.Request, u user) error 
 	}
 	id := r.PathValue("track")
 	result, err := s.db.Exec(r.Context(), `WITH visible AS (`+visibleTracks+`)
-		INSERT INTO user_track_state(user_id,track_id,loved)
-		SELECT $1,id,$5 FROM visible WHERE id=$4
-		ON CONFLICT(user_id,track_id) DO UPDATE SET loved=excluded.loved`,
+		INSERT INTO user_track_state(user_id,track_id,loved,loved_at)
+		SELECT $1,id,$5,CASE WHEN $5 THEN now() END FROM visible WHERE id=$4
+		ON CONFLICT(user_id,track_id) DO UPDATE SET loved=excluded.loved,
+		loved_at=CASE WHEN excluded.loved AND NOT user_track_state.loved THEN now() WHEN NOT excluded.loved THEN NULL ELSE user_track_state.loved_at END`,
 		u.ID, u.Profile, selectedLibrary(r), id, *body.Loved)
 	if err != nil {
 		return err
