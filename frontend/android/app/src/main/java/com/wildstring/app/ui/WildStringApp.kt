@@ -577,8 +577,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     fun openTrackAlbum(track: Track) = openTrackDestination { fromPlayer, onOpened ->
         vm.openTrackAlbum(track, fromPlayer, onOpened)
     }
-    fun openTrackArtist(name: String, role: String = "artist") = openTrackDestination { _, onOpened ->
-        vm.openArtistName(name, role, onOpened)
+    fun openTrackArtist(track: Track, name: String, role: String = "artist") = openTrackDestination { _, onOpened ->
+        vm.openArtistName(name, role, track.libraryId, onOpened)
     }
     LaunchedEffect(state.tab, state.navigationDepth) {
         if (playerReturnDepth >= 0) {
@@ -1139,7 +1139,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         onDismiss = ::collapsePlayer,
                         onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { castSheetOpen = true },
                         onAlbum = { state.current?.let(::openTrackAlbum) },
-                        onArtist = { openTrackArtist(it) },
+                        onArtist = { name -> state.current?.let { openTrackArtist(it, name) } },
                         onAdd = { actions = state.current }, onSleep = { sleepDialog = true },
                         onOpenShow = ::openPlayingShowFromPlayer)
                 }
@@ -1361,8 +1361,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     if (crashReportOpen) CrashReportsDialog { crashReportOpen = false }
     deletingPlaylist?.let { playlist -> AlertDialog(onDismissRequest = { if (!playlistAction.busy) deletingPlaylist = null }, title = { Text(stringResource(R.string.playlist_delete_title)) }, text = { Column { Text(playlist.name); ActionStatus(playlistAction) } }, confirmButton = { TextButton({ scope.launch { playlistAction.run { vm.deletePlaylist(playlist); deletingPlaylist = null } } }, enabled = !playlistAction.busy, destructive = true) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ deletingPlaylist = null }, enabled = !playlistAction.busy) { Text(stringResource(R.string.cancel)) } }) }
     trackInfoTarget?.let { track ->
-        TrackInfoSheet(vm, track, onDismiss = { trackInfoTarget = null }, onAlbum = { openTrackAlbum(track) },
-            onArtist = ::openTrackArtist,
+        TrackInfoSheet(vm, track, state.supportsRichMetadataFilters, onDismiss = { trackInfoTarget = null }, onAlbum = { openTrackAlbum(track) },
+            onArtist = { name, role -> openTrackArtist(track, name, role) },
             onTag = { tag -> openTrackDestination { _, opened -> vm.openTagFilter(tag, opened) } },
             onGenre = { genre -> openTrackDestination { _, opened -> vm.openGenreFilter(genre, opened) } },
             onLabel = { label -> openTrackDestination { _, opened -> vm.openLabelFilter(label, opened) } },
@@ -1416,7 +1416,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         }
         SongAction(stringResource(R.string.open_album), Icons.Default.Album, navigate = true) { openTrackAlbum(track) }
         track.artists.filter { it.isNotBlank() }.forEach { artist ->
-            SongAction(if (track.artists.size > 1) stringResource(R.string.open_artist_named, artist) else stringResource(R.string.open_artist), Icons.Default.Person, navigate = true) { openTrackArtist(artist) }
+            SongAction(if (track.artists.size > 1) stringResource(R.string.open_artist_named, artist) else stringResource(R.string.open_artist), Icons.Default.Person, navigate = true) { openTrackArtist(track, artist) }
         }
         SongAction(stringResource(R.string.playback_gain), Icons.AutoMirrored.Filled.VolumeUp) { feature = "gain"; featureTrack = track; actions = null }
         if (track.id == state.current?.id) {
@@ -1687,7 +1687,7 @@ internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tag
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$tagPrefix-artist-$index")
             .then(if (selectionMode) Modifier else Modifier.combinedClickable(enabled = artists.isNotEmpty(), role = Role.Button,
                 onLongClick = select, onLongClickLabel = selectLabel,
-                onClick = { if (artists.size == 1) vm.openArtistName(artists.single()) else artistMenu = true }
+                onClick = { if (artists.size == 1) vm.openArtistName(artists.single(), libraryId = track.libraryId) else artistMenu = true }
             )).semantics { contentDescription = artistLabel }.padding(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (artists.isNotEmpty()) Icon(Icons.Default.Person, null, Modifier.size(18.dp), tint = Muted)
@@ -1696,7 +1696,7 @@ internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tag
         DropdownMenu(artistMenu, { artistMenu = false }) {
             artists.forEachIndexed { artistIndex, name ->
                 DropdownMenuItem(text = { Text(name) }, modifier = Modifier.testTag("$tagPrefix-artist-choice-$index-$artistIndex"),
-                    onClick = { artistMenu = false; vm.openArtistName(name) })
+                    onClick = { artistMenu = false; vm.openArtistName(name, libraryId = track.libraryId) })
             }
         }
     }

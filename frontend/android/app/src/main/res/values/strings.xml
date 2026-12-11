@@ -2156,4 +2156,5 @@
     <string name="track_info_original_date">Original release date</string>
     <string name="track_info_release_date">Release date</string>
     <string name="track_info_tags">Tags</string>
+    <string name="pl_tools_simple_mode_unavailable">These rules require Advanced JSON.</string>
 </resources>

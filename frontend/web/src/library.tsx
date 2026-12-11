@@ -931,12 +931,15 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setNavigation((items) => items.slice(0, -1));
     restoreLocation(previous);
   }
-  function clearSearch() {
+  function clearQuery() {
     navigationRequest.current?.abort();
     setDraft('');
     setQuery('');
-    setTrackFilters({});
     setError('');
+  }
+  function clearSearch() {
+    clearQuery();
+    setTrackFilters({});
   }
   function switchView(target: View, resetHistory = true) {
     if (target === 'notifications') {
@@ -1007,7 +1010,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setLyricsOpen(false);
     setQueueOpen(false);
   }
-  async function openArtistName(name: string, role = '') {
+  async function openArtistName(name: string, role = '', libraryId?: string) {
     const query = name.trim();
     if (!query) return;
     navigationRequest.current?.abort();
@@ -1017,7 +1020,13 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     try {
       const params = new URLSearchParams({ q: query, limit: '20', offset: '0' });
       if (role) params.set('role', role);
-      const result = await api<ArtistPage>(`/artists?${params}`, { signal: controller.signal });
+      const result = await api<ArtistPage>(`/artists?${params}`, {
+        signal: controller.signal,
+        headers:
+          selectedLibrary() === 'all' && libraryId
+            ? { 'X-Wildstring-Library': libraryId }
+            : undefined,
+      });
       if (controller.signal.aborted) return;
       const item =
         result.items.find((candidate) => candidate.name === query) ||
@@ -1042,6 +1051,18 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     } finally {
       if (navigationRequest.current === controller) navigationRequest.current = null;
     }
+  }
+  function openPlayerTrackInfo(track: Track) {
+    setViewingTrackInfo(track);
+    if (track.label !== undefined || usingOfflineAccess() || !navigator.onLine) return;
+    void api<Track>(`/tracks/${encodeURIComponent(track.id)}`)
+      .then((full) => {
+        player.refreshTrack(full);
+        setViewingTrackInfo((current) => (current === track ? full : current));
+      })
+      .catch(() => {
+        // The dialog can still display the queue's basic metadata.
+      });
   }
   function openPlaylist(item: Playlist) {
     rememberLocation();
@@ -2004,7 +2025,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                   />
                 )}
                 {query && !album && (
-                  <button className="text-button" onClick={clearSearch}>
+                  <button className="text-button" onClick={clearQuery}>
                     {t('library.clearSearch')}
                   </button>
                 )}
@@ -2284,7 +2305,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                       measurements={trackMeasurements.current}
                       anchorID={prependAnchor.current?.id}
                       onPlay={(track) => void completeCollection(track)}
-                      onOpenArtist={(name) => void openArtistName(name)}
+                      onOpenArtist={(name, track) =>
+                        void openArtistName(name, '', track.library_id)
+                      }
                       showStats={view === 'listening'}
                       statsSort={statsSort}
                       albumTracks={!!album}
@@ -2352,7 +2375,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           }}
           lyricsOpen={lyricsOpen}
           favorites={favorites}
-          onOpenArtist={(name) => void openArtistName(name)}
+          onOpenArtist={(name, track) => void openArtistName(name, '', track.library_id)}
           onOpenAlbum={(track) => void openTrackAlbum(track)}
           bookAudio={bookAudio}
           onOpenBook={(book) => {
@@ -2372,11 +2395,12 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           onOpenPodcast={openPodcastShow}
           active={lyricsOpen}
           player={player}
+          cast={cast}
           onClose={closePlayer}
           favorites={favorites}
           onOpenAlbum={(track) => void openTrackAlbum(track)}
-          onOpenArtist={(name) => void openArtistName(name)}
-          onTrackInfo={setViewingTrackInfo}
+          onOpenArtist={(name, track) => void openArtistName(name, '', track.library_id)}
+          onTrackInfo={openPlayerTrackInfo}
           statusMessage={notice}
         />
       )}
@@ -2521,7 +2545,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           }}
           onArtist={(name, role) => {
             setViewingTrackInfo(null);
-            void openArtistName(name, role);
+            void openArtistName(name, role, viewingTrackInfo.library_id);
           }}
           onAlbum={() => {
             setViewingTrackInfo(null);

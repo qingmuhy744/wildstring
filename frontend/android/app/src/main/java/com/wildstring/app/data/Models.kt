@@ -38,7 +38,17 @@ data class ServerBuild(
     @SerializedName("commit_time") val commitTime: String? = null,
     val dirty: Boolean? = null,
 )
-data class AuthStatus(val configured: Boolean, val authenticated: Boolean, val user: Account? = null, val version: String? = null, val server: ServerInfo? = null, val build: ServerBuild? = null)
+data class AuthStatus(
+    val configured: Boolean = false,
+    val authenticated: Boolean = false,
+    val user: Account? = null,
+    val version: String? = null,
+    val server: ServerInfo? = null,
+    val build: ServerBuild? = null,
+    val capabilities: List<String> = emptyList(),
+) {
+    val supportsRichMetadataFilters: Boolean get() = authenticated && "rich_metadata_filters" in capabilities
+}
 data class PasswordChange(@SerializedName("current_password") val currentPassword: String, @SerializedName("new_password") val newPassword: String)
 data class LoginRequest(val username: String, val password: String)
 data class Track(

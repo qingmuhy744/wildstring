@@ -389,6 +389,33 @@ class CastUiTest {
                 compose.onNodeWithTag("player-cast-chip").assertIsDisplayed()
                 captureScreenshot("cast-phone-light-player.png")
 
+                val instrumentation = InstrumentationRegistry.getInstrumentation()
+                val manager = instrumentation.targetContext.getSystemService(android.media.session.MediaSessionManager::class.java)
+                var systemController: android.media.session.MediaController? = null
+                compose.waitUntil(10_000) {
+                    instrumentation.uiAutomation.adoptShellPermissionIdentity(android.Manifest.permission.MEDIA_CONTENT_CONTROL)
+                    try {
+                        systemController = manager.getActiveSessions(null).singleOrNull {
+                            it.packageName == instrumentation.targetContext.packageName
+                        }
+                    } finally {
+                        instrumentation.uiAutomation.dropShellPermissionIdentity()
+                    }
+                    systemController != null
+                }
+                val transport = checkNotNull(systemController).transportControls
+                compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "playing" }
+                transport.pause()
+                compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "paused" }
+                transport.play()
+                compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "playing" }
+                transport.seekTo(3_000)
+                compose.waitUntil(10_000) { castCommands.any { it.action == "seek" && it.positionMs == 3_000L } }
+                transport.skipToNext()
+                compose.waitUntil(10_000) { castCommands.any { it.action == "next" } }
+                transport.skipToPrevious()
+                compose.waitUntil(10_000) { castCommands.any { it.action == "previous" } }
+
                 // Return playback output to Local Device.
                 compose.onNodeWithTag("player-cast-chip").performClick()
                 compose.waitUntil(10_000) {
@@ -414,15 +441,16 @@ class CastUiTest {
                     compose.onAllNodesWithTag("cast-nodes-dialog").fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithTag("cast-node-row-客厅路由").fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.onNodeWithTag("cast-node-name-input").performTextReplacement("书房路由")
+                compose.onNodeWithTag("cast-node-name-input").performTextReplacement("Living Room's \$Speaker")
                 compose.onNodeWithTag("cast-node-create-button").performClick()
 
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithTag("cast-token-reveal").fetchSemanticsNodes().isNotEmpty() &&
-                        compose.onAllNodesWithTag("cast-node-row-书房路由").fetchSemanticsNodes().isNotEmpty()
+                        compose.onAllNodesWithTag("cast-node-row-Living Room's \$Speaker").fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithTag("cast-created-token", useUnmergedTree = true).assertIsDisplayed()
                 compose.onNodeWithTag("cast-pair-command", useUnmergedTree = true).assertIsDisplayed()
+                    .assertTextContains("--name 'Living Room'\\''s \$Speaker' --interface br-lan --config /etc/wildstring-cast/config.toml", substring = true)
 
                 compose.runOnIdle { vm.settings.appearance("dark") }
                 captureScreenshot("cast-phone-dark-settings-nodes.png")
@@ -434,10 +462,10 @@ class CastUiTest {
                 compose.onAllNodesWithText(uiString(R.string.cast_revoke_node)).onLast().performScrollTo().performClick()
                 compose.onNodeWithText(uiString(R.string.cast_confirm_revoke)).performScrollTo().performClick()
                 compose.waitUntil(10_000) {
-                    compose.onAllNodesWithTag("cast-node-row-书房路由").fetchSemanticsNodes().isEmpty()
+                    compose.onAllNodesWithTag("cast-node-row-Living Room's \$Speaker").fetchSemanticsNodes().isEmpty()
                 }
-                assertFalse(nodes.any { it.name == "书房路由" })
-                assertTrue(vm.cast.state.value.nodes.none { it.name == "书房路由" })
+                assertFalse(nodes.any { it.name == "Living Room's \$Speaker" })
+                assertTrue(vm.cast.state.value.nodes.none { it.name == "Living Room's \$Speaker" })
             } finally {
                 compose.runOnIdle {
                     vm.cast.selectLocal()

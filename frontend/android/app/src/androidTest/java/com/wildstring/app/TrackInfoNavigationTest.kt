@@ -109,6 +109,7 @@ class TrackInfoNavigationTest {
                 assertTrue(fixture.requested("/api/v1/tracks", "genre" to "华语流行", "tag" to null))
                 openTrackInfo(uiString(R.string.track_actions_named, fixture.rich.title))
                 compose.onNodeWithText("海蝶音乐").performScrollTo().performClick()
+                compose.waitUntil(10_000) { vm.state.value.labelFilter == "海蝶音乐" }
                 waitForTracks(vm, fixture.rich)
                 assertTrue(fixture.requested("/api/v1/tracks", "label" to "海蝶音乐", "genre" to null))
                 compose.onNodeWithTag("catalog-metadata-filter").performClick()
@@ -125,6 +126,82 @@ class TrackInfoNavigationTest {
                 waitForTracks(vm, fixture.rich, fixture.match, fixture.lyricistWork)
             } finally {
                 compose.runOnIdle { vm.controller?.stop(); vm.controller?.clearMediaItems(); vm.repository.session.invalidate() }
+            }
+        }
+    }
+
+    @Test fun alpha11MetadataIsPlainAndAllLibrariesContributorUsesTrackLibrary() {
+        checkPlainMetadata(supported = false, longValues = false)
+    }
+
+    @Test fun outOfRangeMetadataIsPlainOnCapableServers() {
+        checkPlainMetadata(supported = true, longValues = true)
+    }
+
+    @Test fun smartPlaylistEditorKeepsSimpleRulesAcrossModes() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        Fixture().use { fixture ->
+            try {
+                val login = compose.runOnIdle {
+                    vm.settings.appearance("light")
+                    vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
+                }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.runOnIdle { vm.navigate("mine") }
+                compose.onNodeWithContentDescription(uiString(R.string.playlist_new)).performClick()
+                compose.onNodeWithTag("playlist-smart").performClick()
+                val tag = compose.onNodeWithTag("playlist-rule-tag")
+                val genre = compose.onNodeWithTag("playlist-rule-genre")
+                tag.performScrollTo().performTextInput("Live acoustic")
+                genre.performScrollTo().performTextInput("Folk rock")
+                compose.onNodeWithTag("playlist-advanced").performScrollTo().performClick()
+                val json = compose.onNodeWithTag("playlist-rule-json")
+                json.assertTextContains("Live acoustic", substring = true).assertTextContains("Folk rock", substring = true)
+                compose.onNodeWithTag("playlist-advanced").performScrollTo().performClick()
+                tag.assertTextContains("Live acoustic")
+                genre.assertTextContains("Folk rock")
+                captureBothThemes(vm, "smart-playlist-editor")
+                compose.onNodeWithTag("playlist-advanced").performScrollTo().performClick()
+                json.performTextReplacement("""{"any":[{"contains":{"tag":"Live acoustic"}}],"sort":"title"}""")
+                compose.onNodeWithText(uiString(R.string.pl_tools_simple_mode_unavailable)).performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("playlist-advanced").assertIsNotEnabled()
+            } finally {
+                compose.runOnIdle {
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
+    private fun checkPlainMetadata(supported: Boolean, longValues: Boolean) {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        Fixture(supported, longValues).use { fixture ->
+            try {
+                val login = compose.runOnIdle {
+                    vm.settings.appearance("light")
+                    vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
+                }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.librariesSupported && !vm.state.value.loading }
+                assertEquals(supported, vm.state.value.supportsRichMetadataFilters)
+                assertEquals("all", vm.state.value.selectedLibraryId)
+                compose.runOnIdle { vm.search(fixture.rich.title) }
+                waitForTracks(vm, fixture.rich)
+                openTrackInfo(uiString(R.string.track_actions_named, fixture.rich.title))
+                for (value in listOf(fixture.rich.tags.single(), fixture.rich.genres.single(), fixture.rich.label)) {
+                    compose.onNode(hasText(value) and !hasClickAction()).performScrollTo().assertIsDisplayed()
+                    compose.onNode(hasText(value) and hasClickAction()).assertDoesNotExist()
+                }
+                captureBothThemes(vm, if (supported) "track-info-long-metadata" else "track-info-alpha11")
+                contributor(R.string.lyricists, "许嵩").performScrollTo().performClick()
+                waitForTracks(vm, fixture.lyricistWork)
+                assertEquals("xu-song", vm.state.value.collectionId)
+                assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist"))
+            } finally {
+                compose.runOnIdle {
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
             }
         }
     }
@@ -161,7 +238,9 @@ class TrackInfoNavigationTest {
 
     private fun captureBothThemes(vm: MusicViewModel, name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val directory = instrumentation.targetContext.getExternalFilesDir(null)!!
+        val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
+            ?: checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+        directory.mkdirs()
         for (theme in listOf("light", "dark")) {
             compose.runOnIdle { vm.settings.appearance(theme) }
             compose.onNodeWithTag("appearance-$theme").assertExists()
@@ -175,7 +254,7 @@ class TrackInfoNavigationTest {
         compose.runOnIdle { vm.settings.appearance("light") }
     }
 
-    private class Fixture : AutoCloseable {
+    private class Fixture(private val supported: Boolean = true, longValues: Boolean = false) : AutoCloseable {
         val server = MockWebServer()
         private val requests = ConcurrentLinkedQueue<RecordedRequest>()
         private val gson = Gson()
@@ -183,7 +262,10 @@ class TrackInfoNavigationTest {
         val rich = Track("rich", "半城烟沙", listOf("许嵩"), "半城烟沙", 12000, format = "mp3",
             albumId = "album-one", libraryId = LIBRARY, tags = listOf("伤感"), genres = listOf("华语流行"),
             lyricists = listOf("许嵩"), composers = listOf("许嵩"), label = "海蝶音乐", catalogNumber = "HD-001",
-            releaseDate = "2010-04-20", description = "用笛声和弦乐铺陈的古风歌曲。")
+            releaseDate = "2010-04-20", description = "用笛声和弦乐铺陈的古风歌曲。").let { track ->
+            if (longValues) track.copy(tags = listOf("🎵".repeat(129)), genres = listOf("流派".repeat(65)),
+                label = "唱片厂牌".repeat(65)) else track
+        }
         val match = Track("match", "一场旧梦", listOf("陈舟"), "记忆中的夏天", 12000, format = "mp3",
             libraryId = LIBRARY, tags = listOf("伤感"))
         val lyricistWork = Track("work", "山水之间", listOf("合成艺人"), "雨后", 12000, format = "mp3", libraryId = LIBRARY)
@@ -213,7 +295,13 @@ class TrackInfoNavigationTest {
                     return when (val path = url.encodedPath) {
                         "/api/v1/auth/login" -> json(emptyMap<String, String>())
                             .setHeader("Set-Cookie", "wildstring_session=rich-fixture; Path=/; HttpOnly")
-                        "/api/v1/auth/status" -> json(AuthStatus(true, request.getHeader("Cookie") != null, Account("rich-listener", "listener")))
+                        "/api/v1/auth/status" -> {
+                            val authenticated = request.getHeader("Cookie") != null
+                            val body = gson.toJsonTree(AuthStatus(true, authenticated, Account("rich-listener", "listener"),
+                                capabilities = listOf("rich_metadata_filters"))).asJsonObject
+                            if (!supported || !authenticated) body.remove("capabilities")
+                            json(body)
+                        }
                         "/api/v1/libraries" -> json(listOf(MusicLibrary(LIBRARY, "测试曲库")))
                         "/api/v1/tracks" -> page(filtered)
                         "/api/v1/browse-index" -> json(BrowseIndex("tracks", filtered.size,
@@ -221,14 +309,15 @@ class TrackInfoNavigationTest {
                                 if (key == "#" && filtered.isNotEmpty()) BrowseGroup(key, 0, filtered.size) else BrowseGroup(key, null, 0)
                             }))
                         "/api/v1/artists" -> if (role == "lyricist" && url.queryParameter("q") == "许嵩") {
-                            page(listOf(Artist("xu-song", "许嵩", 1, null)))
+                            val id = if (request.getHeader("X-Wildstring-Library") == LIBRARY) "xu-song" else "same-name"
+                            page(listOf(Artist(id, "许嵩", 1, null)))
                         } else page(emptyList())
                         "/api/v1/artists/xu-song/tracks" -> page(if (role in listOf("lyricist", "composer")) filtered else emptyList())
                         "/api/v1/artists/xu-song/albums" -> page(
                             if (role == "lyricist") listOf(Album("lyricist-album", "雨后", listOf("合成艺人"), 1, null))
                             else emptyList(),
                         )
-                        "/api/v1/albums" -> page(emptyList())
+                        "/api/v1/albums", "/api/v1/playlists" -> page(emptyList())
                         else -> when {
                             path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"rich-fixture\"")
                             path.endsWith("/lyrics") -> json(Lyrics())

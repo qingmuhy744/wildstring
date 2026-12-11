@@ -55,6 +55,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
+internal fun castPairCommand(server: String, token: String, name: String): String {
+    fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
+    return "wildstring-cast pair --server ${quote(server)} --token ${quote(token)} --name ${quote(name)}" +
+        " --interface br-lan --config /etc/wildstring-cast/config.toml"
+}
+
 @Composable
 internal fun CastNodesDialog(
     vm: MusicViewModel,
@@ -99,9 +105,7 @@ internal fun CastNodesDialog(
 
     val displayedNodes = if (castState.loaded) castState.nodes else localNodes
     val origin = appState.server.trimEnd('/').ifBlank { "https://your-server" }
-    val pairCommand = revealed?.let { item ->
-        "wildstring-cast pair --server $origin --token ${item.token} --name \"${item.node.name}\" --interface br-lan"
-    }.orEmpty()
+    val pairCommand = revealed?.let { castPairCommand(origin, it.token, it.node.name) }.orEmpty()
 
     Dialog(
         onDismissRequest = dismiss,

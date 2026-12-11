@@ -2164,4 +2164,5 @@
     <string name="track_info_original_date">首次发行日期</string>
     <string name="track_info_release_date">发行日期</string>
     <string name="track_info_tags">标签</string>
+    <string name="pl_tools_simple_mode_unavailable">这些规则需要使用高级 JSON 编辑。</string>
 </resources>

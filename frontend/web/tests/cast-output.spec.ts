@@ -3,9 +3,8 @@ import path from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { leaveSettings, login, personalSettings, test } from './helpers';
 
-const SHOTS_DIR =
-  '/Users/qingmuhy/.gemini/antigravity-cli/brain/c0de2f8a-bd93-42f5-ad86-a80e7b7f5cb4/scratch/cast-web-shots';
-const CAPTURE_SHOTS = process.env.CAPTURE_CAST_SHOTS === '1';
+const SHOTS_DIR = process.env.WILDSTRING_CAST_SHOTS;
+const nodeName = "Living Room's $Speaker";
 
 const MOCK_NODE_SCRIPT = `
 import asyncio, json, os, signal, sys
@@ -20,8 +19,7 @@ async def main():
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop_event.set)
 
-    state = {
-        "device_id": "dlna:xiaoai-7972",
+    initial_state = {
         "state": "stopped",
         "track_id": None,
         "position_ms": 0,
@@ -29,6 +27,8 @@ async def main():
         "volume": 25,
         "muted": False,
     }
+
+    states = {}
 
     async with websockets.connect(
         WS_URL,
@@ -95,6 +95,8 @@ async def main():
                         "command_id": msg["command_id"],
                         "ok": True,
                     }))
+                    device_id = msg["device_id"]
+                    state = states.setdefault(device_id, dict(initial_state, device_id=device_id))
                     action = msg.get("action")
                     emit_state = True
                     if action == "play_queue":
@@ -103,7 +105,7 @@ async def main():
                         track = tracks[idx] if 0 <= idx < len(tracks) else (tracks[0] if tracks else {})
                         state["state"] = "playing"
                         state["track_id"] = track.get("track_id")
-                        state["position_ms"] = int(msg.get("position_ms") or 12000)
+                        state["position_ms"] = int(msg.get("position_ms") or 6000)
                         state["duration_ms"] = int(track.get("duration_ms") or 210000)
                     elif action == "set_volume":
                         state["volume"] = int(msg.get("volume", state["volume"]))
@@ -236,17 +238,20 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
   const card = settings.getByTestId('cast-nodes-settings');
   await expect(card).toBeVisible();
 
-  await card.getByLabel('节点名称', { exact: true }).fill('客厅路由');
+  await card.getByLabel('节点名称', { exact: true }).fill(nodeName);
   await card.getByRole('button', { name: '生成配对凭据', exact: true }).click();
 
   await expect(card.getByTestId('cast-token-reveal')).toBeVisible();
   const token = (await card.getByTestId('cast-created-token').textContent())?.trim() ?? '';
   expect(token).toMatch(/^wsc_/);
-  await expect(card.getByTestId('cast-pair-command')).toContainText('wildstring-cast pair');
-  await expect(card.getByTestId('cast-node-row-客厅路由')).toBeVisible();
-  await expect(card.getByTestId('cast-node-row-客厅路由')).toContainText('离线');
+  const originUrl = new URL(page.url()).origin;
+  await expect(card.getByTestId('cast-pair-command')).toHaveText(
+    `wildstring-cast pair --server '${originUrl}' --token '${token}' --name 'Living Room'\\''s $Speaker' --interface br-lan --config /etc/wildstring-cast/config.toml`,
+  );
+  await expect(card.getByTestId(`cast-node-row-${nodeName}`)).toBeVisible();
+  await expect(card.getByTestId(`cast-node-row-${nodeName}`)).toContainText('离线');
 
-  if (CAPTURE_SHOTS) {
+  if (SHOTS_DIR) {
     await card.scrollIntoViewIfNeeded();
     await setTheme(page, 'dark');
     await page.screenshot({
@@ -279,7 +284,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     const popover = page.getByTestId('cast-output-popover');
     await expect(popover).toBeVisible();
     await expect(popover).toContainText('本机浏览器');
-    await expect(popover).toContainText('客厅路由');
+    await expect(popover).toContainText(nodeName);
     await expect(popover).toContainText('小爱音箱-7972');
     await expect(popover).toContainText('DLNA');
     await expect(popover).toContainText('EDIFIER S260');
@@ -308,7 +313,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
       })
       .toBe(true);
 
-    if (CAPTURE_SHOTS) {
+    if (SHOTS_DIR) {
       await setTheme(page, 'dark');
       await page.screenshot({
         path: `${SHOTS_DIR}/desktop-dark-popover.png`,
@@ -334,7 +339,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
-    if (CAPTURE_SHOTS) {
+    if (SHOTS_DIR) {
       await setTheme(page, 'dark');
       await page.screenshot({
         path: `${SHOTS_DIR}/mobile-dark-popover.png`,
@@ -347,12 +352,99 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await page.keyboard.press('Escape');
     await expect(popover).toHaveCount(0);
 
+    await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+    const fullscreen = page.locator('.fullscreen-player');
+    await fullscreen.getByRole('button', { name: '暂停', exact: true }).click();
+    await expect(fullscreen.getByRole('button', { name: '播放', exact: true })).toBeVisible();
+    await fullscreen.getByRole('button', { name: '播放', exact: true }).click();
+    await expect(fullscreen.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
+    const progress = fullscreen.getByRole('slider', { name: '播放进度' });
+    const duration = Number(await progress.getAttribute('max')) * 1000;
+    const bounds = (await progress.boundingBox())!;
+    await progress.click({ position: { x: bounds.width / 4, y: bounds.height / 2 } });
+    await expect
+      .poll(() =>
+        mockNode.commands.some((command) => {
+          const position = Number(command.position_ms);
+          return (
+            command.action === 'seek' &&
+            command.device_id === 'dlna:xiaoai-7972' &&
+            position > duration * 0.15 &&
+            position < duration * 0.35
+          );
+        }),
+      )
+      .toBe(true);
+    expect(
+      mockNode.commands
+        .filter((c) => ['pause', 'resume'].includes(String(c.action)))
+        .map((c) => [c.action, c.device_id]),
+    ).toEqual([
+      ['pause', 'dlna:xiaoai-7972'],
+      ['resume', 'dlna:xiaoai-7972'],
+    ]);
+    expect(await page.locator('audio').evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
+
+    if (SHOTS_DIR) {
+      for (const [kind, width, height] of [
+        ['desktop', 1360, 900],
+        ['mobile', 390, 844],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          await page.screenshot({
+            path: `${SHOTS_DIR}/${kind}-${theme}-cast-fullscreen.png`,
+            animations: 'disabled',
+          });
+        }
+      }
+      await page.setViewportSize({ width: 1360, height: 900 });
+    }
+
+    await page.keyboard.press('Escape');
+    await expect(fullscreen).not.toBeVisible();
+    await trigger.click();
+    const handoffStart = mockNode.commands.length;
+    const edifier = popover.getByRole('button', { name: /EDIFIER S260/ });
+
+    // If the old output rejects Stop, leave it selected and do not start another speaker.
+    await page.route(
+      '**/api/v1/cast/commands',
+      (route) =>
+        route.fulfill({
+          status: 502,
+          json: { detail: 'Synthetic stop failure' },
+        }),
+      { times: 1 },
+    );
+    await edifier.click();
+    await expect(popover.getByText('Synthetic stop failure').first()).toBeVisible();
+    await expect(edifier).toHaveAttribute('aria-pressed', 'false');
+
+    await edifier.click();
+    await expect(edifier).toHaveAttribute('aria-pressed', 'true');
+    await expect
+      .poll(() => mockNode.commands.slice(handoffStart).map((c) => [c.action, c.device_id]))
+      .toEqual([
+        ['stop', 'dlna:xiaoai-7972'],
+        ['play_queue', 'airplay2:edifier-s260'],
+      ]);
+    const local = popover.getByRole('button', { name: /本机浏览器/ });
+    await local.click();
+    await expect(local).toHaveAttribute('aria-pressed', 'true');
+    expect(mockNode.commands.at(-1)).toMatchObject({
+      action: 'stop',
+      device_id: 'airplay2:edifier-s260',
+    });
+    await page.keyboard.press('Escape');
+
     const settingsAgain = await personalSettings(page, 'playback');
-    const rowOnline = settingsAgain.getByTestId('cast-node-row-客厅路由');
+    const rowOnline = settingsAgain.getByTestId(`cast-node-row-${nodeName}`);
     await expect(rowOnline).toContainText('在线');
     await expect(rowOnline).toContainText('192.168.21.1');
 
-    if (CAPTURE_SHOTS) {
+    if (SHOTS_DIR) {
       const cardAgain = settingsAgain.getByTestId('cast-nodes-settings');
       await cardAgain.scrollIntoViewIfNeeded();
       await setTheme(page, 'dark');
@@ -391,7 +483,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     // Revoke node -> immediately removes row (verifies cast.loaded sync), disconnects WS, and hides output button.
     await rowOnline.getByRole('button', { name: '撤销', exact: true }).click();
     await rowOnline.getByRole('button', { name: '确认撤销', exact: true }).click();
-    await expect(settingsAgain.getByTestId('cast-node-row-客厅路由')).toHaveCount(0);
+    await expect(settingsAgain.getByTestId(`cast-node-row-${nodeName}`)).toHaveCount(0);
     await mockNode.waitClosed();
 
     await leaveSettings(page);

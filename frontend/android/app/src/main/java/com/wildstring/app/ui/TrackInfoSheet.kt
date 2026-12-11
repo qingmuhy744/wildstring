@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 internal fun TrackInfoSheet(
     vm: MusicViewModel,
     track: Track,
+    supportsRichMetadataFilters: Boolean,
     onDismiss: () -> Unit,
     onAlbum: () -> Unit,
     onArtist: (String, String) -> Unit,
@@ -109,7 +110,9 @@ internal fun TrackInfoSheet(
                         row.forEach { (label, value) ->
                             Box(Modifier.weight(1f)) {
                                 if (label == R.string.track_info_label) {
-                                    MetadataChips(label, listOf(value)) { follow { onLabel(it) } }
+                                    MetadataChips(label, listOf(value), canNavigate = {
+                                        supportsRichMetadataFilters && it.codePointCount(0, it.length) <= 256
+                                    }) { follow { onLabel(it) } }
                                 } else MetadataValue(label, value)
                             }
                         }
@@ -124,7 +127,9 @@ internal fun TrackInfoSheet(
             if (categories.isNotEmpty()) {
                 FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     categories.forEach { (label, values, navigate) ->
-                        MetadataChips(label, values, Modifier.weight(1f)) { follow { navigate(it) } }
+                        MetadataChips(label, values, Modifier.weight(1f), canNavigate = {
+                            supportsRichMetadataFilters && it.codePointCount(0, it.length) <= 128
+                        }) { follow { navigate(it) } }
                     }
                 }
             }
@@ -156,13 +161,23 @@ private fun MetadataValue(@StringRes label: Int, value: String) {
 }
 
 @Composable
-private fun MetadataChips(@StringRes label: Int, values: List<String>, modifier: Modifier = Modifier, onClick: (String) -> Unit) {
+private fun MetadataChips(
+    @StringRes label: Int,
+    values: List<String>,
+    modifier: Modifier = Modifier,
+    canNavigate: (String) -> Boolean = { true },
+    onClick: (String) -> Unit,
+) {
     if (values.isEmpty()) return
     Column(modifier.testTag("metadata-${stringResource(label)}")) {
         Text(stringResource(label), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             values.forEach { value ->
-                AssistChip({ onClick(value) }, { Text(value) }, Modifier.heightIn(min = 48.dp))
+                if (canNavigate(value)) {
+                    AssistChip({ onClick(value) }, { Text(value) }, Modifier.heightIn(min = 48.dp))
+                } else {
+                    Text(value, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
