@@ -42,6 +42,7 @@ from wildstring.podcasts import PodcastManager, podcast_router
 from wildstring.providers import Providers
 from wildstring.request_privacy import CallbackPrivacy, install_callback_filter
 from wildstring.server_settings import ConnectionSecurity, ServerSettings
+from wildstring.server_timing import ServerTiming
 from wildstring.site_access import HostAllowlist, SiteAccess
 from wildstring.storage.service import RemoteStorage
 
@@ -159,6 +160,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await asyncio.to_thread(management.stop)
             await asyncio.to_thread(transcoding.stop)
             await asyncio.to_thread(diagnostics.stop)
+            database.close()
 
     development = current.environment != "production"
     app = FastAPI(
@@ -285,6 +287,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(HostAllowlist, access=access)
     app.add_middleware(CallbackPrivacy)
     app.add_middleware(RequestTrace, diagnostics=diagnostics)
+    if os.environ.get("WILDSTRING_SERVER_TIMING") == "1":
+        app.add_middleware(ServerTiming)
 
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=current.trusted_proxies)
 

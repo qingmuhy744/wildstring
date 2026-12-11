@@ -13,6 +13,10 @@ class LibraryContext:
     user_id: str
     library_id: str | None = None
     source_id: str = "import"
+    database_path: Path | None = None
+    visible_library_ids: frozenset[str] | None = None
+    home_library_id: str | None = None
+    resolved_library_id: str | None = None
 
 
 current_library: ContextVar[LibraryContext | None] = ContextVar("library_context", default=None)
@@ -27,20 +31,27 @@ def library_context(user_id, library_id=None, source_id="import"):
         current_library.reset(token)
 
 
-def allowed_ids(connection, user_id):
-    user = connection.execute("SELECT profile,enabled FROM users WHERE id=?", (user_id,)).fetchone()
-    if user is None or not user["enabled"]:
-        return set()
-    if user["profile"] == "owner":
-        return {r[0] for r in connection.execute("SELECT id FROM libraries WHERE enabled=1")}
-    return {
-        r[0]
-        for r in connection.execute(
+def visible_libraries(connection, user_id, *, profile=None):
+    if profile is None:
+        user = connection.execute(
+            "SELECT profile,enabled FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        if user is None or not user["enabled"]:
+            return ()
+        profile = user["profile"]
+    if profile == "owner":
+        rows = connection.execute("SELECT id FROM libraries WHERE enabled=1 ORDER BY rowid")
+    else:
+        rows = connection.execute(
             "SELECT l.id FROM libraries l JOIN user_library_access a ON a.library_id=l.id "
-            "WHERE a.user_id=? AND l.enabled=1",
+            "WHERE a.user_id=? AND l.enabled=1 ORDER BY l.rowid",
             (user_id,),
         )
-    }
+    return tuple(row[0] for row in rows)
+
+
+def allowed_ids(connection, user_id):
+    return set(visible_libraries(connection, user_id))
 
 
 def first_visible_library(connection, visible: set[str]) -> str | None:
@@ -52,29 +63,42 @@ def first_visible_library(connection, visible: set[str]) -> str | None:
     return None
 
 
-def configure_scope(connection, user_id):
+def resolved_context(database_path):
     context = current_library.get()
-    user_id = context.user_id if context else user_id
-    visible = allowed_ids(connection, user_id)
-    connection.create_function("active_user", 0, lambda: user_id)
-    home = first_visible_library(connection, visible)
+    if database_path is not None and context and context.database_path == database_path:
+        return context
+    return None
+
+
+def configure_scope(connection, user_id, *, supported, fresh=False, database_path=None):
+    if supported:
+        context = current_library.get()
+        user_id = context.user_id if context else user_id
+        resolved = None if fresh else resolved_context(database_path)
+        if resolved:
+            visible, home = resolved.visible_library_ids, resolved.home_library_id
+        else:
+            libraries = visible_libraries(connection, user_id)
+            visible, home = frozenset(libraries), next(iter(libraries), None)
+        selected = context.library_id if context else None
+    else:
+        context, visible, home, selected = None, None, None, None
+    connection.create_function("active_user", 0, lambda: user_id, deterministic=True)
+    connection.create_function("active_library", 0, lambda: selected or home, deterministic=True)
     connection.create_function(
-        "active_library", 0, lambda: context.library_id if context and context.library_id else home
+        "library_visible",
+        1,
+        lambda identity: int(visible is None or identity in visible),
+        deterministic=True,
     )
-    connection.create_function("library_visible", 1, lambda identity: int(identity in visible))
     connection.create_function(
         "library_selected",
         2,
         lambda identity, fallback: int(
-            identity in visible
-            and (
-                identity == context.library_id
-                if context and context.library_id
-                else True
-                if context
-                else identity == fallback
-            )
+            (visible is None or identity in visible)
+            and (identity == selected if selected else bool(context) or identity == fallback)
         ),
+        deterministic=True,
     )
 
 

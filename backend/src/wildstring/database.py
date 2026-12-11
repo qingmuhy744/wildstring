@@ -8,6 +8,8 @@ from pathlib import Path
 
 from wildstring.library.albums import album_key
 from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
+from wildstring.server_timing import TimedConnection, TimedReader, current_timing, measure_sqlite
+from wildstring.sqlite_reads import Reader, read_pool
 
 SCHEMA_VERSION = 71
 PODCAST_SCHEMA = """
@@ -352,48 +354,82 @@ class Database:
         self.path = data_dir / "wildstring.sqlite3"
         self.user_id = user_id
 
+    def close(self) -> None:
+        """Release idle readers for this path and retire any outstanding leases."""
+        read_pool.close(self.path)
+
     @contextmanager
     def connect(
         self, *, write: bool = False, create: bool = False, scoped: bool = True
     ) -> Iterator[sqlite3.Connection]:
         if not scoped and (write or create):
             raise ValueError("scoped=False requires a read-only connection")
+        pooled = not (write or create)
         mode = "rwc" if create else "rw" if write else "ro"
-        connection = sqlite3.connect(
-            f"{self.path.as_uri()}?mode={mode}",
-            uri=True,
-            timeout=10,
-        )
-        connection.row_factory = sqlite3.Row
-        if scoped:
-            connection.create_function("active_user", 0, lambda: self.user_id)
-            connection.create_function("active_library", 0, lambda: None)
-            connection.create_function("library_visible", 1, lambda identity: 1)
-            connection.create_function(
-                "library_selected", 2, lambda identity, fallback: int(identity == fallback)
+        timed = current_timing.get() is not None
+        partition = scoped, timed
+        entry, connection = read_pool.take(self.path, partition) if pooled else (None, None)
+        new = connection is None
+        if new:
+            factory = (
+                (TimedReader if pooled else TimedConnection)
+                if timed
+                else (Reader if pooled else sqlite3.Connection)
+            )
+            connect = measure_sqlite(sqlite3.connect) if timed else sqlite3.connect
+            connection = connect(
+                f"{self.path.as_uri()}?mode={mode}",
+                uri=True,
+                timeout=10,
+                check_same_thread=not pooled,
+                factory=factory,
             )
         try:
-            connection.execute("PRAGMA foreign_keys = ON")
+            if new:
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA foreign_keys = ON")
+                if pooled:
+                    connection.execute("PRAGMA temp_store = MEMORY")
+                    connection.execute("PRAGMA cache_size = -1024")
+            if not write:
+                connection.execute("BEGIN")
             if scoped:
                 from wildstring.library.scope import configure_scope
 
-                if connection.execute("PRAGMA user_version").fetchone()[0] >= 36:
-                    configure_scope(connection, self.user_id)
-            if not write:
-                connection.execute("BEGIN")
+                current = pooled and connection.scope_supported
+                version = 36 if current else connection.execute("PRAGMA user_version").fetchone()[0]
+                if pooled and version == SCHEMA_VERSION:
+                    connection.scope_supported = True
+                configure_scope(
+                    connection,
+                    self.user_id,
+                    supported=version >= 36,
+                    fresh=write,
+                    database_path=self.path,
+                )
             yield connection
             if write:
                 connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
         finally:
-            connection.close()
+            try:
+                if pooled:
+                    connection.end_lease()
+                elif connection.in_transaction:
+                    connection.rollback()
+            except BaseException:
+                connection.close()
+                raise
+            if pooled and entry is not None:
+                read_pool.put(self.path, partition, entry, connection)
+            else:
+                connection.close()
 
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect(write=True, create=True) as connection:
             current = connection.execute("PRAGMA user_version").fetchone()[0]
+            if current < SCHEMA_VERSION:
+                self.close()
             if current > SCHEMA_VERSION:
                 raise RuntimeError("Database schema is newer than this application")
             if current == 0:

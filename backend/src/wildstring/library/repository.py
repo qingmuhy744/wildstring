@@ -9,26 +9,48 @@ from uuid import uuid4
 
 from wildstring.database import Database
 from wildstring.library.albums import album_key
-from wildstring.library.artists import ARTIST_CREDITS, ARTIST_SUMMARY, configure_artist_queries
+from wildstring.library.artists import ARTIST_CREDITS, ARTIST_SUMMARY
 from wildstring.library.browsing import BROWSE_KEYS, BrowseKind
 from wildstring.library.edits import observe
 from wildstring.library.metadata import Metadata, normalize
-from wildstring.library.scope import current_library
+from wildstring.library.scope import (
+    current_library,
+    library_for_root,
+    resolved_context,
+    visible_libraries,
+)
 from wildstring.library.sorting import album_order, track_order
 
 COUNTERS = ("visited", "added", "updated", "unchanged", "errors", "missing", "skipped")
 
 # Reuse each selection for both the paginated rows and the global letter index.
 # This keeps literal search, contributor roles, availability and library scope equal.
-TRACK_SELECTION = """SELECT * FROM personal_tracks
-    WHERE library_selected(library_id, :library_id) AND track_available(status)
-    AND (:query = '' OR search_text LIKE :pattern ESCAPE '\\')
+PERSONAL_TRACKS = """SELECT t.id, t.library_id, t.path, t.title, t.title_sort, t.title_group, t.title_source, t.artists, t.album, t.album_artists,
+    t.track_number, t.disc_number, t.duration_ms, t.format, t.sample_rate, t.channels,
+    CASE WHEN t.has_cover OR EXISTS(SELECT 1 FROM artwork_choices a WHERE a.track_id=t.id AND a.filename IS NOT NULL)
+    OR EXISTS(SELECT 1 FROM tracks sibling WHERE sibling.album_id=t.album_id AND sibling.id<>t.id AND sibling.status='available'
+        AND (sibling.has_cover OR EXISTS(SELECT 1 FROM artwork_choices a WHERE a.track_id=sibling.id AND a.filename IS NOT NULL)))
+    THEN 1 ELSE 0 END AS has_cover, t.size_bytes, t.mtime_ns, t.status, t.seen_run, t.search_text, t.album_id,
+    t.extra, t.added_at, COALESCE(s.loved,0) AS loved, s.loved_at,
+    COALESCE(s.play_count,0) AS play_count, COALESCE(s.listened_ms,0) AS listened_ms,
+    s.last_played_at
+FROM tracks t LEFT JOIN user_track_state s ON s.track_id=t.id AND s.user_id=:user_id"""
+TRACK_SELECTION = "".join(
+    (
+        "SELECT * FROM (",
+        PERSONAL_TRACKS,
+        """
+    WHERE t.library_id IN (SELECT value FROM json_each(:selected_libraries))
+    AND t.status IN (SELECT value FROM json_each(:statuses)))
+    WHERE (:query = '' OR search_text LIKE :pattern ESCAPE '\\')
     AND (:album_id IS NULL OR album_id = :album_id)
     AND (:played_only = 0 OR last_played_at IS NOT NULL)
     AND (:missing_cover IS NULL OR (has_cover = 0) = (:missing_cover != 0))
     AND (:missing_release_date IS NULL OR (NULLIF(json_extract(extra, '$.release_date'), '') IS NULL) = (:missing_release_date != 0))
     AND (:artist_id IS NULL OR id IN
-        (SELECT track_id FROM artist_credits WHERE artist_id = :artist_id))"""
+        (SELECT track_id FROM artist_credits WHERE artist_id = :artist_id))""",
+    )
+)
 ALBUM_SELECTION = """SELECT album_id AS id,
     min(COALESCE(NULLIF(album, ''), '未命名专辑')) AS title,
     count(*) AS track_count, sum(duration_ms) AS duration_ms,
@@ -38,7 +60,8 @@ ALBUM_SELECTION = """SELECT album_id AS id,
     COALESCE(min(CASE WHEN album_artists != '[]' THEN album_artist_sort END),
         min(track_artist_sort)) AS sort_artist
     FROM tracks
-    WHERE library_selected(library_id, :library_id) AND track_available(status)
+    WHERE library_id IN (SELECT value FROM json_each(:selected_libraries))
+    AND status IN (SELECT value FROM json_each(:statuses))
     AND (:artist_id IS NULL OR id IN
         (SELECT track_id FROM artist_credits WHERE artist_id = :artist_id))
     GROUP BY album_id
@@ -48,8 +71,14 @@ ALBUM_SELECTION = """SELECT album_id AS id,
 ARTIST_SELECTION = (
     ARTIST_SUMMARY
     + """GROUP BY c.artist_id
-    HAVING :query = '' OR max(normalized(c.name) LIKE :pattern ESCAPE '\\')"""
+    HAVING :query = '' OR max(c.normalized LIKE :pattern ESCAPE '\\')"""
 )
+
+
+TRACK_SOURCE = """SELECT t.path,t.format,t.size_bytes,t.mtime_ns,t.sha256,t.status,t.library_id,
+    t.album_id,l.storage_backend,l.root AS library_root,a.filename AS artwork_choice
+    FROM tracks t JOIN libraries l ON l.id=t.library_id
+    LEFT JOIN artwork_choices a ON a.track_id=t.id"""
 
 
 def now() -> str:
@@ -91,23 +120,21 @@ class LibraryRepository:
                 raise HTTPException(404, "track_not_found")
         return LibraryRepository(self.database, Path(row[0]), fixed=True)
 
-    def library_id(self, *, create: bool = False) -> str | None:
+    def library_id(self, *, create: bool = False, connection=None) -> str | None:
         context = current_library.get()
         if not self.fixed and context:
             from fastapi import HTTPException
 
-            from wildstring.library.scope import (
-                allowed_ids,
-                first_visible_library,
-                library_for_root,
-            )
-
-            with self.database.connect() as db:
-                visible = allowed_ids(db, context.user_id)
-                original = library_for_root(db, self._root)
-                fallback = first_visible_library(db, visible)
+            resolved = None if create else resolved_context(self.database.path)
+            if resolved:
+                return resolved.resolved_library_id
+            with (
+                nullcontext(connection) if connection is not None else self.database.connect() as db
+            ):
+                visible = visible_libraries(db, context.user_id)
+                original = library_for_root(db, self._root) if not context.library_id else None
             identity = context.library_id or (
-                original[0] if original and original[0] in visible else fallback
+                original[0] if original and original[0] in visible else next(iter(visible), None)
             )
             if identity not in visible:
                 if create:
@@ -116,26 +143,52 @@ class LibraryRepository:
             return identity
         if self._library_id is not None:
             return self._library_id
-        with self.database.connect(write=create) as connection:
-            from wildstring.library.scope import library_for_root
-
+        with (
+            nullcontext(connection)
+            if connection is not None
+            else self.database.connect(write=create) as db
+        ):
             row = (
-                library_for_root(connection, self._root)
+                library_for_root(db, self._root)
                 if not self.fixed
-                else connection.execute(
+                else db.execute(
                     "SELECT id FROM libraries WHERE root=?", (str(self._root),)
                 ).fetchone()
             )
             if create and row is None:
-                connection.execute(
+                db.execute(
                     "INSERT OR IGNORE INTO libraries(id, root) VALUES (?, ?)",
                     (uuid4().hex, str(self._root)),
                 )
-                row = connection.execute(
+                row = db.execute(
                     "SELECT id FROM libraries WHERE root=?", (str(self._root),)
                 ).fetchone()
             self._library_id = row[0] if row else None
             return self._library_id
+
+    def _query_scope(self, connection, *, role=None, include_unavailable=False):
+        context = current_library.get()
+        user_id = context.user_id if context else self.database.user_id
+        resolved = resolved_context(self.database.path)
+        visible = (
+            resolved.visible_library_ids if resolved else visible_libraries(connection, user_id)
+        )
+        if context is None:
+            selected = self.library_id(connection=connection)
+            libraries = [selected] if selected in visible else []
+        elif context.library_id is not None:
+            libraries = [context.library_id] if context.library_id in visible else []
+        else:
+            libraries = list(visible)
+        return {
+            "visible_libraries": json.dumps(sorted(visible)),
+            "selected_libraries": json.dumps(sorted(libraries)),
+            "user_id": user_id,
+            "role": role,
+            "statuses": '["available","missing","unreadable"]'
+            if include_unavailable
+            else '["available"]',
+        }
 
     def begin_scan(self) -> str:
         library_id = self.library_id(create=True)
@@ -170,9 +223,10 @@ class LibraryRepository:
             )
 
     def existing(self, path: str) -> dict | None:
-        with self.database.connect() as connection:
+        with self.database.connect(scoped=False) as connection:
             row = connection.execute(
-                "SELECT * FROM tracks WHERE library_id = ? AND path = ?", (self.library_id(), path)
+                "SELECT * FROM tracks WHERE library_id = ? AND path = ?",
+                (self.library_id(connection=connection), path),
             ).fetchone()
             return dict(row) if row else None
 
@@ -197,7 +251,7 @@ class LibraryRepository:
         fields = asdict(metadata)
         fields.update(
             id=uuid4().hex,
-            library_id=self.library_id(),
+            library_id=self.library_id(connection=connection),
             path=path,
             size_bytes=size,
             mtime_ns=mtime,
@@ -217,7 +271,7 @@ class LibraryRepository:
         fields["artists"] = json.dumps(metadata.artists, ensure_ascii=False)
         fields["album_artists"] = json.dumps(metadata.album_artists, ensure_ascii=False)
         fields["album_id"] = album_key(
-            self.library_id(), path, metadata.album, metadata.album_artists
+            fields["library_id"], path, metadata.album, metadata.album_artists
         )
         with (
             nullcontext(connection) if connection is not None else self.database.connect(write=True)
@@ -267,7 +321,7 @@ class LibraryRepository:
             )
             track_id = connection.execute(
                 "SELECT id FROM tracks WHERE library_id=? AND path=?",
-                (self.library_id(), path),
+                (fields["library_id"], path),
             ).fetchone()[0]
             observe(connection, track_id, asdict(metadata))
             return track_id
@@ -312,7 +366,6 @@ class LibraryRepository:
     ) -> dict:
         query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         parameters = {
-            "library_id": self.library_id(),
             "query": query,
             "pattern": f"%{query}%",
             "album_id": album_id,
@@ -324,8 +377,10 @@ class LibraryRepository:
             "missing_release_date": missing_release_date,
             "sort": sort,
         }
-        with self.database.connect() as connection:
-            configure_artist_queries(connection, role, include_unavailable=include_unavailable)
+        with self.database.connect(scoped=False) as connection:
+            parameters.update(
+                self._query_scope(connection, role=role, include_unavailable=include_unavailable)
+            )
             total = connection.execute(
                 "".join((ARTIST_CREDITS, "SELECT count(*) FROM (", TRACK_SELECTION, ")")),
                 parameters,
@@ -368,31 +423,37 @@ class LibraryRepository:
         }
 
     def track(self, track_id: str) -> dict | None:
-        with self.database.connect() as connection:
+        with self.database.connect(scoped=False) as connection:
             row = connection.execute(
-                "SELECT * FROM personal_tracks WHERE library_visible(library_id) AND id = ?",
-                (track_id,),
+                "".join(
+                    (
+                        PERSONAL_TRACKS,
+                        " WHERE t.id = :track_id "
+                        "AND t.library_id IN (SELECT value FROM json_each(:visible_libraries))",
+                    )
+                ),
+                self._query_scope(connection) | {"track_id": track_id},
             ).fetchone()
         return self.public_track(dict(row)) if row else None
 
     def source(self, track_id: str) -> dict | None:
         with self.database.connect() as connection:
             row = connection.execute(
-                "SELECT t.path,t.format,t.size_bytes,t.mtime_ns,t.sha256,t.status,t.library_id,l.storage_backend,l.root AS library_root "
-                "FROM tracks t JOIN libraries l ON l.id=t.library_id WHERE library_visible(t.library_id) AND t.id=?",
+                TRACK_SOURCE + " WHERE library_visible(t.library_id) AND t.id=?",
                 (track_id,),
             ).fetchone()
         return dict(row) if row else None
 
-    def _album(self, connection, row) -> dict:
+    def _album(self, connection, row, parameters) -> dict:
         result = dict(row)
         for key in ("sort_artist", "album_sort", "album_group"):
             result.pop(key, None)
         members = connection.execute(
             """SELECT id, artists, album_artists,library_id FROM tracks
-            WHERE library_visible(library_id) AND album_id = ? AND track_available(status)
+            WHERE library_id IN (SELECT value FROM json_each(:visible_libraries)) AND album_id = :album_id
+            AND status IN (SELECT value FROM json_each(:statuses))
             ORDER BY has_cover DESC, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title, id""",
-            (result["id"],),
+            parameters | {"album_id": result["id"]},
         ).fetchall()
         explicit = next(
             (
@@ -425,7 +486,6 @@ class LibraryRepository:
     ) -> dict:
         query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         parameters = {
-            "library_id": self.library_id(),
             "query": query,
             "pattern": f"%{query}%",
             "artist_id": artist_id,
@@ -434,8 +494,10 @@ class LibraryRepository:
             "limit": limit,
             "offset": offset,
         }
-        with self.database.connect() as connection:
-            configure_artist_queries(connection, role, include_unavailable=include_unavailable)
+        with self.database.connect(scoped=False) as connection:
+            parameters.update(
+                self._query_scope(connection, role=role, include_unavailable=include_unavailable)
+            )
             total = connection.execute(
                 "".join((ARTIST_CREDITS, "SELECT count(*) FROM (", ALBUM_SELECTION, ")")),
                 parameters,
@@ -451,7 +513,7 @@ class LibraryRepository:
                 ),
                 parameters,
             ).fetchall()
-            items = [self._album(connection, row) for row in rows]
+            items = [self._album(connection, row, parameters) for row in rows]
         return {"items": items, "total": total, "limit": limit, "offset": offset}
 
     def artists(
@@ -465,14 +527,15 @@ class LibraryRepository:
     ) -> dict:
         query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         parameters = {
-            "library_id": self.library_id(),
             "query": query,
             "pattern": f"%{query}%",
             "limit": limit,
             "offset": offset,
         }
-        with self.database.connect() as connection:
-            configure_artist_queries(connection, role, include_unavailable=include_unavailable)
+        with self.database.connect(scoped=False) as connection:
+            parameters.update(
+                self._query_scope(connection, role=role, include_unavailable=include_unavailable)
+            )
             total = connection.execute(
                 "".join((ARTIST_CREDITS, "SELECT count(*) FROM (", ARTIST_SELECTION, ")")),
                 parameters,
@@ -512,7 +575,6 @@ class LibraryRepository:
     ) -> dict:
         query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         parameters = {
-            "library_id": self.library_id(),
             "query": query,
             "pattern": f"%{query}%",
             "artist_id": artist_id,
@@ -531,8 +593,10 @@ class LibraryRepository:
             "albums": "album_group",
             "tracks": "title_group",
         }[kind]
-        with self.database.connect() as connection:
-            configure_artist_queries(connection, role, include_unavailable=include_unavailable)
+        with self.database.connect(scoped=False) as connection:
+            parameters.update(
+                self._query_scope(connection, role=role, include_unavailable=include_unavailable)
+            )
             rows = connection.execute(
                 "".join(
                     (
@@ -557,8 +621,8 @@ class LibraryRepository:
         return {"kind": kind, "total": offset, "groups": groups}
 
     def artist(self, artist_id: str, *, include_unavailable: bool = False) -> dict | None:
-        with self.database.connect() as connection:
-            configure_artist_queries(connection, include_unavailable=include_unavailable)
+        with self.database.connect(scoped=False) as connection:
+            parameters = self._query_scope(connection, include_unavailable=include_unavailable)
             row = connection.execute(
                 "".join(
                     (
@@ -567,7 +631,7 @@ class LibraryRepository:
                         """WHERE c.artist_id = :artist_id GROUP BY c.artist_id""",
                     )
                 ),
-                {"library_id": self.library_id(), "artist_id": artist_id},
+                parameters | {"artist_id": artist_id},
             ).fetchone()
         if row is None:
             return None
@@ -577,15 +641,16 @@ class LibraryRepository:
         return result
 
     def album(self, album_id: str, *, include_unavailable: bool = False) -> dict | None:
-        with self.database.connect() as connection:
-            configure_artist_queries(connection, include_unavailable=include_unavailable)
+        with self.database.connect(scoped=False) as connection:
+            parameters = self._query_scope(connection, include_unavailable=include_unavailable)
             row = connection.execute(
                 """SELECT album_id AS id, min(COALESCE(NULLIF(album, ''), '未命名专辑')) AS title,
                 count(*) AS track_count, sum(duration_ms) AS duration_ms FROM tracks
-                WHERE library_visible(library_id) AND album_id = ? AND track_available(status) GROUP BY album_id""",
-                (album_id,),
+                WHERE library_id IN (SELECT value FROM json_each(:visible_libraries)) AND album_id = :album_id
+            AND status IN (SELECT value FROM json_each(:statuses)) GROUP BY album_id""",
+                parameters | {"album_id": album_id},
             ).fetchone()
-            return self._album(connection, row) if row else None
+            return self._album(connection, row, parameters) if row else None
 
     def scan(self, run_id: str) -> dict | None:
         with self.database.connect() as connection:

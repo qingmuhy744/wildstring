@@ -9,6 +9,7 @@ from uuid import uuid4
 from conftest import seed_test_music_library
 from fastapi.testclient import TestClient
 from mutagen.flac import FLAC
+from test_management import wait_for
 from test_personal_library import FIXTURE, HEADERS
 
 from wildstring.database import SCHEMA_VERSION, Database
@@ -249,10 +250,10 @@ def test_first_library_hardlink_and_empty_in_place_storage_mode_toggle(
         )
         assert job.status_code == 202, job.text
         job_id = job.json()["id"]
-        for _ in range(100):
-            status = client.get(f"/api/v1/manage/jobs/{job_id}").json()
-            if status["finished_at"]:
-                break
+        status = wait_for(
+            lambda: client.get(f"/api/v1/manage/jobs/{job_id}").json(),
+            lambda job: job["finished_at"] is not None,
+        )
         assert status["status"] == "completed", status
         imported_files = list(Path(created["managed_root"]).rglob("*.flac"))
         assert len(imported_files) == 1

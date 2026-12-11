@@ -8,6 +8,7 @@ import time
 from typing import Literal
 from uuid import uuid4
 
+import anyio
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
@@ -207,6 +208,11 @@ class Auth:
 
     def require_session(self, request: Request) -> dict:
         return self._require_session_with_connection(request)
+
+    async def require_session_async(self, request: Request) -> dict:
+        if getattr(request.state, "user", None) is not None:
+            return self.require_session(request)
+        return await anyio.to_thread.run_sync(self.require_session, request)
 
     def authenticated(self, request: Request) -> bool:
         try:
