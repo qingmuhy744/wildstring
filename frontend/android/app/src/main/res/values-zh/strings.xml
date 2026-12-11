@@ -587,12 +587,18 @@
     <string name="agent_plat_err_conversation_busy">这段对话正在生成回复，请完成后再操作。</string>
     <string name="agent_plat_err_cover_candidate_changed">封面候选已变化，请重新生成草案。</string>
     <string name="agent_plat_err_cover_snapshot_unavailable">封面快照不可用，请重新生成草案后核对。</string>
+    <string name="agent_plat_err_draft_already_reverted">此草案已经撤销，无需重复操作。</string>
+    <string name="agent_plat_err_draft_not_applied">只有已应用的草案才能撤销，请刷新后查看最新状态。</string>
+    <string name="agent_plat_err_draft_not_revertible">此草案没有可回滚快照或属于暂不支持撤销的类型，请手动调整。</string>
     <string name="agent_plat_err_draft_preview_required">请使用新版客户端查看完整图片或逐曲差异后，再批准此草案。</string>
+    <string name="agent_plat_err_draft_revert_conflict">目标对象在应用后已发生变化，整笔撤销已取消。请刷新后核对当前内容。</string>
+    <string name="agent_plat_err_draft_revert_session_required">撤销此变更需要在站内登录会话中操作。</string>
     <string name="agent_plat_err_endpoint_policy">此 AI 地址不符合服务端端点策略，请联系管理员。</string>
     <string name="agent_plat_err_generic">操作未完成，请刷新状态后重试（%1$d）。</string>
     <string name="agent_plat_err_invalid_avatar">请选择有效的 JPG、PNG 或 WebP 图片，分辨率不超过 2500 万像素。</string>
     <string name="agent_plat_err_list_too_large">列表过大或读取不完整，请在网页中筛选。</string>
     <string name="agent_plat_err_loudness_tool_missing">服务端缺少 FFmpeg，请更新官方镜像或安装后重试。</string>
+    <string name="agent_plat_err_lyrics_file_changed">目标歌曲或音频文件在应用后已变化，整批歌词撤销已取消。请重新扫描或核对后再试。</string>
     <string name="agent_plat_err_memory_limit_reached">长期记忆已达 50 条，请先整理旧条目。</string>
     <string name="agent_plat_err_metadata_version_conflict">歌曲信息已变化，本次未应用。请重新生成草案。</string>
     <string name="agent_plat_err_native_search_requires_deepseek_pro">DeepSeek 原生联网需要支持该功能的 Pro 模型。</string>
@@ -677,6 +683,8 @@
     <string name="agent_ws_cancel">取消</string>
     <string name="agent_ws_candidate_lyrics_preview">候选歌词预览</string>
     <string name="agent_ws_cannot_open_source">无法打开来源。</string>
+    <string name="agent_ws_change_fields">修改字段：%1$s</string>
+    <string name="agent_ws_change_track_count">涉及 %1$d 首曲目</string>
     <string name="agent_ws_chat_id_label">Chat ID</string>
     <string name="agent_ws_chat_placeholder">聊聊你的音乐</string>
     <string name="agent_ws_chat_send">发送</string>
@@ -685,6 +693,7 @@
     <string name="agent_ws_collapse_curation">收起整理方式</string>
     <string name="agent_ws_confirm_reject">确认拒绝</string>
     <string name="agent_ws_confirm_retry">确认重试</string>
+    <string name="agent_ws_confirm_revert">确认撤销</string>
     <string name="agent_ws_connection_status_budget">%1$s · 每日最多 %2$d 次</string>
     <string name="agent_ws_connection_test_notice">个人端点受管理员的域名策略约束，保存后可单独检测能力。检测会进行少量实际模型请求。</string>
     <string name="agent_ws_connections_security_hint">个人连接仅本人使用；共享实例连接由管理员授权。密钥只保存在服务端。</string>
@@ -835,6 +844,7 @@
     <string name="agent_ws_no_deliveries">暂无外部投递。未配置 Telegram 不影响站内通知。</string>
     <string name="agent_ws_no_inspection_connection">没有可用的 AI 连接。请先在「AI 连接」添加并启用连接。</string>
     <string name="agent_ws_no_schedule_connection">没有可用于定时巡检的连接。请在「AI 连接」添加或编辑连接，开启「允许自动巡检使用」。</string>
+    <string name="agent_ws_not_revertible_hint">此记录暂不支持一键撤销。</string>
     <string name="agent_ws_not_set">未设置</string>
     <string name="agent_ws_notifications">通知</string>
     <string name="agent_ws_notifications_with_count">通知 · %1$d</string>
@@ -879,6 +889,11 @@
     <string name="agent_ws_retention_days_hint">按对话最后更新时间清理聊天记录，已有草案、歌单和音乐保留。</string>
     <string name="agent_ws_retention_days_label">助手对话保留天数（1–365）</string>
     <string name="agent_ws_retry_delivery">重试投递</string>
+    <string name="agent_ws_revert">撤销</string>
+    <string name="agent_ws_revert_confirm_hint">将恢复为应用前的状态；若目标内容此后已被修改，本次撤销会自动取消。</string>
+    <string name="agent_ws_revert_confirm_title">确认撤销此更改？</string>
+    <string name="agent_ws_reverted_at">撤销时间：%1$s</string>
+    <string name="agent_ws_reverted_notice">已撤销此项整理，曲库状态已恢复。</string>
     <string name="agent_ws_rule_check_desc">规则检查说明</string>
     <string name="agent_ws_run_failed_status">状态：%1$s · %2$s</string>
     <string name="agent_ws_save">保存</string>
@@ -959,6 +974,7 @@
     <string name="agent_ws_verify_code_sent">验证码已发送，请在 Telegram 中查看后回填。</string>
     <string name="agent_ws_verify_target_desc">%1$s：输入刚收到的短效验证码。</string>
     <string name="agent_ws_verify_target_title">验证 Telegram 目标</string>
+    <string name="agent_ws_view_change">查看变更</string>
     <string name="agent_ws_view_diff_and_evidence">查看差异与依据</string>
     <string name="agent_ws_view_draft">查看草案</string>
     <string name="agent_ws_view_result">查看结果</string>

@@ -43,11 +43,19 @@ class AgentWorkspaceTest {
         var memoryVersion = 1; var searchEnabled = false
         var applicationMode = "manual"; var applicationVersion = 1; var applicationKinds = setOf("playlist", "cover")
         var replacementDraft: JsonObject? = null
+        var noticeEventType = "draft.pending"; var noticeTitle = "新草案待确认"; var noticeSummary = "已生成 1 份草案，尚未应用。"
+        var noticeDraftStatus: String? = null; var noticeDraftRevertible = false
         val trace = "b".repeat(32)
         fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setHeader("X-Wildstring-Trace-Id", trace).setBody(body)
         fun draft(): String {
-            replacementDraft?.let { value -> value.addProperty("status", status); value.addProperty("version", version); return value.toString() }
-            return """{"id":"draft-one","kind":"playlist","title":"久未听的收藏","payload":{"name":"重新听见","track_ids":["song-a","song-b"]},"before":{"name":"原歌单"},"evidence":[{"source":"library","summary":"从本人收藏挑选"}],"status":"$status","version":$version,"created_at":"2026-10-17T12:00:00Z","trace_id":"$trace"}"""
+            replacementDraft?.let { value ->
+                value.addProperty("status", status)
+                value.addProperty("version", version)
+                value.addProperty("revertible", status == "applied" && noticeDraftRevertible)
+                if (status == "reverted") value.addProperty("reverted_at", "2026-12-11T15:00:00Z")
+                return value.toString()
+            }
+            return """{"id":"draft-one","kind":"playlist","title":"久未听的收藏","payload":{"name":"重新听见","track_ids":["song-a","song-b"]},"before":{"name":"原歌单"},"evidence":[{"source":"library","summary":"从本人收藏挑选"}],"status":"$status","version":$version,"revertible":${status == "applied" && noticeDraftRevertible},"created_at":"2026-10-17T12:00:00Z","trace_id":"$trace"}"""
         }
         init {
             server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this@Fixture) {
@@ -79,7 +87,11 @@ class AgentWorkspaceTest {
                 }
                 if (path == "/api/v1/agent/notifications" && read) inboxRefreshGate?.let { check(it.await(20, TimeUnit.SECONDS)) { "Inbox refresh gate was not released" } }
                 if (path == "/api/v1/agent/notifications/read") { read = true; return@synchronized json("{}") }
-                if (path == "/api/v1/agent/notifications") return@synchronized json("""{"items":[{"id":"notice-one","event_id":"event-one","title":"新草案待确认","summary":"已生成 1 份草案，尚未应用。","severity":"info","draft_id":"draft-one","trace_id":"$trace","created_at":"2026-10-17T12:00:00Z","read_at":${if (read) "\"2026-10-17T12:01:00Z\"" else "null"},"version":${if (read) 2 else 1}}],"total":1,"limit":100,"offset":0,"unread_count":${if (read) 0 else 1},"high_watermark":${if (read) 2 else 1},"next_cursor":"c${if (read) 2 else 1}"}""")
+                if (path == "/api/v1/agent/notifications") {
+                    val noticeDraftStatusJson = noticeDraftStatus?.let { "\"$it\"" } ?: "null"
+                    val noticeVersionJson = if (noticeDraftStatus != null) version.toString() else "null"
+                    return@synchronized json("""{"items":[{"id":"notice-one","event_id":"event-one","event_type":"$noticeEventType","title":"$noticeTitle","summary":"$noticeSummary","severity":"info","draft_id":"draft-one","draft_status":$noticeDraftStatusJson,"draft_version":$noticeVersionJson,"draft_revertible":$noticeDraftRevertible,"trace_id":"$trace","created_at":"2026-10-17T12:00:00Z","read_at":${if (read) "\"2026-10-17T12:01:00Z\"" else "null"},"version":${if (read) 2 else 1}}],"total":1,"limit":100,"offset":0,"unread_count":${if (read) 0 else 1},"high_watermark":${if (read) 2 else 1},"next_cursor":"c${if (read) 2 else 1}"}""")
+                }
                 if (path == "/api/v1/agent/connections") return@synchronized json("""{"items":$connections,"total":${JsonParser.parseString(connections).asJsonArray.size()},"limit":100,"offset":0}""").setBodyDelay(350, java.util.concurrent.TimeUnit.MILLISECONDS)
                 if (path == "/api/v1/agent/conversations" && request.method == "GET") return@synchronized json("""{"items":$history,"total":${JsonParser.parseString(history).asJsonArray.size()},"limit":100,"offset":0}""")
                 if (path.startsWith("/api/v1/agent/conversations/history-")) {
@@ -98,6 +110,7 @@ class AgentWorkspaceTest {
                 if (path.endsWith("/conversation-one/messages")) return@synchronized json("""{"id":"conversation-one","messages":[{"id":"message-user","role":"user","content":"${body.text("content")}"},{"id":"message-ai","role":"assistant","content":"已整理为草案，请查看后确认。"}],"runs":[{"id":"run-one","status":"succeeded","draft_ids":["draft-one"],"trace_id":"$trace"}]}""")
                 if (path == "/api/v1/agent/drafts") return@synchronized json("""{"items":[${draft()}],"total":1,"limit":100,"offset":0}""")
                 if (path.endsWith("/draft-one/accept")) { assertEquals(version.toLong(), body.number("version")); assertTrue(body.text("idempotency_key").isNotBlank()); status = "applied"; return@synchronized json(draft()).setBodyDelay(draftActionResponseDelayMs, TimeUnit.MILLISECONDS) }
+                if (path.endsWith("/draft-one/revert")) { assertEquals(version.toLong(), body.number("version")); status = "reverted"; version++; read = true; noticeDraftStatus = "reverted"; noticeDraftRevertible = false; return@synchronized json(draft()) }
                 if (path.endsWith("/draft-one")) return@synchronized json(draft())
                 if (path.endsWith("/song-a") || path.endsWith("/song-b")) return@synchronized json("""{"id":"${path.substringAfterLast('/')}","title":"${if (path.endsWith("song-a")) "合成歌曲甲" else "合成歌曲乙"}","artists":["合成艺人"],"duration_ms":12000,"format":"mp3"}""")
                 if (path == "/api/v1/agent/tasks" && request.method == "POST") return@synchronized json("""{"id":"task-one","status":"queued"}""")
@@ -502,6 +515,36 @@ class AgentWorkspaceTest {
             }
             assertTrue(copied.contains("platform_duration_ms")); assertFalse(copied.contains("alice"))
             assertFalse(copied.contains("wildstring_session")); assertFalse(copied.contains("http://"))
+        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun appliedRevertibleNotificationShowsChangeSummaryAndSupportsRevert() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.status = "applied"
+            fixture.version = 1
+            fixture.noticeEventType = "draft.applied"
+            fixture.noticeTitle = "曲库整理已自动应用"
+            fixture.noticeSummary = "合并李志专辑为双碟专辑"
+            fixture.noticeDraftStatus = "applied"
+            fixture.noticeDraftRevertible = true
+            fixture.replacementDraft = JsonParser.parseString(
+                """{"id":"draft-one","kind":"metadata_batch","title":"合并李志专辑","payload":{"items":[{"overrides":{"album":"Best Selection"}},{"overrides":{"disc_number":2}}]},"before":{},"evidence":[],"result":{"track_count":20,"application_mode":"automatic"},"status":"applied","version":1,"revertible":true}"""
+            ).asJsonObject
+            connect(vm, fixture)
+            openNotifications()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_view_change)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).assertDoesNotExist()
+            compose.onNodeWithTag("notice-revert-notice-one").assertExists()
+
+            compose.onNodeWithText(uiString(R.string.agent_ws_view_change)).performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_change_track_count, 20)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.metadata_review_on_web)).assertDoesNotExist()
+            compose.onNodeWithTag("draft-revert").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("draft-revert-confirm").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("draft-revert-confirm").performClick()
+            compose.waitUntil(15_000) { fixture.status == "reverted" }
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_draft_status_reverted)).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(1, fixture.requests.count { it.first.endsWith("/draft-one/revert") && it.second.number("version") == 1L })
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
 }

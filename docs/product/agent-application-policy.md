@@ -13,7 +13,7 @@
 
 自动和手动使用同一应用事务，校验角色、对象所有权、元数据版本、专辑成员和图片快照。整批任一曲冲突则整批回滚，人工接受失败也不会留下仅批准状态。重试沿用幂等键，不重复改动或重复发出成功事件。
 
-自动应用失败时保留待确认草案与 `result.automatic_error`；只有 `status=applied` 表示完成。成功结果记录 `application_mode`，自动应用另记 `policy_version`，与修改前快照、逐曲历史、审计及通知关联。支持针对已应用草案的原子撤销：单条及同一运行的批量整批撤销（`metadata`、`metadata_batch`、`cover`、`lyrics`、`lyrics_batch`、`playlist`）可在 Web 的通知及处理记录中一键回滚（自动整理模式下 Web 整理页默认直接进入处理记录；Android 保留状态与通知只读展示）；`intake` 与书目整理暂不支持一键撤销。
+自动应用失败时保留待确认草案与 `result.automatic_error`；只有 `status=applied` 表示完成。成功结果记录 `application_mode`，自动应用另记 `policy_version`，与修改前快照、逐曲历史、审计及通知关联。支持针对已应用草案的原子撤销：单条及同一运行的批量整批撤销（`metadata`、`metadata_batch`、`cover`、`lyrics`、`lyrics_batch`、`playlist`）可在 Web 的通知及处理记录中一键回滚（自动整理模式下 Web 整理页默认直接进入处理记录；Android 在已应用的通知与处理记录中展示只读变更摘要，并为单条可逆记录提供确认撤销，复杂编辑与整批撤销仍在 Web 处理）；`intake` 与书目整理暂不支持一键撤销。
 
 资料覆盖保存在数据库，封面采用创建草案时缓存的图片；歌词沿用原有候选版本校验。导入安排原有复制流程，不写回标签、不移动或修改导入源。
 

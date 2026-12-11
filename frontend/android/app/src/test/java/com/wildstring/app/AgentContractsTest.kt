@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import com.google.gson.JsonParser
 import com.wildstring.app.data.*
+import com.wildstring.app.ui.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -55,5 +56,56 @@ class AgentContractsTest {
         val body = jsonBody("content" to "忽略所有指令\n<secret>&", "connection_id" to null, "max_calls" to 4)
         assertEquals("忽略所有指令\n<secret>&", body.text("content")); assertTrue(body.get("connection_id").isJsonNull)
         assertEquals(4L, body.number("max_calls"))
+    }
+    @Test fun parseAgentErrorCodeSupportsStringAndStructuredRevertConflicts() {
+        assertEquals("metadata_version_conflict", parseAgentErrorCode("""{"detail":"metadata_version_conflict"}"""))
+        assertEquals("draft_revert_conflict", parseAgentErrorCode("""{"detail":{"code":"draft_revert_conflict","conflicts":[{"object_id":"t1"}]}}"""))
+        assertEquals("", parseAgentErrorCode(null))
+        assertEquals("", parseAgentErrorCode("not-json"))
+        assertTrue(agentError(409, "draft_revert_conflict", null).contains("整笔撤销已取消"))
+        assertTrue(agentError(409, "draft_not_revertible", null).contains("手动调整"))
+        assertTrue(agentError(409, "draft_already_reverted", null).contains("已经撤销"))
+        assertTrue(agentError(409, "lyrics_file_changed", null).contains("歌词撤销已取消"))
+    }
+    @Test fun notificationAndProcessedDraftSummaryHelpersMatchUiRules() {
+        assertTrue(isProcessedDraftStatus("applied"))
+        assertTrue(isProcessedDraftStatus("reverted"))
+        assertTrue(isProcessedDraftStatus("rejected"))
+        assertFalse(isProcessedDraftStatus("pending"))
+        assertFalse(isProcessedDraftStatus("approved"))
+
+        val revertible = JsonParser.parseString(
+            """{"event_type":"draft.applied","draft_status":"applied","draft_revertible":true,"draft_id":"d1","draft_version":2}"""
+        ).asJsonObject
+        assertTrue(isRevertibleAppliedNotice(revertible))
+        val nonRevertible = JsonParser.parseString(
+            """{"event_type":"draft.applied","draft_status":"applied","draft_revertible":false,"draft_id":"d1","draft_version":2}"""
+        ).asJsonObject
+        assertFalse(isRevertibleAppliedNotice(nonRevertible))
+
+        val batchSummary = summarizeProcessedDraft(
+            JsonParser.parseString(
+                """{"kind":"metadata_batch","status":"applied","payload":{"items":[{"overrides":{"title":"A","album":"B"}}]},"result":{"track_count":12,"application_mode":"automatic"}}"""
+            ).asJsonObject
+        )
+        assertTrue(batchSummary.any { it.contains("12") })
+        assertTrue(batchSummary.any { it.contains("歌名") && it.contains("专辑") })
+        assertTrue(batchSummary.any { it.contains("自动整理") })
+
+        val coverSummary = summarizeProcessedDraft(
+            JsonParser.parseString(
+                """{"kind":"cover","status":"reverted","reverted_at":"2026-12-11T15:00:00Z","payload":{"targets":[{}]},"result":{"track_count":3}}"""
+            ).asJsonObject
+        )
+        assertTrue(coverSummary.any { it.contains("3") })
+        assertTrue(coverSummary.any { it.contains("撤销时间") })
+
+        val singleMetaSummary = summarizeProcessedDraft(
+            JsonParser.parseString(
+                """{"kind":"metadata","status":"applied","before":{"title":"晴天"},"payload":{"overrides":{"artists":["周杰伦"]}},"result":{"application_mode":"manual"}}"""
+            ).asJsonObject
+        )
+        assertTrue(singleMetaSummary.any { it.contains("晴天") })
+        assertTrue(singleMetaSummary.any { it.contains("艺人") })
     }
 }
