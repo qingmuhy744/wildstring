@@ -442,6 +442,20 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
             assert state_entry["volume"] == 20
             assert state_entry["position_ms"] == 4200
 
+            ws.send_json({"type": "device_snapshot", "devices": []})
+            ws.send_json(
+                {
+                    "type": "playback_state_update",
+                    "device_id": "dlna:xiaoai-7972",
+                    "state": "playing",
+                }
+            )
+            ws.send_json({"type": "heartbeat"})
+            assert ws.receive_json() == {"type": "heartbeat_ack"}
+            retired = alice.get("/api/v1/cast/devices").json()
+            assert retired["devices"] == []
+            assert retired["states"] == {}
+
             # Revoking node disconnects the active WebSocket cleanly.
             revoked_ws = alice.delete(f"/api/v1/cast/nodes/{node_id}", headers=HEADERS)
             assert revoked_ws.status_code == 204

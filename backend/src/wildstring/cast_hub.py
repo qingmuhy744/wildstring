@@ -471,16 +471,17 @@ class CastHub:
             ack_future: asyncio.Future[tuple[bool, str | None]] = conn.loop.create_future()
             conn.pending_acks[command_id] = ack_future
             try:
-                async with conn.send_lock:
-                    await conn.websocket.send_text(payload)
-            except Exception as exc:
-                conn.pending_acks.pop(command_id, None)
-                raise HTTPException(409, "cast_node_offline") from exc
-            try:
-                return await asyncio.wait_for(ack_future, timeout=_ACTIVE_COMMAND_TIMEOUT_SECONDS)
+                async with asyncio.timeout(_ACTIVE_COMMAND_TIMEOUT_SECONDS):
+                    try:
+                        async with conn.send_lock:
+                            await conn.websocket.send_text(payload)
+                    except Exception as exc:
+                        raise HTTPException(409, "cast_node_offline") from exc
+                    return await ack_future
             except TimeoutError as exc:
-                conn.pending_acks.pop(command_id, None)
                 raise HTTPException(504, "cast_command_timeout") from exc
+            finally:
+                conn.pending_acks.pop(command_id, None)
 
         ok, err_msg = await self._run_on_conn_loop(conn, _exchange())
         if not ok:
@@ -598,6 +599,8 @@ class CastHub:
                 await self._send_node_error(
                     conn, "invalid_state", "'device_id' and 'state' are required"
                 )
+                return
+            if not any(device.get("id") == device_id for device in conn.devices):
                 return
             normalized = {
                 "node_id": conn.node_id,

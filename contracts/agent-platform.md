@@ -101,6 +101,8 @@ Web／Android 默认仅显示未读通知，已读通知保留在「已读记录
 
 共享曲库只有一份，个人对象全部用户隔离；角色和 enabled 在每个调用及后台批次重新检查。外部输出仅业务投影，无绝对路径、密钥、原始音频或服务端内部撤销快照（`revert_values`）；歌词内容与有界摘录允许按需读取用于质量核对。模型/Telegram 明确启用后才调用。Telegram 已确认 sent 不重发；响应丢失记 unknown，不自动重试。真实服务验证与合成自动化结果分别记录。
 
+单书与批量 AI 书目整理的 `create_draft` 回包按当前书库授权和任务目标复核草案，包括幂等重试读到的已编辑草案。草案目标变化时返回 `409 book_curation_conflict`。发给模型的摘要与完整投影均递归移除本地绝对路径。
+
 ## 0.5.0 助手扩展
 
 模型连接增加可选 `protocol`、`provider`、`reasoning_effort`、`max_output_tokens`、`native_search`；未提交选项时保留原值。`GET/PUT /search-settings` 管理本人的独立检索连接，`POST /search-settings/test` 消耗一次检索请求（缓存命中除外）。密钥只接受写入，不回传。

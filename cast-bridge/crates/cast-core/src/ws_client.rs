@@ -1,19 +1,20 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::stream::FuturesUnordered;
 use futures_util::{SinkExt, StreamExt};
 use http::HeaderValue;
 use tokio::sync::{watch, Notify};
-use tokio::time::{interval, Instant, MissedTickBehavior};
+use tokio::time::{interval, sleep_until, Instant, MissedTickBehavior};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::idempotency::CommandDeduplicator;
-use crate::protocol::{CastDevice, NodeMessage, ServerCommand, ServerMessage};
+use crate::protocol::{CastDevice, CommandAction, NodeMessage, ServerCommand, ServerMessage};
 use crate::upstream::ensure_rustls_provider;
 use crate::CastError;
 
@@ -26,11 +27,59 @@ pub trait CommandHandler: Send + Sync {
 }
 
 const MAX_PENDING_DEVICES: usize = 256;
+// Leave time for the ACK to reach the Hub before its 10-second deadline.
+const COMMAND_BUDGET: Duration = Duration::from_secs(9);
+
+struct QueuedCommand {
+    command: ServerCommand,
+    deadline: Instant,
+}
+
+struct CommandOutcome {
+    command_id: u64,
+    device_id: String,
+    result: Result<(), String>,
+}
+
+impl QueuedCommand {
+    async fn run(self, handler: &dyn CommandHandler) -> CommandOutcome {
+        let command_id = self.command.command_id;
+        let device_id = self.command.device_id.clone();
+        let result = if Instant::now() >= self.deadline {
+            Err("cast_command_timeout".into())
+        } else if device_id.starts_with("dlna:") {
+            let timeout_error = match self.command.action {
+                CommandAction::PlayQueue { .. } | CommandAction::Next | CommandAction::Previous => {
+                    "dlna_start_timeout"
+                }
+                _ => "dlna_command_timeout",
+            };
+            tokio::select! {
+                biased;
+                _ = sleep_until(self.deadline) => Err(timeout_error.into()),
+                result = handler.handle_command(self.command) => result,
+            }
+        } else {
+            handler.handle_command(self.command).await
+        };
+        CommandOutcome {
+            command_id,
+            device_id,
+            result,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReportState {
+    active: Option<HashSet<String>>,
+    pending: HashMap<String, (Instant, NodeMessage)>,
+}
 
 /// Latest replaceable report for each device. Producers never wait for the socket.
 #[derive(Default)]
 pub struct PlaybackReports {
-    pending: Mutex<HashMap<String, (Instant, NodeMessage)>>,
+    state: Mutex<ReportState>,
     wake: Notify,
 }
 
@@ -39,10 +88,15 @@ impl PlaybackReports {
         let NodeMessage::PlaybackStateUpdate { device_id, .. } = &report else {
             unreachable!("only playback state can be coalesced");
         };
-        let mut pending = self
-            .pending
-            .lock()
-            .expect("playback reports mutex poisoned");
+        let mut state = self.state.lock().expect("playback reports mutex poisoned");
+        if state
+            .active
+            .as_ref()
+            .is_some_and(|ids| !ids.contains(device_id))
+        {
+            return;
+        }
+        let pending = &mut state.pending;
         if pending.len() == MAX_PENDING_DEVICES && !pending.contains_key(device_id) {
             let oldest = pending
                 .iter()
@@ -55,11 +109,16 @@ impl PlaybackReports {
         self.wake.notify_one();
     }
 
+    pub fn update_devices(&self, devices: &[CastDevice]) {
+        let active: HashSet<_> = devices.iter().map(|device| device.id.clone()).collect();
+        let mut state = self.state.lock().expect("playback reports mutex poisoned");
+        state.pending.retain(|id, _| active.contains(id));
+        state.active = Some(active);
+    }
+
     fn take_next(&self) -> Option<NodeMessage> {
-        let mut pending = self
-            .pending
-            .lock()
-            .expect("playback reports mutex poisoned");
+        let mut state = self.state.lock().expect("playback reports mutex poisoned");
+        let pending = &mut state.pending;
         let id = pending
             .iter()
             .min_by_key(|(_, (time, _))| *time)
@@ -181,12 +240,16 @@ async fn connect_once(
     let (mut write, mut read) = ws_stream.split();
     send_json_message(&mut write, &options.hello).await?;
     let devices = devices_rx.borrow_and_update().clone();
+    let mut advertised: HashSet<_> = devices.iter().map(|device| device.id.clone()).collect();
     send_json_message(&mut write, &NodeMessage::DeviceSnapshot { devices }).await?;
 
     let mut heartbeat_tick = interval(options.heartbeat_interval.max(Duration::from_millis(50)));
     heartbeat_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     heartbeat_tick.tick().await;
     let mut last_activity = Instant::now();
+    let mut running = FuturesUnordered::new();
+    let mut queues = HashMap::<String, VecDeque<QueuedCommand>>::new();
+    let mut pending_acks = HashMap::<u64, usize>::new();
 
     loop {
         tokio::select! {
@@ -202,11 +265,35 @@ async fn connect_once(
                     return Ok(true);
                 }
                 let devices = devices_rx.borrow_and_update().clone();
+                advertised = devices.iter().map(|device| device.id.clone()).collect();
                 send_json_message(&mut write, &NodeMessage::DeviceSnapshot { devices }).await?;
             }
             _ = reports.wake.notified() => {
-                if let Some(report) = reports.take_next() {
-                    send_json_message(&mut write, &report).await?;
+                if let Some(report @ NodeMessage::PlaybackStateUpdate { device_id, .. }) =
+                    reports.take_next().as_ref()
+                {
+                    if advertised.contains(device_id) {
+                        send_json_message(&mut write, report).await?;
+                    }
+                }
+            }
+            Some(CommandOutcome { command_id, device_id, result }) = running.next(), if !running.is_empty() => {
+                dedup.record(command_id, result.clone());
+                let ack = NodeMessage::CommandAck {
+                    command_id,
+                    ok: result.is_ok(),
+                    error: result.err(),
+                };
+                for _ in 0..pending_acks.remove(&command_id).expect("running command") {
+                    send_json_message(&mut write, &ack).await?;
+                }
+                if matches!(ack, NodeMessage::CommandAck { ok: true, .. }) {
+                    handler.after_ack(&device_id);
+                }
+                if let Some(next) = queues.get_mut(&device_id).and_then(VecDeque::pop_front) {
+                    running.push(next.run(handler.as_ref()));
+                } else {
+                    queues.remove(&device_id);
                 }
             }
             _ = heartbeat_tick.tick() => {
@@ -224,24 +311,30 @@ async fn connect_once(
                         match serde_json::from_str::<ServerMessage>(&text) {
                             Ok(ServerMessage::Command(cmd)) => {
                                 let command_id = cmd.command_id;
-                                let device_id = cmd.device_id.clone();
-                                let result = match dedup.get(command_id) {
-                                    Some(result) => result.clone(),
-                                    None => {
-                                        let result = handler.handle_command(cmd).await;
-                                        dedup.record(command_id, result.clone());
-                                        result
+                                if let Some(result) = dedup.get(command_id) {
+                                    send_json_message(&mut write, &NodeMessage::CommandAck {
+                                        command_id,
+                                        ok: result.is_ok(),
+                                        error: result.clone().err(),
+                                    }).await?;
+                                } else if let Some(acks) = pending_acks.get_mut(&command_id) {
+                                    *acks += 1;
+                                } else {
+                                    pending_acks.insert(command_id, 1);
+                                    let device_id = cmd.device_id.clone();
+                                    let queued = QueuedCommand {
+                                        command: cmd,
+                                        deadline: last_activity + COMMAND_BUDGET,
+                                    };
+                                    match queues.entry(device_id) {
+                                        std::collections::hash_map::Entry::Occupied(mut entry) => {
+                                            entry.get_mut().push_back(queued);
+                                        }
+                                        std::collections::hash_map::Entry::Vacant(entry) => {
+                                            entry.insert(VecDeque::new());
+                                            running.push(queued.run(handler.as_ref()));
+                                        }
                                     }
-                                };
-                                let ok = result.is_ok();
-                                let ack = NodeMessage::CommandAck {
-                                    command_id,
-                                    ok,
-                                    error: result.err(),
-                                };
-                                send_json_message(&mut write, &ack).await?;
-                                if ok {
-                                    handler.after_ack(&device_id);
                                 }
                             }
                             Ok(ServerMessage::HeartbeatAck) => {}
@@ -286,4 +379,38 @@ where
         .send(Message::Text(text.into()))
         .await
         .map_err(|err| CastError::Upstream(format!("websocket send error: {err}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Renderer;
+
+    impl CommandHandler for Renderer {
+        fn handle_command(
+            &self,
+            _cmd: ServerCommand,
+        ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+            panic!("expired command reached the renderer");
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_command_that_has_spent_its_budget_never_calls_renderer() {
+        let mut same_speaker_queue = VecDeque::from([QueuedCommand {
+            command: ServerCommand {
+                command_id: 2,
+                device_id: "dlna:speaker".into(),
+                action: CommandAction::PlayQueue {
+                    tracks: Vec::new(),
+                    start_index: 0,
+                    position_ms: None,
+                },
+            },
+            deadline: Instant::now(),
+        }]);
+        let completed = same_speaker_queue.pop_front().unwrap().run(&Renderer).await;
+        assert_eq!(completed.result, Err("cast_command_timeout".into()));
+    }
 }

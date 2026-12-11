@@ -295,10 +295,12 @@ impl DecoupledAudioPipeline {
 
     pub fn stop(&mut self) {
         self.stop_flag.store(true, Ordering::Release);
-        if let Some(h) = self.decode_handle.take() {
+        // Dropping the pacing receiver also unblocks a decoder waiting to send
+        // into a full channel while playback is paused.
+        if let Some(h) = self.pacing_handle.take() {
             let _ = h.join();
         }
-        if let Some(h) = self.pacing_handle.take() {
+        if let Some(h) = self.decode_handle.take() {
             let _ = h.join();
         }
     }

@@ -621,3 +621,173 @@ async fn shared_cache_streams_dlna_and_keeps_airplay_seekable_under_pressure() {
     proxy.shutdown().await;
     task.abort();
 }
+
+#[tokio::test]
+async fn airplay_replaces_large_tracks_and_releases_paused_lease_after_three_misses() {
+    use axum::extract::Path;
+    use axum::response::IntoResponse;
+
+    const MIB: usize = 1024 * 1024;
+    const TRACK_SIZE: usize = 35 * MIB;
+    let app = Router::new().route(
+        "/api/v1/tracks/{id}/stream",
+        get(|Path(id): Path<String>| async move {
+            if id == "missing" {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            let fill = id.as_bytes()[0];
+            (
+                [("content-type", "audio/wav")],
+                Bytes::from(vec![fill; TRACK_SIZE]),
+            )
+                .into_response()
+        }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let upstream = WildStringClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "cast_node_secret",
+    )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let dir = tempfile::tempdir().unwrap();
+    let cache = BoundedAudioCache::new(CacheMode::TempDir, dir.path(), 64 * MIB, false).unwrap();
+    let sender = Arc::new(MockAirPlaySender {
+        state: Arc::default(),
+    });
+    let controller = AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+    let device = AirPlayDevice::direct("127.0.0.1", 7000, None);
+    let id = controller
+        .update_devices(vec![device.clone()])
+        .await
+        .remove(0)
+        .id;
+    let command = |action| ServerCommand {
+        command_id: 1,
+        device_id: id.clone(),
+        action,
+    };
+    let track = |id: &str| QueueTrack {
+        track_id: id.into(),
+        title: id.into(),
+        artist: String::new(),
+        album: String::new(),
+        duration_ms: Some(30_000),
+        mime_type: Some("audio/wav".into()),
+        cover_url: None,
+    };
+
+    for (action, expected, evicted) in [
+        (
+            CommandAction::PlayQueue {
+                tracks: vec![track("first"), track("second")],
+                start_index: 0,
+                position_ms: None,
+            },
+            "first",
+            "second",
+        ),
+        (CommandAction::Next, "second", "first"),
+        (CommandAction::Previous, "first", "second"),
+        (
+            CommandAction::PlayQueue {
+                tracks: vec![track("second")],
+                start_index: 0,
+                position_ms: None,
+            },
+            "second",
+            "first",
+        ),
+    ] {
+        let messages = controller.execute_command(command(action)).await.unwrap();
+        assert!(matches!(&messages[..],
+            [NodeMessage::PlaybackStateUpdate { track_id: Some(id), state: PlaybackState::Playing, .. }]
+                if id == expected
+        ));
+        assert!(cache.get(&format!("track:{evicted}")).is_none());
+        assert_eq!(cache.current_bytes(), TRACK_SIZE);
+    }
+    controller
+        .execute_command(command(CommandAction::Seek { position_ms: 5_000 }))
+        .await
+        .unwrap();
+    assert_eq!(sender.state.lock().unwrap().reopened_byte, Some(b's'));
+    let failed = controller
+        .execute_command(command(CommandAction::PlayQueue {
+            tracks: vec![track("missing")],
+            start_index: 0,
+            position_ms: None,
+        }))
+        .await;
+    assert!(failed.is_err());
+    assert_eq!(cache.current_bytes(), 0);
+    assert!(matches!(
+        controller.poll_states().await.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Stopped,
+            ..
+        }]
+    ));
+    controller
+        .execute_command(command(CommandAction::PlayQueue {
+            tracks: vec![track("second")],
+            start_index: 0,
+            position_ms: None,
+        }))
+        .await
+        .unwrap();
+    controller
+        .execute_command(command(CommandAction::Pause))
+        .await
+        .unwrap();
+    controller.update_devices(vec![]).await;
+    controller.update_devices(vec![device]).await;
+    for _ in 0..2 {
+        controller.update_devices(vec![]).await;
+        assert_eq!(cache.current_bytes(), TRACK_SIZE);
+    }
+    controller.update_devices(vec![]).await;
+    assert_eq!(cache.current_bytes(), 0);
+    assert!(sender.status(&id).await.is_none());
+    assert!(controller.poll_states().await.is_empty());
+    server.abort();
+}
+
+#[test]
+fn paused_audio_pipeline_joins_workers_on_stop() {
+    use cast_airplay2::DecoupledAudioPipeline;
+    use std::net::UdpSocket;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let (stopped_tx, stopped_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let wav = write_test_wav(44_100, 2, 4_000);
+        let receiver = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let destination = receiver.local_addr().unwrap();
+        let control = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let (_offset_tx, offset_rx) = tokio::sync::watch::channel(0);
+        let mut pipeline = DecoupledAudioPipeline::start(
+            AudioSource::File(wav.path().into()),
+            Some("audio/wav".into()),
+            0,
+            destination,
+            destination,
+            control,
+            [0; 32],
+            22_050,
+            offset_rx,
+            [0; 8],
+        )
+        .unwrap();
+        pipeline.set_paused(true);
+        // Let the decoder fill the channel while the pacing thread is paused.
+        std::thread::sleep(Duration::from_millis(200));
+        pipeline.stop();
+        stopped_tx.send(()).unwrap();
+    });
+    stopped_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("paused pipeline should stop promptly");
+    worker.join().unwrap();
+}

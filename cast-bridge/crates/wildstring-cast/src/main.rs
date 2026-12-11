@@ -1194,7 +1194,12 @@ async fn cmd_play_url_dlna(
                 .unwrap_or_else(|| infer_mime_from_path(&args.url))
         });
         let lease = cache
-            .lease_stream(&cache_key, &detected, resp.bytes_stream())
+            .lease_stream(
+                &cache_key,
+                &detected,
+                resp.content_length(),
+                resp.bytes_stream(),
+            )
             .await
             .map_err(|e| e.to_string())?;
         (detected, Some(lease))
@@ -1382,6 +1387,7 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
 
     let initial_devices =
         discover_merged_devices(iface.ip, &dlna_controller, &airplay_controller).await;
+    reports.update_devices(&initial_devices);
     let (devices_tx, devices_rx) = watch::channel(initial_devices);
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -1418,10 +1424,12 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
                         break;
                     }
                     let devices = discover_merged_devices(lan_ip, &bg_dlna, &bg_airplay).await;
+                    bg_reports.update_devices(&devices);
                     devices_tx.send_replace(devices);
                 }
                 _ = disc_tick.tick() => {
                     let devices = discover_merged_devices(lan_ip, &bg_dlna, &bg_airplay).await;
+                    bg_reports.update_devices(&devices);
                     devices_tx.send_if_modified(|previous| {
                         if *previous == devices {
                             return false;

@@ -523,36 +523,72 @@ def export(service, db, book):
         raise HTTPException(422, "sidecar_manifest_too_large") from error
 
 
+def _book_path_roots(db):
+    return sorted(
+        {row[0] for row in db.execute("SELECT root FROM book_library_sources") if row[0]}
+        | {row[0] for row in db.execute("SELECT managed_root FROM book_libraries") if row[0]},
+        key=len,
+        reverse=True,
+    )
+
+
+def _validate_task_draft(service, user, draft, kind, book_ids, library_id):
+    if draft["kind"] != kind:
+        raise HTTPException(409, "book_curation_conflict")
+    payload, before = draft["payload"], draft["before"]
+    if kind == "book_curation_batch":
+        items, snapshots = payload["items"], before["items"]
+        if before["library_ids"] != [library_id] or before["library_id"] != library_id:
+            raise HTTPException(409, "book_curation_conflict")
+    else:
+        items, snapshots = [payload], [before]
+    targets = {item["book_id"] for item in items}
+    if targets != book_ids or {item["book_id"] for item in snapshots} != targets:
+        raise HTTPException(409, "book_curation_conflict")
+    if any(item["library_id"] != library_id for item in snapshots):
+        raise HTTPException(409, "book_curation_conflict")
+    with service.database.connect(scoped=False) as db:
+        for target in targets:
+            if book_record(db, target, user)["library_id"] != library_id:
+                raise HTTPException(403, "ai_tool_not_allowed")
+
+
 def generate(service, actor, book_id, body, trace_id):
     user = book_user(actor, "books:write")
     with service.database.connect(scoped=False) as db:
         book = book_record(db, book_id, user)
+        sanitize = path_sanitizer(_book_path_roots(db))
     target = book["id"]
     configuration = service.connection_for(actor, body.connection_id)
     tools = {"get_book_detail", "create_draft"}
     if "books:manage_libraries" in scopes_for(actor):
         tools.add(SKIPPED_TOOL)
-    draft = None
+    draft_id = None
     observed = None
 
     def dispatch(current, name, arguments):
-        nonlocal draft, observed
-        book_user(current, "books:write")
+        nonlocal draft_id, observed
+        current_user = book_user(current, "books:write")
         if name == "create_draft":
             current.require("drafts:write")
             summary = arguments.get("summary", True)
             if not isinstance(summary, bool):
                 raise input_error("summary", "bool_type", "Input should be a valid boolean")
-            if draft is not None:
-                return service.draft_tool_summary(draft) if summary else draft
-            draft_args = {k: v for k, v in arguments.items() if k != "summary"}
-            proposal = validate(DraftCreate, draft_args)
-            if proposal.kind != "book_curation" or proposal.payload.get("book_id") != target:
-                raise HTTPException(403, "ai_tool_not_allowed")
-            if observed is None or proposal.payload.get("state_digest") != observed:
-                raise HTTPException(409, "book_curation_conflict")
-            draft = service.create_draft(current, proposal, trace_id, auto_apply=False)
-            return service.draft_tool_summary(draft) if summary else draft
+            if draft_id is None:
+                draft_args = {k: v for k, v in arguments.items() if k != "summary"}
+                proposal = validate(DraftCreate, draft_args)
+                if proposal.kind != "book_curation" or proposal.payload.get("book_id") != target:
+                    raise HTTPException(403, "ai_tool_not_allowed")
+                if observed is None or proposal.payload.get("state_digest") != observed:
+                    raise HTTPException(409, "book_curation_conflict")
+                returned = service.create_draft(current, proposal, trace_id, auto_apply=False)
+            else:
+                returned = service.draft(current, draft_id)
+            _validate_task_draft(
+                service, current_user, returned, "book_curation", {target}, book["library_id"]
+            )
+            draft_id = returned["id"]
+            return sanitize(service.draft_tool_summary(returned) if summary else returned)
         if arguments.get("book_id", target) != target:
             raise HTTPException(403, "ai_tool_not_allowed")
         if name == "get_book_detail":
@@ -560,7 +596,7 @@ def generate(service, actor, book_id, body, trace_id):
         result = execute(service, current, name, {**arguments, "book_id": target})
         if name == "get_book_detail":
             observed = result["state_digest"]
-        return result
+        return sanitize(result)
 
     outcome = service.model_loop(
         actor,
@@ -579,7 +615,9 @@ def generate(service, actor, book_id, body, trace_id):
             },
             {
                 "role": "user",
-                "content": encoded({"book_id": target, "instructions": body.instructions}),
+                "content": encoded(
+                    sanitize({"book_id": target, "instructions": body.instructions})
+                ),
             },
         ],
         max_calls=body.max_calls,
@@ -590,6 +628,18 @@ def generate(service, actor, book_id, body, trace_id):
     summary = outcome["content"] or (
         "Draft ready for review." if body.locale == "en" else "整理草案待确认。"
     )
+    draft = None
+    if draft_id is not None:
+        current = service.refresh_actor(actor)
+        draft = service.draft(current, draft_id)
+        _validate_task_draft(
+            service,
+            book_user(current, "books:write"),
+            draft,
+            "book_curation",
+            {target},
+            book["library_id"],
+        )
     return {
         "draft": draft,
         "summary": summary,
@@ -696,8 +746,16 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
                     ):
                         raise HTTPException(409, "book_curation_conflict")
             draft = service.create_draft(current, proposal, job["trace_id"], auto_apply=False)
+            _validate_task_draft(
+                service,
+                current_user,
+                draft,
+                proposal.kind,
+                {item.book_id for item in items},
+                library_id,
+            )
             draft_ids.append(draft["id"])
-            return service.draft_tool_summary(draft) if summary else draft
+            return sanitize(service.draft_tool_summary(draft) if summary else draft)
         if name not in allowed_tools:
             raise HTTPException(403, "ai_tool_not_allowed")
         if name != "get_book_detail":
@@ -722,16 +780,7 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
             allowed_tools.add(SKIPPED_TOOL)
         with service.database.connect(scoped=False) as db:
             library_record(db, library_id, user)
-            roots[:] = sorted(
-                {row[0] for row in db.execute("SELECT root FROM book_library_sources") if row[0]}
-                | {
-                    row[0]
-                    for row in db.execute("SELECT managed_root FROM book_libraries")
-                    if row[0]
-                },
-                key=len,
-                reverse=True,
-            )
+            roots[:] = _book_path_roots(db)
             source_roots = [
                 Path(row[0])
                 for row in db.execute(

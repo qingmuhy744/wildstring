@@ -13,6 +13,7 @@ use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::time::{timeout, Duration};
 use tokio_util::io::ReaderStream;
 use url::Url;
 
@@ -28,6 +29,9 @@ pub struct ProxySession {
 }
 
 pub struct ProxyTrack(TrackSource);
+
+// Keep most of the DLNA startup budget available for renderer control.
+const STARTUP_CACHE_BUDGET: Duration = Duration::from_secs(2);
 
 enum TrackSource {
     Cached(CacheLease),
@@ -52,18 +56,16 @@ impl ProxyTrack {
         let url = upstream.stream_url(track_id, None, None)?;
         let response = upstream.open_track(track_id, url.clone()).await?;
         let content_type = stream_content_type(&response);
+        let content_length = response.content_length();
         if response.status() == StatusCode::OK
-            && response
-                .content_length()
-                .is_some_and(|len| len <= cache.available_bytes() as u64)
+            && content_length.is_some_and(|len| len <= cache.available_bytes() as u64)
         {
-            match cache
-                .lease_stream(&key, &content_type, response.bytes_stream())
-                .await
-            {
-                Ok(lease) => return Ok(Self(TrackSource::Cached(lease))),
-                Err(CastError::Cache(_)) => {}
-                Err(err) => return Err(err),
+            let download =
+                cache.lease_stream(&key, &content_type, content_length, response.bytes_stream());
+            match timeout(STARTUP_CACHE_BUDGET, download).await {
+                Ok(Ok(lease)) => return Ok(Self(TrackSource::Cached(lease))),
+                Ok(Err(CastError::Cache(_))) | Err(_) => {}
+                Ok(Err(err)) => return Err(err),
             }
         }
         Ok(Self(TrackSource::Upstream {
