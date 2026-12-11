@@ -143,7 +143,7 @@ Web 提供双栏章节与音轨管理器，窄屏使用「章节 / 音轨」标�
 
 前三项需要工具 scope `library:read`、账号能力 `books:read` 和书库可见性。待确认文件工具另用 `library:manage`，且要求 `books:manage_libraries`。仅有书库管理权限时返回待确认计数或详情中的待确认文本，单书详情最多附带 100 条关联项。书架工具与草案快照使用书目 ID、相对文件名和公开元数据，物理存储路径不进入这些响应。
 
-`book_curation` 草案接受 `{book_id,state_digest?,metadata?,chapters?,skipped_files?}`。元数据允许手动编辑支持的书目字段，变更的字段自动锁定。章节变更按唯一的 `chapter_index` 指定标题、分组和隐藏状态。待确认文件用 `{item_id,action,description?,add_pattern?}` 表示，只支持 `absorb_description` 和 `ignore`，且需要本地书库与管理权限。一份草案最多修改一次简介。被吸收的文本显示在简介差异中，忽略规则可同时处置库内其他匹配项。
+`book_curation` 草案接受 `{book_id,state_digest?,metadata?,chapters?,skipped_files?}`。元数据允许手动编辑支持的书目字段（含书名 `title`，不可置空为 `null`；`book_curation_batch` 单项同此规则，与仅作用于系列名的 `book_rule` 及多选统一覆写的 `POST /api/v1/books/batch` 区分），变更的字段自动锁定。章节变更按唯一的 `chapter_index` 指定标题、分组和隐藏状态。待确认文件用 `{item_id,action,description?,add_pattern?}` 表示，只支持 `absorb_description` 和 `ignore`，且需要本地书库与管理权限。一份草案最多修改一次简介。被吸收的文本显示在简介差异中，忽略规则可同时处置库内其他匹配项。
 
 `state_digest` 由服务端计算，覆盖元数据、人工覆盖与锁定字段、全部有声书章节的状态及关联或未归属待确认文件的状态。创建时校验客户端提供的摘要，缺省时取当前值，应用时在事务内重算。摘要失配返回 409 `book_curation_conflict`。本地便携侧车超过大小上限时返回 422 `sidecar_manifest_too_large` 并回滚应用。只读导入源保持原样。
 
