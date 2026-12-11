@@ -38,16 +38,22 @@ class ServerUpdate(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+SERVER_ROW = "SELECT * FROM server_settings WHERE id=1"
+
+
 class ServerSettings:
     def __init__(self, database, settings):
         self.database, self.settings = database, settings
 
     def read(self, *, connection: sqlite3.Connection | None = None):
         if connection is not None:
-            row = connection.execute("SELECT * FROM server_settings WHERE id=1").fetchone()
+            row = connection.execute(SERVER_ROW).fetchone()
         else:
             with self.database.connect(scoped=False) as db:
-                row = db.execute("SELECT * FROM server_settings WHERE id=1").fetchone()
+                row = db.setting(SERVER_ROW)
+        return self.values(row)
+
+    def values(self, row):
         values = {"instance_id": row["instance_id"], "sources": {}}
         for key, default in (("name", "撒野"), ("connection_policy", "legacy")):
             environment = getattr(self.settings, "server_name" if key == "name" else key)
@@ -119,6 +125,15 @@ class ServerSettings:
         return router
 
 
+def connection_policy_applies(path):
+    return (
+        path.startswith("/api/v1/")
+        or path.rstrip("/") == "/mcp"
+        or path == "/oauth"
+        or path.startswith("/oauth/")
+    )
+
+
 class ConnectionSecurity:
     """Enforce policy for cookie APIs and Bearer MCP, before either authenticates."""
 
@@ -126,16 +141,17 @@ class ConnectionSecurity:
         self.app, self.server_settings = app, server_settings
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not (
-            scope["path"].startswith("/api/v1/")
-            or scope["path"].rstrip("/") == "/mcp"
-            or scope["path"] == "/oauth"
-            or scope["path"].startswith("/oauth/")
-        ):
+        if scope["type"] != "http" or not connection_policy_applies(scope["path"]):
             await self.app(scope, receive, send)
             return
         try:
-            settings = await anyio.to_thread.run_sync(self.server_settings.read)
+            if "server_settings_row" in scope:
+                row = scope.pop("server_settings_row")
+                if isinstance(row, sqlite3.Error):
+                    raise row
+                settings = self.server_settings.values(row)
+            else:
+                settings = await anyio.to_thread.run_sync(self.server_settings.read)
         except (sqlite3.Error, OSError):
             await JSONResponse({"detail": "server_settings_unavailable"}, status_code=503)(
                 scope, receive, send

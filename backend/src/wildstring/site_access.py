@@ -11,6 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.responses import JSONResponse
 
+from wildstring.server_settings import SERVER_ROW, connection_policy_applies
+
 
 def normalize_host(value: str) -> str:
     if not value or value != value.strip() or any(char in value for char in "/\\@?#%"):
@@ -49,18 +51,31 @@ class AccessUpdate(BaseModel):
         return self
 
 
+ACCESS_ROW = "SELECT * FROM site_access WHERE id=1"
+
+
 class SiteAccess:
     def __init__(self, database):
         self.database = database
 
     def read(self):
+        return self.read_middleware()[0]
+
+    def read_middleware(self, include_policy=False):
+        server_row = None
         with self.database.connect(scoped=False) as connection:
-            row = connection.execute("SELECT * FROM site_access WHERE id=1").fetchone()
+            row = connection.setting(ACCESS_ROW)
+            if include_policy:
+                try:
+                    server_row = connection.setting(SERVER_ROW)
+                except sqlite3.Error as error:
+                    # Host enforcement still takes precedence over a policy read error.
+                    server_row = error
         return {
             "enabled": bool(row["enabled"]),
             "hosts": json.loads(row["hosts"]),
             "version": row["version"],
-        }
+        }, server_row
 
     def router(self, auth):
         router = APIRouter(
@@ -100,7 +115,10 @@ class HostAllowlist:
         private_headers = {"Cache-Control": "no-store"} if is_no_store else None
 
         try:
-            settings = await anyio.to_thread.run_sync(self.access.read)
+            with_policy = connection_policy_applies(path)
+            settings, server_row = await anyio.to_thread.run_sync(
+                self.access.read_middleware, with_policy
+            )
         except (sqlite3.Error, OSError):
             await JSONResponse(
                 {"detail": "access_settings_unavailable"}, status_code=503, headers=private_headers
@@ -164,4 +182,6 @@ class HostAllowlist:
                 ] + [(b"cache-control", cache_control)]
             await send(message)
 
+        if with_policy:
+            scope["server_settings_row"] = server_row
         await self.app(scope, receive, private_send)

@@ -1,5 +1,6 @@
 """Read-only APIs backed by actual scanned files."""
 
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -159,11 +160,11 @@ class ScanReport(BaseModel):
 
 def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> APIRouter:
     router = APIRouter(
-        prefix="/api/v1", tags=["library"], dependencies=[Depends(auth.require_session)]
+        prefix="/api/v1", tags=["library"], dependencies=[Depends(auth.require_session_async)]
     )
     assets = TrackAssets(repository)
 
-    def scoped(user: Annotated[dict, Depends(auth.require_session)]):
+    async def scoped(user: Annotated[dict, Depends(auth.require_session_async)]):
         return repository.for_user(user["id"])
 
     def require_artist(artist_id: str, include_unavailable: bool = False) -> dict:
@@ -268,14 +269,16 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
 
     @router.get("/tracks/{track_id}/cover")
     def cover(track_id: str, request: Request, size: Annotated[int, Query(ge=64, le=768)] = 320):
-        result = assets.cover(track_id, size)
+        result = assets.cover_file(
+            track_id, size, record=getattr(request.state, "track_source", None)
+        )
         if result is None:
             raise HTTPException(404, "cover_not_found")
-        data, source = result
         return private_image_response(
             request,
-            data,
-            extra_headers={"X-Wildstring-Cover-Source": source},
+            result.path.read_bytes,
+            etag=result.etag,
+            extra_headers={"X-Wildstring-Cover-Source": result.source},
         )
 
     @router.get(
@@ -338,7 +341,7 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         if format is not None or bitrate_kbps is not None or start_ms:
             plan = transcoding.plan(track_id, format, bitrate_kbps, start_ms)
             return transcoding.response(plan, request)
-        source = repository.source(track_id)
+        source = getattr(request.state, "track_source", None) or repository.source(track_id)
         if source is None:
             raise HTTPException(404, "track_not_found")
         if source["status"] != "available":
@@ -347,7 +350,7 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
             return request.app.state.remote_storage.response(
                 "track", track_id, source["format"], request, library_id=source["library_id"]
             )
-        return AudioResponse(repository.root, source, request)
+        return AudioResponse(Path(source["library_root"]), source, request).with_small_range()
 
     @router.get("/tracks/{track_id}/playback")
     def playback(
@@ -391,7 +394,7 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
     def track_file_info(
         track_id: str,
         current: Annotated[LibraryRepository, Depends(scoped)],
-        user: Annotated[dict, Depends(auth.require_session)],
+        user: Annotated[dict, Depends(auth.require_session_async)],
     ):
         from wildstring.library.file_reorganizer import get_track_file_info
 

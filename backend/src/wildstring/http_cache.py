@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from fastapi import Request, Response
 
@@ -30,13 +30,17 @@ def etag_matches(if_none_match: str | None, etag: str) -> bool:
 
 def private_image_response(
     request: Request | None,
-    data: bytes,
+    data: bytes | Callable[[], bytes],
     *,
+    etag: str | None = None,
     media_type: str = "image/jpeg",
     extra_headers: Mapping[str, str] | None = None,
 ) -> Response:
     """Build a private conditional-cache image response with SHA-256 ETag and 304 support."""
-    etag = f'"{hashlib.sha256(data).hexdigest()}"'
+    if etag is None:
+        if callable(data):
+            data = data()
+        etag = f'"{hashlib.sha256(data).hexdigest()}"'
     headers = {
         "Cache-Control": "private, no-cache",
         "ETag": etag,
@@ -51,4 +55,4 @@ def private_image_response(
         and etag_matches(request.headers.get("if-none-match"), etag)
     ):
         return Response(status_code=304, headers=headers)
-    return Response(data, media_type=media_type, headers=headers)
+    return Response(data() if callable(data) else data, media_type=media_type, headers=headers)

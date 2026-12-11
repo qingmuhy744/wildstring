@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import time
+from collections import OrderedDict
 from dataclasses import asdict, replace
 from pathlib import Path
 from uuid import uuid4
@@ -25,7 +26,7 @@ from wildstring.library.import_files import (
     organized_path,
     target_digest,
 )
-from wildstring.library.metadata import SUPPORTED_SUFFIXES, read_metadata
+from wildstring.library.metadata import SUPPORTED_SUFFIXES, ImportObservation, read_metadata
 from wildstring.library.scanner import SourceChangedError, fingerprint, open_source
 from wildstring.library.sidecar import read_music_sidecar_fields, refresh_music_tracks
 
@@ -59,13 +60,17 @@ def problems(metadata):
 
 
 class Intake:
-    def __init__(self, settings, repository):
+    def __init__(self, settings, repository, *, resolved=False):
         self._settings, self.repository = settings, repository
         self.database = repository.database
         self.root = settings.data_dir / "intake"
+        self._resolved = resolved
+        self._observed = OrderedDict()
 
     @property
     def settings(self):
+        if self._resolved:
+            return self._settings
         from wildstring.library.scope import scoped_settings
 
         return scoped_settings(self._settings, self.database)
@@ -212,8 +217,9 @@ class Intake:
             sidecars[parent] = result["cues"]
         return result
 
-    def observe(self, relative, automatic, *, cache=None):
-        preferences = cache["preferences"] if cache is not None else self.preferences()
+    def observe(self, relative, automatic, *, cache=None, preferences=None):
+        if preferences is None:
+            preferences = cache["preferences"] if cache is not None else self.preferences()
         signature = self.signature(relative, cache["sidecars"] if cache is not None else None)
         encoded = json.dumps(signature)
         stamp = time.time()
@@ -529,15 +535,33 @@ class Intake:
             if shutil.disk_usage(root).free < required + 32 * 1024 * 1024:
                 raise ValueError("insufficient_storage")
 
+    def _observe_audio(self, source, relative, before):
+        stamp = (*fingerprint(before), before.st_ctime_ns)
+        cached = self._observed.get(relative)
+        if cached is not None and cached[0] == stamp:
+            self._observed.move_to_end(relative)
+            return cached[1]
+        metadata = read_metadata(source, relative)
+        after = os.fstat(source.fileno())
+        if (*fingerprint(after), after.st_ctime_ns) != stamp:
+            raise SourceChangedError
+        if self._resolved:
+            self._observed[relative] = stamp, metadata
+            self._observed.move_to_end(relative)
+            if len(self._observed) > 1024:
+                self._observed.popitem(last=False)
+        return metadata
+
     def process(self, importer, relative, automatic=False):
-        policy = self.preferences()["download_policy"]
+        preferences = self.preferences()
+        policy = preferences["download_policy"]
         if any(partial(name, policy) for name in relative.parts):
             importer.counts["skipped"] += 1
             return
         # Existing manifests retain the established source-change/managed-edit semantics.
         if importer.manifest(relative) is not None:
             target = importer.import_track(relative)
-            item = self.observe(relative, automatic)
+            item = self.observe(relative, automatic, preferences=preferences)
             if target is not None:
                 self.update(
                     item["id"],
@@ -549,7 +573,7 @@ class Intake:
                     item["id"], state="conflict", issues=["source_changed_managed_copy_preserved"]
                 )
             return
-        item = self.observe(relative, automatic)
+        item = self.observe(relative, automatic, preferences=preferences)
         if item.get("download_waiting"):
             importer.counts["waiting"] += 1
             return
@@ -573,9 +597,20 @@ class Intake:
                 importer.error(relative, "managed_copy_missing", conflict=True)
             return
         try:
-            with open_source(self.settings.music_dir, relative) as source:
-                metadata = read_metadata(source, relative)
+            settings = self.settings
+            with open_source(settings.music_dir, relative) as source:
+                before = os.fstat(source.fileno())
+                metadata = self._observe_audio(source, relative, before)
                 source_hash = digest(source)
+                after = os.fstat(source.fileno())
+                if (
+                    fingerprint(after) != fingerprint(before)
+                    or after.st_ctime_ns != before.st_ctime_ns
+                ):
+                    raise SourceChangedError
+            observation = ImportObservation(
+                metadata, source_hash, fingerprint(before), before.st_ctime_ns
+            )
             sidecar_fields, sidecar_locked = read_music_sidecar_fields(
                 self.settings.music_dir, relative, source_hash
             )
@@ -649,19 +684,26 @@ class Intake:
             # Compilation fallback would otherwise scatter one source album among artists.
             if not effective["album_artists"] and not tracks:
                 artists = set()
-                for neighbor in (self.settings.music_dir / relative.parent).iterdir():
+                for neighbor in (settings.music_dir / relative.parent).iterdir():
                     if (
                         neighbor.suffix.lower() in SUPPORTED_SUFFIXES
                         and not neighbor.is_symlink()
                         and not neighbor.name.startswith(".")
                     ):
                         try:
-                            with open_source(
-                                self.settings.music_dir,
-                                neighbor.relative_to(self.settings.music_dir),
-                            ) as stream:
-                                other = read_metadata(stream, neighbor)
-                        except (OSError, MutagenError, ValueError, TypeError, IndexError):
+                            neighbor_relative = neighbor.relative_to(settings.music_dir)
+                            with open_source(settings.music_dir, neighbor_relative) as stream:
+                                other = self._observe_audio(
+                                    stream, neighbor_relative, os.fstat(stream.fileno())
+                                )
+                        except (
+                            OSError,
+                            MutagenError,
+                            ValueError,
+                            TypeError,
+                            IndexError,
+                            SourceChangedError,
+                        ):
                             continue
                         if other.album == metadata.album:
                             artists.add(tuple(other.artists))
@@ -685,9 +727,7 @@ class Intake:
                 planned = organized_path(naming_metadata)
                 existing_hash = target_digest(self.settings.library_dir, planned)
                 if existing_hash is not None:
-                    with open_source(self.settings.music_dir, relative) as stream:
-                        source_hash = digest(stream)
-                    with self.database.connect() as connection:
+                    with self.database.connect(scoped=False) as connection:
                         known = connection.execute(
                             "SELECT 1 FROM imported_files WHERE target_root=? AND sha256=? "
                             "AND link_mode != 'managed_only' LIMIT 1",
@@ -822,6 +862,7 @@ class Intake:
                 target = importer.import_track(
                     relative,
                     metadata=naming_metadata,
+                    observation=observation,
                 )
                 if target is not None:
                     self.update(

@@ -24,7 +24,7 @@ from wildstring.library.import_files import (
 )
 from wildstring.library.intake import INPUT_SUFFIXES, Intake
 from wildstring.library.lyrics import MAX_TEXT_BYTES
-from wildstring.library.metadata import read_metadata
+from wildstring.library.metadata import ImportObservation, read_metadata
 from wildstring.library.repository import LibraryRepository, now
 from wildstring.library.scanner import (
     ScanBusyError,
@@ -90,7 +90,7 @@ class MusicImporter:
             self.errors.append({"path": path.as_posix(), "code": code})
 
     def manifest(self, relative: Path):
-        with self.database.connect() as connection:
+        with self.database.connect(scoped=False) as connection:
             row = connection.execute(
                 "SELECT * FROM imported_files WHERE source_root=? AND source_path=? AND target_root=?",
                 (str(self.settings.music_dir), relative.as_posix(), str(self.root)),
@@ -115,7 +115,14 @@ class MusicImporter:
                 ),
             )
 
-    def import_track(self, relative: Path, *, metadata=None, generated=False):
+    def import_track(
+        self,
+        relative: Path,
+        *,
+        metadata=None,
+        generated=False,
+        observation: ImportObservation | None = None,
+    ):
         from wildstring.library.scope import require_current_library
 
         require_current_library(self.database, "library:import")
@@ -142,18 +149,26 @@ class MusicImporter:
                     self.save(relative, target, before, previous["sha256"], previous["link_mode"])
                     self.counts["unchanged"] += 1
             else:
-                observed = read_metadata(source, relative)
+                if observation is None:
+                    observed = read_metadata(source, relative)
+                    if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
+                        raise SourceChangedError
+                    sha256 = digest(source)
+                    if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
+                        raise SourceChangedError
+                else:
+                    if (
+                        fingerprint(before) != observation.fingerprint
+                        or before.st_ctime_ns != observation.ctime_ns
+                    ):
+                        raise SourceChangedError
+                    observed, sha256 = observation.metadata, observation.sha256
                 allow_global_duplicate = metadata is None or organized_path(
                     metadata
                 ) == organized_path(observed)
                 metadata = metadata or observed
-                if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
-                    raise SourceChangedError
-                sha256 = digest(source)
-                if fingerprint(os.fstat(source.fileno())) != fingerprint(before):
-                    raise SourceChangedError
                 # Identical source recordings reuse an existing managed copy, even under another name.
-                with self.database.connect() as connection:
+                with self.database.connect(scoped=False) as connection:
                     duplicate = connection.execute(
                         "SELECT target_path FROM imported_files WHERE target_root=? AND sha256=? "
                         "AND link_mode != 'managed_only' LIMIT 1",
@@ -317,7 +332,7 @@ class MusicImporter:
     ):
         repository = LibraryRepository(self.database, self.root)
         repository.library_id(create=True)
-        intake = Intake(self.settings, repository)
+        intake = Intake(self.settings, repository, resolved=True)
         source_root = (
             self.settings.music_dir
             if relative_root in {None, "."}

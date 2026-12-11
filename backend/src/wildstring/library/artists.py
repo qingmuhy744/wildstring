@@ -7,10 +7,11 @@ import sqlite3
 from wildstring.library.metadata import normalize
 
 ARTIST_CREDITS = """WITH artist_credits AS (
-    SELECT DISTINCT t.id AS track_id, p.id AS artist_id, p.name, p.name_sort, p.name_group
+    SELECT DISTINCT t.id AS track_id, p.id AS artist_id, p.name, p.normalized, p.name_sort, p.name_group
     FROM track_credits c JOIN tracks t ON t.id=c.track_id JOIN people p ON p.id=c.person_id
-    WHERE library_selected(t.library_id, :library_id) AND track_available(t.status)
-    AND (credit_role() IS NULL OR c.role=credit_role())
+    WHERE t.library_id IN (SELECT value FROM json_each(:selected_libraries))
+    AND t.status IN (SELECT value FROM json_each(:statuses))
+    AND (:role IS NULL OR c.role=:role)
 )
 """
 ARTIST_SUMMARY = """SELECT c.artist_id AS id, min(c.name) AS name,
@@ -19,7 +20,7 @@ ARTIST_SUMMARY = """SELECT c.artist_id AS id, min(c.name) AS name,
     sum(t.duration_ms) AS duration_ms,
     COALESCE(min(CASE WHEN t.has_cover THEN t.id END), min(t.id)) AS cover_track_id
     FROM (SELECT artist_id, track_id, min(name) AS name, min(name_sort) AS name_sort,
-          min(name_group) AS name_group FROM artist_credits
+          min(name_group) AS name_group, min(normalized) AS normalized FROM artist_credits
           GROUP BY artist_id, track_id) c JOIN tracks t ON t.id = c.track_id
 """
 

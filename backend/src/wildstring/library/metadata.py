@@ -37,6 +37,14 @@ class Metadata:
     details: dict = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class ImportObservation:
+    metadata: Metadata
+    sha256: str
+    fingerprint: tuple[int, int, int, int]
+    ctime_ns: int
+
+
 def normalize(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 

@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+from contextlib import contextmanager
 from email.utils import formatdate
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from fastapi import HTTPException, Request
 from starlette.responses import Response, StreamingResponse
 
 from wildstring.library.scanner import open_source
+
+MAX_RANGE_BUFFER = 256 * 1024
 
 MEDIA_TYPES = {
     "mp3": "audio/mpeg",
@@ -55,7 +58,8 @@ class AudioResponse(Response):
         self.request = request
         self.output_headers = headers or {}
 
-    async def __call__(self, scope, receive, send):
+    @contextmanager
+    def open_audio(self):
         try:
             with open_source(self.root, Path(self.record["path"])) as source:
                 info = os.fstat(source.fileno())
@@ -64,7 +68,7 @@ class AudioResponse(Response):
                     expected_mtime is not None and info.st_mtime_ns != expected_mtime
                 ):
                     raise HTTPException(409, "file_changed_rescan_required")
-                await self.send_audio(source, info, scope, receive, send)
+                yield source, info
         except (FileNotFoundError, NotADirectoryError) as error:
             raise HTTPException(404, "audio_not_found") from error
         except OSError as error:
@@ -73,11 +77,28 @@ class AudioResponse(Response):
                 raise
             raise HTTPException(409, "audio_unavailable") from error
 
-    async def send_audio(self, source, info, scope, receive, send):
+    async def __call__(self, scope, receive, send):
+        with self.open_audio() as (source, info):
+            await self.send_audio(source, info, scope, receive, send)
+
+    def with_small_range(self):
+        """Read a short range in the synchronous route's existing worker thread."""
+        if self.request.method != "GET" or "if-range" in self.request.headers:
+            return self
+        try:
+            selected = byte_range(self.request.headers.get("range"), self.record["size_bytes"])
+        except ValueError:
+            return self
+        if selected is None or selected[1] - selected[0] + 1 > MAX_RANGE_BUFFER:
+            return self
+        with self.open_audio() as (source, info):
+            return self.read_range(source, selected, info.st_size, self.audio_headers(info))
+
+    def audio_headers(self, info):
         stamp = f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}"
         etag = f'"{hashlib.sha256(stamp.encode()).hexdigest()}"'
         modified = formatdate(info.st_mtime, usegmt=True)
-        headers = {
+        return {
             "Accept-Ranges": "bytes",
             "ETag": etag,
             "Last-Modified": modified,
@@ -85,6 +106,22 @@ class AudioResponse(Response):
             "X-Content-Type-Options": "nosniff",
             **self.output_headers,
         }
+
+    def read_range(self, source, selected, size, headers):
+        start, end = selected
+        length = end - start + 1
+        source.seek(start)
+        data = source.read(length)
+        if len(data) != length:
+            raise OSError("Audio changed while streaming")
+        headers["Content-Length"] = str(length)
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        return Response(
+            data, status_code=206, headers=headers, media_type=MEDIA_TYPES[self.record["format"]]
+        )
+
+    async def send_audio(self, source, info, scope, receive, send):
+        headers = self.audio_headers(info)
         requested = self.request.headers.get("range") if self.request.method == "GET" else None
         if self.request.headers.get("if-range", headers["ETag"]) not in {
             headers["ETag"],
@@ -104,13 +141,19 @@ class AudioResponse(Response):
             headers["Content-Range"] = f"bytes {start}-{end}/{info.st_size}"
         if self.request.method == "HEAD":
             response = Response(headers=headers, media_type=MEDIA_TYPES[self.record["format"]])
+        elif selected is not None and length <= MAX_RANGE_BUFFER:
+            response = await anyio.to_thread.run_sync(
+                self.read_range, source, selected, info.st_size, headers
+            )
         else:
             source.seek(start)
 
             async def chunks():
                 remaining = length
                 while remaining:
-                    chunk = await anyio.to_thread.run_sync(source.read, min(256 * 1024, remaining))
+                    chunk = await anyio.to_thread.run_sync(
+                        source.read, min(MAX_RANGE_BUFFER, remaining)
+                    )
                     if not chunk:
                         raise OSError("Audio changed while streaming")
                     remaining -= len(chunk)
