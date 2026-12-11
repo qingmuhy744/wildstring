@@ -61,7 +61,7 @@ def test_schema_74_backfills_only_tagged_tracks(settings, rich_library):
     database.initialize()
     database.initialize()
     with database.connect() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 74
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         values = dict(connection.execute("SELECT id, search_text FROM tracks"))
         assert values == {
             rich[
@@ -211,7 +211,19 @@ def test_smart_year_rules_guard_old_values(settings, rich_library, field, column
             "UPDATE tracks SET extra=json_set(extra, ?, '2000-12') WHERE id=?",
             (f"$.{column}", track["id"]),
         )
-        for index, bad in enumerate((None, "", "text", "202", "2000oops", "0000", "2000-XX")):
+        invalid_dates = (
+            None,
+            "",
+            "text",
+            "202",
+            "2000oops",
+            "0000",
+            "2000-XX",
+            "2023-02-29",
+            "2024-13",
+            2024,
+        )
+        for index, bad in enumerate(invalid_dates):
             title = f"invalid-{index}"
             connection.execute(
                 """INSERT INTO tracks (
@@ -228,8 +240,12 @@ def test_smart_year_rules_guard_old_values(settings, rich_library, field, column
         ("lt", 2001, 1),
         ("is", 2000, 1),
         ("gt", 2000, 0),
-        ("isNot", 2000, 8),
-        ("inTheRange", [1, 2000], 1),
+        ("is", 2023, 0),
+        ("is", 2024, 0),
+        ("isNot", 2000, 11),
+        ("isNot", 2023, 12),
+        ("isNot", 2024, 12),
+        ("inTheRange", [1, 9999], 1),
     ]:
         playlist = create_playlist(api, operator, {"all": [{operator: {field: value}}]})
         assert playlist["track_count"] == count

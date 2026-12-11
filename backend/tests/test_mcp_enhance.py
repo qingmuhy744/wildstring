@@ -1099,6 +1099,7 @@ def test_cover_reuse_same_album_preview_apply_and_revert(
         )
         assert draft["status"] == "pending"
         assert draft["preview_digest"]
+        assert draft["track_count"] == 2
         assert "payload" not in draft and "before" not in draft
         full_draft = result(api, token, "get_draft", {"draft_id": draft["id"]})
         assert full_draft["before"]["provider"] == "album_track"
@@ -1110,6 +1111,33 @@ def test_cover_reuse_same_album_preview_apply_and_revert(
         ]
         preview = api.get(BASE + f"/drafts/{draft['id']}/cover-preview", headers=HEADERS)
         assert preview.status_code == 200 and preview.headers["content-type"] == "image/jpeg"
+
+        combined = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata_batch",
+                "title": "Combined metadata and cover",
+                "payload": {
+                    "cover_draft_id": draft["id"],
+                    "items": [
+                        {
+                            "track_id": track["id"],
+                            "metadata_version": 1,
+                            "overrides": {"tags": ["label"]},
+                        }
+                        for track in (r1, r2)
+                    ],
+                },
+            },
+        )
+        assert combined["status"] == "pending" and combined["track_count"] == 3
+        listed = result(api, token, "list_drafts", {"status": "pending"})["items"]
+        assert {item["id"]: item["track_count"] for item in listed} == {
+            draft["id"]: 2,
+            combined["id"]: 3,
+        }
 
         # If source track cover is replaced before apply, apply must fail with 409 cover_candidate_changed
         with library_context("admin", lib1_id):
@@ -1417,6 +1445,9 @@ def test_draft_write_tools_return_compact_summary_by_default_and_preserve_opt_ou
     book_src.mkdir(parents=True)
     fixture_mp3 = Path(__file__).parents[2] / "tests/fixtures/audio/playback.mp3"
     shutil.copyfile(fixture_mp3, book_src / "01.mp3")
+    sequel_src = book_src.with_name("Sequel")
+    sequel_src.mkdir()
+    shutil.copyfile(fixture_mp3, sequel_src / "01.mp3")
 
     with authenticated_client(settings) as api:
         token = create_token(
@@ -1459,10 +1490,13 @@ def test_draft_write_tools_return_compact_summary_by_default_and_preserve_opt_ou
         compact_pending = pending_rpc["structuredContent"]["result"]
         assert compact_pending["status"] == "pending"
         assert compact_pending["preview_digest"]
+        assert compact_pending["track_count"] == 2 and compact_pending["result"] is None
         assert "payload" not in compact_pending
         assert "before" not in compact_pending
         assert "evidence" not in compact_pending
         assert len(json.dumps(compact_pending, ensure_ascii=False)) < 600
+        listed = result(api, token, "list_drafts", {"status": "pending"})["items"][0]
+        assert listed["id"] == compact_pending["id"] and listed["track_count"] == 2
 
         # Non-boolean summary is rejected cleanly (422).
         assert (
@@ -1538,6 +1572,13 @@ def test_draft_write_tools_return_compact_summary_by_default_and_preserve_opt_ou
         rest_draft = rest_created.json()
         assert rest_draft["payload"]["name"] == "REST Mix"
         assert rest_draft["before"] == {}
+        with api.app.state.agent_platform.database.connect() as db:
+            row = db.execute(
+                "SELECT creation_key, creation_fingerprint FROM agent_drafts WHERE id=?",
+                (rest_draft["id"],),
+            ).fetchone()
+            assert row["creation_key"] is None
+            assert len(row["creation_fingerprint"]) == 64
 
         # apply_draft compact default + idempotent replay vs summary=False
         assert (
@@ -1647,7 +1688,7 @@ def test_draft_write_tools_return_compact_summary_by_default_and_preserve_opt_ou
             api.post(f"/api/v1/book-libraries/{lib['id']}/scan", headers=MULTI_HEADERS).status_code
             == 200
         )
-        book = api.get("/api/v1/books").json()["items"][0]
+        book, sequel = api.get("/api/v1/books").json()["items"]
         detail = result(api, token, "get_book_detail", {"book_id": book["id"]})
         assert (
             tool(
@@ -1702,6 +1743,43 @@ def test_draft_write_tools_return_compact_summary_by_default_and_preserve_opt_ou
         )
         assert book_full["payload"]["metadata"]["series_name"] == "Series B"
         assert "metadata" in book_full["before"]
+
+        sequel_detail = result(api, token, "get_book_detail", {"book_id": sequel["id"]})
+        batch_args = {
+            "kind": "book_curation_batch",
+            "title": "Align the series",
+            "idempotency_key": "compact-book-batch",
+            "payload": {
+                "items": [
+                    {
+                        "book_id": item["id"],
+                        "state_digest": current["state_digest"],
+                        "metadata": {"series_name": "Series A"},
+                    }
+                    for item, current in ((book, detail), (sequel, sequel_detail))
+                ]
+            },
+        }
+        batch_rpc = rpc(
+            api, bearer, "tools/call", {"name": "create_draft", "arguments": batch_args}
+        ).json()["result"]
+        assert not batch_rpc.get("isError"), batch_rpc
+        batch = batch_rpc["structuredContent"]["result"]
+        assert batch["status"] == "pending" and batch["result"] is None
+        assert batch["preview_digest"] and batch["book_count"] == 2
+        assert "payload" not in batch and "before" not in batch and "evidence" not in batch
+        batch_full = result(api, token, "create_draft", batch_args | {"summary": False})
+        assert batch_full["id"] == batch["id"]
+        assert [item["book_id"] for item in batch_full["payload"]["items"]] == [
+            book["id"],
+            sequel["id"],
+        ]
+        listed_batch = next(
+            item
+            for item in result(api, token, "list_drafts", {"status": "pending"})["items"]
+            if item["id"] == batch["id"]
+        )
+        assert listed_batch["book_count"] == 2 and listed_batch["result"] is None
 
 
 def test_metadata_batch_shared_overrides_expansion_precedence_and_revert(
@@ -2134,6 +2212,7 @@ def test_schema_hides_cover_snapshot_structured_issues_annotations_and_mcp_rever
 
         # 2. Accurate destructiveHint annotations in tools/list.
         for destructive_name in (
+            "create_draft",
             "apply_draft",
             "reject_draft",
             "revert_draft",
@@ -2143,15 +2222,16 @@ def test_schema_hides_cover_snapshot_structured_issues_annotations_and_mcp_rever
             "set_gain_settings",
             "adjust_gain",
             "set_import_settings",
+            "discover_imports",
             "set_lyric_scan_settings",
             "control_lyric_scan",
+            "resume_task",
         ):
             assert tools_by_name[destructive_name]["annotations"]["destructiveHint"] is True, (
                 destructive_name
             )
         for non_destructive_name in (
             "get_track",
-            "create_draft",
             "submit_inspection",
             "test_external_services",
         ):
@@ -2319,9 +2399,11 @@ def test_create_draft_idempotency_key_migration_retry_and_conflict(
 
     monkeypatch.setattr(Providers, "start", lambda self: None)
     monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
-    seed_test_music_library(settings, default_access=True, with_source=True)
+    library_id = seed_test_music_library(settings, default_access=True, with_source=True)
     music(settings, "idem-1.flac", ["Singer"], ["Singer"], album="Idem Album", number=1)
     scan_library(settings)
+    other_settings = settings.model_copy(update={"library_dir": tmp_path / "other-library"})
+    other_library_id = seed_test_music_library(other_settings, with_source=False)
 
     with authenticated_client(settings) as api:
         full_tok = create_token(
@@ -2339,22 +2421,56 @@ def test_create_draft_idempotency_key_migration_retry_and_conflict(
             "summary": False,
         }
         pl1 = result(api, full_tok, "create_draft", pl_args)
-        pl2 = result(api, full_tok, "create_draft", pl_args)
+        pl2 = result(
+            api,
+            full_tok,
+            "create_draft",
+            pl_args
+            | {
+                "library_id": library_id,
+                "summary": True,
+                "evidence": [{"source": "User", "summary": "Different request evidence"}],
+                "payload": dict(reversed(list(pl_args["payload"].items()))),
+            },
+        )
         assert pl1["status"] == "pending"
         assert pl2["id"] == pl1["id"]
-        assert "creation_key" not in pl1
-        assert "creation_key" not in result(api, full_tok, "get_draft", {"draft_id": pl1["id"]})
+        assert "payload" not in pl2 and pl2["track_count"] == 1
+        assert not {"creation_key", "creation_fingerprint"} & pl1.keys()
+        fetched = result(api, full_tok, "get_draft", {"draft_id": pl1["id"]})
+        assert not {"creation_key", "creation_fingerprint"} & fetched.keys()
         assert all(
-            "creation_key" not in item
-            for item in result(api, full_tok, "list_drafts", {"limit": 10})["items"]
+            not {"creation_key", "creation_fingerprint"} & item.keys()
+            for item in result(api, full_tok, "list_drafts", {"summary": False})["items"]
         )
+
+        edited = api.patch(
+            f"{BASE}/drafts/{pl1['id']}",
+            headers=HEADERS,
+            json={
+                "version": pl1["version"],
+                "title": "Renamed",
+                "payload": {
+                    "name": "Edited mix",
+                    "track_ids": [track["id"]],
+                },
+            },
+        )
+        assert edited.is_success, edited.text
+        retried = result(api, full_tok, "create_draft", pl_args)
+        assert retried == edited.json()
+
+        for changed_payload in (edited.json()["payload"], pl_args["payload"] | {"track_ids": []}):
+            conflict = tool(api, full_tok, "create_draft", pl_args | {"payload": changed_payload})
+            assert conflict.status_code == 409
+            assert conflict.json() == {"detail": "draft_idempotency_conflict"}
 
         # Approving and applying with an independent idempotency_key works cleanly.
         assert (
             api.post(
                 f"{BASE}/drafts/{pl1['id']}/approve",
                 headers=HEADERS,
-                json={"version": pl1["version"]},
+                json={"version": retried["version"]},
             ).status_code
             == 200
         )
@@ -2364,7 +2480,7 @@ def test_create_draft_idempotency_key_migration_retry_and_conflict(
             "apply_draft",
             {
                 "draft_id": pl1["id"],
-                "version": pl1["version"],
+                "version": retried["version"],
                 "idempotency_key": "apply-pl-after-create-1",
             },
         )
@@ -2422,3 +2538,36 @@ def test_create_draft_idempotency_key_migration_retry_and_conflict(
         m2 = result(api, full_tok, "create_draft", meta_args)
         assert m2["id"] == m1["id"]
         assert m2["status"] == "applied"
+
+        # Pre-75 rows allow exact retries against the unedited stored payload.
+        legacy_args = pl_args | {"idempotency_key": "legacy-playlist-key"}
+        legacy = result(api, full_tok, "create_draft", legacy_args)
+        with api.app.state.agent_platform.database.connect(write=True) as db:
+            db.execute(
+                "UPDATE agent_drafts SET creation_fingerprint=NULL WHERE id=?", (legacy["id"],)
+            )
+        assert result(api, full_tok, "create_draft", legacy_args)["id"] == legacy["id"]
+        conflict = tool(
+            api,
+            full_tok,
+            "create_draft",
+            legacy_args | {"payload": legacy_args["payload"] | {"track_ids": []}},
+        )
+        assert conflict.status_code == 409 and conflict.json() == {
+            "detail": "draft_idempotency_conflict"
+        }
+
+        scoped_args = pl_args | {
+            "library_id": library_id,
+            "idempotency_key": "scope-playlist-key",
+            "payload": {"name": "Scoped empty mix", "track_ids": []},
+        }
+        scoped = result(api, full_tok, "create_draft", scoped_args)
+        implicit_scope = {key: value for key, value in scoped_args.items() if key != "library_id"}
+        assert result(api, full_tok, "create_draft", implicit_scope)["id"] == scoped["id"]
+        conflict = tool(
+            api, full_tok, "create_draft", scoped_args | {"library_id": other_library_id}
+        )
+        assert conflict.status_code == 409 and conflict.json() == {
+            "detail": "draft_idempotency_conflict"
+        }

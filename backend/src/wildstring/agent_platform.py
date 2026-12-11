@@ -48,6 +48,7 @@ BOOK_DRAFTS = {"book_curation", "book_curation_batch", "book_rule"}
 PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch", "lyrics_batch"} | BOOK_DRAFTS)
 DESTRUCTIVE_TOOLS = frozenset(
     {
+        "create_draft",
         "apply_draft",
         "reject_draft",
         "revert_draft",
@@ -57,8 +58,10 @@ DESTRUCTIVE_TOOLS = frozenset(
         "set_gain_settings",
         "adjust_gain",
         "set_import_settings",
+        "discover_imports",
         "set_lyric_scan_settings",
         "control_lyric_scan",
+        "resume_task",
     }
 )
 
@@ -711,23 +714,29 @@ class Core:
             "overrides": body.overrides.model_dump(exclude_unset=True),
         }, record["effective"]
 
-    def _existing_creation_draft(self, actor, body, connection):
-        if not body.idempotency_key:
-            return None
+    @staticmethod
+    def _creation_fingerprint(kind, library_id, title, payload):
+        return digest(
+            json.dumps([kind, library_id, title, payload], sort_keys=True, separators=(",", ":"))
+        )
+
+    def _existing_creation_draft(self, actor, creation_key, fingerprint, connection):
         row = connection.execute(
             "SELECT * FROM agent_drafts WHERE user_id=? AND creation_key=?",
-            (actor.user_id, body.idempotency_key),
+            (actor.user_id, creation_key),
         ).fetchone()
         if row is None:
             return None
-        if row["kind"] != body.kind or row["title"] != body.title:
-            raise HTTPException(409, "draft_idempotency_conflict")
-        if body.kind not in BOOK_DRAFTS | {"playlist"} and row["library_id"] != self.library_id:
-            raise HTTPException(409, "draft_idempotency_conflict")
-        if body.kind == "book_curation":
-            if json.loads(row["payload"]).get("book_id") != body.payload.get("book_id"):
-                raise HTTPException(409, "draft_idempotency_conflict")
-        elif body.kind == "book_rule" and row["library_id"] != body.payload.get("library_id"):
+        existing = row["creation_fingerprint"]
+        # Older rows contain only the normalized draft, which may have been edited.
+        if existing is None and row["version"] == 1:
+            existing = self._creation_fingerprint(
+                row["kind"],
+                None if row["kind"] in BOOK_DRAFTS else row["library_id"],
+                row["title"],
+                json.loads(row["payload"]),
+            )
+        if existing != fingerprint:
             raise HTTPException(409, "draft_idempotency_conflict")
         return self.draft(actor, row["id"], connection)
 
@@ -745,9 +754,14 @@ class Core:
     ):
         actor.require("drafts:write")
         creation_key = body.idempotency_key
+        # Book targets already live in the payload and are independent of music-library scope.
+        library_id = None if body.kind in BOOK_DRAFTS else self.library_id
+        fingerprint = self._creation_fingerprint(body.kind, library_id, body.title, body.payload)
         if creation_key:
             with self.database.connect() as connection:
-                existing = self._existing_creation_draft(actor, body, connection)
+                existing = self._existing_creation_draft(
+                    actor, creation_key, fingerprint, connection
+                )
                 if existing is not None:
                     return existing
         if body.kind == "cover" and set(body.payload) - {
@@ -764,7 +778,8 @@ class Core:
         from wildstring.diagnostics import trace_id as current_trace
 
         identity, trace_id = uuid4().hex, trace_id or current_trace()
-        library_id = before["library_id"] if body.kind in BOOK_DRAFTS else self.library_id
+        if body.kind in BOOK_DRAFTS:
+            library_id = before["library_id"]
         if body.kind not in BOOK_DRAFTS | {"playlist"} and library_id is None:
             raise HTTPException(409, "music_library_required")
         with self.database.connect(write=True) as connection:
@@ -778,7 +793,7 @@ class Core:
                     raise HTTPException(409, "book_rule_preview_stale")
             try:
                 connection.execute(
-                    "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,idempotency_key,creation_key,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,idempotency_key,creation_key,creation_fingerprint,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         identity,
                         actor.user_id,
@@ -793,13 +808,16 @@ class Core:
                         trace_id,
                         application_key,
                         creation_key,
+                        fingerprint,
                         "preview" if cover_preview else "pending",
                     ),
                 )
             except sqlite3.IntegrityError:
                 connection.rollback()
                 if creation_key:
-                    existing = self._existing_creation_draft(actor, body, connection)
+                    existing = self._existing_creation_draft(
+                        actor, creation_key, fingerprint, connection
+                    )
                     if existing is not None:
                         return existing
                 raise
@@ -855,6 +873,7 @@ class Core:
                 "revert_values",
                 "idempotency_key",
                 "creation_key",
+                "creation_fingerprint",
             }
         }
         for key in ("payload", "evidence", "result"):
@@ -952,6 +971,20 @@ class Core:
         }
         if "preview_digest" in draft:
             summary["preview_digest"] = draft["preview_digest"]
+        if draft["status"] in {"pending", "approved"}:
+            kind, payload = draft["kind"], draft["payload"]
+            if kind == "metadata_batch" and "cover" in draft["before"]:
+                metadata_ids = {item["track_id"] for item in payload["items"]}
+                cover_ids = {item["track_id"] for item in draft["before"]["cover"]["items"]}
+                summary["track_count"] = len(metadata_ids | cover_ids)
+            elif kind in {"metadata_batch", "lyrics_batch"}:
+                summary["track_count"] = len(payload["items"])
+            elif kind == "cover" and "targets" in payload:
+                summary["track_count"] = len(payload["targets"])
+            elif kind == "playlist" and "track_ids" in payload:
+                summary["track_count"] = len(payload["track_ids"])
+            elif kind == "book_curation_batch":
+                summary["book_count"] = len(payload["items"])
         return summary
 
     @staticmethod
@@ -963,7 +996,7 @@ class Core:
             else ("revert_values" in keys and bool(row["revert_values"]))
         )
         revert_applied_at = row["revert_applied_at"] if "revert_applied_at" in keys else None
-        return {
+        summary = {
             "id": row["id"],
             "kind": row["kind"],
             "title": row["title"],
@@ -987,6 +1020,10 @@ class Core:
             ),
             "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
+        for count in ("track_count", "book_count"):
+            if row[count] is not None:
+                summary[count] = row[count]
+        return summary
 
     def drafts(self, actor, limit=50, offset=0, status=None, *, summary=False):
         from wildstring.library.scope import current_library, visible_libraries
@@ -1024,7 +1061,22 @@ class Core:
         columns = (
             "id,kind,title,status,version,approved_version,created_at,updated_at,"
             "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot,"
-            "json_extract(revert_values,'$.applied_at') AS revert_applied_at"
+            "json_extract(revert_values,'$.applied_at') AS revert_applied_at,"
+            """CASE WHEN status IN ('pending','approved') THEN
+                CASE
+                  WHEN kind='metadata_batch' AND json_type(before_values,'$.cover.items')='array'
+                  THEN (SELECT count(*) FROM (
+                      SELECT json_extract(value,'$.track_id') FROM json_each(payload,'$.items')
+                      UNION
+                      SELECT json_extract(value,'$.track_id') FROM json_each(before_values,'$.cover.items')
+                  ))
+                  WHEN kind IN ('metadata_batch','lyrics_batch') THEN json_array_length(payload,'$.items')
+                  WHEN kind='cover' THEN json_array_length(payload,'$.targets')
+                  WHEN kind='playlist' THEN json_array_length(payload,'$.track_ids')
+                END
+            END AS track_count,
+            CASE WHEN status IN ('pending','approved') AND kind='book_curation_batch'
+                 THEN json_array_length(payload,'$.items') END AS book_count"""
             if summary
             else "*"
         )
@@ -1437,8 +1489,15 @@ class Core:
         )
         return {"playlist_id": identity}
 
-    def execute_tool(self, actor, name, arguments, *, refreshed=False):
-        if not refreshed:
+    def execute_tool(self, actor, name, arguments, *, request_authenticated=False):
+        tool = tool_definition(name) if request_authenticated else None
+        # Personal-library reads can initialize favorites. Network tools can fetch or cache data.
+        if (
+            tool is None
+            or not tool["read_only"]
+            or name in NETWORK_TOOLS
+            or name == "get_personal_library"
+        ):
             actor = self.refresh_actor(actor)
         from wildstring.library.scope import actor_library_scope
 

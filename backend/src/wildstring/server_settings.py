@@ -8,6 +8,7 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.responses import JSONResponse
+from starlette.websockets import WebSocket
 
 
 def migrate(connection):
@@ -95,6 +96,7 @@ class ServerSettings:
         )
         def update(body: ServerUpdate):
             changes = body.model_dump(exclude_unset=True)
+            revoked_sessions = False
             # Validate inheritance before clearing a working DB override.
             for key, value in changes.items():
                 if value is None and key == "name":
@@ -112,7 +114,9 @@ class ServerSettings:
                 if "connection_policy" in changes and previous != changes["connection_policy"]:
                     # Revoking HTTP/legacy sessions is permanent, including after reverting
                     # to mixed. HTTPS sessions stay usable with the new policy.
-                    connection.execute("DELETE FROM sessions WHERE transport!='https'")
+                    revoked_sessions = bool(
+                        connection.execute("DELETE FROM sessions WHERE transport!='https'").rowcount
+                    )
                 for key, value in changes.items():
                     statement = (
                         "UPDATE server_settings SET name=? WHERE id=1"
@@ -120,6 +124,8 @@ class ServerSettings:
                         else "UPDATE server_settings SET connection_policy=? WHERE id=1"
                     )
                     connection.execute(statement, (value,))
+            if revoked_sessions:
+                auth.sessions_changed()
             return self.read()
 
         return router
@@ -128,20 +134,32 @@ class ServerSettings:
 def connection_policy_applies(path):
     return (
         path.startswith("/api/v1/")
+        or path == "/api/cast/ws"
         or path.rstrip("/") == "/mcp"
         or path == "/oauth"
         or path.startswith("/oauth/")
     )
 
 
+async def reject_connection(scope, receive, send, detail, status_code, headers=None):
+    if scope["type"] == "websocket":
+        await WebSocket(scope, receive, send).close(code=1008)
+    else:
+        await JSONResponse({"detail": detail}, status_code=status_code, headers=headers)(
+            scope, receive, send
+        )
+
+
 class ConnectionSecurity:
-    """Enforce policy for cookie APIs and Bearer MCP, before either authenticates."""
+    """Enforce transport policy before API or Cast authentication."""
 
     def __init__(self, app, server_settings):
         self.app, self.server_settings = app, server_settings
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not connection_policy_applies(scope["path"]):
+        if scope["type"] not in {"http", "websocket"} or not connection_policy_applies(
+            scope["path"]
+        ):
             await self.app(scope, receive, send)
             return
         try:
@@ -153,16 +171,15 @@ class ConnectionSecurity:
             else:
                 settings = await anyio.to_thread.run_sync(self.server_settings.read)
         except (sqlite3.Error, OSError):
-            await JSONResponse({"detail": "server_settings_unavailable"}, status_code=503)(
-                scope, receive, send
-            )
+            await reject_connection(scope, receive, send, "server_settings_unavailable", 503)
             return
         scope.setdefault("state", {})["connection_policy"] = settings["connection_policy"]
+        secure_scheme = "wss" if scope["type"] == "websocket" else "https"
         if (
             settings["connection_policy"] == "https_only"
-            and scope["scheme"] != "https"
+            and scope["scheme"] != secure_scheme
             and scope["path"] != "/api/v1/server"
         ):
-            await JSONResponse({"detail": "https_required"}, status_code=403)(scope, receive, send)
+            await reject_connection(scope, receive, send, "https_required", 403)
             return
         await self.app(scope, receive, send)

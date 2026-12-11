@@ -342,7 +342,7 @@ fn run_rtp_pacing_loop(
     max_encode_us: Arc<AtomicU64>,
 ) {
     let mut encoder = create_alac_encoder();
-    let cipher = AudioCipher::new(stream_key);
+    let mut cipher = AudioCipher::new(stream_key);
     let packet_interval = Duration::from_nanos(
         ((FRAMES_PER_PACKET as u64) * 1_000_000_000) / (TARGET_SAMPLE_RATE as u64),
     );
@@ -422,23 +422,9 @@ fn run_rtp_pacing_loop(
             last_sync_rtp = rtp_ts;
         }
 
-        if let Ok((ciphertext, nonce_8, tag_16)) =
-            cipher.encrypt_with_seq(&encoded, rtp_ts, 0, sequence)
+        if let Ok(wire) =
+            build_rtp_audio_packet(&mut cipher, &encoded, sequence, rtp_ts, first_audio)
         {
-            let mut wire = Vec::with_capacity(12 + ciphertext.len() + 24);
-            wire.push(0x80);
-            wire.push(if first_audio {
-                0x80 | RTP_PAYLOAD_AUDIO
-            } else {
-                RTP_PAYLOAD_AUDIO
-            });
-            wire.extend_from_slice(&sequence.to_be_bytes());
-            wire.extend_from_slice(&rtp_ts.to_be_bytes());
-            wire.extend_from_slice(&0u32.to_be_bytes());
-            wire.extend_from_slice(&ciphertext);
-            wire.extend_from_slice(&tag_16);
-            wire.extend_from_slice(&nonce_8);
-
             let _ = data_socket.send_to(&wire, data_dest);
             history[sequence as usize % PACKET_HISTORY_SIZE] = Some(wire);
         }
@@ -452,6 +438,27 @@ fn run_rtp_pacing_loop(
             + (sent_total * FRAMES_PER_PACKET as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
         position_ms.store(played_ms, Ordering::Release);
     }
+}
+
+fn build_rtp_audio_packet(
+    cipher: &mut AudioCipher,
+    encoded: &[u8],
+    sequence: u16,
+    timestamp: u32,
+    marker: bool,
+) -> Result<Vec<u8>, AirPlayError> {
+    let ssrc = 0u32;
+    let (ciphertext, nonce, tag) = cipher.encrypt_packet(encoded, timestamp, ssrc)?;
+    let mut wire = Vec::with_capacity(12 + ciphertext.len() + 24);
+    wire.push(0x80);
+    wire.push((u8::from(marker) << 7) | RTP_PAYLOAD_AUDIO);
+    wire.extend_from_slice(&sequence.to_be_bytes());
+    wire.extend_from_slice(&timestamp.to_be_bytes());
+    wire.extend_from_slice(&ssrc.to_be_bytes());
+    wire.extend_from_slice(&ciphertext);
+    wire.extend_from_slice(&tag);
+    wire.extend_from_slice(&nonce);
+    Ok(wire)
 }
 
 fn p_fetch_max(target: &AtomicU64, value: u64) {
@@ -800,6 +807,55 @@ where
     } else {
         for i in 0..frames {
             out.push((get(0, i), get(1, i)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chacha20poly1305::{
+        aead::{Aead, KeyInit, Payload},
+        ChaCha20Poly1305,
+    };
+
+    use super::*;
+
+    #[test]
+    fn rtp_audio_nonce_keeps_increasing_across_sequence_wrap() {
+        let key = [0x7a; 32];
+        let mut sender = AudioCipher::new(key);
+        let receiver = ChaCha20Poly1305::new(&key.into());
+        let mut sequence = u16::MAX - 1;
+        let mut timestamp = u32::MAX - FRAMES_PER_PACKET;
+        for counter in 0u64..65_537 {
+            let audio = counter.to_be_bytes();
+            let packet =
+                build_rtp_audio_packet(&mut sender, &audio, sequence, timestamp, counter == 0)
+                    .unwrap();
+            assert_eq!(packet[0], 0x80);
+            assert_eq!(packet[1] & 0x7f, RTP_PAYLOAD_AUDIO);
+            assert_eq!(packet[1] >> 7, u8::from(counter == 0));
+            assert_eq!(packet[2..4], sequence.to_be_bytes());
+            assert_eq!(packet[4..8], timestamp.to_be_bytes());
+            assert_eq!(packet[8..12], [0; 4]);
+
+            let trailer_offset = packet.len() - 8;
+            let trailer = &packet[trailer_offset..];
+            assert_eq!(trailer, &counter.to_le_bytes());
+            let mut nonce = [0; 12];
+            nonce[4..].copy_from_slice(trailer);
+            let recovered = receiver
+                .decrypt(
+                    &nonce.into(),
+                    Payload {
+                        msg: &packet[12..trailer_offset],
+                        aad: &packet[4..12],
+                    },
+                )
+                .unwrap();
+            assert_eq!(recovered, audio);
+            sequence = sequence.wrapping_add(1);
+            timestamp = timestamp.wrapping_add(FRAMES_PER_PACKET);
         }
     }
 }

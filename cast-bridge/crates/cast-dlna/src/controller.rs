@@ -3,9 +3,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use cast_core::proxy::ProxyTrack;
 use cast_core::{
     BoundedAudioCache, CastDevice, CommandAction, CommandHandler, LanProxy, NodeMessage,
-    PlaybackState, ProxySession, QueueTrack, ServerCommand, WildStringClient,
+    PlaybackState, QueueTrack, ServerCommand, WildStringClient,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -13,12 +14,22 @@ use crate::description::{dlna_features_for_mime, DlnaDevice};
 use crate::didl::DidlMetadata;
 use crate::soap::{DlnaClient, TransportState};
 
-#[derive(Debug)]
+struct TrackSession {
+    proxy: Arc<LanProxy>,
+    token: String,
+}
+
+impl Drop for TrackSession {
+    fn drop(&mut self) {
+        self.proxy.revoke_session(&self.token);
+    }
+}
+
 struct DevicePlaybackSession {
     queue: Vec<QueueTrack>,
     current_index: usize,
-    preloaded_next_index: Option<usize>,
-    active_tokens: Vec<String>,
+    current_track: Option<TrackSession>,
+    preloaded_next: Option<(usize, TrackSession)>,
     last_transport: Option<TransportState>,
     paused_by_controller: bool,
     state: PlaybackState,
@@ -34,8 +45,8 @@ impl DevicePlaybackSession {
         Self {
             queue: Vec::new(),
             current_index: 0,
-            preloaded_next_index: None,
-            active_tokens: Vec::new(),
+            current_track: None,
+            preloaded_next: None,
             last_transport: None,
             paused_by_controller: false,
             state: PlaybackState::Stopped,
@@ -268,10 +279,8 @@ impl DlnaPlaybackController {
                 let sess = guard
                     .entry(cmd.device_id.clone())
                     .or_insert_with(DevicePlaybackSession::new_stopped);
-                for tok in sess.active_tokens.drain(..) {
-                    self.proxy.revoke_session(&tok);
-                }
-                sess.preloaded_next_index = None;
+                sess.current_track = None;
+                sess.preloaded_next = None;
                 sess.paused_by_controller = false;
                 sess.state = PlaybackState::Stopped;
                 sess.last_transport = Some(TransportState::Stopped);
@@ -300,7 +309,7 @@ impl DlnaPlaybackController {
             .as_ref()
             .ok_or_else(|| "server upstream client is not configured".to_string())?;
 
-        let (primary_token, primary_meta) = self.stage_track(upstream, &track).await?;
+        let (primary, primary_meta) = self.stage_track(upstream, &track).await?;
 
         self.dlna
             .set_av_transport_uri(&device.av_transport_control_url, &primary_meta)
@@ -320,22 +329,19 @@ impl DlnaPlaybackController {
             }
         }
 
-        let mut tokens = vec![primary_token];
-        let mut preloaded_next_index = None;
+        let mut preloaded_next = None;
         let skip_next_uri = self.next_uri_unsupported.lock().await.contains(device_id);
         if !skip_next_uri {
             if let Some(next_track) = queue.get(index + 1) {
-                if let Ok((next_tok, next_meta)) = self.stage_track(upstream, next_track).await {
+                if let Ok((next, next_meta)) = self.stage_track(upstream, next_track).await {
                     if self
                         .dlna
                         .set_next_av_transport_uri(&device.av_transport_control_url, &next_meta)
                         .await
                         .is_ok()
                     {
-                        preloaded_next_index = Some(index + 1);
-                        tokens.push(next_tok);
+                        preloaded_next = Some((index + 1, next));
                     } else {
-                        self.proxy.revoke_session(&next_tok);
                         self.next_uri_unsupported
                             .lock()
                             .await
@@ -350,13 +356,10 @@ impl DlnaPlaybackController {
         let sess = guard
             .entry(device_id.to_string())
             .or_insert_with(DevicePlaybackSession::new_stopped);
-        for old_tok in sess.active_tokens.drain(..) {
-            self.proxy.revoke_session(&old_tok);
-        }
-        sess.active_tokens = tokens;
+        sess.current_track = Some(primary);
         sess.queue = queue;
         sess.current_index = index;
-        sess.preloaded_next_index = preloaded_next_index;
+        sess.preloaded_next = preloaded_next;
         sess.paused_by_controller = false;
         sess.state = PlaybackState::Playing;
         sess.last_transport = Some(TransportState::Playing);
@@ -371,17 +374,15 @@ impl DlnaPlaybackController {
         &self,
         upstream: &WildStringClient,
         track: &QueueTrack,
-    ) -> Result<(String, DidlMetadata), String> {
-        let cache_key = format!("track:{}", track.track_id);
-        let entry = upstream
-            .fetch_track_into_cache(&track.track_id, None, None, &self.cache, &cache_key)
+    ) -> Result<(TrackSession, DidlMetadata), String> {
+        let source = ProxyTrack::prepare(&self.cache, upstream, &track.track_id)
             .await
             .map_err(|err| err.to_string())?;
         let mime_type = track
             .mime_type
             .as_deref()
             .filter(|m| !m.is_empty())
-            .unwrap_or(&entry.meta.content_type)
+            .unwrap_or(source.content_type())
             .to_string();
         let dlna_features = dlna_features_for_mime(&mime_type);
         let cover = upstream
@@ -392,11 +393,7 @@ impl DlnaPlaybackController {
         let has_cover = cover.is_some();
         let token = self
             .proxy
-            .register_session(ProxySession {
-                cache_key,
-                dlna_features,
-                cover,
-            })
+            .register_track_session(source, dlna_features, cover)
             .map_err(|err| err.to_string())?;
         let stream_url = self.proxy.stream_url(&token);
         let cover_url = has_cover.then(|| self.proxy.cover_url(&token));
@@ -410,11 +407,17 @@ impl DlnaPlaybackController {
             stream_url,
             cover_url,
         };
-        Ok((token, meta))
+        Ok((
+            TrackSession {
+                proxy: self.proxy.clone(),
+                token,
+            },
+            meta,
+        ))
     }
 
     pub async fn poll_states(&self) -> Vec<NodeMessage> {
-        let tracked: Vec<(String, DlnaDevice)> = {
+        let tracked: Vec<_> = {
             let devs = self.devices.lock().await;
             let sess_map = self.sessions.lock().await;
             sess_map
@@ -425,12 +428,19 @@ impl DlnaPlaybackController {
                         PlaybackState::Playing | PlaybackState::Paused | PlaybackState::Buffering
                     )
                 })
-                .filter_map(|(id, _)| devs.get(id).map(|d| (id.clone(), d.clone())))
+                .filter_map(|(id, session)| {
+                    let device = devs.get(id)?;
+                    let token = session
+                        .current_track
+                        .as_ref()
+                        .map(|track| track.token.clone());
+                    Some((id.clone(), device.clone(), token))
+                })
                 .collect()
         };
 
         let mut updates = Vec::new();
-        for (device_id, device) in tracked {
+        for (device_id, device, track_token) in tracked {
             let Ok(info) = self
                 .dlna
                 .get_transport_info(&device.av_transport_control_url)
@@ -461,6 +471,9 @@ impl DlnaPlaybackController {
                 let Some(sess) = guard.get_mut(&device_id) else {
                     continue;
                 };
+                if sess.current_track.as_ref().map(|track| &track.token) != track_token.as_ref() {
+                    continue;
+                }
                 let was_playing = sess.last_transport == Some(TransportState::Playing);
                 sess.last_transport = Some(info.state);
                 let reported_rel = pos.as_ref().and_then(|p| p.rel_time_ms);
@@ -479,23 +492,22 @@ impl DlnaPlaybackController {
                     TransportState::Playing => {
                         sess.paused_by_controller = false;
                         sess.state = PlaybackState::Playing;
-                        if let Some(next_idx) = sess.preloaded_next_index {
-                            if let Some(p) = &pos {
-                                if let Some(next_track) = sess.queue.get(next_idx) {
-                                    if p.track_uri.contains(&next_track.track_id)
-                                        || p.track > (sess.current_index as u32 + 1)
-                                    {
-                                        sess.current_index = next_idx;
-                                        sess.preloaded_next_index = None;
-                                        sess.duration_ms =
-                                            sess.queue.get(next_idx).and_then(|t| t.duration_ms);
-                                        sess.max_position_ms = 0;
-                                    }
-                                }
-                            }
+                        if sess.preloaded_next.as_ref().is_some_and(|(_, next)| {
+                            pos.as_ref().is_some_and(|p| {
+                                let no_uri = p.track_uri.is_empty()
+                                    || p.track_uri.eq_ignore_ascii_case("NOT_IMPLEMENTED");
+                                p.track_uri == self.proxy.stream_url(&next.token)
+                                    || (no_uri && p.track > (sess.current_index as u32 + 1))
+                            })
+                        }) {
+                            let (next_idx, next) = sess.preloaded_next.take().unwrap();
+                            sess.current_index = next_idx;
+                            sess.current_track = Some(next);
+                            sess.duration_ms = sess.queue.get(next_idx).and_then(|t| t.duration_ms);
+                            sess.max_position_ms = 0;
                         }
 
-                        if sess.preloaded_next_index.is_none() {
+                        if sess.preloaded_next.is_none() {
                             if let Some(rel) = reported_rel {
                                 let effective_duration =
                                     reported_dur.or(sess.duration_ms).or_else(|| {
@@ -565,7 +577,8 @@ impl DlnaPlaybackController {
                                 advance_queue = Some((sess.queue.clone(), next_idx));
                             } else {
                                 sess.state = PlaybackState::Stopped;
-                                sess.preloaded_next_index = None;
+                                sess.current_track = None;
+                                sess.preloaded_next = None;
                                 sess.max_position_ms = 0;
                                 updates.push(sess.state_message(&device_id, None));
                             }
@@ -584,10 +597,8 @@ impl DlnaPlaybackController {
                 }
                 let mut guard = self.sessions.lock().await;
                 if let Some(sess) = guard.get_mut(&device_id) {
-                    for tok in sess.active_tokens.drain(..) {
-                        self.proxy.revoke_session(&tok);
-                    }
-                    sess.preloaded_next_index = None;
+                    sess.current_track = None;
+                    sess.preloaded_next = None;
                     sess.paused_by_controller = false;
                     sess.state = PlaybackState::Stopped;
                     sess.last_transport = Some(TransportState::Stopped);

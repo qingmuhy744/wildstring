@@ -77,3 +77,41 @@ def test_upgrade_keeps_language_records_and_directory_settings(
             "SELECT regions,filter_explicit,version FROM podcast_search_settings"
         ).fetchone()
         assert tuple(saved) == ('["us"]', 1, 2) if settings_table else tuple(saved) == (None, 0, 1)
+
+
+@pytest.mark.parametrize("version", [71, 74])
+def test_upgrade_draft_creation_fingerprint_preserves_legacy_drafts(settings, version):
+    from wildstring.agent_schema import migrate_draft_creation_fingerprint
+
+    database = Database(settings.data_dir)
+    database.initialize()
+    with database.connect(write=True) as db:
+        creation_key = "legacy-create" if version == 74 else None
+        db.execute(
+            """INSERT INTO agent_drafts
+               (id,user_id,kind,title,payload,evidence,before_values,trace_id,created_at,updated_at,creation_key)
+               VALUES ('draft','admin','playlist','Old mix','{"name":"Old mix","track_ids":[]}',
+                       '[]','{}','trace','2026-01-01','2026-01-01',?)""",
+            (creation_key,),
+        )
+        db.execute("ALTER TABLE agent_drafts DROP COLUMN creation_fingerprint")
+        if version == 71:
+            db.execute("DROP INDEX agent_creation_key")
+            db.execute("ALTER TABLE agent_drafts DROP COLUMN creation_key")
+            db.execute("DROP TABLE cast_nodes")
+            db.execute("PRAGMA user_version = 71")
+        else:
+            db.execute("PRAGMA user_version = 74")
+
+    database.initialize()
+    with database.connect(write=True) as db:
+        migrate_draft_creation_fingerprint(db)
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 75
+        assert tuple(
+            db.execute(
+                "SELECT id, title, creation_key, creation_fingerprint FROM agent_drafts"
+            ).fetchone()
+        ) == ("draft", "Old mix", creation_key, None)
+        indexes = {row[1] for row in db.execute("PRAGMA index_list(agent_drafts)")}
+        assert "agent_creation_key" in indexes
+        db.execute("SELECT id FROM cast_nodes LIMIT 0")

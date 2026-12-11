@@ -26,7 +26,7 @@ use cast_dlna::{
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use socket2::{Domain, Protocol, Socket, Type};
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{mpsc, watch};
 use tokio::time::MissedTickBehavior;
 use tracing_subscriber::EnvFilter;
 use url::Url;
@@ -125,8 +125,9 @@ enum Commands {
         max_cache_mb: usize,
         #[arg(long)]
         allow_persistent_cache: bool,
-        #[arg(long)]
-        output: Option<PathBuf>,
+        /// Path to write the wildstring-cast TOML config
+        #[arg(long, alias = "output")]
+        config: Option<PathBuf>,
         /// Skip upstream /health/ready verification
         #[arg(long)]
         skip_check: bool,
@@ -310,8 +311,11 @@ impl CommandHandler for AppHandler {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
             if matches!(cmd.action, CommandAction::RefreshDevices) {
-                let _ = self.refresh_tx.send(()).await;
-                return Ok(());
+                return self
+                    .refresh_tx
+                    .send(())
+                    .await
+                    .map_err(|_| "device discovery stopped".to_string());
             }
             let msgs = if cmd.device_id.starts_with("airplay2:") {
                 self.airplay_controller.execute_command(cmd).await?
@@ -373,7 +377,7 @@ async fn dispatch(cli: Cli) -> Result<(), String> {
             cache_dir,
             max_cache_mb,
             allow_persistent_cache,
-            output,
+            config,
             skip_check,
         } => {
             cmd_pair(PairArgs {
@@ -386,7 +390,7 @@ async fn dispatch(cli: Cli) -> Result<(), String> {
                 cache_dir,
                 max_cache_mb,
                 allow_persistent_cache,
-                output,
+                config,
                 skip_check,
             })
             .await
@@ -872,7 +876,7 @@ struct PairArgs {
     cache_dir: PathBuf,
     max_cache_mb: usize,
     allow_persistent_cache: bool,
-    output: Option<PathBuf>,
+    config: Option<PathBuf>,
     skip_check: bool,
 }
 
@@ -902,7 +906,7 @@ async fn cmd_pair(args: PairArgs) -> Result<(), String> {
         println!("Server /health/ready verified.");
     }
 
-    let out_path = args.output.unwrap_or_else(default_config_path);
+    let out_path = args.config.unwrap_or_else(default_config_path);
     cfg.save(&out_path).map_err(|e| e.to_string())?;
     println!(
         "Saved config to {} (mode 0600, node='{}', token={})",
@@ -1372,14 +1376,7 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
 
     let initial_devices =
         discover_merged_devices(iface.ip, &dlna_controller, &airplay_controller).await;
-    let last_snapshot = Arc::new(Mutex::new(initial_devices.clone()));
-    if !initial_devices.is_empty() {
-        let _ = outbound_tx
-            .send(NodeMessage::DeviceSnapshot {
-                devices: initial_devices,
-            })
-            .await;
-    }
+    let (devices_tx, devices_rx) = watch::channel(initial_devices);
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let discover_period = Duration::from_secs(args.discover_interval_secs.max(10));
@@ -1415,16 +1412,17 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
                         break;
                     }
                     let devices = discover_merged_devices(lan_ip, &bg_dlna, &bg_airplay).await;
-                    *last_snapshot.lock().await = devices.clone();
-                    let _ = bg_outbound.send(NodeMessage::DeviceSnapshot { devices }).await;
+                    devices_tx.send_replace(devices);
                 }
                 _ = disc_tick.tick() => {
                     let devices = discover_merged_devices(lan_ip, &bg_dlna, &bg_airplay).await;
-                    let mut prev = last_snapshot.lock().await;
-                    if *prev != devices {
-                        *prev = devices.clone();
-                        let _ = bg_outbound.send(NodeMessage::DeviceSnapshot { devices }).await;
-                    }
+                    devices_tx.send_if_modified(|previous| {
+                        if *previous == devices {
+                            return false;
+                        }
+                        *previous = devices;
+                        true
+                    });
                 }
             }
         }
@@ -1439,7 +1437,13 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
     };
     let options = WsClientOptions::new(ws_url.as_str(), cfg.token.clone(), hello);
 
-    let ws_handle = tokio::spawn(run_ws_loop(options, handler, outbound_rx, shutdown_rx));
+    let ws_handle = tokio::spawn(run_ws_loop(
+        options,
+        handler,
+        devices_rx,
+        outbound_rx,
+        shutdown_rx,
+    ));
 
     wait_for_shutdown_signal().await;
     tracing::info!("shutdown signal received, stopping daemon...");

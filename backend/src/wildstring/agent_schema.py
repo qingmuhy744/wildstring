@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS agent_drafts (
  kind TEXT NOT NULL, title TEXT NOT NULL, payload TEXT NOT NULL, evidence TEXT NOT NULL,
  before_values TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', version INTEGER NOT NULL DEFAULT 1,
  approved_version INTEGER, approved_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- result TEXT, idempotency_key TEXT, creation_key TEXT, trace_id TEXT NOT NULL,
+ result TEXT, idempotency_key TEXT, creation_key TEXT, creation_fingerprint TEXT, trace_id TEXT NOT NULL,
  revert_values TEXT, reverted_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agent_application_key ON agent_drafts(user_id,idempotency_key)
@@ -142,4 +142,15 @@ def migrate_draft_creation_key(connection):
         "ON agent_drafts(user_id,creation_key) WHERE creation_key IS NOT NULL"
     )
     connection.execute("PRAGMA user_version = 73")
+    connection.commit()
+
+
+def migrate_draft_creation_fingerprint(connection):
+    connection.execute("BEGIN IMMEDIATE")
+    if not any(
+        row[1] == "creation_fingerprint"
+        for row in connection.execute("PRAGMA table_info(agent_drafts)")
+    ):
+        connection.execute("ALTER TABLE agent_drafts ADD COLUMN creation_fingerprint TEXT")
+    connection.execute("PRAGMA user_version = 75")
     connection.commit()

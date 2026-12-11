@@ -126,12 +126,7 @@ def compile_rules(root: dict) -> tuple[str, dict]:
             valid_year = ""
             if date is not None:
                 column = f"CAST(substr({date}, 1, 4) AS INTEGER)"
-                valid_year = (
-                    f"COALESCE({date}, '') GLOB '[0-9][0-9][0-9][0-9]*' "
-                    f"AND (length({date}) = 4 OR substr({date}, 5) GLOB '-[0-9][0-9]' "
-                    f"OR substr({date}, 5) GLOB '-[0-9][0-9]-[0-9][0-9]') "
-                    f"AND {column} BETWEEN 1 AND 9999"
-                )
+                valid_year = f"valid_date({date}) IS NOT NULL"
 
             def numeric(item):
                 if date is not None:

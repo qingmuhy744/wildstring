@@ -6,9 +6,11 @@
 
 `GET /capabilities` 返回 `{version:1,scopes:[…],tools:[{name,description,scope,input_schema,read_only}]}`（MCP `tools/list` 同时返回按具体工具副作用准确标注的 `annotations: {readOnlyHint, destructiveHint, idempotentHint, openWorldHint}`）。
 
+`create_draft` 可能按当前整理策略自动应用，因此标记 `destructiveHint=true`。草案应用、拒绝、撤销、配置写入、导入项状态更新和直接控制既有任务也采用此标记。
+
 全量 scope：`library:read, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
 
-`GET /credentials`；`POST /credentials {name,scopes,expires_in_days:30}` 返回 `{id,name,scopes,created_at,expires_at,revoked_at,token}`，token 只在创建响应出现（有效期 1–365 天）。`DELETE /credentials/{id}` 立即撤销。
+`GET /credentials`；`POST /credentials {name,scopes,expires_in_days:30}` 返回 `{id,name,scopes,created_at,expires_at,revoked_at,token}`，token 只在创建响应出现（有效期 1–365 天）。`DELETE /credentials/{id}` 立即撤销。原生 `/mcp` 收到请求时认证凭据，在执行写入、联网或可能产生其他副作用的工具前，再核对数据库中的凭据有效期、撤销状态、账号状态和当前可用 scope。
 
 `POST /tools/{name}` 直接传工具 arguments。受控工具按领域分为：
 
@@ -24,9 +26,11 @@
 
 不存在任意 URL/SQL/Shell 工具。
 
+待确认和已批准草案的 MCP 摘要在已知时返回顶层 `track_count`（批量元数据、批量歌词、批量封面和歌单替换）或 `book_count`（批量书目），此时 `result` 可为 `null`。单书和批量书目均支持 `create_draft` 的 `summary` 参数。
+
 ## 草案
 
-`GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[],idempotency_key?}`；`GET /drafts/{id}`。`idempotency_key` 为可选创建幂等键（8–128 安全字符），同键同 `kind` 同 `title`（及同归属库/同目标书目）重试返回原草案，误复用给不同草案返回 `409 draft_idempotency_conflict`。支持 10 种草案类型（`kind`）：
+`GET /drafts?status=&limit=&offset=`；`POST /drafts {kind,title,payload,evidence:[],idempotency_key?}`；`GET /drafts/{id}`。`idempotency_key` 为可选创建幂等键（8–128 安全字符）。同一账号使用相同键重试时，服务端比较初次提交的 `kind`、实际作用音乐库、`title` 和 `payload`。书库及书目目标由 `payload` 确定。JSON 对象键顺序、`evidence` 和 MCP 的 `summary` 不参与比对。匹配则返回原草案的当前状态，包括后来编辑的内容。比对失败返回 `409 draft_idempotency_conflict`。旧版草案缺少原始请求指纹时，仅当草案版本为 1 且请求与当前存储值一致才允许重试。支持 10 种草案类型（`kind`）：
 
 - `playlist`：歌单创建、全量替换（`{name,track_ids:[真实ID],playlist_id?,playlist_version?}`）或增量编辑（`{operation:"patch",playlist_id,playlist_version,add_track_ids?,remove_track_ids?,name?}`）
 - `metadata`：单曲元数据覆盖（`{track_id,metadata_version,overrides}`）

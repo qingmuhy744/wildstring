@@ -110,16 +110,17 @@ fn srp_3072_and_hap_ciphers_roundtrip() {
     assert_eq!(recovered, large_msg);
 
     // AudioCipher per-packet encryption/decryption
-    let audio_cipher = AudioCipher::new([0x7Au8; 32]);
+    let mut audio_cipher = AudioCipher::new([0x7Au8; 32]);
     let payload = b"alac-frame-bytes";
-    let (ct, nonce_8, tag_16) = audio_cipher
-        .encrypt_with_seq(payload, 352 * 4, 0, 42)
-        .unwrap();
-    assert_eq!(&nonce_8[0..2], &42u16.to_le_bytes());
+    let (ct, nonce_8, tag_16) = audio_cipher.encrypt_packet(payload, 352 * 4, 0).unwrap();
+    assert_eq!(nonce_8, 0u64.to_le_bytes());
     let pt = audio_cipher
         .decrypt_with_trailer(&ct, 352 * 4, 0, &nonce_8, &tag_16)
         .unwrap();
     assert_eq!(pt, payload);
+    assert!(audio_cipher
+        .decrypt_with_trailer(&ct, 352 * 5, 0, &nonce_8, &tag_16)
+        .is_err());
 }
 
 #[test]

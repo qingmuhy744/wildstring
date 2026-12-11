@@ -4,7 +4,7 @@ import asyncio
 import json
 import secrets
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -81,16 +81,20 @@ class _NodeConnection:
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
+@dataclass(eq=False)
+class _AccountEventSubscription:
+    queue: asyncio.Queue[tuple[str, dict[str, Any]] | None]
+    loop: asyncio.AbstractEventLoop
+    recheck: bool = True
+
+
 class AccountEventBroker:
     """In-memory per-account SSE event fan-out with bounded slow-consumer drop."""
 
     def __init__(self, heartbeat_seconds: float = 15.0, max_queue_size: int = 64):
         self.heartbeat_seconds = heartbeat_seconds
         self.max_queue_size = max_queue_size
-        self._subscribers: dict[
-            str,
-            set[tuple[asyncio.Queue[tuple[str, dict[str, Any]] | None], asyncio.AbstractEventLoop]],
-        ] = {}
+        self._subscribers: dict[str, set[_AccountEventSubscription]] = {}
         self._closed = False
 
     @staticmethod
@@ -117,32 +121,63 @@ class AccountEventBroker:
         except RuntimeError:
             running_loop = None
         item = (event, data)
-        for queue, loop in targets:
+        for sub in targets:
+            queue, loop = sub.queue, sub.loop
             if running_loop is loop:
                 self._push_bounded(queue, item)
             elif not loop.is_closed():
                 loop.call_soon_threadsafe(self._push_bounded, queue, item)
 
-    async def stream(self, user_id: str) -> AsyncIterator[str]:
+    def sessions_changed(self, user_id: str | None) -> None:
+        def wake(sub):
+            sub.recheck = True
+            self._push_bounded(sub.queue, None)
+
+        groups = (
+            self._subscribers.copy().values()
+            if user_id is None
+            else (self._subscribers.get(user_id, ()),)
+        )
+        for group in groups:
+            for sub in list(group):
+                if not sub.loop.is_closed():
+                    sub.loop.call_soon_threadsafe(wake, sub)
+
+    async def stream(
+        self, user_id: str, session_is_active: Callable[[], bool]
+    ) -> AsyncIterator[str]:
         if self._closed:
             return
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue(
             maxsize=self.max_queue_size
         )
-        sub = (queue, loop)
+        sub = _AccountEventSubscription(queue, loop)
         self._subscribers.setdefault(user_id, set()).add(sub)
+        next_check = 0.0
+        heartbeat = False
+        item = None
         try:
             while not self._closed:
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=self.heartbeat_seconds)
-                except TimeoutError:
+                if sub.recheck or loop.time() >= next_check:
+                    sub.recheck = False
+                    if not await anyio.to_thread.run_sync(session_is_active):
+                        break
+                    next_check = loop.time() + self.heartbeat_seconds
+                    if sub.recheck or self._closed:
+                        continue
+                if heartbeat:
                     yield ": ping\n\n"
-                    continue
-                if item is None:
-                    break
-                event, payload = item
-                yield f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                elif item is not None:
+                    event, payload = item
+                    yield f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                try:
+                    item = await asyncio.wait_for(
+                        queue.get(), timeout=max(0, next_check - loop.time())
+                    )
+                    heartbeat = False
+                except TimeoutError:
+                    heartbeat = True
         finally:
             subs = self._subscribers.get(user_id)
             if subs is not None:
@@ -157,7 +192,8 @@ class AccountEventBroker:
         except RuntimeError:
             running_loop = None
         for subs in list(self._subscribers.values()):
-            for queue, loop in list(subs):
+            for sub in list(subs):
+                queue, loop = sub.queue, sub.loop
                 if running_loop is loop:
                     self._push_bounded(queue, None)
                 elif not loop.is_closed():
@@ -180,7 +216,9 @@ class CastHub:
         self.repository = repository
         self.events = events or AccountEventBroker()
         self._connections: dict[str, _NodeConnection] = {}
-        self._next_command_id = 0
+        # Start each hub in a random part of the JSON safe-integer range. Leaving
+        # the upper half free gives the monotonic counter room to grow.
+        self._next_command_id = secrets.randbits(52)
 
     def _next_id(self) -> int:
         self._next_command_id += 1
@@ -665,10 +703,13 @@ class CastHub:
 
         @router.get("/api/v1/events")
         async def account_events(
+            request: Request,
             user: Annotated[dict, Depends(self.auth.require_session_async)],
         ):
             return StreamingResponse(
-                self.events.stream(user["id"]),
+                self.events.stream(
+                    user["id"], lambda: self.auth.session_is_active(request, user["id"])
+                ),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )

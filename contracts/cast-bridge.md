@@ -1,0 +1,25 @@
+# 投放桥 API 与协议
+
+## 连接与配对
+
+控制端凭登录会话管理个人节点（`GET/POST /api/v1/cast/nodes`、`DELETE /api/v1/cast/nodes/{node_id}`）。创建时一次性返回配对令牌，服务器仅存哈希。节点连接 `/api/cast/ws` 时通过 `Authorization: Bearer <cast_node_token>` 认证，令牌只能访问节点所有者有权投放的资源。
+
+与 HTTP 共用 Host 白名单及受信代理配置。白名单按实际 `Host` 检查，`X-Forwarded-Host` 不参与。设置 `https_only` 时有效 WebSocket scheme 必须为 `wss`，包括由可信代理的 `X-Forwarded-Proto` 解析出的 TLS 连接。策略拒绝在认证和接受握手前发送 ASGI `websocket.close`（`1008`）。
+
+## 设备与控制
+
+- 每次连接成功后，Bridge 发送 `node_hello` 和完整的 `device_snapshot`，包括无设备的空快照。后续发现变化再发完整快照。节点断开时该连接的设备和状态从在线快照移除。
+- Hub 的 `command_id` 从每次启动的新随机起点递增，保持在 JSON 安全整数范围内。Bridge 对近期处理过的 ID 重放原始 `command_ack` 的 `ok` 与 `error`，重复命令不再次执行。
+- 控制端读取 `GET /api/v1/cast/devices`，通过 `POST /api/v1/cast/commands` 控制播放。请求成功返回 `{ok, command_id}`。节点返回失败时，HTTP 返回 502 与节点的失败原因。
+
+## 账号事件流
+
+`GET /api/v1/events` 使用登录 Cookie，按账号分发 `cast.devices` 和 `cast.state`。控制端先读取 REST 快照，再消费 SSE。重连后重新获取快照。事件流定期发送 `: ping`，并按心跳周期重新校验原会话的有效期、传输类型和账号状态，即使持续有事件也会复查。当前进程撤销会话后主动唤醒相关订阅复查，失效后结束响应。
+
+## 播放与部署
+
+DLNA 音箱从 Bridge 的临时会话 URL 拉流，地址不携带服务器令牌。同一曲目由当前播放与预载会话共享，缓存保留至最后一个会话释放。曲目超出可用缓存或上游未提供长度时，Bridge 使用已授权的上游连接流式处理 `GET`、`HEAD` 和单段 `Range`。
+
+AirPlay 2 音频包保持独立的 RTP 序号与加密包计数。一个流密钥下的加密 nonce 随包计数增长，包括 16 位 RTP 序号回绕时。
+
+OpenWrt 服务启动时从 `/etc/wildstring-cast/config.toml` 读取配置，使用 `br-lan` 和 `/tmp/wildstring-cast-cache`。配对命令与安装说明见 [OpenWrt README](../cast-bridge/openwrt/README.md)。打包、分发与真机验收见 [投放桥 Phase 5](../docs/plans/cast-bridge.md)。

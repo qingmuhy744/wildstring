@@ -120,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     mcp = HTTPMCP(platform)
     mcp_oauth = MCPOAuth(database, auth, platform, server_settings)
     cast_hub = CastHub(database, auth, repository)
+    auth.on_sessions_changed = cast_hub.events.sessions_changed
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

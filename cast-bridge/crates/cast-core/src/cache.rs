@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use futures_util::Stream;
 use futures_util::StreamExt;
-use tempfile::TempDir;
+use tempfile::{NamedTempFile, TempDir};
 
 use crate::config::{validate_cache_options, CacheMode};
 use crate::CastError;
@@ -34,17 +34,13 @@ pub struct CachedEntry {
 #[derive(Debug)]
 enum StorageKind {
     Memory,
-    TempDir {
-        _root: TempDir,
-        dir_path: PathBuf,
-        seq: u64,
-    },
+    TempDir(TempDir),
 }
 
 #[derive(Debug)]
 struct StoredItem {
-    meta: CachedMeta,
-    payload: CachePayload,
+    entry: CachedEntry,
+    leases: usize,
 }
 
 #[derive(Debug)]
@@ -59,48 +55,94 @@ struct Inner {
 impl Inner {
     fn evict_key(&mut self, key: &str) {
         if let Some(removed) = self.entries.remove(key) {
-            self.used_bytes = self
-                .used_bytes
-                .saturating_sub(removed.meta.total_len as usize);
+            self.used_bytes -= removed.entry.meta.total_len as usize;
             self.order.retain(|existing| existing != key);
-            if let CachePayload::File { path, .. } = removed.payload {
+            if let CachePayload::File { path, .. } = removed.entry.payload {
                 let _ = fs::remove_file(path);
             }
         }
     }
 
-    fn clear(&mut self) {
-        let keys: Vec<String> = self.order.iter().cloned().collect();
-        for key in keys {
-            self.evict_key(&key);
-        }
+    fn available_bytes(&self) -> usize {
+        self.max_bytes
+            - self
+                .entries
+                .values()
+                .filter(|item| item.leases > 0)
+                .map(|item| item.entry.meta.total_len as usize)
+                .sum::<usize>()
     }
 
-    fn ensure_room_for(&mut self, needed: usize, keep_key: Option<&str>) -> Result<(), CastError> {
-        if needed > self.max_bytes {
-            return Err(CastError::Cache(format!(
-                "entry size ({needed} bytes) exceeds max cache limit ({} bytes)",
-                self.max_bytes
-            )));
-        }
-        while self.used_bytes.saturating_add(needed) > self.max_bytes {
-            let candidate = self
-                .order
-                .iter()
-                .find(|k| keep_key != Some(k.as_str()))
-                .cloned();
-            match candidate {
-                Some(key) => self.evict_key(&key),
-                None => break,
-            }
-        }
-        if self.used_bytes.saturating_add(needed) > self.max_bytes {
+    fn check_capacity(&self, needed: usize) -> Result<(), CastError> {
+        if needed > self.available_bytes() {
             return Err(CastError::Cache(format!(
                 "insufficient cache capacity for {needed} bytes (max {})",
                 self.max_bytes
             )));
         }
         Ok(())
+    }
+
+    fn leased_entry(&self, key: &str) -> Option<CachedEntry> {
+        self.entries
+            .get(key)
+            .filter(|item| item.leases > 0)
+            .map(|item| item.entry.clone())
+    }
+
+    fn insert(
+        &mut self,
+        key: String,
+        content_type: String,
+        len: usize,
+        payload: CachePayload,
+    ) -> CachedEntry {
+        self.evict_key(&key);
+        while len > self.max_bytes - self.used_bytes {
+            let key = self
+                .order
+                .iter()
+                .find(|k| self.entries[*k].leases == 0)
+                .cloned()
+                .expect("capacity checked before insertion");
+            self.evict_key(&key);
+        }
+        let entry = CachedEntry {
+            meta: CachedMeta {
+                key: key.clone(),
+                content_type,
+                total_len: len as u64,
+            },
+            payload,
+        };
+        self.used_bytes += len;
+        self.order.push_back(key.clone());
+        self.entries.insert(
+            key,
+            StoredItem {
+                entry: entry.clone(),
+                leases: 0,
+            },
+        );
+        entry
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct CacheLease {
+    pub(crate) entry: CachedEntry,
+    cache: BoundedAudioCache,
+}
+
+impl Drop for CacheLease {
+    fn drop(&mut self) {
+        let mut guard = self.cache.inner.lock().expect("cache mutex poisoned");
+        let key = &self.entry.meta.key;
+        let item = guard.entries.get_mut(key).expect("leased entry must exist");
+        item.leases -= 1;
+        if item.leases == 0 {
+            guard.evict_key(key);
+        }
     }
 }
 
@@ -140,12 +182,7 @@ impl BoundedAudioCache {
                             cache_dir.display()
                         ))
                     })?;
-                let dir_path = temp.path().to_path_buf();
-                StorageKind::TempDir {
-                    _root: temp,
-                    dir_path,
-                    seq: 0,
-                }
+                StorageKind::TempDir(temp)
             }
         };
         Ok(Self {
@@ -167,6 +204,23 @@ impl BoundedAudioCache {
         self.inner.lock().expect("cache mutex poisoned").used_bytes
     }
 
+    pub(crate) fn available_bytes(&self) -> usize {
+        self.inner
+            .lock()
+            .expect("cache mutex poisoned")
+            .available_bytes()
+    }
+
+    pub(crate) fn lease(&self, key: &str) -> Option<CacheLease> {
+        let mut guard = self.inner.lock().expect("cache mutex poisoned");
+        let item = guard.entries.get_mut(key)?;
+        item.leases += 1;
+        Some(CacheLease {
+            entry: item.entry.clone(),
+            cache: self.clone(),
+        })
+    }
+
     pub fn put_bytes(
         &self,
         key: impl Into<String>,
@@ -177,47 +231,19 @@ impl BoundedAudioCache {
         let content_type = content_type.into();
         let len = data.len();
         let mut guard = self.inner.lock().expect("cache mutex poisoned");
-        guard.evict_key(&key);
-        guard.ensure_room_for(len, Some(&key))?;
-
-        let payload = match &mut guard.storage {
+        if let Some(entry) = guard.leased_entry(&key) {
+            return Ok(entry);
+        }
+        guard.check_capacity(len)?;
+        let payload = match &guard.storage {
             StorageKind::Memory => CachePayload::Memory(data),
-            StorageKind::TempDir { dir_path, seq, .. } => {
-                *seq += 1;
-                let file_path = dir_path.join(format!("item-{seq}.bin"));
-                let mut file = fs::File::create(&file_path).map_err(|err| {
-                    CastError::Cache(format!(
-                        "failed to create cache file {}: {err}",
-                        file_path.display()
-                    ))
-                })?;
-                file.write_all(&data).map_err(|err| {
-                    let _ = fs::remove_file(&file_path);
-                    CastError::Cache(format!(
-                        "failed to write cache file {}: {err}",
-                        file_path.display()
-                    ))
-                })?;
-                CachePayload::File {
-                    path: file_path,
-                    len: len as u64,
-                }
+            StorageKind::TempDir(dir) => {
+                let mut file = create_temp_cache_file(dir)?;
+                file.write_all(&data).map_err(cache_write_error)?;
+                keep_temp_cache_file(file, len)?
             }
         };
-
-        let meta = CachedMeta {
-            key: key.clone(),
-            content_type,
-            total_len: len as u64,
-        };
-        let entry = CachedEntry {
-            meta: meta.clone(),
-            payload: payload.clone(),
-        };
-        guard.used_bytes += len;
-        guard.order.push_back(key.clone());
-        guard.entries.insert(key, StoredItem { meta, payload });
-        Ok(entry)
+        Ok(guard.insert(key, content_type, len, payload))
     }
 
     pub async fn put_stream<S, E>(
@@ -232,115 +258,89 @@ impl BoundedAudioCache {
     {
         let key = key.into();
         let content_type = content_type.into();
-        let (max_bytes, temp_file_path) = {
-            let mut guard = self.inner.lock().expect("cache mutex poisoned");
-            guard.evict_key(&key);
-            let max_bytes = guard.max_bytes;
-            let temp_path = match &mut guard.storage {
+        let (max_bytes, mut temp_file) = {
+            let guard = self.inner.lock().expect("cache mutex poisoned");
+            if let Some(entry) = guard.leased_entry(&key) {
+                return Ok(entry);
+            }
+            let temp_file = match &guard.storage {
                 StorageKind::Memory => None,
-                StorageKind::TempDir { dir_path, seq, .. } => {
-                    *seq += 1;
-                    Some(dir_path.join(format!("item-{seq}.bin")))
-                }
+                StorageKind::TempDir(dir) => Some(create_temp_cache_file(dir)?),
             };
-            (max_bytes, temp_path)
+            (guard.available_bytes(), temp_file)
         };
 
-        match temp_file_path {
-            None => {
-                let mut buf = Vec::new();
-                while let Some(chunk_res) = stream.next().await {
-                    let chunk = chunk_res
-                        .map_err(|err| CastError::Upstream(format!("stream read error: {err}")))?;
-                    if buf.len().saturating_add(chunk.len()) > max_bytes {
-                        return Err(CastError::Cache(format!(
-                            "stream exceeds cache limit ({max_bytes} bytes)"
-                        )));
-                    }
-                    buf.extend_from_slice(&chunk);
-                }
-                self.put_bytes(key, content_type, Bytes::from(buf))
+        let mut buf = Vec::new();
+        let mut total = 0;
+        while let Some(chunk) = stream.next().await {
+            let chunk =
+                chunk.map_err(|err| CastError::Upstream(format!("stream read error: {err}")))?;
+            if chunk.len() > max_bytes - total {
+                return Err(CastError::Cache(format!(
+                    "stream exceeds available cache capacity ({max_bytes} bytes)"
+                )));
             }
-            Some(file_path) => {
-                let mut file = fs::File::create(&file_path).map_err(|err| {
-                    CastError::Cache(format!(
-                        "failed to create cache file {}: {err}",
-                        file_path.display()
-                    ))
-                })?;
-                let mut total: usize = 0;
-                while let Some(chunk_res) = stream.next().await {
-                    let chunk = match chunk_res {
-                        Ok(c) => c,
-                        Err(err) => {
-                            let _ = fs::remove_file(&file_path);
-                            return Err(CastError::Upstream(format!("stream read error: {err}")));
-                        }
-                    };
-                    if total.saturating_add(chunk.len()) > max_bytes {
-                        let _ = fs::remove_file(&file_path);
-                        return Err(CastError::Cache(format!(
-                            "stream exceeds cache limit ({max_bytes} bytes)"
-                        )));
-                    }
-                    if let Err(err) = file.write_all(&chunk) {
-                        let _ = fs::remove_file(&file_path);
-                        return Err(CastError::Cache(format!(
-                            "failed to write cache file {}: {err}",
-                            file_path.display()
-                        )));
-                    }
-                    total += chunk.len();
-                }
-                if let Err(err) = file.flush() {
-                    let _ = fs::remove_file(&file_path);
-                    return Err(CastError::Cache(format!(
-                        "failed to flush cache file {}: {err}",
-                        file_path.display()
-                    )));
-                }
-
-                let mut guard = self.inner.lock().expect("cache mutex poisoned");
-                if let Err(err) = guard.ensure_room_for(total, Some(&key)) {
-                    let _ = fs::remove_file(&file_path);
-                    return Err(err);
-                }
-                let meta = CachedMeta {
-                    key: key.clone(),
-                    content_type,
-                    total_len: total as u64,
-                };
-                let payload = CachePayload::File {
-                    path: file_path,
-                    len: total as u64,
-                };
-                let entry = CachedEntry {
-                    meta: meta.clone(),
-                    payload: payload.clone(),
-                };
-                guard.used_bytes += total;
-                guard.order.push_back(key.clone());
-                guard.entries.insert(key, StoredItem { meta, payload });
-                Ok(entry)
+            if let Some(file) = &mut temp_file {
+                file.write_all(&chunk).map_err(cache_write_error)?;
+            } else {
+                buf.extend_from_slice(&chunk);
             }
+            total += chunk.len();
         }
+
+        let mut guard = self.inner.lock().expect("cache mutex poisoned");
+        if let Some(entry) = guard.leased_entry(&key) {
+            return Ok(entry);
+        }
+        guard.check_capacity(total)?;
+        let payload = match temp_file {
+            Some(file) => keep_temp_cache_file(file, total)?,
+            None => CachePayload::Memory(Bytes::from(buf)),
+        };
+        Ok(guard.insert(key, content_type, total, payload))
     }
 
     pub fn get(&self, key: &str) -> Option<CachedEntry> {
         let guard = self.inner.lock().expect("cache mutex poisoned");
-        guard.entries.get(key).map(|item| CachedEntry {
-            meta: item.meta.clone(),
-            payload: item.payload.clone(),
-        })
+        guard.entries.get(key).map(|item| item.entry.clone())
     }
 
     pub fn remove(&self, key: &str) {
         let mut guard = self.inner.lock().expect("cache mutex poisoned");
-        guard.evict_key(key);
+        if guard.entries.get(key).is_some_and(|item| item.leases == 0) {
+            guard.evict_key(key);
+        }
     }
 
     pub fn clear(&self) {
         let mut guard = self.inner.lock().expect("cache mutex poisoned");
-        guard.clear();
+        let keys: Vec<_> = guard
+            .order
+            .iter()
+            .filter(|key| guard.entries[*key].leases == 0)
+            .cloned()
+            .collect();
+        for key in keys {
+            guard.evict_key(&key);
+        }
     }
+}
+
+fn create_temp_cache_file(dir: &TempDir) -> Result<NamedTempFile, CastError> {
+    NamedTempFile::new_in(dir.path())
+        .map_err(|err| CastError::Cache(format!("failed to create cache file: {err}")))
+}
+
+fn cache_write_error(err: std::io::Error) -> CastError {
+    CastError::Cache(format!("failed to write cache file: {err}"))
+}
+
+fn keep_temp_cache_file(file: NamedTempFile, len: usize) -> Result<CachePayload, CastError> {
+    let (_, path) = file
+        .keep()
+        .map_err(|err| CastError::Cache(format!("failed to keep cache file: {err}")))?;
+    Ok(CachePayload::File {
+        path,
+        len: len as u64,
+    })
 }

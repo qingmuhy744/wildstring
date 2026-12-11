@@ -2,7 +2,7 @@ use std::sync::Once;
 use std::time::Duration;
 
 use bytes::Bytes;
-use reqwest::{Client, StatusCode};
+use reqwest::{header, Client, Method, Response, StatusCode};
 use url::Url;
 
 use crate::cache::{BoundedAudioCache, CachedEntry};
@@ -152,45 +152,42 @@ impl WildStringClient {
         cache_key: &str,
     ) -> Result<CachedEntry, CastError> {
         let url = self.stream_url(track_id, format, bitrate_kbps)?;
-        let resp = self
-            .http
-            .get(url)
-            .bearer_auth(&self.token)
-            .send()
-            .await
-            .map_err(|err| CastError::Upstream(format!("track stream request failed: {err}")))?;
-
-        match resp.status() {
-            StatusCode::OK | StatusCode::PARTIAL_CONTENT => {}
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                return Err(CastError::Upstream(format!(
-                    "node token rejected by server (HTTP {})",
-                    resp.status()
-                )));
-            }
-            StatusCode::NOT_FOUND => {
-                return Err(CastError::Upstream(format!(
-                    "track '{track_id}' not found on server"
-                )));
-            }
-            other => {
-                return Err(CastError::Upstream(format!(
-                    "unexpected stream HTTP status {other}"
-                )));
-            }
-        }
-
-        let content_type = resp
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.split(';').next().unwrap_or(s).trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "application/octet-stream".to_string());
-
+        let resp = self.open_track(track_id, url).await?;
         cache
-            .put_stream(cache_key, content_type, resp.bytes_stream())
+            .put_stream(cache_key, stream_content_type(&resp), resp.bytes_stream())
             .await
+    }
+
+    pub(crate) async fn open_track(&self, track_id: &str, url: Url) -> Result<Response, CastError> {
+        let resp = self.request_track(url, Method::GET, None).await?;
+        match resp.status() {
+            StatusCode::OK | StatusCode::PARTIAL_CONTENT => Ok(resp),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(CastError::Upstream(format!(
+                "node token rejected by server (HTTP {})",
+                resp.status()
+            ))),
+            StatusCode::NOT_FOUND => Err(CastError::Upstream(format!(
+                "track '{track_id}' not found on server"
+            ))),
+            other => Err(CastError::Upstream(format!(
+                "unexpected stream HTTP status {other}"
+            ))),
+        }
+    }
+
+    pub(crate) async fn request_track(
+        &self,
+        url: Url,
+        method: Method,
+        range: Option<&header::HeaderValue>,
+    ) -> Result<Response, CastError> {
+        let mut req = self.http.request(method, url).bearer_auth(&self.token);
+        if let Some(range) = range {
+            req = req.header(header::RANGE, range);
+        }
+        req.send()
+            .await
+            .map_err(|err| CastError::Upstream(format!("track stream request failed: {err}")))
     }
 
     pub async fn fetch_cover(
@@ -232,6 +229,16 @@ impl WildStringClient {
         }
         Ok(Some((content_type, data)))
     }
+}
+
+pub(crate) fn stream_content_type(resp: &Response) -> String {
+    resp.headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.split(';').next().unwrap_or(s).trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("application/octet-stream")
+        .to_string()
 }
 
 fn validate_path_id(id: &str) -> Result<(), CastError> {

@@ -15,6 +15,19 @@
    - **被控边缘核 ↔ 服务端**：由位于 NAT 后的 `wildstring-cast` 主动发起原生 RFC 6455 WebSocket 出站长连接（`/api/cast/ws`），专为需要服务端反向发令与秒级在线感知的可控播放接收端设计（未来若桌面或移动客户端加入被控接收模式也可复用同一协议）。
    - **控制端（Web / Android）↔ 服务端**：离散操控继续走 REST `POST`，状态推送引入单一可扩展的账号级单向 SSE 事件流（`/api/v1/events`，按 `event:` 区分事件类型）——先承载 `cast.devices` 与 `cast.state`，并为后续逐步收口前端分散的定时轮询预留统一通道，不把 WebSocket 或 Socket.IO 强加给控制端。
 
+## 已实现的接口
+
+- 后端 Cast Hub 提供个人节点配对、控制 REST、节点 WebSocket 和账号 SSE。Rust workspace 实现连接协议、DLNA 拉流与控制、AirPlay 2 发现与音频发送。
+- Web 和 Android 接入播放输出选择、个人 Bridge 节点及账号事件。Android 另有局域网 DLNA 直连。
+- 边缘 CLI 提供配对与运行入口，仓库随附 OpenWrt `procd` 脚本和安装说明。协议和连接规则见 [投放桥契约](../../contracts/cast-bridge.md)。
+
+## Phase 5 待完成
+
+- 为 OpenWrt 构建并安装验证静态二进制，接入 Release 打包、发布及校验文件。
+- 增加 Docker 构建与分发入口，在 amd64、arm64 验证镜像启动、局域网发现及缓存挂载。
+- 使用修复后的构建在 OpenWrt ARM64 与漫步者 S260 上复测 AirPlay 2 和 DLNA，记录连续切歌、长曲目、重连、Seek、音量、内存及缓存落盘。
+- 逐步将其他页面的轮询收敛到账号事件流，保留重连时的 REST 快照。
+
 ## 不碰的边界
 
 1. **只管远程投放，不替代本地播放**：Web、Android 本机播放与离线缓存链路保持不变；`wildstring-cast` 仅作为可选扩展组件存在，未部署时不影响现有任何端的核心播放与管理功能。
@@ -34,10 +47,10 @@
 - `cast-bridge/crates/cast-core/`：核心模型、配置加载、本地 HTTP 局域网代理、有界预缓冲缓存（内存 / `/tmp`）、与服务端的 WebSocket 长连接状态机、`command_id` 幂等校验与心跳管理。
 - `cast-bridge/crates/cast-dlna/`：SSDP 组播发现、XML 设备描述解析、DIDL-Lite 元数据构造、SOAP `AVTransport:1` / `RenderingControl:1` 控制与曲目推进调度。
 - `cast-bridge/crates/cast-airplay2/`：`mdns-sd` 与 `/info` bplist 发现、TXT capabilities 解析、`AirPlaySender` trait 抽象、前置异步解耦的 `symphonia` 解码与重采样流水线、纯 Rust ALAC 编码与 HAP/RTSP + PTP/RTCP 发送器，以及 `AirPlayPlaybackController` 队列与状态机。
-- `cast-bridge/crates/wildstring-cast/`：CLI 入口（`run`、`pair`、`discover`、`doctor`、`version`）、多接口绑定校验、优雅退出信号处理，以及 OpenWrt `procd` 初始化脚本与容器入口支持。
+- `cast-bridge/crates/wildstring-cast/`：CLI 入口（`run`、`pair`、`discover`、`doctor`、`version`）、多接口绑定校验、优雅退出信号处理，以及 OpenWrt `procd` 初始化脚本。
 - `backend/`：新增 Cast Node 认证与生命周期管理、`/api/cast/ws` 边缘节点 WebSocket Hub、控制端投放 REST 接口，以及可扩展的账号级单向 SSE 事件代理（`/api/v1/events`）；`pyproject.toml` 补齐标准 `websockets` 依赖（不再依赖仅靠 ASGI 握手的隐式能力）。
 - `frontend/web/` & `frontend/android/`：Web 端接入共享 `/api/v1/events` SSE 订阅器与统一「播放输出」选择器（无在线节点时底部控制栏静默隐藏，设置页保留配对入口）；Android 端除复用同一套个人账号 Bridge 列表与 SSE 控制通道外，在独立伴随分支上补充零新增 Gradle 依赖的纯 Kotlin 本地 DLNA 直连兜底，并在同局域网同时发现时按 UPnP `UDN` 自动去重优先走 Bridge。
-- `deploy/compose.cast.yaml`：面向 Docker 部署的独立示例，明确声明 `network_mode: host`（确保 SSDP/mDNS 二层组播可达）与有界 `tmpfs` 缓存挂载。
+- Phase 5 提供 `deploy/compose.cast.yaml` 部署示例，使用 `network_mode: host` 支持 SSDP / mDNS 组播，缓存挂载使用有界 `tmpfs`。
 
 ### 2. 系统架构与数据流
 
@@ -54,18 +67,18 @@ flowchart TB
 
 1. **控制面（被控节点原生 WebSocket + 控制端 REST & 统一单向 SSE）**：
    - **被控节点通道（`/api/cast/ws`）**：`wildstring-cast` 启动后主动向配置的服务器地址发起 `wss://<server>/api/cast/ws` 连接，携带 `Authorization: Bearer <cast_node_token>`，由 `tokio-tungstenite` + `rustls` 维护单条长连接。
-     - **边缘 → 服务端**：上报节点在线状态与能力清单、当前局域网发现的 DLNA / AirPlay 2 设备快照、实时播放进度/状态（`playing` / `paused` / `buffering` / `stopped` / `error`）与音量。
-     - **服务端 → 边缘**：下发带单调递增 `command_id` 的投放指令（`play_queue`、`seek`、`pause`、`resume`、`next`、`previous`、`set_volume`、`stop`、`refresh_devices`），边缘端记录最近已执行 `command_id` 实现断线重连幂等，并通过协议级 Ping/Pong 配合应用层心跳快速探测半开连接、以指数退避重连。
+     - **边缘 → 服务端**：每次握手后发送节点能力与完整设备快照，后续上报设备变化、实时播放进度/状态（`playing` / `paused` / `buffering` / `stopped` / `error`）与音量。
+     - **服务端 → 边缘**：下发带单调递增 `command_id` 的投放指令（`play_queue`、`seek`、`pause`、`resume`、`next`、`previous`、`set_volume`、`stop`、`refresh_devices`），边缘端缓存近期命令的原始成功或失败回执并在重复时重放，并通过协议级 Ping/Pong 配合应用层心跳快速探测半开连接、以指数退避重连。
    - **控制端通道（REST `POST` + 统一账号级单向 SSE `/api/v1/events`）**：
      - Web / Android 控制端通过 REST `POST` 下发离散播放控制指令，借助既有会话校验、CSRF/权限模型与标准 HTTP 状态码保证命令语义清晰，不要求浏览器直接连接局域网音箱。
-     - 控制端仅维护一条账号级单向 SSE（`GET /api/v1/events`），设置 `Cache-Control: no-cache`、`X-Accel-Buffering: no` 与 `: ping` 周期心跳，按登录账号严格隔离事件分发。
+     - 控制端维护账号级单向 SSE（`GET /api/v1/events`），使用 `Cache-Control: private, no-store`、`X-Accel-Buffering: no` 与 `: ping` 周期心跳，按登录账号隔离事件分发。
      - 采用**「初始 REST 快照 + SSE 增量事件 + 断线重连重新拉取快照」**模型，不在内存维护重型全量事件回放队列；按 `event:` 名称路由：
        - **首批投放事件**：`cast.devices`（音箱发现/上下线）、`cast.state`（投放播放进度、状态与音量）。
        - **预留统一收口命名空间**：`job.updated`、`podcast_download.updated`、`notification.created`、`handoff.updated`，用于后续逐步替代分散在 `management.tsx`（2s 任务轮询）、`agent-workbench.tsx`（2s/5s AI 任务轮询）、`podcasts.tsx` / `podcast-downloads.tsx`（2s/3s/10s 播客下载队列）、`notifications.tsx`（通知轮询）与 `playback-sync.tsx`（15s 播放接力提示）上的独立定时器。
    - **节点个人归属（`owner_user_id`）**：Cast Node Token 由**各登录用户个人**在设置页生成、命名、轮换或吊销，节点数据库记录显式关联 `owner_user_id`。节点上线后自动在所属局域网发现 SSDP / mDNS 设备，但仅能拉取 `owner_user_id` 有权限访问的曲目元数据与音频流，其 `cast.devices` / `cast.state` 事件也严格只推送给该账号本人登录的 Web 与 Android 会话，确保多用户实例下的设备隔离。
 2. **数据面（局域网隔离拉流与缓存）**：
    - 播放指令中服务端仅下发真实 `track_id` 与必要元数据，不把用户主会话 Cookie 或长期凭证发给音箱；`wildstring-cast` 复用自身节点令牌向 WildString 拉取音频流（直出原始文件或按设备能力参数请求服务端转码，具体策略复用 [AAC 实时转码与缓存设计](../architecture/playback-transcoding.md)）。
-   - 拉取的音频进入有界预缓冲（默认上限 `64 MB`，可配置纯内存或写入 `/tmp/wildstring-cast-cache`），并在播放切换或停止时立刻驱逐旧分片。
+   - 预缓冲默认上限为 64 MiB，可在内存或 `/tmp/wildstring-cast-cache` 中保存。DLNA 当前播放及预载会话共享缓存，最后一个会话释放后回收。曲目超过可用容量或长度未知时，使用上游授权的 HTTP Range 拉流。
 
 ### 3. DLNA 与 AirPlay 2 协议关键设计
 
@@ -81,10 +94,10 @@ flowchart TB
 
 1. **节点授权与配对（按个人账号隔离）**：
    - 登录用户在 Web 或 Android 设置页中生成可命名、可吊销的个人 Cast Node Token（携带可见前缀便于识别，服务端仅持久化 `SHA-256` 哈希、`owner_user_id`、节点名称、权限范围与最后心跳时间；仅限调用 `owner_user_id` 权限内的投放只读元信息与受控音频流接口）。
-   - `wildstring-cast pair` 支持向导式写入配置并校验接口绑定、服务器连通性与本地权限；配置文件默认权限 `0600`，日志绝不打印完整令牌。
+   - `wildstring-cast pair --config /etc/wildstring-cast/config.toml` 写入 `0600` 配置供 init 脚本读取。
 2. **静态二进制与 OpenWrt 运行时**：
    - 通过 `cargo-zigbuild` 交叉编译静态链接 `musl` 产物：`aarch64-unknown-linux-musl`、`x86_64-unknown-linux-musl`、`armv7-unknown-linux-musleabihf`，随 GitHub Release 发布并附带 SHA-256 校验文件。
-   - 仓库随附标准 OpenWrt `procd` 服务脚本（`/etc/init.d/wildstring-cast`）与最小配置模板，强制 `--cache-dir /tmp/wildstring-cast`、`--max-cache-mb 64` 与崩溃自动拉起，不触碰路由器持久化闪存。
+   - 仓库随附标准 OpenWrt `procd` 服务脚本（`/etc/init.d/wildstring-cast`）与最小配置模板，强制 `--cache-dir /tmp/wildstring-cast-cache`、`--max-cache-mb 64` 与崩溃自动拉起，不触碰路由器持久化闪存。
 3. **多架构 Docker 分发**：
    - 构建最小化多架构容器镜像（`linux/amd64`、`linux/arm64`），推荐基于 `scratch` 或轻量运行基座打包静态二进制与 CA 根证书；提供 `deploy/compose.cast.yaml`，显式注明必须使用 `network_mode: host` 才能正常接收局域网 SSDP 与 mDNS 组播。
 
@@ -101,7 +114,7 @@ flowchart TB
 
 ## 验收（按 AGENTS.md §3 定级）
 
-本方案文档 PR 本身仅涉及方案定稿（按 [AGENTS.md](../../AGENTS.md) §3 属于 **L0**，需执行 `make check` 验证链接与文档状态校验全绿）。后续进入代码落地后按 **L3（跨端改动）** 分层验收：
+投放桥按 [AGENTS.md](../../AGENTS.md) §3 的 L3 分层验收。
 
 1. **L0 / CI 静态检查与自动化单测**：
    - `make check` 全绿（含 `scripts/check_docs.py`、Python `Ruff` + `Bandit`、`frontend/web` 类型检查与构建检查）。
