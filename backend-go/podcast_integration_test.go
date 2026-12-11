@@ -107,6 +107,15 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 	s := &server{db: db, media: media, podcastHTTP: remote, dummyHash: hash}
 	app := httptest.NewServer(s.handler(webDir))
 	defer app.Close()
+	ready, err := http.Get(app.URL + "/health/ready")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ready.Body.Close()
+	var readiness object
+	if err := json.NewDecoder(ready.Body).Decode(&readiness); err != nil || ready.StatusCode != 200 || readiness["status"] != "ok" {
+		t.Fatalf("unexpected readiness response: %v %v", readiness, err)
+	}
 	owner := newRSSFixtureClient(t, app.URL)
 	reader := newRSSFixtureClient(t, app.URL)
 	owner.request("POST", "/auth/login", object{"username": "admin", "password": password}, 200)

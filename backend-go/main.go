@@ -161,7 +161,7 @@ func (s *server) handler(webDir string) http.Handler {
 			writeError(w, failure(503, "database_unavailable"))
 			return
 		}
-		writeJSON(w, 200, object{"status": "ready"})
+		writeJSON(w, 200, object{"status": "ok", "checks": object{"database": "ok"}})
 	})
 	mux.HandleFunc("GET /api/v1/auth/status", s.authStatus)
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
