@@ -130,6 +130,7 @@ internal fun SimpleNotificationsSheet(
     val owner = vm.repository.session.cacheScope()
     val valid = state.owner == owner
     var filter by rememberSaveable { mutableStateOf("unread") }
+    var confirmRevert by remember { mutableStateOf<JsonObject?>(null) }
     val visible = if (!valid) emptyList() else state.items.filter { notice ->
         when (filter) { "unread" -> notice.text("read_at").isBlank(); "read" -> notice.text("read_at").isNotBlank(); else -> true }
     }
@@ -198,14 +199,26 @@ internal fun SimpleNotificationsSheet(
                 }
                 Text(localizeNoticeSummary(notice.text("summary"))); Text(localAgentTime(notice.text("created_at")), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 AgentTrace(notice)
-                Row {
-                    notice.text("draft_id").takeIf { it.isNotBlank() }?.let { TextButton({ open("drafts", it) }) { Text(stringResource(R.string.agent_ws_view_draft)) } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    notice.text("draft_id").takeIf { it.isNotBlank() }?.let {
+                        val processed = draftStatus != null && isProcessedDraftStatus(draftStatus)
+                        TextButton({ open("drafts", it) }) {
+                            Text(stringResource(if (processed) R.string.agent_ws_view_change else R.string.agent_ws_view_draft))
+                        }
+                    }
                     notice.text("task_id").takeIf { it.isNotBlank() }?.let { TextButton({ open("tasks", it) }) { Text(stringResource(R.string.agent_ws_task_result_web)) } }
                     notice.objects("actions").forEach { actionItem ->
                         val target = actionItem.text("target")
                         if (target.isNotBlank()) TextButton({ openAction(target, actionItem.objectOrNull("params")) }) {
                             Text(localizeNoticeActionLabel(actionItem.text("label")).ifBlank { stringResource(R.string.agent_ws_view_result) })
                         }
+                    }
+                    if (isRevertibleAppliedNotice(notice)) {
+                        TextButton(
+                            { action.message = null; confirmRevert = notice },
+                            enabled = !action.busy && !state.loading,
+                            modifier = Modifier.testTag("notice-revert-${notice.text("id")}"),
+                        ) { Text(stringResource(R.string.agent_ws_revert)) }
                     }
                     if (notice.text("read_at").isBlank()) TextButton({ scope.launch { action.run { vm.agent.readNotification(notice.text("id")) } } }, enabled = !action.busy && !state.loading,
                         modifier = Modifier.testTag("notice-read-${notice.text("id")}")) { Text(stringResource(R.string.agent_ws_mark_read)) }
@@ -214,6 +227,23 @@ internal fun SimpleNotificationsSheet(
         }
         if (valid && visible.isEmpty() && !state.loading && state.error == null) item { AgentEmpty(when (filter) { "unread" -> stringResource(R.string.agent_ws_empty_notifications_unread); "read" -> stringResource(R.string.agent_ws_empty_notifications_read); else -> stringResource(R.string.agent_ws_empty_notifications_all) }) }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+    confirmRevert?.let { target ->
+        DraftRevertConfirmDialog(
+            summary = localizeNoticeSummary(target.text("summary")),
+            action = action,
+            confirmTag = "notice-revert-confirm",
+            dismiss = { if (!action.busy) confirmRevert = null },
+            onConfirm = {
+                scope.launch {
+                    action.run {
+                        vm.agent.revertDraft(target.text("draft_id"), target.number("draft_version"))
+                        confirmRevert = null
+                        action.message = AppLanguage.string(R.string.agent_ws_reverted_notice)
+                    }
+                }
+            },
+        )
     }
     if (initialLoading) AgentSkeleton()
     }
@@ -257,7 +287,9 @@ internal fun SimpleNotificationsSheet(
                 }
                 Text(draftLabel(draft.text("status")), color = MaterialTheme.colorScheme.tertiary)
                 AgentTrace(draft)
-                TextButton({ selected = draft }, Modifier.testTag("draft-open-${draft.text("id")}")) { Text(stringResource(R.string.agent_ws_view_diff_and_evidence)) }
+                TextButton({ selected = draft }, Modifier.testTag("draft-open-${draft.text("id")}")) {
+                    Text(stringResource(if (isProcessedDraftStatus(draft.text("status"))) R.string.agent_ws_view_change else R.string.agent_ws_view_diff_and_evidence))
+                }
             }
         }
     }
@@ -332,20 +364,129 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
     return lines
 }
 
-@Composable private fun AgentDraftDetail(vm: MusicViewModel, initial: JsonObject, dismiss: () -> Unit, updated: (JsonObject) -> Unit) {
-    val kind = initial.text("kind")
+internal fun isProcessedDraftStatus(status: String): Boolean = status in setOf("applied", "reverted", "rejected")
+
+internal fun isRevertibleAppliedNotice(notice: JsonObject): Boolean =
+    notice.text("event_type") == "draft.applied" &&
+        notice.text("draft_status") == "applied" &&
+        notice.flag("draft_revertible") &&
+        notice.text("draft_id").isNotBlank() &&
+        notice.number("draft_version") >= 1L
+
+internal fun summarizeProcessedDraft(draft: JsonObject): List<String> {
+    val kind = draft.text("kind")
     if (kind in setOf("book_curation", "book_curation_batch", "book_rule")) {
+        val lines = summarizeBookOrRuleDraft(draft).toMutableList()
+        if (draft.objectOrNull("result")?.text("application_mode") == "automatic") {
+            lines += AppLanguage.string(R.string.agent_ws_applied_by_auto_policy)
+        }
+        draft.text("reverted_at").takeIf { it.isNotBlank() }?.let {
+            lines += AppLanguage.string(R.string.agent_ws_reverted_at, localAgentTime(it))
+        }
+        return lines
+    }
+    val payload = draft.objectOrNull("payload")
+    val before = draft.objectOrNull("before")
+    val result = draft.objectOrNull("result")
+    val lines = mutableListOf<String>()
+    when (kind) {
+        "metadata_batch", "cover", "lyrics_batch" -> {
+            val count = result?.number("track_count")?.takeIf { it > 0 }?.toInt()
+                ?: result?.arraySize("track_ids")?.takeIf { it > 0 }
+                ?: (if (kind == "cover") payload?.arraySize("targets") else payload?.arraySize("items"))
+                ?: 0
+            if (count > 0) lines += AppLanguage.string(R.string.agent_ws_change_track_count, count)
+            if (kind == "metadata_batch") {
+                val fields = payload?.objects("items").orEmpty()
+                    .flatMap { it.objectOrNull("overrides")?.keySet().orEmpty() }
+                    .distinct()
+                    .take(4)
+                    .map(::fieldName)
+                if (fields.isNotEmpty()) lines += AppLanguage.string(R.string.agent_ws_change_fields, fields.joinToString(" · "))
+            }
+        }
+        "metadata" -> {
+            before?.text("title")?.takeIf { it.isNotBlank() }?.let {
+                lines += AppLanguage.string(R.string.agent_ws_track_label, it)
+            }
+            val fields = payload?.objectOrNull("overrides")?.keySet().orEmpty().take(4).map(::fieldName)
+            if (fields.isNotEmpty()) lines += AppLanguage.string(R.string.agent_ws_change_fields, fields.joinToString(" · "))
+        }
+        "lyrics" -> {
+            before?.text("title")?.takeIf { it.isNotBlank() }?.let {
+                lines += AppLanguage.string(R.string.agent_ws_track_label, it)
+            }
+        }
+        "intake" -> {
+            before?.text("source_path")?.takeIf { it.isNotBlank() }?.let {
+                lines += AppLanguage.string(R.string.agent_ws_intake_source_hint, it)
+            }
+        }
+        "playlist" -> {
+            payload?.text("name").orEmpty().ifBlank { before?.text("name").orEmpty() }
+                .takeIf { it.isNotBlank() }?.let { lines += it }
+            val count = payload?.arraySize("track_ids")?.takeIf { it > 0 }
+                ?: ((payload?.arraySize("add_track_ids") ?: 0) + (payload?.arraySize("remove_track_ids") ?: 0))
+            if (count > 0) lines += AppLanguage.string(R.string.agent_ws_change_track_count, count)
+        }
+    }
+    if (result?.text("application_mode") == "automatic") {
+        lines += AppLanguage.string(R.string.agent_ws_applied_by_auto_policy)
+    }
+    draft.text("reverted_at").takeIf { it.isNotBlank() }?.let {
+        lines += AppLanguage.string(R.string.agent_ws_reverted_at, localAgentTime(it))
+    }
+    return lines
+}
+
+@Composable
+private fun DraftRevertConfirmDialog(
+    summary: String,
+    action: FeatureAction,
+    confirmTag: String,
+    dismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(stringResource(R.string.agent_ws_revert_confirm_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (summary.isNotBlank()) Text(summary)
+                Text(stringResource(R.string.agent_ws_revert_confirm_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ActionStatus(action)
+            }
+        },
+        confirmButton = {
+            TextButton(onConfirm, enabled = !action.busy, destructive = true, modifier = Modifier.testTag(confirmTag)) {
+                Text(stringResource(R.string.agent_ws_confirm_revert))
+            }
+        },
+        dismissButton = {
+            TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_cancel)) }
+        },
+    )
+}
+
+@Composable private fun AgentDraftDetail(vm: MusicViewModel, initial: JsonObject, dismiss: () -> Unit, updated: (JsonObject) -> Unit) {
+    var draft by remember(initial.text("id"), initial.number("version")) { mutableStateOf(initial) }
+    var confirmRevert by remember { mutableStateOf(false) }
+    val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
+    val kind = draft.text("kind")
+    val processed = isProcessedDraftStatus(draft.text("status"))
+    val revertible = draft.text("status") == "applied" && draft.flag("revertible")
+    if (kind in setOf("book_curation", "book_curation_batch", "book_rule") && !processed) {
         val kindLabel = draftKindLabel(kind)
-        val summaryLines = remember(initial) { summarizeBookOrRuleDraft(initial) }
+        val summaryLines = remember(draft) { summarizeBookOrRuleDraft(draft) }
         AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text(initial.text("title")) },
+            title = { Text(draft.text("title")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (kindLabel != null && kindLabel != initial.text("title")) {
+                    if (kindLabel != null && kindLabel != draft.text("title")) {
                         Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(draftLabel(initial.text("status")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    Text(draftLabel(draft.text("status")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                     summaryLines.forEach { line ->
                         Text(line, style = MaterialTheme.typography.bodySmall)
                     }
@@ -355,7 +496,7 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    AgentTrace(initial)
+                    AgentTrace(draft)
                 }
             },
             confirmButton = {
@@ -364,18 +505,71 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
         )
         return
     }
-    if (kind in setOf("metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch", "intake")) {
+    if (kind in setOf("metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch", "intake") && !processed) {
         AlertDialog(onDismissRequest = dismiss,
-            title = { Text(initial.text("title")) },
+            title = { Text(draft.text("title")) },
             text = { Text(stringResource(R.string.metadata_review_on_web)) },
             confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.close)) } })
         return
     }
-    var draft by remember(initial.text("id"), initial.number("version")) { mutableStateOf(initial) }
+    if (processed && kind != "playlist") {
+        val kindLabel = draftKindLabel(kind)
+        val summaryLines = remember(draft) { summarizeProcessedDraft(draft) }
+        AlertDialog(
+            onDismissRequest = { if (!action.busy) dismiss() },
+            title = { Text(draft.text("title")) },
+            text = {
+                Column(Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (kindLabel != null && kindLabel != draft.text("title")) {
+                        Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(draftLabel(draft.text("status")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    summaryLines.forEach { line -> Text(line, style = MaterialTheme.typography.bodyMedium) }
+                    if (draft.text("status") == "applied" && !draft.flag("revertible")) {
+                        Text(stringResource(R.string.agent_ws_not_revertible_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AgentTrace(draft)
+                    ActionStatus(action)
+                }
+            },
+            confirmButton = {
+                if (revertible) {
+                    TextButton({ action.message = null; confirmRevert = true }, enabled = !action.busy, destructive = true, modifier = Modifier.testTag("draft-revert")) {
+                        Text(stringResource(R.string.agent_ws_revert))
+                    }
+                } else {
+                    TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.close)) }
+                }
+            },
+            dismissButton = {
+                if (revertible) {
+                    TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.close)) }
+                }
+            },
+        )
+        if (confirmRevert) {
+            DraftRevertConfirmDialog(
+                summary = draft.text("title"),
+                action = action,
+                confirmTag = "draft-revert-confirm",
+                dismiss = { if (!action.busy) confirmRevert = false },
+                onConfirm = {
+                    scope.launch {
+                        action.run {
+                            draft = vm.agent.revertDraft(draft.text("id"), draft.number("version"))
+                            updated(draft)
+                            confirmRevert = false
+                            action.message = AppLanguage.string(R.string.agent_ws_reverted_notice)
+                        }
+                    }
+                },
+            )
+        }
+        return
+    }
     var coverReady by remember(draft.text("id"), draft.number("version")) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var tracks by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
     val payload = draft.getAsJsonObject("payload") ?: JsonObject()
     val before = draft.getAsJsonObject("before") ?: JsonObject()
     val changes = if (draft.text("kind") in listOf("metadata", "intake")) payload.getAsJsonObject("overrides") ?: JsonObject() else payload
@@ -425,7 +619,26 @@ internal fun summarizeBookOrRuleDraft(draft: JsonObject): List<String> {
             if (draft.text("preview_digest").isNotBlank()) body.addProperty("preview_digest", draft.text("preview_digest"))
             draft = vm.agent.request("drafts/${draft.text("id")}/accept", "POST", body); updated(draft); vm.agent.refreshInbox(force = true)
         } } }, enabled = !action.busy && ((draft.text("kind") != "cover" && payload.text("cover_draft_id").isBlank()) || coverReady), modifier = Modifier.testTag("draft-confirm")) { Text(stringResource(R.string.agent_ws_accept_and_apply)) }
+        else if (revertible) TextButton({ action.message = null; confirmRevert = true }, enabled = !action.busy, destructive = true, modifier = Modifier.testTag("draft-revert")) { Text(stringResource(R.string.agent_ws_revert)) }
     }, dismissButton = { Row { if (draft.text("status") in listOf("pending", "approved")) TextButton({ confirm = "reject" }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_reject)) }; TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_close)) } } })
+    if (confirmRevert) {
+        DraftRevertConfirmDialog(
+            summary = draft.text("title"),
+            action = action,
+            confirmTag = "draft-revert-confirm",
+            dismiss = { if (!action.busy) confirmRevert = false },
+            onConfirm = {
+                scope.launch {
+                    action.run {
+                        draft = vm.agent.revertDraft(draft.text("id"), draft.number("version"))
+                        updated(draft)
+                        confirmRevert = false
+                        action.message = AppLanguage.string(R.string.agent_ws_reverted_notice)
+                    }
+                }
+            },
+        )
+    }
     if (confirm != null) AlertDialog(onDismissRequest = { if (!action.busy) confirm = null }, title = { Text(stringResource(R.string.agent_ws_reject_draft_title)) },
         text = { Text(draft.text("title")); ActionStatus(action) },
         confirmButton = { TextButton({ scope.launch { action.run {

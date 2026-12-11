@@ -34,6 +34,16 @@ internal fun jsonStrings(values: List<String>) = JsonArray().apply { values.forE
 
 class AgentApiException(val status: Int, val code: String, val traceId: String?) : IOException(agentError(status, code, traceId))
 internal fun diagnosticId(value: String?): String? = value?.takeIf { it.matches(Regex("[a-fA-F0-9]{16,64}")) }
+internal fun parseAgentErrorCode(raw: String?): String = raw?.takeIf { it.isNotBlank() }?.let { body ->
+    runCatching {
+        val detail = JsonParser.parseString(body).asJsonObject.get("detail") ?: return@runCatching ""
+        when {
+            detail.isJsonObject -> detail.asJsonObject.text("code")
+            detail.isJsonPrimitive -> detail.asString
+            else -> ""
+        }
+    }.getOrDefault("")
+}.orEmpty()
 internal fun agentError(status: Int, code: String, traceId: String?): String {
     val description = when {
         code == "podcast_subscriptions_disabled" -> AppLanguage.string(R.string.agent_plat_err_podcast_subscriptions_disabled)
@@ -70,6 +80,12 @@ internal fun agentError(status: Int, code: String, traceId: String?): String {
         code == "cover_candidate_changed" -> AppLanguage.string(R.string.agent_plat_err_cover_candidate_changed)
         code == "cover_snapshot_unavailable" -> AppLanguage.string(R.string.agent_plat_err_cover_snapshot_unavailable)
         code == "metadata_version_conflict" -> AppLanguage.string(R.string.agent_plat_err_metadata_version_conflict)
+        code == "draft_revert_conflict" -> AppLanguage.string(R.string.agent_plat_err_draft_revert_conflict)
+        code == "draft_not_revertible" -> AppLanguage.string(R.string.agent_plat_err_draft_not_revertible)
+        code == "draft_already_reverted" -> AppLanguage.string(R.string.agent_plat_err_draft_already_reverted)
+        code == "draft_not_applied" -> AppLanguage.string(R.string.agent_plat_err_draft_not_applied)
+        code == "lyrics_file_changed" -> AppLanguage.string(R.string.agent_plat_err_lyrics_file_changed)
+        code == "draft_revert_session_required" -> AppLanguage.string(R.string.agent_plat_err_draft_revert_session_required)
         code == "ai_output_limit" -> AppLanguage.string(R.string.agent_plat_err_ai_output_limit)
         code == "ai_content_filtered" -> AppLanguage.string(R.string.agent_plat_err_ai_content_filtered)
         code == "ai_response_failed" -> AppLanguage.string(R.string.agent_plat_err_ai_response_failed)
@@ -126,7 +142,7 @@ class AgentPlatform(private val repository: Repository) {
         }
         requireOwner(owner)
         if (!response.isSuccessful) {
-            val code = response.errorBody()?.use { runCatching { JsonParser.parseString(it.string()).asJsonObject.text("detail") }.getOrDefault("") }.orEmpty()
+            val code = response.errorBody()?.use { parseAgentErrorCode(it.string()) }.orEmpty()
             throw AgentApiException(response.code(), code, diagnosticId(response.headers()["X-Wildstring-Trace-Id"]))
         }
         return response.body() ?: JsonObject()
@@ -192,6 +208,11 @@ class AgentPlatform(private val repository: Repository) {
         val snapshot = inboxMutable.value.highWatermark
         request("notifications/read-all", "POST", jsonBody("high_watermark" to snapshot))
         refreshInbox()
+    }
+    suspend fun revertDraft(draftId: String, version: Long): JsonObject {
+        val result = request("drafts/$draftId/revert", "POST", jsonBody("version" to version))
+        refreshInbox(force = true)
+        return result
     }
 }
 

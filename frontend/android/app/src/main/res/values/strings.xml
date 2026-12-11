@@ -587,12 +587,18 @@
     <string name="agent_plat_err_conversation_busy">This conversation is generating a response. Please wait until it completes.</string>
     <string name="agent_plat_err_cover_candidate_changed">Cover candidate has changed. Please generate the draft again.</string>
     <string name="agent_plat_err_cover_snapshot_unavailable">Cover snapshot is unavailable. Please regenerate draft and verify.</string>
+    <string name="agent_plat_err_draft_already_reverted">This draft was already reverted.</string>
+    <string name="agent_plat_err_draft_not_applied">Only applied drafts can be reverted. Refresh and check its status.</string>
+    <string name="agent_plat_err_draft_not_revertible">This draft has no revert snapshot or is not revertible yet. Adjust it manually instead.</string>
     <string name="agent_plat_err_draft_preview_required">Please view complete image or per-track diff in the latest client before approving this draft.</string>
+    <string name="agent_plat_err_draft_revert_conflict">A target changed after this draft was applied, so the revert was cancelled. Refresh and inspect the current state.</string>
+    <string name="agent_plat_err_draft_revert_session_required">Reverting this change requires a signed-in web or app session.</string>
     <string name="agent_plat_err_endpoint_policy">This AI URL does not comply with the server endpoint policy. Please contact an administrator.</string>
     <string name="agent_plat_err_generic">Operation incomplete. Please refresh status and retry (%1$d).</string>
     <string name="agent_plat_err_invalid_avatar">Please select a valid JPG, PNG, or WebP image with resolution under 25 megapixels.</string>
     <string name="agent_plat_err_list_too_large">List is too large or incomplete. Please filter on the web.</string>
     <string name="agent_plat_err_loudness_tool_missing">Server is missing FFmpeg. Please update to official image or install it before retrying.</string>
+    <string name="agent_plat_err_lyrics_file_changed">The audio or lyrics file changed after applying, so the revert was cancelled. Rescan or reload the lyrics to retry.</string>
     <string name="agent_plat_err_memory_limit_reached">Long-term memory has reached 50 items. Please organize old items first.</string>
     <string name="agent_plat_err_metadata_version_conflict">Track metadata has changed and was not applied. Please generate the draft again.</string>
     <string name="agent_plat_err_native_search_requires_deepseek_pro">DeepSeek native web search requires a Pro model that supports this feature.</string>
@@ -677,6 +683,8 @@
     <string name="agent_ws_cancel">Cancel</string>
     <string name="agent_ws_candidate_lyrics_preview">Candidate lyrics preview</string>
     <string name="agent_ws_cannot_open_source">Unable to open source.</string>
+    <string name="agent_ws_change_fields">Changed fields: %1$s</string>
+    <string name="agent_ws_change_track_count">Affects %1$d tracks</string>
     <string name="agent_ws_chat_id_label">Chat ID</string>
     <string name="agent_ws_chat_placeholder">Chat about your music</string>
     <string name="agent_ws_chat_send">Send</string>
@@ -685,6 +693,7 @@
     <string name="agent_ws_collapse_curation">Collapse curation mode</string>
     <string name="agent_ws_confirm_reject">Confirm rejection</string>
     <string name="agent_ws_confirm_retry">Confirm retry</string>
+    <string name="agent_ws_confirm_revert">Confirm revert</string>
     <string name="agent_ws_connection_status_budget">%1$s · Up to %2$d calls daily</string>
     <string name="agent_ws_connection_test_notice">Personal endpoints are subject to admin domain policies; capabilities can be tested individually after saving. Testing will make a few actual model requests.</string>
     <string name="agent_ws_connections_security_hint">Personal connections are for personal use only; shared instance connections are authorized by admins. Keys are stored only on the server.</string>
@@ -835,6 +844,7 @@
     <string name="agent_ws_no_deliveries">No external deliveries yet. Not configuring Telegram does not affect in-app notifications.</string>
     <string name="agent_ws_no_inspection_connection">No AI connection available. Please add and enable a connection under \'AI Connections\' first.</string>
     <string name="agent_ws_no_schedule_connection">No connection available for scheduled inspections. Please add or edit a connection under \'AI Connections\' and enable \'Allow background inspection\'.</string>
+    <string name="agent_ws_not_revertible_hint">One-click revert is not available for this record.</string>
     <string name="agent_ws_not_set">Not set</string>
     <string name="agent_ws_notifications">Notifications</string>
     <string name="agent_ws_notifications_with_count">Notifications · %1$d</string>
@@ -879,6 +889,11 @@
     <string name="agent_ws_retention_days_hint">Cleans up chat history based on last update time; existing drafts, playlists, and music are retained.</string>
     <string name="agent_ws_retention_days_label">Assistant chat retention days (1–365)</string>
     <string name="agent_ws_retry_delivery">Retry delivery</string>
+    <string name="agent_ws_revert">Revert</string>
+    <string name="agent_ws_revert_confirm_hint">Restores the pre-apply state; if any target changed since, the revert is cancelled automatically.</string>
+    <string name="agent_ws_revert_confirm_title">Revert this change?</string>
+    <string name="agent_ws_reverted_at">Reverted at: %1$s</string>
+    <string name="agent_ws_reverted_notice">Change reverted and library state restored.</string>
     <string name="agent_ws_rule_check_desc">Rule check details</string>
     <string name="agent_ws_run_failed_status">Status: %1$s · %2$s</string>
     <string name="agent_ws_save">Save</string>
@@ -959,6 +974,7 @@
     <string name="agent_ws_verify_code_sent">Verification code sent. Please check Telegram and enter it here.</string>
     <string name="agent_ws_verify_target_desc">%1$s: Enter the short-lived verification code you just received.</string>
     <string name="agent_ws_verify_target_title">Verify Telegram Target</string>
+    <string name="agent_ws_view_change">View change</string>
     <string name="agent_ws_view_diff_and_evidence">View diff &amp; evidence</string>
     <string name="agent_ws_view_draft">View draft</string>
     <string name="agent_ws_view_result">View result</string>
