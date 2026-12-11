@@ -778,12 +778,23 @@ class MusicSources:
         refresh_music_track(self.providers.repository, result["track_id"])
         return editor.read(result["track_id"])
 
-    def apply_in_transaction(self, db, identity, body, scan_item=None, *, require_version=False):
+    def apply_in_transaction(
+        self,
+        db,
+        identity,
+        body,
+        scan_item=None,
+        *,
+        require_version=False,
+        file_version=None,
+        track_summary=None,
+    ):
         editor = LyricsEditor(self.providers.repository)
         row = db.execute("SELECT * FROM lyric_candidates WHERE id=?", (identity,)).fetchone()
         if row is None:
             raise HTTPException(404, "lyric_candidate_not_found")
-        _, file_version = editor.observed(row["track_id"])
+        if file_version is None:
+            _, file_version = editor.observed(row["track_id"])
         previous = db.execute(
             "SELECT * FROM track_lyrics WHERE track_id=?", (row["track_id"],)
         ).fetchone()
@@ -808,7 +819,22 @@ class MusicSources:
                 raise HTTPException(409, "lyric_scan_item_not_ready")
             from wildstring.lyric_scans import signature
 
-            track = self.providers.repository.track(row["track_id"])
+            track = track_summary
+            if track is None:
+                trow = db.execute(
+                    "SELECT title, artists, album, duration_ms FROM tracks WHERE id=?",
+                    (row["track_id"],),
+                ).fetchone()
+                track = (
+                    {
+                        "title": trow["title"],
+                        "artists": json.loads(trow["artists"]),
+                        "album": trow["album"],
+                        "duration_ms": trow["duration_ms"],
+                    }
+                    if trow is not None
+                    else None
+                )
             if not track or item[3] != signature(
                 track, {"file_version": file_version, "version": current_version}
             ):

@@ -4,6 +4,7 @@ import json
 import re
 import threading
 from collections import OrderedDict, defaultdict
+from concurrent.futures import Future
 from typing import Literal
 
 from wildstring.library.metadata import normalize
@@ -202,37 +203,60 @@ _INDEX_CACHE_MAX = 8
 _INDEX_CACHE: OrderedDict[tuple[str, str | None, bool], tuple[tuple, InspectionIndex]] = (
     OrderedDict()
 )
+_INDEX_PENDING: dict[tuple[str, str | None, bool, tuple], Future[InspectionIndex]] = {}
 _INDEX_CACHE_LOCK = threading.Lock()
 
 
 def library_fingerprint(repository) -> tuple:
-    with repository.database.connect() as db:
-        row = db.execute(
-            "SELECT count(*), coalesce(sum(m.version), 0), coalesce(sum(t.mtime_ns), 0), "
-            "coalesce(sum(t.has_cover), 0), coalesce(max(t.seen_run), ''), "
-            "coalesce(max(t.rowid), 0), coalesce(sum(t.rowid), 0) "
-            "FROM tracks t JOIN track_metadata m ON m.track_id = t.id "
-            "WHERE t.library_id = ? AND t.status = 'available'",
-            (repository.library_id(),),
-        ).fetchone()
-    return tuple(row) if row else (0, 0, 0, 0, "", 0, 0)
+    library_id = repository.library_id()
+    with repository.database.connect(scoped=False) as db:
+
+        def compute() -> tuple:
+            row = db.execute(
+                "SELECT count(*), coalesce(sum(m.version), 0), coalesce(sum(t.mtime_ns), 0), "
+                "coalesce(sum(t.has_cover), 0), coalesce(max(t.seen_run), ''), "
+                "coalesce(max(t.rowid), 0), coalesce(sum(t.rowid), 0) "
+                "FROM tracks t JOIN track_metadata m ON m.track_id = t.id "
+                "WHERE t.library_id = ? AND t.status = 'available'",
+                (library_id,),
+            ).fetchone()
+            return tuple(row) if row else (0, 0, 0, 0, "", 0, 0)
+
+        if hasattr(db, "cached"):
+            return db.cached(("library_fingerprint", library_id), compute)
+        return compute()
 
 
 def cached_inspection_index(repository, *, full_library: bool = False) -> InspectionIndex:
     key = (str(repository.database.path), repository.library_id(), bool(full_library))
     fp = library_fingerprint(repository)
+    pending_key = (*key, fp)
     with _INDEX_CACHE_LOCK:
         cached = _INDEX_CACHE.get(key)
         if cached is not None and cached[0] == fp:
             _INDEX_CACHE.move_to_end(key)
             return cached[1]
-    built = InspectionIndex(repository, full_library=full_library)
-    with _INDEX_CACHE_LOCK:
-        _INDEX_CACHE[key] = (fp, built)
-        _INDEX_CACHE.move_to_end(key)
-        while len(_INDEX_CACHE) > _INDEX_CACHE_MAX:
-            _INDEX_CACHE.popitem(last=False)
-    return built
+        pending = _INDEX_PENDING.get(pending_key)
+        leader = pending is None
+        if leader:
+            pending = _INDEX_PENDING[pending_key] = Future()
+    if not leader:
+        return pending.result()
+    try:
+        built = InspectionIndex(repository, full_library=full_library)
+        with _INDEX_CACHE_LOCK:
+            _INDEX_CACHE[key] = (fp, built)
+            _INDEX_CACHE.move_to_end(key)
+            while len(_INDEX_CACHE) > _INDEX_CACHE_MAX:
+                _INDEX_CACHE.popitem(last=False)
+        pending.set_result(built)
+        return built
+    except BaseException as error:
+        pending.set_exception(error)
+        raise
+    finally:
+        with _INDEX_CACHE_LOCK:
+            _INDEX_PENDING.pop(pending_key, None)
 
 
 def clear_inspection_cache() -> None:

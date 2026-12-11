@@ -12,7 +12,14 @@ from wildstring.lyric_scans import signature
 from wildstring.source_models import LyricChoice
 
 
-def _validated_lyrics_batch(db, repository, body: LyricsBatchPayload, *, for_apply: bool = False):
+def _validated_lyrics_batch(
+    db,
+    repository,
+    body: LyricsBatchPayload,
+    *,
+    for_apply: bool = False,
+    observed_versions: dict[str, str] | None = None,
+):
     library_id = repository.library_id()
     item_ids = [item.item_id for item in body.items]
     if len(set(item_ids)) != len(item_ids):
@@ -47,14 +54,18 @@ def _validated_lyrics_batch(db, repository, body: LyricsBatchPayload, *, for_app
         if locked and locked[0]:
             raise HTTPException(409, "lyrics_locked")
         cand = db.execute(
-            "SELECT c.*, t.title FROM lyric_candidates c JOIN tracks t ON t.id=c.track_id "
+            "SELECT c.*, t.title, t.artists, t.album, t.duration_ms "
+            "FROM lyric_candidates c JOIN tracks t ON t.id=c.track_id "
             "WHERE c.id=? AND t.library_id=? AND t.status='available'",
             (item.candidate_id, library_id),
         ).fetchone()
         if cand is None or cand["track_id"] != track_id:
             raise HTTPException(404, "lyric_candidate_not_found")
         if for_apply:
-            _, file_version = editor.observed(track_id)
+            if observed_versions is not None and track_id in observed_versions:
+                file_version = observed_versions[track_id]
+            else:
+                _, file_version = editor.observed(track_id)
             prev = db.execute(
                 "SELECT version FROM track_lyrics WHERE track_id=?", (track_id,)
             ).fetchone()
@@ -65,16 +76,20 @@ def _validated_lyrics_batch(db, repository, body: LyricsBatchPayload, *, for_app
             current_version = record["version"]
             file_version = record["file_version"]
             effective = record["effective"]
-        track = repository.track(track_id)
+        track = {
+            "title": cand["title"],
+            "artists": json.loads(cand["artists"]),
+            "album": cand["album"],
+            "duration_ms": cand["duration_ms"],
+        }
         if (
             current_version != cand["lyrics_version"]
             or file_version != cand["file_version"]
-            or track is None
             or item_row["fingerprint"]
             != signature(track, {"file_version": file_version, "version": current_version})
         ):
             raise HTTPException(409, "lyrics_version_conflict")
-        entries.append((item, cand, effective))
+        entries.append((item, cand, effective, file_version, track))
     return entries
 
 
@@ -96,7 +111,7 @@ def check(service, actor, kind, payload):
         with service.database.connect() as db:
             entries = _validated_lyrics_batch(db, repository, body, for_apply=False)
         before_items = []
-        for item, cand, effective in entries:
+        for item, cand, effective, _, _ in entries:
             candidate = json.loads(cand["normalized"])
             before_items.append(
                 {
@@ -149,7 +164,15 @@ def check(service, actor, kind, payload):
     }
 
 
-def apply(service, actor, connection, kind, payload):
+def apply(
+    service,
+    actor,
+    connection,
+    kind,
+    payload,
+    *,
+    observed_versions: dict[str, str] | None = None,
+):
     from wildstring.agent_common import validate
 
     actor.require("library:manage", admin=True)
@@ -165,10 +188,16 @@ def apply(service, actor, connection, kind, payload):
     if kind == "lyrics_batch":
         body = validate(LyricsBatchPayload, payload)
         repository = service.repository_for(actor)
-        entries = _validated_lyrics_batch(connection, repository, body, for_apply=True)
+        entries = _validated_lyrics_batch(
+            connection,
+            repository,
+            body,
+            for_apply=True,
+            observed_versions=observed_versions,
+        )
         track_ids: list[str] = []
         versions: dict[str, int] = {}
-        for item, cand, _ in entries:
+        for item, cand, _, file_version, track in entries:
             applied = service.providers.sources.apply_in_transaction(
                 connection,
                 item.candidate_id,
@@ -179,14 +208,24 @@ def apply(service, actor, connection, kind, payload):
                 ),
                 scan_item=item.item_id,
                 require_version=True,
+                file_version=file_version,
+                track_summary=track,
             )
             track_ids.append(applied["track_id"])
             versions[applied["track_id"]] = applied["version"]
         return {"scan_id": body.scan_id, "track_ids": track_ids, "versions": versions}
     body = validate(LyricsPayload, payload)
+    file_version = None
+    if observed_versions:
+        row = connection.execute(
+            "SELECT track_id FROM lyric_candidates WHERE id=?", (body.candidate_id,)
+        ).fetchone()
+        if row is not None:
+            file_version = observed_versions.get(row["track_id"])
     return service.providers.sources.apply_in_transaction(
         connection,
         body.candidate_id,
         LyricChoice(**body.model_dump(exclude={"candidate_id"})),
         require_version=True,
+        file_version=file_version,
     )

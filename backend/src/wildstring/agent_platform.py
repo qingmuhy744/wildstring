@@ -517,22 +517,29 @@ class Core:
 
             return check(self, actor, kind, payload)
         if kind == "playlist":
+            from wildstring.library.scope import current_library, visible_libraries
+
+            context = current_library.get()
+            scope_user_id = context.user_id if context else self.database.user_id
             body = validate(PlaylistPayload, payload)
             if body.operation == "patch":
                 adds = body.add_track_ids or []
                 removes = body.remove_track_ids or []
-                with self.database.connect() as connection:
-                    for identity in (*adds, *removes):
-                        if (
-                            connection.execute(
-                                "SELECT 1 FROM tracks WHERE id=? AND library_visible(library_id) AND status='available'",
-                                (identity,),
-                            ).fetchone()
-                            is None
-                        ):
+                unique_ids = list(dict.fromkeys((*adds, *removes)))
+                with self.database.connect(scoped=False) as connection:
+                    visible_json = json.dumps(sorted(visible_libraries(connection, scope_user_id)))
+                    if unique_ids:
+                        found = connection.execute(
+                            "SELECT count(*) FROM tracks "
+                            "WHERE id IN (SELECT value FROM json_each(?)) "
+                            "AND library_id IN (SELECT value FROM json_each(?)) "
+                            "AND status='available'",
+                            (json.dumps(unique_ids), visible_json),
+                        ).fetchone()[0]
+                        if found != len(unique_ids):
                             raise HTTPException(404, "track_not_found")
                     store = PlaylistStore(repository)
-                    record = store.get(body.playlist_id)
+                    record = store._record(connection, body.playlist_id)
                     if record["kind"] != "manual":
                         raise HTTPException(409, "playlist_kind_immutable")
                     if body.playlist_version != record["version"]:
@@ -541,9 +548,18 @@ class Core:
                         "SELECT count(*) FROM playlist_tracks WHERE playlist_id=?",
                         (body.playlist_id,),
                     ).fetchone()[0]
-                visible_ids = [
-                    track["id"] for track in store.tracks(body.playlist_id, limit=5000)["items"]
-                ]
+                    visible_ids = [
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT pt.track_id FROM playlist_tracks pt "
+                            "JOIN tracks t ON t.id=pt.track_id "
+                            "WHERE pt.playlist_id=? "
+                            "AND t.library_id IN (SELECT value FROM json_each(?)) "
+                            "AND t.status='available' "
+                            "ORDER BY pt.position LIMIT 5000",
+                            (body.playlist_id, visible_json),
+                        ).fetchall()
+                    ]
                 visible_set = set(visible_ids)
                 if set(removes) - visible_set:
                     raise HTTPException(404, "playlist_track_not_found")
@@ -561,31 +577,43 @@ class Core:
                 }
             if len(body.track_ids) != len(set(body.track_ids)):
                 raise HTTPException(422, "duplicate_track_id")
-            with self.database.connect() as connection:
-                for identity in body.track_ids:
-                    if (
-                        not isinstance(identity, str)
-                        or connection.execute(
-                            "SELECT 1 FROM tracks WHERE id=? AND library_visible(library_id) AND status='available'",
-                            (identity,),
-                        ).fetchone()
-                        is None
-                    ):
-                        raise HTTPException(404, "track_not_found")
+            if any(not isinstance(identity, str) for identity in body.track_ids):
+                raise HTTPException(404, "track_not_found")
             before = {}
-            if body.playlist_id:
-                store = PlaylistStore(repository)
-                record = store.get(body.playlist_id)
-                if record["kind"] != "manual":
-                    raise HTTPException(409, "playlist_kind_immutable")
-                if body.playlist_version != record["version"]:
-                    raise HTTPException(409, "playlist_version_conflict")
-                before = {
-                    "name": record["name"],
-                    "track_ids": [
-                        track["id"] for track in store.tracks(body.playlist_id, limit=5000)["items"]
-                    ],
-                }
+            with self.database.connect(scoped=False) as connection:
+                visible_json = json.dumps(sorted(visible_libraries(connection, scope_user_id)))
+                if body.track_ids:
+                    found = connection.execute(
+                        "SELECT count(*) FROM tracks "
+                        "WHERE id IN (SELECT value FROM json_each(?)) "
+                        "AND library_id IN (SELECT value FROM json_each(?)) "
+                        "AND status='available'",
+                        (json.dumps(body.track_ids), visible_json),
+                    ).fetchone()[0]
+                    if found != len(body.track_ids):
+                        raise HTTPException(404, "track_not_found")
+                if body.playlist_id:
+                    store = PlaylistStore(repository)
+                    record = store._record(connection, body.playlist_id)
+                    if record["kind"] != "manual":
+                        raise HTTPException(409, "playlist_kind_immutable")
+                    if body.playlist_version != record["version"]:
+                        raise HTTPException(409, "playlist_version_conflict")
+                    before = {
+                        "name": record["name"],
+                        "track_ids": [
+                            row[0]
+                            for row in connection.execute(
+                                "SELECT pt.track_id FROM playlist_tracks pt "
+                                "JOIN tracks t ON t.id=pt.track_id "
+                                "WHERE pt.playlist_id=? "
+                                "AND t.library_id IN (SELECT value FROM json_each(?)) "
+                                "AND t.status='available' "
+                                "ORDER BY pt.position LIMIT 5000",
+                                (body.playlist_id, visible_json),
+                            ).fetchall()
+                        ],
+                    }
             return body.model_dump(exclude_none=True), before
         actor.require("drafts:write", admin=True)
         if set(payload) != {"track_id", "metadata_version", "overrides"}:
@@ -759,8 +787,11 @@ class Core:
         }
 
     def drafts(self, actor, limit=50, offset=0, status=None, *, summary=False):
+        from wildstring.library.scope import current_library, visible_libraries
         from wildstring.permissions import scopes_for
 
+        context = current_library.get()
+        scope_user_id = context.user_id if context else self.database.user_id
         books_readable = int("books:read" in scopes_for(actor))
         visible = """ FROM agent_drafts WHERE user_id=? AND (
             (kind IN ('book_curation','book_curation_batch') AND ?=1 AND
@@ -784,26 +815,29 @@ class Core:
                 (?='owner' OR l.default_access='all' OR EXISTS (SELECT 1 FROM book_library_access a
                 WHERE a.library_id=l.id AND a.user_id=agent_drafts.user_id))))
             OR (kind='playlist' AND library_id IS NULL)
-            OR (kind NOT IN ('book_curation','book_curation_batch','book_rule') AND library_visible(library_id)))
+            OR (kind NOT IN ('book_curation','book_curation_batch','book_rule')
+                AND library_id IN (SELECT value FROM json_each(?))))
             AND status!='preview' AND (? IS NULL OR status=? OR (?='history'
             AND status IN ('approved','applied','rejected','reverted')))"""
-        params = (
-            actor.user_id,
-            books_readable,
-            actor.profile,
-            actor.profile,
-            actor.profile,
-            status,
-            status,
-            status,
-        )
         columns = (
             "id,kind,title,status,version,approved_version,created_at,updated_at,"
             "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot"
             if summary
             else "*"
         )
-        with self.database.connect() as connection:
+        with self.database.connect(scoped=False) as connection:
+            visible_json = json.dumps(sorted(visible_libraries(connection, scope_user_id)))
+            params = (
+                actor.user_id,
+                books_readable,
+                actor.profile,
+                actor.profile,
+                actor.profile,
+                visible_json,
+                status,
+                status,
+                status,
+            )
             rows = connection.execute(
                 f"SELECT {columns}"
                 + visible
