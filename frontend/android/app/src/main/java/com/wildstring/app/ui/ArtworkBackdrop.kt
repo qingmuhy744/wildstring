@@ -27,12 +27,15 @@ internal data class Atmosphere(val image: ImageBitmap, val tint: Color)
 @Composable internal fun artworkAtmosphere(vm: MusicViewModel, track: Track): Atmosphere? {
     val context = LocalContext.current
     val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
-    val atmosphere by produceState<Atmosphere?>(null, track.id, track.mayHaveCover, track.podcast?.coverUrl, profile) {
+    val coverRevisions by vm.repository.cache.coverRevisions.collectAsStateWithLifecycle()
+    val url = if (profile != null && track.mayHaveCover) vm.repository.cover(track.id) else null
+    val revision = coverRevisions[url] ?: 0L
+    val atmosphere by produceState<Atmosphere?>(null, url, track.podcast?.coverUrl, profile, revision) {
         // Keep the previous atmosphere until the next one is ready; resetting here fades the whole backdrop out and back on every track change.
-        if (!track.mayHaveCover || profile == null) { value = null; return@produceState }
+        if (url == null) { value = null; return@produceState }
         try {
-            val result = vm.imageLoader.execute(ImageRequest.Builder(context).data(vm.repository.cover(track.id))
-                .memoryCacheKey("$profile:atmosphere:${vm.repository.cover(track.id)}").size(96).allowHardware(false).build())
+            val result = vm.imageLoader.execute(ImageRequest.Builder(context).data(url)
+                .memoryCacheKey("$profile:atmosphere:$url:$revision").size(96).allowHardware(false).build())
             if (result is SuccessResult) value = withContext(Dispatchers.Default) {
                 val original = (result.drawable as? BitmapDrawable)?.bitmap ?: result.drawable.toBitmap(96, 96)
                 val small = Bitmap.createScaledBitmap(original, 64, 64, true)
@@ -41,7 +44,7 @@ internal data class Atmosphere(val image: ImageBitmap, val tint: Color)
                 val tint = Color(ArtworkPixels.tint(pixels))
                 val blurred = Bitmap.createBitmap(ArtworkPixels.blur(pixels, 64, 64), 64, 64, Bitmap.Config.ARGB_8888)
                 Atmosphere(blurred.asImageBitmap(), tint)
-            }
+            } else if (revision > 0) value = null
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { /* A missing cover never blocks playback or lyrics. */ }
     }

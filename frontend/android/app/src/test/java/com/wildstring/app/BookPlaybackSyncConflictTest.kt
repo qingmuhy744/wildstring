@@ -1,15 +1,23 @@
 package com.wildstring.app
 
 import android.app.Application
+import android.os.Bundle
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonObject
+import com.wildstring.app.cast.ActiveCastTarget
+import com.wildstring.app.cast.CastUiState
 import com.wildstring.app.data.*
+import com.wildstring.app.playback.CastSessionBinding
+import com.wildstring.app.playback.CastSessionPlayer
 import com.wildstring.app.ui.BookMediaTransport
 import com.wildstring.app.ui.BookPlaybackController
+import com.wildstring.app.ui.refreshBookBar
 import java.net.InetAddress
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -19,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -150,6 +159,74 @@ class BookPlaybackSyncConflictTest {
         }
 
         override fun release() = Unit
+    }
+
+    @Test
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun foregroundRefreshKeepsTheAudiobookPlayingWhileMusicIsCasting() = BookFixture().use { fixture ->
+        runBlocking {
+            fixture.server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/api/v1/books/book-cast/audiobook" -> json(
+                        """{"total_duration_ms":60000,"chapters":[{"chapter_index":0,"file_index":0,"start_file_ms":0,"end_file_ms":60000,"start_book_ms":0,"duration_ms":60000,"title":"Chapter 1"}]}""",
+                    )
+                    "/api/v1/books/book-cast/listening-progress" -> json(
+                        """{"book_id":"book-cast","chapter_index":0,"chapter_position_ms":0,"book_position_ms":0,"playback_rate":1.0,"completed":false,"version":1,"sequence":1}""",
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val binding = CastSessionBinding()
+            val handset = withContext(Dispatchers.Main) {
+                ExoPlayer.Builder(fixture.context).build().apply {
+                    setMediaItem(MediaItem.Builder().setMediaId("music").setUri(fixture.server.url("/track.mp3").toString())
+                        .setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply {
+                            putString("track_id", "music")
+                        }).build()).build())
+                    binding.handsetPlayer = this
+                }
+            }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            val transport = FakeBookMediaTransport()
+            var bookBarActive = false
+            val book = BookPlaybackController(
+                fixture.repository, scope, fixture.context,
+                onPlayStarted = { binding.handsetPlayer?.pause(); bookBarActive = true },
+                onSessionCleared = { bookBarActive = false },
+                transport = transport,
+            )
+            try {
+                val device = CastDevice(targetId = "node:speaker", nodeId = "node", id = "speaker")
+                val cast = CastUiState(
+                    activeTarget = ActiveCastTarget.Bridge(device),
+                    activeState = CastPlaybackState(targetId = device.targetId, state = "playing", trackId = "music"),
+                )
+                val sessionPlayer = withContext(Dispatchers.Main) {
+                    CastSessionPlayer(handset, binding, { false }) { null }.apply { updateCastState(cast) }
+                }
+                withContext(Dispatchers.Main) {
+                    book.open(BookSummary("book-cast", "Audiobook", null, emptyList(), "lib-1", hasEbook = false, hasAudiobook = true), autoplay = true)
+                }
+                withTimeout(5_000) { book.state.first { it.playing } }
+                withContext(Dispatchers.Main) {
+                    assertTrue(sessionPlayer.isPlaying)
+                    assertFalse(handset.playWhenReady)
+                    assertTrue(bookBarActive)
+                    repeat(2) { bookBarActive = refreshBookBar(bookBarActive, binding, book::pause) }
+                    assertTrue(bookBarActive)
+                    assertTrue(transport.isPlaying)
+                    assertTrue(book.state.value.playing)
+
+                    handset.play()
+                    handset.prepare()
+                    assertFalse(refreshBookBar(bookBarActive, binding, book::pause))
+                    assertFalse(transport.isPlaying)
+                }
+            } finally {
+                withContext(Dispatchers.Main) { book.release(); handset.release() }
+                scope.cancel()
+            }
+        }
     }
 
     @Test

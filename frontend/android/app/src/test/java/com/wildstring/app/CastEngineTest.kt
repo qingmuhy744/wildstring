@@ -431,6 +431,74 @@ class CastEngineTest {
     }
 
     @Test
+    fun directControllerRecognizesThePreloadedProxyUrlWhenTrackNumberStaysAtOne() = runBlocking {
+        val client = createDirectDlnaHttpClient()
+        val proxy = LocalMediaProxy()
+        val file = File.createTempFile("wildstring-preload", ".mp3")
+        try {
+            MockWebServer().use { server ->
+                val nextUrl = java.util.concurrent.atomic.AtomicReference("")
+                val currentUrl = java.util.concurrent.atomic.AtomicReference("")
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val action = request.getHeader("SOAPACTION").orEmpty().substringAfter('#').trimEnd('"')
+                        val body = request.body.readUtf8()
+                        val payload = when (action) {
+                            "SetAVTransportURI" -> {
+                                currentUrl.set(body.substringAfter("<CurrentURI>").substringBefore("</CurrentURI>"))
+                                ""
+                            }
+                            "SetNextAVTransportURI" -> {
+                                nextUrl.set(body.substringAfter("<NextURI>").substringBefore("</NextURI>"))
+                                ""
+                            }
+                            "GetTransportInfo" -> "<CurrentTransportState>PLAYING</CurrentTransportState>"
+                            "GetPositionInfo" -> "<Track>1</Track><RelTime>0:00:02</RelTime><TrackURI>${currentUrl.get()}</TrackURI>"
+                            else -> ""
+                        }
+                        return MockResponse().setBody(
+                            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:${action}Response xmlns:u=\"$ST_AV_TRANSPORT\">$payload</u:${action}Response></s:Body></s:Envelope>",
+                        )
+                    }
+                }
+                val device = DlnaDevice(
+                    udn = "uuid:preload",
+                    normalizedId = "dlna:preload",
+                    friendlyName = "Preloading renderer",
+                    manufacturer = "",
+                    modelName = "",
+                    modelDescription = "",
+                    location = server.url("/desc.xml").toString(),
+                    host = "127.0.0.1",
+                    port = server.port,
+                    avTransportControlUrl = server.url("/control").toString(),
+                    renderingControlUrl = null,
+                    connectionManagerUrl = null,
+                )
+                val first = Track("current-track", "First", emptyList(), null, 30_000L)
+                val next = first.copy(id = "preloaded-track", title = "Second", durationMs = 45_000L)
+                val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
+                controller.playQueue(device, listOf(first, next), startIndex = 0) { _, _ ->
+                    ProxySource.LocalFile(file, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
+                }
+                assertTrue(nextUrl.get().contains("/stream/"))
+                assertFalse(nextUrl.get().contains(next.id))
+                assertEquals(first.id, controller.pollOnce(device)?.trackId)
+                currentUrl.set(nextUrl.get())
+                val advanced = checkNotNull(controller.pollOnce(device))
+                assertEquals(next.id, advanced.trackId)
+                assertEquals(2_000L, advanced.positionMs)
+                assertEquals(45_000L, advanced.durationMs)
+            }
+        } finally {
+            proxy.stop()
+            file.delete()
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+        }
+    }
+
+    @Test
     fun localMediaProxyRangeAndUpstreamCookieIsolation() {
         val proxy = LocalMediaProxy()
         val upstreamServer = MockWebServer()

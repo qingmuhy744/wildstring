@@ -8,6 +8,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -24,6 +26,8 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
         private set
     private fun scopedKey(profile: String, key: String) = if (key.startsWith("catalog:")) "$profile:$catalogRevision:$key" else "$profile:$key"
     private var owner: String? = null
+    private val mutableCoverRevisions = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val coverRevisions = mutableCoverRevisions.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     init {
         // Preserve the old single-server cache keys and original ownership token.
@@ -79,6 +83,17 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
     }
     @Synchronized fun invalidateCatalog(expected: String? = session.cacheScope()) {
         session.withStorageScope(expected) { ensureOwner(); catalogRevision++; prefs.edit().putLong("revision:$owner", catalogRevision).apply() }
+    }
+    @Synchronized fun invalidateCovers(urls: Set<String>, expected: String?) {
+        session.withStorageScope(expected) { storage ->
+            ensureOwner()
+            val revisions = mutableCoverRevisions.value.toMutableMap()
+            for (url in urls) {
+                artwork.remove(scopedKey(storage, url))
+                revisions[url] = (revisions[url] ?: 0L) + 1
+            }
+            mutableCoverRevisions.value = revisions
+        }
     }
     @Synchronized fun trim() {
         session.withStorageScope(session.cacheScope()) { ensureOwner(); metadata.trim(settings.state.value.metadataMb * 1024L * 1024); artwork.trim(settings.state.value.artworkMb * 1024L * 1024) }

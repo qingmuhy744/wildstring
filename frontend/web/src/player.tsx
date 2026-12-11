@@ -2289,34 +2289,14 @@ export function PlaybackControls({
 }) {
   const { t } = useTranslation();
   const { current, index, queue, duration } = player;
-  const position = usePlaybackPosition(player.position, active);
   const podcast = !!current?.podcast_id;
   const casting = !!cast?.activeTargetId && !podcast;
   const remoteState = casting ? cast.activeState : null;
-  const remoteActive = remoteState?.state === 'playing';
-  const [tickNow, setTickNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!remoteActive || !active) return;
-    const id = window.setInterval(() => setTickNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [remoteActive, active]);
-  const remoteDuration =
-    casting && remoteState?.duration_ms && remoteState.duration_ms > 0
-      ? remoteState.duration_ms / 1000
-      : duration;
-  const remoteBasePos = casting && remoteState ? remoteState.position_ms / 1000 : position;
-  const parsedUpdated =
-    casting && remoteState?.updated_at ? Date.parse(remoteState.updated_at) : Number.NaN;
-  const remoteElapsed =
-    remoteActive && Number.isFinite(parsedUpdated)
-      ? Math.max(0, (tickNow - parsedUpdated) / 1000)
-      : 0;
-  const effectivePosition = casting
-    ? Math.min(remoteDuration || Number.MAX_SAFE_INTEGER, remoteBasePos + remoteElapsed)
-    : position;
-  const effectiveDuration = casting ? remoteDuration : duration;
+  const effectivePosition = usePlaybackPosition(casting ? cast.position : player.position, active);
+  const effectiveDuration = casting ? cast.duration : duration;
+  const canSeek = effectiveDuration > 0 && (!casting || !!cast.activeDevice?.capabilities.can_seek);
   const effectivePlaying = casting
-    ? remoteState?.state === 'playing' || remoteState?.state === 'buffering'
+    ? cast.playing || (!!cast.activeDevice && remoteState?.state === 'buffering')
     : player.wantsPlayback;
   const effectiveBuffering = casting
     ? remoteState?.state === 'buffering' || !!cast?.busy
@@ -2431,7 +2411,7 @@ export function PlaybackControls({
           max={effectiveDuration || 1}
           step="0.1"
           value={Math.min(effectivePosition, effectiveDuration || 0)}
-          disabled={!effectiveDuration}
+          disabled={!canSeek}
           title={
             !current
               ? t('playerPage.selectMedia')
@@ -2451,19 +2431,26 @@ export function PlaybackControls({
   );
 }
 
-export function VolumeControl({ player }: { player: Player }) {
+export function VolumeControl({ player, cast }: { player: Player; cast?: CastController }) {
   const { t } = useTranslation();
+  const casting = !!cast?.activeTargetId && !player.current?.podcast_id;
+  const label = t(casting ? 'cast.remoteVolume' : 'playerPage.volume');
   return (
-    <label className="volume">
-      {t('playerPage.volume')}
+    <label className="volume" data-remote={casting || undefined}>
+      {label}
       <input
         type="range"
         min="0"
         max="1"
         step="0.01"
-        aria-label={t('playerPage.volume')}
-        value={player.volume}
-        onChange={(event) => player.setVolume(Number(event.target.value))}
+        aria-label={label}
+        value={casting ? (cast.activeState?.volume ?? 25) / 100 : player.volume}
+        disabled={casting && !cast.activeDevice?.capabilities.can_set_volume}
+        onChange={(event) => {
+          const value = Number(event.target.value);
+          if (casting) void cast.setRemoteVolume(value * 100);
+          else player.setVolume(value);
+        }}
       />
     </label>
   );

@@ -13,6 +13,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -179,6 +180,7 @@ class CastUiTest {
         val requests = CopyOnWriteArrayList<String>()
         val nextCommandId = AtomicLong(1L)
         val trackJson = """{"id":"fixture-track","title":"接口测试歌曲","artists":["接口测试艺人"],"album":"接口测试专辑","duration_ms":12000,"has_cover":true,"loved":false,"format":"mp3","status":"available"}"""
+        val secondTrackJson = trackJson.replace("fixture-track", "fixture-track-2").replace("接口测试歌曲", "接口测试第二首")
 
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
@@ -206,10 +208,11 @@ class CastUiTest {
                     if (path.endsWith("/lyrics")) return json("""{"kind":"synced","source":"sidecar_lrc","lines":[{"time_ms":0,"text":"来自测试接口的歌词"}]}""")
                     if (path.endsWith("/listening")) return json("""{"accepted_ms":5000}""")
                     if (path.endsWith("/albums")) {
-                        return json("""{"items":[{"id":"fixture-album","title":"接口测试专辑","artists":["接口测试艺人"],"track_count":1,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
+                        return json("""{"items":[{"id":"fixture-album","title":"接口测试专辑","artists":["接口测试艺人"],"track_count":2,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
                     }
-                    if (path.endsWith("/tracks")) return json("""{"items":[$trackJson],"total":1,"limit":50,"offset":0}""")
+                    if (path.endsWith("/tracks")) return json("""{"items":[$trackJson,$secondTrackJson],"total":2,"limit":50,"offset":0}""")
                     if (path.endsWith("/fixture-track")) return json(trackJson)
+                    if (path.endsWith("/fixture-track-2")) return json(secondTrackJson)
 
                     if (path.endsWith("/api/v1/cast/nodes")) {
                         if (method == "GET") {
@@ -260,7 +263,7 @@ class CastUiTest {
                         val next = when (cmd.action) {
                             "play_queue" -> prev.copy(
                                 state = "playing",
-                                trackId = cmd.trackIds?.firstOrNull() ?: prev.trackId ?: "fixture-track",
+                                trackId = cmd.trackIds?.getOrNull(cmd.startIndex ?: 0) ?: prev.trackId ?: "fixture-track",
                                 positionMs = cmd.positionMs ?: 0L,
                                 durationMs = 12000L,
                                 volume = prev.volume ?: 25,
@@ -322,6 +325,7 @@ class CastUiTest {
                 }
                 compose.onNodeWithText("接口测试歌曲").performClick()
                 compose.waitUntil(20_000) { requests.any { it.contains("/stream") } }
+                compose.waitUntil(15_000) { vm.state.value.queue.size == 2 }
 
                 controllerFuture = compose.runOnIdle {
                     MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java)))
@@ -415,6 +419,20 @@ class CastUiTest {
                 compose.waitUntil(10_000) { castCommands.any { it.action == "next" } }
                 transport.skipToPrevious()
                 compose.waitUntil(10_000) { castCommands.any { it.action == "previous" } }
+                compose.runOnIdle {
+                    val available = player.availableCommands
+                    assertTrue(available.contains(Player.COMMAND_SEEK_TO_MEDIA_ITEM))
+                    assertFalse(available.contains(Player.COMMAND_CHANGE_MEDIA_ITEMS))
+                    player.seekTo(1, 1_500L)
+                }
+                compose.waitUntil(10_000) { castCommands.any { it.action == "play_queue" && it.startIndex == 1 && it.positionMs == 1_500L } }
+                compose.onNodeWithContentDescription(uiString(R.string.play_queue)).performClick()
+                val firstRow = vm.state.value.queue.first()
+                compose.onNodeWithTag("queue-row-${firstRow.entryId}").performTouchInput { click(center) }
+                compose.waitUntil(10_000) { castCommands.count { it.action == "play_queue" && it.startIndex == 0 } == 2 }
+                compose.onNodeWithContentDescription(uiString(R.string.queue_close)).performClick()
+                transport.stop()
+                compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "stopped" }
 
                 // Return playback output to Local Device.
                 compose.onNodeWithTag("player-cast-chip").performClick()
@@ -423,7 +441,7 @@ class CastUiTest {
                 }
                 compose.onNodeWithTag("cast-option-local").performScrollTo().performClick()
                 compose.waitUntil(10_000) {
-                    !vm.cast.state.value.isCasting && castCommands.any { it.action == "stop" }
+                    !vm.cast.state.value.isCasting && castCommands.count { it.action == "stop" } == 2
                 }
                 compose.onNodeWithTag("cast-sheet-close").performClick()
 

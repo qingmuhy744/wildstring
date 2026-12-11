@@ -6,7 +6,7 @@ export interface AccountEventHandlers {
   onCastDevices?: (snapshot: CastSnapshot) => void;
   onCastState?: (state: CastPlaybackState) => void;
   onStatusChange?: (status: AccountEventStatus) => void;
-  onReconnect?: () => void;
+  onOpen?: () => void;
 }
 
 function safeParseJson<T>(raw: string): T | null {
@@ -22,7 +22,6 @@ export function subscribeAccountEvents(userId: string, handlers: AccountEventHan
     return () => {};
   }
 
-  let openedOnce = false;
   handlers.onStatusChange?.('connecting');
   const source = new EventSource('/api/v1/events', { withCredentials: true });
 
@@ -45,10 +44,7 @@ export function subscribeAccountEvents(userId: string, handlers: AccountEventHan
 
   source.onopen = () => {
     handlers.onStatusChange?.('open');
-    if (openedOnce) {
-      handlers.onReconnect?.();
-    }
-    openedOnce = true;
+    handlers.onOpen?.();
   };
 
   source.onerror = () => {

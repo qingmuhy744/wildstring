@@ -77,6 +77,10 @@ class BoundedFileStore(private val directory: File, private val clock: () -> Lon
             }
         }
     }
+    @Synchronized fun remove(key: String) {
+        val path = file(key)
+        if (path.delete() || !path.exists()) forget(index(), path.name)
+    }
     @Synchronized fun clear() {
         directory.deleteRecursively()
         entries = null

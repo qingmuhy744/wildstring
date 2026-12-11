@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import { leaveSettings, login, personalSettings, test } from './helpers';
+import type { CastDevice, CastNode, CastSnapshot } from '../src/cast';
+import { audio, leaveSettings, login, personalSettings, test } from './helpers';
 
 const SHOTS_DIR = process.env.WILDSTRING_CAST_SHOTS;
 const nodeName = "Living Room's $Speaker";
@@ -29,6 +30,8 @@ async def main():
     }
 
     states = {}
+    queues = {}
+    indices = {}
 
     async with websockets.connect(
         WS_URL,
@@ -103,10 +106,19 @@ async def main():
                         tracks = msg.get("tracks") or []
                         idx = msg.get("start_index") or 0
                         track = tracks[idx] if 0 <= idx < len(tracks) else (tracks[0] if tracks else {})
+                        queues[device_id], indices[device_id] = tracks, idx
                         state["state"] = "playing"
                         state["track_id"] = track.get("track_id")
-                        state["position_ms"] = int(msg.get("position_ms") or 6000)
+                        state["position_ms"] = int(msg.get("position_ms") or 0)
                         state["duration_ms"] = int(track.get("duration_ms") or 210000)
+                    elif action in ("next", "previous"):
+                        tracks = queues[device_id]
+                        delta = 1 if action == "next" else -1
+                        idx = max(0, min(indices[device_id] + delta, len(tracks) - 1))
+                        indices[device_id] = idx
+                        state["track_id"] = tracks[idx]["track_id"]
+                        state["position_ms"] = 0
+                        state["duration_ms"] = tracks[idx]["duration_ms"]
                     elif action == "set_volume":
                         state["volume"] = int(msg.get("volume", state["volume"]))
                     elif action == "set_mute":
@@ -117,6 +129,8 @@ async def main():
                         state["state"] = "playing"
                     elif action == "stop":
                         state["state"] = "stopped"
+                        state["track_id"] = None
+                        state["position_ms"] = 0
                     elif action == "seek":
                         state["position_ms"] = int(msg.get("position_ms") or 0)
                     else:
@@ -257,6 +271,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await page.screenshot({
       path: `${SHOTS_DIR}/desktop-dark-settings-reveal.png`,
       animations: 'disabled',
+      mask: [card.getByTestId('cast-created-token'), card.getByTestId('cast-pair-command')],
     });
   }
 
@@ -385,12 +400,60 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     ]);
     expect(await page.locator('audio').evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
 
+    const localBeforeNext = await audio(page);
+    const xiaoQueue = mockNode.commands.find((command) => command.action === 'play_queue')!
+      .tracks as {
+      track_id: string;
+      title: string;
+    }[];
+    const secondTrack = xiaoQueue[1];
+    await fullscreen.getByRole('button', { name: '下一首', exact: true }).click();
+    await expect(
+      fullscreen.getByRole('heading', { name: secondTrack.title, exact: true }),
+    ).toBeVisible();
+    await expect(page.locator('.notification-popover-wrap')).toBeHidden();
+    await fullscreen.getByRole('button', { name: `歌曲操作 ${secondTrack.title}` }).click();
+    await fullscreen.getByRole('button', { name: '曲目资料', exact: true }).click();
+    const trackInfo = page.getByRole('dialog', { name: '曲目资料', exact: true });
+    await expect(trackInfo.getByRole('heading', { name: secondTrack.title })).toBeVisible();
+    await trackInfo.getByRole('button', { name: '关闭曲目资料', exact: true }).click();
+    const lyrics = fullscreen.getByRole('list', { name: '歌词' });
+    const secondTrackLyric = lyrics.getByRole('button', { name: /内嵌第三行/ });
+    await secondTrackLyric.click();
+    await expect
+      .poll(() => mockNode.commands.at(-1))
+      .toMatchObject({
+        action: 'seek',
+        device_id: 'dlna:xiaoai-7972',
+        position_ms: 8_000,
+      });
+    await expect(secondTrackLyric).toHaveAttribute('aria-current', 'true');
+    const fullscreenVolume = fullscreen.getByRole('slider', { name: '设备音量' });
+    await expect(fullscreenVolume).toHaveValue('0.2');
+    await fullscreenVolume.fill('0.37');
+    await expect
+      .poll(() => mockNode.commands.at(-1))
+      .toMatchObject({
+        action: 'set_volume',
+        device_id: 'dlna:xiaoai-7972',
+        volume: 37,
+      });
+    await expect.poll(() => audio(page)).toMatchObject(localBeforeNext);
+    await fullscreen.getByRole('button', { name: '暂停', exact: true }).click();
+    await expect(fullscreen.getByRole('button', { name: '播放', exact: true })).toBeVisible();
+
     if (SHOTS_DIR) {
+      await expect(fullscreen.locator('.fullscreen-notice')).toHaveCount(0);
       for (const [kind, width, height] of [
         ['desktop', 1360, 900],
+        ['narrow-desktop', 980, 800],
         ['mobile', 390, 844],
       ] as const) {
         await page.setViewportSize({ width, height });
+        await expect(fullscreenVolume).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
         for (const theme of ['light', 'dark'] as const) {
           await setTheme(page, theme);
           await page.screenshot({
@@ -430,13 +493,50 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
         ['stop', 'dlna:xiaoai-7972'],
         ['play_queue', 'airplay2:edifier-s260'],
       ]);
+    expect(mockNode.commands.at(-1)).toMatchObject({
+      position_ms: 8_000,
+      start_index: 1,
+      tracks: xiaoQueue,
+    });
     const local = popover.getByRole('button', { name: /本机浏览器/ });
+    // Wait for the new device's playback state so the browser can restore it.
+    await expect(
+      page.locator('.player').getByRole('button', { name: '暂停', exact: true }),
+    ).toBeVisible();
     await local.click();
     await expect(local).toHaveAttribute('aria-pressed', 'true');
     expect(mockNode.commands.at(-1)).toMatchObject({
       action: 'stop',
       device_id: 'airplay2:edifier-s260',
     });
+    await expect.poll(async () => (await audio(page)).source).toContain(secondTrack.track_id);
+    await expect.poll(async () => (await audio(page)).time).toBeGreaterThanOrEqual(8);
+
+    const xiaoai = popover.getByRole('button', { name: /小爱音箱-7972/ });
+    for (const [status, detail] of [
+      [404, 'cast_device_not_found'],
+      [409, 'cast_node_offline'],
+      [502, 'cast_node_disconnected'],
+    ] as const) {
+      await xiaoai.click();
+      await expect(xiaoai).toHaveAttribute('aria-pressed', 'true');
+      await expect
+        .poll(() => mockNode.commands.at(-1))
+        .toMatchObject({
+          action: 'play_queue',
+          device_id: 'dlna:xiaoai-7972',
+        });
+      await page.route(
+        '**/api/v1/cast/commands',
+        (route) => {
+          expect(route.request().postDataJSON()).toMatchObject({ action: 'stop' });
+          return route.fulfill({ status, json: { detail } });
+        },
+        { times: 1 },
+      );
+      await local.click();
+      await expect(local).toHaveAttribute('aria-pressed', 'true');
+    }
     await page.keyboard.press('Escape');
 
     const settingsAgain = await personalSettings(page, 'playback');
@@ -491,4 +591,153 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
   } finally {
     await mockNode.stop();
   }
+});
+
+test('首次连接和重连补读投放快照，允许切离已经消失的设备', async ({ page }) => {
+  await page.addInitScript(() => {
+    class ControlledEventSource extends EventTarget {
+      onopen?: () => void;
+      onerror?: () => void;
+      private openStream = () => this.onopen?.();
+      private dropStream = () => this.onerror?.();
+
+      constructor() {
+        super();
+        window.addEventListener('test-sse-open', this.openStream);
+        window.addEventListener('test-sse-drop', this.dropStream);
+      }
+
+      close() {
+        window.removeEventListener('test-sse-open', this.openStream);
+        window.removeEventListener('test-sse-drop', this.dropStream);
+      }
+    }
+    Object.defineProperty(window, 'EventSource', { value: ControlledEventSource });
+  });
+  const node: CastNode = {
+    id: 'sse-node',
+    name: '合成投放节点',
+    token_prefix: '',
+    online: true,
+    lan_ip: '192.0.2.1',
+    version: 'test',
+    protocols: ['dlna'],
+    capabilities: [],
+    created_at: '',
+    last_seen_at: null,
+  };
+  const speaker = (id: string, name: string): CastDevice => ({
+    target_id: `${node.id}:${id}`,
+    node_id: node.id,
+    node_name: node.name,
+    id,
+    protocol: 'dlna',
+    name,
+    manufacturer: '',
+    model: '',
+    host: '192.0.2.2',
+    port: 8000,
+    capabilities: {
+      can_seek: true,
+      can_pause: true,
+      can_set_volume: true,
+      can_mute: true,
+      can_next_uri: false,
+      codecs: ['mp3'],
+    },
+  });
+  const deviceA = speaker('dlna:a', '合成音箱 A');
+  const deviceB = speaker('dlna:b', '合成音箱 B');
+  let snapshot: CastSnapshot = { nodes: [], devices: [], states: {} };
+  let restReads = 0;
+  await page.route('**/api/v1/cast/devices', (route) => {
+    restReads++;
+    return route.fulfill({ json: snapshot });
+  });
+  const commands: {
+    action: string;
+    device_id: string;
+    track_ids?: string[];
+    position_ms?: number;
+  }[] = [];
+  await page.route('**/api/v1/cast/commands', (route) => {
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, command_id: commands.length } });
+  });
+
+  await login(page);
+  await expect.poll(() => restReads).toBeGreaterThan(0);
+  const trigger = page.getByTestId('cast-output-trigger');
+  await expect(trigger).toHaveCount(0);
+
+  // A appeared between the REST read and the first SSE connection.
+  snapshot = { nodes: [node], devices: [deviceA], states: {} };
+  await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const popover = page.getByTestId('cast-output-popover');
+  const first = popover.getByRole('button', { name: /合成音箱 A/ });
+  await expect(first).toBeVisible();
+  const search = page.getByRole('searchbox', { name: '搜索曲库' });
+  await search.fill('晴天测试曲');
+  await search.press('Enter');
+  await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(2);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await trigger.click();
+  await first.click();
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => commands.length).toBe(1);
+
+  const tracks = await (await page.request.get('/api/v1/tracks')).json();
+  const other = tracks.items.find((item: { title: string }) => item.title === '夜晚测试曲');
+  expect(commands[0].track_ids).not.toContain(other.id);
+  snapshot = {
+    ...snapshot,
+    states: {
+      [deviceA.target_id]: {
+        node_id: node.id,
+        device_id: deviceA.id,
+        target_id: deviceA.target_id,
+        state: 'paused',
+        track_id: other.id,
+        position_ms: 8_000,
+        duration_ms: other.duration_ms,
+        volume: 25,
+        muted: false,
+        error: null,
+      },
+    },
+  };
+  await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  const fullscreen = page.locator('.fullscreen-player');
+  await expect(fullscreen.getByRole('heading', { name: other.title, exact: true })).toBeVisible();
+  await expect(fullscreen.getByRole('slider', { name: '播放进度' })).toHaveValue('8');
+  await page.keyboard.press('Escape');
+  await trigger.click();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-sse-drop')));
+  await expect(popover.getByText('实时状态重连中…')).toBeVisible();
+  snapshot = { nodes: [node], devices: [deviceB], states: {} };
+  await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+  await expect(popover.getByText('实时状态重连中…')).toHaveCount(0);
+  await expect(first).toHaveCount(0);
+  await expect(popover.getByRole('alert')).toContainText('投放设备已离线');
+  const second = popover.getByRole('button', { name: /合成音箱 B/ });
+  await second.click();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(() => commands.map(({ action, device_id }) => [action, device_id]))
+    .toEqual([
+      ['play_queue', deviceA.id],
+      ['play_queue', deviceB.id],
+    ]);
+  expect(commands.at(-1)).toMatchObject({ track_ids: [other.id], position_ms: 8_000 });
+
+  snapshot = { nodes: [{ ...node, online: false }], devices: [], states: {} };
+  await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+  await expect(second).toHaveCount(0);
+  await popover.getByRole('button', { name: '切回本机', exact: true }).click();
+  await expect(trigger).toHaveCount(0);
+  expect(commands).toHaveLength(2);
 });

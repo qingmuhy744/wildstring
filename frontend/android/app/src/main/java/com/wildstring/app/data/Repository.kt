@@ -1,6 +1,8 @@
 package com.wildstring.app.data
 
 import android.content.Context
+import android.icu.lang.UCharacter
+import android.icu.text.Normalizer2
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.wildstring.app.AppLanguage
@@ -515,14 +517,20 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         if (owner != session.cacheScope() || base != session.endpoint) throw CancellationException(AppLanguage.string(R.string.repo_session_changed))
         if (!response.isSuccessful) throw HttpException(response)
     }
-    suspend fun findArtist(name: String, role: String, trackLibraryId: String?): Artist? {
+    suspend fun findArtist(name: String, role: String, trackLibraryId: String?, supportsRichMetadataFilters: Boolean): Artist? {
+        val limit = if (supportsRichMetadataFilters) 1024 else 256
+        if (name.codePointCount(0, name.length) > limit) return null
         val owner = session.cacheScope()
-        val libraryId = trackLibraryId?.takeIf { selectedLibraryId == "all" && it.isNotBlank() }
-        val items = api().artists(name, limit = 20, role = role, libraryId = libraryId).items
+        val items = api().artists(name, limit = 20, role = role, libraryId = trackLibraryId?.takeIf(String::isNotBlank),
+            exact = true.takeIf { supportsRichMetadataFilters }).items
         requireProfile(owner)
-        return items.firstOrNull { it.name == name }
-            ?: items.firstOrNull { it.name.equals(name, ignoreCase = true) }
-            ?: items.singleOrNull()
+        val nfkc = Normalizer2.getNFKCInstance()
+        val whitespace = Regex("[\\p{javaWhitespace}\\p{javaSpaceChar}\\u0085]+")
+        fun normalized(value: String) = UCharacter.foldCase(nfkc.normalize(value), true)
+            .split(whitespace)
+            .filter(String::isNotEmpty).joinToString(" ")
+        val normalizedName = normalized(name)
+        return items.firstOrNull { normalized(it.name) == normalizedName }
     }
 
     suspend fun tracks(query: String = "", offset: Int = 0, collection: String? = null, collectionId: String? = null, recent: Boolean = false, role: String = "artist", sort: String = if (recent) "last_played_at" else "title", limit: Int = 50, albumFilter: String? = null, order: String? = null,

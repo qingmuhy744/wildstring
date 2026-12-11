@@ -2,6 +2,8 @@ package com.wildstring.app.cast
 
 import android.content.Context
 import androidx.media3.common.Player
+import com.wildstring.app.AppLanguage
+import com.wildstring.app.R
 import com.wildstring.app.data.CastCommandRequest
 import com.wildstring.app.data.CastDevice
 import com.wildstring.app.data.CastNode
@@ -11,7 +13,9 @@ import com.wildstring.app.data.CreateCastNodeResponse
 import com.wildstring.app.data.PlaybackRequest
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.Track
+import com.wildstring.app.data.extractHttpErrorDetail
 import com.wildstring.app.data.friendlyError
+import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import retrofit2.HttpException
 
 sealed interface ActiveCastTarget {
     data class Bridge(val device: CastDevice) : ActiveCastTarget
@@ -121,7 +126,7 @@ class CastCoordinator(
         onConnectionChange = { connected ->
             mutable.update { it.copy(sseConnected = connected) }
         },
-        onReconnected = { refreshBridge(silent = true) },
+        refreshSnapshot = { refreshBridge(silent = true) },
     )
 
     private var discoveryJob: Job? = null
@@ -134,7 +139,6 @@ class CastCoordinator(
             return
         }
         sse.startIfNeeded()
-        scope.launch { refreshBridge(silent = true) }
         if (mutable.value.allLocalDevices.isEmpty() && !mutable.value.discoveringLocal) {
             refreshLocalDiscovery()
         }
@@ -251,51 +255,51 @@ class CastCoordinator(
         queueTracks: List<Track>,
         activeTrackId: String?,
         positionMs: Long,
-    ) {
-        scope.launch {
-            stopPreviousTargetIfDifferent(device.targetId)
-            onPauseLocalPlayback()
-            val target = ActiveCastTarget.Bridge(device)
-            mutable.update {
-                it.copy(
-                    activeTarget = target,
-                    activeState = it.states[device.targetId],
-                    error = null,
-                    errorCode = null,
-                )
-            }
-            val musicTracks = queueTracks.filter { !it.isPodcast && it.isAvailable }
-            val startIndex = activeTrackId?.let { id -> musicTracks.indexOfFirst { it.id == id } }
-                ?.takeIf { it >= 0 } ?: 0
-            if (musicTracks.isNotEmpty()) {
-                lastForwardedKey = "${target.targetKey}:${musicTracks[startIndex].id}"
-                dispatchBridgeCommand(
-                    CastCommandRequest(
-                        nodeId = device.nodeId,
-                        deviceId = device.id,
-                        action = "play_queue",
-                        trackIds = musicTracks.take(100).map { it.id },
-                        startIndex = startIndex.coerceAtMost(99),
-                        positionMs = positionMs.coerceAtLeast(0L),
-                    ),
-                )
-            } else {
-                lastForwardedKey = ""
-            }
-        }
-    }
+    ) = switchTarget(ActiveCastTarget.Bridge(device), queueTracks, activeTrackId, positionMs)
 
     fun selectDirectDevice(
         device: DlnaDevice,
         queueTracks: List<Track>,
         activeTrackId: String?,
         positionMs: Long,
+    ) = switchTarget(ActiveCastTarget.LocalDlna(device), queueTracks, activeTrackId, positionMs)
+
+    private fun switchTarget(
+        target: ActiveCastTarget,
+        queueTracks: List<Track>,
+        localTrackId: String?,
+        localPositionMs: Long,
     ) {
         scope.launch {
-            val nextKey = "${DirectDlnaController.LOCAL_NODE_ID}:${device.normalizedId}"
-            stopPreviousTargetIfDifferent(nextKey)
+            val current = mutable.value
+            val previous = current.activeTarget
+            val remote = previous?.let { current.activeState ?: current.states[it.targetKey] }
+            val remoteId = remote?.trackId
+            var musicTracks = queueTracks.filter { !it.isPodcast && it.isAvailable }
+            var remoteIndex = musicTracks.indexOfFirst { it.id == remoteId }
+            if (remoteId != null && remoteIndex < 0) {
+                val track = try {
+                    repository.knownTracks[remoteId] ?: repository.track(remoteId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    mutable.update { it.copy(error = friendlyError(e), errorCode = "command_failed") }
+                    return@launch
+                }
+                if (track.isAvailable && !track.isPodcast) {
+                    musicTracks = listOf(track)
+                    remoteIndex = 0
+                }
+            }
+            val localIndex = musicTracks.indexOfFirst { it.id == localTrackId }
+            val startIndex = if (remoteIndex >= 0) remoteIndex else localIndex.coerceAtLeast(0)
+            val positionMs = if (remoteIndex >= 0) remote?.positionMs ?: 0L else localPositionMs
+
+            if (previous != null && previous.targetKey != target.targetKey) {
+                if (!sendTransportAction(previous, "stop", allowUnavailable = true)) return@launch
+                dlnaPollJob?.cancel()
+            }
             onPauseLocalPlayback()
-            val target = ActiveCastTarget.LocalDlna(device)
             mutable.update {
                 it.copy(
                     activeTarget = target,
@@ -304,22 +308,9 @@ class CastCoordinator(
                     errorCode = null,
                 )
             }
-            startDlnaPolling(device)
-
-            val musicTracks = queueTracks.filter { !it.isPodcast && it.isAvailable }
-            val startIndex = activeTrackId?.let { id -> musicTracks.indexOfFirst { it.id == id } }
-                ?.takeIf { it >= 0 } ?: 0
+            if (target is ActiveCastTarget.LocalDlna) startDlnaPolling(target.device)
             if (musicTracks.isNotEmpty()) {
-                lastForwardedKey = "${target.targetKey}:${musicTracks[startIndex].id}"
-                runDirectAction {
-                    dlnaController.playQueue(
-                        device = device,
-                        tracks = musicTracks,
-                        startIndex = startIndex,
-                        positionMs = positionMs,
-                        sourceFactory = ::proxySourceFor,
-                    )
-                }
+                playQueueOnTarget(target, musicTracks, startIndex, positionMs)
             } else {
                 lastForwardedKey = ""
             }
@@ -330,6 +321,7 @@ class CastCoordinator(
         val prev = mutable.value.activeTarget
         lastForwardedKey = ""
         dlnaPollJob?.cancel()
+        if (prev is ActiveCastTarget.LocalDlna) mediaProxy.revokeAll()
         mutable.update {
             it.copy(activeTarget = null, activeState = null, error = null, errorCode = null)
         }
@@ -353,31 +345,43 @@ class CastCoordinator(
         val key = "${target.targetKey}:${activeTrack.id}"
         if (lastForwardedKey == key) return
         onPauseLocalPlayback()
-        lastForwardedKey = key
         val musicTracks = queueTracks.filter { !it.isPodcast && it.isAvailable }
         val index = musicTracks.indexOfFirst { it.id == activeTrack.id }.takeIf { it >= 0 } ?: 0
         val effectiveQueue = if (musicTracks.isEmpty()) listOf(activeTrack) else musicTracks
-        scope.launch {
-            when (target) {
-                is ActiveCastTarget.Bridge -> dispatchBridgeCommand(
+        lastForwardedKey = key
+        scope.launch { playQueueOnTarget(target, effectiveQueue, index, positionMs) }
+    }
+
+    internal fun selectQueueItem(queue: List<Track?>, index: Int, positionMs: Long = 0L): Boolean {
+        val target = mutable.value.activeTarget ?: return false
+        val selected = queue.getOrNull(index)
+        if (selected?.isPodcast == true) return false
+        if (selected?.isAvailable != true) return true
+        val eligible = queue.withIndex().filter { it.value?.let { track -> !track.isPodcast && track.isAvailable } == true }
+        val startIndex = eligible.indexOfFirst { it.index == index }
+        onPauseLocalPlayback()
+        scope.launch { playQueueOnTarget(target, eligible.mapNotNull { it.value }, startIndex, positionMs) }
+        return true
+    }
+
+    private suspend fun playQueueOnTarget(target: ActiveCastTarget, tracks: List<Track>, startIndex: Int, positionMs: Long) {
+        lastForwardedKey = "${target.targetKey}:${tracks[startIndex].id}"
+        when (target) {
+            is ActiveCastTarget.Bridge -> {
+                val offset = if (startIndex < MUSIC_QUEUE_LIMIT) 0 else startIndex
+                dispatchBridgeCommand(
                     CastCommandRequest(
                         nodeId = target.device.nodeId,
                         deviceId = target.device.id,
                         action = "play_queue",
-                        trackIds = effectiveQueue.take(100).map { it.id },
-                        startIndex = index.coerceAtMost(99),
+                        trackIds = tracks.drop(offset).take(MUSIC_QUEUE_LIMIT).map { it.id },
+                        startIndex = startIndex - offset,
                         positionMs = positionMs.coerceAtLeast(0L),
                     ),
                 )
-                is ActiveCastTarget.LocalDlna -> runDirectAction {
-                    dlnaController.playQueue(
-                        device = target.device,
-                        tracks = effectiveQueue,
-                        startIndex = index,
-                        positionMs = positionMs,
-                        sourceFactory = ::proxySourceFor,
-                    )
-                }
+            }
+            is ActiveCastTarget.LocalDlna -> runDirectAction {
+                dlnaController.playQueue(target.device, tracks, startIndex, positionMs, ::proxySourceFor)
             }
         }
     }
@@ -405,9 +409,17 @@ class CastCoordinator(
         when (command) {
             Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> step(1)
             Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> step(-1)
-            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK,
+            Player.COMMAND_SEEK_TO_DEFAULT_POSITION, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_BACK,
             Player.COMMAND_SEEK_FORWARD -> seek(positionMs)
             else -> return false
+        }
+        return true
+    }
+
+    internal fun stopFromMediaSession(): Boolean {
+        val target = mutable.value.activeTarget ?: return false
+        scope.launch {
+            if (sendTransportAction(target, "stop")) lastForwardedKey = ""
         }
         return true
     }
@@ -488,46 +500,59 @@ class CastCoordinator(
         }
     }
 
-    private suspend fun sendTransportAction(target: ActiveCastTarget, action: String) {
+    private suspend fun sendTransportAction(target: ActiveCastTarget, action: String, allowUnavailable: Boolean = false): Boolean =
         when (target) {
-            is ActiveCastTarget.Bridge -> dispatchBridgeCommand(
-                CastCommandRequest(target.device.nodeId, target.device.id, action),
-            )
+            is ActiveCastTarget.Bridge -> {
+                val current = mutable.value
+                val unavailable = current.nodes.any { it.id == target.device.nodeId } &&
+                    current.bridgeDevices.none { it.targetId == target.targetKey }
+                if (allowUnavailable && unavailable) true
+                else dispatchBridgeCommand(CastCommandRequest(target.device.nodeId, target.device.id, action), allowUnavailable)
+            }
             is ActiveCastTarget.LocalDlna -> runDirectAction {
                 when (action) {
                     "pause" -> dlnaController.pause(target.device)
                     "resume" -> dlnaController.resume(target.device)
-                    "stop" -> dlnaController.stop(target.device)
-                    else -> dlnaController.stop(target.device)
+                    else -> dlnaController.stop(target.device, offline = allowUnavailable && !mutable.value.wifiConnected)
                 }
             }
         }
-    }
 
-    private suspend fun dispatchBridgeCommand(req: CastCommandRequest) {
+    private suspend fun dispatchBridgeCommand(req: CastCommandRequest, allowUnavailable: Boolean = false): Boolean {
         mutable.update { it.copy(busy = true, error = null, errorCode = null) }
-        try {
-            repository.sendCastCommand(req)
+        return try {
+            val ok = repository.sendCastCommand(req).ok
+            if (!ok) mutable.update { it.copy(error = AppLanguage.string(R.string.cast_err_command_failed), errorCode = "command_failed") }
+            ok
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            mutable.update { it.copy(error = friendlyError(e), errorCode = "command_failed") }
+            val unavailable = allowUnavailable && e is HttpException && when (e.code()) {
+                404 -> extractHttpErrorDetail(e)?.let { "cast_device_not_found" in it || "cast_node_not_found" in it } == true
+                409 -> extractHttpErrorDetail(e)?.contains("cast_node_offline") == true
+                502 -> extractHttpErrorDetail(e)?.contains("cast_node_disconnected") == true
+                else -> false
+            }
+            if (!unavailable) mutable.update { it.copy(error = friendlyError(e), errorCode = "command_failed") }
+            unavailable
         } finally {
             mutable.update { it.copy(busy = false) }
         }
     }
 
-    private suspend fun runDirectAction(block: suspend () -> CastPlaybackState) {
+    private suspend fun runDirectAction(block: suspend () -> CastPlaybackState): Boolean {
         mutable.update { it.copy(busy = true, error = null, errorCode = null) }
-        try {
+        return try {
             val updated = block()
             applyLocalDlnaState(updated)
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             mutable.update {
                 it.copy(error = e.message ?: "DLNA error", errorCode = "dlna_failed")
             }
+            false
         } finally {
             mutable.update { it.copy(busy = false) }
         }
@@ -550,20 +575,6 @@ class CastCoordinator(
         }
     }
 
-    private suspend fun stopPreviousTargetIfDifferent(nextTargetKey: String) {
-        val prev = mutable.value.activeTarget ?: return
-        if (prev.targetKey == nextTargetKey) return
-        dlnaPollJob?.cancel()
-        runCatching {
-            when (prev) {
-                is ActiveCastTarget.Bridge -> repository.sendCastCommand(
-                    CastCommandRequest(prev.device.nodeId, prev.device.id, "stop"),
-                )
-                is ActiveCastTarget.LocalDlna -> dlnaController.stop(prev.device)
-            }
-        }
-    }
-
     private fun applyBridgeSnapshot(snapshot: CastSnapshot) {
         mutable.update { cur ->
             val deduped = deduplicateDirectDevices(snapshot.nodes, snapshot.devices, cur.allLocalDevices)
@@ -571,6 +582,7 @@ class CastCoordinator(
             var nextError = cur.error
             var nextErrorCode = cur.errorCode
             var nextActiveState = cur.activeState
+            var offlinePlayback: CastPlaybackState? = null
 
             if (nextTarget is ActiveCastTarget.Bridge) {
                 val activeDev = nextTarget.device
@@ -591,6 +603,7 @@ class CastCoordinator(
                             nextErrorCode = null
                         }
                     } else {
+                        offlinePlayback = cur.activeState ?: cur.states[activeDev.targetId]
                         nextActiveState = null
                         nextErrorCode = "device_offline"
                         nextError = null
@@ -602,7 +615,8 @@ class CastCoordinator(
                 nodes = snapshot.nodes,
                 bridgeDevices = snapshot.devices,
                 directDevices = deduped,
-                states = cur.states.filterValues { it.nodeId == DirectDlnaController.LOCAL_NODE_ID } + snapshot.states,
+                states = cur.states.filterValues { it.nodeId == DirectDlnaController.LOCAL_NODE_ID } + snapshot.states +
+                    listOfNotNull(offlinePlayback).associateBy { it.targetId },
                 activeTarget = nextTarget,
                 activeState = nextActiveState,
                 loaded = true,
