@@ -293,6 +293,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
   const wsProto = origin.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${wsProto}//${origin.host}/api/cast/ws`;
   const mockNode = startMockCastNode(wsUrl, token);
+  let addedFavorite: string | undefined;
 
   try {
     await mockNode.waitReady();
@@ -478,13 +479,15 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
       name: `喜欢 ${secondTrack.title}`,
       exact: true,
     });
-    const favoriteRequest = page.waitForRequest(
-      (request) =>
-        request.method() === 'PUT' &&
-        request.url().endsWith(`/tracks/${secondTrack.track_id}/favorite`),
+    await expect(favorite).toBeEnabled();
+    addedFavorite = secondTrack.track_id;
+    const favoriteResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response.url().endsWith(`/tracks/${secondTrack.track_id}/favorite`),
     );
     await favorite.click();
-    await favoriteRequest;
+    expect((await favoriteResponse).ok()).toBe(true);
     await expect(
       compact.getByRole('button', { name: `取消喜欢 ${secondTrack.title}` }),
     ).toBeVisible();
@@ -687,6 +690,13 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await expect(page.getByTestId('cast-output-trigger')).toHaveCount(0);
   } finally {
     await mockNode.stop();
+    if (addedFavorite) {
+      const restored = await page.request.put(`/api/v1/tracks/${addedFavorite}/favorite`, {
+        headers: { 'X-Wildstring-Client': 'web' },
+        data: { loved: false },
+      });
+      await expect(restored).toBeOK();
+    }
   }
 });
 
