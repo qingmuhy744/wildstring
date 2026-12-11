@@ -33,10 +33,16 @@ const val DISCOVERY_CACHE_TTL = 3600_000L
 data class CatalogQuery(val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.repo_tab_discover),
     val query: String = "", val offset: Int = 0, val collection: String? = null, val collectionId: String? = null,
     val playlist: Playlist? = null, val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val order: String = "asc",
-    val libraryId: String = "all") {
+    val libraryId: String = "all", val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null) {
     val indexed: Boolean get() = kind in listOf("tracks", "albums", "artists") && sort in listOf("title", "name") && order == "asc" &&
         collection != "playlists" && collection != "albums" && albumFilter == null
-    val key: String get() = Gson().toJson(listOf(tab, kind, query, offset, collection, collectionId, role, sort, albumFilter, order, libraryId))
+    val key: String get() {
+        val base = listOf(tab, kind, query, offset, collection, collectionId, role, sort, albumFilter, order, libraryId)
+        val filters = listOf(tagFilter, genreFilter, labelFilter)
+        return Gson().toJson(if (filters.all { it.isNullOrBlank() }) base else base + filters)
+    }
+
+    fun withoutMetadataFilters() = copy(tagFilter = null, genreFilter = null, labelFilter = null)
 }
 data class CatalogPage(val tracks: List<Track> = emptyList(), val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(), val playlists: List<Playlist> = emptyList(), val total: Int = 0, val discs: List<DiscSummary>? = null,
@@ -506,7 +512,8 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         if (owner != session.cacheScope() || base != session.endpoint) throw CancellationException(AppLanguage.string(R.string.repo_session_changed))
         if (!response.isSuccessful) throw HttpException(response)
     }
-    suspend fun tracks(query: String = "", offset: Int = 0, collection: String? = null, collectionId: String? = null, recent: Boolean = false, role: String = "artist", sort: String = if (recent) "last_played_at" else "title", limit: Int = 50, albumFilter: String? = null, order: String? = null): Page<Track> {
+    suspend fun tracks(query: String = "", offset: Int = 0, collection: String? = null, collectionId: String? = null, recent: Boolean = false, role: String = "artist", sort: String = if (recent) "last_played_at" else "title", limit: Int = 50, albumFilter: String? = null, order: String? = null,
+        tagFilter: String? = null, genreFilter: String? = null, labelFilter: String? = null): Page<Track> {
         val profile = session.cacheScope()
         val snapshot = favoriteClock.get()
         val resource = if (collection != null && collectionId != null) url("api", "v1", collection, collectionId, "tracks") else url("api", "v1", "tracks")
@@ -516,7 +523,9 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
             if (recent) addQueryParameter("played_only", "true")
             if (collection == "artists") { addQueryParameter("role", role); if (albumFilter != null) addQueryParameter("album_id", albumFilter) }
         }.build().toString()
-        return api().tracks(target, query, limit = limit, offset = offset).let { page -> requireProfile(profile); page.copy(items = page.items.map { rememberTrack(it, snapshot) }) }
+        return api().tracks(target, query, limit = limit, offset = offset,
+            tag = tagFilter?.takeIf(String::isNotBlank), genre = genreFilter?.takeIf(String::isNotBlank),
+            label = labelFilter?.takeIf(String::isNotBlank)).let { page -> requireProfile(profile); page.copy(items = page.items.map { rememberTrack(it, snapshot) }) }
     }
     private fun requireProfile(profile: String?) { if (profile == null || session.cacheScope() != profile) throw CancellationException(AppLanguage.string(R.string.repo_session_changed)) }
     private suspend fun <T> saved(key: String, type: Class<T>): T? {
@@ -579,7 +588,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
             "albums" -> (if (query.collection == "artists" && query.collectionId != null) api().artistAlbums(url("api", "v1", "artists", query.collectionId, "albums"), query.query, offset = query.offset, role = query.role, sort = query.sort, order = query.order) else api().albums(query.query, offset = query.offset, sort = query.sort, order = query.order)).checked(query).let { CatalogPage(albums = it.items, total = it.total) }
             "artists" -> api().artists(query.query, offset = query.offset, role = query.role).checked(query).let { CatalogPage(artists = it.items, total = it.total) }
             "playlists" -> api().playlists(limit = 50, offset = query.offset).checked(query).let { CatalogPage(playlists = it.items, total = it.total) }
-            else -> tracks(query.query, query.offset, query.collection, query.collectionId, query.kind == "recent", query.role, query.sort, albumFilter = query.albumFilter, order = query.order).checked(query).let { CatalogPage(tracks = it.items, total = it.total, discs = it.discs) }
+            else -> playbackPage(query, query.offset, CATALOG_PAGE_SIZE).checked(query).let { CatalogPage(tracks = it.items, total = it.total, discs = it.discs) }
         }
         requireProfile(profile)
         if (query.libraryId != selectedLibraryId) throw CancellationException(AppLanguage.string(R.string.repo_library_switched))
@@ -594,7 +603,9 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         if (!query.indexed) return null
         val owner = session.cacheScope()
         val result = api().browseIndex(query.kind, query.query,
-            query.collectionId.takeIf { query.collection == "artists" }, query.role.takeIf { query.collection == "artists" || query.kind == "artists" }, query.albumFilter)
+            query.collectionId.takeIf { query.collection == "artists" }, query.role.takeIf { query.collection == "artists" || query.kind == "artists" }, query.albumFilter,
+            tag = query.tagFilter?.takeIf(String::isNotBlank), genre = query.genreFilter?.takeIf(String::isNotBlank),
+            label = query.labelFilter?.takeIf(String::isNotBlank))
         requireProfile(owner)
         if (query.libraryId != selectedLibraryId) throw CancellationException(AppLanguage.string(R.string.repo_library_switched))
         // An older server or incomplete response must not create fabricated positions.
@@ -605,7 +616,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     suspend fun playbackPage(query: CatalogQuery, offset: Int, limit: Int) =
         tracks(query.query, offset, query.collection, query.collectionId, query.kind == "recent",
-            query.role, query.sort, limit, query.albumFilter, query.order)
+            query.role, query.sort, limit, query.albumFilter, query.order, query.tagFilter, query.genreFilter, query.labelFilter)
 
     /** Build the complete snapshot before touching playback. Any failed page preserves the old queue. */
     suspend fun collectionTracks(query: CatalogQuery): List<Track> {

@@ -1301,6 +1301,7 @@
     <string name="pl_tools_create_manual_first">Please create a standard playlist first.</string>
     <string name="pl_tools_days_unplayed">Days unplayed (blank for unlimited)</string>
     <string name="pl_tools_drag_to_reorder">Drag to reorder, or remove tracks</string>
+    <string name="pl_tools_genre_contains">Genre contains (optional)</string>
     <string name="pl_tools_only_loved">Only include my favorites</string>
     <string name="pl_tools_playlist_name">Playlist name</string>
     <string name="pl_tools_rules_label">Rules (all / any, sort and limit)</string>
@@ -1313,6 +1314,7 @@
     <string name="pl_tools_smart_playlist">Smart Playlist</string>
     <string name="pl_tools_smart_playlist_hint">Automatically selects tracks based on current library; editing rules won\'t interrupt ongoing playback.</string>
     <string name="pl_tools_smart_sort_hint">Sorted by last played oldest to newest, up to 100 tracks.</string>
+    <string name="pl_tools_tag_contains">Tag contains (optional)</string>
     <string name="pl_tools_track_count">%1$d tracks</string>
     <string name="pod_brw_episodes_failed">Failed to load episodes: %1$s</string>
     <string name="pod_brw_fetch_failed">Failed to fetch podcast subscriptions: %1$s</string>
@@ -2142,4 +2144,16 @@
     <string name="cast_err_command_timeout">Cast node timed out. Try again in a moment.</string>
     <string name="cast_err_command_failed">Cast device could not execute the command.</string>
     <string name="cast_err_invalid_name">Enter a node name between 1 and 64 characters.</string>
+    <string name="track_info">Track info</string>
+    <string name="track_info_catalog_number">Catalog number</string>
+    <string name="track_info_clear_filter">Clear filter</string>
+    <string name="track_info_empty">No other track information</string>
+    <string name="track_info_filter_genre">Genre: %1$s</string>
+    <string name="track_info_filter_label">Label: %1$s</string>
+    <string name="track_info_filter_tag">Tag: %1$s</string>
+    <string name="track_info_genres">Genres</string>
+    <string name="track_info_label">Label</string>
+    <string name="track_info_original_date">Original release date</string>
+    <string name="track_info_release_date">Release date</string>
+    <string name="track_info_tags">Tags</string>
 </resources>
