@@ -1125,6 +1125,8 @@
     "cast_node_offline": "投放节点已离线，请检查局域网节点连接。",
     "cast_node_not_found": "找不到对应的投放节点。",
     "cast_device_not_found": "找不到该投放设备，请刷新设备列表后重试。",
+    "dlna_initial_seek_failed": "音箱已开始播放，但未能跳转到原进度。可通过进度条重试。",
+    "dlna_initial_seek_timeout": "音箱已开始播放，但跳转到原进度时超时。可通过进度条重试。",
     "cast_command_timeout": "投放节点响应超时，请稍后重试。",
     "cast_command_failed": "投放设备未能执行该指令。",
     "cast_node_disconnected": "投放节点连接已中断。",

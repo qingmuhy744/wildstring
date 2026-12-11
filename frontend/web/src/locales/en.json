@@ -1125,6 +1125,8 @@
     "cast_node_offline": "Cast node is offline. Check the LAN node connection.",
     "cast_node_not_found": "Cast node not found.",
     "cast_device_not_found": "Cast device not found. Refresh devices and try again.",
+    "dlna_initial_seek_failed": "Playback started on the speaker. The seek failed. Use the progress slider to try again.",
+    "dlna_initial_seek_timeout": "Playback started on the speaker. The seek timed out. Use the progress slider to try again.",
     "cast_command_timeout": "Cast node timed out. Try again in a moment.",
     "cast_command_failed": "Cast device could not execute the command.",
     "cast_node_disconnected": "Cast node disconnected.",
