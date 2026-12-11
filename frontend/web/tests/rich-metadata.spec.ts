@@ -196,7 +196,14 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveValue('lyricist');
     await expect(table(page)).toContainText(title);
     await expect(table(page)).not.toContainText(other);
-    if (!mobile) await screenshot(page, 'lyricist-works-desktop-light');
+    if (!mobile) {
+      await page.emulateMedia({ colorScheme: 'light' });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+      await screenshot(page, 'lyricist-works-desktop-light');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await screenshot(page, 'lyricist-works-desktop-dark');
+    }
 
     await page.goBack();
     await expect(page.getByRole('button', { name: '移除筛选 标签：伤感' })).toBeVisible();
