@@ -39,6 +39,8 @@ EXEMPT_PREFIXES = (
     "manage/transcoding",
     "lastfm",
     "settings",
+    "cast",
+    "events",
 )
 EXACT_EXEMPT_PATHS = frozenset(
     {
@@ -61,6 +63,19 @@ BROWSING_PREFIXES = (
     "agent",
     "ai",
 )
+
+
+def _is_cast_media_path(path: str, method: str) -> bool:
+    if not path.startswith("/api/v1/tracks/"):
+        return False
+    parts = path.split("/")
+    if len(parts) != 6 or not parts[4]:
+        return False
+    if parts[5] == "stream":
+        return method in {"GET", "HEAD"}
+    if parts[5] == "cover":
+        return method == "GET"
+    return False
 
 
 def _outside_music_scope(path: str) -> bool:
@@ -318,13 +333,30 @@ class LibraryAccess:
             )
             return user, context, fingerprint, error
 
+    def _authenticate_cast_media(self, scope, request: Request, bearer: str):
+        with self.catalog.database.connect(scoped=False) as db:
+            auth_result = self.auth.authenticate_cast_node_token(bearer, connection=db)
+            if auth_result is None:
+                return None, None, "", HTTPException(401, "authentication_required")
+            node, owner_user = auth_result
+            request.state.user = owner_user
+            request.state.cast_node_id = node["id"]
+            context, fingerprint, error = self._resolve_context_with_db(
+                db, scope, request, owner_user, None
+            )
+            return owner_user, context, fingerprint, error
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not scope["path"].startswith("/api/v1/"):
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
         token_value = self.auth.session_token(request)
+        bearer = ""
         if not token_value or len(token_value) > 128:
-            return await self.app(scope, receive, send)
+            if _is_cast_media_path(scope["path"], scope["method"]):
+                bearer = self.auth.cast_node_bearer_token(request)
+            if not bearer or len(bearer) > 128:
+                return await self.app(scope, receive, send)
         path = scope["path"]
         exempt = _outside_music_scope(path)
         replay = None
@@ -362,9 +394,14 @@ class LibraryAccess:
                     scope, receive, send
                 )
         else:
-            user, context, fingerprint, error = await anyio.to_thread.run_sync(
-                self._authenticate_and_resolve, scope, request
-            )
+            if bearer:
+                user, context, fingerprint, error = await anyio.to_thread.run_sync(
+                    self._authenticate_cast_media, scope, request, bearer
+                )
+            else:
+                user, context, fingerprint, error = await anyio.to_thread.run_sync(
+                    self._authenticate_and_resolve, scope, request
+                )
             if user is None:
                 return await self.app(scope, receive, send)
         if error is not None:

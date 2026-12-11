@@ -19,6 +19,7 @@ from wildstring import get_app_version
 from wildstring.agent_platform import AgentPlatform
 from wildstring.auth import Auth
 from wildstring.books.router import router as books_router
+from wildstring.cast_hub import CastHub
 from wildstring.catalog_gaps import catalog_gaps_router
 from wildstring.config import Settings
 from wildstring.database import Database
@@ -118,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     podcast_identity_backfill = IdentityBackfill(podcasts, podcast_search)
     mcp = HTTPMCP(platform)
     mcp_oauth = MCPOAuth(database, auth, platform, server_settings)
+    cast_hub = CastHub(database, auth, repository)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -154,6 +156,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with mcp.run():
                 yield
         finally:
+            await cast_hub.shutdown()
             await asyncio.to_thread(podcasts.stop)
             await asyncio.to_thread(platform.stop)
             await asyncio.to_thread(providers.stop)
@@ -265,6 +268,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(catalog_gaps_router(database, auth))
 
     app.include_router(diagnostics_router(diagnostics, auth, database))
+    app.state.cast_hub = cast_hub
+    app.include_router(cast_hub.router())
 
     @app.get("/oauth/authorize", include_in_schema=False)
     def oauth_authorize_page():
