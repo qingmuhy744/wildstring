@@ -490,6 +490,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var playerFromSettings by rememberSaveable { mutableStateOf(false) }
     var lyrics by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
+    var castSheetOpen by rememberSaveable { mutableStateOf(false) }
     var catalogBottomPx by remember { mutableIntStateOf(0) }
     var settingsBottomPx by remember { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -789,7 +790,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             expand = { settings = false; bookExpanded = true; bookChaptersOpen = false },
                         )
                     } else {
-                        MiniPlayer(vm, state, onQueue = { queue = true }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
+                        MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { castSheetOpen = true }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
                     }
                 }
             }) { settings = false } }
@@ -899,7 +900,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                 expand = { bookExpanded = true; bookChaptersOpen = false },
                                             )
                                         } else if (showMiniPlayer) {
-                                            MiniPlayer(vm, state, onQueue = { queue = true }, includeBottomInset = rail) {
+                                            MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { castSheetOpen = true }, includeBottomInset = rail) {
                                                 playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
                                             }
                                         }
@@ -1139,7 +1140,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         onUpdateDrag = ::updatePlayerDrag,
                         onBack = ::collapsePlayer,
                         onDismiss = ::collapsePlayer,
-                        onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue },
+                        onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { castSheetOpen = true },
                         onAlbum = { state.current?.let(::openTrackAlbum) },
                         onArtist = ::openTrackArtist,
                         onAdd = { actions = state.current }, onSleep = { sleepDialog = true },
@@ -1270,6 +1271,13 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     }
                 }
             }
+        }
+        if (castSheetOpen) {
+            CastOutputSheet(
+                vm = vm,
+                floating = wide && !compact,
+                onDismiss = { castSheetOpen = false },
+            )
         }
     }
     val playerFeedback = ((expanded && state.current != null) || (bookExpanded && bookState.book != null)) && !settings
@@ -1750,7 +1758,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
 @Composable
 private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, landscape: Boolean, landscapeWindow: Boolean, tabletWindow: Boolean, lyrics: Boolean, queue: Boolean, rotation: PlaybackRotation,
     dragOffset: State<Float>, onUpdateDrag: (Float, Boolean) -> Unit,
-    onBack: () -> Unit, onDismiss: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onAlbum: () -> Unit, onArtist: (String) -> Unit,
+    onBack: () -> Unit, onDismiss: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit, onArtist: (String) -> Unit,
     onAdd: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}) {
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val sleep by vm.sleep.state.collectAsStateWithLifecycle()
@@ -1819,6 +1827,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
         if (!deckLayout) Row(Modifier.fillMaxWidth().dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             PlayerCollapseButton(onBack)
             Spacer(Modifier.weight(1f))
+            CastHeaderButton(vm, onCast)
             PlayerMoreButton(onAdd)
         }
         val openQueueOnSwipeUp = { if (!queue) onQueue() }
@@ -1830,7 +1839,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     onPrevious = { feedback(TactileKind.Tap); vm.previous() },
                     onNext = { feedback(TactileKind.Tap); vm.next() }),
             onBack = { if (vm.playerLandscape.value) vm.playerLandscape.value = false else onBack() },
-            onLyrics = onLyrics, onQueue = onQueue, onSleep = onSleep, onMore = onAdd, onAlbum = onAlbum, onArtist = onArtist, onArtwork = showArtwork)
+            onLyrics = onLyrics, onQueue = onQueue, onCast = onCast, onSleep = onSleep, onMore = onAdd, onAlbum = onAlbum, onArtist = onArtist, onArtwork = showArtwork)
         else if (landscape) Row(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag("player-visual-stage")
                 .pointerInput(onLyrics, showArtwork, queue) {
@@ -1850,7 +1859,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                 }
             }
             Column(Modifier.weight(1.15f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
-                    PlaybackControls(vm, state, onQueue, onAlbum, onArtist, compact = true, queueOpen = queue)
+                    PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, compact = true, queueOpen = queue)
             }
         } else if (wide && preferences.playbackStyle != "cassette") Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(
@@ -1881,7 +1890,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     }
                     Spacer(Modifier.height(28.dp))
                     PlaybackControls(
-                        vm, state, onQueue, onAlbum, onArtist,
+                        vm, state, onQueue, onCast, onAlbum, onArtist,
                         queueOpen = queue,
                         modifier = Modifier.widthIn(max = 480.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp),
                     )
@@ -1919,7 +1928,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                         Modifier.size(visualSize), showArtwork, onLyrics)
                 }
             }
-            PlaybackControls(vm, state, onQueue, onAlbum, onArtist, queueOpen = queue,
+            PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, queueOpen = queue,
                 modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp))
         }
     }
@@ -1939,6 +1948,18 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
 @Composable private fun PlayerMoreButton(onAdd: () -> Unit) = IconButton(onAdd) { Icon(Icons.Default.MoreVert, stringResource(R.string.current_track_actions)) }
 
 @Composable
+private fun CastHeaderButton(vm: MusicViewModel, onCast: () -> Unit) {
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    IconButton(tactile(onCast), Modifier.testTag("player-cast-button")) {
+        Icon(
+            if (castState.isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
+            stringResource(R.string.cast_output_aria),
+            tint = if (castState.isCasting) Accent else Muted,
+        )
+    }
+}
+
+@Composable
 private fun PlaybackModeButton(vm: MusicViewModel, state: MusicState) {
     val modeIcon = if (state.shuffle) Icons.Default.Shuffle else if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat
     IconButton(tactile(vm::cycleMode), Modifier.semantics { selected = state.shuffle || state.repeatMode != Player.REPEAT_MODE_OFF }) {
@@ -1947,20 +1968,24 @@ private fun PlaybackModeButton(vm: MusicViewModel, state: MusicState) {
 }
 
 @Composable
-private fun PlaybackControls(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, onAlbum: () -> Unit,
+private fun PlaybackControls(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit,
     onArtist: (String) -> Unit = {}, compact: Boolean = false, queueOpen: Boolean = false, modifier: Modifier = Modifier) {
-    if (state.current == null) return
+    val track = state.current ?: return
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val castingMusic = castState.isCasting && !track.isPodcast
+    val effectiveDuration = if (castingMusic) castState.activeState?.durationMs?.takeIf { it > 0L } ?: state.duration else state.duration
+    val remotePosition = if (castingMusic) castState.activeState?.positionMs else null
     Column(modifier.fillMaxWidth()) {
-        PlaybackHeader(vm, state, onAlbum, onArtist, compact)
+        PlaybackHeader(vm, state, onAlbum, onArtist, compact, castState = castState, onCast = onCast)
         Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-        PlaybackSeekSection(vm, state.duration)
-        PlaybackTransport(vm, state, onQueue, compact, queueOpen)
+        PlaybackSeekSection(vm, effectiveDuration, remotePositionMs = remotePosition)
+        PlaybackTransport(vm, state, onQueue, compact, queueOpen, castState = castState)
     }
 }
 
 /** Title, favorite, artists, album and quality badge. */
 @Composable
-private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () -> Unit, onArtist: (String) -> Unit, compact: Boolean, showQuality: Boolean = true, showFavorite: Boolean = true) {
+private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () -> Unit, onArtist: (String) -> Unit, compact: Boolean, showQuality: Boolean = true, showFavorite: Boolean = true, castState: com.wildstring.app.cast.CastUiState? = null, onCast: (() -> Unit)? = null) {
     val track = state.current ?: return
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -2078,19 +2103,58 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
                 }
             }
         }
+        val activeCast = castState?.takeIf { it.isCasting && !track.isPodcast }?.activeTarget
+        if (activeCast != null) {
+            Spacer(Modifier.height(4.dp))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .testTag("player-cast-chip")
+                    .clickable(enabled = onCast != null) { onCast?.invoke() },
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        Icons.Default.CastConnected,
+                        contentDescription = null,
+                        tint = Accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (castState.errorCode == "device_offline") {
+                            "${activeCast.displayName} · ${stringResource(R.string.cast_device_offline_short)}"
+                        } else {
+                            stringResource(R.string.cast_casting_to, activeCast.displayName)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
 /** Mode, previous, play/pause, next and queue; also shows the playback error. */
 @Composable
-private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, compact: Boolean, queueOpen: Boolean = false) {
+private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, compact: Boolean, queueOpen: Boolean = false, castState: com.wildstring.app.cast.CastUiState? = null) {
+    val casting = castState?.isCasting == true && state.current?.isPodcast != true
+    val effectivePlaying = if (casting) castState.activeState?.state in setOf("playing", "buffering") else state.playing
+    val effectiveBuffering = if (casting) castState.activeState?.state == "buffering" || castState.busy else state.buffering
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 4.dp else 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             PlaybackModeButton(vm, state)
             IconButton(tactile(vm::previous)) { Icon(Icons.Default.SkipPrevious, stringResource(R.string.previous_track), Modifier.size(30.dp)) }
             FilledIconButton(tactile(vm::toggle), Modifier.size(if (compact) 56.dp else 64.dp)) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (delayed(state.buffering, 300)) {
+                    if (delayed(effectiveBuffering, 300)) {
                         CircularProgressIndicator(
                             Modifier.size(if (compact) 46.dp else 52.dp),
                             color = LocalContentColor.current.copy(alpha = 0.88f),
@@ -2098,7 +2162,7 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                             strokeWidth = 2.dp,
                         )
                     }
-                    Crossfade(state.playing, animationSpec = tween(130), label = "play-pause") { playing ->
+                    Crossfade(effectivePlaying, animationSpec = tween(130), label = "play-pause") { playing ->
                         Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(if (compact) 28.dp else 32.dp))
                     }
                 }
@@ -2112,13 +2176,27 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                 )
             }
         }
-        state.playbackError?.let { ErrorMessage(it) { vm.toggle() } }
+        val castErr = if (casting) {
+            when {
+                castState.errorCode == "device_offline" -> stringResource(R.string.cast_device_offline)
+                !castState.error.isNullOrBlank() -> castState.error
+                else -> null
+            }
+        } else null
+        when {
+            castErr != null -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(castErr, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton({ vm.selectCastLocal() }) { Text(stringResource(R.string.cast_back_to_local)) }
+            }
+            else -> state.playbackError?.let { ErrorMessage(it) { vm.toggle() } }
+        }
     }
 }
 
 @Composable
-internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, inline: Boolean = false) {
-    val position by vm.position.collectAsStateWithLifecycle()
+internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, inline: Boolean = false, remotePositionMs: Long? = null) {
+    val localPosition by vm.position.collectAsStateWithLifecycle()
+    val position = remotePositionMs ?: localPosition
     var scrub by remember { mutableStateOf<Float?>(null) }
     val feedback = LocalTactileFeedback.current
     val elapsed = formatTime(scrub?.toLong() ?: position)
@@ -2144,10 +2222,15 @@ internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, inline: Boo
 @Composable
 private fun CassetteDeckScreen(vm: MusicViewModel, track: Track, state: MusicState, playing: Boolean, rotation: PlaybackRotation,
     queue: Boolean, lyrics: Boolean, sleepActive: Boolean, tabletWindow: Boolean, stageGestures: Modifier,
-    onBack: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onSleep: () -> Unit, onMore: () -> Unit,
+    onBack: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onSleep: () -> Unit, onMore: () -> Unit,
     onAlbum: () -> Unit, onArtist: (String) -> Unit, onArtwork: () -> Unit) {
     val dark = LocalDarkAppearance.current
     val immersive by vm.playerLandscape.collectAsStateWithLifecycle()
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val castingMusic = castState.isCasting && !track.isPodcast
+    val deckPlaying = if (castingMusic) castState.activeState?.state in setOf("playing", "buffering") else playing
+    val deckDuration = if (castingMusic) castState.activeState?.durationMs?.takeIf { it > 0L } ?: state.duration else state.duration
+    val deckRemotePos = if (castingMusic) castState.activeState?.positionMs else null
     Box(Modifier.fillMaxSize().testTag("cassette-deck")
         .background(Brush.verticalGradient(if (dark) listOf(Color(0xFF2B2822), Color(0xFF211F1A)) else listOf(Color(0xFFE9E6DA), Color(0xFFDAD6C7))))) {
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(if (immersive) WindowInsets.displayCutout else WindowInsets.safeDrawing)) {
@@ -2161,20 +2244,21 @@ private fun CassetteDeckScreen(vm: MusicViewModel, track: Track, state: MusicSta
         Row(Modifier.fillMaxHeight().widthIn(max = 1120.dp).fillMaxWidth().align(Alignment.Center).padding(pad), horizontalArrangement = Arrangement.spacedBy(gap)) {
             Column(Modifier.width(leftWidth).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(stageGestures.size(side, side * .62f).testTag("player-visual-stage")) {
-                    CassetteStage(vm, track, playing, state.duration, rotation, side, onArtwork, onLyrics)
+                    CassetteStage(vm, track, deckPlaying, deckDuration, rotation, side, onArtwork, onLyrics)
                 }
                 Spacer(Modifier.height(4.dp))
-                PlaybackSeekSection(vm, state.duration, inline = true)
+                PlaybackSeekSection(vm, deckDuration, inline = true, remotePositionMs = deckRemotePos)
                 Spacer(Modifier.height(6.dp))
-                DeckKeys(vm, track, state, queue, sleepActive, wrapKeys, onQueue, onSleep)
+                DeckKeys(vm, track, state, queue, sleepActive, wrapKeys, onQueue, onSleep, castState = castState)
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    CastHeaderButton(vm, onCast)
                     PlaybackModeButton(vm, state)
                     PlayerMoreButton(onMore)
                     PlayerCollapseButton(onBack)
                 }
-                PlaybackHeader(vm, state, onAlbum, onArtist, compact = true, showQuality = false, showFavorite = false)
+                PlaybackHeader(vm, state, onAlbum, onArtist, compact = true, showQuality = false, showFavorite = false, castState = castState, onCast = onCast)
                 Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp).testTag("cassette-deck-lyrics")) {
                     if (lyrics || (tabletWindow && (state.lyricsLoading || state.lyricsError != null || state.lyrics.lines.isNotEmpty()))) {
                         LyricsPanel(vm, state, Modifier.fillMaxSize(), if (tabletWindow) ({}) else onLyrics, onArtwork)
@@ -2191,16 +2275,19 @@ private val FavoriteRed = Color(0xFFE5534B)
 /** Previous, play/pause, next, queue, favorite and sleep timer; state shows in the icon (pause glyph, accent queue/sleep, red heart). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeckKeys(vm: MusicViewModel, track: Track, state: MusicState, queueOpen: Boolean, sleepActive: Boolean, wrap: Boolean, onQueue: () -> Unit, onSleep: () -> Unit) {
+private fun DeckKeys(vm: MusicViewModel, track: Track, state: MusicState, queueOpen: Boolean, sleepActive: Boolean, wrap: Boolean, onQueue: () -> Unit, onSleep: () -> Unit, castState: com.wildstring.app.cast.CastUiState? = null) {
     val pending = track.id in state.pendingFavorites
     val favorite = tactile { if (!pending) vm.favorite(track) }
+    val casting = castState?.isCasting == true && !track.isPodcast
+    val effectivePlaying = if (casting) castState.activeState?.state in setOf("playing", "buffering") else state.playing
+    val effectiveBuffering = if (casting) castState.activeState?.state == "buffering" || castState.busy else state.buffering
     Column(Modifier.fillMaxWidth()) {
         FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (wrap) 3 else 6, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val key = Modifier.weight(1f).height(54.dp)
             DeckKey(stringResource(R.string.previous_track), key, onClick = tactile(vm::previous)) { Icon(Icons.Default.SkipPrevious, null) }
-            DeckKey(stringResource(if (state.playing) R.string.pause else R.string.play), key, onClick = tactile(vm::toggle)) {
-                if (delayed(state.buffering, 300)) CircularProgressIndicator(Modifier.size(30.dp), color = Accent.copy(alpha = .7f), strokeWidth = 2.dp)
-                Icon(if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(28.dp))
+            DeckKey(stringResource(if (effectivePlaying) R.string.pause else R.string.play), key, onClick = tactile(vm::toggle)) {
+                if (delayed(effectiveBuffering, 300)) CircularProgressIndicator(Modifier.size(30.dp), color = Accent.copy(alpha = .7f), strokeWidth = 2.dp)
+                Icon(if (effectivePlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(28.dp))
             }
             DeckKey(stringResource(R.string.next_track), key, onClick = tactile(vm::next)) { Icon(Icons.Default.SkipNext, null) }
             DeckKey(stringResource(R.string.play_queue), key, active = queueOpen, onClick = tactile(onQueue)) { Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = if (queueOpen) Accent else LocalContentColor.current) }

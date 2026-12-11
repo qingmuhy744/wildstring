@@ -175,4 +175,9 @@ interface Api {
     @PUT("api/v1/podcasts/episodes/{episode_id}/favorite") suspend fun favoritePodcastEpisode(@Path("episode_id") episodeId: String, @Body body: PodcastFavoriteRequest, @Tag owner: RequestOwner): PodcastFavoriteResponse
     @GET("api/v1/podcasts/favorites/ids") suspend fun podcastFavoriteIds(@Tag owner: RequestOwner): PodcastFavoriteIdsResponse
     @POST("api/v1/ai/catalog-gaps") suspend fun catalogGaps(@Body body: JsonObject): JsonObject
+    @GET("api/v1/cast/nodes") suspend fun castNodes(@Tag owner: RequestOwner): CastNodesResponse
+    @POST("api/v1/cast/nodes") suspend fun createCastNode(@Body body: CreateCastNodeRequest, @Tag owner: RequestOwner): CreateCastNodeResponse
+    @DELETE("api/v1/cast/nodes/{id}") suspend fun revokeCastNode(@Path("id") id: String, @Tag owner: RequestOwner): retrofit2.Response<Unit>
+    @GET("api/v1/cast/devices") suspend fun castSnapshot(@Tag owner: RequestOwner): CastSnapshot
+    @POST("api/v1/cast/commands") suspend fun sendCastCommand(@Body body: CastCommandRequest, @Tag owner: RequestOwner): CastCommandResponse
 }

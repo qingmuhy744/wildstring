@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -46,10 +48,24 @@ import androidx.compose.ui.unit.sp
     vm: MusicViewModel,
     state: MusicState,
     onQueue: () -> Unit,
+    onCast: (() -> Unit)? = null,
     includeBottomInset: Boolean = false,
     expand: () -> Unit,
 ) {
     val track = state.current ?: return
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val castingMusic = castState.isCasting && !track.isPodcast
+    val effectivePlaying = if (castingMusic) {
+        castState.activeState?.state in setOf("playing", "buffering")
+    } else {
+        state.playing
+    }
+    val effectiveDuration = if (castingMusic) {
+        castState.activeState?.durationMs?.takeIf { it > 0L } ?: state.duration
+    } else {
+        state.duration
+    }
+    val remotePosition = if (castingMusic) castState.activeState?.positionMs else null
     val feedback = LocalTactileFeedback.current
     val art = artworkAtmosphere(vm, track)
     val colors = MaterialTheme.colorScheme
@@ -146,7 +162,19 @@ import androidx.compose.ui.unit.sp
                             }
                             Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
                                 Text(currentTrack.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(currentTrack.artist, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val castingLabel = if (castingMusic) {
+                                    stringResource(R.string.cast_casting_to, castState.activeTarget!!.displayName)
+                                } else {
+                                    null
+                                }
+                                Text(
+                                    text = castingLabel ?: currentTrack.artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (castingLabel != null) colors.primary else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (castingLabel != null) Modifier.testTag("mini-player-cast-status") else Modifier,
+                                )
                             }
                         }
                     }
@@ -160,10 +188,19 @@ import androidx.compose.ui.unit.sp
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            if (state.playing) stringResource(R.string.pause) else stringResource(R.string.play),
-                            Modifier.size(22.dp).offset(x = if (state.playing) 0.dp else 1.dp),
+                            if (effectivePlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            if (effectivePlaying) stringResource(R.string.pause) else stringResource(R.string.play),
+                            Modifier.size(22.dp).offset(x = if (effectivePlaying) 0.dp else 1.dp),
                         )
+                    }
+                    if (onCast != null && !track.isPodcast) {
+                        IconButton(tactile(onCast), Modifier.testTag("mini-player-cast")) {
+                            Icon(
+                                if (castingMusic) Icons.Default.CastConnected else Icons.Default.Cast,
+                                stringResource(R.string.cast_output_aria),
+                                tint = if (castingMusic) colors.primary else colors.onSurfaceVariant,
+                            )
+                        }
                     }
                     IconButton(tactile(onQueue), Modifier.testTag("mini-player-queue")) {
                         Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.play_queue), tint = colors.onSurfaceVariant)
@@ -171,7 +208,8 @@ import androidx.compose.ui.unit.sp
                 }
                 MiniPlayerProgress(
                     vm,
-                    state.duration,
+                    effectiveDuration,
+                    remotePosition,
                     includeBottomInset,
                     Modifier.align(if (includeBottomInset) Alignment.TopCenter else Alignment.BottomCenter),
                 )
@@ -184,10 +222,12 @@ import androidx.compose.ui.unit.sp
 private fun MiniPlayerProgress(
     vm: MusicViewModel,
     duration: Long,
+    remotePosition: Long?,
     includeBottomInset: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val position by vm.position.collectAsStateWithLifecycle()
+    val localPosition by vm.position.collectAsStateWithLifecycle()
+    val position = remotePosition ?: localPosition
     val fraction = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     MiniPlayerProgressTrack(fraction, includeBottomInset, modifier)
 }

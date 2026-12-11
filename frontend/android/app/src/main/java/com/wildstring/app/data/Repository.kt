@@ -704,6 +704,33 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         clearDiscoveryCache()
     }
 
+    suspend fun castNodes(): List<CastNode> {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().castNodes(RequestOwner(owner!!)).also { requireProfile(owner) }.items
+    }
+
+    suspend fun createCastNode(name: String): CreateCastNodeResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().createCastNode(CreateCastNodeRequest(name), RequestOwner(owner!!)).also { requireProfile(owner) }
+    }
+
+    suspend fun revokeCastNode(id: String) {
+        val owner = session.cacheScope(); requireProfile(owner)
+        val response = api().revokeCastNode(id, RequestOwner(owner!!))
+        requireProfile(owner)
+        if (!response.isSuccessful) throw HttpException(response)
+    }
+
+    suspend fun castSnapshot(): CastSnapshot {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().castSnapshot(RequestOwner(owner!!)).also { requireProfile(owner) }
+    }
+
+    suspend fun sendCastCommand(body: CastCommandRequest): CastCommandResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().sendCastCommand(body, RequestOwner(owner!!)).also { requireProfile(owner) }
+    }
+
 }
 internal fun extractHttpErrorDetail(error: HttpException): String? {
     val source = error.response()?.errorBody()?.source() ?: return null
@@ -720,11 +747,17 @@ fun friendlyError(error: Throwable): String = (when (error) {
         when (error.code()) {
             400 -> when {
                 detail?.contains("current_password_incorrect") == true -> AppLanguage.string(R.string.repo_current_password_incorrect)
+                detail?.contains("invalid_cast_node_name") == true -> AppLanguage.string(R.string.cast_err_invalid_name)
+                detail?.contains("invalid_cast_command") == true -> AppLanguage.string(R.string.cast_err_command_failed)
                 else -> AppLanguage.string(R.string.repo_access_rejected)
             }
             422 -> when {
                 detail?.contains("remote_url_fake_ip") == true ->
                     AppLanguage.string(R.string.repo_fake_ip_dns_hint)
+                detail?.contains("invalid_cast_node_name") == true ->
+                    AppLanguage.string(R.string.cast_err_invalid_name)
+                detail?.contains("invalid_cast_command") == true ->
+                    AppLanguage.string(R.string.cast_err_command_failed)
                 else -> AppLanguage.string(R.string.repo_invalid_input_server)
             }
             401 -> AppLanguage.string(R.string.repo_login_expired_relogin)
@@ -735,22 +768,36 @@ fun friendlyError(error: Throwable): String = (when (error) {
                     else -> R.string.repo_server_forbidden
                 },
             )
-            404 -> AppLanguage.string(R.string.repo_not_found)
+            404 -> when {
+                detail?.contains("cast_device_not_found") == true -> AppLanguage.string(R.string.cast_err_device_not_found)
+                else -> AppLanguage.string(R.string.repo_not_found)
+            }
             409 -> {
                 AppLanguage.string(
                     when {
                         detail?.contains("book_metadata_version_conflict") == true -> R.string.books_metadata_version_conflict
                         detail?.contains("scan_busy") == true -> R.string.books_scan_busy
                         detail?.contains("library_migration_busy") == true -> R.string.books_migration_busy
+                        detail?.contains("cast_node_offline") == true -> R.string.cast_err_node_offline
                         else -> R.string.repo_content_changed
                     },
                 )
             }
             429 -> AppLanguage.string(R.string.repo_rate_limited)
+            502 -> if (detail?.contains("cast_command_failed") == true) {
+                AppLanguage.string(R.string.cast_err_command_failed)
+            } else {
+                AppLanguage.string(R.string.repo_request_failed_code, error.code())
+            }
             503 -> AppLanguage.string(
                 if (detail?.contains("owner_setup_required") == true)
                     R.string.repo_server_unavailable_init_admin else R.string.repo_server_unavailable,
             )
+            504 -> if (detail?.contains("cast_command_timeout") == true) {
+                AppLanguage.string(R.string.cast_err_command_timeout)
+            } else {
+                AppLanguage.string(R.string.repo_request_failed_code, error.code())
+            }
             else -> AppLanguage.string(R.string.repo_request_failed_code, error.code())
         }
     }

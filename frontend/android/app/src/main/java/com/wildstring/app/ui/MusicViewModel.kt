@@ -68,6 +68,12 @@ class MusicViewModel @Inject constructor(
     /** Player-only landscape the user asked for; most phones keep system auto-rotate off. Reset when the player collapses. */
     val playerLandscape = MutableStateFlow(false)
     val agent = AgentPlatform(repository)
+    val cast = com.wildstring.app.cast.CastCoordinator(
+        context = context,
+        repository = repository,
+        scope = viewModelScope,
+        onPauseLocalPlayback = { pausePlayback() },
+    )
     internal lateinit var bookPlayback: BookPlaybackController
         private set
     private var agentJob: Job? = null
@@ -200,14 +206,29 @@ class MusicViewModel @Inject constructor(
             },
         )
         settings.bindAccount(repository.session.activeServerId, repository.session.account?.id)
-        viewModelScope.launch { state.map { it.connected to it.account?.id }.distinctUntilChanged().collect { (connected, _) -> if (connected) refreshLibraries() } }
+        viewModelScope.launch { state.map { it.connected to it.account?.id }.distinctUntilChanged().collect { (connected, _) -> cast.onSessionActive(connected); if (connected) refreshLibraries() } }
         viewModelScope.launch { podcastProgress.queueChanges.collect { podcastQueues.refresh() } }
         viewModelScope.launch { repository.libraryAccessChanges.collect { refreshLibraries(recheck = true) } }
         viewModelScope.launch { repository.session.profiles.collect { owner ->
             mutableOfflineConfirmation.update { it?.takeIf { request -> request.owner == owner } }
             settings.bindAccount(repository.session.activeServerId, repository.session.account?.id)
-            agent.reset(); podcastBrowser.reset(); podcastQueues.reset()
+            agent.reset(); cast.reset(); podcastBrowser.reset(); podcastQueues.reset()
         } }
+        viewModelScope.launch {
+            cast.state.mapNotNull { st ->
+                if (st.isCasting) st.activeState?.trackId?.takeIf { it.isNotBlank() } else null
+            }.distinctUntilChanged().collect { remoteTrackId ->
+                val c = controller ?: return@collect
+                if (c.isPlaying || c.playWhenReady) return@collect
+                val idx = (0 until c.mediaItemCount).firstOrNull {
+                    c.getMediaItemAt(it).mediaMetadata.extras?.getString("track_id") == remoteTrackId
+                }
+                if (idx != null && idx != c.currentMediaItemIndex) {
+                    c.seekToDefaultPosition(idx)
+                    refreshPlayer()
+                }
+            }
+        }
         controllerFuture.addListener({
             runCatching { controllerFuture.get() }.onSuccess { c -> controller = c; c.addListener(playerListener); rebuildQueue(); refreshPlayer() }
                 .onFailure { notify(AppLanguage.string(R.string.vm_player_connection_failed)) }
@@ -215,6 +236,7 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch { repository.session.invalidations.collect { selection ->
             yield()
             if (selection == supersededInvalidationSelection || selection != repository.session.requestState()?.selection.orEmpty()) return@collect
+            cast.reset()
             authGeneration++; optimisticFavorites.clear(); pendingPodcastFavorites.value = emptySet(); podcastFavoriteOverrides.value = emptyMap()
             loadGeneration++; loadJob?.cancel(); lyricJob?.cancel(); lyricTrack = null; pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); tabs.clear(); history.clear(); repository.knownTracks.clear(); controller?.stop(); controller?.clearMediaItems(); bookPlayback.stopAndClose()
             val message = invalidationMessage ?: AppLanguage.string(R.string.vm_login_expired)
@@ -1057,12 +1079,14 @@ class MusicViewModel @Inject constructor(
         pendingSeekTargetMs = if (startPos > 0L) startPos else null
         pendingSeekAtElapsedMs = if (startPos > 0L) android.os.SystemClock.elapsedRealtime() else 0L
         val previousIndex = c.currentMediaItemIndex; val position = c.currentPosition; val previousAutoplay = c.playWhenReady
+        val castingMusic = cast.state.value.isCasting && autoplay && !target.isPodcast
         try {
             if (preserveQueue) {
                 c.pause()
                 c.addMediaItems(0, items)
                 c.seekTo(0, startPos)
-                c.prepare(); c.playWhenReady = autoplay; refreshPlayer()
+                c.prepare(); c.playWhenReady = if (castingMusic) false else autoplay; refreshPlayer()
+                if (castingMusic) cast.forwardIfCasting(tracks, target, startPos)
                 return true
             }
             catalogPlayback = null
@@ -1075,7 +1099,8 @@ class MusicViewModel @Inject constructor(
                 c.shuffleModeEnabled = false
                 c.repeatMode = Player.REPEAT_MODE_OFF
             }
-            c.prepare(); c.playWhenReady = autoplay; refreshPlayer()
+            c.prepare(); c.playWhenReady = if (castingMusic) false else autoplay; refreshPlayer()
+            if (castingMusic) cast.forwardIfCasting(tracks, target, startPos)
             return true
         } catch (e: Exception) {
             if (previous.isNotEmpty()) { c.setMediaItems(previous.take(100), 0, 0); previous.drop(100).chunked(100).forEach { c.addMediaItems(it) }; c.seekTo(previousIndex, position); c.prepare(); c.playWhenReady = previousAutoplay }
@@ -1284,10 +1309,37 @@ class MusicViewModel @Inject constructor(
         mutable.update { if (it.connected || it.error == null) it else it.copy(error = null) }
     }
 
+    private fun currentMusicQueueTracks(): List<Track> {
+        val fromQueue = queueSnapshot.mapNotNull { repository.knownTracks[it.trackId] }
+            .filter { !it.isPodcast && it.isAvailable }
+        if (fromQueue.isNotEmpty()) return fromQueue
+        return listOfNotNull(mutable.value.current?.takeIf { !it.isPodcast && it.isAvailable })
+    }
+
+    fun selectCastLocal() = cast.selectLocal()
+
+    fun selectCastBridge(device: CastDevice) = cast.selectBridgeDevice(
+        device = device,
+        queueTracks = currentMusicQueueTracks(),
+        activeTrackId = mutable.value.current?.id,
+        positionMs = mutablePosition.value,
+    )
+
+    fun selectCastDirect(device: com.wildstring.app.cast.DlnaDevice) = cast.selectDirectDevice(
+        device = device,
+        queueTracks = currentMusicQueueTracks(),
+        activeTrackId = mutable.value.current?.id,
+        positionMs = mutablePosition.value,
+    )
+
     fun notify(message: String) { mutable.update { it.copy(mutationMessage = message) } }
     fun acknowledgeMessage(message: String) { mutable.update { if (it.mutationMessage == message) it.copy(mutationMessage = null) else it } }
     fun pausePlayback() { controller?.pause() }
     fun toggle() {
+        if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
+            cast.toggle(currentMusicQueueTracks(), mutable.value.current, mutablePosition.value)
+            return
+        }
         localPlaybackEpoch++
         controller?.let {
             if (it.playWhenReady) it.pause()
@@ -1300,6 +1352,10 @@ class MusicViewModel @Inject constructor(
         }
     }
     fun seek(ms: Long) {
+        if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
+            cast.seek(ms.coerceAtLeast(0L))
+            return
+        }
         val target = ms.coerceAtLeast(0L)
         localPlaybackEpoch++
         pendingSeekTargetMs = target
@@ -1308,6 +1364,10 @@ class MusicViewModel @Inject constructor(
         controller?.seekTo(target)
     }
     fun next() {
+        if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
+            cast.step(1)
+            return
+        }
         val c = controller ?: return
         if (podcastEpisodeId(c.currentMediaItem?.mediaMetadata?.extras?.getString("track_id")) != null) {
             skipPodcastEpisode(1)
@@ -1321,6 +1381,10 @@ class MusicViewModel @Inject constructor(
         c.seekToNextMediaItem()
     }
     fun previous() {
+        if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
+            cast.step(-1)
+            return
+        }
         val c = controller ?: return
         if (podcastEpisodeId(c.currentMediaItem?.mediaMetadata?.extras?.getString("track_id")) != null) {
             skipPodcastEpisode(-1)
@@ -1669,6 +1733,7 @@ class MusicViewModel @Inject constructor(
     }
     override fun onCleared() {
         diskBufferJob?.cancel()
+        cast.close()
         agentNetworkCallback?.let { callback -> runCatching { context.getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(callback) } }
         bookPlayback.release()
         controller?.removeListener(playerListener); MediaController.releaseFuture(controllerFuture); super.onCleared()
