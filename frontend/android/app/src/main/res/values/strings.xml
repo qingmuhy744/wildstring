@@ -2097,6 +2097,7 @@
     <string name="agent_ws_notice_title_book_curation_pending">Book curation draft pending review</string>
     <string name="cast_output_title">Playback output</string>
     <string name="cast_output_aria">Switch playback output</string>
+    <string name="cast_remote_playback">Remote playback</string>
     <string name="cast_casting_to">Casting to %1$s</string>
     <string name="cast_device_offline">Cast device is offline. Check your cast node network or switch back to this device.</string>
     <string name="cast_device_offline_short">Offline</string>

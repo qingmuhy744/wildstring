@@ -2105,6 +2105,7 @@
     <string name="agent_ws_notice_title_book_curation_pending">书目整理草案待确认</string>
     <string name="cast_output_title">播放输出</string>
     <string name="cast_output_aria">切换播放输出</string>
+    <string name="cast_remote_playback">远程播放</string>
     <string name="cast_casting_to">正在投放到 %1$s</string>
     <string name="cast_device_offline">投放设备已离线，请检查投放节点网络或切回本机播放。</string>
     <string name="cast_device_offline_short">已离线</string>
