@@ -1,4 +1,5 @@
 mod airplay_probe;
+mod diag;
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
@@ -6,12 +7,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use cast_airplay2::audio::{AudioSource, TrackMetadata};
+use cast_airplay2::{
+    discover_airplay_devices, AirPlayDevice, AirPlayPlaybackController, AirPlaySender,
+    NativeAirPlaySender, StartTrackRequest,
+};
 use cast_core::config::{default_config_path, DEFAULT_CACHE_DIR, DEFAULT_MAX_CACHE_MB};
 use cast_core::{
     ensure_rustls_provider, is_ephemeral_fs_type, list_ipv4_interfaces, mount_fs_type_for_path,
     protocol::CastProtocol, redact_token, resolve_lan_interface, run_ws_loop, BoundedAudioCache,
-    CacheMode, CommandAction, CommandHandler, Config, LanInterface, LanProxy, NodeMessage,
-    ProxySession, ServerCommand, WildStringClient, WsClientOptions,
+    CacheMode, CastDevice, CommandAction, CommandHandler, Config, LanInterface, LanProxy,
+    NodeMessage, ProxySession, ServerCommand, WildStringClient, WsClientOptions,
 };
 use cast_dlna::{
     discover_dlna_devices, dlna_features_for_mime, fetch_device_description, DidlMetadata,
@@ -52,6 +58,14 @@ impl From<CliCacheMode> for CacheMode {
             CliCacheMode::TempDir => Self::TempDir,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum CliProtocol {
+    Auto,
+    Dlna,
+    #[value(name = "airplay2", alias = "airplay")]
+    Airplay2,
 }
 
 #[derive(Debug, Subcommand)]
@@ -117,14 +131,23 @@ enum Commands {
         #[arg(long)]
         skip_check: bool,
     },
-    /// Directly play a local audio file or HTTP URL to a DLNA speaker (Phase 0/1 smoke test)
+    /// Directly play a local audio file or HTTP URL to a DLNA or AirPlay 2 speaker
     PlayUrl {
-        /// Substring match of DLNA speaker friendlyName, IP host, or UDN
+        /// Substring match of speaker name, IP host, or device ID
         #[arg(long)]
         device: Option<String>,
         /// Explicit UPnP device description XML URL (skips SSDP when provided)
         #[arg(long)]
         location: Option<Url>,
+        /// Explicit AirPlay 2 receiver host[:port] (default port 7000)
+        #[arg(long)]
+        airplay: Option<String>,
+        /// Protocol preference when discovering by --device
+        #[arg(long, value_enum, default_value_t = CliProtocol::Auto)]
+        protocol: CliProtocol,
+        /// Optional initial speaker volume (0..=100)
+        #[arg(long)]
+        volume: Option<u8>,
         /// Audio source: local file path or http(s):// audio URL
         #[arg(long)]
         url: String,
@@ -141,9 +164,51 @@ enum Commands {
         interface: Option<String>,
         #[arg(long, default_value_t = 4)]
         timeout: u64,
-        /// Seconds to monitor playback status (0 stops immediately after Play or keeps until Ctrl-C if negative)
+        /// Seconds to monitor playback status
         #[arg(long, default_value_t = 20)]
         wait: u64,
+    },
+    /// Inspect speaker protocol details and optionally run control / format matrix diagnostics
+    Diag {
+        /// Substring match of speaker name, IP host, or device ID
+        #[arg(long)]
+        device: Option<String>,
+        /// Explicit UPnP device description XML URL (skips SSDP when provided)
+        #[arg(long)]
+        location: Option<Url>,
+        /// Explicit AirPlay 2 receiver host[:port] (default port 7000)
+        #[arg(long)]
+        airplay: Option<String>,
+        /// Protocol preference when discovering by --device
+        #[arg(long, value_enum, default_value_t = CliProtocol::Auto)]
+        protocol: CliProtocol,
+        /// LAN interface name (e.g. br-lan, en0)
+        #[arg(long)]
+        interface: Option<String>,
+        /// Discovery timeout in seconds
+        #[arg(long, default_value_t = 4)]
+        timeout: u64,
+        /// Actively probe safe control actions (DLNA Pause/Resume/Seek/SetNextURI, AirPlay handshake/PTP)
+        #[arg(long)]
+        probe_controls: bool,
+        /// Local directory with test audio tracks (uses manifest.json if present)
+        #[arg(long)]
+        matrix_dir: Option<PathBuf>,
+        /// Remote manifest.json URL for downloading and verifying a test audio pack
+        #[arg(long)]
+        matrix_url: Option<Url>,
+        /// Speaker playback volume percentage during matrix test (0..=100)
+        #[arg(long, default_value_t = 20)]
+        volume: u8,
+        /// Seconds to play/monitor each matrix track
+        #[arg(long, default_value_t = 8)]
+        wait: u64,
+        /// Print full diagnostic report as JSON to stdout
+        #[arg(long)]
+        json: bool,
+        /// Save full JSON diagnostic report to a file path
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
     /// Run the background WebSocket bridge daemon
     Run {
@@ -232,7 +297,8 @@ struct DoctorReport {
 }
 
 struct AppHandler {
-    controller: Arc<DlnaPlaybackController>,
+    dlna_controller: Arc<DlnaPlaybackController>,
+    airplay_controller: Arc<AirPlayPlaybackController>,
     refresh_tx: mpsc::Sender<()>,
     outbound_tx: mpsc::Sender<NodeMessage>,
 }
@@ -247,7 +313,11 @@ impl CommandHandler for AppHandler {
                 let _ = self.refresh_tx.send(()).await;
                 return Ok(());
             }
-            let msgs = self.controller.execute_command(cmd).await?;
+            let msgs = if cmd.device_id.starts_with("airplay2:") {
+                self.airplay_controller.execute_command(cmd).await?
+            } else {
+                self.dlna_controller.execute_command(cmd).await?
+            };
             for msg in msgs {
                 let _ = self.outbound_tx.send(msg).await;
             }
@@ -324,6 +394,9 @@ async fn dispatch(cli: Cli) -> Result<(), String> {
         Commands::PlayUrl {
             device,
             location,
+            airplay,
+            protocol,
+            volume,
             url,
             title,
             artist,
@@ -336,6 +409,9 @@ async fn dispatch(cli: Cli) -> Result<(), String> {
             cmd_play_url(PlayUrlArgs {
                 device,
                 location,
+                airplay,
+                protocol,
+                volume,
                 url,
                 title,
                 artist,
@@ -344,6 +420,38 @@ async fn dispatch(cli: Cli) -> Result<(), String> {
                 interface,
                 timeout,
                 wait,
+            })
+            .await
+        }
+        Commands::Diag {
+            device,
+            location,
+            airplay,
+            protocol,
+            interface,
+            timeout,
+            probe_controls,
+            matrix_dir,
+            matrix_url,
+            volume,
+            wait,
+            json,
+            output,
+        } => {
+            diag::cmd_diag(diag::DiagArgs {
+                device,
+                location,
+                airplay,
+                protocol,
+                interface,
+                timeout,
+                probe_controls,
+                matrix_dir,
+                matrix_url,
+                volume,
+                wait,
+                json,
+                output,
             })
             .await
         }
@@ -372,7 +480,9 @@ async fn dispatch(cli: Cli) -> Result<(), String> {
     }
 }
 
-fn select_interface_with_report(preferred: Option<&str>) -> Result<LanInterface, String> {
+pub(crate) fn select_interface_with_report(
+    preferred: Option<&str>,
+) -> Result<LanInterface, String> {
     let ifaces = list_ipv4_interfaces().map_err(|e| e.to_string())?;
     let chosen = resolve_lan_interface(preferred).map_err(|e| e.to_string())?;
     if preferred.is_none() && ifaces.len() > 1 {
@@ -806,6 +916,9 @@ async fn cmd_pair(args: PairArgs) -> Result<(), String> {
 struct PlayUrlArgs {
     device: Option<String>,
     location: Option<Url>,
+    airplay: Option<String>,
+    protocol: CliProtocol,
+    volume: Option<u8>,
     url: String,
     title: String,
     artist: String,
@@ -816,51 +929,228 @@ struct PlayUrlArgs {
     wait: u64,
 }
 
+enum PlayTarget {
+    Dlna(Box<DlnaDevice>),
+    AirPlay(AirPlayDevice),
+}
+
 async fn cmd_play_url(args: PlayUrlArgs) -> Result<(), String> {
     let iface = select_interface_with_report(args.interface.as_deref())?;
     let dlna = DlnaClient::new();
+    let timeout_dur = Duration::from_secs(args.timeout.clamp(1, 30));
 
-    let target_dev = if let Some(loc) = args.location {
+    let target = if let Some(addr_raw) = &args.airplay {
+        let (host, port) = parse_host_port(addr_raw, 7000)?;
+        PlayTarget::AirPlay(AirPlayDevice::direct(&host, port, Some(&host)))
+    } else if let Some(loc) = args.location.clone() {
         let mut dev = fetch_device_description(dlna.http(), &loc)
             .await
             .map_err(|e| e.to_string())?;
         let _ = dlna.probe_capabilities(&mut dev).await;
-        dev
+        PlayTarget::Dlna(Box::new(dev))
     } else {
-        let discovered =
-            discover_dlna_devices(iface.ip, Duration::from_secs(args.timeout.clamp(1, 30)))
-                .await
-                .map_err(|e| e.to_string())?;
-        if discovered.is_empty() {
+        let want_dlna = matches!(args.protocol, CliProtocol::Auto | CliProtocol::Dlna);
+        let want_ap = matches!(args.protocol, CliProtocol::Auto | CliProtocol::Airplay2);
+        let (dlna_res, ap_res) = tokio::join!(
+            async {
+                if want_dlna {
+                    discover_dlna_devices(iface.ip, timeout_dur)
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            },
+            async {
+                if want_ap {
+                    discover_airplay_devices(Some(iface.ip), timeout_dur)
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            }
+        );
+
+        let mut candidates = Vec::new();
+        for d in dlna_res {
+            candidates.push(PlayTarget::Dlna(Box::new(d)));
+        }
+        for d in ap_res {
+            candidates.push(PlayTarget::AirPlay(d));
+        }
+        if candidates.is_empty() {
             return Err(
-                "no DLNA MediaRenderer devices found (pass --location or --interface)".into(),
+                "no speakers found (pass --location, --airplay <host[:port]>, or --interface)"
+                    .into(),
             );
         }
-        match args.device {
-            None if discovered.len() == 1 => discovered.into_iter().next().unwrap(),
+        match args.device.as_deref() {
+            None if candidates.len() == 1 => candidates.into_iter().next().unwrap(),
             None => {
-                let names: Vec<String> = discovered
-                    .iter()
-                    .map(|d| format!("{} ({})", d.friendly_name, d.host))
-                    .collect();
+                let names: Vec<String> = candidates.iter().map(play_target_label).collect();
                 return Err(format!(
-                    "multiple DLNA devices found; specify --device: {}",
+                    "multiple speakers found; specify --device: {}",
                     names.join(", ")
                 ));
             }
             Some(query) => {
                 let needle = query.trim().to_ascii_lowercase();
-                discovered
+                candidates
                     .into_iter()
-                    .find(|d| {
-                        d.friendly_name.to_ascii_lowercase().contains(&needle)
-                            || d.host.to_ascii_lowercase().contains(&needle)
-                            || d.udn.to_ascii_lowercase().contains(&needle)
+                    .find(|t| match t {
+                        PlayTarget::Dlna(d) => {
+                            d.friendly_name.to_ascii_lowercase().contains(&needle)
+                                || d.host.to_ascii_lowercase().contains(&needle)
+                                || d.udn.to_ascii_lowercase().contains(&needle)
+                        }
+                        PlayTarget::AirPlay(d) => {
+                            d.name.to_ascii_lowercase().contains(&needle)
+                                || d.host.to_ascii_lowercase().contains(&needle)
+                                || d.id.to_ascii_lowercase().contains(&needle)
+                        }
                     })
-                    .ok_or_else(|| format!("no discovered DLNA device matched '{query}'"))?
+                    .ok_or_else(|| format!("no discovered speaker matched '{query}'"))?
             }
         }
     };
+
+    match target {
+        PlayTarget::Dlna(target_dev) => cmd_play_url_dlna(&dlna, iface, *target_dev, args).await,
+        PlayTarget::AirPlay(target_dev) => {
+            cmd_play_url_airplay(dlna.http(), target_dev, args).await
+        }
+    }
+}
+
+fn play_target_label(target: &PlayTarget) -> String {
+    match target {
+        PlayTarget::Dlna(d) => format!("[dlna] {} ({})", d.friendly_name, d.host),
+        PlayTarget::AirPlay(d) => format!("[airplay2] {} ({}:{})", d.name, d.host, d.port),
+    }
+}
+
+pub(crate) fn parse_host_port(raw: &str, default_port: u16) -> Result<(String, u16), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("--airplay target cannot be empty".into());
+    }
+    if let Some((h, p)) = trimmed.rsplit_once(':') {
+        if !h.is_empty() && !h.contains('[') {
+            if let Ok(port) = p.parse::<u16>() {
+                return Ok((h.to_string(), port));
+            }
+        }
+    }
+    Ok((trimmed.to_string(), default_port))
+}
+
+async fn cmd_play_url_airplay(
+    http: &reqwest::Client,
+    target_dev: AirPlayDevice,
+    args: PlayUrlArgs,
+) -> Result<(), String> {
+    let (source, mime_type) = if args.url.starts_with("http://") || args.url.starts_with("https://")
+    {
+        let resp = http
+            .get(&args.url)
+            .send()
+            .await
+            .map_err(|e| format!("failed to fetch source URL: {e}"))?
+            .error_for_status()
+            .map_err(|e| format!("source URL returned HTTP error: {e}"))?;
+        let detected = args.mime.clone().unwrap_or_else(|| {
+            resp.headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.split(';').next().unwrap_or(s).trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| infer_mime_from_path(&args.url))
+        });
+        let data = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("failed to buffer source URL: {e}"))?;
+        (AudioSource::Memory(data.to_vec()), Some(detected))
+    } else {
+        let path = PathBuf::from(&args.url);
+        let detected = args
+            .mime
+            .clone()
+            .unwrap_or_else(|| infer_mime_from_path(&args.url));
+        (AudioSource::File(path), Some(detected))
+    };
+
+    let vol_pct = args.volume.unwrap_or(25).min(100);
+    let sender = NativeAirPlaySender::new();
+    println!(
+        "Casting to '{}' ({}:{}) via pure-Rust AirPlay 2 (volume={}%)",
+        target_dev.name, target_dev.host, target_dev.port, vol_pct
+    );
+    sender
+        .start_track(StartTrackRequest {
+            device: target_dev.clone(),
+            source,
+            mime_type,
+            metadata: TrackMetadata {
+                title: args.title,
+                artist: args.artist,
+                album: args.album,
+                duration_ms: None,
+            },
+            start_position_ms: 0,
+            volume: (vol_pct as f32) / 100.0,
+            muted: false,
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    println!(
+        "AirPlay 2 streaming started. Monitoring for up to {}s (Ctrl-C to stop)...",
+        args.wait
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(args.wait);
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {
+                println!("\nInterrupted; stopping AirPlay 2...");
+                break;
+            }
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                if let Some(st) = sender.status(&target_dev.id).await {
+                    println!(
+                        "  state={:?} pos_ms={} duration_ms={:?} eof={}",
+                        st.state, st.position_ms, st.duration_ms, st.eof_reached
+                    );
+                    if st.eof_reached {
+                        break;
+                    }
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = sender.stop(&target_dev.id).await;
+    Ok(())
+}
+
+async fn cmd_play_url_dlna(
+    dlna: &DlnaClient,
+    iface: LanInterface,
+    target_dev: DlnaDevice,
+    args: PlayUrlArgs,
+) -> Result<(), String> {
+    if let Some(vol) = args.volume {
+        if let Some(rc) = &target_dev.rendering_control_url {
+            let clamped = vol.min(100);
+            dlna.set_mute(rc, false).await.map_err(|e| e.to_string())?;
+            dlna.set_volume(rc, clamped)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+    }
 
     let cache = BoundedAudioCache::new(
         CacheMode::TempDir,
@@ -978,7 +1268,7 @@ async fn cmd_play_url(args: PlayUrlArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn infer_mime_from_path(path_or_url: &str) -> String {
+pub(crate) fn infer_mime_from_path(path_or_url: &str) -> String {
     let lower = path_or_url
         .split('?')
         .next()
@@ -1061,33 +1351,43 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
 
     let (outbound_tx, outbound_rx) = mpsc::channel::<NodeMessage>(64);
     let (refresh_tx, mut refresh_rx) = mpsc::channel::<()>(8);
-    let controller = Arc::new(DlnaPlaybackController::new(
+    let dlna_controller = Arc::new(DlnaPlaybackController::new(
         DlnaClient::new(),
         proxy.clone(),
         cache.clone(),
-        Some(upstream),
+        Some(upstream.clone()),
         Some(outbound_tx.clone()),
     ));
+    let airplay_controller = Arc::new(AirPlayPlaybackController::new(
+        Arc::new(NativeAirPlaySender::new()),
+        cache.clone(),
+        Some(upstream),
+    ));
     let handler: Arc<dyn CommandHandler> = Arc::new(AppHandler {
-        controller: controller.clone(),
+        dlna_controller: dlna_controller.clone(),
+        airplay_controller: airplay_controller.clone(),
         refresh_tx,
         outbound_tx: outbound_tx.clone(),
     });
 
-    if let Ok(found) = discover_dlna_devices(iface.ip, Duration::from_secs(3)).await {
-        let devices = controller.update_devices(found).await;
+    let initial_devices =
+        discover_merged_devices(iface.ip, &dlna_controller, &airplay_controller).await;
+    let last_snapshot = Arc::new(Mutex::new(initial_devices.clone()));
+    if !initial_devices.is_empty() {
         let _ = outbound_tx
-            .send(NodeMessage::DeviceSnapshot { devices })
+            .send(NodeMessage::DeviceSnapshot {
+                devices: initial_devices,
+            })
             .await;
     }
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let discover_period = Duration::from_secs(args.discover_interval_secs.max(10));
-    let bg_controller = controller.clone();
+    let bg_dlna = dlna_controller.clone();
+    let bg_airplay = airplay_controller.clone();
     let bg_outbound = outbound_tx.clone();
     let mut bg_shutdown = shutdown_rx.clone();
     let lan_ip = iface.ip;
-    let last_snapshot = Arc::new(Mutex::new(Vec::new()));
     let bg_task = tokio::spawn(async move {
         let mut poll_tick = tokio::time::interval(Duration::from_secs(2));
         poll_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -1103,7 +1403,10 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
                     }
                 }
                 _ = poll_tick.tick() => {
-                    for msg in bg_controller.poll_states().await {
+                    for msg in bg_dlna.poll_states().await {
+                        let _ = bg_outbound.send(msg).await;
+                    }
+                    for msg in bg_airplay.poll_states().await {
                         let _ = bg_outbound.send(msg).await;
                     }
                 }
@@ -1111,20 +1414,16 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
                     if maybe_refresh.is_none() {
                         break;
                     }
-                    if let Ok(found) = discover_dlna_devices(lan_ip, Duration::from_secs(3)).await {
-                        let devices = bg_controller.update_devices(found).await;
-                        *last_snapshot.lock().await = devices.clone();
-                        let _ = bg_outbound.send(NodeMessage::DeviceSnapshot { devices }).await;
-                    }
+                    let devices = discover_merged_devices(lan_ip, &bg_dlna, &bg_airplay).await;
+                    *last_snapshot.lock().await = devices.clone();
+                    let _ = bg_outbound.send(NodeMessage::DeviceSnapshot { devices }).await;
                 }
                 _ = disc_tick.tick() => {
-                    if let Ok(found) = discover_dlna_devices(lan_ip, Duration::from_secs(3)).await {
-                        let devices = bg_controller.update_devices(found).await;
-                        let mut prev = last_snapshot.lock().await;
-                        if *prev != devices {
-                            *prev = devices.clone();
-                            let _ = bg_outbound.send(NodeMessage::DeviceSnapshot { devices }).await;
-                        }
+                    let devices = discover_merged_devices(lan_ip, &bg_dlna, &bg_airplay).await;
+                    let mut prev = last_snapshot.lock().await;
+                    if *prev != devices {
+                        *prev = devices.clone();
+                        let _ = bg_outbound.send(NodeMessage::DeviceSnapshot { devices }).await;
                     }
                 }
             }
@@ -1134,9 +1433,9 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
     let hello = NodeMessage::NodeHello {
         node_name: cfg.node_name.clone(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        protocols: vec![CastProtocol::Dlna],
+        protocols: vec![CastProtocol::Dlna, CastProtocol::AirPlay2],
         lan_ip: iface.ip.to_string(),
-        capabilities: vec!["dlna".to_string()],
+        capabilities: vec!["dlna".to_string(), "airplay2".to_string()],
     };
     let options = WsClientOptions::new(ws_url.as_str(), cfg.token.clone(), hello);
 
@@ -1152,6 +1451,40 @@ async fn cmd_run(args: RunArgs) -> Result<(), String> {
         inner.shutdown().await;
     }
     Ok(())
+}
+
+async fn discover_merged_devices(
+    lan_ip: Ipv4Addr,
+    dlna_controller: &DlnaPlaybackController,
+    airplay_controller: &AirPlayPlaybackController,
+) -> Vec<CastDevice> {
+    let window = Duration::from_secs(3);
+    let (dlna_res, ap_res) = tokio::join!(
+        discover_dlna_devices(lan_ip, window),
+        discover_airplay_devices(Some(lan_ip), window),
+    );
+    let mut merged = match dlna_res {
+        Ok(found) => dlna_controller.update_devices(found).await,
+        Err(err) => {
+            tracing::debug!("DLNA discovery skipped: {err}");
+            dlna_controller.list_cast_devices().await
+        }
+    };
+    let ap_devices = match ap_res {
+        Ok(found) => airplay_controller.update_devices(found).await,
+        Err(err) => {
+            tracing::debug!("AirPlay 2 discovery skipped: {err}");
+            airplay_controller.list_cast_devices().await
+        }
+    };
+    merged.extend(ap_devices);
+    merged.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    merged
 }
 
 async fn wait_for_shutdown_signal() {

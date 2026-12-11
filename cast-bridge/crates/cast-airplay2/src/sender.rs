@@ -1,0 +1,549 @@
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr, UdpSocket as StdUdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use cast_core::PlaybackState;
+use rand::Rng;
+use tokio::net::TcpStream;
+use tokio::sync::{oneshot, watch, Mutex};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+use uuid::Uuid;
+
+use crate::audio::{alac_magic_cookie, AudioSource, DecoupledAudioPipeline, TrackMetadata};
+use crate::discovery::AirPlayDevice;
+use crate::ptp::{run_bmca_yield_flow, PTP_EVENT_PORT};
+use crate::rtsp::{
+    build_volume_body, decode_bplist, encode_bplist, RtspClient, RtspRequest, SetupPhase1Request,
+    SetupPhase1Response, SetupPhase2Request, SetupPhase2Response, StreamDef, TimingPeerInfo,
+};
+use crate::{AirPlayError, AirPlayPlaybackStatus, AirPlaySender, BoxFuture, StartTrackRequest};
+
+struct ActiveAirPlaySession {
+    device: AirPlayDevice,
+    source: AudioSource,
+    mime_type: Option<String>,
+    metadata: TrackMetadata,
+    request_uri: String,
+    rtsp: Arc<Mutex<RtspClient>>,
+    _events_stream: Option<TcpStream>,
+    ptp_stop: Arc<AtomicBool>,
+    ptp_task: Option<JoinHandle<()>>,
+    feedback_task: Option<JoinHandle<()>>,
+    pipeline: DecoupledAudioPipeline,
+    state: PlaybackState,
+    volume: f32,
+    muted: bool,
+}
+
+impl ActiveAirPlaySession {
+    async fn shutdown(mut self) {
+        self.pipeline.stop();
+        self.ptp_stop.store(true, Ordering::Release);
+        if let Some(handle) = self.feedback_task.take() {
+            handle.abort();
+        }
+        if let Some(handle) = self.ptp_task.take() {
+            let _ = timeout(Duration::from_millis(400), handle).await;
+        }
+        let mut rtsp = self.rtsp.lock().await;
+        teardown_rtsp(&mut rtsp, self.request_uri).await;
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AirPlayHandshakeProbe {
+    pub paired_ok: bool,
+    pub setup_ok: bool,
+    pub ptp_clock_id_hex: String,
+    pub ptp_offset_ns: i64,
+    pub data_port: u16,
+    pub control_port: u16,
+    pub event_port: u16,
+}
+
+struct EstablishedHandshake {
+    request_uri: String,
+    rtsp: RtspClient,
+    events_stream: Option<TcpStream>,
+    control_socket: StdUdpSocket,
+    shk: [u8; 32],
+    data_dest: SocketAddr,
+    control_dest: SocketAddr,
+    event_port: u16,
+    ptp_stop: Arc<AtomicBool>,
+    ptp_task: JoinHandle<()>,
+    offset_rx: watch::Receiver<i64>,
+    ptp_clock_id: [u8; 8],
+}
+
+async fn establish_airplay_handshake(
+    device: &AirPlayDevice,
+    clock_wait: Duration,
+    offset_wait: Duration,
+) -> Result<EstablishedHandshake, AirPlayError> {
+    let dest_ip: IpAddr = device.host.parse().map_err(|err| {
+        AirPlayError::InvalidDevice(format!(
+            "invalid AirPlay receiver host '{}': {err}",
+            device.host
+        ))
+    })?;
+    let dest_addr = SocketAddr::new(dest_ip, device.port);
+    let client_device_id = random_mac_string();
+    let session_uuid = Uuid::new_v4().to_string().to_uppercase();
+    let request_uri = format!("rtsp://{}/{}", device.host, session_uuid);
+
+    let mut rtsp = RtspClient::connect(dest_addr, &client_device_id).await?;
+    rtsp.pair_transient(&client_device_id, "3939").await?;
+
+    let local_addresses = rtsp.local_ip().into_iter().collect::<Vec<_>>();
+    let peer_info = TimingPeerInfo {
+        addresses: local_addresses,
+        id: session_uuid.clone(),
+        supports_clock_port_matching_override: true,
+    };
+    let phase1_body = encode_bplist(&SetupPhase1Request {
+        device_id: client_device_id,
+        session_uuid,
+        timing_port: PTP_EVENT_PORT,
+        timing_protocol: "PTP".to_string(),
+        timing_peer_info: Some(peer_info.clone()),
+        timing_peer_list: Some(vec![peer_info]),
+    })?;
+    let phase1_resp = rtsp
+        .send(
+            RtspRequest::new("SETUP", request_uri.clone())
+                .header("Content-Type", "application/x-apple-binary-plist")
+                .body(phase1_body),
+        )
+        .await?;
+    if phase1_resp.status_code != 200 {
+        return Err(AirPlayError::Rtsp(format!(
+            "SETUP phase 1 failed with HTTP {}",
+            phase1_resp.status_code
+        )));
+    }
+    if let Some(session_hdr) = phase1_resp.header("Session") {
+        rtsp.set_session_header("Session", session_hdr.to_string());
+    } else {
+        rtsp.set_session_header("Session", "1");
+    }
+    let phase1: SetupPhase1Response = decode_bplist(&phase1_resp.body)?;
+
+    let events_stream = if phase1.event_port > 0 {
+        let events_addr = SocketAddr::new(dest_ip, phase1.event_port);
+        timeout(Duration::from_secs(1), TcpStream::connect(events_addr))
+            .await
+            .ok()
+            .and_then(Result::ok)
+    } else {
+        None
+    };
+
+    let control_socket = StdUdpSocket::bind(("0.0.0.0", 0))?;
+    let actual_control_port = control_socket.local_addr()?.port();
+
+    let mut shk = [0u8; 32];
+    rand::thread_rng().fill(&mut shk);
+    let stream_connection_id: u32 = rand::thread_rng().gen();
+
+    let phase2_body = encode_bplist(&SetupPhase2Request {
+        streams: vec![StreamDef {
+            stream_type: 96,
+            audio_format: 0x0004_0000,
+            audio_mode: "default".to_string(),
+            sample_rate: 44_100,
+            ct: 2,
+            control_port: actual_control_port,
+            is_media: true,
+            latency_min: 22_050,
+            latency_max: 88_200,
+            shk: shk.to_vec(),
+            asc: Some(alac_magic_cookie()),
+            spf: 352,
+            supports_dynamic_stream_id: true,
+            stream_connection_id,
+        }],
+    })?;
+    let phase2_resp = rtsp
+        .send(
+            RtspRequest::new("SETUP", request_uri.clone())
+                .header("Content-Type", "application/x-apple-binary-plist")
+                .body(phase2_body),
+        )
+        .await?;
+    if phase2_resp.status_code != 200 {
+        return Err(AirPlayError::Rtsp(format!(
+            "SETUP phase 2 failed with HTTP {}",
+            phase2_resp.status_code
+        )));
+    }
+    let phase2: SetupPhase2Response = decode_bplist(&phase2_resp.body)?;
+    let audio_stream = phase2
+        .streams
+        .iter()
+        .find(|s| s.stream_type == 96)
+        .or_else(|| phase2.streams.first())
+        .ok_or_else(|| AirPlayError::Rtsp("SETUP phase 2 returned no streams".into()))?;
+
+    let data_dest = SocketAddr::new(dest_ip, audio_stream.data_port);
+    let control_dest = SocketAddr::new(dest_ip, audio_stream.control_port);
+
+    let record_req = RtspRequest::new("RECORD", request_uri.clone())
+        .header("X-Apple-ProtocolVersion", "1")
+        .header("Range", "npt=0-")
+        .header("RTP-Info", "seq=0;rtptime=0");
+    let _ = timeout(Duration::from_secs(2), rtsp.send(record_req)).await;
+
+    let ptp_stop = Arc::new(AtomicBool::new(false));
+    let (offset_tx, mut offset_rx) = watch::channel(0i64);
+    let (clock_id_tx, clock_id_rx) = oneshot::channel::<[u8; 8]>();
+    let ptp_stop_task = Arc::clone(&ptp_stop);
+    let ptp_task = tokio::spawn(async move {
+        if let Err(err) =
+            run_bmca_yield_flow(dest_ip, 250, offset_tx, clock_id_tx, ptp_stop_task).await
+        {
+            tracing::debug!("PTP BMCA loop ended: {err}");
+        }
+    });
+
+    let ptp_clock_id = timeout(clock_wait, clock_id_rx)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or([0u8; 8]);
+    // Give the one-way Follow_Up / DelayResp clock lock up to `offset_wait` if not yet populated.
+    if *offset_rx.borrow() == 0 {
+        let _ = timeout(offset_wait, offset_rx.changed()).await;
+    }
+
+    Ok(EstablishedHandshake {
+        request_uri,
+        rtsp,
+        events_stream,
+        control_socket,
+        shk,
+        data_dest,
+        control_dest,
+        event_port: phase1.event_port,
+        ptp_stop,
+        ptp_task,
+        offset_rx,
+        ptp_clock_id,
+    })
+}
+
+async fn teardown_rtsp(rtsp: &mut RtspClient, request_uri: String) {
+    let flush = RtspRequest::new("FLUSH", request_uri.clone())
+        .header("Range", "npt=0-")
+        .header("RTP-Info", "seq=0;rtptime=0");
+    let _ = timeout(Duration::from_millis(800), rtsp.send(flush)).await;
+    let teardown = RtspRequest::new("TEARDOWN", request_uri);
+    let _ = timeout(Duration::from_millis(800), rtsp.send(teardown)).await;
+}
+
+async fn send_rtsp(rtsp: &Arc<Mutex<RtspClient>>, req: RtspRequest) -> Result<(), AirPlayError> {
+    let mut guard = rtsp.lock().await;
+    guard.send(req).await.map(|_| ())
+}
+
+#[derive(Default)]
+pub struct NativeAirPlaySender {
+    sessions: Arc<Mutex<HashMap<String, ActiveAirPlaySession>>>,
+}
+
+impl NativeAirPlaySender {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Perform transient HAP pairing, SETUP phase 1/2, and PTP clock lock without streaming audio,
+    /// then gracefully tear down the session. Useful for device diagnostics.
+    pub async fn probe_handshake(
+        &self,
+        device: &AirPlayDevice,
+    ) -> Result<AirPlayHandshakeProbe, AirPlayError> {
+        let mut est = establish_airplay_handshake(
+            device,
+            Duration::from_millis(2500),
+            Duration::from_millis(1200),
+        )
+        .await?;
+        let ptp_offset_ns = *est.offset_rx.borrow();
+        let ptp_clock_id_hex = est
+            .ptp_clock_id
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let probe = AirPlayHandshakeProbe {
+            paired_ok: true,
+            setup_ok: true,
+            ptp_clock_id_hex,
+            ptp_offset_ns,
+            data_port: est.data_dest.port(),
+            control_port: est.control_dest.port(),
+            event_port: est.event_port,
+        };
+        est.ptp_stop.store(true, Ordering::Release);
+        let _ = timeout(Duration::from_millis(400), est.ptp_task).await;
+        teardown_rtsp(&mut est.rtsp, est.request_uri).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        Ok(probe)
+    }
+}
+
+impl AirPlaySender for NativeAirPlaySender {
+    fn start_track(&self, request: StartTrackRequest) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        Box::pin(async move {
+            let had_existing = {
+                let mut guard = self.sessions.lock().await;
+                guard.remove(&request.device.id)
+            };
+            if let Some(existing) = had_existing {
+                existing.shutdown().await;
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+
+            let mut est = establish_airplay_handshake(
+                &request.device,
+                Duration::from_secs(4),
+                Duration::from_millis(1500),
+            )
+            .await?;
+
+            let flush_req = RtspRequest::new("FLUSH", est.request_uri.clone())
+                .header("Range", "npt=0-")
+                .header("RTP-Info", "seq=0;rtptime=0");
+            let _ = est.rtsp.send(flush_req).await;
+
+            let effective_vol = if request.muted {
+                0.0
+            } else {
+                request.volume.clamp(0.0, 1.0)
+            };
+            let vol_req = RtspRequest::new("SET_PARAMETER", est.request_uri.clone())
+                .header("Content-Type", "text/parameters")
+                .body(build_volume_body(effective_vol));
+            if let Err(err) = est.rtsp.send(vol_req).await {
+                tracing::debug!("initial SET_PARAMETER volume skipped: {err}");
+            }
+
+            let pipeline = match DecoupledAudioPipeline::start(
+                request.source.clone(),
+                request.mime_type.clone(),
+                request.start_position_ms,
+                est.data_dest,
+                est.control_dest,
+                est.control_socket,
+                est.shk,
+                22_050,
+                est.offset_rx,
+                est.ptp_clock_id,
+            ) {
+                Ok(p) => p,
+                Err(err) => {
+                    est.ptp_stop.store(true, Ordering::Release);
+                    est.ptp_task.abort();
+                    return Err(err);
+                }
+            };
+
+            let shared_rtsp = Arc::new(Mutex::new(est.rtsp));
+            let fb_rtsp = Arc::clone(&shared_rtsp);
+            let fb_uri = est.request_uri.clone();
+            let feedback_task = tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_secs(2));
+                ticker.tick().await;
+                loop {
+                    ticker.tick().await;
+                    let mut guard = fb_rtsp.lock().await;
+                    let req = RtspRequest::new("POST", format!("{fb_uri}/feedback"))
+                        .header("Content-Type", "application/x-apple-binary-plist");
+                    if let Err(err) = guard.send(req).await {
+                        tracing::debug!("AirPlay feedback keepalive stopped: {err}");
+                        break;
+                    }
+                }
+            });
+
+            let session = ActiveAirPlaySession {
+                device: request.device.clone(),
+                source: request.source,
+                mime_type: request.mime_type,
+                metadata: request.metadata,
+                request_uri: est.request_uri,
+                rtsp: shared_rtsp,
+                _events_stream: est.events_stream,
+                ptp_stop: est.ptp_stop,
+                ptp_task: Some(est.ptp_task),
+                feedback_task: Some(feedback_task),
+                pipeline,
+                state: PlaybackState::Playing,
+                volume: request.volume.clamp(0.0, 1.0),
+                muted: request.muted,
+            };
+            self.sessions
+                .lock()
+                .await
+                .insert(request.device.id, session);
+            Ok(())
+        })
+    }
+
+    fn pause(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let device_id = device_id.to_string();
+        Box::pin(async move {
+            let (rtsp, uri) = {
+                let mut guard = self.sessions.lock().await;
+                let sess = guard.get_mut(&device_id).ok_or_else(|| {
+                    AirPlayError::InvalidDevice(format!(
+                        "no active AirPlay session for '{device_id}'"
+                    ))
+                })?;
+                sess.pipeline.set_paused(true);
+                sess.state = PlaybackState::Paused;
+                (Arc::clone(&sess.rtsp), sess.request_uri.clone())
+            };
+            let req = RtspRequest::new("FLUSH", uri)
+                .header("Range", "npt=0-")
+                .header("RTP-Info", "seq=0;rtptime=0");
+            send_rtsp(&rtsp, req).await
+        })
+    }
+
+    fn resume(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let device_id = device_id.to_string();
+        Box::pin(async move {
+            let (rtsp, uri) = {
+                let mut guard = self.sessions.lock().await;
+                let sess = guard.get_mut(&device_id).ok_or_else(|| {
+                    AirPlayError::InvalidDevice(format!(
+                        "no active AirPlay session for '{device_id}'"
+                    ))
+                })?;
+                sess.pipeline.set_paused(false);
+                sess.state = PlaybackState::Playing;
+                (Arc::clone(&sess.rtsp), sess.request_uri.clone())
+            };
+            let req = RtspRequest::new("RECORD", uri)
+                .header("X-Apple-ProtocolVersion", "1")
+                .header("Range", "npt=0-")
+                .header("RTP-Info", "seq=0;rtptime=0");
+            send_rtsp(&rtsp, req).await
+        })
+    }
+
+    fn seek(&self, device_id: &str, position_ms: u64) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let device_id = device_id.to_string();
+        Box::pin(async move {
+            let restart_req = {
+                let guard = self.sessions.lock().await;
+                let sess = guard.get(&device_id).ok_or_else(|| {
+                    AirPlayError::InvalidDevice(format!(
+                        "no active AirPlay session for '{device_id}'"
+                    ))
+                })?;
+                StartTrackRequest {
+                    device: sess.device.clone(),
+                    source: sess.source.clone(),
+                    mime_type: sess.mime_type.clone(),
+                    metadata: sess.metadata.clone(),
+                    start_position_ms: position_ms,
+                    volume: sess.volume,
+                    muted: sess.muted,
+                }
+            };
+            self.start_track(restart_req).await
+        })
+    }
+
+    fn set_volume(&self, device_id: &str, volume: f32) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let device_id = device_id.to_string();
+        let clamped = volume.clamp(0.0, 1.0);
+        Box::pin(async move {
+            let (rtsp, uri, effective) = {
+                let mut guard = self.sessions.lock().await;
+                let sess = guard.get_mut(&device_id).ok_or_else(|| {
+                    AirPlayError::InvalidDevice(format!(
+                        "no active AirPlay session for '{device_id}'"
+                    ))
+                })?;
+                sess.volume = clamped;
+                let eff = if sess.muted { 0.0 } else { clamped };
+                (Arc::clone(&sess.rtsp), sess.request_uri.clone(), eff)
+            };
+            let req = RtspRequest::new("SET_PARAMETER", uri)
+                .header("Content-Type", "text/parameters")
+                .body(build_volume_body(effective));
+            send_rtsp(&rtsp, req).await
+        })
+    }
+
+    fn set_mute(&self, device_id: &str, muted: bool) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let device_id = device_id.to_string();
+        Box::pin(async move {
+            let (rtsp, uri, effective) = {
+                let mut guard = self.sessions.lock().await;
+                let sess = guard.get_mut(&device_id).ok_or_else(|| {
+                    AirPlayError::InvalidDevice(format!(
+                        "no active AirPlay session for '{device_id}'"
+                    ))
+                })?;
+                sess.muted = muted;
+                let eff = if muted { 0.0 } else { sess.volume };
+                (Arc::clone(&sess.rtsp), sess.request_uri.clone(), eff)
+            };
+            let req = RtspRequest::new("SET_PARAMETER", uri)
+                .header("Content-Type", "text/parameters")
+                .body(build_volume_body(effective));
+            send_rtsp(&rtsp, req).await
+        })
+    }
+
+    fn stop(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+        let device_id = device_id.to_string();
+        Box::pin(async move {
+            let existing = self.sessions.lock().await.remove(&device_id);
+            if let Some(sess) = existing {
+                sess.shutdown().await;
+            }
+            Ok(())
+        })
+    }
+
+    fn status(&self, device_id: &str) -> BoxFuture<'_, Option<AirPlayPlaybackStatus>> {
+        let device_id = device_id.to_string();
+        Box::pin(async move {
+            let guard = self.sessions.lock().await;
+            let sess = guard.get(&device_id)?;
+            Some(AirPlayPlaybackStatus {
+                state: if sess.pipeline.is_paused() {
+                    PlaybackState::Paused
+                } else {
+                    sess.state
+                },
+                position_ms: sess.pipeline.position_ms(),
+                duration_ms: sess.pipeline.duration_ms().or(sess.metadata.duration_ms),
+                eof_reached: sess.pipeline.eof_reached(),
+                packets_sent: sess.pipeline.packets_sent(),
+                max_encode_us: sess.pipeline.max_encode_us(),
+                error: None,
+            })
+        })
+    }
+}
+
+fn random_mac_string() -> String {
+    let bytes: [u8; 6] = rand::thread_rng().gen();
+    format!(
+        "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
+        bytes[0] | 0x02,
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5]
+    )
+}

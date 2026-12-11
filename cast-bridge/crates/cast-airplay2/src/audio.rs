@@ -1,0 +1,805 @@
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::Cursor;
+use std::net::{SocketAddr, UdpSocket};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use alac_encoder::{AlacEncoder, FormatDescription};
+use symphonia::core::audio::{AudioBufferRef, Signal};
+use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
+use symphonia::core::units::Time;
+use tokio::sync::watch;
+
+use crate::crypto::AudioCipher;
+use crate::ptp::{apply_ptp_offset, now_wall_ns};
+use crate::AirPlayError;
+
+pub const TARGET_SAMPLE_RATE: u32 = 44_100;
+pub const TARGET_CHANNELS: u16 = 2;
+pub const FRAMES_PER_PACKET: u32 = 352;
+pub const RTP_PAYLOAD_AUDIO: u8 = 96;
+pub const RTP_PAYLOAD_RETRANSMIT_REQUEST: u8 = 85;
+pub const RTP_PAYLOAD_RETRANSMIT_RESPONSE: u8 = 86;
+pub const RTP_PAYLOAD_PTP_SYNC: u8 = 87;
+const PACKET_HISTORY_SIZE: usize = 512;
+
+#[derive(Debug, Clone)]
+pub enum AudioSource {
+    File(PathBuf),
+    Memory(Vec<u8>),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TrackMetadata {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: Option<u64>,
+}
+
+pub fn alac_magic_cookie() -> Vec<u8> {
+    let alac_fmt = FormatDescription::alac(
+        TARGET_SAMPLE_RATE as f64,
+        FRAMES_PER_PACKET,
+        TARGET_CHANNELS as u32,
+    );
+    let encoder = AlacEncoder::new(&alac_fmt);
+    encoder.magic_cookie().to_vec()
+}
+
+pub fn probe_audio_duration_ms(path: &std::path::Path) -> Option<u64> {
+    let source = AudioSource::File(path.to_path_buf());
+    let (mss, hint) = open_media_source(&source, None).ok()?;
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .ok()?;
+    let track = probed.format.default_track()?;
+    let rate = track.codec_params.sample_rate? as u64;
+    let frames = track.codec_params.n_frames?;
+    if rate == 0 {
+        return None;
+    }
+    Some(frames.saturating_mul(1000) / rate)
+}
+
+fn open_media_source(
+    source: &AudioSource,
+    mime_type: Option<&str>,
+) -> Result<(MediaSourceStream, Hint), AirPlayError> {
+    let mut hint = Hint::new();
+    if let Some(mime) = mime_type.map(str::trim).filter(|m| !m.is_empty()) {
+        let base = mime.split(';').next().unwrap_or(mime).trim();
+        hint.mime_type(base);
+    }
+    let mss = match source {
+        AudioSource::File(path) => {
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                hint.with_extension(ext);
+            }
+            let file = File::open(path)?;
+            MediaSourceStream::new(Box::new(file), Default::default())
+        }
+        AudioSource::Memory(bytes) => {
+            MediaSourceStream::new(Box::new(Cursor::new(bytes.clone())), Default::default())
+        }
+    };
+    Ok((mss, hint))
+}
+
+pub fn build_ptp_sync_packet(
+    first_sync: bool,
+    current_rtp_ts: u32,
+    ptp_clock_ns: u64,
+    earliest_rtp_ts: u32,
+    master_clock_id: &[u8; 8],
+) -> [u8; 28] {
+    let mut pkt = [0u8; 28];
+    pkt[0] = if first_sync { 0x90 } else { 0x80 };
+    pkt[1] = 0x80 | RTP_PAYLOAD_PTP_SYNC;
+    // Receiver validates RTCP length word 0x0006 (= 7 x 32-bit words = 28 bytes).
+    pkt[2] = 0x00;
+    pkt[3] = 0x06;
+    pkt[4..8].copy_from_slice(&current_rtp_ts.to_be_bytes());
+    // EDIFIER S260 expects raw 64-bit big-endian nanoseconds here.
+    pkt[8..16].copy_from_slice(&ptp_clock_ns.to_be_bytes());
+    pkt[16..20].copy_from_slice(&earliest_rtp_ts.to_be_bytes());
+    pkt[20..28].copy_from_slice(master_clock_id);
+    pkt
+}
+
+pub fn build_retransmit_response(original_packet: &[u8]) -> Vec<u8> {
+    let mut response = Vec::with_capacity(4 + original_packet.len());
+    response.push(0x80);
+    response.push(0x80 | RTP_PAYLOAD_RETRANSMIT_RESPONSE);
+    if original_packet.len() >= 4 {
+        response.push(original_packet[2]);
+        response.push(original_packet[3]);
+    } else {
+        response.push(0);
+        response.push(0);
+    }
+    response.extend_from_slice(original_packet);
+    response
+}
+
+pub fn parse_retransmit_request(data: &[u8]) -> Option<(u16, u16)> {
+    if data.len() < 8 || (data[1] & 0x7F) != RTP_PAYLOAD_RETRANSMIT_REQUEST {
+        return None;
+    }
+    if data.len() == 8 {
+        Some((
+            u16::from_be_bytes([data[4], data[5]]),
+            u16::from_be_bytes([data[6], data[7]]),
+        ))
+    } else if data.len() >= 12 {
+        Some((
+            u16::from_be_bytes([data[8], data[9]]),
+            u16::from_be_bytes([data[10], data[11]]),
+        ))
+    } else {
+        None
+    }
+}
+
+pub fn decode_and_resample_to_alac_frames(
+    path: &std::path::Path,
+    start_position_ms: u64,
+) -> Result<(Option<u64>, Vec<Vec<u8>>), AirPlayError> {
+    let mut encoder = create_alac_encoder();
+    let (duration_ms, frame_rx, handle) = spawn_decode_worker(
+        AudioSource::File(path.to_path_buf()),
+        None,
+        start_position_ms,
+        Arc::new(AtomicBool::new(false)),
+    )?;
+    let mut packets = Vec::new();
+    while let Ok(samples) = frame_rx.recv() {
+        packets.push(encode_alac_packet(&mut encoder, &samples));
+    }
+    let _ = handle.join();
+    Ok((duration_ms, packets))
+}
+
+pub struct DecoupledAudioPipeline {
+    stop_flag: Arc<AtomicBool>,
+    pause_flag: Arc<AtomicBool>,
+    eof_flag: Arc<AtomicBool>,
+    position_ms: Arc<AtomicU64>,
+    duration_ms: Option<u64>,
+    packets_sent: Arc<AtomicU64>,
+    max_encode_us: Arc<AtomicU64>,
+    decode_handle: Option<JoinHandle<()>>,
+    pacing_handle: Option<JoinHandle<()>>,
+}
+
+impl DecoupledAudioPipeline {
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        source: AudioSource,
+        mime_type: Option<String>,
+        start_position_ms: u64,
+        data_dest: SocketAddr,
+        control_dest: SocketAddr,
+        control_socket: UdpSocket,
+        stream_key: [u8; 32],
+        latency_min: u32,
+        offset_rx: watch::Receiver<i64>,
+        ptp_clock_id: [u8; 8],
+    ) -> Result<Self, AirPlayError> {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let pause_flag = Arc::new(AtomicBool::new(false));
+        let eof_flag = Arc::new(AtomicBool::new(false));
+        let position_ms = Arc::new(AtomicU64::new(start_position_ms));
+        let packets_sent = Arc::new(AtomicU64::new(0));
+        let max_encode_us = Arc::new(AtomicU64::new(0));
+
+        let (duration_ms, frame_rx, decode_handle) =
+            spawn_decode_worker(source, mime_type, start_position_ms, Arc::clone(&stop_flag))?;
+
+        let data_socket = UdpSocket::bind(("0.0.0.0", 0))?;
+        let _ = control_socket.set_read_timeout(Some(Duration::from_millis(2)));
+
+        let p_stop = Arc::clone(&stop_flag);
+        let p_pause = Arc::clone(&pause_flag);
+        let p_eof = Arc::clone(&eof_flag);
+        let p_pos = Arc::clone(&position_ms);
+        let p_sent = Arc::clone(&packets_sent);
+        let p_max_enc = Arc::clone(&max_encode_us);
+
+        let pacing_handle = thread::Builder::new()
+            .name("airplay2-rtp-pace".into())
+            .spawn(move || {
+                run_rtp_pacing_loop(
+                    frame_rx,
+                    data_socket,
+                    data_dest,
+                    control_socket,
+                    control_dest,
+                    stream_key,
+                    latency_min,
+                    offset_rx,
+                    ptp_clock_id,
+                    start_position_ms,
+                    p_stop,
+                    p_pause,
+                    p_eof,
+                    p_pos,
+                    p_sent,
+                    p_max_enc,
+                );
+            })?;
+
+        Ok(Self {
+            stop_flag,
+            pause_flag,
+            eof_flag,
+            position_ms,
+            duration_ms,
+            packets_sent,
+            max_encode_us,
+            decode_handle: Some(decode_handle),
+            pacing_handle: Some(pacing_handle),
+        })
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.pause_flag.store(paused, Ordering::Release);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.pause_flag.load(Ordering::Acquire)
+    }
+
+    pub fn eof_reached(&self) -> bool {
+        self.eof_flag.load(Ordering::Acquire)
+    }
+
+    pub fn position_ms(&self) -> u64 {
+        self.position_ms.load(Ordering::Acquire)
+    }
+
+    pub fn duration_ms(&self) -> Option<u64> {
+        self.duration_ms
+    }
+
+    pub fn packets_sent(&self) -> u64 {
+        self.packets_sent.load(Ordering::Acquire)
+    }
+
+    pub fn max_encode_us(&self) -> u64 {
+        self.max_encode_us.load(Ordering::Acquire)
+    }
+
+    pub fn stop(&mut self) {
+        self.stop_flag.store(true, Ordering::Release);
+        if let Some(h) = self.decode_handle.take() {
+            let _ = h.join();
+        }
+        if let Some(h) = self.pacing_handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for DecoupledAudioPipeline {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn create_alac_encoder() -> AlacEncoder {
+    let alac_fmt = FormatDescription::alac(
+        TARGET_SAMPLE_RATE as f64,
+        FRAMES_PER_PACKET,
+        TARGET_CHANNELS as u32,
+    );
+    AlacEncoder::new(&alac_fmt)
+}
+
+fn encode_alac_packet(encoder: &mut AlacEncoder, stereo_samples: &[i16]) -> Vec<u8> {
+    let pcm_fmt = FormatDescription::pcm::<i16>(TARGET_SAMPLE_RATE as f64, TARGET_CHANNELS as u32);
+    let mut raw = Vec::with_capacity(stereo_samples.len() * 2);
+    for s in stereo_samples {
+        raw.extend_from_slice(&s.to_ne_bytes());
+    }
+    let mut out = vec![0u8; FRAMES_PER_PACKET as usize * TARGET_CHANNELS as usize * 2 + 256];
+    let len = encoder.encode(&pcm_fmt, &raw, &mut out);
+    out.truncate(len);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_rtp_pacing_loop(
+    frame_rx: mpsc::Receiver<Vec<i16>>,
+    data_socket: UdpSocket,
+    data_dest: SocketAddr,
+    control_socket: UdpSocket,
+    control_dest: SocketAddr,
+    stream_key: [u8; 32],
+    latency_min: u32,
+    offset_rx: watch::Receiver<i64>,
+    ptp_clock_id: [u8; 8],
+    start_position_ms: u64,
+    stop_flag: Arc<AtomicBool>,
+    pause_flag: Arc<AtomicBool>,
+    eof_flag: Arc<AtomicBool>,
+    position_ms: Arc<AtomicU64>,
+    packets_sent: Arc<AtomicU64>,
+    max_encode_us: Arc<AtomicU64>,
+) {
+    let mut encoder = create_alac_encoder();
+    let cipher = AudioCipher::new(stream_key);
+    let packet_interval = Duration::from_nanos(
+        ((FRAMES_PER_PACKET as u64) * 1_000_000_000) / (TARGET_SAMPLE_RATE as u64),
+    );
+    let mut history: Vec<Option<Vec<u8>>> = vec![None; PACKET_HISTORY_SIZE];
+    let mut sequence: u16 = 0;
+    let mut rtp_ts: u32 = 0;
+    let mut sent_total: u64 = 0;
+    let mut last_sync_rtp: u32 = 0;
+    let mut first_sync = true;
+    let mut first_audio = true;
+    let mut deadline = Instant::now();
+    let mut ctrl_buf = [0u8; 128];
+
+    loop {
+        if stop_flag.load(Ordering::Acquire) {
+            break;
+        }
+        if pause_flag.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(20));
+            deadline = Instant::now();
+            first_audio = true;
+            first_sync = true;
+            continue;
+        }
+
+        poll_retransmit(
+            &control_socket,
+            control_dest,
+            &data_socket,
+            data_dest,
+            &history,
+            &mut ctrl_buf,
+        );
+
+        let samples = match frame_rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(s) => s,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                eof_flag.store(true, Ordering::Release);
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+        };
+
+        let now = Instant::now();
+        if deadline > now {
+            let sleep_dur = deadline - now;
+            if sleep_dur > Duration::from_millis(2) {
+                thread::sleep(sleep_dur - Duration::from_millis(1));
+            }
+            while Instant::now() < deadline {
+                if stop_flag.load(Ordering::Acquire) {
+                    return;
+                }
+                std::hint::spin_loop();
+            }
+        } else if now - deadline > Duration::from_millis(40) {
+            deadline = now;
+        }
+        deadline += packet_interval;
+
+        let enc_start = Instant::now();
+        let encoded = encode_alac_packet(&mut encoder, &samples);
+        let enc_us = enc_start.elapsed().as_micros() as u64;
+        p_fetch_max(&max_encode_us, enc_us);
+
+        let need_sync = first_audio || rtp_ts.wrapping_sub(last_sync_rtp) >= TARGET_SAMPLE_RATE;
+        if need_sync {
+            let offset_ns = *offset_rx.borrow();
+            let ptp_ns = apply_ptp_offset(now_wall_ns(), offset_ns);
+            let eff_latency = latency_min.max(22050);
+            let cur_rtp = rtp_ts.wrapping_sub(eff_latency);
+            let earliest_rtp = rtp_ts.wrapping_sub(11025);
+            let sync_pkt =
+                build_ptp_sync_packet(first_sync, cur_rtp, ptp_ns, earliest_rtp, &ptp_clock_id);
+            let _ = control_socket.send_to(&sync_pkt, control_dest);
+            first_sync = false;
+            last_sync_rtp = rtp_ts;
+        }
+
+        if let Ok((ciphertext, nonce_8, tag_16)) =
+            cipher.encrypt_with_seq(&encoded, rtp_ts, 0, sequence)
+        {
+            let mut wire = Vec::with_capacity(12 + ciphertext.len() + 24);
+            wire.push(0x80);
+            wire.push(if first_audio {
+                0x80 | RTP_PAYLOAD_AUDIO
+            } else {
+                RTP_PAYLOAD_AUDIO
+            });
+            wire.extend_from_slice(&sequence.to_be_bytes());
+            wire.extend_from_slice(&rtp_ts.to_be_bytes());
+            wire.extend_from_slice(&0u32.to_be_bytes());
+            wire.extend_from_slice(&ciphertext);
+            wire.extend_from_slice(&tag_16);
+            wire.extend_from_slice(&nonce_8);
+
+            let _ = data_socket.send_to(&wire, data_dest);
+            history[sequence as usize % PACKET_HISTORY_SIZE] = Some(wire);
+        }
+
+        first_audio = false;
+        sequence = sequence.wrapping_add(1);
+        rtp_ts = rtp_ts.wrapping_add(FRAMES_PER_PACKET);
+        sent_total += 1;
+        packets_sent.store(sent_total, Ordering::Release);
+        let played_ms = start_position_ms
+            + (sent_total * FRAMES_PER_PACKET as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
+        position_ms.store(played_ms, Ordering::Release);
+    }
+}
+
+fn p_fetch_max(target: &AtomicU64, value: u64) {
+    let mut cur = target.load(Ordering::Relaxed);
+    while value > cur {
+        match target.compare_exchange_weak(cur, value, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(actual) => cur = actual,
+        }
+    }
+}
+
+fn poll_retransmit(
+    control_socket: &UdpSocket,
+    control_dest: SocketAddr,
+    data_socket: &UdpSocket,
+    _data_dest: SocketAddr,
+    history: &[Option<Vec<u8>>],
+    buf: &mut [u8],
+) {
+    let _ = data_socket;
+    while let Ok((len, _)) = control_socket.recv_from(buf) {
+        if let Some((start_seq, count)) = parse_retransmit_request(&buf[..len]) {
+            for idx in 0..count {
+                let seq = start_seq.wrapping_add(idx);
+                if let Some(pkt) = &history[seq as usize % PACKET_HISTORY_SIZE] {
+                    if pkt.len() >= 4 && u16::from_be_bytes([pkt[2], pkt[3]]) == seq {
+                        let resp = build_retransmit_response(pkt);
+                        let _ = control_socket.send_to(&resp, control_dest);
+                    }
+                }
+            }
+        }
+    }
+}
+
+type FrameChannelResult = (Option<u64>, mpsc::Receiver<Vec<i16>>, JoinHandle<()>);
+
+fn spawn_decode_worker(
+    source: AudioSource,
+    mime_type: Option<String>,
+    start_position_ms: u64,
+    stop_flag: Arc<AtomicBool>,
+) -> Result<FrameChannelResult, AirPlayError> {
+    let (mss, hint) = open_media_source(&source, mime_type.as_deref())?;
+    let mut probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|err| AirPlayError::Audio(format!("unable to probe audio container: {err}")))?;
+
+    let track = probed
+        .format
+        .default_track()
+        .ok_or_else(|| AirPlayError::Audio("no audio track found".into()))?;
+    let track_id = track.id;
+    let codec_params = track.codec_params.clone();
+    let src_rate = codec_params.sample_rate.unwrap_or(TARGET_SAMPLE_RATE);
+    let duration_ms = codec_params
+        .n_frames
+        .filter(|_| src_rate > 0)
+        .map(|frames| frames.saturating_mul(1000) / src_rate as u64);
+
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&codec_params, &DecoderOptions::default())
+        .map_err(|err| AirPlayError::Audio(format!("unsupported codec: {err}")))?;
+
+    let mut skip_target_samples = if start_position_ms > 0 {
+        let seek_res = probed.format.seek(
+            SeekMode::Accurate,
+            SeekTo::Time {
+                time: Time::from(Duration::from_millis(start_position_ms)),
+                track_id: Some(track_id),
+            },
+        );
+        match seek_res {
+            Ok(_) => 0usize,
+            Err(_) => ((start_position_ms * TARGET_SAMPLE_RATE as u64) / 1000) as usize,
+        }
+    } else {
+        0usize
+    };
+
+    let (tx, rx) = mpsc::sync_channel::<Vec<i16>>(256);
+    let handle = thread::Builder::new()
+        .name("airplay2-decode".into())
+        .spawn(move || {
+            let mut resampler = CubicStereoResampler::new(src_rate, TARGET_SAMPLE_RATE);
+            let mut out_chunk = Vec::with_capacity(FRAMES_PER_PACKET as usize * 2);
+
+            loop {
+                if stop_flag.load(Ordering::Acquire) {
+                    return;
+                }
+                let packet = match probed.format.next_packet() {
+                    Ok(pkt) => pkt,
+                    Err(SymphoniaError::IoError(err))
+                        if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+                    {
+                        break;
+                    }
+                    Err(SymphoniaError::ResetRequired) => {
+                        decoder.reset();
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                if packet.track_id() != track_id {
+                    continue;
+                }
+                let decoded = match decoder.decode(&packet) {
+                    Ok(buf) => buf,
+                    Err(SymphoniaError::DecodeError(_)) => continue,
+                    Err(_) => break,
+                };
+
+                let stereo_frames = audio_buf_to_stereo_f32(decoded);
+                resampler.push_frames(&stereo_frames);
+                resampler.drain_resampled(|left, right| {
+                    if skip_target_samples > 0 {
+                        skip_target_samples -= 1;
+                        return true;
+                    }
+                    out_chunk.push(f32_to_i16(left));
+                    out_chunk.push(f32_to_i16(right));
+                    if out_chunk.len() == FRAMES_PER_PACKET as usize * 2 {
+                        let pkt = std::mem::replace(
+                            &mut out_chunk,
+                            Vec::with_capacity(FRAMES_PER_PACKET as usize * 2),
+                        );
+                        if tx.send(pkt).is_err() {
+                            return false;
+                        }
+                    }
+                    !stop_flag.load(Ordering::Acquire)
+                });
+            }
+
+            if !stop_flag.load(Ordering::Acquire) {
+                resampler.flush_tail(|left, right| {
+                    if skip_target_samples > 0 {
+                        skip_target_samples -= 1;
+                        return true;
+                    }
+                    out_chunk.push(f32_to_i16(left));
+                    out_chunk.push(f32_to_i16(right));
+                    if out_chunk.len() == FRAMES_PER_PACKET as usize * 2 {
+                        let pkt = std::mem::replace(
+                            &mut out_chunk,
+                            Vec::with_capacity(FRAMES_PER_PACKET as usize * 2),
+                        );
+                        if tx.send(pkt).is_err() {
+                            return false;
+                        }
+                    }
+                    true
+                });
+                if !out_chunk.is_empty() {
+                    out_chunk.resize(FRAMES_PER_PACKET as usize * 2, 0);
+                    let _ = tx.send(out_chunk);
+                }
+            }
+        })?;
+
+    Ok((duration_ms, rx, handle))
+}
+
+struct CubicStereoResampler {
+    src_rate: u32,
+    dst_rate: u32,
+    step: f64,
+    pos: f64,
+    buf: VecDeque<(f32, f32)>,
+}
+
+impl CubicStereoResampler {
+    fn new(src_rate: u32, dst_rate: u32) -> Self {
+        Self {
+            src_rate,
+            dst_rate,
+            step: (src_rate.max(1) as f64) / (dst_rate.max(1) as f64),
+            pos: 0.0,
+            buf: VecDeque::with_capacity(8192),
+        }
+    }
+
+    fn push_frames(&mut self, frames: &[(f32, f32)]) {
+        self.buf.extend(frames.iter().copied());
+    }
+
+    fn drain_resampled<F>(&mut self, mut on_sample: F)
+    where
+        F: FnMut(f32, f32) -> bool,
+    {
+        if self.src_rate == self.dst_rate {
+            while let Some((l, r)) = self.buf.pop_front() {
+                if !on_sample(l, r) {
+                    return;
+                }
+            }
+            return;
+        }
+
+        loop {
+            let idx = self.pos.floor() as usize;
+            if idx + 2 >= self.buf.len() {
+                break;
+            }
+            let frac = (self.pos - idx as f64) as f32;
+            let p0 = self.buf[idx.saturating_sub(1)];
+            let p1 = self.buf[idx];
+            let p2 = self.buf[idx + 1];
+            let p3 = self.buf[idx + 2];
+            let l = cubic_hermite(p0.0, p1.0, p2.0, p3.0, frac);
+            let r = cubic_hermite(p0.1, p1.1, p2.1, p3.1, frac);
+            if !on_sample(l, r) {
+                return;
+            }
+            self.pos += self.step;
+        }
+
+        let discard = (self.pos.floor() as usize).saturating_sub(1);
+        if discard > 0 {
+            for _ in 0..discard {
+                let _ = self.buf.pop_front();
+            }
+            self.pos -= discard as f64;
+        }
+    }
+
+    fn flush_tail<F>(&mut self, mut on_sample: F)
+    where
+        F: FnMut(f32, f32) -> bool,
+    {
+        if self.src_rate == self.dst_rate {
+            self.drain_resampled(on_sample);
+            return;
+        }
+        while (self.pos.floor() as usize) < self.buf.len() {
+            let idx = self.pos.floor() as usize;
+            let frac = (self.pos - idx as f64) as f32;
+            let last = self.buf.len() - 1;
+            let p0 = self.buf[idx.saturating_sub(1)];
+            let p1 = self.buf[idx];
+            let p2 = self.buf[(idx + 1).min(last)];
+            let p3 = self.buf[(idx + 2).min(last)];
+            let l = cubic_hermite(p0.0, p1.0, p2.0, p3.0, frac);
+            let r = cubic_hermite(p0.1, p1.1, p2.1, p3.1, frac);
+            if !on_sample(l, r) {
+                return;
+            }
+            self.pos += self.step;
+        }
+        self.buf.clear();
+    }
+}
+
+fn cubic_hermite(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
+    let a = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
+    let b = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+    let c = -0.5 * y0 + 0.5 * y2;
+    ((a * t + b) * t + c) * t + y1
+}
+
+fn f32_to_i16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16
+}
+
+fn audio_buf_to_stereo_f32(buf: AudioBufferRef<'_>) -> Vec<(f32, f32)> {
+    let channels = buf.spec().channels.count();
+    let frames = buf.frames();
+    let mut out = Vec::with_capacity(frames);
+    if channels == 0 || frames == 0 {
+        return out;
+    }
+
+    match buf {
+        AudioBufferRef::F32(b) => push_channels(frames, channels, |ch, i| b.chan(ch)[i], &mut out),
+        AudioBufferRef::F64(b) => {
+            push_channels(frames, channels, |ch, i| b.chan(ch)[i] as f32, &mut out)
+        }
+        AudioBufferRef::S32(b) => push_channels(
+            frames,
+            channels,
+            |ch, i| b.chan(ch)[i] as f32 / 2_147_483_648.0,
+            &mut out,
+        ),
+        AudioBufferRef::S24(b) => push_channels(
+            frames,
+            channels,
+            |ch, i| b.chan(ch)[i].inner() as f32 / 8_388_608.0,
+            &mut out,
+        ),
+        AudioBufferRef::S16(b) => push_channels(
+            frames,
+            channels,
+            |ch, i| b.chan(ch)[i] as f32 / 32768.0,
+            &mut out,
+        ),
+        AudioBufferRef::S8(b) => push_channels(
+            frames,
+            channels,
+            |ch, i| b.chan(ch)[i] as f32 / 128.0,
+            &mut out,
+        ),
+        AudioBufferRef::U32(b) => push_channels(
+            frames,
+            channels,
+            |ch, i| ((b.chan(ch)[i] as f64 / 2_147_483_648.0) - 1.0) as f32,
+            &mut out,
+        ),
+        AudioBufferRef::U24(b) => push_channels(
+            frames,
+            channels,
+            |ch, i| (b.chan(ch)[i].inner() as f32 / 8_388_608.0) - 1.0,
+            &mut out,
+        ),
+        AudioBufferRef::U16(b) => push_channels(
+            frames,
+            channels,
+            |ch, i| (b.chan(ch)[i] as f32 / 32768.0) - 1.0,
+            &mut out,
+        ),
+        AudioBufferRef::U8(b) => push_channels(
+            frames,
+            channels,
+            |ch, i| (b.chan(ch)[i] as f32 / 128.0) - 1.0,
+            &mut out,
+        ),
+    }
+    out
+}
+
+fn push_channels<F>(frames: usize, channels: usize, get: F, out: &mut Vec<(f32, f32)>)
+where
+    F: Fn(usize, usize) -> f32,
+{
+    if channels == 1 {
+        for i in 0..frames {
+            let s = get(0, i);
+            out.push((s, s));
+        }
+    } else {
+        for i in 0..frames {
+            out.push((get(0, i), get(1, i)));
+        }
+    }
+}

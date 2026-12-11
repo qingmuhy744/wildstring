@@ -92,3 +92,13 @@
 
 - **DLNA**：`192.168.21.247:2012`（`jimi` `AV Renderer Device`）显式声明 `codecs: ["aac","aiff","flac","lpcm","mp3","ogg","wav"]`、`can_next_uri: true`；同 IP `9958` 另有 `我的小电视`（`XGIMI TV` / `Bilibili Inc.`）渲染器，声明 `codecs: ["lpcm","mp3","wav"]`。
 - **AirPlay**：`_airplay._tcp` `7001` 与 `_raop._tcp` `7002`（`model=AppleTV3,2`, `srcvers=220.68`, `pw=false`, `tp=TCP,UDP`, `cn=0,1,2,3`, `et=0,3,5`）。
+
+## 纯 Rust 双协议合并与 `wildstring-cast diag` 诊断实测
+
+在合并 `cast-dlna` + 纯 Rust `cast-airplay2`（零 `fdk-aac` / C FFI / OpenSSL）并加入 `wildstring-cast diag` 子命令后，`aarch64-unknown-linux-musl` Release 静态二进制实测如下：
+
+- **产物规格**：`5,182,784` 字节（`~4.94 MB`，SHA-256 `bfe3bcbacd9bbac3df3757fa854a9ce62416e91504289ec9e98b13ee68d810a8`），内置 DLNA、`cast-airplay2`（异步解耦 `symphonia` 解码 + 三次样条重采样 + `alac-encoder` + PTP/HAP）与 `diag` 诊断链路。
+- **`小爱音箱-7972` 真机 `diag` 实测**（`openwrt-sh` 路由器本地 `uhttpd` 提供 `--matrix-url http://127.0.0.1:18089/manifest.json`，`/tmp` 缓存校验 SHA-256，`--probe-controls --volume 20 --wait 11`）：
+  - **控制探测**：`SetAVTransportURI=true`、`Play=true`、`Pause=true`（回读 `CurrentTransportState=Stopped`）、`Resume=true`、`Seek=true`、`SetNextAVTransportURI=false`（`UPnP SOAP fault 401: Invalid Action`）、`Stop=true`；精准复现与验证前文记录的两项小爱 UPnP 特性。
+  - **外链测试包拉取播放**：`01_mp3_44k`（`9000 / 9000 ms`）、`03_m4a_fmp4_48k`（`10000 / 10000 ms`）、`07_flac_24_96k`（`9000 / 9000 ms`）全部进入 `Playing` 并 `PASS`，路由器 `/overlay` 保持 `153.7M`（零增长）。
+- **漫步者 EDIFIER S260 解耦管线真机复测边界**：本轮交叉编译后真机验证期间，漫步者 S260 已切换至蓝牙模式使用，因此纯 Rust `cast-airplay2` 解耦重采样管线暂仅通过工作区单元测试（覆盖 44.1 / 48 / 96 kHz ALAC 重采样与 S260 PTP/RTCP `PT=87` 线缆报文格式）；真机 `diag` 含 `max_encode_us` 与 `packets_sent` 的复测待后续切换回 AirPlay 2 后补齐。
