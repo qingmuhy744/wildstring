@@ -2064,3 +2064,222 @@ def test_list_metadata_values_counts_filter_and_library_isolation(
             assert empty_res["fields"]["genres"]["items"] == []
         finally:
             other.close()
+
+
+def test_schema_hides_cover_snapshot_structured_issues_annotations_and_mcp_revertible(
+    settings, authenticated_client, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+
+    seed_test_music_library(settings, default_access=True, with_source=True)
+    music(settings, "debt-1.flac", ["Singer"], ["Singer"], album="Debt Album", number=1)
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        full_tok = create_token(
+            api,
+            [
+                "library:read",
+                "library:manage",
+                "personal:read",
+                "personal:write",
+                "drafts:write",
+                "drafts:apply",
+                "tasks:write",
+                "diagnostics:read",
+            ],
+        )
+        raw_token = full_tok["Authorization"].removeprefix("Bearer ")
+        track = api.get("/api/v1/tracks").json()["items"][0]
+
+        # 1. create_draft public schema hides server-owned cover_snapshot & CoverSelection,
+        # while runtime still rejects client-submitted cover_snapshot.
+        tools_by_name = {
+            item["name"]: item
+            for item in rpc(api, raw_token, "tools/list").json()["result"]["tools"]
+        }
+        create_schema = tools_by_name["create_draft"]["inputSchema"]
+        assert "CoverSelection" not in create_schema.get("$defs", {})
+        batch_variant = next(
+            entry["properties"]["payload"]
+            for entry in create_schema["oneOf"]
+            if entry["properties"]["kind"]["const"] == "metadata_batch"
+        )
+        assert "cover_snapshot" not in batch_variant.get("properties", {})
+        rejected_snapshot = tool(
+            api,
+            full_tok,
+            "create_draft",
+            {
+                "kind": "metadata_batch",
+                "title": "Inject snapshot",
+                "payload": {
+                    "items": [
+                        {
+                            "track_id": track["id"],
+                            "metadata_version": 1,
+                            "overrides": {"tags": ["test"]},
+                        }
+                    ],
+                    "cover_snapshot": {"suggestion_id": "s1", "metadata_version": 1},
+                },
+            },
+        )
+        assert rejected_snapshot.status_code == 422
+        assert rejected_snapshot.json() == {"detail": "cover_snapshot_server_owned"}
+
+        # 2. Accurate destructiveHint annotations in tools/list.
+        for destructive_name in (
+            "apply_draft",
+            "reject_draft",
+            "revert_draft",
+            "cancel_task",
+            "clear_album_release_lock",
+            "set_album_release_lock",
+            "set_gain_settings",
+            "adjust_gain",
+            "set_import_settings",
+            "set_lyric_scan_settings",
+            "control_lyric_scan",
+        ):
+            assert tools_by_name[destructive_name]["annotations"]["destructiveHint"] is True, (
+                destructive_name
+            )
+        for non_destructive_name in (
+            "get_track",
+            "create_draft",
+            "submit_inspection",
+            "test_external_services",
+        ):
+            assert tools_by_name[non_destructive_name]["annotations"]["destructiveHint"] is False, (
+                non_destructive_name
+            )
+
+        # 3. Hand-written validation checks preserve REST {"detail":"agent_invalid_input"}
+        # while exposing structured issues over HTTP headers and MCP JSON-RPC.
+        for bad_tool, bad_args, expected_fields in (
+            (
+                "create_draft",
+                {
+                    "kind": "metadata",
+                    "title": "Bad metadata payload",
+                    "payload": {"track_id": track["id"], "extra": 1},
+                },
+                {"payload.metadata_version", "payload.overrides", "payload.extra"},
+            ),
+            ("get_track", {"track_id": track["id"], "unexpected": 1}, {"unexpected"}),
+            ("get_draft", {}, {"draft_id"}),
+            ("request_metadata_refresh", {"track_ids": []}, {"track_ids"}),
+            ("search_tracks", {"q": 123}, {"q"}),
+        ):
+            rest_bad = tool(api, full_tok, bad_tool, bad_args)
+            assert rest_bad.status_code == 422, bad_tool
+            assert rest_bad.json() == {"detail": "agent_invalid_input"}, bad_tool
+            header_issues = json.loads(rest_bad.headers["X-Wildstring-Input-Issues"])
+            assert expected_fields <= {item["field"] for item in header_issues}, bad_tool
+
+            mcp_bad = rpc(
+                api,
+                raw_token,
+                "tools/call",
+                {"name": bad_tool, "arguments": bad_args},
+            ).json()["result"]
+            assert mcp_bad["isError"] is True, bad_tool
+            assert mcp_bad["structuredContent"]["error"] == "agent_invalid_input"
+            assert expected_fields <= {
+                item["field"] for item in mcp_bad["structuredContent"]["issues"]
+            }
+
+        # 4. mcp_revertible distinguishes MCP-eligible window/kind vs session-only revertible.
+        assert (
+            api.put(
+                f"{BASE}/application-policy",
+                headers=HEADERS,
+                json={"mode": "automatic", "kinds": ["playlist", "metadata"], "version": 1},
+            ).status_code
+            == 200
+        )
+        fresh_pl = result(
+            api,
+            full_tok,
+            "create_draft",
+            {
+                "kind": "playlist",
+                "title": "Fresh PL",
+                "payload": {"name": "Fresh Mix", "track_ids": [track["id"]]},
+            },
+        )
+        assert fresh_pl["status"] == "applied"
+        assert fresh_pl["revertible"] is True
+        assert fresh_pl["mcp_revertible"] is True
+
+        expired_meta = result(
+            api,
+            full_tok,
+            "create_draft",
+            {
+                "kind": "metadata",
+                "title": "Expired Meta",
+                "payload": {
+                    "track_id": track["id"],
+                    "metadata_version": 1,
+                    "overrides": {"tags": ["old"]},
+                },
+            },
+        )
+        assert expired_meta["mcp_revertible"] is True
+        old_stamp = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+        with service.database.connect(write=True) as db:
+            snap_row = db.execute(
+                "SELECT revert_values, library_id FROM agent_drafts WHERE id=?",
+                (expired_meta["id"],),
+            ).fetchone()
+            snap = json.loads(snap_row[0])
+            snap["applied_at"] = old_stamp
+            db.execute(
+                "UPDATE agent_drafts SET revert_values=?, updated_at=? WHERE id=?",
+                (json.dumps(snap), old_stamp, expired_meta["id"]),
+            )
+            # Applied lyrics draft keeps session revertible=True, but mcp_revertible=False.
+            db.execute(
+                "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,status,revert_values) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    "lyrics-session-only-1",
+                    "admin",
+                    snap_row[1],
+                    "lyrics",
+                    "Applied Lyrics",
+                    json.dumps({"candidate_id": "c1", "version": 1, "file_version": 1}),
+                    "[]",
+                    "{}",
+                    old_stamp,
+                    datetime.now(UTC).isoformat(),
+                    "trace-lyrics-1",
+                    "applied",
+                    json.dumps({"applied_at": datetime.now(UTC).isoformat()}),
+                ),
+            )
+
+        listed_summary = result(api, full_tok, "list_drafts", {"limit": 20})["items"]
+        by_id_summary = {item["id"]: item for item in listed_summary}
+        assert by_id_summary[fresh_pl["id"]]["revertible"] is True
+        assert by_id_summary[fresh_pl["id"]]["mcp_revertible"] is True
+        assert by_id_summary[expired_meta["id"]]["revertible"] is True
+        assert by_id_summary[expired_meta["id"]]["mcp_revertible"] is False
+        assert by_id_summary["lyrics-session-only-1"]["revertible"] is True
+        assert by_id_summary["lyrics-session-only-1"]["mcp_revertible"] is False
+
+        assert (
+            result(api, full_tok, "get_draft", {"draft_id": expired_meta["id"]})["mcp_revertible"]
+            is False
+        )
+        assert (
+            result(api, full_tok, "get_draft", {"draft_id": "lyrics-session-only-1"})[
+                "mcp_revertible"
+            ]
+            is False
+        )

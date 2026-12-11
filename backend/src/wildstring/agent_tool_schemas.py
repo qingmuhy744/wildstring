@@ -1,5 +1,7 @@
 """Self-describing tool inputs; shared constraints mirror service validation."""
 
+import json
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from wildstring.agent_book_models import (
@@ -78,6 +80,8 @@ def describe(name, schema):
             {"required": ["suggestion_id", "metadata_version"]},
             {"required": ["source_track_id", "source_metadata_version", "targets"]},
         ]
+        metadata_batch = model_schema(MetadataBatch)
+        metadata_batch.get("properties", {}).pop("cover_snapshot", None)
         evidence = model_schema(Evidence)
         properties["kind"]["enum"] = [
             "playlist",
@@ -93,7 +97,7 @@ def describe(name, schema):
         ]
         properties["title"].update(minLength=1, maxLength=200)
         properties["evidence"] = {"type": "array", "maxItems": 20, "items": evidence}
-        schema["oneOf"] = [
+        one_of_schemas = [
             {
                 "properties": {"kind": {"const": kind}, "payload": payload},
                 "required": ["kind", "payload"],
@@ -101,7 +105,7 @@ def describe(name, schema):
             for kind, payload in (
                 ("playlist", playlist),
                 ("metadata", metadata),
-                ("metadata_batch", model_schema(MetadataBatch)),
+                ("metadata_batch", metadata_batch),
                 ("cover", cover_schema),
                 ("intake", model_schema(IntakePayload)),
                 ("lyrics", model_schema(LyricsPayload)),
@@ -111,6 +115,9 @@ def describe(name, schema):
                 ("book_curation_batch", model_schema(BookCurationBatchPayload)),
             )
         ]
+        if '"#/$defs/CoverSelection"' not in json.dumps(one_of_schemas):
+            definitions.pop("CoverSelection", None)
+        schema["oneOf"] = one_of_schemas
         if definitions:
             schema["$defs"] = definitions
     return schema

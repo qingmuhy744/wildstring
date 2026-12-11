@@ -228,13 +228,30 @@ class Research:
 
     def research_tool(self, actor, settings, name, arguments, sources, run_id):
         if name == "search_web":
+            from wildstring.agent_common import AgentInputError, input_error
+
+            if not isinstance(arguments, dict):
+                raise input_error("$", "dict_type", "Input should be a valid dictionary")
+            if set(arguments) != {"query"}:
+                issues = [
+                    {"field": "query", "type": "missing", "message": "Field required"}
+                    for _ in ({"query"} - set(arguments))
+                ] + [
+                    {
+                        "field": key,
+                        "type": "extra_forbidden",
+                        "message": "Extra inputs are not permitted",
+                    }
+                    for key in sorted(set(arguments) - {"query"})
+                ]
+                raise AgentInputError.from_issues(issues)
             query = arguments.get("query")
-            if (
-                set(arguments) != {"query"}
-                or not isinstance(query, str)
-                or not 1 <= len(query.strip()) <= 128
-            ):
-                raise HTTPException(422, "agent_invalid_input")
+            if not isinstance(query, str) or not 1 <= len(query.strip()) <= 128:
+                raise input_error(
+                    "query",
+                    "string_type" if not isinstance(query, str) else "value_error",
+                    "Query must be a non-empty string up to 128 characters",
+                )
             response = self.web_request(
                 actor, settings, "search", {"query": query, "count": 5, "need_content": False}
             )

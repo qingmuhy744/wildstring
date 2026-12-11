@@ -20,9 +20,11 @@ from wildstring.agent_common import (
     REQUIRED_TOOL_FIELDS,
     TOOLS,
     Actor,
+    AgentInputError,
     digest,
     encoded,
     future,
+    input_error,
     tool_definition,
     tool_definitions,
     validate,
@@ -42,6 +44,29 @@ from wildstring.permissions import profile_for, scopes_for
 
 BOOK_DRAFTS = {"book_curation", "book_curation_batch", "book_rule"}
 PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch", "lyrics_batch"} | BOOK_DRAFTS)
+DESTRUCTIVE_TOOLS = frozenset(
+    {
+        "apply_draft",
+        "reject_draft",
+        "revert_draft",
+        "cancel_task",
+        "clear_album_release_lock",
+        "set_album_release_lock",
+        "set_gain_settings",
+        "adjust_gain",
+        "set_import_settings",
+        "set_lyric_scan_settings",
+        "control_lyric_scan",
+    }
+)
+
+
+def _check_arguments_dict(arguments: object) -> dict:
+    if not isinstance(arguments, dict):
+        raise input_error("$", "dict_type", "Input should be a valid dictionary")
+    if len(encoded(arguments).encode()) > 100000:
+        raise input_error("$", "value_error", "Arguments exceed maximum allowed size")
+    return arguments
 
 
 class Core:
@@ -76,7 +101,7 @@ class Core:
                 "inputSchema": tool["input_schema"],
                 "annotations": {
                     "readOnlyHint": tool["read_only"],
-                    "destructiveHint": False,
+                    "destructiveHint": tool["name"] in DESTRUCTIVE_TOOLS,
                     "idempotentHint": tool["read_only"] or tool["name"] == "apply_draft",
                     "openWorldHint": tool["name"]
                     in NETWORK_TOOLS
@@ -298,9 +323,11 @@ class Core:
 
         actor.require("library:read")
         if rules is not None and (not isinstance(rules, list) or set(rules) - RULES.keys()):
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error(
+                "rules", "value_error", "Input should be a list of known inspection rule codes"
+            )
         if severity not in {None, "info", "warning"}:
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error("severity", "literal_error", "Input should be 'info' or 'warning'")
         if not 1 <= limit <= 5000:
             raise HTTPException(422, "inspection_limit")
         repository = self.repository_for(actor)
@@ -636,8 +663,20 @@ class Core:
                     }
             return body.model_dump(exclude_none=True), before
         actor.require("drafts:write", admin=True)
-        if set(payload) != {"track_id", "metadata_version", "overrides"}:
-            raise HTTPException(422, "agent_invalid_input")
+        expected = {"track_id", "metadata_version", "overrides"}
+        if set(payload) != expected:
+            issues = [
+                {"field": f"payload.{key}", "type": "missing", "message": "Field required"}
+                for key in sorted(expected - set(payload))
+            ] + [
+                {
+                    "field": f"payload.{key}",
+                    "type": "extra_forbidden",
+                    "message": "Extra inputs are not permitted",
+                }
+                for key in sorted(set(payload) - expected)
+            ]
+            raise AgentInputError.from_issues(issues)
         body = validate(
             MetadataUpdate,
             {"version": payload["metadata_version"], "overrides": payload["overrides"]},
@@ -775,13 +814,47 @@ class Core:
         for key in ("payload", "evidence", "result"):
             result[key] = json.loads(result[key]) if result[key] else None
         result["before"] = json.loads(row["before_values"])
-        result["revertible"] = bool(
-            row["status"] == "applied" and ("revert_values" in keys and row["revert_values"])
+        revert_values_raw = row["revert_values"] if "revert_values" in keys else None
+        has_snapshot = bool(revert_values_raw)
+        result["revertible"] = bool(row["status"] == "applied" and has_snapshot)
+        result["mcp_revertible"] = Core._is_mcp_revertible(
+            row["kind"],
+            row["status"],
+            has_snapshot,
+            row["updated_at"],
+            revert_values_raw=revert_values_raw,
         )
         result.setdefault("reverted_at", None)
         if result["kind"] in PREVIEW_REQUIRED:
             result["preview_digest"] = digest(encoded(result["payload"]))
         return result
+
+    @staticmethod
+    def _is_mcp_revertible(
+        kind: str,
+        status: str,
+        has_snapshot: bool,
+        updated_at: str | None,
+        *,
+        applied_at: str | None = None,
+        revert_values_raw: str | None = None,
+    ) -> bool:
+        from datetime import UTC, datetime
+
+        from wildstring.agent_revert import MCP_REVERT_WINDOW, MCP_REVERTIBLE_KINDS, _parse_iso
+
+        if status != "applied" or not has_snapshot or kind not in MCP_REVERTIBLE_KINDS:
+            return False
+        stamp = applied_at
+        if stamp is None and revert_values_raw:
+            try:
+                snapshot = json.loads(revert_values_raw)
+            except (ValueError, TypeError):
+                snapshot = None
+            if isinstance(snapshot, dict):
+                stamp = snapshot.get("applied_at")
+        parsed = _parse_iso(stamp or updated_at)
+        return parsed is not None and datetime.now(UTC) - parsed <= MCP_REVERT_WINDOW
 
     @staticmethod
     def draft_result_summary(result):
@@ -828,6 +901,7 @@ class Core:
             "trace_id": draft["trace_id"],
             "result": Core.draft_result_summary(draft.get("result")),
             "revertible": bool(draft.get("revertible", False)),
+            "mcp_revertible": bool(draft.get("mcp_revertible", False)),
             "reverted_at": draft.get("reverted_at"),
         }
         if "preview_digest" in draft:
@@ -842,6 +916,7 @@ class Core:
             if "has_revert_snapshot" in keys
             else ("revert_values" in keys and bool(row["revert_values"]))
         )
+        revert_applied_at = row["revert_applied_at"] if "revert_applied_at" in keys else None
         return {
             "id": row["id"],
             "kind": row["kind"],
@@ -856,6 +931,14 @@ class Core:
             if row["result"]
             else None,
             "revertible": bool(row["status"] == "applied" and has_snapshot),
+            "mcp_revertible": Core._is_mcp_revertible(
+                row["kind"],
+                row["status"],
+                has_snapshot,
+                row["updated_at"],
+                applied_at=revert_applied_at,
+                revert_values_raw=row["revert_values"] if "revert_values" in keys else None,
+            ),
             "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
 
@@ -894,7 +977,8 @@ class Core:
             AND status IN ('approved','applied','rejected','reverted')))"""
         columns = (
             "id,kind,title,status,version,approved_version,created_at,updated_at,"
-            "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot"
+            "trace_id,result,reverted_at,(revert_values IS NOT NULL) AS has_revert_snapshot,"
+            "json_extract(revert_values,'$.applied_at') AS revert_applied_at"
             if summary
             else "*"
         )
@@ -1312,14 +1396,13 @@ class Core:
             actor = self.refresh_actor(actor)
         from wildstring.library.scope import actor_library_scope
 
-        if not isinstance(arguments, dict) or len(encoded(arguments).encode()) > 100000:
-            raise HTTPException(422, "agent_invalid_input")
+        arguments = _check_arguments_dict(arguments)
         if name in BOOK_TOOLS:
             return agent_book_curation.execute(self, actor, name, arguments)
         if name == "create_draft" and arguments.get("kind") in BOOK_DRAFTS:
             summary = arguments.get("summary", True)
             if not isinstance(summary, bool):
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error("summary", "bool_type", "Input should be a valid boolean")
             draft_args = {k: v for k, v in arguments.items() if k != "summary"}
             created = self.create_draft(actor, validate(DraftCreate, draft_args))
             return self.draft_tool_summary(created) if summary else created
@@ -1328,7 +1411,11 @@ class Core:
         if library_id is not None and (
             not isinstance(library_id, str) or not 1 <= len(library_id) <= 128
         ):
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error(
+                "library_id",
+                "string_type" if not isinstance(library_id, str) else "value_error",
+                "Input should be a string between 1 and 128 characters",
+            )
         with actor_library_scope(
             self.database,
             actor,
@@ -1342,22 +1429,34 @@ class Core:
         if name in MUSIC_TOOLS:
             from wildstring.agent_music_tools import execute
 
-            if not isinstance(arguments, dict) or len(encoded(arguments).encode()) > 100000:
-                raise HTTPException(422, "agent_invalid_input")
+            arguments = _check_arguments_dict(arguments)
             return execute(self, actor, name, arguments)
         if name not in TOOLS:
             raise HTTPException(404, "agent_tool_not_found")
         _, scope, _, properties = TOOLS[name]
         actor.require(scope)
-        if (
-            not isinstance(arguments, dict)
-            or set(arguments) - set(properties)
-            or len(encoded(arguments).encode()) > 100000
-        ):
-            raise HTTPException(422, "agent_invalid_input")
+        arguments = _check_arguments_dict(arguments)
+        extra_keys = sorted(set(arguments) - set(properties))
+        if extra_keys:
+            raise AgentInputError.from_issues(
+                [
+                    {
+                        "field": key,
+                        "type": "extra_forbidden",
+                        "message": "Extra inputs are not permitted",
+                    }
+                    for key in extra_keys
+                ]
+            )
         required = REQUIRED_TOOL_FIELDS.get(name, ())
-        if set(required) - set(arguments):
-            raise HTTPException(422, "agent_invalid_input")
+        missing_keys = sorted(set(required) - set(arguments))
+        if missing_keys:
+            raise AgentInputError.from_issues(
+                [
+                    {"field": key, "type": "missing", "message": "Field required"}
+                    for key in missing_keys
+                ]
+            )
         for key, value in arguments.items():
             expected = properties[key]
             valid_type = (
@@ -1374,25 +1473,38 @@ class Core:
                 else False
             )
             if not valid_type:
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error(
+                    key, f"{expected}_type", f"Input should be a valid {expected} within bounds"
+                )
         repository = self.repository_for(actor)
         limit = arguments.get("limit", 50)
         offset = arguments.get("offset", 0)
-        if (
-            not isinstance(limit, int)
-            or isinstance(limit, bool)
-            or not 1 <= limit <= 100
-            or not isinstance(offset, int)
-            or isinstance(offset, bool)
-            or not 0 <= offset <= 1000000
-        ):
-            raise HTTPException(422, "agent_invalid_input")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+            raise input_error(
+                "limit",
+                "less_than_equal"
+                if isinstance(limit, int) and limit > 100
+                else "greater_than_equal",
+                "Input should be an integer between 1 and 100",
+            )
+        if not isinstance(offset, int) or isinstance(offset, bool) or not 0 <= offset <= 1000000:
+            raise input_error(
+                "offset",
+                "value_error",
+                "Input should be an integer between 0 and 1000000",
+            )
         if name == "request_metadata_refresh":
             actor.require("library:read", admin=True)
             ids = arguments.get("track_ids")
             force = arguments.get("force", False)
-            if not isinstance(ids, list) or not 1 <= len(ids) <= 100 or not isinstance(force, bool):
-                raise HTTPException(422, "agent_invalid_input")
+            if not isinstance(ids, list) or not 1 <= len(ids) <= 100:
+                raise input_error(
+                    "track_ids",
+                    "too_long" if isinstance(ids, list) and len(ids) > 100 else "value_error",
+                    "track_ids must contain 1..100 track IDs",
+                )
+            if not isinstance(force, bool):
+                raise input_error("force", "bool_type", "Input should be a valid boolean")
             for identity in ids:
                 if not isinstance(identity, str) or repository.track(identity) is None:
                     raise HTTPException(404, "track_not_found")
@@ -1436,23 +1548,31 @@ class Core:
         if name.startswith("search_"):
             query = arguments.get("q", "")
             if not isinstance(query, str) or len(query) > 256:
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error("q", "string_type", "q must be a string up to 256 characters")
             filters: dict[str, object] = {}
             if name == "search_tracks" and "album_id" in arguments:
                 album_id = arguments["album_id"]
                 if not isinstance(album_id, str) or not 1 <= len(album_id) <= 128:
-                    raise HTTPException(422, "agent_invalid_input")
+                    raise input_error(
+                        "album_id",
+                        "string_type",
+                        "album_id must be a string between 1 and 128 characters",
+                    )
                 filters["album_id"] = album_id
             if name in {"search_tracks", "search_albums"}:
                 if "artist_id" in arguments:
                     artist_id = arguments["artist_id"]
                     if not isinstance(artist_id, str) or not 1 <= len(artist_id) <= 128:
-                        raise HTTPException(422, "agent_invalid_input")
+                        raise input_error(
+                            "artist_id",
+                            "string_type",
+                            "artist_id must be a string between 1 and 128 characters",
+                        )
                     filters["artist_id"] = artist_id
                 for flag in ("missing_cover", "missing_release_date"):
                     if flag in arguments:
                         if not isinstance(arguments[flag], bool):
-                            raise HTTPException(422, "agent_invalid_input")
+                            raise input_error(flag, "bool_type", "Input should be a valid boolean")
                         filters[flag] = arguments[flag]
             method = {
                 "search_tracks": repository.tracks,
@@ -1466,7 +1586,9 @@ class Core:
         if name == "get_track":
             identity = arguments.get("track_id")
             if not isinstance(identity, str) or len(identity) > 128:
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error(
+                    "track_id", "string_type", "track_id must be a string up to 128 characters"
+                )
             return self.get_track(actor, identity)
         if name == "get_personal_library":
             kind = arguments.get("kind")
@@ -1486,7 +1608,11 @@ class Core:
                 )
                 tracks = store.tracks(favorites["id"], limit=limit, offset=offset)
             elif kind != "history":
-                raise HTTPException(422, "agent_invalid_input")
+                raise input_error(
+                    "kind",
+                    "literal_error",
+                    "Input should be 'playlists', 'favorites' or 'history'",
+                )
             tracks["items"] = [self.projection(track) for track in tracks["items"]]
             return tracks
         if name == "inspect_library":
@@ -1494,7 +1620,16 @@ class Core:
         if name == "get_application_policy":
             actor.require("drafts:write")
             if arguments:
-                raise HTTPException(422, "agent_invalid_input")
+                raise AgentInputError.from_issues(
+                    [
+                        {
+                            "field": key,
+                            "type": "extra_forbidden",
+                            "message": "Extra inputs are not permitted",
+                        }
+                        for key in sorted(arguments)
+                    ]
+                )
             return self.application_policy(actor)
         if name == "create_draft":
             summary = arguments.get("summary", True)

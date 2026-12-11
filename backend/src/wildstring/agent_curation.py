@@ -50,7 +50,9 @@ def records(service, body, connection):
     if len(set(identities)) != len(identities) or len(set(body.album_ids)) != len(body.album_ids):
         raise HTTPException(422, "duplicate_track_id")
     if any(not isinstance(value, str) or not 1 <= len(value) <= 128 for value in body.album_ids):
-        raise HTTPException(422, "agent_invalid_input")
+        from wildstring.agent_common import input_error
+
+        raise input_error("album_ids", "value_error", "Each album_id must be 1..128 characters")
     result = []
     for item in body.items:
         row = connection.execute(
