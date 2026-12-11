@@ -26,7 +26,7 @@
 | 类别 | 适用边界 | 授权与副作用要求 | 重试、撤销与 `annotations` |
 | --- | --- | --- | --- |
 | **只读查询** | 检索、列表、详情、词表聚合、巡检规则、健康摘要、策略查询、脱敏诊断读取 | `readOnlyHint=true`；按 `library_id` / `book_library_id` / `actor.user_id` 严守隔离；不得暗含外部付费模型调用或磁盘写操作 | 可安全重放（`idempotentHint=true`）；大结果默认分页或摘要，提供显式偏移/过滤参数 |
-| **整理草案** | 歌单替换与增量、曲目元数据单/批量覆盖、封面选用/复用、歌词选用/批量、待导入修复、书目与书库规则整理 | `drafts:write` 创建，`drafts:apply` 仅按站内授权策略应用；必须绑定实体当前版本或 `state_digest`/`preview_digest`；自动应用开启与否均以服务端返回 `status` 为准 | `create_draft` 支持可选语义边界与受控 `evidence`；`apply_draft` 强制携带 `idempotency_key`；MCP 仅暴露 `revert_draft` 于受支持且未过期的非歌词对象，以 `mcp_revertible` 为准；写工具默认 `summary=true` |
+| **整理草案** | 歌单替换与增量、曲目元数据单/批量覆盖、封面选用/复用、歌词选用/批量、待导入修复、书目与书库规则整理 | `drafts:write` 创建，`drafts:apply` 仅按站内授权策略应用；必须绑定实体当前版本或 `state_digest`/`preview_digest`；自动应用开启与否均以服务端返回 `status` 为准 | `create_draft` 支持可选 `idempotency_key` 保证远端超时重试幂等及受控 `evidence`；`apply_draft` 强制携带 `idempotency_key`；MCP 仅暴露 `revert_draft` 于受支持且未过期的非歌词对象，以 `mcp_revertible` 为准；写工具默认 `summary=true` |
 | **直接设置** | 响度设置与增益调整、导入策略、歌词扫描频率预设、专辑发行锁设置/清除、任务取消/恢复 | 直接改写受授权的配置或状态机，不进入草案队列；须校验当前 `version` 或状态合法性，明确区分个人设置与管理员共享设置 | 明确标注 `destructiveHint=true`（涉及覆写配置、解锁或取消执行时）；不允许通过提示词或隐式参数越权修改账密、策略模式或模型密钥 |
 | **任务控制** | 持久巡检提交、联网来源/歌词/响度刷新排队、扫描批处理触发、联网检索消费 | 默认确定性本地执行；涉及外部查询或付费 AI 配额的选项须显式传参开启，并遵守独立并发锁与限流预算 | 返回任务 ID、状态与计数；明细通过 `get_task` / `get_library_task` 分页/按问题分组下钻，不在提交或列表入口倾泻全量明细 |
 

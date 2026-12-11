@@ -144,7 +144,7 @@ TOOLS = {
         {},
     ),
     "create_draft": (
-        "生成有版本和依据的草案（修改曲库前先读 get_application_policy；metadata_batch 支持 shared_overrides；playlist 增量修改可传 operation='patch'；lyrics_batch 基于 lyric_scan 且固定待站内人工确认；cover 支持 suggestion_id 或同专辑 source_track_id 复用）；默认 summary=true 省略 payload/before/evidence 并折叠批量 result（传 summary=false 或调用 get_draft 获取完整明细）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
+        "生成有版本和依据的草案（修改曲库前先读 get_application_policy；可传可选 idempotency_key 支持创建重试幂等；metadata_batch 支持 shared_overrides；playlist 增量修改可传 operation='patch'；lyrics_batch 基于 lyric_scan 且固定待站内人工确认；cover 支持 suggestion_id 或同专辑 source_track_id 复用）；默认 summary=true 省略 payload/before/evidence 并折叠批量 result（传 summary=false 或调用 get_draft 获取完整明细）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
         "drafts:write",
         False,
         {
@@ -152,6 +152,7 @@ TOOLS = {
             "title": "string",
             "payload": "object",
             "evidence": "array",
+            "idempotency_key": "string",
             "summary": "boolean",
         },
     ),

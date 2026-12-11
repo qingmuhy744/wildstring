@@ -12,11 +12,13 @@ CREATE TABLE IF NOT EXISTS agent_drafts (
  kind TEXT NOT NULL, title TEXT NOT NULL, payload TEXT NOT NULL, evidence TEXT NOT NULL,
  before_values TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', version INTEGER NOT NULL DEFAULT 1,
  approved_version INTEGER, approved_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- result TEXT, idempotency_key TEXT, trace_id TEXT NOT NULL,
+ result TEXT, idempotency_key TEXT, creation_key TEXT, trace_id TEXT NOT NULL,
  revert_values TEXT, reverted_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agent_application_key ON agent_drafts(user_id,idempotency_key)
  WHERE idempotency_key IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS agent_creation_key ON agent_drafts(user_id,creation_key)
+ WHERE creation_key IS NOT NULL;
 CREATE TABLE IF NOT EXISTS agent_audit (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, draft_id TEXT NOT NULL, action TEXT NOT NULL,
  object_id TEXT NOT NULL, trace_id TEXT NOT NULL, created_at TEXT NOT NULL
@@ -126,4 +128,18 @@ def migrate_draft_revert(connection):
     if "reverted_at" not in columns:
         connection.execute("ALTER TABLE agent_drafts ADD COLUMN reverted_at TEXT")
     connection.execute("PRAGMA user_version = 71")
+    connection.commit()
+
+
+def migrate_draft_creation_key(connection):
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(agent_drafts)")}
+    if "creation_key" not in columns:
+        connection.execute("ALTER TABLE agent_drafts ADD COLUMN creation_key TEXT")
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS agent_creation_key "
+        "ON agent_drafts(user_id,creation_key) WHERE creation_key IS NOT NULL"
+    )
+    connection.execute("PRAGMA user_version = 73")
     connection.commit()

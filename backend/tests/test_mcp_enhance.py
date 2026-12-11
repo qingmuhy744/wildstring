@@ -2283,3 +2283,143 @@ def test_schema_hides_cover_snapshot_structured_issues_annotations_and_mcp_rever
             ]
             is False
         )
+
+
+def test_create_draft_idempotency_key_migration_retry_and_conflict(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    import sqlite3
+
+    from wildstring.agent_schema import migrate_draft_creation_key
+    from wildstring.database import SCHEMA_VERSION
+
+    # 1. Verify schema 72 -> 73 migration is idempotent and adds creation_key + unique index.
+    db_file = tmp_path / "creation-key-migration.sqlite3"
+    with sqlite3.connect(db_file) as conn:
+        conn.executescript(
+            """
+            PRAGMA user_version = 72;
+            CREATE TABLE agent_drafts (
+                id TEXT PRIMARY KEY, user_id TEXT NOT NULL, library_id TEXT,
+                kind TEXT NOT NULL, title TEXT NOT NULL, payload TEXT NOT NULL,
+                evidence TEXT NOT NULL, before_values TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending', version INTEGER NOT NULL DEFAULT 1,
+                approved_version INTEGER, approved_by TEXT, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL, result TEXT, idempotency_key TEXT, trace_id TEXT NOT NULL,
+                revert_values TEXT, reverted_at TEXT
+            );
+            """
+        )
+        migrate_draft_creation_key(conn)
+        migrate_draft_creation_key(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 73
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_drafts)")}
+        assert "creation_key" in cols
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(agent_drafts)")}
+        assert "agent_creation_key" in indexes
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=True, with_source=True)
+    music(settings, "idem-1.flac", ["Singer"], ["Singer"], album="Idem Album", number=1)
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        full_tok = create_token(
+            api,
+            ["library:read", "personal:read", "drafts:write", "drafts:apply"],
+        )
+        track = api.get("/api/v1/tracks").json()["items"][0]
+
+        # 2. Pending draft retry returns the exact same draft and does not collide with apply_draft.
+        pl_args = {
+            "kind": "playlist",
+            "title": "Retry Mix",
+            "payload": {"name": "Retry Mix", "track_ids": [track["id"]]},
+            "idempotency_key": "create-pl-retry-1",
+            "summary": False,
+        }
+        pl1 = result(api, full_tok, "create_draft", pl_args)
+        pl2 = result(api, full_tok, "create_draft", pl_args)
+        assert pl1["status"] == "pending"
+        assert pl2["id"] == pl1["id"]
+        assert "creation_key" not in pl1
+        assert "creation_key" not in result(api, full_tok, "get_draft", {"draft_id": pl1["id"]})
+        assert all(
+            "creation_key" not in item
+            for item in result(api, full_tok, "list_drafts", {"limit": 10})["items"]
+        )
+
+        # Approving and applying with an independent idempotency_key works cleanly.
+        assert (
+            api.post(
+                f"{BASE}/drafts/{pl1['id']}/approve",
+                headers=HEADERS,
+                json={"version": pl1["version"]},
+            ).status_code
+            == 200
+        )
+        applied = result(
+            api,
+            full_tok,
+            "apply_draft",
+            {
+                "draft_id": pl1["id"],
+                "version": pl1["version"],
+                "idempotency_key": "apply-pl-after-create-1",
+            },
+        )
+        assert applied["status"] == "applied"
+
+        # 3. Conflict checks: reusing creation idempotency_key with a different kind or title -> 409.
+        diff_title = tool(
+            api,
+            full_tok,
+            "create_draft",
+            pl_args | {"title": "Different Title"},
+        )
+        assert diff_title.status_code == 409
+        assert diff_title.json() == {"detail": "draft_idempotency_conflict"}
+
+        diff_kind = tool(
+            api,
+            full_tok,
+            "create_draft",
+            {
+                "kind": "metadata",
+                "title": "Retry Mix",
+                "payload": {
+                    "track_id": track["id"],
+                    "metadata_version": 1,
+                    "overrides": {"tags": ["new"]},
+                },
+                "idempotency_key": "create-pl-retry-1",
+            },
+        )
+        assert diff_kind.status_code == 409
+        assert diff_kind.json() == {"detail": "draft_idempotency_conflict"}
+
+        # 4. Auto-applied metadata retry after metadata_version bumped returns the applied draft.
+        assert (
+            api.put(
+                f"{BASE}/application-policy",
+                headers=HEADERS,
+                json={"mode": "automatic", "kinds": ["metadata"], "version": 1},
+            ).status_code
+            == 200
+        )
+        meta_args = {
+            "kind": "metadata",
+            "title": "Auto Meta Retry",
+            "payload": {
+                "track_id": track["id"],
+                "metadata_version": 1,
+                "overrides": {"tags": ["night"]},
+            },
+            "idempotency_key": "create-meta-auto-1",
+        }
+        m1 = result(api, full_tok, "create_draft", meta_args)
+        assert m1["status"] == "applied"
+        m2 = result(api, full_tok, "create_draft", meta_args)
+        assert m2["id"] == m1["id"]
+        assert m2["status"] == "applied"
