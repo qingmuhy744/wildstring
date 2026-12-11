@@ -472,6 +472,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null);
   const [viewingTrackInfo, setViewingTrackInfo] = useState<Track | null>(null);
   const [trackFilters, setTrackFilters] = useState<Partial<Record<TrackFilter, string>>>({});
+  const hasTrackFilter = Object.keys(trackFilters).length > 0;
   const [viewingFileTrack, setViewingFileTrack] = useState<Track | null>(null);
   const closeAlbumMenu = useCallback(() => setAlbumMenu(null), []);
   useOfflinePlaylistSync(currentUser.id);
@@ -1001,6 +1002,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     rememberLocation();
     switchView('tracks', false);
     setTrackFilters({ [filter]: value });
+    setRevision((value) => value + 1);
     setNotice('');
     setLyricsOpen(false);
     setQueueOpen(false);
@@ -1825,7 +1827,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 </div>
               </div>
             )}
-            {Object.keys(trackFilters).length > 0 && (
+            {hasTrackFilter && (
               <div className="track-filter-bar">
                 {(['tag', 'genre', 'label'] as const).map((key) => {
                   const value = trackFilters[key];
@@ -2075,7 +2077,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
               <div className="empty">
                 <span className="empty-symbol">≋</span>
                 <h2>
-                  {query
+                  {query || hasTrackFilter
                     ? kind === 'artists'
                       ? t('library.noMatchArtists')
                       : kind === 'albums'
@@ -2095,19 +2097,21 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                               ? t('library.emptyArtists')
                               : t('library.emptyLibrary')}
                 </h2>
-                <p>
-                  {query
-                    ? t('library.noMatchHint')
-                    : activePlaylist?.kind === 'favorites'
-                      ? t('library.favoritesHint')
-                      : activePlaylist?.kind === 'smart'
-                        ? t('library.smartHint')
-                        : activePlaylist
-                          ? t('library.playlistHint')
-                          : view === 'listening'
-                            ? t('library.listeningHint')
-                            : t('library.libraryHint')}
-                </p>
+                {!hasTrackFilter && (
+                  <p>
+                    {query
+                      ? t('library.noMatchHint')
+                      : activePlaylist?.kind === 'favorites'
+                        ? t('library.favoritesHint')
+                        : activePlaylist?.kind === 'smart'
+                          ? t('library.smartHint')
+                          : activePlaylist
+                            ? t('library.playlistHint')
+                            : view === 'listening'
+                              ? t('library.listeningHint')
+                              : t('library.libraryHint')}
+                  </p>
+                )}
               </div>
             ) : (
               <div
