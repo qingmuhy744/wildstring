@@ -135,12 +135,18 @@ def safe_code(value):
 
 
 def execute(service, actor, name, arguments):
+    from wildstring.agent_common import input_error
+
     actor.require("diagnostics:read", admin=True)
     for key, value in arguments.items():
         if key != "limit" and (
             not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,100}", value)
         ):
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error(
+                key,
+                "value_error",
+                "Diagnostic parameter must be an identifier string (1..100 chars)",
+            )
     if service.diagnostics is None:
         raise HTTPException(503, "diagnostics_unavailable")
     if name == "get_system_status":
@@ -155,11 +161,11 @@ def execute(service, actor, name, arguments):
         return service.diagnostics.events(**arguments)
     if name == "get_operation_trace":
         if "trace_id" not in arguments:
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error("trace_id", "missing", "Field required")
         return service.diagnostics.events(**arguments)
     if name == "get_task_diagnostics":
         if "task_id" not in arguments:
-            raise HTTPException(422, "agent_invalid_input")
+            raise input_error("task_id", "missing", "Field required")
         try:
             task = service.task(actor, arguments["task_id"])
             trace = task["trace_id"]
