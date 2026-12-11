@@ -362,13 +362,18 @@ class Database:
     def connect(
         self, *, write: bool = False, create: bool = False, scoped: bool = True
     ) -> Iterator[sqlite3.Connection]:
+        pooled = False
         if not scoped and (write or create):
             raise ValueError("scoped=False requires a read-only connection")
-        pooled = not (write or create)
+        if not write and not create:
+            pooled = True
         mode = "rwc" if create else "rw" if write else "ro"
         timed = current_timing.get() is not None
         partition = scoped, timed
-        entry, connection = read_pool.take(self.path, partition) if pooled else (None, None)
+        entry = None
+        connection = None
+        if pooled:
+            entry, connection = read_pool.take(self.path, partition)
         new = connection is None
         if new:
             factory = (

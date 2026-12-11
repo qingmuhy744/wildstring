@@ -104,3 +104,74 @@ def test_server_timing_header(settings, monkeypatch, enabled):
     assert timing["db"] > 0
     assert timing["app"] > 0
     assert timing["db"] + timing["app"] == pytest.approx(timing["total"], abs=0.002)
+
+
+def test_hot_browse_query_plans_skip_unused_credits_and_n_plus_one(tmp_path):
+    from wildstring.library.repository import (
+        LibraryRepository,
+        _album_selection,
+        _track_where,
+    )
+
+    database = Database(tmp_path)
+    database.initialize()
+    params = {
+        "pattern": "%query%",
+        "selected_libraries": '["lib1"]',
+        "visible_libraries": '["lib1"]',
+        "statuses": '["available"]',
+        "user_id": "admin",
+        "role": None,
+    }
+    try:
+        where = _track_where(
+            query="",
+            album_id=None,
+            artist_id=None,
+            played_only=False,
+            missing_cover=None,
+            missing_release_date=None,
+        )
+        album_sql = _album_selection(
+            query="query",
+            artist_id=None,
+            missing_cover=None,
+            missing_release_date=None,
+        )
+        with database.connect(scoped=False) as db:
+            count_plan = "\n".join(
+                row[3]
+                for row in db.execute(
+                    f"EXPLAIN QUERY PLAN SELECT count(*) FROM tracks t{where}", params
+                )
+            )
+            browse_plan = "\n".join(
+                row[3]
+                for row in db.execute(
+                    f"EXPLAIN QUERY PLAN SELECT t.title_group, count(*) FROM tracks t{where} GROUP BY t.title_group",
+                    params,
+                )
+            )
+            album_plan = "\n".join(
+                row[3]
+                for row in db.execute(
+                    f"EXPLAIN QUERY PLAN SELECT * FROM ({album_sql}) ORDER BY album_sort, id LIMIT 50",
+                    params,
+                )
+            )
+        assert "COVERING INDEX tracks_library_status" in count_plan
+        for plan in (count_plan, browse_plan, album_plan):
+            assert "artist_credits" not in plan
+            assert "CORRELATED SCALAR SUBQUERY" not in plan
+
+        repo = LibraryRepository(database, tmp_path / "music")
+        queries = []
+        with database.connect(scoped=False) as db:
+            db.set_trace_callback(queries.append)
+            try:
+                assert repo._hydrate_albums(db, [], params) == []
+            finally:
+                db.set_trace_callback(None)
+        assert queries == []
+    finally:
+        database.close()

@@ -4,7 +4,6 @@ import hashlib
 import io
 import os
 import re
-import stat
 from collections import OrderedDict
 from concurrent.futures import Future
 from contextlib import suppress
@@ -20,7 +19,7 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from wildstring.library.fs import fingerprint, open_parent_directory, open_source
+from wildstring.library.fs import fingerprint, open_source, stat_source
 from wildstring.library.lyrics import (
     MAX_TEXT_BYTES,
     decode_text,
@@ -45,18 +44,10 @@ class Cover:
 
 
 def source_stamp(root: Path, relative: Path):
-    try:
-        with open_parent_directory(root, relative) as parent:
-            if parent is None:
-                with open_source(root, relative) as stream:
-                    info = os.fstat(stream.fileno())
-            else:
-                info = os.stat(relative.name, dir_fd=parent, follow_symlinks=False)
-            if stat.S_ISREG(info.st_mode):
-                return (*fingerprint(info), info.st_ctime_ns, info.st_mode)
-    except OSError:
-        pass
-    return None
+    info = stat_source(root, relative)
+    if info is None:
+        return None
+    return (*fingerprint(info), info.st_ctime_ns, info.st_mode)
 
 
 def cover_size(size: int) -> int:
@@ -298,13 +289,14 @@ class TrackAssets:
         return None
 
     def _cached_cover(self, track_id, record, size):
+        resolved_id = record.get("id") or track_id
         root, relative = Path(record["library_root"]), Path(record["path"])
         choice = record["artwork_choice"]
         if not choice or not re.fullmatch("[a-f0-9]{64}", choice):
             choice = None
         remote = record["storage_backend"] == "gdrive"
         media_stamp = (
-            source_stamp(self.cache, Path(f"remote-{track_id}.jpg"))
+            source_stamp(self.cache, Path(f"remote-{resolved_id}.jpg"))
             if remote
             else source_stamp(root, relative)
         )

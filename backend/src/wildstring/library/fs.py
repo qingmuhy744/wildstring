@@ -144,5 +144,29 @@ def open_source(root: Path, relative: Path):
         yield source
 
 
+def stat_source(root: Path, relative: Path) -> os.stat_result | None:
+    """Stat only regular files inside root without following symlinks on POSIX hosts."""
+    if (
+        relative.is_absolute()
+        or not relative.parts
+        or any(part in {".", ".."} for part in relative.parts)
+    ):
+        return None
+    try:
+        if os.open in os.supports_dir_fd:
+            base = os.path.join(os.path.abspath(root), "")
+            path = os.path.abspath(root / relative)
+            if not path.startswith(base):
+                return None
+            with open_parent_directory(root, relative) as directory:
+                info = os.stat(os.path.basename(path), dir_fd=directory, follow_symlinks=False)
+            return info if stat.S_ISREG(info.st_mode) else None
+        with open_source(root, relative) as stream:
+            info = os.fstat(stream.fileno())
+        return info if stat.S_ISREG(info.st_mode) else None
+    except OSError:
+        return None
+
+
 def fingerprint(value: os.stat_result) -> tuple[int, int, int, int]:
     return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns
