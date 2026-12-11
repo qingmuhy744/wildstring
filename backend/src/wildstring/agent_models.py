@@ -1,10 +1,21 @@
 """Bounded public contracts. No client-supplied owner, approval boolean or arbitrary tool."""
 
+from __future__ import annotations
+
 from typing import Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from fastapi import HTTPException
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from wildstring.library.inspection import Rule
 
@@ -20,6 +31,46 @@ SCOPES = (
     "personal:write",
     "web:search",
 )
+
+
+class AgentInputError(HTTPException):
+    def __init__(
+        self,
+        failure: ValidationError | None = None,
+        *,
+        issues: list[dict[str, str]] | None = None,
+    ):
+        super().__init__(422, "agent_invalid_input")
+        if issues is not None:
+            self.issues = [
+                {
+                    "field": str(item.get("field") or "$")[:120],
+                    "type": str(item.get("type") or "value_error")[:60],
+                    "message": str(item.get("message") or "Invalid input")[:160],
+                }
+                for item in issues[:8]
+            ]
+        elif failure is not None:
+            self.issues = [
+                {
+                    "field": ".".join(str(part) for part in issue["loc"])[:120] or "$",
+                    "type": issue["type"],
+                    "message": issue["msg"][:160],
+                }
+                for issue in failure.errors(
+                    include_url=False, include_input=False, include_context=False
+                )[:8]
+            ]
+        else:
+            self.issues = []
+
+    @classmethod
+    def from_issues(cls, issues: list[dict[str, str]]) -> AgentInputError:
+        return cls(issues=issues)
+
+
+def input_error(field: str, issue_type: str, message: str) -> AgentInputError:
+    return AgentInputError(issues=[{"field": field, "type": issue_type, "message": message}])
 
 
 class Input(BaseModel):
