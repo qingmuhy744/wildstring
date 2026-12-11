@@ -29,8 +29,16 @@ from wildstring.library.lyrics import (
     synced_lines,
 )
 from wildstring.library.repository import LibraryRepository
+from wildstring.library.sidecar_io import (
+    DIRECTORY,
+    MAX_COVER_BYTES,
+    MUSIC,
+    album_folder,
+    read_manifest,
+    read_music_sidecar_lyrics,
+    verified_cover_bytes,
+)
 
-MAX_COVER_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 20_000_000
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
 
@@ -160,8 +168,6 @@ class TrackAssets:
         return result, target
 
     def _portable_art(self, root, relative, choice, media_hash):
-        from wildstring.library.sidecar import DIRECTORY, MUSIC, album_folder, read_manifest
-
         folder = album_folder(relative)
         manifest_path = folder / DIRECTORY / "manifest.json"
         stamp = source_stamp(root, manifest_path)
@@ -206,8 +212,6 @@ class TrackAssets:
         media_hash: str | None = None,
         root: Path | None = None,
     ) -> bytes | None:
-        from wildstring.library.sidecar import verified_cover_bytes
-
         base = self.repository.root if root is None else root
         folder, chosen, sidecar, _ = self._portable_art(base, relative, expected_sha, media_hash)
         candidates = chosen if expected_sha is not None else sidecar
@@ -263,8 +267,6 @@ class TrackAssets:
         return None
 
     def _find_cover(self, track_id, record, size, root, choice, candidates, portable):
-        from wildstring.library.sidecar import verified_cover_bytes
-
         folder, chosen, sidecar, _ = portable
         for filename, sha in chosen:
             data = verified_cover_bytes(root, folder, filename, sha, reencode=False)
@@ -440,8 +442,6 @@ class TrackAssets:
 
     def raw_cover(self, track_id: str) -> bytes | None:
         """Read unresized direct cover bytes for one track without sibling album inheritance."""
-        from wildstring.library.sidecar import verified_cover_bytes
-
         record = self.repository.source(track_id)
         if record is None:
             raise HTTPException(404, "track_not_found")
@@ -513,8 +513,6 @@ class TrackAssets:
             if row is None:
                 record = self.repository.source(track_id)
                 if record is not None:
-                    from wildstring.library.sidecar import read_music_sidecar_lyrics
-
                     sidecar_lyrics = read_music_sidecar_lyrics(
                         self.repository.database,
                         self.repository.root,

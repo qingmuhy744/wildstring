@@ -16,14 +16,14 @@ import java.util.concurrent.Executors
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-sealed class ProxySource {
+sealed interface ProxySource {
     data class LocalFile(
         val file: File,
         val mimeType: String,
         val dlnaFeatures: String,
         val coverBytes: ByteArray? = null,
         val coverMimeType: String = "image/jpeg",
-    ) : ProxySource()
+    ) : ProxySource
 
     data class UpstreamTrack(
         val streamUrl: String,
@@ -32,7 +32,7 @@ sealed class ProxySource {
         val dlnaFeatures: String,
         val upstreamClient: OkHttpClient,
         val requestOwner: String? = null,
-    ) : ProxySource()
+    ) : ProxySource
 }
 
 class LocalMediaProxy {

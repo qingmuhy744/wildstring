@@ -24,9 +24,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-sealed class ActiveCastTarget {
-    data class Bridge(val device: CastDevice) : ActiveCastTarget()
-    data class LocalDlna(val device: DlnaDevice) : ActiveCastTarget()
+sealed interface ActiveCastTarget {
+    data class Bridge(val device: CastDevice) : ActiveCastTarget
+    data class LocalDlna(val device: DlnaDevice) : ActiveCastTarget
 
     val displayName: String
         get() = when (this) {

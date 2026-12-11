@@ -86,3 +86,39 @@ def parse_lyrics(text: str, source: str) -> dict:
     if entries:
         return synced_lines(entries, source)
     return {"kind": "plain", "source": source, "lines": plain} if plain else no_lyrics()
+
+
+def validate_lyrics_text(text: str | None) -> str | None:
+    if text is None:
+        return None
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeError:
+        raise ValueError("Invalid lyric encoding") from None
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.splitlines()
+    if size > MAX_TEXT_BYTES or len(lines) > MAX_LINES or "\x00" in normalized:
+        raise ValueError("Lyrics exceed limits or contain null bytes")
+    timestamps = list(TIMESTAMP.finditer(normalized))
+    if len(timestamps) > MAX_LINES:
+        raise ValueError("Too many timed lines")
+    for line in lines:
+        line = line.strip().lstrip("\ufeff")
+        if re.match(r"^\[\d+:", line) and not TIMESTAMP.search(line):
+            raise ValueError("Invalid lyric timestamp")
+        if timestamps and line and not TIMESTAMP.search(line) and not META.fullmatch(line):
+            raise ValueError("Each lyric line must have a timestamp")
+    return normalized
+
+
+def lyric_text(lyrics):
+    lines = []
+    for line in lyrics["lines"]:
+        timestamp = line["time_ms"]
+        prefix = ""
+        if timestamp is not None:
+            minutes, rest = divmod(timestamp, 60_000)
+            seconds, milliseconds = divmod(rest, 1000)
+            prefix = f"[{minutes:02}:{seconds:02}.{milliseconds:03}]"
+        lines.extend(prefix + text for text in line["text"].split("\n"))
+    return "\n".join(lines)

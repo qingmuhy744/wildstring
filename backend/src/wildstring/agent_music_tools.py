@@ -429,8 +429,6 @@ def cover_tool(service, name, body):
             "image": {"mime_type": "image/jpeg", "data": base64.b64encode(thumbnail).decode()},
         }
     MetadataEditor(service.repository).read(body.track_id)
-    import json
-
     with service.database.connect() as db:
         rows = db.execute(
             "SELECT s.*,m.version AS current_version FROM metadata_suggestions s "
