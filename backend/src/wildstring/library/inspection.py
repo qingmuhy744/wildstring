@@ -212,15 +212,20 @@ def library_fingerprint(repository) -> tuple:
     with repository.database.connect(scoped=False) as db:
 
         def compute() -> tuple:
+            # Split 64-bit nanosecond mtimes into bounded base-10^9 buckets so SQLite sum() never overflows.
             row = db.execute(
-                "SELECT count(*), coalesce(sum(m.version), 0), coalesce(sum(t.mtime_ns), 0), "
+                "SELECT count(*), coalesce(sum(m.version), 0), "
+                "coalesce(max(t.mtime_ns), 0), coalesce(min(t.mtime_ns), 0), "
+                "coalesce(sum(t.mtime_ns / 1000000000000000000), 0), "
+                "coalesce(sum((t.mtime_ns / 1000000000) % 1000000000), 0), "
+                "coalesce(sum(t.mtime_ns % 1000000000), 0), "
                 "coalesce(sum(t.has_cover), 0), coalesce(max(t.seen_run), ''), "
                 "coalesce(max(t.rowid), 0), coalesce(sum(t.rowid), 0) "
                 "FROM tracks t JOIN track_metadata m ON m.track_id = t.id "
                 "WHERE t.library_id = ? AND t.status = 'available'",
                 (library_id,),
             ).fetchone()
-            return tuple(row) if row else (0, 0, 0, 0, "", 0, 0)
+            return tuple(row) if row else (0, 0, 0, 0, 0, 0, 0, 0, "", 0, 0)
 
         if hasattr(db, "cached"):
             return db.cached(("library_fingerprint", library_id), compute)

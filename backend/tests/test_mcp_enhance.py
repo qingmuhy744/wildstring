@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -333,6 +334,65 @@ def test_inspect_library_only_issues_severity_and_library_summary(
         assert len(lyrics_calls) == 4
         assert lyrics_only["total"] == 3
         assert all(item["issues"] == ["missing_lyrics"] for item in lyrics_only["items"])
+
+
+def test_inspect_library_and_summary_with_six_plus_real_timestamp_tracks(
+    settings, authenticated_client, monkeypatch
+):
+    from wildstring.library import inspection
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    inspection.clear_inspection_cache()
+
+    base_ns = 1_795_330_757_200_158_626
+    for idx in range(8):
+        path = music(
+            settings,
+            f"album-{idx + 1:02d}.flac",
+            ["Alice"],
+            ["Alice"],
+            album="Large Timestamp Album",
+            number=idx + 1,
+        )
+        tags = FLAC(path)
+        tags["date"] = "2020-01-01"
+        if idx >= 6:
+            del tags["tracknumber"]
+        tags.save()
+        put_picture(path, image())
+        put_lyrics(path, f"[00:01.00]Line {idx + 1}")
+        ts = base_ns + idx * 1_000_000_001
+        os.utime(path, ns=(ts, ts))
+    scan_library(settings)
+
+    try:
+        with authenticated_client(settings) as api:
+            token = create_token(api, ["library:read"])
+            album = result(api, token, "search_albums", {"q": "Large Timestamp Album"})["items"][0]
+
+            only_issues = result(
+                api,
+                token,
+                "inspect_library",
+                {"album_id": album["id"], "only_issues": True},
+            )
+            assert only_issues["scanned_tracks"] == 8
+            assert only_issues["total"] == 2
+            assert only_issues["issue_counts"] == {"missing_track_number": 2}
+            assert len(only_issues["items"]) == 2
+            assert all(item["issues"] == ["missing_track_number"] for item in only_issues["items"])
+
+            all_tracks = result(api, token, "inspect_library", {"limit": 10})
+            assert all_tracks["total"] == 8
+            assert len(all_tracks["items"]) == 8
+
+            summary = result(api, token, "get_library_summary")
+            assert summary["tracks_total"] == 8
+            assert summary["albums_total"] == 1
+            assert summary["issue_counts"]["missing_track_number"] == 2
+    finally:
+        inspection.clear_inspection_cache()
 
 
 def test_search_filters_and_browse_index(settings, authenticated_client, monkeypatch):
