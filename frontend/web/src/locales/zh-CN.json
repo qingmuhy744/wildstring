@@ -2408,6 +2408,10 @@
     "urlRestrictions": "MCP 地址只支持 HTTP/HTTPS，不能包含账号、密码、查询参数或片段。"
   },
   "metadataEditor": {
+    "fieldTags": "标签",
+    "fieldLabel": "厂牌",
+    "fieldCatalogNumber": "目录编号",
+    "fieldDescription": "简介",
     "backToEdit": "返回编辑",
     "cancel": "取消",
     "closeAria": "关闭歌曲编辑",
@@ -3588,6 +3592,15 @@
     "volume": "音量"
   },
   "playlistEditor": {
+    "fieldTag": "标签",
+    "fieldGenre": "流派",
+    "fieldLyricist": "作词",
+    "fieldComposer": "作曲",
+    "fieldArranger": "编曲",
+    "fieldVocalist": "演唱",
+    "fieldLabel": "厂牌",
+    "fieldReleaseYear": "发行年份",
+    "fieldOriginalYear": "原始发行年份",
     "addRule": "＋ 添加条件",
     "advancedAria": "高级规则 JSON",
     "advancedButton": "高级规则 JSON",
@@ -3595,9 +3608,7 @@
     "advancedLabel": "高级规则 JSON",
     "cancel": "取消",
     "closeAria": "关闭歌单编辑",
-    "createTagline": "留住喜欢的声音。",
     "editTitle": "编辑歌单",
-    "eyebrow": "自定义歌单",
     "fieldAlbum": "专辑",
     "fieldAlbumArtist": "专辑艺人",
     "fieldArtist": "歌曲艺人",
@@ -4995,6 +5006,18 @@
     "label": "外观",
     "light": "浅色",
     "system": "跟随系统"
+  },
+  "trackInfo": {
+    "title": "曲目资料",
+    "close": "关闭曲目资料",
+    "empty": "暂无更多曲目资料",
+    "credits": "参与人员",
+    "removeFilter": "移除筛选 {{label}}",
+    "filters": {
+      "tag": "标签：{{value}}",
+      "genre": "流派：{{value}}",
+      "label": "厂牌：{{value}}"
+    }
   },
   "trackActions": {
     "addToPlaylist": "加入歌单",

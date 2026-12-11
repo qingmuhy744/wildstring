@@ -1,7 +1,8 @@
 import { useLyricPreferences } from './lyric-preferences';
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, time, type Lyrics } from './api';
+import { api, time, type Lyrics, type Track } from './api';
+import { Icon } from './icons';
 import { Cover, coverUrl } from './cover';
 import { usePlaybackPosition } from './playback-state';
 import { PlaybackVisual, usePlaybackStyle } from './playback-style';
@@ -67,6 +68,7 @@ export function NowPlaying({
   onOpenAlbum,
   onOpenArtist,
   onOpenPodcast,
+  onTrackInfo,
   statusMessage,
 }: {
   active?: boolean;
@@ -76,6 +78,7 @@ export function NowPlaying({
   onOpenAlbum: (track: NonNullable<Player['current']>) => void;
   onOpenArtist: (name: string) => void;
   onOpenPodcast?: (id: string) => void;
+  onTrackInfo: (track: Track) => void;
   statusMessage: string;
 }) {
   const { t } = useTranslation();
@@ -91,6 +94,8 @@ export function NowPlaying({
     blank: boolean;
   }>({ x: 0, y: 0, moved: false, held: false, pointer: -1, blank: false });
   const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const trackMenuId = useId();
+  const trackMenu = useRef<HTMLDivElement>(null);
   const artworkDialog = useRef<HTMLDialogElement>(null);
   const [artwork, setArtwork] = useState(false);
   const cancelHold = () => {
@@ -154,7 +159,8 @@ export function NowPlaying({
     document.body.style.overflow = 'hidden';
     close.current?.focus({ preventScroll: true });
     const handleKey = (event: KeyboardEvent) => {
-      if (artworkDialog.current?.open) return;
+      if (document.querySelector('dialog[open]') || trackMenu.current?.matches(':popover-open'))
+        return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (queueOpenRef.current) {
@@ -322,7 +328,32 @@ export function NowPlaying({
           <span className="eyebrow">
             撒野 <span aria-hidden="true">/</span> WILDSTRING
           </span>
-          {isPodcast && <ThemeToggleCompact />}
+          {isPodcast ? (
+            <ThemeToggleCompact />
+          ) : (
+            current && (
+              <div className="fullscreen-track-menu">
+                <button
+                  className="icon-button"
+                  popoverTarget={trackMenuId}
+                  aria-label={t('trackActions.trackOperations', { title: current.title })}
+                >
+                  <Icon name="more" />
+                </button>
+                <div id={trackMenuId} ref={trackMenu} popover="auto" className="track-popover">
+                  <button
+                    onClick={() => {
+                      trackMenu.current?.hidePopover();
+                      onTrackInfo(current);
+                    }}
+                  >
+                    <Icon name="info" />
+                    {t('trackInfo.title')}
+                  </button>
+                </div>
+              </div>
+            )
+          )}
         </header>
         {current ? (
           isPodcast ? (

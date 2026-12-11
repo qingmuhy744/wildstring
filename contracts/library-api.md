@@ -22,6 +22,8 @@
 
 `/tracks`、`/albums/{id}/tracks`、`/artists/{id}/tracks` 均接受 `sort=title|play_count|listened_ms|last_played_at`，默认 `title`。专辑曲目在默认值下保持碟号／曲号；选择统计排序时优先按当前登录用户的对应指标倒序，再按专辑曲序处理相同指标。普通用户与管理员的统计独立，非法 sort 返回 422。统计排序仍支持相同的 limit／offset 分页，不使用字母索引。
 
+曲目列表（含某位艺人的曲目）与 `kind=tracks` 的字母索引支持 `tag`、`genre`（各最多 128 字符）及 `label`（最多 256 字符）。多个条件取交集，按规范化后的值精确匹配，空白值不筛选。曲目响应包含 `label`（厂牌）和 `catalog_number`（目录编号），缺失时为空字符串。
+
 `GET /api/v1/browse-index` 返回当前**完整筛选结果**的索引，不受已加载分页影响。例如：
 
 ```json

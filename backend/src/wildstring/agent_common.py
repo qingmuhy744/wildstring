@@ -13,6 +13,10 @@ from pydantic import ValidationError
 
 from wildstring.agent_diagnostics import DEFINITIONS as DIAGNOSTIC_TOOLS
 from wildstring.agent_models import SCOPES, AgentInputError, input_error
+from wildstring.library.tag_fields import ROLE_FIELDS
+
+TRACK_FILTER_LENGTHS = {"tag": 128, "genre": 128, "label": 256}
+TRACK_SEARCH_ROLES = ("artist", "album_artist", *ROLE_FIELDS)
 
 
 def encoded(value):
@@ -53,7 +57,7 @@ class Actor:
 
 TOOLS = {
     "search_tracks": (
-        "搜索真实曲库歌曲，支持关键字及 album_id、artist_id、missing_cover、missing_release_date 筛选",
+        "搜索真实曲库歌曲，支持关键字及 album_id、artist_id、tag、genre、label、role、missing_cover、missing_release_date 筛选",
         "library:read",
         True,
         {
@@ -61,6 +65,8 @@ TOOLS = {
             "limit": "integer",
             "offset": "integer",
             "album_id": "string",
+            **dict.fromkeys(TRACK_FILTER_LENGTHS, "string"),
+            "role": "string",
             "artist_id": "string",
             "missing_cover": "boolean",
             "missing_release_date": "boolean",

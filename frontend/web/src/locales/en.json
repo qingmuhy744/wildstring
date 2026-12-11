@@ -2408,6 +2408,10 @@
     "urlRestrictions": "MCP address only supports HTTP/HTTPS and cannot include username, password, query parameters, or hash fragments."
   },
   "metadataEditor": {
+    "fieldTags": "Tags",
+    "fieldLabel": "Label",
+    "fieldCatalogNumber": "Catalog number",
+    "fieldDescription": "Description",
     "backToEdit": "Back to edit",
     "cancel": "Cancel",
     "closeAria": "Close track editing",
@@ -3588,6 +3592,15 @@
     "volume": "Volume"
   },
   "playlistEditor": {
+    "fieldTag": "Tag",
+    "fieldGenre": "Genre",
+    "fieldLyricist": "Lyricist",
+    "fieldComposer": "Composer",
+    "fieldArranger": "Arranger",
+    "fieldVocalist": "Vocalist",
+    "fieldLabel": "Label",
+    "fieldReleaseYear": "Release year",
+    "fieldOriginalYear": "Original release year",
     "addRule": "Add rule",
     "advancedAria": "Advanced rules JSON",
     "advancedButton": "Advanced rules JSON",
@@ -3595,9 +3608,7 @@
     "advancedLabel": "Advanced rules JSON",
     "cancel": "Cancel",
     "closeAria": "Close playlist editor",
-    "createTagline": "Keep the sounds you love.",
     "editTitle": "Edit playlist",
-    "eyebrow": "YOUR OWN MIX",
     "fieldAlbum": "Album",
     "fieldAlbumArtist": "Album artists",
     "fieldArtist": "Artists",
@@ -4995,6 +5006,18 @@
     "label": "Appearance",
     "light": "Light",
     "system": "Follow system"
+  },
+  "trackInfo": {
+    "title": "Track info",
+    "close": "Close track info",
+    "empty": "No additional track info",
+    "credits": "Credits",
+    "removeFilter": "Remove filter {{label}}",
+    "filters": {
+      "tag": "Tag: {{value}}",
+      "genre": "Genre: {{value}}",
+      "label": "Label: {{value}}"
+    }
   },
   "trackActions": {
     "addToPlaylist": "Add to playlist",

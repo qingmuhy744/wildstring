@@ -110,6 +110,10 @@ def _track_where(
     played_only: bool,
     missing_cover: bool | None,
     missing_release_date: bool | None,
+    tag: str = "",
+    genre: str = "",
+    label: str = "",
+    role: str | None = None,
 ) -> str:
     clauses = [
         "t.library_id IN (SELECT value FROM json_each(:selected_libraries))",
@@ -126,6 +130,22 @@ def _track_where(
     if missing_release_date is not None:
         clauses.append(
             "(NULLIF(json_extract(t.extra, '$.release_date'), '') IS NULL) = (:missing_release_date != 0)"
+        )
+    if tag:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(t.extra, '$.tags'), '[]')) m "
+            "WHERE normalized(m.value) = :tag_norm)"
+        )
+    if genre:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(t.extra, '$.genres'), '[]')) m "
+            "WHERE normalized(m.value) = :genre_norm)"
+        )
+    if label:
+        clauses.append("normalized(COALESCE(json_extract(t.extra, '$.label'), '')) = :label_norm")
+    if role is not None and artist_id is None:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM track_credits c WHERE c.track_id=t.id AND c.role=:role)"
         )
     where = " WHERE " + " AND ".join(clauses)
     if artist_id is not None:
@@ -428,6 +448,8 @@ class LibraryRepository:
         from wildstring.library.tag_fields import DETAIL_DEFAULTS
 
         result.update(DETAIL_DEFAULTS | json.loads(result.pop("extra", "{}")))
+        for key in ("label", "catalog_number"):
+            result[key] = result[key] or ""
         for key in ("seen_run", "search_text", "mtime_ns", "sha256", "title_sort", "title_group"):
             result.pop(key, None)
         for key in ("artists", "album_artists"):
@@ -452,9 +474,16 @@ class LibraryRepository:
         include_unavailable: bool = False,
         missing_cover: bool | None = None,
         missing_release_date: bool | None = None,
+        tag: str | None = None,
+        genre: str | None = None,
+        label: str | None = None,
     ) -> dict:
         query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+        tag, genre, label = (normalize(value or "") for value in (tag, genre, label))
         parameters = {
+            "tag_norm": tag,
+            "genre_norm": genre,
+            "label_norm": label,
             "query": query,
             "pattern": f"%{query}%",
             "album_id": album_id,
@@ -473,11 +502,17 @@ class LibraryRepository:
             played_only=played_only,
             missing_cover=missing_cover,
             missing_release_date=missing_release_date,
+            tag=tag,
+            genre=genre,
+            label=label,
+            role=role,
         )
         order_sql = track_order(sort, order, album=album_id is not None)
         needs_state_before_page = played_only or sort in PLAYBACK_SORT_KEYS
         count_from = "FROM tracks t" + (USER_STATE_JOIN if played_only else "")
         with self.database.connect(scoped=False) as connection:
+            if tag or genre or label:
+                connection.create_function("normalized", 1, normalize, deterministic=True)
             parameters.update(
                 self._query_scope(connection, role=role, include_unavailable=include_unavailable)
             )
@@ -758,9 +793,16 @@ class LibraryRepository:
         artist_id: str | None = None,
         role: str | None = None,
         include_unavailable: bool = False,
+        tag: str | None = None,
+        genre: str | None = None,
+        label: str | None = None,
     ) -> dict:
         query = normalize(q).replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+        tag, genre, label = (normalize(value or "") for value in (tag, genre, label))
         parameters = {
+            "tag_norm": tag,
+            "genre_norm": genre,
+            "label_norm": label,
             "query": query,
             "pattern": f"%{query}%",
             "artist_id": artist_id,
@@ -770,6 +812,8 @@ class LibraryRepository:
             "missing_release_date": None,
         }
         with self.database.connect(scoped=False) as connection:
+            if tag or genre or label:
+                connection.create_function("normalized", 1, normalize, deterministic=True)
             parameters.update(
                 self._query_scope(connection, role=role, include_unavailable=include_unavailable)
             )
@@ -781,6 +825,10 @@ class LibraryRepository:
                     played_only=False,
                     missing_cover=None,
                     missing_release_date=None,
+                    tag=tag,
+                    genre=genre,
+                    label=label,
+                    role=role,
                 )
                 browse_sql = "".join(
                     (

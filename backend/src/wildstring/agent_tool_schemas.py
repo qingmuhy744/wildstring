@@ -9,6 +9,7 @@ from wildstring.agent_book_models import (
     BookCurationPayload,
     BookRuleProposal,
 )
+from wildstring.agent_common import TRACK_FILTER_LENGTHS, TRACK_SEARCH_ROLES
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import Evidence, PlaylistPayload
 from wildstring.agent_music_models import IntakePayload, LyricsBatchPayload, LyricsPayload
@@ -61,7 +62,13 @@ def describe(name, schema):
         elif key == "track_ids":
             value.update(maxItems=100 if name == "request_metadata_refresh" else 5000)
             value["items"].update(minLength=1, maxLength=128)
-    if name == "get_personal_library":
+    if name == "search_tracks":
+        for key, length in TRACK_FILTER_LENGTHS.items():
+            properties[key].update(maxLength=length, description="规范化后精确匹配，空白不筛选。")
+        properties["role"].update(
+            enum=list(TRACK_SEARCH_ROLES), description="贡献角色；指定 artist_id 时限定该贡献者。"
+        )
+    elif name == "get_personal_library":
         properties["kind"]["enum"] = ["playlists", "favorites", "history"]
     elif name == "submit_inspection" and "scope" in properties:
         properties["scope"].update(enum=["recent", "library"], default="recent")

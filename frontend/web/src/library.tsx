@@ -37,6 +37,7 @@ import { AccountAvatar } from './avatar';
 import { Cover } from './cover';
 import { useFavorites } from './favorites';
 import { NowPlaying } from './now-playing';
+import { TrackInfoDialog, type TrackFilter } from './track-info-dialog';
 import { PlayerBar, usePlayer } from './player';
 import { useCast } from './cast';
 import { PlaylistEditor } from './playlist-editor';
@@ -197,6 +198,7 @@ type CatalogLocation = {
   album: Album | null;
   selectedArtist: Artist | null;
   artistRole: string;
+  trackFilters?: Partial<Record<TrackFilter, string>>;
   artistView: 'tracks' | 'albums';
   playlist: Playlist | null;
   query: string;
@@ -468,6 +470,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   const closePlaylistMenu = useCallback(() => setPlaylistMenu(null), []);
   const [albumMenu, setAlbumMenu] = useState<{ item: Album; x: number; y: number } | null>(null);
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null);
+  const [viewingTrackInfo, setViewingTrackInfo] = useState<Track | null>(null);
+  const [trackFilters, setTrackFilters] = useState<Partial<Record<TrackFilter, string>>>({});
   const [viewingFileTrack, setViewingFileTrack] = useState<Track | null>(null);
   const closeAlbumMenu = useCallback(() => setAlbumMenu(null), []);
   useOfflinePlaylistSync(currentUser.id);
@@ -534,6 +538,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       album?.id,
       selectedArtist?.id,
       artistRole,
+      trackFilters,
       activePlaylist?.id,
       statsSort,
       catalogSort.order,
@@ -611,6 +616,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     parameters.set('sort', catalogSort.sort);
     parameters.set('order', catalogSort.order);
   }
+  if (kind === 'tracks') {
+    for (const [key, value] of Object.entries(trackFilters)) parameters.set(key, value);
+  }
   const browseSource = `${browsePath}?${parameters}`;
   const browseIdentity = `${revision}|${view}|${browseSource}|${activePlaylist?.version || 0}|${playlistGrid ? collectionRevision : 0}|${liveRules ? favorites.change : 0}`;
   const browse = useContinuousBrowse<Track | Album | Artist | Playlist>({
@@ -655,6 +663,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     if (!indexEnabled) return;
     const controller = new AbortController();
     const indexParameters = new URLSearchParams({ kind, q: query, include_unavailable: 'true' });
+    if (kind === 'tracks') {
+      for (const [key, value] of Object.entries(trackFilters)) indexParameters.set(key, value);
+    }
     if (selectedArtist) indexParameters.set('artist_id', selectedArtist.id);
     if (view === 'artists' && artistRole) indexParameters.set('role', artistRole);
     api<BrowseIndex>(`/browse-index?${indexParameters}`, { signal: controller.signal })
@@ -766,6 +777,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
       album,
       selectedArtist,
       artistRole,
+      trackFilters,
       artistView,
       playlist,
       query,
@@ -785,6 +797,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
   if (accountOpen) catalogRoute.set('settings', '1');
   if (album) catalogRoute.set('album', album.id);
   if (selectedArtist) catalogRoute.set('artist', selectedArtist.id);
+  if (view === 'artists' && artistRole) catalogRoute.set('role', artistRole);
+  for (const [key, value] of Object.entries(trackFilters)) catalogRoute.set(key, value);
   if (playlist) catalogRoute.set('playlist', playlist.id);
   if (query) catalogRoute.set('q', query);
   const catalogPath = `/?${catalogRoute}`;
@@ -882,6 +896,8 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setAlbum(previous.album);
     setSelectedArtist(previous.selectedArtist);
     setArtistRole(previous.artistRole);
+    setTrackFilters(previous.trackFilters ?? {});
+    setViewingTrackInfo(null);
     setArtistView(previous.artistView);
     setPlaylist(previous.playlist);
     setQuery(previous.query);
@@ -918,6 +934,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     navigationRequest.current?.abort();
     setDraft('');
     setQuery('');
+    setTrackFilters({});
     setError('');
   }
   function switchView(target: View, resetHistory = true) {
@@ -980,7 +997,15 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     setSelectedArtist(item);
     setArtistView('tracks');
   }
-  async function openArtistName(name: string) {
+  function openTrackFilter(filter: TrackFilter, value: string) {
+    rememberLocation();
+    switchView('tracks', false);
+    setTrackFilters({ [filter]: value });
+    setNotice('');
+    setLyricsOpen(false);
+    setQueueOpen(false);
+  }
+  async function openArtistName(name: string, role = '') {
     const query = name.trim();
     if (!query) return;
     navigationRequest.current?.abort();
@@ -988,10 +1013,9 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     navigationRequest.current = controller;
     setNotice(t('library.openingArtist', { name: query }));
     try {
-      const result = await api<ArtistPage>(
-        `/artists?q=${encodeURIComponent(query)}&limit=20&offset=0`,
-        { signal: controller.signal },
-      );
+      const params = new URLSearchParams({ q: query, limit: '20', offset: '0' });
+      if (role) params.set('role', role);
+      const result = await api<ArtistPage>(`/artists?${params}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const item =
         result.items.find((candidate) => candidate.name === query) ||
@@ -1005,7 +1029,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         return;
       }
       openArtist(item);
-      setArtistRole('');
+      setArtistRole(role);
       setLyricsOpen(false);
       setQueueOpen(false);
       setNotice('');
@@ -1234,6 +1258,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     onCreate: (track) => setEditor({ initial: null, track }),
     onEdit: canManage ? setEditingTrack : undefined,
     onFileInfo: setViewingFileTrack,
+    onTrackInfo: setViewingTrackInfo,
     onRefresh: canImport
       ? (track) => setMetadataRefresh({ scope: 'track', id: track.id, label: track.title })
       : undefined,
@@ -1800,6 +1825,33 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
                 </div>
               </div>
             )}
+            {Object.keys(trackFilters).length > 0 && (
+              <div className="track-filter-bar">
+                {(['tag', 'genre', 'label'] as const).map((key) => {
+                  const value = trackFilters[key];
+                  if (!value) return null;
+                  const label = t(`trackInfo.filters.${key}`, { value });
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className="track-info-chip"
+                      aria-label={t('trackInfo.removeFilter', { label })}
+                      onClick={() => {
+                        captureCatalogScroll();
+                        setTrackFilters((current) => {
+                          const next = { ...current };
+                          delete next[key];
+                          return next;
+                        });
+                      }}
+                    >
+                      {label} <Icon name="close" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="library-toolbar">
               <div className="toolbar-actions">
                 {selectedArtist && !album && (
@@ -2320,6 +2372,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
           favorites={favorites}
           onOpenAlbum={(track) => void openTrackAlbum(track)}
           onOpenArtist={(name) => void openArtistName(name)}
+          onTrackInfo={setViewingTrackInfo}
           statusMessage={notice}
         />
       )}
@@ -2452,6 +2505,32 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             setRevision((v) => v + 1);
             setNotice(t('library.filesReorganized'));
           }}
+        />
+      )}
+      {viewingTrackInfo && (
+        <TrackInfoDialog
+          track={viewingTrackInfo}
+          onClose={() => setViewingTrackInfo(null)}
+          onFilter={(filter, value) => {
+            setViewingTrackInfo(null);
+            openTrackFilter(filter, value);
+          }}
+          onArtist={(name, role) => {
+            setViewingTrackInfo(null);
+            void openArtistName(name, role);
+          }}
+          onAlbum={() => {
+            setViewingTrackInfo(null);
+            void openTrackAlbum(viewingTrackInfo);
+          }}
+          onEdit={
+            canManage
+              ? () => {
+                  setViewingTrackInfo(null);
+                  setEditingTrack(viewingTrackInfo);
+                }
+              : undefined
+          }
         />
       )}
       {editingTrack && (

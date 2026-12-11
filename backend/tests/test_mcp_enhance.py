@@ -2291,7 +2291,6 @@ def test_create_draft_idempotency_key_migration_retry_and_conflict(
     import sqlite3
 
     from wildstring.agent_schema import migrate_draft_creation_key
-    from wildstring.database import SCHEMA_VERSION
 
     # 1. Verify schema 72 -> 73 migration is idempotent and adds creation_key + unique index.
     db_file = tmp_path / "creation-key-migration.sqlite3"
@@ -2312,7 +2311,7 @@ def test_create_draft_idempotency_key_migration_retry_and_conflict(
         )
         migrate_draft_creation_key(conn)
         migrate_draft_creation_key(conn)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 73
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 73
         cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_drafts)")}
         assert "creation_key" in cols
         indexes = {row[1] for row in conn.execute("PRAGMA index_list(agent_drafts)")}

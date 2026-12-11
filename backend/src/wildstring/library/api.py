@@ -52,6 +52,8 @@ class Track(BaseModel):
     release_date: str | None = None
     original_date: str | None = None
     external_ids: dict = Field(default_factory=dict)
+    label: str = ""
+    catalog_number: str = ""
     description: str = ""
     tags: list[str] = Field(default_factory=list)
 
@@ -182,6 +184,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         role: Literal["artist", "album_artist", "vocalist", "lyricist", "composer", "arranger"]
         | None = None,
         include_unavailable: bool = False,
+        tag: Annotated[str | None, Query(max_length=128)] = None,
+        genre: Annotated[str | None, Query(max_length=128)] = None,
+        label: Annotated[str | None, Query(max_length=256)] = None,
     ):
         # Album members keep disc/track order, so letter offsets would be misleading.
         if album_id is not None or (kind == "artists" and artist_id is not None):
@@ -189,7 +194,14 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         if artist_id is not None:
             require_artist(artist_id, include_unavailable=include_unavailable)
         return repository.browse_index(
-            kind, q, artist_id=artist_id, role=role, include_unavailable=include_unavailable
+            kind,
+            q,
+            artist_id=artist_id,
+            role=role,
+            include_unavailable=include_unavailable,
+            tag=(tag or "").strip() or None,
+            genre=(genre or "").strip() or None,
+            label=(label or "").strip() or None,
         )
 
     @router.get("/artists", response_model=ArtistPage)
@@ -222,6 +234,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         role: Literal["artist", "album_artist", "vocalist", "lyricist", "composer", "arranger"]
         | None = None,
         include_unavailable: bool = False,
+        tag: Annotated[str | None, Query(max_length=128)] = None,
+        genre: Annotated[str | None, Query(max_length=128)] = None,
+        label: Annotated[str | None, Query(max_length=256)] = None,
     ):
         require_artist(artist_id, include_unavailable=include_unavailable)
         return current.tracks(
@@ -234,6 +249,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
             sort=sort,
             order=order,
             include_unavailable=include_unavailable,
+            tag=(tag or "").strip() or None,
+            genre=(genre or "").strip() or None,
+            label=(label or "").strip() or None,
         )
 
     @router.get("/artists/{artist_id}/albums", response_model=AlbumPage)
@@ -372,6 +390,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
         sort: TrackSort = "title",
         order: SortOrder | None = None,
         include_unavailable: bool = False,
+        tag: Annotated[str | None, Query(max_length=128)] = None,
+        genre: Annotated[str | None, Query(max_length=128)] = None,
+        label: Annotated[str | None, Query(max_length=256)] = None,
     ):
         return current.tracks(
             q,
@@ -381,6 +402,9 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
             sort=sort,
             order=order,
             include_unavailable=include_unavailable,
+            tag=(tag or "").strip() or None,
+            genre=(genre or "").strip() or None,
+            label=(label or "").strip() or None,
         )
 
     @router.get("/tracks/{track_id}", response_model=Track)

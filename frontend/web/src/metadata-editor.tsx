@@ -33,6 +33,10 @@ export type MetadataFields = Pick<
   | 'arrangers'
   | 'vocalists'
   | 'genres'
+  | 'tags'
+  | 'label'
+  | 'catalog_number'
+  | 'description'
   | 'track_total'
   | 'disc_total'
   | 'release_date'
@@ -64,6 +68,10 @@ const labelKeys: Record<keyof MetadataFields, string> = {
   arrangers: 'metadataEditor.fieldArrangers',
   vocalists: 'metadataEditor.fieldVocalists',
   genres: 'metadataEditor.fieldGenres',
+  tags: 'metadataEditor.fieldTags',
+  label: 'metadataEditor.fieldLabel',
+  catalog_number: 'metadataEditor.fieldCatalogNumber',
+  description: 'metadataEditor.fieldDescription',
   track_total: 'metadataEditor.fieldTrackTotal',
   disc_total: 'metadataEditor.fieldDiscTotal',
   release_date: 'metadataEditor.fieldReleaseDate',
@@ -72,6 +80,17 @@ const labelKeys: Record<keyof MetadataFields, string> = {
   album_artist_credit: 'metadataEditor.fieldAlbumArtistCredit',
 };
 const fields = Object.keys(labelKeys) as (keyof MetadataFields)[];
+const listFields = new Set<string>([
+  'artists',
+  'album_artists',
+  'composers',
+  'lyricists',
+  'arrangers',
+  'vocalists',
+  'genres',
+  'tags',
+]);
+const numberFields = new Set<string>(['track_number', 'disc_number', 'track_total', 'disc_total']);
 function display(value: unknown): string {
   return Array.isArray(value) ? value.join('\n') : value == null ? '' : String(value);
 }
@@ -124,6 +143,10 @@ export function MetadataEditor({
       release_date: 'release_date',
       original_date: 'original_date',
       genres: 'genres',
+      tags: 'tags',
+      label: 'label',
+      catalog_number: 'catalog_number',
+      description: 'description',
       composers: 'composers',
       lyricists: 'lyricists',
       arrangers: 'arrangers',
@@ -189,23 +212,18 @@ export function MetadataEditor({
   );
   for (const key of overridden.filter((k) => fields.includes(k as keyof MetadataFields))) {
     const value = values[key];
-    overrides[key] = [
-      'artists',
-      'album_artists',
-      'composers',
-      'lyricists',
-      'arrangers',
-      'vocalists',
-      'genres',
-    ].includes(key)
+    overrides[key] = listFields.has(key)
       ? value === display(record?.effective[key as keyof MetadataFields])
         ? record?.effective[key as keyof MetadataFields]
         : splitMultiValue(value)
-      : ['track_number', 'disc_number', 'track_total', 'disc_total'].includes(key)
+      : numberFields.has(key)
         ? value.trim()
           ? Number(value)
           : null
-        : value.trim() || (['album', 'release_date', 'original_date'].includes(key) ? null : '');
+        : value.trim() ||
+          (['album', 'release_date', 'original_date', 'label', 'catalog_number'].includes(key)
+            ? null
+            : '');
   }
   function validate() {
     if (overridden.includes('title') && !values.title.trim()) {
@@ -502,33 +520,29 @@ export function MetadataEditor({
                             : t('metadataEditor.sourceFileTag')}
                         </span>
                       </span>
-                      {[
-                        'artists',
-                        'album_artists',
-                        'composers',
-                        'lyricists',
-                        'arrangers',
-                        'vocalists',
-                        'genres',
-                      ].includes(key) ? (
+                      {listFields.has(key) || key === 'description' ? (
                         <textarea
                           aria-label={getLabel(key)}
                           value={values[key] || ''}
-                          maxLength={10000}
+                          maxLength={key === 'description' ? 4096 : 10000}
                           rows={2}
                           onChange={(e) => {
                             setValues({ ...values, [key]: e.target.value });
                             setOverridden((keys) => [...new Set([...keys, key])]);
                           }}
-                          placeholder={t('metadataEditor.listInputPlaceholder')}
+                          placeholder={
+                            listFields.has(key)
+                              ? t('metadataEditor.listInputPlaceholder')
+                              : undefined
+                          }
                         />
                       ) : (
                         <input
                           aria-label={getLabel(key)}
-                          type={key.endsWith('number') || key.endsWith('total') ? 'number' : 'text'}
+                          type={numberFields.has(key) ? 'number' : 'text'}
                           min={1}
                           max={99999}
-                          maxLength={1000}
+                          maxLength={key === 'label' || key === 'catalog_number' ? 500 : 1000}
                           value={values[key] || ''}
                           onChange={(e) => {
                             setValues({ ...values, [key]: e.target.value });

@@ -55,15 +55,20 @@
 | 字段 | 单位/含义 | 运算 |
 | --- | --- | --- |
 | `title`, `album`, `artist`, `albumartist`, `filetype` | 原始标签/音频扩展名；艺人按多值标签分别匹配 | `is`, `isNot`, `contains`, `notContains`, `startsWith`, `endsWith` |
+| `tag`, `genre`, `lyricist`, `composer`, `arranger`, `vocalist` | 标签、流派和贡献者；分别匹配每个值 | `is`, `isNot`, `contains`, `notContains`, `startsWith`, `endsWith` |
+| `label` | 厂牌 | `is`, `isNot`, `contains`, `notContains`, `startsWith`, `endsWith` |
+| `releaseYear`, `originalYear` | 发行年份和原始发行年份；条件值为 1–9999 的整数 | `is`, `isNot`, `gt`, `lt`, `inTheRange` |
 | `loved` | 布尔收藏状态 | `is`, `isNot` |
 | `duration`, `playCount`, `listened` | 歌曲时长（秒）、有效播放次数、累计收听（秒） | `is`, `isNot`, `gt`, `lt`, `inTheRange` |
 | `lastPlayed`, `dateAdded`, `dateLoved` | 最近播放、首次入库、收藏时间；条件值为正整数天数 | `inTheLast`, `notInTheLast` |
+
+发行年份从日期的四位年份提取。缺失或格式无效的日期仅匹配年份的 `isNot`。
 
 `notInTheLast` 包含从未发生的事件。排序支持标题、歌曲艺人、专辑、歌曲时长、播放次数、累计收听以及三个日期字段，`order` 为 asc/desc，ID 作为稳定次序；`limit` 为 1–5000。每组 1–30 个条件、最多 50 个节点、嵌套最多 5 层。未知字段/运算或无效类型返回 422；文本通配符按字面转义，所有用户值参数化，无 eval、任意 SQL 或文件路径访问。
 
 每次读取按当前数据库重新筛选，无需定时任务。先应用规则、排序、总数限制，再在这个结果上搜索和分页。规则歌单不能手动增删或重排曲目；编辑规则后下次读取生效。已经开始播放的队列是快照，不随规则结果变化而打断播放。
 
-当前不包含流派、发行年份、评分、跳过次数、随机/每日混音、规则引用其他歌单、多字段排序或分享；不能读取的元数据不生成虚构值。
+当前不包含评分、跳过次数、随机/每日混音、规则引用其他歌单、多字段排序或分享；不能读取的元数据不生成虚构值。
 
 ## 收听统计
 
