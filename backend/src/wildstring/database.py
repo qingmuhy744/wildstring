@@ -6,6 +6,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX hosts
+    fcntl = None
+
 from wildstring.library.albums import album_key
 from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
 from wildstring.server_timing import TimedConnection, TimedReader, current_timing, measure_sqlite
@@ -429,9 +434,22 @@ class Database:
             else:
                 connection.close()
 
+    @contextmanager
+    def _initialize_lock(self) -> Iterator[None]:
+        if fcntl is None:
+            yield
+            return
+        lock_path = self.path.with_suffix(".init.lock")
+        with lock_path.open("a+b") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect(write=True, create=True) as connection:
+        with self._initialize_lock(), self.connect(write=True, create=True) as connection:
             current = connection.execute("PRAGMA user_version").fetchone()[0]
             if current < SCHEMA_VERSION:
                 self.close()

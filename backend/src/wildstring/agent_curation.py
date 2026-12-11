@@ -135,18 +135,19 @@ def check(service, actor, kind, payload):
     return selected, snapshot
 
 
-def apply(service, actor, connection, kind, payload):
+def apply(service, actor, connection, kind, payload, *, cover_plan=None):
     from wildstring.agent_common import validate
 
     actor.require("library:manage", admin=True)
     if kind == "cover":
-        return CoverSelections(service.providers).save_in_transaction(
-            connection, validate(CoverSelection, payload)
-        )
+        body = validate(CoverSelection, payload)
+        selections = CoverSelections(service.providers)
+        if cover_plan is not None:
+            return selections.persist_in_transaction(connection, body, *cover_plan)
+        return selections.save_in_transaction(connection, body)
     body = validate(MetadataBatch, payload)
     records(service, body, connection)  # Check the whole selection before writing any row.
-    cover_plan = None
-    if body.cover_draft_id:
+    if body.cover_draft_id and cover_plan is None:
         child = service.draft(actor, body.cover_draft_id, connection)
         if (
             child["kind"] != "cover"

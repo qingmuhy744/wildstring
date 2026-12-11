@@ -163,7 +163,14 @@ def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[d
         "FROM track_lyrics WHERE track_id=?",
         (track_id,),
     ).fetchone()
-    result = apply_fn(service, actor, connection, "lyrics", payload)
+    result = apply_fn(
+        service,
+        actor,
+        connection,
+        "lyrics",
+        payload,
+        observed_versions={track_id: file_version},
+    )
     snapshot = {
         "kind": "lyrics",
         "track_id": track_id,
@@ -192,6 +199,7 @@ def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> t
         raise HTTPException(404, "lyric_scan_not_found")
     editor = LyricsEditor(repo)
     pre_snaps: list[dict] = []
+    observed_versions: dict[str, str] = {}
     for item in body.items:
         row = connection.execute(
             "SELECT i.track_id FROM lyric_scan_items i JOIN tracks t ON t.id=i.track_id "
@@ -201,7 +209,9 @@ def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> t
         if row is None:
             raise HTTPException(404, "lyric_scan_item_not_found")
         track_id = row["track_id"]
-        _, file_version = editor.observed(track_id)
+        if track_id not in observed_versions:
+            _, observed_versions[track_id] = editor.observed(track_id)
+        file_version = observed_versions[track_id]
         previous = connection.execute(
             "SELECT version, text, selected_candidate, portable_bundle "
             "FROM track_lyrics WHERE track_id=?",
@@ -219,7 +229,14 @@ def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> t
                 "file_version": file_version,
             }
         )
-    result = apply_fn(service, actor, connection, "lyrics_batch", payload)
+    result = apply_fn(
+        service,
+        actor,
+        connection,
+        "lyrics_batch",
+        payload,
+        observed_versions=observed_versions,
+    )
     versions = result["versions"]
     for snap in pre_snaps:
         snap["applied_version"] = versions[snap["track_id"]]
@@ -254,6 +271,7 @@ def _capture_cover_targets(
     metadata_items_ids: frozenset[str] = frozenset(),
 ) -> list[dict]:
     snapshots = []
+    ensured_files: set[str] = set()
     for target in targets:
         row = connection.execute(
             "SELECT t.path, t.has_cover, m.version, a.filename, a.source_url, a.mode "
@@ -264,8 +282,10 @@ def _capture_cover_targets(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "track_not_found")
-        if row["filename"] is not None:
-            _ensure_cover_blob(repo, selections, row["path"], row["filename"])
+        filename = row["filename"]
+        if filename is not None and filename not in ensured_files:
+            _ensure_cover_blob(repo, selections, row["path"], filename)
+            ensured_files.add(filename)
         snapshots.append(
             {
                 "track_id": target.track_id,
@@ -290,9 +310,11 @@ def apply_curation(
     library_id = repo.library_id()
     if kind == "cover":
         body = validate(CoverSelection, payload)
-        _, targets = selections.validate_in_transaction(connection, body)
-        cover_targets = _capture_cover_targets(connection, repo, selections, library_id, targets)
-        result = apply_fn(service, actor, connection, kind, payload)
+        cover_plan = selections.validate_in_transaction(connection, body)
+        cover_targets = _capture_cover_targets(
+            connection, repo, selections, library_id, cover_plan[1]
+        )
+        result = apply_fn(service, actor, connection, kind, payload, cover_plan=cover_plan)
         return result, {"kind": "cover", "targets": cover_targets}
     body = validate(MetadataBatch, payload)
     item_snaps = []
@@ -312,6 +334,7 @@ def apply_curation(
             }
         )
     cover_snap = None
+    cover_plan = None
     if body.cover_draft_id:
         child = service.draft(actor, body.cover_draft_id, connection)
         if (
@@ -321,13 +344,13 @@ def apply_curation(
             or child["payload"] != body.cover_snapshot.model_dump(exclude_unset=True)
         ):
             raise HTTPException(409, "cover_candidate_changed")
-        _, targets = selections.validate_in_transaction(connection, body.cover_snapshot)
+        cover_plan = selections.validate_in_transaction(connection, body.cover_snapshot)
         cover_targets = _capture_cover_targets(
             connection,
             repo,
             selections,
             library_id,
-            targets,
+            cover_plan[1],
             metadata_items_ids=frozenset(item.track_id for item in body.items),
         )
         cover_snap = {
@@ -335,7 +358,7 @@ def apply_curation(
             "cover_draft_version": child["version"],
             "targets": cover_targets,
         }
-    result = apply_fn(service, actor, connection, kind, payload)
+    result = apply_fn(service, actor, connection, kind, payload, cover_plan=cover_plan)
     return result, {"kind": "metadata_batch", "items": item_snaps, "cover": cover_snap}
 
 
@@ -375,9 +398,12 @@ def _validate_cover_targets(
     conflicts: list[dict],
 ) -> dict[str, int]:
     physical_versions: dict[str, int] = {}
+    verified_files: set[str] = set()
     for target in targets:
-        if target["had_choice"]:
-            selections.image(target["filename"])
+        filename = target["filename"]
+        if target["had_choice"] and filename not in verified_files:
+            selections.image(filename)
+            verified_files.add(filename)
         row = connection.execute(
             "SELECT t.status, m.version FROM tracks t JOIN track_metadata m ON m.track_id=t.id "
             "WHERE t.id=? AND t.library_id=?",

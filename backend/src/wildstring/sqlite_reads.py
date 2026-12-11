@@ -41,14 +41,17 @@ class Reader(ConnectionWithCursor):
             self.rollback()
 
     def setting(self, statement: str):
+        return self.cached(("setting", statement), lambda: self.execute(statement).fetchone())
+
+    def cached(self, key, loader):
         # data_version is comparable only within one SQLite connection.
         version = self.execute("PRAGMA data_version").fetchone()[0]
         if self.settings_version != version:
             self.settings_rows = {}
             self.settings_version = version
-        if statement not in self.settings_rows:
-            self.settings_rows[statement] = self.execute(statement).fetchone()
-        return self.settings_rows[statement]
+        if key not in self.settings_rows:
+            self.settings_rows[key] = loader()
+        return self.settings_rows[key]
 
 
 class ReadPool:
