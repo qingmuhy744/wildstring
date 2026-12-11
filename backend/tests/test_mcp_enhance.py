@@ -796,7 +796,9 @@ def test_playlist_patch_draft_preserves_hidden_tracks_and_reverts(
                 },
             )
             assert patched["status"] == "applied"
-            assert patched["before"] == {
+            assert "payload" not in patched and "before" not in patched
+            full_patched = result(scoped, stoken, "get_draft", {"draft_id": patched["id"]})
+            assert full_patched["before"] == {
                 "name": "Before Mix",
                 "track_count": 2,
                 "operation": "patch",
@@ -1097,10 +1099,15 @@ def test_cover_reuse_same_album_preview_apply_and_revert(
         )
         assert draft["status"] == "pending"
         assert draft["preview_digest"]
-        assert draft["before"]["provider"] == "album_track"
-        assert draft["before"]["source_url"] is None
-        assert draft["before"]["source_track_id"] == r1["id"]
-        assert [item["track_id"] for item in draft["before"]["items"]] == [r2["id"], r3["id"]]
+        assert "payload" not in draft and "before" not in draft
+        full_draft = result(api, token, "get_draft", {"draft_id": draft["id"]})
+        assert full_draft["before"]["provider"] == "album_track"
+        assert full_draft["before"]["source_url"] is None
+        assert full_draft["before"]["source_track_id"] == r1["id"]
+        assert [item["track_id"] for item in full_draft["before"]["items"]] == [
+            r2["id"],
+            r3["id"],
+        ]
         preview = api.get(BASE + f"/drafts/{draft['id']}/cover-preview", headers=HEADERS)
         assert preview.status_code == 200 and preview.headers["content-type"] == "image/jpeg"
 
@@ -1247,7 +1254,9 @@ def test_list_drafts_summary_compacts_batch_results_and_preserves_details(
                 },
             )
             assert meta_draft["status"] == "applied"
-            assert meta_draft["result"]["track_ids"] == [t1["id"], t2["id"]]
+            assert meta_draft["result"]["track_count"] == 2
+            assert "track_ids" not in meta_draft["result"]
+            assert "payload" not in meta_draft and "before" not in meta_draft
 
             src = next(t for t in tracks if t["title"] == "batch-cover-1.flac")
             dst = next(t for t in tracks if t["title"] == "batch-cover-2.flac")
@@ -1389,3 +1398,669 @@ def test_draft_result_summary_unit_matrix():
         {"item_id": "i1", "version": 2, "state": "approved", "application_mode": "manual"},
     ):
         assert Core.draft_result_summary(passthrough) == passthrough
+
+
+def test_draft_write_tools_return_compact_summary_by_default_and_preserve_opt_out(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    from test_bookshelf import create_library
+    from test_multiple_libraries import HEADERS as MULTI_HEADERS
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    music(settings, "summary-1.flac", ["Band"], ["Band"], album="Summary Album", number=1)
+    music(settings, "summary-2.flac", ["Band"], ["Band"], album="Summary Album", number=2)
+    scan_library(settings)
+
+    book_src = tmp_path / "book-source" / "Novel"
+    book_src.mkdir(parents=True)
+    fixture_mp3 = Path(__file__).parents[2] / "tests/fixtures/audio/playback.mp3"
+    shutil.copyfile(fixture_mp3, book_src / "01.mp3")
+
+    with authenticated_client(settings) as api:
+        token = create_token(
+            api,
+            ["library:read", "library:manage", "personal:read", "drafts:write", "drafts:apply"],
+        )
+        bearer = token["Authorization"][7:]
+        tracks = result(api, token, "search_tracks", {"limit": 10})["items"]
+        t1, t2 = tracks[0], tracks[1]
+
+        # 1. Pending create_draft via /mcp defaults to compact summary (omits payload/before/evidence, keeps preview_digest).
+        pending_rpc = rpc(
+            api,
+            bearer,
+            "tools/call",
+            {
+                "name": "create_draft",
+                "arguments": {
+                    "kind": "metadata_batch",
+                    "title": "Compact pending draft",
+                    "evidence": [{"source": "MusicBrainz", "summary": "Verified release date"}],
+                    "payload": {
+                        "items": [
+                            {
+                                "track_id": t1["id"],
+                                "metadata_version": 1,
+                                "overrides": {"release_date": "2020-01-01"},
+                            },
+                            {
+                                "track_id": t2["id"],
+                                "metadata_version": 1,
+                                "overrides": {"release_date": "2020-01-01"},
+                            },
+                        ]
+                    },
+                },
+            },
+        ).json()["result"]
+        assert not pending_rpc.get("isError")
+        compact_pending = pending_rpc["structuredContent"]["result"]
+        assert compact_pending["status"] == "pending"
+        assert compact_pending["preview_digest"]
+        assert "payload" not in compact_pending
+        assert "before" not in compact_pending
+        assert "evidence" not in compact_pending
+        assert len(json.dumps(compact_pending, ensure_ascii=False)) < 600
+
+        # Non-boolean summary is rejected cleanly (422).
+        assert (
+            tool(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "playlist",
+                    "title": "Bad summary",
+                    "summary": "true",
+                    "payload": {"name": "Bad", "track_ids": [t1["id"]]},
+                },
+            ).status_code
+            == 422
+        )
+
+        # reject_draft compact default vs summary=False
+        rejected_compact = result(
+            api,
+            token,
+            "reject_draft",
+            {"draft_id": compact_pending["id"], "version": compact_pending["version"]},
+        )
+        assert rejected_compact["status"] == "rejected"
+        assert "payload" not in rejected_compact and "before" not in rejected_compact
+
+        pending_full = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata",
+                "title": "Full opt-out metadata",
+                "evidence": [{"source": "User", "summary": "Manual note"}],
+                "summary": False,
+                "payload": {
+                    "track_id": t1["id"],
+                    "metadata_version": 1,
+                    "overrides": {"genres": ["Pop"]},
+                },
+            },
+        )
+        assert pending_full["payload"]["track_id"] == t1["id"]
+        assert pending_full["before"]["title"] == t1["title"]
+        assert pending_full["evidence"][0]["source"] == "User"
+
+        rejected_full = result(
+            api,
+            token,
+            "reject_draft",
+            {
+                "draft_id": pending_full["id"],
+                "version": pending_full["version"],
+                "summary": False,
+            },
+        )
+        assert rejected_full["status"] == "rejected"
+        assert rejected_full["payload"]["track_id"] == t1["id"]
+        assert rejected_full["before"]["title"] == t1["title"]
+
+        # REST POST /drafts remains unchanged and returns full payload + before.
+        rest_created = api.post(
+            BASE + "/drafts",
+            headers=HEADERS,
+            json={
+                "kind": "playlist",
+                "title": "REST playlist",
+                "payload": {"name": "REST Mix", "track_ids": [t1["id"]]},
+            },
+        )
+        assert rest_created.status_code == 200
+        rest_draft = rest_created.json()
+        assert rest_draft["payload"]["name"] == "REST Mix"
+        assert rest_draft["before"] == {}
+
+        # apply_draft compact default + idempotent replay vs summary=False
+        assert (
+            api.post(
+                BASE + f"/drafts/{rest_draft['id']}/approve",
+                headers=HEADERS,
+                json={"version": rest_draft["version"]},
+            ).status_code
+            == 200
+        )
+        apply_args = {
+            "draft_id": rest_draft["id"],
+            "version": rest_draft["version"],
+            "idempotency_key": "apply-summary-check",
+        }
+        applied_compact = result(api, token, "apply_draft", apply_args)
+        assert applied_compact["status"] == "applied"
+        assert "payload" not in applied_compact and "before" not in applied_compact
+        assert result(api, token, "apply_draft", apply_args) == applied_compact
+        applied_full = result(api, token, "apply_draft", apply_args | {"summary": False})
+        assert applied_full["payload"]["name"] == "REST Mix"
+        assert applied_full["before"] == {}
+
+        # Auto-applied metadata_batch -> compact summary -> revert_draft compact vs summary=False
+        assert (
+            api.put(
+                BASE + "/application-policy",
+                headers=HEADERS,
+                json={"mode": "automatic", "kinds": ["metadata_batch"], "version": 1},
+            ).status_code
+            == 200
+        )
+        auto_batch = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata_batch",
+                "title": "Auto compact batch",
+                "payload": {
+                    "items": [
+                        {
+                            "track_id": t1["id"],
+                            "metadata_version": 1,
+                            "overrides": {"tags": ["经典"]},
+                        },
+                        {
+                            "track_id": t2["id"],
+                            "metadata_version": 1,
+                            "overrides": {"tags": ["经典"]},
+                        },
+                    ]
+                },
+            },
+        )
+        assert auto_batch["status"] == "applied"
+        assert auto_batch["revertible"] is True
+        assert "payload" not in auto_batch and "before" not in auto_batch
+        assert auto_batch["result"]["track_count"] == 2
+        assert "track_ids" not in auto_batch["result"]
+        assert "metadata_versions" not in auto_batch["result"]
+
+        reverted_compact = result(
+            api,
+            token,
+            "revert_draft",
+            {"draft_id": auto_batch["id"], "version": auto_batch["version"]},
+        )
+        assert reverted_compact["status"] == "reverted"
+        assert "payload" not in reverted_compact and "before" not in reverted_compact
+
+        # Verify summary=False on revert_draft returns full details too.
+        auto_meta2 = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata_batch",
+                "title": "Second batch for revert full",
+                "payload": {
+                    "items": [
+                        {
+                            "track_id": t1["id"],
+                            "metadata_version": 3,
+                            "overrides": {"tags": ["怀旧"]},
+                        }
+                    ]
+                },
+            },
+        )
+        reverted_full = result(
+            api,
+            token,
+            "revert_draft",
+            {
+                "draft_id": auto_meta2["id"],
+                "version": auto_meta2["version"],
+                "summary": False,
+            },
+        )
+        assert reverted_full["status"] == "reverted"
+        assert reverted_full["payload"]["items"][0]["track_id"] == t1["id"]
+
+        # Book curation early branch in execute_tool: summary=True default vs summary=False vs invalid.
+        lib = create_library(api, "Compact Book Shelf", source_roots=[str(book_src.parent)])
+        assert (
+            api.post(f"/api/v1/book-libraries/{lib['id']}/scan", headers=MULTI_HEADERS).status_code
+            == 200
+        )
+        book = api.get("/api/v1/books").json()["items"][0]
+        detail = result(api, token, "get_book_detail", {"book_id": book["id"]})
+        assert (
+            tool(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "book_curation",
+                    "title": "Invalid book summary",
+                    "summary": 1,
+                    "payload": {
+                        "book_id": book["id"],
+                        "state_digest": detail["state_digest"],
+                        "metadata": {"series_name": "Series A"},
+                    },
+                },
+            ).status_code
+            == 422
+        )
+        book_compact = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "book_curation",
+                "title": "Compact book draft",
+                "payload": {
+                    "book_id": book["id"],
+                    "state_digest": detail["state_digest"],
+                    "metadata": {"series_name": "Series A"},
+                },
+            },
+        )
+        assert book_compact["status"] == "pending"
+        assert book_compact["preview_digest"]
+        assert "payload" not in book_compact and "before" not in book_compact
+
+        book_full = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "book_curation",
+                "title": "Full book draft",
+                "summary": False,
+                "payload": {
+                    "book_id": book["id"],
+                    "state_digest": detail["state_digest"],
+                    "metadata": {"series_name": "Series B"},
+                },
+            },
+        )
+        assert book_full["payload"]["metadata"]["series_name"] == "Series B"
+        assert "metadata" in book_full["before"]
+
+
+def test_metadata_batch_shared_overrides_expansion_precedence_and_revert(
+    settings, authenticated_client, monkeypatch
+):
+    from wildstring.library.scope import library_context
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    lib_id = seed_test_music_library(settings, default_access=False, with_source=True)
+    music(settings, "shared-1.flac", ["许嵩"], ["许嵩"], album="自定义专辑", number=1)
+    music(settings, "shared-2.flac", ["许嵩"], ["许嵩"], album="自定义专辑", number=2)
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        bearer = token["Authorization"][7:]
+        tracks = result(api, token, "search_tracks", {"limit": 10})["items"]
+        t1 = next(t for t in tracks if t["title"] == "shared-1.flac")
+        t2 = next(t for t in tracks if t["title"] == "shared-2.flac")
+        album_id = t1["album_id"]
+
+        # Release lock still guards ALBUM_FIELDS supplied via shared_overrides.
+        result(
+            api,
+            token,
+            "set_album_release_lock",
+            {
+                "album_id": album_id,
+                "provider": "musicbrainz",
+                "release_id": "rel-shared-1",
+            },
+        )
+        locked = tool(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "metadata_batch",
+                "title": "Blocked by lock",
+                "payload": {
+                    "items": [{"track_id": t1["id"], "metadata_version": 1}],
+                    "shared_overrides": {"release_date": "2010-05-01"},
+                },
+            },
+        )
+        assert (
+            locked.status_code == 409
+            and locked.json()["detail"] == "album_release_lock_requires_source"
+        )
+        result(api, token, "clear_album_release_lock", {"album_id": album_id, "version": 1})
+
+        # Empty shared_overrides or omitted overrides without shared_overrides fail cleanly.
+        assert (
+            tool(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata_batch",
+                    "title": "Empty shared",
+                    "payload": {
+                        "items": [{"track_id": t1["id"], "metadata_version": 1}],
+                        "shared_overrides": {},
+                    },
+                },
+            ).status_code
+            == 422
+        )
+        assert (
+            tool(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata_batch",
+                    "title": "No overrides",
+                    "payload": {
+                        "items": [{"track_id": t1["id"], "metadata_version": 1}],
+                    },
+                },
+            ).status_code
+            == 422
+        )
+
+        # Automatic mode applies shared_overrides + per-item precedence canonically via /mcp.
+        assert (
+            api.put(
+                BASE + "/application-policy",
+                headers=HEADERS,
+                json={"mode": "automatic", "kinds": ["metadata_batch"], "version": 1},
+            ).status_code
+            == 200
+        )
+        rpc_resp = rpc(
+            api,
+            bearer,
+            "tools/call",
+            {
+                "name": "create_draft",
+                "arguments": {
+                    "kind": "metadata_batch",
+                    "title": "Shared genre and tags",
+                    "payload": {
+                        "album_ids": [album_id],
+                        "shared_overrides": {
+                            "genres": ["中国风", "华语流行"],
+                            "tags": ["古风", "伤感"],
+                        },
+                        "items": [
+                            {"track_id": t1["id"], "metadata_version": 1},
+                            {
+                                "track_id": t2["id"],
+                                "metadata_version": 1,
+                                "overrides": {
+                                    "tags": ["古风", "代表作"],
+                                    "release_date": "2010-05-01",
+                                },
+                            },
+                        ],
+                    },
+                },
+            },
+        ).json()["result"]
+        assert not rpc_resp.get("isError")
+        created = rpc_resp["structuredContent"]["result"]
+        assert created["status"] == "applied"
+        assert created["revertible"] is True
+        assert created["result"]["track_count"] == 2
+        assert "payload" not in created and "before" not in created
+
+        # Canonical payload stored in DB has expanded per-item overrides and no shared_overrides.
+        full_draft = result(api, token, "get_draft", {"draft_id": created["id"]})
+        assert "shared_overrides" not in full_draft["payload"]
+        assert full_draft["payload"]["album_ids"] == [album_id]
+        by_track = {item["track_id"]: item["overrides"] for item in full_draft["payload"]["items"]}
+        assert by_track[t1["id"]] == {
+            "genres": ["中国风", "华语流行"],
+            "tags": ["古风", "伤感"],
+        }
+        assert by_track[t2["id"]] == {
+            "genres": ["中国风", "华语流行"],
+            "tags": ["古风", "代表作"],
+            "release_date": "2010-05-01",
+        }
+
+        with library_context("admin", lib_id):
+            d1 = result(api, token, "get_track", {"track_id": t1["id"]})
+            d2 = result(api, token, "get_track", {"track_id": t2["id"]})
+            assert d1["metadata"]["effective"]["genres"] == ["中国风", "华语流行"]
+            assert d1["metadata"]["effective"]["tags"] == ["古风", "伤感"]
+            assert d2["metadata"]["effective"]["tags"] == ["古风", "代表作"]
+            assert d2["metadata"]["effective"]["release_date"] == "2010-05-01"
+
+        # Atomic revert restores both tracks cleanly.
+        reverted = result(
+            api,
+            token,
+            "revert_draft",
+            {"draft_id": created["id"], "version": created["version"]},
+        )
+        assert reverted["status"] == "reverted"
+        with library_context("admin", lib_id):
+            r1 = result(api, token, "get_track", {"track_id": t1["id"]})
+            r2 = result(api, token, "get_track", {"track_id": t2["id"]})
+            assert r1["metadata"]["effective"]["genres"] == []
+            assert r1["metadata"]["effective"]["tags"] == []
+            assert r2["metadata"]["effective"]["tags"] == []
+            assert r2["metadata"]["effective"]["release_date"] is None
+
+
+def test_list_metadata_values_counts_filter_and_library_isolation(
+    settings, authenticated_client, monkeypatch, tmp_path
+):
+    from test_multiple_libraries import listener
+
+    from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
+    from wildstring.library.scope import library_context
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+
+    lib1_id = seed_test_music_library(
+        settings, name="Primary Music", default_access=False, with_source=True
+    )
+    music(settings, "vocab-1.flac", ["许嵩"], ["许嵩"], album="V1", number=1)
+    music(settings, "vocab-2.flac", ["周杰伦"], ["周杰伦"], album="V2", number=1)
+    music(settings, "vocab-missing.flac", ["摇滚乐队"], ["摇滚乐队"], album="V3", number=1)
+    scan_library(settings)
+
+    src2 = tmp_path / "lib2-source"
+    src2.mkdir(parents=True)
+
+    with authenticated_client(settings) as api:
+        admin_token = create_token(api, ["library:read", "library:manage"])
+        lib2_resp = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Jazz Vault", "source_roots": [str(src2)]},
+        )
+        assert lib2_resp.status_code == 201, lib2_resp.text
+        lib2 = lib2_resp.json()
+        lib2_settings = settings.model_copy(update={"library_dir": Path(lib2["managed_root"])})
+        music(lib2_settings, "jazz.flac", ["Miles"], ["Miles"], album="Kind", number=1)
+        scan_library(lib2_settings)
+
+        service = api.app.state.agent_platform
+        with library_context("admin", lib1_id):
+            lib1_repo = service.repository.for_user("admin")
+            t_rows = {t["title"]: t for t in lib1_repo.tracks(limit=20)["items"]}
+            editor = MetadataEditor(lib1_repo)
+            editor.save(
+                t_rows["vocab-1.flac"]["id"],
+                MetadataUpdate(
+                    version=1,
+                    overrides=Overrides(
+                        genres=["中国风", "华语流行"],
+                        tags=["古风", "伤感"],
+                        composers=["许嵩"],
+                        lyricists=["许嵩"],
+                        label="海蝶音乐",
+                        release_date="2009-01-10",
+                    ),
+                ),
+            )
+            editor.save(
+                t_rows["vocab-2.flac"]["id"],
+                MetadataUpdate(
+                    version=1,
+                    overrides=Overrides(
+                        genres=["中国风"],
+                        tags=["伤感", "代表作"],
+                        composers=["周杰伦"],
+                        lyricists=["方文山"],
+                        label="杰威尔",
+                        release_date="2008-10-15",
+                    ),
+                ),
+            )
+            editor.save(
+                t_rows["vocab-missing.flac"]["id"],
+                MetadataUpdate(
+                    version=1,
+                    overrides=Overrides(genres=["摇滚"], tags=["现场"], label="HiddenLabel"),
+                ),
+            )
+            with service.database.connect(write=True) as db:
+                db.execute(
+                    "UPDATE tracks SET status='missing' WHERE id=?",
+                    (t_rows["vocab-missing.flac"]["id"],),
+                )
+
+        with library_context("admin", lib2["id"]):
+            lib2_repo = service.repository.for_user("admin")
+            t_jazz = lib2_repo.tracks(limit=10)["items"][0]
+            MetadataEditor(lib2_repo).save(
+                t_jazz["id"],
+                MetadataUpdate(
+                    version=1,
+                    overrides=Overrides(
+                        genres=["爵士"],
+                        tags=["深夜"],
+                        label="Blue Note",
+                        release_date="1959-08-17",
+                    ),
+                ),
+            )
+
+        # Listener has access only to lib1, plus read-only scope (not admin).
+        other, listener_id = listener(api, [lib1_id])
+        try:
+            listener_token = create_token(other, ["library:read"])
+
+            default_res = result(
+                other, listener_token, "list_metadata_values", {"library_id": lib1_id}
+            )
+            assert default_res["library_id"] == lib1_id
+            assert default_res["tracks_total"] == 2
+            assert default_res["fields"]["genres"] == {
+                "items": [{"value": "中国风", "count": 2}, {"value": "华语流行", "count": 1}],
+                "total_distinct": 2,
+                "tracks_with_value": 2,
+                "truncated": False,
+            }
+            assert default_res["fields"]["tags"] == {
+                "items": [
+                    {"value": "伤感", "count": 2},
+                    {"value": "代表作", "count": 1},
+                    {"value": "古风", "count": 1},
+                ],
+                "total_distinct": 3,
+                "tracks_with_value": 2,
+                "truncated": False,
+            }
+
+            # Filter q narrows items + total_distinct while tracks_with_value stays accurate.
+            filtered = result(
+                other,
+                listener_token,
+                "list_metadata_values",
+                {"library_id": lib1_id, "q": "风"},
+            )
+            assert filtered["fields"]["genres"]["items"] == [{"value": "中国风", "count": 2}]
+            assert filtered["fields"]["genres"]["total_distinct"] == 1
+            assert filtered["fields"]["genres"]["tracks_with_value"] == 2
+            assert filtered["fields"]["tags"]["items"] == [{"value": "古风", "count": 1}]
+
+            # Credit, label, release_year fields + limit truncation.
+            rich = result(
+                other,
+                listener_token,
+                "list_metadata_values",
+                {
+                    "library_id": lib1_id,
+                    "fields": ["composers", "lyricists", "arrangers", "label", "release_year"],
+                    "limit": 1,
+                },
+            )
+            assert rich["fields"]["composers"]["total_distinct"] == 2
+            assert len(rich["fields"]["composers"]["items"]) == 1
+            assert rich["fields"]["composers"]["truncated"] is True
+            assert rich["fields"]["arrangers"] == {
+                "items": [],
+                "total_distinct": 0,
+                "tracks_with_value": 0,
+                "truncated": False,
+            }
+            assert rich["fields"]["label"]["tracks_with_value"] == 2
+            assert rich["fields"]["release_year"]["total_distinct"] == 2
+
+            # Listener cannot query ungranted lib2 (masked as 404); admin can query lib2 cleanly.
+            assert (
+                tool(
+                    other,
+                    listener_token,
+                    "list_metadata_values",
+                    {"library_id": lib2["id"]},
+                ).status_code
+                == 404
+            )
+            lib2_res = result(api, admin_token, "list_metadata_values", {"library_id": lib2["id"]})
+            assert lib2_res["tracks_total"] == 1
+            assert lib2_res["fields"]["genres"]["items"] == [{"value": "爵士", "count": 1}]
+            assert lib2_res["fields"]["tags"]["items"] == [{"value": "深夜", "count": 1}]
+
+            # Zero-library user returns explicit empty payload cleanly.
+            assert (
+                api.put(
+                    f"/api/v1/libraries/access/{listener_id}",
+                    headers=HEADERS,
+                    json={"version": 1, "library_ids": []},
+                ).status_code
+                == 200
+            )
+            empty_res = result(other, listener_token, "list_metadata_values", {})
+            assert empty_res["library_id"] is None
+            assert empty_res["tracks_total"] == 0
+            assert empty_res["fields"]["genres"]["items"] == []
+        finally:
+            other.close()

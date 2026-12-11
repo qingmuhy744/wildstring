@@ -815,6 +815,26 @@ class Core:
         return summary
 
     @staticmethod
+    def draft_tool_summary(draft: dict) -> dict:
+        summary = {
+            "id": draft["id"],
+            "kind": draft["kind"],
+            "title": draft["title"],
+            "status": draft["status"],
+            "version": draft["version"],
+            "approved_version": draft.get("approved_version"),
+            "created_at": draft["created_at"],
+            "updated_at": draft["updated_at"],
+            "trace_id": draft["trace_id"],
+            "result": Core.draft_result_summary(draft.get("result")),
+            "revertible": bool(draft.get("revertible", False)),
+            "reverted_at": draft.get("reverted_at"),
+        }
+        if "preview_digest" in draft:
+            summary["preview_digest"] = draft["preview_digest"]
+        return summary
+
+    @staticmethod
     def draft_summary(row):
         keys = set(row.keys())
         has_snapshot = (
@@ -1297,7 +1317,12 @@ class Core:
         if name in BOOK_TOOLS:
             return agent_book_curation.execute(self, actor, name, arguments)
         if name == "create_draft" and arguments.get("kind") in BOOK_DRAFTS:
-            return self.create_draft(actor, validate(DraftCreate, arguments))
+            summary = arguments.get("summary", True)
+            if not isinstance(summary, bool):
+                raise HTTPException(422, "agent_invalid_input")
+            draft_args = {k: v for k, v in arguments.items() if k != "summary"}
+            created = self.create_draft(actor, validate(DraftCreate, draft_args))
+            return self.draft_tool_summary(created) if summary else created
         scoped_arguments = dict(arguments)
         library_id = scoped_arguments.pop("library_id", None)
         if library_id is not None and (
@@ -1472,18 +1497,25 @@ class Core:
                 raise HTTPException(422, "agent_invalid_input")
             return self.application_policy(actor)
         if name == "create_draft":
-            return self.create_draft(actor, validate(DraftCreate, arguments))
+            summary = arguments.get("summary", True)
+            draft_args = {k: v for k, v in arguments.items() if k != "summary"}
+            created = self.create_draft(actor, validate(DraftCreate, draft_args))
+            return self.draft_tool_summary(created) if summary else created
         if name == "get_draft":
             return self.draft(actor, arguments.get("draft_id"))
         if name == "apply_draft":
             from wildstring.agent_models import Apply
 
             identity = arguments["draft_id"]
-            return self.apply_draft(
+            summary = arguments.get("summary", True)
+            applied = self.apply_draft(
                 actor,
                 identity,
-                validate(Apply, {k: v for k, v in arguments.items() if k != "draft_id"}),
+                validate(
+                    Apply, {k: v for k, v in arguments.items() if k not in {"draft_id", "summary"}}
+                ),
             )
+            return self.draft_tool_summary(applied) if summary else applied
         if name == "submit_inspection":
             from wildstring.agent_models import Inspection
 

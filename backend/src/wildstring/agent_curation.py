@@ -4,11 +4,45 @@ import json
 
 from fastapi import HTTPException
 
-from wildstring.agent_curation_models import MetadataBatch
+from wildstring.agent_curation_models import MetadataBatch, MetadataItem
 from wildstring.agent_sources import evidence_url
 from wildstring.library.artwork import CoverSelection, CoverSelections
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
 from wildstring.library.repository import now
+
+
+def _resolve_batch(body: MetadataBatch) -> MetadataBatch:
+    from wildstring.agent_common import validate
+
+    if body.shared_overrides is not None and not body.shared_overrides.model_fields_set:
+        raise HTTPException(422, "empty_metadata_changes")
+    shared = (
+        body.shared_overrides.model_dump(exclude_unset=True)
+        if body.shared_overrides is not None
+        else {}
+    )
+    resolved_items = []
+    for item in body.items:
+        own = item.overrides.model_dump(exclude_unset=True) if item.overrides is not None else {}
+        merged = shared | own
+        if not merged:
+            raise HTTPException(422, "empty_metadata_changes")
+        merged_overrides = validate(Overrides, merged)
+        item_kwargs: dict[str, object] = {
+            "track_id": item.track_id,
+            "metadata_version": item.metadata_version,
+            "overrides": merged_overrides,
+        }
+        if "source_suggestion_id" in item.model_fields_set:
+            item_kwargs["source_suggestion_id"] = item.source_suggestion_id
+        if "source_digest" in item.model_fields_set:
+            item_kwargs["source_digest"] = item.source_digest
+        resolved_items.append(MetadataItem(**item_kwargs))
+    batch_kwargs: dict[str, object] = {"items": resolved_items}
+    for field_name in ("cover_draft_id", "cover_snapshot", "album_ids"):
+        if field_name in body.model_fields_set:
+            batch_kwargs[field_name] = getattr(body, field_name)
+    return MetadataBatch(**batch_kwargs)
 
 
 def records(service, body, connection):
@@ -111,10 +145,10 @@ def check(service, actor, kind, payload):
         )
         before["source_url"] = evidence_url(before["source_url"])
         return selected, before
-    body = validate(MetadataBatch, payload)
+    body = _resolve_batch(validate(MetadataBatch, payload))
     with service.database.connect() as connection:
         before = records(service, body, connection)
-    selected = body.model_dump(exclude_unset=True)
+    selected = body.model_dump(exclude_unset=True, exclude={"shared_overrides"})
     snapshot = {"items": before, "count": len(before)}
     if body.cover_draft_id:
         cover = service.draft(actor, body.cover_draft_id)
@@ -145,7 +179,7 @@ def apply(service, actor, connection, kind, payload, *, cover_plan=None):
         if cover_plan is not None:
             return selections.persist_in_transaction(connection, body, *cover_plan)
         return selections.save_in_transaction(connection, body)
-    body = validate(MetadataBatch, payload)
+    body = _resolve_batch(validate(MetadataBatch, payload))
     records(service, body, connection)  # Check the whole selection before writing any row.
     if body.cover_draft_id and cover_plan is None:
         child = service.draft(actor, body.cover_draft_id, connection)
