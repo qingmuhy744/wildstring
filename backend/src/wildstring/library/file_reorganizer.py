@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import sqlite3
 from contextlib import suppress
 from pathlib import Path
 
@@ -131,6 +132,14 @@ def reorganize_track_file(repository, track_id: str):
             old_rel = Path(current_path)
             new_rel = Path(suggested_path)
 
+            with repository.database.connect() as connection:
+                occupied = connection.execute(
+                    "SELECT id FROM tracks WHERE library_id=? AND path=? AND id!=?",
+                    (repository.library_id(), suggested_path, track_id),
+                ).fetchone()
+            if occupied is not None:
+                raise HTTPException(409, "destination_file_exists")
+
             try:
                 with open_source(root, old_rel):
                     pass
@@ -157,22 +166,33 @@ def reorganize_track_file(repository, track_id: str):
                             _replace_entry(root, sidecar_old, sidecar_new)
                             moved_sidecars.append((sidecar_old.as_posix(), sidecar_new.as_posix()))
 
-            with repository.database.connect(write=True) as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                connection.execute(
-                    "UPDATE tracks SET path=?, mtime_ns=? WHERE id=? AND library_id=?",
-                    (suggested_path, new_mtime_ns, track_id, repository.library_id()),
-                )
-                apply_effective(connection, track_id)
-                connection.execute(
-                    "UPDATE imported_files SET target_path=? WHERE target_root=? AND target_path=?",
-                    (suggested_path, str(root), current_path),
-                )
-                for old_sc, new_sc in moved_sidecars:
+            try:
+                with repository.database.connect(write=True) as connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    connection.execute(
+                        "UPDATE tracks SET path=?, mtime_ns=? WHERE id=? AND library_id=?",
+                        (suggested_path, new_mtime_ns, track_id, repository.library_id()),
+                    )
+                    apply_effective(connection, track_id)
                     connection.execute(
                         "UPDATE imported_files SET target_path=? WHERE target_root=? AND target_path=?",
-                        (new_sc, str(root), old_sc),
+                        (suggested_path, str(root), current_path),
                     )
+                    for old_sc, new_sc in moved_sidecars:
+                        connection.execute(
+                            "UPDATE imported_files SET target_path=? WHERE target_root=? AND target_path=?",
+                            (new_sc, str(root), old_sc),
+                        )
+            except Exception as error:
+                for old_sc, new_sc in reversed(moved_sidecars):
+                    with suppress(HTTPException, OSError):
+                        _replace_entry(root, Path(new_sc), Path(old_sc))
+                with suppress(HTTPException, OSError):
+                    _replace_entry(root, new_rel, old_rel)
+                cleanup_empty_parents(root, root / new_rel)
+                if isinstance(error, sqlite3.IntegrityError):
+                    raise HTTPException(409, "destination_file_exists") from None
+                raise
 
             with suppress(OSError, ValueError):
                 export_music(

@@ -216,3 +216,34 @@ def test_unscoped_connection_guards_and_single_connection_library_access(setting
         assert response.status_code == 401
         assert "X-Wildstring-Library-Access" not in response.headers
         assert calls and all(scoped is False for _, _, scoped in calls)
+
+
+def test_smokecheck_headers_follow_host_allowlist(settings, authenticated_client):
+    from wildstring.smokecheck import _request_headers
+
+    assert _request_headers(settings) == {}
+    assert _request_headers(settings, explicit_host="::1") == {"Host": "[::1]"}
+    assert _request_headers(settings, explicit_host="music.example:8443") == {
+        "Host": "music.example:8443"
+    }
+
+    with authenticated_client(settings) as client:
+        version = client.get(ENDPOINT).json()["version"]
+        assert (
+            client.put(
+                ENDPOINT,
+                headers=HEADERS,
+                json={"enabled": True, "hosts": ["::1", "music.example"], "version": version},
+            ).status_code
+            == 200
+        )
+        assert _request_headers(settings) == {"Host": "[::1]"}
+
+        with Database(settings.data_dir).connect(write=True) as connection:
+            connection.execute(
+                """UPDATE site_access SET hosts='["music.example"]', version=version+1 WHERE id=1"""
+            )
+        headers = _request_headers(settings)
+        assert headers == {"Host": "music.example"}
+        assert client.get("/api/v1/auth/status").status_code == 400
+        assert client.get("/api/v1/auth/status", headers=headers).status_code == 200

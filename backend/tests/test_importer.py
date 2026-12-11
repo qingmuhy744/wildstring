@@ -427,6 +427,96 @@ def test_sidecar_restore_cover_overrides_and_reorganize_cleanup(
         assert path.exists()
 
 
+def test_reorganize_rejects_catalog_occupied_destination(settings, authenticated_client):
+    import json
+
+    from fastapi import HTTPException
+
+    from wildstring.library.file_reorganizer import get_track_file_info, reorganize_track_file
+
+    with authenticated_client(settings):
+        source(settings, "track.flac", "Occupied Target Test")
+        assert import_music(settings)["status"] == "completed"
+        repo = store(settings)
+        track = repo.tracks()["items"][0]
+        old_path = track["path"]
+        sidecar_path = settings.library_dir / Path(old_path).with_suffix(".lrc")
+        sidecar_path.write_text("[00:01.00]Keep me\n", encoding="utf-8")
+
+        db = Database(settings.data_dir)
+        with db.connect(write=True) as conn:
+            conn.execute(
+                "UPDATE track_metadata SET overrides=? WHERE track_id=?",
+                (json.dumps({"album": "Target Album"}), track["id"]),
+            )
+        target_path = get_track_file_info(repo, track["id"])["suggested_path"]
+        assert target_path != old_path
+
+        with db.connect(write=True) as conn:
+            conn.execute(
+                """INSERT INTO tracks(
+                    id, library_id, path, title, title_source, artists, album, album_artists,
+                    track_number, disc_number, duration_ms, format, sample_rate, channels,
+                    has_cover, size_bytes, mtime_ns, status, seen_run, search_text
+                )
+                SELECT
+                    'missing-occupant', library_id, ?, title, title_source, artists, album, album_artists,
+                    track_number, disc_number, duration_ms, format, sample_rate, channels,
+                    has_cover, size_bytes, mtime_ns, 'missing', seen_run, search_text
+                FROM tracks WHERE id=?""",
+                (target_path, track["id"]),
+            )
+
+        with pytest.raises(HTTPException) as exc:
+            reorganize_track_file(repo, track["id"])
+        assert exc.value.status_code == 409
+        assert exc.value.detail == "destination_file_exists"
+        assert (settings.library_dir / old_path).is_file()
+        assert sidecar_path.is_file()
+        assert not (settings.library_dir / target_path).exists()
+        assert repo.track(track["id"])["path"] == old_path
+
+
+def test_reorganize_rolls_back_disk_when_catalog_update_fails(
+    settings, authenticated_client, monkeypatch
+):
+    import json
+    import sqlite3
+
+    from wildstring.library import file_reorganizer
+
+    with authenticated_client(settings):
+        source(settings, "track.flac", "Rollback Test")
+        assert import_music(settings)["status"] == "completed"
+        repo = store(settings)
+        track = repo.tracks()["items"][0]
+        old_path = track["path"]
+        sidecar_path = settings.library_dir / Path(old_path).with_suffix(".lrc")
+        sidecar_path.write_text("[00:01.00]Rollback lyric\n", encoding="utf-8")
+
+        db = Database(settings.data_dir)
+        with db.connect(write=True) as conn:
+            conn.execute(
+                "UPDATE track_metadata SET overrides=? WHERE track_id=?",
+                (json.dumps({"album": "Moved Album"}), track["id"]),
+            )
+        target_path = file_reorganizer.get_track_file_info(repo, track["id"])["suggested_path"]
+
+        def boom(*_args, **_kwargs):
+            raise sqlite3.OperationalError("simulated failure")
+
+        monkeypatch.setattr(file_reorganizer, "apply_effective", boom)
+
+        with pytest.raises(sqlite3.OperationalError, match="simulated failure"):
+            file_reorganizer.reorganize_track_file(repo, track["id"])
+
+        assert (settings.library_dir / old_path).is_file()
+        assert sidecar_path.is_file()
+        assert not (settings.library_dir / target_path).exists()
+        assert not (settings.library_dir / Path(target_path).with_suffix(".lrc")).exists()
+        assert repo.track(track["id"])["path"] == old_path
+
+
 def test_hardlink_to_copy_insufficient_storage_rejected(
     settings, authenticated_client, tmp_path, monkeypatch
 ):

@@ -10,6 +10,11 @@ const methods = {
 };
 console.log = console.info = console.warn = console.error = () => {};
 let input = '';
+function finish(payload) {
+  process.stdout.end(JSON.stringify(payload), () => {
+    process.exit(0);
+  });
+}
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   input += chunk;
@@ -32,29 +37,25 @@ process.stdin.on('end', async () => {
       const found = await methods['/search/lyric']({ ...data.parameters, cookie }, run);
       const candidates = found.body?.candidates || found.body?.data?.candidates || [];
       if (!candidates.length) {
-        process.stdout.write(JSON.stringify({ code: 200, error_code: 0, no_lyrics: true }));
-        process.exit(0);
+        finish({ code: 200, error_code: 0, no_lyrics: true });
+        return;
       }
       const lyric = candidates[0];
       const decoded = await methods['/lyric'](
         { id: lyric.id, accesskey: lyric.accesskey, fmt: 'krc', decode: 'true', cookie },
         run,
       );
-      process.stdout.write(
-        JSON.stringify({
-          ...(decoded.body || {}),
-          lyric_id: String(lyric.id),
-        }),
-      );
-      process.exit(0);
+      finish({
+        ...(decoded.body || {}),
+        lyric_id: String(lyric.id),
+      });
+      return;
     }
     const method = methods[data.path];
     if (!method) throw Error('method');
     const result = await method({ ...data.parameters, cookie }, run);
-    process.stdout.write(JSON.stringify(result.body));
-    process.exit(0);
+    finish(result.body);
   } catch (error) {
-    process.stdout.write(JSON.stringify(error?.wildstring_error ? error : { error_code: 1 }));
-    process.exit(0);
+    finish(error?.wildstring_error ? error : { error_code: 1 });
   }
 });

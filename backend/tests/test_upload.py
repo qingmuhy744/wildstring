@@ -202,3 +202,54 @@ def test_valid_wav_direct_upload_is_rejected_without_creating_an_unindexed_file(
         assert response.json()["detail"] == "unsupported_audio_format: .wav"
         assert not list(settings.library_dir.rglob("*.wav"))
         assert client.get("/api/v1/tracks").json()["items"] == []
+
+
+def test_configure_temp_dir_and_compose_tmpdir(tmp_path, monkeypatch):
+    import os
+    import tempfile
+    from types import SimpleNamespace
+
+    from wildstring.library.upload import MAX_AUDIO_BYTES
+    from wildstring.main import _configure_temp_dir
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    explicit_tmp = tmp_path / "explicit" / ".tmp"
+    monkeypatch.setenv("TMPDIR", str(explicit_tmp))
+    _configure_temp_dir(data_dir)
+    assert explicit_tmp.is_dir()
+    assert Path(tempfile.gettempdir()) == explicit_tmp
+
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", None)
+
+    small_tmp = SimpleNamespace(f_frsize=4096, f_blocks=16_384, f_bavail=16_384)
+    large_data = SimpleNamespace(f_frsize=4096, f_blocks=10_000_000, f_bavail=5_000_000)
+
+    def fake_statvfs(target):
+        if Path(target) == data_dir:
+            return large_data
+        return small_tmp
+
+    monkeypatch.setattr(os, "statvfs", fake_statvfs)
+    _configure_temp_dir(data_dir)
+    assert Path(os.environ["TMPDIR"]) == data_dir / ".tmp"
+    assert (data_dir / ".tmp").is_dir()
+    assert Path(tempfile.gettempdir()) == data_dir / ".tmp"
+
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    adequate_blocks = (MAX_AUDIO_BYTES // 4096) + 1024
+    adequate_tmp = SimpleNamespace(
+        f_frsize=4096, f_blocks=adequate_blocks, f_bavail=adequate_blocks
+    )
+    monkeypatch.setattr(
+        os, "statvfs", lambda target: large_data if Path(target) == data_dir else adequate_tmp
+    )
+    _configure_temp_dir(data_dir)
+    assert "TMPDIR" not in os.environ
+
+    compose_text = (Path(__file__).resolve().parents[2] / "deploy/compose.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert "TMPDIR: /data/.tmp" in compose_text

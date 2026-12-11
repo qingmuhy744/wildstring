@@ -3805,7 +3805,7 @@
     "playEpisodeFailed": "暂时无法播放该单集。请重试。",
     "playQueueFailed": "暂时无法开始播放待播列表。请重试。",
     "queueFull": "待播列表已满，这次的新集没有自动加入。删掉一些后再刷新节目。",
-    "readDeliveryFailed": "暂时无法读取新集自动待播。",
+    "readDeliveryFailed": "暂时无法读取新集自动待播。请重试。",
     "readInboxFailed": "暂时无法读取待播列表。请重试。",
     "readingDelivery": "正在读取新集自动待播",
     "readingInboxAria": "正在读取待播列表",
@@ -3826,7 +3826,12 @@
     "selectShowAria": "选择 {{title}}",
     "selectedShows": "已选 {{count}} 个",
     "clearSelection": "取消选择",
-    "bulkDeliveryFailed": "有 {{count}} 个节目保存失败，已恢复原设置。"
+    "bulkDeliveryFailed": "有 {{count}} 个节目保存失败，已恢复原设置。",
+    "queueConflict": "待播列表已在其他设备更新。请选择使用服务器列表、用本机列表覆盖，或仅保留本机顺序。",
+    "useServerQueue": "使用服务器列表",
+    "overwriteWithLocalQueue": "用本机列表覆盖",
+    "keepLocalQueue": "仅保留本机",
+    "localOrderRetained": "已保留本机待播顺序，暂未同步到服务器。"
   },
   "podcastOpml": {
     "closeDialog": "关闭 OPML 导入",

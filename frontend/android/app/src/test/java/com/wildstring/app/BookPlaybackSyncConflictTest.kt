@@ -321,6 +321,120 @@ class BookPlaybackSyncConflictTest {
         }
     }
 
+    @Test
+    fun offlinePendingProgressSurvivesRetryableReplayFailuresAndConflictUntilResolved() = BookFixture().use { fixture ->
+        var putMode = "io"
+        var serverVersion = 1
+        var serverPositionMs = 1200L
+
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path != "/api/v1/books/book-offline/listening-progress") {
+                    return MockResponse().setResponseCode(404)
+                }
+                if (request.method == "GET") {
+                    return json(
+                        """{"book_id":"book-offline","chapter_index":0,"chapter_position_ms":$serverPositionMs,""" +
+                            """"book_position_ms":$serverPositionMs,"playback_rate":1.0,"completed":false,"version":$serverVersion,"sequence":1}""",
+                    )
+                }
+                return when (putMode) {
+                    "io" -> MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                    "503" -> MockResponse().setResponseCode(503)
+                    "409" -> json(
+                        """{"detail":{"code":"book_progress_conflict","current":{"book_id":"book-offline","chapter_index":0,""" +
+                            """"chapter_position_ms":$serverPositionMs,"book_position_ms":$serverPositionMs,"playback_rate":1.0,"completed":false,"version":$serverVersion,"sequence":1}}}""",
+                        409,
+                    )
+                    else -> {
+                        serverVersion = 2
+                        serverPositionMs = 9500L
+                        json(
+                            """{"book_id":"book-offline","chapter_index":0,"chapter_position_ms":9500,""" +
+                                """"book_position_ms":9500,"playback_rate":1.0,"completed":false,"version":2,"sequence":2}""",
+                        )
+                    }
+                }
+            }
+        }
+
+        runBlocking {
+            val owner = fixture.repository.session.storageScope()!!
+            val offlineSync = BookSync(fixture.repository, "book-offline", "listening", initialVersion = 1)
+            val fields = JsonObject().apply {
+                addProperty("chapter_index", 0)
+                addProperty("chapter_position_ms", 9500L)
+                addProperty("playback_rate", 1.0f)
+                addProperty("completed", false)
+            }
+            var offlineError = false
+            try {
+                offlineSync.save(fields)
+            } catch (_: java.io.IOException) {
+                offlineError = true
+            }
+            assertTrue(offlineError)
+
+            // 1. Reconnect GET succeeds, replay PUT fails with IOException -> offline checkpoint & pendingPayload preserved.
+            val ioRetrySync = BookSync(fixture.repository, "book-offline", "listening")
+            val afterIo = ioRetrySync.load()
+            assertEquals(9500L, afterIo.position)
+            val rowAfterIo = fixture.repository.database.books().progress(owner, "book-offline", "listening")!!
+            assertTrue(rowAfterIo.payload.contains("\"pendingPayload\""))
+
+            // 2. Reconnect GET succeeds, replay PUT fails with 503 -> offline checkpoint & pendingPayload preserved.
+            putMode = "503"
+            val http503Sync = BookSync(fixture.repository, "book-offline", "listening")
+            val after503 = http503Sync.load()
+            assertEquals(9500L, after503.position)
+            val rowAfter503 = fixture.repository.database.books().progress(owner, "book-offline", "listening")!!
+            assertTrue(rowAfter503.payload.contains("\"pendingPayload\""))
+
+            // 3. Reconnect GET succeeds, replay PUT hits 409 -> marks conflict and preserves offline checkpoint.
+            putMode = "409"
+            val conflictSync = BookSync(fixture.repository, "book-offline", "listening")
+            val after409 = conflictSync.load()
+            assertEquals(9500L, after409.position)
+            assertTrue(conflictSync.conflict)
+            assertEquals("book-offline", fixture.repository.bookSyncConflict.value)
+            val rowAfter409 = fixture.repository.database.books().progress(owner, "book-offline", "listening")!!
+            assertTrue(rowAfter409.payload.contains("\"pendingPayload\""))
+
+            // 4. Subsequent replay succeeds (or adopts newer server version) and clears pendingPayload.
+            putMode = "ok"
+            val recoverSync = BookSync(fixture.repository, "book-offline", "listening")
+            val recovered = recoverSync.load()
+            assertEquals(2, recovered.version)
+            assertEquals(9500L, recovered.position)
+            assertFalse(recoverSync.conflict)
+            val rowRecovered = fixture.repository.database.books().progress(owner, "book-offline", "listening")!!
+            assertFalse(rowRecovered.payload.contains("\"pendingPayload\""))
+
+            // 5. Server advances beyond stored baseVersion -> reload adopts server state & clears pendingPayload.
+            putMode = "io"
+            try {
+                recoverSync.save(
+                    JsonObject().apply {
+                        addProperty("chapter_index", 0)
+                        addProperty("chapter_position_ms", 12000L)
+                        addProperty("playback_rate", 1.0f)
+                        addProperty("completed", false)
+                    },
+                )
+            } catch (_: java.io.IOException) {
+            }
+            putMode = "409"
+            assertTrue(BookSync(fixture.repository, "book-offline", "listening").load().let { it.position == 12000L })
+            serverVersion = 3
+            serverPositionMs = 4500L
+            val serverAdopted = BookSync(fixture.repository, "book-offline", "listening").load()
+            assertEquals(3, serverAdopted.version)
+            assertEquals(4500L, serverAdopted.position)
+            val clearedRow = fixture.repository.database.books().progress(owner, "book-offline", "listening")!!
+            assertFalse(clearedRow.payload.contains("\"pendingPayload\""))
+        }
+    }
+
     private fun json(body: String, code: Int = 200) = MockResponse()
         .setResponseCode(code)
         .setHeader("Content-Type", "application/json")

@@ -118,6 +118,11 @@ def test_zero_music_library_cold_start_and_non_music_workflows(
             ("PUT", "/api/v1/manage/preferences", {"json": {"name": "新名称", "version": 1}}),
             ("PUT", "/api/v1/recommendations/preferences", {"json": {"version": 1, "count": 10}}),
             ("POST", "/api/v1/recommendations/daily/refresh", {"json": {}}),
+            (
+                "POST",
+                "/api/v1/agent/schedules",
+                {"json": {"name": "每日检查", "enabled": True, "interval_hours": 24}},
+            ),
         ):
             res = client.request(method, path, headers=HEADERS, **kwargs)
             assert res.status_code == 409, f"{method} {path}: {res.text}"
@@ -134,6 +139,17 @@ def test_zero_music_library_cold_start_and_non_music_workflows(
             },
         )
         assert created_user.status_code == 201
+        created_editor = client.post(
+            "/api/v1/manage/users",
+            headers=HEADERS,
+            json={
+                "username": "zero-editor",
+                "password": LISTENER_PASSWORD,
+                "profile": "editor",
+                "library_ids": [],
+            },
+        )
+        assert created_editor.status_code == 201
         with TestClient(client.app) as ordinary:
             assert (
                 ordinary.post(
@@ -145,9 +161,26 @@ def test_zero_music_library_cold_start_and_non_music_workflows(
             )
             assert ordinary.get("/api/v1/manage/jobs").status_code == 403
             assert ordinary.get("/api/v1/playlists").status_code == 200
+        with TestClient(client.app) as editor:
+            assert (
+                editor.post(
+                    "/api/v1/auth/login",
+                    headers=HEADERS,
+                    json={"username": "zero-editor", "password": LISTENER_PASSWORD},
+                ).status_code
+                == 200
+            )
+            denied_sched = editor.post(
+                "/api/v1/agent/schedules",
+                headers=HEADERS,
+                json={"name": "每日检查", "enabled": True, "interval_hours": 24},
+            )
+            assert denied_sched.status_code == 403
+            assert denied_sched.json()["detail"] == "library_access_required"
 
         with Database(settings.data_dir).connect() as db:
             assert db.execute("SELECT count(*) FROM libraries").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM agent_schedules").fetchone()[0] == 0
 
 
 def test_first_library_hardlink_and_empty_in_place_storage_mode_toggle(

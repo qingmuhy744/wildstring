@@ -4,7 +4,9 @@ import asyncio
 import logging
 import os
 import sqlite3
-from contextlib import asynccontextmanager
+import tempfile
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from tempfile import TemporaryFile
 
 from fastapi import FastAPI
@@ -28,6 +30,7 @@ from wildstring.library.listening import listening_router
 from wildstring.library.playlists import PlaylistStore, playlist_router
 from wildstring.library.repository import LibraryRepository
 from wildstring.library.transcoding import Transcoding
+from wildstring.library.upload import MAX_AUDIO_BYTES
 from wildstring.management import Management, management_router
 from wildstring.mcp_http import HTTPMCP
 from wildstring.mcp_oauth import MCPOAuth
@@ -43,6 +46,38 @@ from wildstring.site_access import HostAllowlist, SiteAccess
 from wildstring.storage.service import RemoteStorage
 
 logger = logging.getLogger(__name__)
+
+
+def _configure_temp_dir(data_dir: Path) -> None:
+    """Keep multipart and tempfile spooling off undersized container tmpfs mounts."""
+    configured = os.environ.get("TMPDIR", "").strip()
+    if configured:
+        with suppress(OSError):
+            Path(configured).mkdir(mode=0o700, parents=True, exist_ok=True)
+        tempfile.tempdir = None
+        return
+    tempfile.tempdir = None
+    if not hasattr(os, "statvfs"):
+        return
+    try:
+        current_tmp = Path(tempfile.gettempdir())
+        tmp_stat = os.statvfs(current_tmp)
+        data_stat = os.statvfs(data_dir)
+    except OSError:
+        return
+    tmp_total = tmp_stat.f_blocks * tmp_stat.f_frsize
+    tmp_avail = tmp_stat.f_bavail * tmp_stat.f_frsize
+    data_avail = data_stat.f_bavail * data_stat.f_frsize
+    if 0 < tmp_total < MAX_AUDIO_BYTES and data_avail > tmp_avail:
+        fallback = data_dir / ".tmp"
+        try:
+            fallback.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with TemporaryFile(dir=fallback):
+                pass
+        except OSError:
+            return
+        os.environ["TMPDIR"] = str(fallback)
+        tempfile.tempdir = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -86,6 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         current.data_dir.mkdir(parents=True, exist_ok=True)
+        _configure_temp_dir(current.data_dir)
         current.podcasts_dir.mkdir(parents=True, exist_ok=True)
         database.initialize()
         policy = server_settings.read()["connection_policy"]

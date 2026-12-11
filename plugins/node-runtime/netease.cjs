@@ -11,6 +11,11 @@ const methods = {
   '/lyric/new': require('@wildstring/netease-metadata/module/lyric_new'),
 };
 let input = '';
+function finish(payload) {
+  process.stdout.end(JSON.stringify(payload), () => {
+    process.exit(0);
+  });
+}
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   input += chunk;
@@ -31,10 +36,8 @@ process.stdin.on('end', async () => {
         }),
     );
     const result = await method({ ...data.parameters, cookie, timeout: 12000 }, paced(data, request));
-    process.stdout.write(JSON.stringify(result.body));
-    process.exit(0);
+    finish(result.body);
   } catch (error) {
-    process.stdout.write(JSON.stringify(error?.wildstring_error ? error : { code: 502 }));
-    process.exit(0);
+    finish(error?.wildstring_error ? error : { code: 502 });
   }
 });

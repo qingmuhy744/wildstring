@@ -20,6 +20,7 @@ services:
       NO_PROXY: ${NO_PROXY:-127.0.0.1,localhost}
       WILDSTRING_ENVIRONMENT: production
       WILDSTRING_DATA_DIR: /data
+      TMPDIR: /data/.tmp
       WILDSTRING_MUSIC_DIR: /music
       WILDSTRING_PODCASTS_DIR: /podcasts
       WILDSTRING_WEB_DIR: /app/web
