@@ -21,7 +21,7 @@ from wildstring.agent_book_models import (
     SkippedList,
 )
 from wildstring.agent_common import digest, encoded, validate
-from wildstring.agent_models import DraftCreate
+from wildstring.agent_models import DraftCreate, input_error
 from wildstring.books.access import VISIBLE, book_record, library_record
 from wildstring.books.content import SKIPPED_FIELDS
 from wildstring.books.intake import (
@@ -540,9 +540,13 @@ def generate(service, actor, book_id, body, trace_id):
         book_user(current, "books:write")
         if name == "create_draft":
             current.require("drafts:write")
+            summary = arguments.get("summary", True)
+            if not isinstance(summary, bool):
+                raise input_error("summary", "bool_type", "Input should be a valid boolean")
             if draft is not None:
                 return {"id": draft["id"], "status": draft["status"]}
-            proposal = validate(DraftCreate, arguments)
+            draft_args = {k: v for k, v in arguments.items() if k != "summary"}
+            proposal = validate(DraftCreate, draft_args)
             if proposal.kind != "book_curation" or proposal.payload.get("book_id") != target:
                 raise HTTPException(403, "ai_tool_not_allowed")
             if observed is None or proposal.payload.get("state_digest") != observed:
@@ -672,7 +676,11 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
         current_user = book_user(current, "books:write")
         if name == "create_draft":
             current.require("drafts:write")
-            proposal = validate(DraftCreate, arguments)
+            summary = arguments.get("summary", True)
+            if not isinstance(summary, bool):
+                raise input_error("summary", "bool_type", "Input should be a valid boolean")
+            draft_args = {k: v for k, v in arguments.items() if k != "summary"}
+            proposal = validate(DraftCreate, draft_args)
             if proposal.kind == "book_curation":
                 items = [validate(BookCurationPayload, proposal.payload)]
             elif proposal.kind == "book_curation_batch":
