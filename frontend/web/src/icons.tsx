@@ -163,6 +163,14 @@ const paths = {
       <path d="M12 8h.01M11 12h1v4h1" />
     </>
   ),
+  cast: (
+    <>
+      <path d="M2 8.5V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6" />
+      <path d="M2 12a8 8 0 0 1 8 8" />
+      <path d="M2 16a4 4 0 0 1 4 4" />
+      <path d="M2 20h.01" />
+    </>
+  ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
   close: (
     <>

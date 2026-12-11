@@ -13,6 +13,8 @@ import { SyncModeControl } from './playback-sync';
 import type { AssistantSettingsTab } from './assistant-settings';
 import { SettingsLayout, type SettingsCategory } from './settings-layout';
 import type { Player } from './player';
+import { CastNodesSettings } from './cast-settings';
+import type { CastController } from './cast';
 import { version } from '../package.json';
 import { copyTextToClipboard } from './clipboard';
 
@@ -107,6 +109,7 @@ function AboutSettings() {
 export function PersonalSettings({
   user,
   player,
+  cast,
   initialSection,
   initialAssistantTab,
   onUserChange,
@@ -115,6 +118,7 @@ export function PersonalSettings({
 }: {
   user: User;
   player: Player;
+  cast?: CastController;
   initialSection: PersonalSection | null;
   initialAssistantTab?: AssistantSettingsTab;
   onUserChange: (user: User) => void;
@@ -159,6 +163,7 @@ export function PersonalSettings({
             <PlaybackStyleControl />
             <RadioClickControl />
             <LyricPreferenceControls />
+            <CastNodesSettings cast={cast} />
           </>
         )}
         {section === 'downloads' && (

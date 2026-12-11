@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  createCastNode,
+  listCastNodes,
+  revokeCastNode,
+  type CastController,
+  type CastNode,
+} from './cast';
+import { copyTextToClipboard } from './clipboard';
+
+interface RevealedToken {
+  node: CastNode;
+  token: string;
+}
+
+export function CastNodesSettings({ cast }: { cast?: CastController }) {
+  const { t } = useTranslation();
+  const [nodes, setNodes] = useState<CastNode[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [name, setName] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [revealed, setRevealed] = useState<RevealedToken | null>(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState('');
+
+  const loadNodes = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const items = await listCastNodes();
+      setNodes(items);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('cast.loadNodesFailed'));
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+
+  useEffect(() => {
+    void loadNodes();
+  }, [loadNodes]);
+
+  // Keep live online/IP metadata synced from SSE snapshot when available.
+  const displayedNodes = cast?.loaded ? cast.nodes : nodes;
+
+  async function handleCreate(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setCreating(true);
+    setError('');
+    setCopyStatus('');
+    try {
+      const created = await createCastNode(trimmed);
+      setRevealed(created);
+      setName('');
+      await loadNodes();
+      await cast?.refresh(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('cast.createNodeFailed'));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleRevoke(nodeId: string) {
+    setRevokingId(nodeId);
+    setError('');
+    try {
+      await revokeCastNode(nodeId);
+      setConfirmRevokeId(null);
+      if (revealed?.node.id === nodeId) setRevealed(null);
+      await loadNodes();
+      await cast?.refresh(true);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('cast.revokeNodeFailed'));
+    } finally {
+      setRevokingId(null);
+    }
+  }
+
+  async function copyValue(value: string, labelKey: string) {
+    const ok = await copyTextToClipboard(value);
+    setCopyStatus(t(ok ? labelKey : 'settings.buildCopyFailed'));
+  }
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-server';
+  const pairCommand = revealed
+    ? `wildstring-cast pair --server ${origin} --token ${revealed.token} --name "${revealed.node.name}" --interface br-lan`
+    : '';
+
+  return (
+    <section
+      className="management-card cast-settings-card"
+      aria-label={t('cast.settingsHeading')}
+      data-testid="cast-nodes-settings"
+    >
+      <h2>{t('cast.settingsHeading')}</h2>
+
+      <form className="cast-settings-form" onSubmit={handleCreate}>
+        <input
+          type="text"
+          value={name}
+          maxLength={64}
+          onChange={(event) => setName(event.target.value)}
+          placeholder={t('cast.nodeNamePlaceholder')}
+          aria-label={t('cast.nodeNameLabel')}
+        />
+        <button type="submit" className="primary" disabled={creating || !name.trim()}>
+          {creating ? t('cast.creatingNode') : t('cast.createNode')}
+        </button>
+      </form>
+
+      {revealed && (
+        <div className="cast-token-reveal" data-testid="cast-token-reveal">
+          <header>
+            <strong>{t('cast.tokenRevealTitle', { name: revealed.node.name })}</strong>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setRevealed(null);
+                setCopyStatus('');
+              }}
+            >
+              {t('cast.acknowledgeToken')}
+            </button>
+          </header>
+          <code data-testid="cast-created-token">{revealed.token}</code>
+          <code data-testid="cast-pair-command">{pairCommand}</code>
+          <div className="cast-token-actions">
+            <button
+              type="button"
+              onClick={() => void copyValue(revealed.token, 'cast.copiedToken')}
+            >
+              {t('cast.copyToken')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void copyValue(pairCommand, 'cast.copiedPairCommand')}
+            >
+              {t('cast.copyPairCommand')}
+            </button>
+          </div>
+          {copyStatus && <p className="about-status">{copyStatus}</p>}
+        </div>
+      )}
+
+      {error && (
+        <div className="cast-error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="text-button" onClick={() => void loadNodes()}>
+            {t('cast.retry')}
+          </button>
+        </div>
+      )}
+
+      {loading && displayedNodes.length === 0 ? (
+        <p role="status" className="about-status">
+          {t('cast.loadingNodes')}
+        </p>
+      ) : displayedNodes.length === 0 ? (
+        <p className="muted">{t('cast.noNodes')}</p>
+      ) : (
+        <div className="cast-node-list">
+          {displayedNodes.map((node) => (
+            <div key={node.id} className="cast-node-row" data-testid={`cast-node-row-${node.name}`}>
+              <div className="cast-node-meta">
+                <div className="cast-node-meta-top">
+                  <strong>{node.name}</strong>
+                  <span className={`cast-status-pill ${node.online ? 'online' : ''}`}>
+                    {node.online ? t('cast.nodeOnline') : t('cast.nodeOffline')}
+                  </span>
+                </div>
+                <span className="cast-node-details">
+                  {node.token_prefix}…{node.lan_ip ? ` · ${node.lan_ip}` : ''}
+                  {node.protocols.length ? ` · ${node.protocols.join('/')}` : ''}
+                </span>
+              </div>
+              <div className="cast-node-actions">
+                {confirmRevokeId === node.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="cast-danger-button"
+                      disabled={revokingId === node.id}
+                      onClick={() => void handleRevoke(node.id)}
+                    >
+                      {t('cast.confirmRevoke')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRevokeId(null)}
+                      disabled={revokingId === node.id}
+                    >
+                      {t('cast.cancel')}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="cast-danger-button"
+                    onClick={() => setConfirmRevokeId(node.id)}
+                  >
+                    {t('cast.revokeNode')}
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

@@ -15,6 +15,7 @@ import './browse.css';
 import './podcasts.css';
 import './podcast-player.css';
 import './settings.css';
+import './cast.css';
 
 type AuthStatus = {
   configured: boolean;

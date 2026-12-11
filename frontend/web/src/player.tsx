@@ -18,6 +18,8 @@ import {
 import { Cover } from './cover';
 import { PlaybackGlyph } from './playback-glyph';
 import { Icon } from './icons';
+import { CastOutputControl } from './cast-output';
+import type { CastController } from './cast';
 import { maybePlayRadioClick } from './radio-click';
 import { FavoriteButton, type Favorites } from './favorites';
 import { ListeningTracker } from './listening';
@@ -2016,6 +2018,7 @@ function BookPlayerBarContent({
 
 export function PlayerBar({
   player,
+  cast,
   onQueue,
   queueOpen,
   onLyrics,
@@ -2028,6 +2031,7 @@ export function PlayerBar({
   onOpenBook,
 }: {
   player: Player;
+  cast?: CastController;
   onQueue: () => void;
   queueOpen: boolean;
   onLyrics: () => void;
@@ -2162,10 +2166,17 @@ export function PlayerBar({
                   )}
                 </small>
               ) : null}
+              {cast?.activeTargetId && (
+                <span className="cast-active-chip" data-testid="cast-active-chip">
+                  {cast.activeDevice
+                    ? t('cast.castingTo', { name: cast.activeDevice.name })
+                    : t('cast.deviceOfflineShort')}
+                </span>
+              )}
             </div>
             {current && <span className="format">{current.format.toUpperCase()}</span>}
           </div>
-          <PlaybackControls player={player} />
+          <PlaybackControls player={player} cast={cast} />
           <div className="player-options">
             <SleepControl player={player} />
             {current?.podcast_id && <PlaybackRateControl player={player} />}
@@ -2188,6 +2199,7 @@ export function PlayerBar({
               </button>
             )}
             <VolumeControl player={player} />
+            <CastOutputControl cast={cast} />
             <button
               className={`icon-button ${queueOpen ? 'active' : ''}`}
               onClick={onQueue}
@@ -2197,7 +2209,7 @@ export function PlayerBar({
               ☷ <small>{queue.length}</small>
             </button>
           </div>
-          <PlaybackError player={player} />
+          <PlaybackError player={player} cast={cast} />
         </>
       )}
     </section>
@@ -2263,11 +2275,49 @@ export function PodcastSkipButton({
   );
 }
 
-export function PlaybackControls({ player, active = true }: { player: Player; active?: boolean }) {
+export function PlaybackControls({
+  player,
+  cast,
+  active = true,
+}: {
+  player: Player;
+  cast?: CastController;
+  active?: boolean;
+}) {
   const { t } = useTranslation();
   const { current, index, queue, duration } = player;
   const position = usePlaybackPosition(player.position, active);
   const podcast = !!current?.podcast_id;
+  const casting = !!cast?.activeTargetId && !podcast;
+  const remoteState = casting ? cast.activeState : null;
+  const remoteActive = remoteState?.state === 'playing';
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!remoteActive || !active) return;
+    const id = window.setInterval(() => setTickNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [remoteActive, active]);
+  const remoteDuration =
+    casting && remoteState?.duration_ms && remoteState.duration_ms > 0
+      ? remoteState.duration_ms / 1000
+      : duration;
+  const remoteBasePos = casting && remoteState ? remoteState.position_ms / 1000 : position;
+  const parsedUpdated =
+    casting && remoteState?.updated_at ? Date.parse(remoteState.updated_at) : Number.NaN;
+  const remoteElapsed =
+    remoteActive && Number.isFinite(parsedUpdated)
+      ? Math.max(0, (tickNow - parsedUpdated) / 1000)
+      : 0;
+  const effectivePosition = casting
+    ? Math.min(remoteDuration || Number.MAX_SAFE_INTEGER, remoteBasePos + remoteElapsed)
+    : position;
+  const effectiveDuration = casting ? remoteDuration : duration;
+  const effectivePlaying = casting
+    ? remoteState?.state === 'playing' || remoteState?.state === 'buffering'
+    : player.wantsPlayback;
+  const effectiveBuffering = casting
+    ? remoteState?.state === 'buffering' || !!cast?.busy
+    : player.buffering;
   const atQueueEnd =
     index >= queue.length - 1 &&
     (podcast
@@ -2308,12 +2358,16 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
         )}
         <button
           className="icon-button transport-track-button"
-          onClick={() => player.step(-1)}
-          disabled={!current || (index <= 0 && (podcast || player.mode === 'sequential'))}
+          onClick={() => (casting ? void cast.stepRemote(-1) : player.step(-1))}
+          disabled={
+            casting
+              ? !cast.activeDevice || !current
+              : !current || (index <= 0 && (podcast || player.mode === 'sequential'))
+          }
           title={
             !current
               ? t('playerPage.selectMedia')
-              : index <= 0 && (podcast || player.mode === 'sequential')
+              : !casting && index <= 0 && (podcast || player.mode === 'sequential')
                 ? t('playerPage.queueStart')
                 : undefined
           }
@@ -2326,25 +2380,29 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
         <button
           className="play-button"
           onClick={() => {
+            if (casting) {
+              void cast.toggleRemote();
+              return;
+            }
             if (podcast) maybePlayRadioClick();
             player.toggle();
           }}
-          disabled={!current}
-          title={!current ? t('playerPage.selectMedia') : undefined}
-          aria-label={player.wantsPlayback ? t('playerPage.pause') : t('playerPage.play')}
-          aria-pressed={player.wantsPlayback}
-          aria-busy={player.buffering}
+          disabled={!current && !casting}
+          title={!current && !casting ? t('playerPage.selectMedia') : undefined}
+          aria-label={effectivePlaying ? t('playerPage.pause') : t('playerPage.play')}
+          aria-pressed={effectivePlaying}
+          aria-busy={effectiveBuffering}
         >
-          <PlaybackGlyph playing={player.wantsPlayback} buffering={player.buffering} />
+          <PlaybackGlyph playing={effectivePlaying} buffering={effectiveBuffering} />
         </button>
         <button
           className="icon-button transport-track-button"
-          onClick={() => player.step(1)}
-          disabled={!current || atQueueEnd}
+          onClick={() => (casting ? void cast.stepRemote(1) : player.step(1))}
+          disabled={casting ? !cast.activeDevice || !current : !current || atQueueEnd}
           title={
             !current
               ? t('playerPage.selectMedia')
-              : atQueueEnd
+              : !casting && atQueueEnd
                 ? t('playerPage.queueEnd')
                 : undefined
           }
@@ -2355,32 +2413,36 @@ export function PlaybackControls({ player, active = true }: { player: Player; ac
           </svg>
         </button>
         {podcast && <PodcastSkipButton player={player} seconds={30} direction="forward" />}
-        {player.buffering && (
+        {effectiveBuffering && (
           <span className="sr-only" role="status">
             {t('playerPage.buffering')}
           </span>
         )}
       </div>
       <div className="timeline">
-        <time>{time(position)}</time>
+        <time>{time(effectivePosition)}</time>
         <input
           type="range"
           aria-label={t('playerPage.progressAria')}
           min="0"
-          max={duration || 1}
+          max={effectiveDuration || 1}
           step="0.1"
-          value={Math.min(position, duration || 0)}
-          disabled={!duration}
+          value={Math.min(effectivePosition, effectiveDuration || 0)}
+          disabled={!effectiveDuration}
           title={
             !current
               ? t('playerPage.selectMedia')
-              : !duration
+              : !effectiveDuration
                 ? t('playerPage.durationUnavailable')
                 : undefined
           }
-          onChange={(event) => player.seek(Number(event.target.value))}
+          onChange={(event) =>
+            casting
+              ? void cast.seekRemote(Number(event.target.value))
+              : player.seek(Number(event.target.value))
+          }
         />
-        <time>{time(duration)}</time>
+        <time>{time(effectiveDuration)}</time>
       </div>
     </div>
   );
@@ -2404,8 +2466,20 @@ export function VolumeControl({ player }: { player: Player }) {
   );
 }
 
-export function PlaybackError({ player }: { player: Player }) {
+export function PlaybackError({ player, cast }: { player: Player; cast?: CastController }) {
   const { t } = useTranslation();
+  if (cast?.error && !player.error) {
+    return (
+      <div className="player-error" role="alert">
+        <span>{cast.error}</span>
+        {cast.activeTargetId && (
+          <button type="button" onClick={() => void cast.selectLocal()}>
+            {t('cast.backToLocal')}
+          </button>
+        )}
+      </div>
+    );
+  }
   return player.error ? (
     <div className="player-error" role="alert">
       {player.error}
