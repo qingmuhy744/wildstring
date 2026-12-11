@@ -377,7 +377,7 @@ export function useCast(userId: string, player: Player) {
         reason instanceof ApiError &&
         (reason.code === 'dlna_initial_seek_failed' || reason.code === 'dlna_initial_seek_timeout')
       ) {
-        return 'playback-started';
+        return reason.code;
       }
       return false;
     } finally {
@@ -391,6 +391,7 @@ export function useCast(userId: string, player: Player) {
       const track = tracks[index];
       if (!track) return;
       const before = snapshotRef.current.states[device.target_id];
+      const revision = stateRevision.current;
       const result = await dispatchFor({
         node_id: device.node_id,
         device_id: device.id,
@@ -403,11 +404,21 @@ export function useCast(userId: string, player: Player) {
         pendingHandoff.current = null;
         const snapshot = snapshotRef.current;
         const reported = snapshot.states[device.target_id];
-        if (reported?.track_id && reported !== before) {
+        const started = result !== true;
+        const delta = stateDeltas.current.get(device.target_id);
+        if (
+          reported?.track_id === track.id &&
+          (reported.queue_index == null || reported.queue_index === index) &&
+          (!started || reported.state === 'playing' || reported.state === 'buffering') &&
+          ((delta && delta.revision > revision && delta.state === reported) ||
+            reported.track_id !== before?.track_id ||
+            reported.queue_index !== before.queue_index ||
+            reported.state !== before.state ||
+            reported.position_ms !== before.position_ms)
+        ) {
           recoveryPlayback.current = reported;
-          publishQueue({ ...queue, index: remoteQueueIndex(queue, reported) });
+          publishQueue(queue);
         } else {
-          const started = result === 'playback-started';
           const fallback: CastPlaybackState = {
             target_id: device.target_id,
             node_id: device.node_id,
@@ -419,7 +430,7 @@ export function useCast(userId: string, player: Player) {
             duration_ms: track.duration_ms,
             volume: reported?.volume ?? null,
             muted: reported?.muted ?? null,
-            error: null,
+            error: started ? result : null,
           };
           recoveryPlayback.current = fallback;
           if (started) {

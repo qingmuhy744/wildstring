@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -57,6 +58,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.launch
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -182,6 +184,7 @@ class CastUiTest {
         val nextCommandId = AtomicLong(1L)
         val trackJson = """{"id":"fixture-track","title":"接口测试歌曲","artists":["接口测试艺人"],"album":"接口测试专辑","duration_ms":12000,"has_cover":true,"loved":false,"format":"mp3","status":"available"}"""
         val secondTrackJson = trackJson.replace("fixture-track", "fixture-track-2").replace("接口测试歌曲", "接口测试第二首")
+        val externalTrackJson = trackJson.replace("fixture-track", "external-track").replace("接口测试歌曲", "External cast track")
 
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
@@ -220,6 +223,8 @@ class CastUiTest {
                     if (path.endsWith("/tracks")) return json("""{"items":[$trackJson,$secondTrackJson],"total":2,"limit":50,"offset":0}""")
                     if (path.endsWith("/fixture-track")) return json(trackJson)
                     if (path.endsWith("/fixture-track-2")) return json(secondTrackJson)
+                    if (path.endsWith("/external-track")) return json(externalTrackJson)
+                    if (path == "/api/v1/tracks/external-track/favorite") return json("{}")
 
                     if (path.endsWith("/api/v1/cast/nodes")) {
                         if (method == "GET") {
@@ -462,6 +467,34 @@ class CastUiTest {
                 compose.onNodeWithTag("queue-row-${firstRow.entryId}").performTouchInput { click(center) }
                 compose.waitUntil(10_000) { castCommands.count { it.action == "play_queue" && it.startIndex == 0 } == 2 }
                 compose.onNodeWithContentDescription(uiString(R.string.queue_close)).performClick()
+
+                val targetId = devices.first().targetId
+                val previous = checkNotNull(states[targetId])
+                states[targetId] = previous.copy(trackId = "external-track", queueIndex = null, positionMs = 4_000)
+                compose.runOnIdle { vm.viewModelScope.launch { vm.cast.refreshBridge() } }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithText("External cast track").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithContentDescription(uiString(R.string.favorite_add)).performClick()
+                compose.waitUntil(10_000) {
+                    requests.any { it.endsWith("/tracks/external-track/favorite") } &&
+                        "external-track" !in vm.state.value.pendingFavorites &&
+                        vm.cast.state.value.remoteTrack?.loved == true
+                }
+                assertTrue(vm.state.value.queue.none { it.trackId == "external-track" })
+                captureScreenshot("cast-phone-light-external-player.png")
+                compose.runOnIdle { vm.settings.appearance("dark") }
+                captureScreenshot("cast-phone-dark-external-player.png")
+                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                compose.onNodeWithText("External cast track").assertIsDisplayed()
+                captureScreenshot("cast-phone-dark-external-mini.png")
+                compose.runOnIdle { vm.settings.appearance("light") }
+                captureScreenshot("cast-phone-light-external-mini.png")
+                compose.onNodeWithTag("mini-player-open").performClick()
+                states[targetId] = previous
+                compose.runOnIdle { vm.viewModelScope.launch { vm.cast.refreshBridge() } }
+                compose.waitUntil(10_000) { vm.cast.state.value.activeState?.trackId == previous.trackId }
+
                 transport.stop()
                 compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "stopped" }
 

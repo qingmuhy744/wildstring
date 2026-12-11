@@ -1121,6 +1121,98 @@ for (const [code, reportBeforeAck, warning] of [
   });
 }
 
+test('投放初次定位失败时忽略目标音箱的旧快照并按新曲目切回本机', async ({ page }) => {
+  const { node, deviceA, deviceB, trigger, popover, speaker, local, compact, state } =
+    await openCastFixture(page);
+  const secondSpeaker = popover.getByRole('button', { name: /合成音箱 B/ });
+  const commands: CastCommandPayload[] = [];
+  let snapshotNode = node;
+  let destinationState: CastPlaybackState = {
+    ...state,
+    target_id: deviceB.target_id,
+    device_id: deviceB.id,
+  };
+  await page.route('**/api/v1/cast/devices', (route) =>
+    route.fulfill({
+      json: {
+        nodes: [snapshotNode],
+        devices: [deviceA, deviceB],
+        states: { [deviceA.target_id]: state, [deviceB.target_id]: destinationState },
+      },
+    }),
+  );
+  let releaseAck!: () => void;
+  const ack = new Promise<void>((resolve) => {
+    releaseAck = resolve;
+  });
+  await page.route('**/api/v1/cast/commands', async (route) => {
+    const command: CastCommandPayload = route.request().postDataJSON();
+    commands.push(command);
+    if (command.action === 'play_queue' && command.device_id === deviceB.id) {
+      await ack;
+      await route.fulfill({ status: 502, json: { detail: 'dlna_initial_seek_failed' } });
+    } else {
+      await route.fulfill({ json: { ok: true, command_id: commands.length } });
+    }
+  });
+
+  await login(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+  await trigger.click();
+  await speaker.click();
+  await expect.poll(() => commands.length).toBe(1);
+  await expect(popover.locator('#cast-volume-range')).toHaveValue('62');
+  const [first, second] = commands[0].track_ids!;
+  const { items } = await (await page.request.get('/api/v1/tracks')).json();
+  const secondTitle = items.find((item: { id: string }) => item.id === second).title;
+  destinationState = {
+    ...destinationState,
+    state: 'paused',
+    track_id: first,
+    queue_index: 0,
+    position_ms: 3_000,
+  };
+  const refresh = async () => {
+    const response = page.waitForResponse('**/api/v1/cast/devices');
+    await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+    await response;
+  };
+  await refresh();
+  await sendCastState(page, {
+    ...state,
+    state: 'paused',
+    track_id: second,
+    queue_index: 1,
+    position_ms: 97_000,
+  });
+  await expect(compact).toContainText(secondTitle);
+  await secondSpeaker.click();
+  try {
+    await expect
+      .poll(() => commands.at(-1))
+      .toMatchObject({
+        action: 'play_queue',
+        device_id: deviceB.id,
+        start_index: 1,
+        position_ms: 97_000,
+      });
+    snapshotNode = { ...node, name: '已刷新投放节点' };
+    destinationState = { ...destinationState, volume: 35 };
+    await refresh();
+    await expect(popover.getByText(snapshotNode.name, { exact: true })).toBeVisible();
+  } finally {
+    releaseAck();
+  }
+  await expect(popover.getByRole('alert')).toContainText('未能跳转到原进度');
+  await expect(compact).toContainText(secondTitle);
+  await expect(compact.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
+  await local.click();
+  await expect(local).toHaveAttribute('aria-pressed', 'true');
+  await expect(compact).toContainText(secondTitle);
+  await expect.poll(async () => (await audio(page)).time).toBe(0);
+});
+
 test('离线音箱的外部曲目无法读取时保留本机队列并切回浏览器', async ({ page }) => {
   const { node, deviceA, trigger, popover, speaker, local, compact, state } =
     await openCastFixture(page);
@@ -1140,6 +1232,7 @@ test('离线音箱的外部曲目无法读取时保留本机队列并切回浏�
   await trigger.click();
   await speaker.click();
   await expect.poll(() => commands.length).toBe(1);
+  await expect(popover.locator('#cast-volume-range')).toHaveValue('62');
   await sendCastState(page, { ...state, state: 'playing', track_id: 'unavailable-cast-track' });
   await local.click();
   await expect(popover.getByRole('alert')).toContainText('Synthetic track lookup failure');
@@ -1162,7 +1255,7 @@ test('离线音箱的外部曲目无法读取时保留本机队列并切回浏�
 
 for (const edit of ['play-next', 'append'] as const) {
   test(`切回浏览器时保留本机队列编辑和投放曲目位置 (${edit})`, async ({ page }) => {
-    const { trigger, speaker, local, compact, state } = await openCastFixture(page);
+    const { trigger, popover, speaker, local, compact, state } = await openCastFixture(page);
     const commands: CastCommandPayload[] = [];
     let completeStop!: () => void;
     const stopPending = new Promise<void>((resolve) => {
@@ -1201,6 +1294,7 @@ for (const edit of ['play-next', 'append'] as const) {
     await trigger.click();
     await speaker.click();
     await expect.poll(() => commands.length).toBe(1);
+    await expect(popover.locator('#cast-volume-range')).toHaveValue('62');
     const forwarded = commands[0].track_ids!;
     const remoteIndex = edit === 'play-next' ? 2 : 1;
     expect(forwarded).toHaveLength(remoteIndex + 1);

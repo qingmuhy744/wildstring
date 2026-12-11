@@ -289,7 +289,8 @@ fun WildStringApp(model: MusicViewModel) {
                         val bookBarVisible = bookState.book != null &&
                             showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
                             (state.tab != "assistant" || bookState.playing || bookState.buffering)
-                        val miniVisible = bookBarVisible ||
+                        val castState by model.cast.state.collectAsStateWithLifecycle()
+                        val miniVisible = bookBarVisible || (castState.musicTrackId(state.current) != null) ||
                             (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
                         val dockHeight = (if (miniVisible) 62.dp else 0.dp) + (if (!isTablet && state.tab != "assistant") 80.dp else 0.dp)
                         val assistantComposer = if (state.tab == "assistant") 72.dp else 0.dp
@@ -496,6 +497,18 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var settingsBottomPx by remember { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
     val bookState by vm.bookPlayback.state.collectAsStateWithLifecycle()
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val remoteTrackId = castState.musicTrackId(state.current)
+    val shownTrack = castState.displayedTrack(state.current)
+    val hasPlayback = shownTrack != null || remoteTrackId != null
+    val playerState = if (remoteTrackId == null) state else state.copy(
+        current = shownTrack,
+        playing = castState.activeState?.state == "playing",
+        buffering = castState.activeState?.state == "buffering",
+        duration = castState.activeState?.durationMs?.takeIf { it > 0 } ?: shownTrack?.durationMs ?: 0L,
+        playbackQuality = "",
+        playbackError = null,
+    )
     var bookDetailReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
     var bookExpanded by rememberSaveable { mutableStateOf(false) }
     var bookChaptersOpen by rememberSaveable { mutableStateOf(false) }
@@ -677,7 +690,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val destination = when {
         settings -> "settings"
         bookExpanded && bookState.book != null -> "book-player"
-        expanded && state.current != null -> "player"
+        expanded && hasPlayback -> "player"
         else -> "catalog"
     }
     // Upward pulls reveal the queue sheet and stay in composition; the downward offset is read only
@@ -730,7 +743,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         val landscape = landscapeWindow && !wide
         val rail = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
         val compact = safeHeight < 600.dp
-        val floatingQueue = expanded && state.current != null && wide && !compact
+        val floatingQueue = expanded && hasPlayback && wide && !compact
         var wasWide by rememberSaveable { mutableStateOf(wide) }
         var wasLandscapeWindow by rememberSaveable { mutableStateOf(landscapeWindow) }
         var previousStyle by rememberSaveable { mutableStateOf(preferences.playbackStyle) }
@@ -797,7 +810,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     val showBookMini = bookState.book != null &&
                         showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
                         (state.tab != "assistant" || bookState.playing || bookState.buffering)
-                    val showMiniPlayer = showBookMini ||
+                    val showMiniPlayer = showBookMini || remoteTrackId != null ||
                         (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
                     Scaffold(
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -1131,15 +1144,15 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 Box(Modifier.fillMaxSize()) {
                     // The offset outlives the dismiss so the exit slide continues from the finger.
                     DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
-                    PlayerScreen(vm, state, wide, landscape, landscapeWindow, rail, lyrics, queue, rotation,
+                    PlayerScreen(vm, playerState, wide, landscape, landscapeWindow, rail, lyrics, queue, rotation,
                         dragOffset = playerDismissY,
                         onUpdateDrag = ::updatePlayerDrag,
                         onBack = ::collapsePlayer,
                         onDismiss = ::collapsePlayer,
                         onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { castSheetOpen = true },
-                        onAlbum = { state.current?.let(::openTrackAlbum) },
-                        onArtist = { name -> state.current?.let { openTrackArtist(it, name) } },
-                        onAdd = { actions = state.current }, onSleep = { sleepDialog = true },
+                        onAlbum = { shownTrack?.let(::openTrackAlbum) },
+                        onArtist = { name -> shownTrack?.let { openTrackArtist(it, name) } },
+                        onAdd = { actions = shownTrack }, onSleep = { sleepDialog = true },
                         onOpenShow = ::openPlayingShowFromPlayer)
                 }
             }
@@ -1276,7 +1289,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             )
         }
     }
-    val playerFeedback = ((expanded && state.current != null) || (bookExpanded && bookState.book != null)) && !settings
+    val playerFeedback = ((expanded && hasPlayback) || (bookExpanded && bookState.book != null)) && !settings
     val density = LocalDensity.current
     val bottomInsetPx = WindowInsets.safeDrawing.getBottom(density)
     val barsPx = when {
@@ -1399,7 +1412,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 }
             }
         }
-        if (expanded && track.id == state.current?.id && !track.isPodcast) {
+        if (expanded && track.id == shownTrack?.id && !track.isPodcast) {
             val landscapeNow by vm.playerLandscape.collectAsStateWithLifecycle()
             val preferences by vm.settings.state.collectAsStateWithLifecycle()
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("sheet-playback-style"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1418,7 +1431,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             SongAction(if (track.artists.size > 1) stringResource(R.string.open_artist_named, artist) else stringResource(R.string.open_artist), Icons.Default.Person, navigate = true) { openTrackArtist(track, artist) }
         }
         SongAction(stringResource(R.string.playback_gain), Icons.AutoMirrored.Filled.VolumeUp) { feature = "gain"; featureTrack = track; actions = null }
-        if (track.id == state.current?.id) {
+        if (track.id == shownTrack?.id) {
             SongAction(stringResource(R.string.lyrics_refresh), Icons.Default.Refresh) { vm.refreshLyrics(); actions = null }
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -1829,13 +1842,26 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     val sleep by vm.sleep.state.collectAsStateWithLifecycle()
     val sleepActive = sleep.deadline != null || sleep.entryId != null
     val feedback = LocalTactileFeedback.current
-    val track = state.current ?: return
+    val track = state.current
     // Draw the drag offset without moving pointer hit targets during the gesture. The empty
     // pointer handler keeps touches from reaching the catalog composed beneath the player.
     val playerModifier = Modifier.fillMaxSize().pointerInput(Unit) {}.drawWithContent {
         withTransform({ translate(top = dragOffset.value.coerceAtLeast(0f)) }) {
             this@drawWithContent.drawContent()
         }
+    }
+    if (track == null) {
+        val castState by vm.cast.state.collectAsStateWithLifecycle()
+        if (castState.musicTrackId(null) == null) return
+        Column(playerModifier.background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                PlayerCollapseButton(onBack)
+                CastHeaderButton(vm, onCast)
+            }
+            Spacer(Modifier.weight(1f))
+            PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, queueOpen = queue)
+        }
+        return
     }
     if (track.isPodcast) {
         Box(playerModifier) {
@@ -1844,7 +1870,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
         }
         return
     }
-    var artworkPreview by rememberSaveable { mutableStateOf(false) }
+    var artworkPreview by rememberSaveable(track.id) { mutableStateOf(false) }
     val showArtwork = remember { { artworkPreview = true } }
     val dismissArtwork = remember { { artworkPreview = false } }
     val spinning = state.playing && !state.buffering && state.playbackError == null && !artworkPreview
@@ -2035,9 +2061,8 @@ private fun PlaybackModeButton(vm: MusicViewModel, state: MusicState) {
 @Composable
 private fun PlaybackControls(vm: MusicViewModel, state: MusicState, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit,
     onArtist: (String) -> Unit = {}, compact: Boolean = false, queueOpen: Boolean = false, modifier: Modifier = Modifier) {
-    val track = state.current ?: return
     val castState by vm.cast.state.collectAsStateWithLifecycle()
-    val castingMusic = castState.isCasting && !track.isPodcast
+    val castingMusic = castState.isCasting && state.current?.isPodcast != true
     val effectiveDuration = if (castingMusic) castState.activeState?.durationMs?.takeIf { it > 0L } ?: state.duration else state.duration
     val remotePosition = if (castingMusic) castState.activeState?.positionMs else null
     Column(modifier.fillMaxWidth()) {
@@ -2051,7 +2076,11 @@ private fun PlaybackControls(vm: MusicViewModel, state: MusicState, onQueue: () 
 /** Title, favorite, artists, album and quality badge. */
 @Composable
 private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () -> Unit, onArtist: (String) -> Unit, compact: Boolean, showQuality: Boolean = true, showFavorite: Boolean = true, castState: com.wildstring.app.cast.CastUiState? = null, onCast: (() -> Unit)? = null) {
-    val track = state.current ?: return
+    val track = state.current
+    if (track == null) {
+        Text(stringResource(R.string.cast_remote_playback), style = MaterialTheme.typography.titleLarge)
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Text(track.title, fontFamily = FontFamily.Serif, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.Medium, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
@@ -2477,7 +2506,11 @@ private fun FreedomVerse(index: Int, motion: Boolean, alignStart: Boolean) {
 
 @Composable
 private fun LyricsPanel(vm: MusicViewModel, state: MusicState, modifier: Modifier, onBlank: () -> Unit = {}, onArtwork: () -> Unit = {}) {
-    val position by vm.position.collectAsStateWithLifecycle()
+    val localPosition by vm.position.collectAsStateWithLifecycle()
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val position = castState.activeState?.takeIf {
+        castState.musicTrackId(state.current) == state.current?.id
+    }?.positionMs ?: localPosition
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     Box(modifier, contentAlignment = Alignment.Center) {
         when {

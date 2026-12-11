@@ -1,7 +1,11 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.wildstring.app.playback
 
+import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import com.google.common.util.concurrent.Futures
@@ -71,7 +75,8 @@ internal class CastSessionPlayer(
         if (castState.queueCleared) commands.removeAll(*QUEUE_STEP_COMMANDS)
         val projected = state.buildUpon().setAvailableCommands(commands.build())
         val remote = castState.activeState
-        if (remote == null || state.timeline.isEmpty || local.playerError != null) return projected.build()
+        if (remote == null ||
+            (state.timeline.isEmpty && remote.trackId == null && remote.state != "error")) return projected.build()
         val playing = remote.state == "playing" || remote.state == "buffering"
         val playbackState = when (remote.state) {
             "buffering" -> Player.STATE_BUFFERING
@@ -79,25 +84,62 @@ internal class CastSessionPlayer(
             "stopped", "error" -> Player.STATE_IDLE
             else -> Player.STATE_IDLE
         }
-        val queue = castState.activeQueue?.takeIf { it.index >= 0 }
-        val entryId = queue?.entryIds?.getOrNull(queue.index)
-        val index = if (entryId != null) {
-            (0 until local.mediaItemCount).firstOrNull { local.getMediaItemAt(it).mediaId == entryId }
-        } else {
-            val remoteId = queue?.tracks?.getOrNull(queue.index)?.id ?: remote.trackId
-            val occurrence = queue?.tracks?.take(queue.index)?.count { it.id == remoteId } ?: 0
-            (0 until local.mediaItemCount).filter { trackId(it) == remoteId }.getOrNull(occurrence)
-        }
-        if (index != null) projected.setCurrentMediaItemIndex(index)
-        if (remote.state == "error") {
-            projected.setPlayerError(PlaybackException(remote.error, null, PlaybackException.ERROR_CODE_REMOTE_ERROR))
+        val index = localIndexForRemote()
+        val remoteId = remote.trackId
+        if (index != null) {
+            projected.setCurrentMediaItemIndex(index)
+        } else if (remoteId != null && remote.state != "stopped") {
+            val track = castState.remoteTrack?.takeIf { it.id == remoteId } ?: trackById(remoteId)
+            val metadata = MediaMetadata.Builder()
+                .setTitle(track?.title ?: remoteId)
+                .setArtist(track?.artist)
+                .setAlbumTitle(track?.album)
+                .setDurationMs((remote.durationMs ?: track?.durationMs)?.takeIf { it > 0 })
+                .setExtras(Bundle().apply { putString("track_id", remoteId) })
+                .build()
+            val item = MediaItem.Builder().setMediaId(remoteId).setMediaMetadata(metadata).build()
+            projected.setPlaylist(listOf(
+                MediaItemData.Builder(item.mediaId)
+                    .setMediaItem(item)
+                    .setMediaMetadata(metadata)
+                    .setDurationUs(C.msToUs(metadata.durationMs ?: C.TIME_UNSET))
+                    .build(),
+            )).setCurrentMediaItemIndex(0)
         }
         return projected
             .setPlaybackState(playbackState)
+            .setPlayerError(if (remote.state == "error") {
+                PlaybackException(remote.error, null, PlaybackException.ERROR_CODE_REMOTE_ERROR)
+            } else null)
             .setPlayWhenReady(playing, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackSuppressionReason(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
             .setContentPositionMs(remote.positionMs.coerceAtLeast(0))
             .build()
+    }
+
+    private fun localIndexForRemote(): Int? {
+        val remoteId = castState.activeState?.trackId ?: return null
+        val queue = castState.activeQueue?.takeIf { it.tracks.getOrNull(it.index)?.id == remoteId }
+        val entryId = queue?.entryIds?.getOrNull(queue.index)
+        if (entryId != null) {
+            return (0 until local.mediaItemCount).firstOrNull {
+                local.getMediaItemAt(it).mediaId == entryId && trackId(it) == remoteId
+            }
+        }
+        val occurrence = queue?.tracks?.take(queue.index)?.count { it.id == remoteId } ?: 0
+        return (0 until local.mediaItemCount).filter { trackId(it) == remoteId }.getOrNull(occurrence)
+    }
+
+    private fun captureSelection(cast: CastCoordinator, index: Int): () -> Boolean {
+        cast.queueRevision++
+        if (index !in 0 until local.mediaItemCount) return { true }
+        val entryId = local.getMediaItemAt(index).mediaId
+        val selectedTrack = trackId(index)
+        return {
+            (0 until local.mediaItemCount).any {
+                local.getMediaItemAt(it).mediaId == entryId && trackId(it) == selectedTrack
+            }
+        }
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
@@ -107,6 +149,7 @@ internal class CastSessionPlayer(
             cast.setPlaying(
                 playWhenReady, tracks, local.currentMediaItemIndex, local.currentPosition,
                 (0 until local.mediaItemCount).map { local.getMediaItemAt(it).mediaId },
+                onStarting = { captureSelection(cast, local.currentMediaItemIndex) },
             )
             return Futures.immediateVoidFuture()
         }
@@ -120,12 +163,19 @@ internal class CastSessionPlayer(
         return super.handleStop()
     }
 
-    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+    public override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         val cast = binding.coordinator.value
         if (isSystemRequest() && castingMusic() && cast?.state?.value?.isCasting == true) {
             if (seekCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM) {
-                val queue = (0 until local.mediaItemCount).map { trackId(it)?.let(trackById) }
-                cast.selectQueueItem(queue, mediaItemIndex, positionMs, (0 until local.mediaItemCount).map { local.getMediaItemAt(it).mediaId })
+                if (castState.activeState?.trackId != null && localIndexForRemote() == null) {
+                    cast.seekFromMediaSession(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, positionMs)
+                } else if (mediaItemIndex in 0 until local.mediaItemCount) {
+                    val queue = (0 until local.mediaItemCount).map { trackId(it)?.let(trackById) }
+                    cast.selectQueueItem(
+                        queue, mediaItemIndex, positionMs, (0 until local.mediaItemCount).map { local.getMediaItemAt(it).mediaId },
+                        entryStillPresent = captureSelection(cast, mediaItemIndex),
+                    )
+                }
             } else {
                 cast.seekFromMediaSession(seekCommand, positionMs)
             }

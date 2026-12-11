@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -105,7 +106,7 @@ class ClientAuditNetworkTest {
                     else -> MockResponse().setResponseCode(404)
                 }
             }
-            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            val cast = CastCoordinator(fixture.context, fixture.repository, CoroutineScope(coroutineContext + Dispatchers.Main)) {}
             val binding = CastSessionBinding().also { it.coordinator.value = cast }
             val tracks = listOf(Track("first", "First", listOf("Artist"), null, 8_000), Track("second", "Second", listOf("Artist"), null, 8_000))
             var systemRequest = true
@@ -164,7 +165,7 @@ class ClientAuditNetworkTest {
                     player.seekToDefaultPosition(1)
                     assertEquals(1, local.currentMediaItemIndex)
                 }
-                cast.clearQueue({ 0 }) {}.join()
+                cast.clearQueue {}.join()
                 assertCommand("stop")
                 withContext(Dispatchers.Main) {
                     systemRequest = true
@@ -427,6 +428,60 @@ class ClientAuditNetworkTest {
     @Test fun initialDlnaSeekTimeoutKeepsLivePlaybackAfterAck() =
         initialDlnaSeekWarning("dlna_initial_seek_timeout", R.string.cast_initial_seek_timeout, false)
 
+    @Test fun initialDlnaSeekFailureIgnoresOldDestinationSnapshotAndOptimisticVolume() = Fixture().use { fixture ->
+        runBlocking {
+            val a = Track("a", "A", emptyList(), null, 200_000)
+            val b = a.copy(id = "b", title = "B")
+            val old = remote.copy(trackId = a.id, queueIndex = 0, positionMs = 3_000)
+            val playRequests = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            val releaseAck = Semaphore(0)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(
+                        listOf(node), listOf(device), mapOf(device.targetId to old),
+                    )))
+                    "/api/v1/cast/commands" -> {
+                        val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        if (command.action == "play_queue") {
+                            playRequests.trySend(command)
+                            releaseAck.tryAcquire(5, TimeUnit.SECONDS)
+                            json("""{"detail":"dlna_initial_seek_failed"}""").setResponseCode(502)
+                        } else json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.refreshBridge()
+                val start = cast.selectBridgeDevice(device, listOf(a, b), 1, 97_000)
+                val play = withTimeout(5_000) { playRequests.receive() }
+                assertEquals(1, play.startIndex)
+                assertEquals(97_000L, play.positionMs)
+                cast.refreshBridge()
+                cast.setVolume(45)
+                assertEquals(old.copy(volume = 45), cast.state.value.states[device.targetId])
+                releaseAck.release()
+                start.join()
+                val result = cast.state.value
+                assertEquals(b.id, result.activeState?.trackId)
+                assertEquals("playing", result.activeState?.state)
+                assertEquals(0L, result.activeState?.positionMs)
+                assertEquals(1, result.activeState?.queueIndex)
+                assertEquals(result.activeState, result.recoveryState)
+                assertEquals(result.activeState, result.states[device.targetId])
+                assertEquals("dlna_initial_seek_failed", result.errorCode)
+                assertEquals(AppLanguage.string(R.string.cast_initial_seek_failed), result.error)
+                var restored: Pair<CastQueue, Long>? = null
+                cast.selectLocal { queue, position -> restored = queue to position }.join()
+                assertEquals(CastQueue(listOf(a, b), 1) to 0L, restored)
+            } finally {
+                releaseAck.release()
+                cast.close()
+            }
+        }
+    }
+
     private fun initialDlnaSeekWarning(warning: String, message: Int, stateBeforeAck: Boolean) = Fixture().use { fixture ->
         runBlocking {
             val track = Track("a", "A", emptyList(), null, 200_000)
@@ -485,6 +540,50 @@ class ClientAuditNetworkTest {
         }
     }
 
+    @Test fun resolvesExternalTrackAndUsesItsFavoriteInsteadOfHandsetTrack() = Fixture().use { fixture ->
+        runBlocking {
+            val handset = Track("handset", "Handset", emptyList(), null, 200_000)
+            val external = handset.copy(id = "external", title = "External")
+            val playback = remote.copy(state = "playing", trackId = external.id)
+            val releaseTrack = Semaphore(0)
+            val favorites = Channel<String>(Channel.UNLIMITED)
+            fixture.respond { request ->
+                when (val path = request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(
+                        listOf(node), listOf(device), mapOf(device.targetId to playback),
+                    )))
+                    "/api/v1/tracks/external" -> {
+                        releaseTrack.tryAcquire(5, TimeUnit.SECONDS)
+                        json(fixture.gson.toJson(external))
+                    }
+                    "/api/v1/tracks/external/favorite", "/api/v1/tracks/handset/favorite" -> {
+                        favorites.trySend(path)
+                        json("{}")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.refreshBridge()
+                cast.selectBridgeDevice(device, emptyList(), 0, 0).join()
+                assertNull(cast.state.value.displayedTrack(handset))
+                releaseTrack.release()
+                val resolved = withTimeout(5_000) { cast.state.first { it.remoteTrack != null } }
+                assertEquals(external, resolved.displayedTrack(handset))
+                assertEquals(external, resolved.displayedTrack(null))
+                val favorite = fixture.repository.favorite(checkNotNull(resolved.displayedTrack(handset)))
+                cast.updateRemoteTrack(favorite)
+                assertEquals("/api/v1/tracks/external/favorite", favorites.tryReceive().getOrNull())
+                assertTrue(cast.state.value.displayedTrack(handset)?.loved == true)
+                assertFalse(handset.loved)
+            } finally {
+                releaseTrack.release()
+                cast.close()
+            }
+        }
+    }
+
     @Test fun unresolvedExternalTrackOnlyAllowsLocalReturnWhenSourceIsUnavailable() = Fixture().use { fixture ->
         runBlocking {
             val handset = Track("handset", "Handset", emptyList(), null, 200_000)
@@ -524,7 +623,7 @@ class ClientAuditNetworkTest {
                 cast.selectLocalWithQueue({ queue }) { restored, _ -> queue = restored }.join()
                 assertFalse(cast.state.value.isCasting)
                 assertEquals(handsetQueue, queue)
-                assertEquals(2, trackRequests.get())
+                assertEquals(3, trackRequests.get())
                 assertEquals(0, stopRequests.get())
             } finally {
                 cast.close()
@@ -576,13 +675,13 @@ class ClientAuditNetworkTest {
                 assertEquals("command_failed", cast.state.value.errorCode)
                 assertEquals(2, cast.state.value.activeQueue?.index)
 
-                cast.clearQueue({ 0 }) { clears++ }.join()
+                cast.clearQueue { clears++ }.join()
                 assertEquals(Unit, enteredStop.tryReceive().getOrThrow())
                 assertEquals(0, clears)
                 assertEquals("playing", cast.state.value.activeState?.state)
 
                 stopStatus.set(200)
-                val clearing = cast.clearQueue({ 0 }) { clears++ }
+                val clearing = cast.clearQueue { clears++ }
                 withTimeout(5_000) { enteredStop.receive() }
                 assertEquals(0, clears)
                 assertEquals(2, cast.state.value.activeQueue?.index)
@@ -628,15 +727,24 @@ class ClientAuditNetworkTest {
         runBlocking {
             val a = Track("a", "A", emptyList(), null, 200_000)
             val c = a.copy(id = "c", title = "C")
-            val playingA = remote.copy(state = "playing", trackId = a.id, queueIndex = 0, positionMs = 15_000L)
+            val playingA = remote.copy(state = "playing", trackId = a.id, queueIndex = 0, positionMs = 15_000L,
+                updatedAt = "2026-12-12T01:00:00Z")
             val reported = AtomicReference(playingA)
             val enteredStop = Channel<Unit>(Channel.UNLIMITED)
             val releaseStop = Semaphore(0)
+            val holdSnapshot = AtomicBoolean(false)
+            val enteredSnapshot = Channel<Unit>(Channel.UNLIMITED)
+            val releaseSnapshot = Semaphore(0)
             fixture.respond { request ->
                 when (request.requestUrl?.encodedPath) {
-                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(
-                        listOf(node), listOf(device), mapOf(device.targetId to reported.get()),
-                    )))
+                    "/api/v1/cast/devices" -> {
+                        val playback = reported.get()
+                        if (holdSnapshot.getAndSet(false)) {
+                            enteredSnapshot.trySend(Unit)
+                            releaseSnapshot.tryAcquire(5, TimeUnit.SECONDS)
+                        }
+                        json(fixture.gson.toJson(CastSnapshot(listOf(node), listOf(device), mapOf(device.targetId to playback))))
+                    }
                     "/api/v1/cast/commands" -> {
                         val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
                         if (command.action == "stop") {
@@ -653,8 +761,7 @@ class ClientAuditNetworkTest {
                 cast.refreshBridge()
                 cast.selectBridgeDevice(device, listOf(a), 0, 0).join()
                 var handsetQueue = listOf(a)
-                var revision = 0L
-                suspend fun beginClear() = cast.clearQueue({ revision }) { handsetQueue = emptyList() }.also {
+                suspend fun beginClear() = cast.clearQueue { handsetQueue = emptyList() }.also {
                     withTimeout(5_000) { enteredStop.receive() }
                 }
                 suspend fun finishClear(clearing: kotlinx.coroutines.Job) {
@@ -664,18 +771,31 @@ class ClientAuditNetworkTest {
 
                 val staleClear = beginClear()
                 handsetQueue = listOf(c)
-                revision++
+                cast.queueRevision++
                 finishClear(staleClear)
                 assertEquals(listOf(c), handsetQueue)
                 assertFalse(cast.state.value.queueCleared)
 
+                holdSnapshot.set(true)
+                val preClear = launch { cast.refreshBridge(silent = true) }
+                withTimeout(5_000) { enteredSnapshot.receive() }
                 finishClear(beginClear())
+                releaseSnapshot.release()
+                preClear.join()
+                assertEquals("stopped", cast.state.value.states[device.targetId]?.state)
                 assertTrue(handsetQueue.isEmpty())
                 assertTrue(cast.state.value.queueCleared)
                 cast.refreshBridge(silent = true)
                 assertTrue(cast.state.value.queueCleared)
                 assertNull(cast.state.value.activeState?.trackId)
 
+                val restartedA = playingA.copy(updatedAt = "2026-12-12T09:00:01+08:00")
+                reported.set(restartedA)
+                cast.refreshBridge(silent = true)
+                assertFalse(cast.state.value.queueCleared)
+                assertEquals(restartedA, cast.state.value.activeState)
+
+                finishClear(beginClear())
                 val bufferingB = playingA.copy(state = "buffering", trackId = "b", positionMs = 0L)
                 reported.set(bufferingB)
                 cast.refreshBridge(silent = true)
@@ -694,7 +814,85 @@ class ClientAuditNetworkTest {
                 assertEquals(restartedB, cast.state.value.activeState)
             } finally {
                 releaseStop.release()
+                releaseSnapshot.release()
                 cast.close()
+            }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun mediaSessionSelectionAndClearHonorTheirOrder() = Fixture().use { fixture ->
+        runBlocking {
+            val a = Track("a", "A", emptyList(), null, 200_000)
+            val tracks = listOf(a, a.copy(id = "b", title = "B"))
+            val playback = AtomicReference(remote.copy(state = "playing", trackId = a.id, queueIndex = 0))
+            val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            val releaseStop = Semaphore(0)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(
+                        listOf(node), listOf(device), mapOf(device.targetId to playback.get()),
+                    )))
+                    "/api/v1/cast/commands" -> {
+                        val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        commands.trySend(command)
+                        if (command.action == "stop") {
+                            releaseStop.tryAcquire(5, TimeUnit.SECONDS)
+                            playback.set(remote)
+                        } else if (command.action == "play_queue") {
+                            playback.set(remote.copy(state = "playing", trackId = command.trackIds?.get(command.startIndex ?: 0)))
+                        }
+                        json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                val local = ExoPlayer.Builder(fixture.context).build()
+                val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+                val binding = CastSessionBinding().also { it.coordinator.value = cast }
+                val player = CastSessionPlayer(local, binding, { true }) { id -> tracks.firstOrNull { it.id == id } }
+                try {
+                    local.setMediaItems(tracks.map { track ->
+                        MediaItem.Builder().setMediaId("${track.id}-entry").setUri("https://example.test/${track.id}")
+                            .setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply {
+                                putString("track_id", track.id)
+                            }).build()).build()
+                    })
+                    cast.refreshBridge()
+                    cast.selectBridgeDevice(device, emptyList(), 0, 0).join()
+                    player.updateCastState(cast.state.value)
+                    suspend fun command() = withTimeout(5_000) { commands.receive() }
+                    val firstClear = cast.clearQueue(local::clearMediaItems)
+                    assertEquals("stop", command().action)
+                    player.handleSeek(1, 0L, Player.COMMAND_SEEK_TO_MEDIA_ITEM)
+                    releaseStop.release()
+                    firstClear.join()
+                    assertEquals(2, local.mediaItemCount)
+                    val selected = command()
+                    assertEquals("play_queue", selected.action)
+                    assertEquals("b", selected.trackIds?.get(selected.startIndex ?: 0))
+                    withTimeout(5_000) { cast.state.first { it.activeQueue?.index == 1 } }
+                    cast.refreshBridge()
+                    assertEquals("b", cast.state.value.activeState?.trackId)
+                    player.updateCastState(cast.state.value)
+
+                    val pendingClear = cast.clearQueue(local::clearMediaItems)
+                    assertEquals("stop", command().action)
+                    player.handleSeek(1, 0L, Player.COMMAND_SEEK_TO_MEDIA_ITEM)
+                    val lastClear = cast.clearQueue(local::clearMediaItems)
+                    releaseStop.release(2)
+                    pendingClear.join()
+                    lastClear.join()
+                    assertEquals("stop", command().action)
+                    assertNull(commands.tryReceive().getOrNull())
+                    assertEquals(0, local.mediaItemCount)
+                    assertEquals("stopped", cast.state.value.activeState?.state)
+                } finally {
+                    releaseStop.release(2)
+                    cast.close()
+                    local.release()
+                }
             }
         }
     }
@@ -731,6 +929,19 @@ class ClientAuditNetworkTest {
                     assertEquals(Player.STATE_READY, projected.playbackState)
                     assertTrue(projected.playWhenReady)
                     assertEquals(9_500L, player.currentPosition)
+                    assertEquals("external", player.currentMediaItem?.mediaId)
+                    assertEquals(3, local.mediaItemCount)
+                    local.clearMediaItems()
+                    val track = first.copy(id = "external", title = "External song", album = "External album")
+                    player.updateCastState(cast.copy(activeQueue = null, activeState = external, remoteTrack = track))
+                    assertEquals(1, player.mediaItemCount)
+                    assertEquals(0, local.mediaItemCount)
+                    assertEquals(Player.STATE_READY, player.playbackState)
+                    assertTrue(player.playWhenReady)
+                    assertEquals("External song", player.mediaMetadata.title)
+                    assertEquals(9_500L, player.currentPosition)
+                    player.updateCastState(cast.copy(activeState = external.copy(state = "buffering")))
+                    assertEquals(Player.STATE_BUFFERING, player.playbackState)
                     player.updateCastState(cast.copy(activeState = cast.activeState?.copy(state = "stopped")))
                     assertEquals(Player.STATE_IDLE, player.playbackState)
                     assertFalse(player.isPlaying)
