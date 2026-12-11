@@ -1191,3 +1191,201 @@ def test_cover_reuse_same_album_preview_apply_and_revert(
                     db.execute("SELECT 1 FROM artwork_choices WHERE track_id=?", (tid,)).fetchone()
                     is None
                 )
+
+
+def test_list_drafts_summary_compacts_batch_results_and_preserves_details(
+    settings, authenticated_client, monkeypatch
+):
+    from wildstring.library.scope import library_context
+
+    monkeypatch.setattr(Providers, "start", lambda self: None)
+    monkeypatch.setattr(AgentPlatform, "start", lambda self: None)
+    seed_test_music_library(settings, default_access=False, with_source=True)
+    p1 = music(settings, "batch-cover-1.flac", ["Band"], ["Band"], album="Batch Album", number=1)
+    put_picture(p1, image((40, 120, 180)))
+    music(settings, "batch-cover-2.flac", ["Band"], ["Band"], album="Batch Album", number=2)
+    scan_library(settings)
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        lib_id = service.repository.library_id()
+        token = create_token(
+            api, ["library:read", "library:manage", "drafts:write", "drafts:apply"]
+        )
+        assert (
+            api.put(
+                BASE + "/application-policy",
+                headers=HEADERS,
+                json={"mode": "automatic", "kinds": ["metadata_batch", "cover"], "version": 1},
+            ).status_code
+            == 200
+        )
+        with library_context("admin", lib_id):
+            tracks = result(api, token, "search_tracks", {"limit": 10})["items"]
+            t1, t2 = tracks[0], tracks[1]
+            meta_draft = result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "metadata_batch",
+                    "title": "Batch metadata normalize",
+                    "payload": {
+                        "items": [
+                            {
+                                "track_id": t1["id"],
+                                "metadata_version": 1,
+                                "overrides": {"release_date": "2021-05-01"},
+                            },
+                            {
+                                "track_id": t2["id"],
+                                "metadata_version": 1,
+                                "overrides": {"release_date": "2021-05-01"},
+                            },
+                        ]
+                    },
+                },
+            )
+            assert meta_draft["status"] == "applied"
+            assert meta_draft["result"]["track_ids"] == [t1["id"], t2["id"]]
+
+            src = next(t for t in tracks if t["title"] == "batch-cover-1.flac")
+            dst = next(t for t in tracks if t["title"] == "batch-cover-2.flac")
+            cover_draft = result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "cover",
+                    "title": "Copy cover to sibling",
+                    "payload": {
+                        "source_track_id": src["id"],
+                        "source_metadata_version": 2,
+                        "targets": [{"track_id": dst["id"], "metadata_version": 2}],
+                    },
+                },
+            )
+            assert cover_draft["status"] == "applied"
+
+        listed_summary = result(api, token, "list_drafts")
+        by_id = {item["id"]: item for item in listed_summary["items"]}
+
+        meta_sum = by_id[meta_draft["id"]]
+        assert "payload" not in meta_sum and "before" not in meta_sum
+        assert meta_sum["result"]["track_count"] == 2
+        assert meta_sum["result"]["application_mode"] == "automatic"
+        assert "track_ids" not in meta_sum["result"]
+        assert "metadata_versions" not in meta_sum["result"]
+
+        cover_sum = by_id[cover_draft["id"]]
+        assert cover_sum["result"]["track_count"] == 1
+        assert cover_sum["result"]["track_id"] == dst["id"]
+        assert cover_sum["result"]["image_sha256"]
+        assert cover_sum["result"]["metadata_version"] == 3
+        assert "track_ids" not in cover_sum["result"]
+
+        # Full detail remains intact via get_draft, list_drafts(summary=False), and REST GET /drafts.
+        full_list = result(api, token, "list_drafts", {"summary": False})
+        full_meta = next(item for item in full_list["items"] if item["id"] == meta_draft["id"])
+        assert full_meta["result"]["track_ids"] == [t1["id"], t2["id"]]
+        assert full_meta["result"]["metadata_versions"] == {t1["id"]: 2, t2["id"]: 2}
+
+        got_meta = result(api, token, "get_draft", {"draft_id": meta_draft["id"]})
+        assert got_meta["result"]["track_ids"] == [t1["id"], t2["id"]]
+        assert got_meta["result"]["metadata_versions"] == {t1["id"]: 2, t2["id"]: 2}
+
+        rest_list = api.get(BASE + "/drafts", headers=HEADERS).json()
+        rest_meta = next(item for item in rest_list["items"] if item["id"] == meta_draft["id"])
+        assert rest_meta["result"]["track_ids"] == [t1["id"], t2["id"]]
+
+
+def test_draft_result_summary_unit_matrix():
+    from wildstring.agent_platform import Core
+
+    # 200+ track metadata_batch shrinks >10 KB down to <120 bytes.
+    ids = [f"t{i:032x}" for i in range(220)]
+    full_meta = {
+        "track_ids": ids,
+        "metadata_versions": dict.fromkeys(ids, 2),
+        "application_mode": "automatic",
+        "policy_version": 3,
+    }
+    assert len(json.dumps(full_meta)) > 10_000
+    compact_meta = Core.draft_result_summary(full_meta)
+    assert compact_meta == {
+        "application_mode": "automatic",
+        "policy_version": 3,
+        "track_count": 220,
+    }
+    assert len(json.dumps(compact_meta)) < 120
+
+    # lyrics_batch
+    assert Core.draft_result_summary(
+        {
+            "scan_id": "scan-1",
+            "track_ids": ["t1", "t2", "t3"],
+            "versions": {"t1": 2, "t2": 2, "t3": 2},
+            "application_mode": "manual",
+        }
+    ) == {"scan_id": "scan-1", "application_mode": "manual", "track_count": 3}
+
+    # book_curation_batch and book_curation
+    assert Core.draft_result_summary(
+        {
+            "book_ids": ["b1", "b2"],
+            "library_ids": ["lib-1"],
+            "superseded_draft_ids": ["d-old-1", "d-old-2"],
+            "application_mode": "manual",
+        }
+    ) == {
+        "application_mode": "manual",
+        "book_count": 2,
+        "library_count": 1,
+        "superseded_count": 2,
+    }
+    assert Core.draft_result_summary(
+        {
+            "book_id": "b1",
+            "library_id": "lib-1",
+            "superseded_draft_ids": ["d-old"],
+            "application_mode": "automatic",
+        }
+    ) == {
+        "book_id": "b1",
+        "library_id": "lib-1",
+        "application_mode": "automatic",
+        "superseded_count": 1,
+    }
+
+    # book_rule
+    assert Core.draft_result_summary(
+        {
+            "rules": {"series_aliases": {"a": "b"}, "noise_words": ["x"]},
+            "library_id": "lib-1",
+            "version": 4,
+            "updated_at": 123.0,
+            "applied_count": 5,
+            "skipped": {"locked_protected": 1, "sidecar_protected": 0},
+            "superseded_draft_ids": ["r-old"],
+            "application_mode": "manual",
+        }
+    ) == {
+        "library_id": "lib-1",
+        "version": 4,
+        "updated_at": 123.0,
+        "applied_count": 5,
+        "skipped": {"locked_protected": 1, "sidecar_protected": 0},
+        "application_mode": "manual",
+        "superseded_count": 1,
+    }
+
+    # Single-object, diagnostic, and null results stay intact
+    for passthrough in (
+        None,
+        {"automatic_error": "draft_approval_required"},
+        {"reason": "book_state_changed", "superseded_by": "d1"},
+        {"track_id": "t1", "metadata_version": 2, "application_mode": "manual"},
+        {"playlist_id": "p1", "application_mode": "automatic", "policy_version": 1},
+        {"item_id": "i1", "version": 2, "state": "approved", "application_mode": "manual"},
+    ):
+        assert Core.draft_result_summary(passthrough) == passthrough

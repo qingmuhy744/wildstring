@@ -17,11 +17,13 @@ from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
 from wildstring.agent_book_models import SKIPPED_TOOL
 from wildstring.agent_common import (
     LIBRARY_TARGET_REQUIRED,
+    REQUIRED_TOOL_FIELDS,
     TOOLS,
     Actor,
     digest,
     encoded,
     future,
+    tool_definition,
     tool_definitions,
     validate,
 )
@@ -44,7 +46,29 @@ PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch", "lyrics_batch"} | BOOK_
 
 class Core:
     @staticmethod
-    def tool_catalog(actor):
+    def _tool_visible(actor, tool, effective_scopes=None) -> bool:
+        if tool["scope"] not in actor.scopes:
+            return False
+        if actor.profile != "owner" and (
+            tool["name"] in ADMIN_TOOLS | {"get_metadata_suggestions", "request_metadata_refresh"}
+            or tool["scope"] == "diagnostics:read"
+        ):
+            return False
+        if tool["scope"] == "web:search" and "library:read" not in actor.scopes:
+            return False
+        if tool["name"] == SKIPPED_TOOL:
+            resolved = scopes_for(actor) if effective_scopes is None else effective_scopes
+            return "books:manage_libraries" in resolved
+        return True
+
+    @classmethod
+    def tool_allowed(cls, actor, name: str) -> bool:
+        tool = tool_definition(name)
+        return tool is not None and cls._tool_visible(actor, tool)
+
+    @classmethod
+    def tool_catalog(cls, actor):
+        effective_scopes = scopes_for(actor)
         return [
             {
                 "name": tool["name"],
@@ -65,15 +89,7 @@ class Core:
                 },
             }
             for tool in tool_definitions()
-            if tool["scope"] in actor.scopes
-            and (
-                actor.profile == "owner"
-                or tool["name"]
-                not in ADMIN_TOOLS | {"get_metadata_suggestions", "request_metadata_refresh"}
-                and tool["scope"] != "diagnostics:read"
-            )
-            and (tool["scope"] != "web:search" or "library:read" in actor.scopes)
-            and (tool["name"] != SKIPPED_TOOL or "books:manage_libraries" in scopes_for(actor))
+            if cls._tool_visible(actor, tool, effective_scopes)
         ]
 
     def actor(self, request, *, session_only=False):
@@ -115,23 +131,27 @@ class Core:
         )
 
     def refresh_actor(self, actor):
-        current = self.current_actor(
-            actor.user_id, scopes=actor.scopes, credential_id=actor.credential_id
+        if not actor.credential_id:
+            return self.current_actor(actor.user_id, scopes=actor.scopes, credential_id=None)
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT u.*, c.scopes AS credential_scopes "
+                "FROM users u JOIN agent_credentials c ON c.user_id=u.id "
+                "WHERE u.id=? AND u.enabled=1 AND u.password_hash IS NOT NULL "
+                "AND c.id=? AND c.revoked_at IS NULL AND c.expires_at>?",
+                (actor.user_id, actor.credential_id, now()),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(403, "agent_authorization_revoked")
+        return Actor(
+            actor.user_id,
+            row["version"],
+            actor.scopes.intersection(scopes_for(row)).intersection(
+                json.loads(row["credential_scopes"])
+            ),
+            actor.credential_id,
+            profile=profile_for(row),
         )
-        if actor.credential_id:
-            with self.database.connect() as connection:
-                row = connection.execute(
-                    "SELECT scopes FROM agent_credentials WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>?",
-                    (actor.credential_id, actor.user_id, now()),
-                ).fetchone()
-            if row is None:
-                raise HTTPException(403, "agent_authorization_revoked")
-            current = self.current_actor(
-                actor.user_id,
-                scopes=actor.scopes.intersection(json.loads(row["scopes"])),
-                credential_id=actor.credential_id,
-            )
-        return current
 
     def repository_for(self, actor):
         return self.repository.for_user(actor.user_id)
@@ -764,6 +784,37 @@ class Core:
         return result
 
     @staticmethod
+    def draft_result_summary(result):
+        if not isinstance(result, dict):
+            return result
+        omitted = {
+            "track_ids",
+            "metadata_versions",
+            "versions",
+            "book_ids",
+            "library_ids",
+            "superseded_draft_ids",
+            "rules",
+        }
+        summary = {key: value for key, value in result.items() if key not in omitted}
+        track_ids = result.get("track_ids")
+        metadata_versions = result.get("metadata_versions")
+        versions = result.get("versions")
+        if isinstance(track_ids, list):
+            summary["track_count"] = len(track_ids)
+        elif isinstance(metadata_versions, dict):
+            summary["track_count"] = len(metadata_versions)
+        elif isinstance(versions, dict):
+            summary["track_count"] = len(versions)
+        if isinstance(result.get("book_ids"), list):
+            summary["book_count"] = len(result["book_ids"])
+        if isinstance(result.get("library_ids"), list):
+            summary["library_count"] = len(result["library_ids"])
+        if isinstance(result.get("superseded_draft_ids"), list):
+            summary["superseded_count"] = len(result["superseded_draft_ids"])
+        return summary
+
+    @staticmethod
     def draft_summary(row):
         keys = set(row.keys())
         has_snapshot = (
@@ -781,7 +832,9 @@ class Core:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "trace_id": row["trace_id"],
-            "result": json.loads(row["result"]) if row["result"] else None,
+            "result": Core.draft_result_summary(json.loads(row["result"]))
+            if row["result"]
+            else None,
             "revertible": bool(row["status"] == "applied" and has_snapshot),
             "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
@@ -1234,8 +1287,9 @@ class Core:
         )
         return {"playlist_id": identity}
 
-    def execute_tool(self, actor, name, arguments):
-        actor = self.refresh_actor(actor)
+    def execute_tool(self, actor, name, arguments, *, refreshed=False):
+        if not refreshed:
+            actor = self.refresh_actor(actor)
         from wildstring.library.scope import actor_library_scope
 
         if not isinstance(arguments, dict) or len(encoded(arguments).encode()) > 100000:
@@ -1276,9 +1330,7 @@ class Core:
             or len(encoded(arguments).encode()) > 100000
         ):
             raise HTTPException(422, "agent_invalid_input")
-        required = next(
-            item["input_schema"]["required"] for item in tool_definitions() if item["name"] == name
-        )
+        required = REQUIRED_TOOL_FIELDS.get(name, ())
         if set(required) - set(arguments):
             raise HTTPException(422, "agent_invalid_input")
         for key, value in arguments.items():

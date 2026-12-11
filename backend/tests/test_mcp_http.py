@@ -266,3 +266,209 @@ def test_mcp_icon_assets_match_web_favicons():
             break
     assert png_64 is not None
     assert (package_dir / "mcp_icon_64.png").read_bytes() == png_64
+
+
+def test_native_http_high_concurrency_burst_and_scope_isolation(settings, authenticated_client):
+    music(settings, "Burst-1.flac", ["并发艺人"], ["并发艺人"], album="并发专辑", number=1)
+    music(settings, "Burst-2.flac", ["并发艺人"], ["并发艺人"], album="并发专辑", number=2)
+    scan_library(settings)
+    with authenticated_client(settings) as api:
+        admin_token = credential(
+            api,
+            [
+                "library:read",
+                "personal:read",
+                "drafts:write",
+                "tasks:write",
+                "diagnostics:read",
+                "notifications:read",
+            ],
+        )["token"]
+        restricted_token = credential(api, ["notifications:read"])["token"]
+
+        work = [
+            (
+                admin_token,
+                "initialize",
+                {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "burst-client", "version": "1"},
+                },
+            ),
+            (admin_token, "tools/list", {}),
+            (admin_token, "tools/call", {"name": "get_system_status", "arguments": {}}),
+            (admin_token, "tools/call", {"name": "get_library_summary", "arguments": {}}),
+            (admin_token, "tools/call", {"name": "search_tracks", "arguments": {"q": "Burst"}}),
+            (admin_token, "tools/call", {"name": "search_albums", "arguments": {"q": "并发"}}),
+            (admin_token, "tools/call", {"name": "list_drafts", "arguments": {"summary": True}}),
+            (admin_token, "tools/call", {"name": "list_tasks", "arguments": {"summary": True}}),
+            (admin_token, "tools/call", {"name": "list_music_libraries", "arguments": {}}),
+            (restricted_token, "tools/list", {}),
+            (restricted_token, "tools/call", {"name": "list_notifications", "arguments": {}}),
+            (restricted_token, "tools/call", {"name": "search_tracks", "arguments": {}}),
+        ]
+
+        def send_one(item):
+            token, method, params = item
+            response = rpc(api, token, method, params)
+            return token, method, params, response.status_code, response.json()
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            outcomes = list(pool.map(send_one, work))
+
+        for token, method, params, status_code, body in outcomes:
+            assert status_code == 200, (method, params, body)
+            if method == "tools/list":
+                names = {t["name"] for t in body["result"]["tools"]}
+                assert ("search_tracks" in names) == (token == admin_token)
+                assert "list_notifications" in names
+            elif method == "tools/call":
+                call_result = body["result"]
+                if token == restricted_token and params["name"] == "search_tracks":
+                    assert call_result["isError"] is True
+                    assert "unknown_or_forbidden_tool" in call_result["content"][0]["text"]
+                else:
+                    assert not call_result.get("isError"), (params, call_result)
+                    assert "result" in call_result["structuredContent"]
+
+
+def test_native_http_hot_path_caches_schemas_and_avoids_duplicate_actor_queries(
+    settings, authenticated_client, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from wildstring import agent_common
+
+    music(settings, "HotPath.flac", ["热路径艺人"], ["热路径艺人"], album="热路径专辑", number=1)
+    scan_library(settings)
+    agent_common._cached_tool_definitions.cache_clear()
+    agent_common._tool_definitions_by_name.cache_clear()
+
+    with authenticated_client(settings) as api:
+        service = api.app.state.agent_platform
+        saved = credential(
+            api,
+            ["library:read", "drafts:write", "drafts:apply", "diagnostics:read"],
+        )
+        token = saved["token"]
+        assert (
+            api.post("/mcp", json={"jsonrpc": "2.0", "method": "tools/list", "id": 1}).status_code
+            == 401
+        )
+
+        assert rpc(api, token, "tools/list").status_code == 200
+        assert rpc(api, token, "tools/list").status_code == 200
+        assert (
+            rpc(
+                api, token, "tools/call", {"name": "get_system_status", "arguments": {}}
+            ).status_code
+            == 200
+        )
+        assert agent_common._cached_tool_definitions.cache_info().misses == 1
+        assert agent_common._tool_definitions_by_name.cache_info().misses == 1
+
+        orig_actor = service.actor
+        orig_refresh = service.refresh_actor
+        counts = {"actor": 0, "refresh": 0}
+
+        def wrapped_actor(*args, **kwargs):
+            counts["actor"] += 1
+            return orig_actor(*args, **kwargs)
+
+        def wrapped_refresh(*args, **kwargs):
+            counts["refresh"] += 1
+            return orig_refresh(*args, **kwargs)
+
+        monkeypatch.setattr(service, "actor", wrapped_actor)
+        monkeypatch.setattr(service, "refresh_actor", wrapped_refresh)
+
+        res = rpc(api, token, "tools/call", {"name": "list_drafts", "arguments": {"summary": True}})
+        assert res.status_code == 200 and not res.json()["result"].get("isError")
+        assert counts == {"actor": 1, "refresh": 0}
+
+        # Write paths inside apply_draft still perform live refresh checks.
+        track = rpc(api, token, "tools/call", {"name": "search_tracks", "arguments": {}}).json()[
+            "result"
+        ]["structuredContent"]["result"]["items"][0]
+        draft = rpc(
+            api,
+            token,
+            "tools/call",
+            {
+                "name": "create_draft",
+                "arguments": {
+                    "kind": "playlist",
+                    "title": "HotPath Draft",
+                    "payload": {"name": "HotPath Mix", "track_ids": [track["id"]]},
+                },
+            },
+        ).json()["result"]["structuredContent"]["result"]
+        assert (
+            api.post(
+                f"/api/v1/agent/drafts/{draft['id']}/approve",
+                headers=HEADERS,
+                json={"version": draft["version"]},
+            ).status_code
+            == 200
+        )
+        counts["actor"] = 0
+        counts["refresh"] = 0
+        applied = rpc(
+            api,
+            token,
+            "tools/call",
+            {
+                "name": "apply_draft",
+                "arguments": {
+                    "draft_id": draft["id"],
+                    "version": draft["version"],
+                    "idempotency_key": "hotpath-apply-1",
+                },
+            },
+        )
+        assert applied.status_code == 200 and not applied.json()["result"].get("isError")
+        assert counts == {"actor": 1, "refresh": 1}
+
+        # Direct refresh_actor coverage: valid, narrowed credential scope, session actor, revoked, disabled user.
+        session_actor = service.current_actor("admin")
+        assert service.refresh_actor(session_actor).user_id == "admin"
+
+        cred_actor = agent_common.Actor(
+            "admin",
+            1,
+            frozenset({"library:read", "diagnostics:read"}),
+            saved["id"],
+            profile="owner",
+        )
+        with service.database.connect(write=True) as db:
+            db.execute(
+                "UPDATE agent_credentials SET scopes=? WHERE id=?",
+                ('["library:read"]', saved["id"]),
+            )
+        narrowed = service.refresh_actor(cred_actor)
+        assert narrowed.scopes == frozenset({"library:read"})
+
+        with service.database.connect(write=True) as db:
+            db.execute(
+                "UPDATE agent_credentials SET revoked_at=? WHERE id=?",
+                ("2026-01-01T00:00:00Z", saved["id"]),
+            )
+        with pytest.raises(HTTPException) as revoked_err:
+            service.refresh_actor(cred_actor)
+        assert revoked_err.value.status_code == 403
+        assert revoked_err.value.detail == "agent_authorization_revoked"
+
+        active2 = credential(api, ["library:read"])
+        actor2 = agent_common.Actor(
+            "admin", 1, frozenset({"library:read"}), active2["id"], profile="owner"
+        )
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE users SET enabled=0 WHERE id='admin'")
+        try:
+            with pytest.raises(HTTPException) as disabled_err:
+                service.refresh_actor(actor2)
+            assert disabled_err.value.status_code == 403
+        finally:
+            with service.database.connect(write=True) as db:
+                db.execute("UPDATE users SET enabled=1 WHERE id='admin'")
