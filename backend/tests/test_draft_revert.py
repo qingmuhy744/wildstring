@@ -1814,9 +1814,10 @@ class Plugin:
         )
         assert batch_draft["status"] == "pending"
         assert batch_draft["preview_digest"]
-        assert batch_draft["before"]["count"] == 2
-        assert len(batch_draft["before"]["items"]) == 2
-        assert batch_draft["before"]["items"][1]["candidate_lines"]
+        full_batch = result(api, token, "get_draft", {"draft_id": batch_draft["id"]})
+        assert full_batch["before"]["count"] == 2
+        assert len(full_batch["before"]["items"]) == 2
+        assert full_batch["before"]["items"][1]["candidate_lines"]
 
         # Accept without preview_digest is rejected (409 draft_preview_required)
         no_preview = api.post(

@@ -71,11 +71,19 @@ class PlaylistDetail(Page):
 class DraftReject(Input):
     draft_id: Identifier
     version: int = Field(ge=1)
+    summary: bool = Field(
+        default=True,
+        description="默认 true，仅返回草案状态与摘要（传 false 返回完整草案）。",
+    )
 
 
 class DraftRevert(Input):
     draft_id: Identifier
     version: int = Field(ge=1)
+    summary: bool = Field(
+        default=True,
+        description="默认 true，仅返回草案状态与摘要（传 false 返回完整草案）。",
+    )
 
 
 class Track(Input):
@@ -151,6 +159,28 @@ class InspectPage(Page):
     severity: Literal["info", "warning"] | None = None
 
 
+MetadataValueField = Literal[
+    "genres",
+    "tags",
+    "composers",
+    "lyricists",
+    "arrangers",
+    "vocalists",
+    "label",
+    "release_year",
+]
+
+
+class MetadataValuesQuery(Input):
+    fields: list[MetadataValueField] = Field(
+        default_factory=lambda: ["genres", "tags"],
+        min_length=1,
+        max_length=8,
+    )
+    q: str = Field(default="", max_length=128)
+    limit: int = Field(default=50, ge=1, le=200)
+
+
 # (description, required capability, read-only hint, validated input model)
 DEFINITIONS = {
     "get_album_tracks": (
@@ -183,6 +213,12 @@ DEFINITIONS = {
         True,
         Empty,
     ),
+    "list_metadata_values": (
+        "统计当前音乐库已使用的元数据词表及曲目计数（默认返回 genres 和 tags，支持按 fields 与 q 筛选）；批量打标前先调用以保持词表统一",
+        "library:read",
+        True,
+        MetadataValuesQuery,
+    ),
     "inspect_library": (
         "分页本地巡检：缺失字段、曲序冲突、同名版本、相近专辑拆分和多碟分组；不判定音乐事实",
         "library:read",
@@ -208,13 +244,13 @@ DEFINITIONS = {
         DraftPage,
     ),
     "reject_draft": (
-        "拒绝/取消本人尚未应用的待确认草案，需当前 version",
+        "拒绝/取消本人尚未应用的待确认草案，需当前 version；默认 summary=true 返回精简结果",
         "drafts:write",
         False,
         DraftReject,
     ),
     "revert_draft": (
-        "在7天内原子撤回本人近期已应用的单条草案（排除歌词草案，仅限未发生版本或文件漂移的对象）",
+        "在7天内原子撤回本人近期已应用的单条草案（排除歌词草案，仅限未发生版本或文件漂移的对象）；默认 summary=true 返回精简结果",
         "drafts:apply",
         False,
         DraftRevert,

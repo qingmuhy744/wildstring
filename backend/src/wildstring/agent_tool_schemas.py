@@ -47,6 +47,11 @@ def describe(name, schema):
             )
         elif key == "idempotency_key":
             value.update(minLength=8, maxLength=128, pattern=r"^[A-Za-z0-9_.:-]+$")
+        elif key == "summary":
+            value.update(
+                default=True,
+                description="默认 true，仅返回草案状态、计数摘要与 preview_digest（省略 payload/before/evidence）；传 false 返回完整草案。",
+            )
         elif key == "rules":
             from wildstring.library.inspection import RULES
 

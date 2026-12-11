@@ -40,6 +40,7 @@ MODEL_TOOLS = {
     "get_inspection_rules",
     "get_cover_candidates",
     "get_library_summary",
+    "list_metadata_values",
     "list_music_libraries",
     "get_playlist",
 } | BOOK_TOOLS.keys()

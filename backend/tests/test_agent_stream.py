@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -123,6 +124,7 @@ def test_sse_preflight_replay_and_persisted_steps(agent, monkeypatch):
             running = client.get(path).json()
             assert running["messages"][-1]["content"] == ""
             assert any(step.get("summary") for step in running["runs"][0]["steps"])
+            time.sleep(0.03)
         finally:
             release.set()
         result = future.result(timeout=5)

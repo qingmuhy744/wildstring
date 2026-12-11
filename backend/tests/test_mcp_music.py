@@ -168,7 +168,10 @@ def test_intake_proposal_requires_human_approval_and_rejects_stale_version(
                 },
             },
         )
-        assert draft["before"]["source_path"] == path.name
+        assert (
+            result(api, token, "get_draft", {"draft_id": draft["id"]})["before"]["source_path"]
+            == path.name
+        )
         args = {
             "draft_id": draft["id"],
             "version": draft["version"],
@@ -233,7 +236,8 @@ def test_exact_lyric_candidate_draft_preserves_bilingual_word_timing(
                 },
             },
         )
-        assert draft["before"]["candidate_quality"]["bilingual"]
+        full_lyrics = result(api, token, "get_draft", {"draft_id": draft["id"]})
+        assert full_lyrics["before"]["candidate_quality"]["bilingual"]
         args = {
             "draft_id": draft["id"],
             "version": draft["version"],
@@ -260,7 +264,7 @@ def test_exact_lyric_candidate_draft_preserves_bilingual_word_timing(
             api,
             token,
             "create_draft",
-            {"kind": "lyrics", "title": "Stale", "payload": draft["payload"]},
+            {"kind": "lyrics", "title": "Stale", "payload": full_lyrics["payload"]},
         )
         assert stale.status_code == 409
         config = result(api, token, "get_lyric_scan_settings")
