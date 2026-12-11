@@ -38,6 +38,7 @@ import { Cover } from './cover';
 import { useFavorites } from './favorites';
 import { NowPlaying } from './now-playing';
 import { PlayerBar, usePlayer } from './player';
+import { useCast } from './cast';
 import { PlaylistEditor } from './playlist-editor';
 import { PlaylistMenu } from './playlist-menu';
 import { AlbumEditor } from './album-editor';
@@ -474,6 +475,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     [bulkBusy, setBulkBusy] = useState(false);
   const closePlayer = useCallback(() => setLyricsOpen(false), []);
   const player = usePlayer(currentUser.id),
+    cast = useCast(currentUser.id, player),
     favorites = useFavorites(revision, setNotice);
   const bookAudio = useBookAudioSession({
     activeElsewhere: player.wantsPlayback || player.playing,
@@ -1461,6 +1463,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
             key={connectionSettingsRevision}
             user={currentUser}
             player={player}
+            cast={cast}
             initialSection={settingsLocation.section}
             initialAssistantTab={settingsLocation.assistantTab}
             onUserChange={setCurrentUser}
@@ -2281,6 +2284,7 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
         <PlayerBar
           onOpenPodcast={openPodcastShow}
           player={player}
+          cast={cast}
           queueOpen={queueOpen}
           onQueue={() => {
             setQueueOpen(!queueOpen);

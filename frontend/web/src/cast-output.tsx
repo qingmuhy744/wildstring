@@ -1,0 +1,250 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import type { CastController, CastDevice, CastNode } from './cast';
+import { Icon } from './icons';
+
+function protocolLabel(protocol: CastDevice['protocol'], t: (k: string) => string): string {
+  return protocol === 'airplay2' ? t('cast.protocolAirPlay2') : t('cast.protocolDlna');
+}
+
+export function CastOutputControl({ cast }: { cast?: CastController }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const titleId = useId();
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  const visible = !!cast && (cast.hasOnlineNodes || cast.activeTargetId !== null);
+
+  useEffect(() => {
+    if (!visible) setOpen(false);
+  }, [visible]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (wrapRef.current?.contains(target) || popoverRef.current?.contains(target)) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const groupedNodes = useMemo(() => {
+    if (!cast) return [] as Array<{ node: CastNode; devices: CastDevice[] }>;
+    const byNode = new Map<string, CastDevice[]>();
+    for (const dev of cast.devices) {
+      const list = byNode.get(dev.node_id);
+      if (list) list.push(dev);
+      else byNode.set(dev.node_id, [dev]);
+    }
+    return cast.nodes
+      .filter((node) => node.online)
+      .map((node) => ({
+        node,
+        devices: byNode.get(node.id) ?? [],
+      }));
+  }, [cast]);
+
+  if (!cast || !visible) return null;
+
+  const isRemote = cast.activeTargetId !== null;
+  const activeVolume = cast.activeState?.volume ?? 25;
+  const activeMuted = !!cast.activeState?.muted;
+
+  return (
+    <div className="cast-output-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className={`icon-button cast-output-trigger ${isRemote ? 'active' : ''}`}
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-pressed={isRemote}
+        aria-label={t('cast.outputAria')}
+        title={
+          cast.activeDevice
+            ? t('cast.castingTo', { name: cast.activeDevice.name })
+            : t('cast.outputTitle')
+        }
+        data-testid="cast-output-trigger"
+      >
+        <Icon name="cast" />
+      </button>
+
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            className="cast-output-popover"
+            role="dialog"
+            aria-labelledby={titleId}
+            data-testid="cast-output-popover"
+          >
+            <header className="cast-popover-header">
+              <h2 id={titleId}>{t('cast.outputTitle')}</h2>
+              <button
+                type="button"
+                className="cast-popover-close"
+                onClick={() => setOpen(false)}
+                aria-label={t('cast.close')}
+              >
+                <Icon name="close" />
+              </button>
+            </header>
+
+            {cast.connectionStatus === 'reconnecting' && (
+              <div className="cast-status-banner" role="status">
+                <span>{t('cast.reconnecting')}</span>
+                <button type="button" className="text-button" onClick={() => void cast.refresh()}>
+                  {t('cast.retry')}
+                </button>
+              </div>
+            )}
+
+            {cast.error && (
+              <div className="cast-error-banner" role="alert">
+                <span>{cast.error}</span>
+                {isRemote && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => void cast.selectLocal()}
+                  >
+                    {t('cast.backToLocal')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="cast-output-section">
+              <button
+                type="button"
+                className={`cast-output-option ${!isRemote ? 'selected' : ''}`}
+                aria-pressed={!isRemote}
+                onClick={() => {
+                  void cast.selectLocal();
+                }}
+              >
+                <span className="cast-output-option-main">
+                  <strong>{t('cast.thisBrowser')}</strong>
+                  <small>{t('cast.localOutputHint')}</small>
+                </span>
+                {!isRemote && (
+                  <span className="cast-output-check" aria-hidden="true">
+                    ✓
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {groupedNodes.length > 0 && (
+              <div className="cast-output-nodes">
+                <div className="cast-section-kicker">{t('cast.myNodesSection')}</div>
+                {groupedNodes.map(({ node, devices }) => (
+                  <section key={node.id} className="cast-node-group" aria-label={node.name}>
+                    <header className="cast-node-header">
+                      <span className="cast-node-title">
+                        <span className="cast-node-dot online" aria-hidden="true" />
+                        <strong>{node.name}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        className="cast-refresh-button"
+                        disabled={cast.busy}
+                        onClick={() => void cast.refreshNodeDevices(node.id)}
+                      >
+                        {t('cast.refreshDevices')}
+                      </button>
+                    </header>
+
+                    {devices.length === 0 ? (
+                      <p className="cast-node-empty">{t('cast.noSpeakers')}</p>
+                    ) : (
+                      <div className="cast-device-list">
+                        {devices.map((dev) => {
+                          const selected = cast.activeTargetId === dev.target_id;
+                          return (
+                            <button
+                              key={dev.target_id}
+                              type="button"
+                              className={`cast-output-option ${selected ? 'selected' : ''}`}
+                              aria-pressed={selected}
+                              onClick={() => {
+                                void cast.selectDevice(dev);
+                              }}
+                            >
+                              <span className="cast-output-option-main">
+                                <strong>{dev.name}</strong>
+                                <small>
+                                  <span className="cast-protocol-badge">
+                                    {protocolLabel(dev.protocol, t)}
+                                  </span>
+                                  {dev.model ? ` · ${dev.model}` : ''}
+                                </small>
+                              </span>
+                              {selected && (
+                                <span className="cast-output-check" aria-hidden="true">
+                                  ✓
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                ))}
+              </div>
+            )}
+
+            {cast.activeDevice && (
+              <div className="cast-remote-volume">
+                <div className="cast-remote-volume-row">
+                  <label htmlFor="cast-volume-range">{t('cast.remoteVolume')}</label>
+                  <span className="cast-volume-readout">
+                    {activeMuted ? t('cast.muted') : `${activeVolume}%`}
+                  </span>
+                </div>
+                <div className="cast-remote-volume-controls">
+                  <button
+                    type="button"
+                    className={`cast-mute-button ${activeMuted ? 'active' : ''}`}
+                    aria-pressed={activeMuted}
+                    onClick={() => void cast.setRemoteMute(!activeMuted)}
+                  >
+                    {activeMuted ? t('cast.unmute') : t('cast.mute')}
+                  </button>
+                  <input
+                    id="cast-volume-range"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={activeVolume}
+                    aria-label={t('cast.remoteVolume')}
+                    onChange={(event) => void cast.setRemoteVolume(Number(event.target.value))}
+                  />
+                </div>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
