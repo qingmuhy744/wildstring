@@ -377,9 +377,10 @@ func (s *server) bookScans(w http.ResponseWriter, r *http.Request, u user) error
 }
 
 type bookAudioCopy struct {
-	path, title, codec  string
-	duration, sizeBytes int64
-	parts               []bookAudioPart
+	path, title, codec      string
+	album, author, narrator string
+	duration, sizeBytes     int64
+	parts                   []bookAudioPart
 }
 
 func (s *server) copyBookAudio(r *http.Request, root *os.Root, library, id string, item bookScanFile) (bookAudioCopy, error) {
@@ -455,13 +456,15 @@ func (s *server) copyBookAudio(r *http.Request, root *os.Root, library, id strin
 	} else if err = storage.Rename(temp, final); err != nil {
 		return out, err
 	}
-	title := strings.TrimSpace(probe.Format.Tags["title"])
+	tags := readMusicAudioTags(in, strings.TrimPrefix(strings.ToLower(filepath.Ext(item.name)), "."), probe.Format.Tags)
+	title := tags.first("title")
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(item.name), filepath.Ext(item.name))
 	}
 	duration := int64(seconds * 1000)
 	parts := parseBookAudioParts(data, duration, title)
-	return bookAudioCopy{path: final, title: title, codec: codec, duration: duration, sizeBytes: size, parts: parts}, nil
+	return bookAudioCopy{path: final, title: title, codec: codec, album: tags.first("album"), author: tags.first("author"),
+		narrator: tags.first("narrator"), duration: duration, sizeBytes: size, parts: parts}, nil
 }
 func parseBookAudioParts(data []byte, duration int64, fallback string) []bookAudioPart {
 	var embedded struct {

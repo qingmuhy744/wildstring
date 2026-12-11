@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -110,6 +111,11 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 	}
 	plan := []audioStored{}
 	changed := map[string]bool{}
+	bookTitle := filepath.Base(group)
+	authors, narrators := []string{}, []string{}
+	groupedDiscs := slices.ContainsFunc(files, func(file bookScanFile) bool {
+		return bookDiscDirectory.MatchString(filepath.Base(filepath.Dir(file.name)))
+	})
 	var start int64
 	for _, file := range files {
 		var value audioStored
@@ -120,6 +126,19 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 			copied, err := s.copyBookAudio(r, root, library, id, file)
 			if err != nil {
 				return false, false, err
+			}
+			if len(plan) == 0 && !groupedDiscs {
+				if copied.album != "" {
+					bookTitle = copied.album
+				} else if len(files) == 1 && copied.title != "" {
+					bookTitle = copied.title
+				}
+			}
+			if copied.author != "" && !slices.Contains(authors, copied.author) {
+				authors = append(authors, copied.author)
+			}
+			if copied.narrator != "" && !slices.Contains(narrators, copied.narrator) {
+				narrators = append(narrators, copied.narrator)
 			}
 			value = audioStored{source: file, path: copied.path, name: filepath.Base(file.name), title: copied.title, codec: copied.codec, duration: copied.duration, size: copied.sizeBytes, parts: copied.parts}
 			if found {
@@ -140,8 +159,8 @@ func (s *server) scanBookAudioGroup(r *http.Request, library string, source book
 	}
 	defer tx.Rollback(r.Context())
 	if !exists {
-		title := filepath.Base(group)
-		if _, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$2,$3,'[]','','','[]',0)`, id, library, title); err != nil {
+		if _, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars,extra_metadata)
+		 VALUES($1,$2,$3,$4,'','','[]',0,$5)`, id, library, bookTitle, authors, object{"narrators": narrators}); err != nil {
 			return false, false, err
 		}
 	} else {
