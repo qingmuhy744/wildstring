@@ -4,6 +4,17 @@
 
 ## [未发布]
 
+## [0.9.0-alpha.10]
+
+- **全库审计高优先级缺陷修复（PR #268）**：
+  - 曲目文件整理（`file_reorganizer.py`）在移动磁盘文件前检查数据库 `(library_id, path)` 占位（含 `missing` 曲目），写库失败时回滚已移动的音频、侧车文件与空目录；
+  - Web 播客待播队列（`podcast-inbox.tsx` / `podcast-remote.ts`）遇到 `409` 版本冲突时保留本地列表与版本号，提供三选一解决提示并禁用冲突态拖拽与移除；同时修复自动入队规则加载失败时误填 `auto_limit: 3` 与修改入队动作覆盖自定义上限的问题；
+  - Docker（`Dockerfile` / `compose.yaml` / `main.py`）将上传与临时文件缓冲迁至 `/data/.tmp`，并在小容量 `/tmp` 环境下自动回落到数据盘；
+  - 网易云／酷狗 Node 数据源插件等待 `stdout` 完全刷出后再退出，服务端将截断 JSON 归类为 `source_plugin_invalid_response` 而非误报源鉴权失败；
+  - Android 书架离线同步（`Books.kt`）在拉取成功但提交本地进度遇到网络异常、5xx 或 `409` 冲突时保留本地未同步进度与冲突态；
+  - 书目整理草案（`book_curation` / `book_curation_batch`）列表与详情补齐当前书库权限校验；后台取消任务的过期租约恢复直接落定为 `cancelled`，无可见音乐库时拦截保存定时巡检；修复 `scripts/test_affected.py` 吞掉 Git 错误的问题，并使容器健康自检 `smokecheck.py` 兼容 `HostAllowlist`。
+- **测试代码扫描清理（PR #266）**：修复 `test_mcp_enhance.py` 中 `lyrics_present` spy 调用计数以消除 CodeQL 告警。
+
 ## [0.9.0-alpha.9]
 
 - **草案原子撤销与一键撤回体系（PR #260）**：服务端升至 schema 71，为 `agent_drafts` 引入 `reverted` 终态、`reverted_at` 与仅服务端可读的 `revert_values` 回滚快照；新增单条撤销（`POST /api/v1/agent/drafts/{id}/revert`）、同事务原子批量撤销（`POST /api/v1/agent/drafts/revert-batch`）与受限 MCP 工具 `revert_draft`（校验 `drafts:apply`、管理员权限、限时窗口与 `MCP_REVERTIBLE_KINDS` 白名单）；Web 通知中心与整理工作台接入一键撤销、批量合并撤销（按 `trace_id` 聚合）及结构化 `409` 冲突提示，并在自动应用模式下默认进入整理历史视图；Android 草案详情同步补齐撤销展示与操作入口。
