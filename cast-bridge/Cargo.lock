@@ -254,6 +254,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "cast-core",
+ "futures-util",
  "if-addrs",
  "reqwest",
  "roxmltree",
@@ -263,6 +264,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "url",
 ]

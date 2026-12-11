@@ -7,7 +7,7 @@
 | GET | `/api/v1/tracks?q=&limit=50&offset=0` | 分页查询当前曲库中 available 的文件；limit 为 1–200，offset 不小于 0 |
 | GET | `/api/v1/tracks/{id}` | 按内部曲目 ID 查询，含 available、missing、unreadable 状态；不存在返回 404 |
 | GET | `/api/v1/albums?q=&limit=50&offset=0` | 分页查询专辑；limit 为 1–100 |
-| GET | `/api/v1/artists?q=&role=&limit=50&offset=0` | 分页查询贡献者；limit 为 1–100，role 可限制贡献角色 |
+| GET | `/api/v1/artists?q=&exact=false&role=&limit=50&offset=0` | 分页查询贡献者；limit 为 1–100，role 可限制贡献角色 |
 | GET | `/api/v1/browse-index?kind=tracks&q=` | 查询整个筛选结果的名称分组数量和首项偏移；kind 为 tracks、albums 或 artists |
 | GET | `/api/v1/scans?limit=20` | 最近扫描记录，limit 为 1–100 |
 | GET | `/api/v1/scans/{id}` | 指定扫描结果，不存在返回 404 |
@@ -19,6 +19,8 @@
 歌曲、专辑、艺人以及某艺人的歌曲／专辑，在按名称浏览时共用服务端排序：数字组在前，随后 A–Z，最后 `#`。中文使用 uv.lock 锁定的 pypinyin 词典生成无声调拼音；全角字符、大小写和拉丁字母音调统一后参与排序。多音字依赖词典的固定选择，保证分页和索引一致，不承诺所有人名和作品名的读音都正确。标点开头、无法转为上述首字母的文字归入 `#`。组内按拼音／归一化名称排序，最后以内部 ID 打破同名，展示标签保持原样。
 
 以下集合保持原有次序：专辑内歌曲按碟号、曲号排列（含艺人页面附加 album_id 的歌曲）；手工歌单按用户排列；播放次数、收听时长、最近听过按对应指标倒序。客户端仅在按名称浏览时显示字母栏。
+
+`GET /api/v1/artists` 接受最长 1024 字符的 `q`。默认按名称子串分页。传 `exact=true` 时在分页前按规范化名称精确匹配，空白或缺省 `q` 返回空页。两种模式均遵守 `role`、可用状态与 `X-Wildstring-Library` 的库范围。
 
 `/tracks`、`/albums/{id}/tracks`、`/artists/{id}/tracks` 均接受 `sort=title|play_count|listened_ms|last_played_at`，默认 `title`。专辑曲目在默认值下保持碟号／曲号；选择统计排序时优先按当前登录用户的对应指标倒序，再按专辑曲序处理相同指标。普通用户与管理员的统计独立，非法 sort 返回 422。统计排序仍支持相同的 limit／offset 分页，不使用字母索引。
 

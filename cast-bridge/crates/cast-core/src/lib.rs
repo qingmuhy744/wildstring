@@ -9,7 +9,7 @@ pub mod ws_client;
 
 use thiserror::Error;
 
-pub use cache::{BoundedAudioCache, CachePayload, CachedEntry, CachedMeta};
+pub use cache::{BoundedAudioCache, CacheLease, CachePayload, CachedEntry, CachedMeta};
 pub use config::{redact_token, CacheMode, Config};
 pub use idempotency::CommandDeduplicator;
 pub use network::{
@@ -22,7 +22,7 @@ pub use protocol::{
 };
 pub use proxy::{generate_session_token, parse_range_header, ByteRange, LanProxy, ProxySession};
 pub use upstream::{ensure_rustls_provider, WildStringClient};
-pub use ws_client::{run_ws_loop, CommandHandler, WsClientOptions};
+pub use ws_client::{run_ws_loop, CommandHandler, PlaybackReports, WsClientOptions};
 
 #[derive(Debug, Error)]
 pub enum CastError {

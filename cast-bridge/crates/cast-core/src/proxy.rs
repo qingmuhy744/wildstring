@@ -58,14 +58,10 @@ impl ProxyTrack {
                 .is_some_and(|len| len <= cache.available_bytes() as u64)
         {
             match cache
-                .put_stream(&key, &content_type, response.bytes_stream())
+                .lease_stream(&key, &content_type, response.bytes_stream())
                 .await
             {
-                Ok(_) => {
-                    if let Some(lease) = cache.lease(&key) {
-                        return Ok(Self(TrackSource::Cached(lease)));
-                    }
-                }
+                Ok(lease) => return Ok(Self(TrackSource::Cached(lease))),
                 Err(CastError::Cache(_)) => {}
                 Err(err) => return Err(err),
             }

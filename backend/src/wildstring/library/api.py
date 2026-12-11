@@ -206,15 +206,16 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
 
     @router.get("/artists", response_model=ArtistPage)
     def artists(
-        q: Annotated[str, Query(max_length=256)] = "",
+        q: Annotated[str, Query(max_length=1024)] = "",
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
         role: Literal["artist", "album_artist", "vocalist", "lyricist", "composer", "arranger"]
         | None = None,
         include_unavailable: bool = False,
+        exact: bool = False,
     ):
         return repository.artists(
-            q, limit, offset, role=role, include_unavailable=include_unavailable
+            q, limit, offset, role=role, include_unavailable=include_unavailable, exact=exact
         )
 
     @router.get("/artists/{artist_id}", response_model=Artist)

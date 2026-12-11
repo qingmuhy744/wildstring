@@ -394,7 +394,7 @@ async fn end_to_end_dlna_client_and_playback_controller_with_mock_speaker() {
     let upstream =
         cast_core::WildStringClient::new(&format!("http://{up_addr}"), "cast_node_secret").unwrap();
     let controller =
-        DlnaPlaybackController::new(client.clone(), proxy.clone(), cache, Some(upstream), None);
+        DlnaPlaybackController::new(client.clone(), proxy.clone(), cache, Some(upstream));
     let cast_devices = controller.update_devices(vec![dev.clone()]).await;
     assert_eq!(cast_devices.len(), 1);
     let dev_id = cast_devices[0].id.clone();
@@ -431,6 +431,7 @@ async fn end_to_end_dlna_client_and_playback_controller_with_mock_speaker() {
         .await
         .unwrap();
     assert_eq!(messages.len(), 1);
+    controller.preload_next(&dev_id).await;
     // Even though SetNextAVTransportURI failed (711), play still succeeded cleanly with 1 active LAN proxy session
     assert_eq!(proxy.active_sessions(), 1);
 
@@ -596,8 +597,7 @@ async fn setup_mock_controller(
     );
     let upstream =
         cast_core::WildStringClient::new(&format!("http://{up_addr}"), "cast_node_secret").unwrap();
-    let controller =
-        DlnaPlaybackController::new(client, proxy.clone(), cache, Some(upstream), None);
+    let controller = DlnaPlaybackController::new(client, proxy.clone(), cache, Some(upstream));
     let cast_devices = controller.update_devices(vec![dev]).await;
     let dev_id = cast_devices[0].id.clone();
 
@@ -673,7 +673,7 @@ async fn fixture_controller(
     );
     let upstream = WildStringClient::new(&format!("http://{addr}"), "cast_node_secret").unwrap();
     let controller =
-        DlnaPlaybackController::new(client, proxy.clone(), cache.clone(), Some(upstream), None);
+        DlnaPlaybackController::new(client, proxy.clone(), cache.clone(), Some(upstream));
     let ids = controller
         .update_devices(devices)
         .await
@@ -715,6 +715,7 @@ async fn fixture_command(
         })
         .await
         .unwrap();
+    controller.preload_next(device_id).await;
 }
 
 async fn assert_fixture_audio(http: &reqwest::Client, url: &str, expected: &[u8]) {
@@ -1224,15 +1225,19 @@ async fn set_next_uri_failure_is_cached_per_device() {
         .await
         .unwrap();
 
+    controller.preload_next(&dev_id).await;
+
     // Advancing to t2 (with t3 next) must NOT retry SetNextAVTransportURI again
     controller
         .execute_command(ServerCommand {
             command_id: 2,
-            device_id: dev_id,
+            device_id: dev_id.clone(),
             action: CommandAction::Next,
         })
         .await
         .unwrap();
+
+    controller.preload_next(&dev_id).await;
 
     let next_uri_calls = renderer_state
         .lock()
@@ -1245,4 +1250,165 @@ async fn set_next_uri_failure_is_cached_per_device() {
 
     mock_task.abort();
     up_task.abort();
+}
+
+#[tokio::test]
+async fn play_queue_acks_before_starting_slow_next_track_preload() {
+    use cast_core::{
+        run_ws_loop, CastProtocol, CommandHandler, PlaybackReports, ServerMessage, WsClientOptions,
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use std::{future::Future, pin::Pin, time::Duration};
+    use tokio::sync::{watch, Notify};
+    use tokio_tungstenite::tungstenite::Message;
+
+    struct Handler(DlnaPlaybackController);
+    impl CommandHandler for Handler {
+        fn handle_command(
+            &self,
+            cmd: ServerCommand,
+        ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+            Box::pin(async move { self.0.execute_command(cmd).await.map(|_| ()) })
+        }
+
+        fn after_ack(&self, device_id: &str) {
+            self.0.spawn_preload(device_id.into());
+        }
+    }
+
+    let next_requested = Arc::new(Notify::new());
+    let finish_next = Arc::new(Notify::new());
+    let upstream = Router::new().route(
+        "/api/v1/tracks/{id}/stream",
+        get({
+            let next_requested = next_requested.clone();
+            let finish_next = finish_next.clone();
+            move |Path(id): Path<String>| {
+                let next_requested = next_requested.clone();
+                let finish_next = finish_next.clone();
+                async move {
+                    if id == "next" {
+                        next_requested.notify_one();
+                        finish_next.notified().await;
+                    }
+                    ([("content-type", "audio/mpeg")], "audio")
+                }
+            }
+        }),
+    );
+    let up_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let up_addr = up_listener.local_addr().unwrap();
+    let up_task = tokio::spawn(async move { axum::serve(up_listener, upstream).await.unwrap() });
+    let renderer = Arc::new(Mutex::new(MockRendererState::default()));
+    let dlna = DlnaClient::new();
+    let (speaker, renderer_task) = start_mock_renderer(&dlna, renderer.clone()).await;
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+    let proxy = Arc::new(
+        LanProxy::start(Ipv4Addr::LOCALHOST, 0, cache.clone())
+            .await
+            .unwrap(),
+    );
+    let upstream = WildStringClient::new(&format!("http://{up_addr}"), "cast_node_secret").unwrap();
+    let controller = DlnaPlaybackController::new(dlna, proxy.clone(), cache, Some(upstream));
+    let devices = controller.update_devices(vec![speaker]).await;
+
+    let hub = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let options = WsClientOptions::new(
+        format!("ws://{}", hub.local_addr().unwrap()),
+        "cast_node_secret",
+        NodeMessage::NodeHello {
+            node_name: "test".into(),
+            version: "test".into(),
+            protocols: vec![CastProtocol::Dlna],
+            lan_ip: "127.0.0.1".into(),
+            capabilities: vec![],
+        },
+    );
+    let (_devices_tx, devices_rx) = watch::channel(devices.clone());
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let bridge = tokio::spawn(run_ws_loop(
+        options,
+        Arc::new(Handler(controller)),
+        devices_rx,
+        Arc::new(PlaybackReports::default()),
+        shutdown_rx,
+    ));
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut ws = tokio_tungstenite::accept_async(hub.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        ws.next().await.unwrap().unwrap(); // hello
+        ws.next().await.unwrap().unwrap(); // device snapshot
+        let command = ServerMessage::Command(ServerCommand {
+            command_id: 1,
+            device_id: devices[0].id.clone(),
+            action: play_fixture_tracks(&["first", "next"]),
+        });
+        ws.send(Message::Text(
+            serde_json::to_string(&command).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+        let frame = ws.next().await.unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_str::<NodeMessage>(frame.to_text().unwrap()).unwrap(),
+            NodeMessage::CommandAck {
+                command_id: 1,
+                ok: true,
+                error: None
+            }
+        );
+        {
+            let state = renderer.lock().unwrap();
+            assert_eq!(state.transport_state, "PLAYING");
+            assert!(state.next_uri.is_empty());
+        }
+        assert_eq!(proxy.active_sessions(), 1);
+        next_requested.notified().await;
+        finish_next.notify_one();
+        loop {
+            if !renderer.lock().unwrap().next_uri.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        shutdown_tx.send(true).unwrap();
+        bridge.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
+    renderer_task.abort();
+    up_task.abort();
+}
+
+#[tokio::test]
+async fn repeated_discovery_misses_release_current_and_preloaded_leases() {
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 12, false).unwrap();
+    let renderer = Arc::new(Mutex::new(MockRendererState::default()));
+    let (controller, proxy, devices) = fixture_controller(
+        &cache,
+        &[renderer],
+        HashMap::from([
+            ("first", Bytes::from_static(b"first!")),
+            ("next", Bytes::from_static(b"second")),
+        ]),
+    )
+    .await;
+    fixture_command(
+        &controller,
+        &devices[0],
+        play_fixture_tracks(&["first", "next"]),
+    )
+    .await;
+    assert_eq!(proxy.active_sessions(), 2);
+    assert_eq!(cache.current_bytes(), 12);
+
+    for _ in 0..2 {
+        controller.update_devices(vec![]).await;
+        assert_eq!(cache.current_bytes(), 12);
+    }
+    controller.update_devices(vec![]).await;
+    assert_eq!(proxy.active_sessions(), 0);
+    assert_eq!(cache.current_bytes(), 0);
 }

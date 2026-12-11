@@ -774,7 +774,17 @@ class Core:
             raise HTTPException(422, "cover_snapshot_server_owned")
         if body.kind == "metadata_batch" and "cover_snapshot" in body.payload:
             raise HTTPException(422, "cover_snapshot_server_owned")
-        payload, before = self.check_draft_payload(actor, body.kind, body.payload)
+        try:
+            payload, before = self.check_draft_payload(actor, body.kind, body.payload)
+        except HTTPException as exc:
+            if creation_key and exc.status_code == 409:
+                with self.database.connect() as connection:
+                    existing = self._existing_creation_draft(
+                        actor, creation_key, fingerprint, connection
+                    )
+                    if existing is not None:
+                        return existing
+            raise
         from wildstring.diagnostics import trace_id as current_trace
 
         identity, trace_id = uuid4().hex, trace_id or current_trace()
@@ -790,6 +800,12 @@ class Core:
                 if library["version"] != payload["version"] or (
                     rule_version is not None and library["version"] != rule_version
                 ):
+                    if creation_key:
+                        existing = self._existing_creation_draft(
+                            actor, creation_key, fingerprint, connection
+                        )
+                        if existing is not None:
+                            return existing
                     raise HTTPException(409, "book_rule_preview_stale")
             try:
                 connection.execute(
@@ -1496,7 +1512,7 @@ class Core:
             tool is None
             or not tool["read_only"]
             or name in NETWORK_TOOLS
-            or name == "get_personal_library"
+            or name in {"get_personal_library", "get_playlist"}
         ):
             actor = self.refresh_actor(actor)
         from wildstring.library.scope import actor_library_scope

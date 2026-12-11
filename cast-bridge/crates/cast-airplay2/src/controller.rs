@@ -4,8 +4,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use cast_core::{
-    BoundedAudioCache, CachePayload, CastDevice, CommandAction, CommandHandler, NodeMessage,
-    PlaybackState, QueueTrack, ServerCommand, WildStringClient,
+    BoundedAudioCache, CastDevice, CommandAction, CommandHandler, NodeMessage, PlaybackState,
+    QueueTrack, ServerCommand, WildStringClient,
 };
 use tokio::sync::Mutex;
 
@@ -291,15 +291,13 @@ impl AirPlayPlaybackController {
             (None, None, format!("track:{}", track.track_id))
         };
 
-        let entry = upstream
+        let lease = upstream
             .fetch_track_into_cache(&track.track_id, transcode, bitrate, &self.cache, &cache_key)
             .await
             .map_err(|err| err.to_string())?;
 
-        let source = match entry.payload {
-            CachePayload::File { path, .. } => AudioSource::File(path),
-            CachePayload::Memory(bytes) => AudioSource::Memory(bytes.to_vec()),
-        };
+        let mime_type = lease.entry().meta.content_type.clone();
+        let source = AudioSource::Cached(Arc::new(lease));
 
         let (volume_pct, muted) = {
             let guard = self.sessions.lock().await;
@@ -314,7 +312,7 @@ impl AirPlayPlaybackController {
             .start_track(StartTrackRequest {
                 device: device.clone(),
                 source,
-                mime_type: Some(entry.meta.content_type),
+                mime_type: Some(mime_type),
                 metadata: TrackMetadata {
                     title: track.title.clone(),
                     artist: track.artist.clone(),
@@ -342,7 +340,7 @@ impl AirPlayPlaybackController {
     }
 
     pub async fn poll_states(&self) -> Vec<NodeMessage> {
-        let tracked: Vec<(String, AirPlayDevice)> = {
+        let tracked: Vec<_> = {
             let devs = self.devices.lock().await;
             let sess_map = self.sessions.lock().await;
             sess_map
@@ -353,7 +351,7 @@ impl AirPlayPlaybackController {
                         PlaybackState::Playing | PlaybackState::Paused | PlaybackState::Buffering
                     )
                 })
-                .filter_map(|(id, _)| devs.get(id).map(|d| (id.clone(), d.clone())))
+                .map(|(id, _)| (id.clone(), devs.get(id).cloned()))
                 .collect()
         };
 
@@ -363,7 +361,7 @@ impl AirPlayPlaybackController {
                 continue;
             };
 
-            let mut advance_queue: Option<(Vec<QueueTrack>, usize)> = None;
+            let mut advance_queue = None;
             let mut stop_last = false;
             {
                 let mut guard = self.sessions.lock().await;
@@ -377,10 +375,11 @@ impl AirPlayPlaybackController {
 
                 if status.eof_reached {
                     let next_idx = sess.current_index + 1;
-                    if next_idx < sess.queue.len() {
-                        advance_queue = Some((sess.queue.clone(), next_idx));
-                    } else {
-                        stop_last = true;
+                    match device {
+                        Some(device) if next_idx < sess.queue.len() => {
+                            advance_queue = Some((device, sess.queue.clone(), next_idx));
+                        }
+                        _ => stop_last = true,
                     }
                 } else {
                     sess.state = status.state;
@@ -388,15 +387,17 @@ impl AirPlayPlaybackController {
                 }
             }
 
-            if stop_last {
+            if status.eof_reached {
                 let _ = self.sender.stop(&device_id).await;
+            }
+            if stop_last {
                 let mut guard = self.sessions.lock().await;
                 if let Some(sess) = guard.get_mut(&device_id) {
                     sess.state = PlaybackState::Stopped;
                     sess.position_ms = 0;
                     updates.push(sess.state_message(&device_id, None));
                 }
-            } else if let Some((queue, next_idx)) = advance_queue {
+            } else if let Some((device, queue, next_idx)) = advance_queue {
                 match self
                     .load_and_play(&device, &device_id, queue, next_idx, None)
                     .await

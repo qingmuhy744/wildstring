@@ -134,6 +134,40 @@ def test_http_rich_filters_keep_track_page_and_index_in_scope(settings, rich_lib
         assert hidden.status_code == 404
 
 
+def test_exact_contributor_lookup_before_pagination_and_in_library_scope(
+    settings, rich_library, tmp_path
+):
+    api, visible, track, other = rich_library
+    long_name = "A contributor " + "名" * 260
+    edit(api, track, {"lyricists": ["Writer", long_name]})
+    edit(api, other, {"lyricists": [f"{i:02d} Writer" for i in range(25)]})
+    private_settings = settings.model_copy(update={"library_dir": tmp_path / "other"})
+    private = seed_test_music_library(private_settings, default_access=False)
+    music(private_settings, "private.flac", ["Writer"], ["Band"])
+    scan_library(private_settings)
+    headers = {"X-Wildstring-Library": visible}
+    params = {"role": "lyricist", "limit": 20}
+    endpoint = "/api/v1/artists"
+    partial = api.get(endpoint, headers=headers, params=params | {"q": "Writer"}).json()
+    assert partial["total"] == 26
+    assert "Writer" not in {item["name"] for item in partial["items"]}
+
+    params["exact"] = True
+    for query, expected in [(" ＷＲＩＴＥＲ ", "Writer"), (long_name.upper(), long_name)]:
+        response = api.get(endpoint, headers=headers, params=params | {"q": query})
+        assert response.is_success, response.text
+        page = response.json()
+        assert page["total"] == 1
+        assert [item["name"] for item in page["items"]] == [expected]
+        scoped_out = api.get(
+            endpoint, headers={"X-Wildstring-Library": private}, params=params | {"q": query}
+        ).json()
+        assert scoped_out["total"] == 0
+    for query in ("", "  "):
+        assert api.get(endpoint, headers=headers, params=params | {"q": query}).json()["total"] == 0
+    assert api.get(endpoint, headers=headers, params=params | {"q": "x" * 1025}).status_code == 422
+
+
 def test_mcp_rich_metadata_filters_and_structured_errors(rich_library):
     api, _, track, other = rich_library
     token = create_token(api, ["library:read"])

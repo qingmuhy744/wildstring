@@ -400,7 +400,7 @@ def test_book_draft_stays_visible_when_switching_music_libraries(shelf, tmp_path
     assert read.status_code == 200, read.text
 
 
-@pytest.mark.parametrize("summary", [True, "true"], ids=["boolean", "string"])
+@pytest.mark.parametrize("summary", [True, False, "true"], ids=["compact", "full", "string"])
 def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
     api, service, _, book, _ = shelf
     configured = api.post(
@@ -464,8 +464,12 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
             )
         else:
             feedback = json.loads(last["content"])
-            if summary is True:
+            if isinstance(summary, bool):
                 assert feedback["status"] == "pending"
+                assert feedback["kind"] == "book_curation"
+                assert feedback["preview_digest"]
+                assert ("payload" in feedback) is (not summary)
+                assert ("before" in feedback) is (not summary)
                 message = {"content": "Draft ready for review."}
             else:
                 assert feedback == SUMMARY_BOOL_ERROR
@@ -477,7 +481,7 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
     assert response.status_code == 200, response.text
     run = response.json()
     assert run["tool_calls"] == 2 and run["trace_id"]
-    if summary is True:
+    if isinstance(summary, bool):
         assert run["draft"]["status"] == "pending"
     else:
         assert run["draft"] is None
@@ -837,7 +841,7 @@ def test_book_curation_drafts_require_all_book_libraries(shelf):
         assert member.get(BASE + f"/drafts/{single['id']}").status_code == 404
 
 
-@pytest.mark.parametrize("summary", [True, "true"], ids=["boolean", "string"])
+@pytest.mark.parametrize("summary", [True, False, "true"], ids=["compact", "full", "string"])
 def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
     import time
 
@@ -876,8 +880,19 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
             )
         else:
             feedback = json.loads(last["content"])
-            if summary is True:
+            if isinstance(summary, bool):
                 assert feedback["status"] == "pending"
+                assert feedback["kind"] == "book_curation_batch"
+                assert feedback["preview_digest"]
+                if summary:
+                    assert feedback["book_count"] == 1
+                    assert "payload" not in feedback and "before" not in feedback
+                else:
+                    assert (
+                        feedback["payload"]["items"][0]["metadata"]["series_name"]
+                        == "Reviewed by AI"
+                    )
+                    assert "before" in feedback
                 content = "Review prepared"
             else:
                 assert feedback == SUMMARY_BOOL_ERROR
@@ -965,7 +980,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                 job = api.get(address).json()
             assert job["status"] == "completed", job
             assert job["tool_calls"] == 2
-            if summary is True:
+            if isinstance(summary, bool):
                 assert len(job["draft_ids"]) == 1
                 assert (
                     api.get(BASE + f"/drafts/{job['draft_ids'][0]}").json()["status"] == "pending"
