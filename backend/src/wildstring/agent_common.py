@@ -1,5 +1,6 @@
 """Agent contracts shared by routes and service mixins, without platform imports."""
 
+import functools
 import hashlib
 import json
 from dataclasses import dataclass
@@ -192,23 +193,25 @@ LIBRARY_TARGET_REQUIRED = frozenset(
 )
 
 
-def tool_definitions():
-    from wildstring.agent_tool_schemas import describe
+REQUIRED_TOOL_FIELDS: dict[str, tuple[str, ...]] = {
+    "get_track": ("track_id",),
+    "get_metadata_suggestions": ("track_id",),
+    "request_metadata_refresh": ("track_ids",),
+    "get_draft": ("draft_id",),
+    "apply_draft": ("draft_id", "version", "idempotency_key"),
+    "create_draft": ("kind", "title", "payload"),
+    "cancel_task": ("task_id",),
+    "get_personal_library": ("kind",),
+    "get_operation_trace": ("trace_id",),
+    "get_task_diagnostics": ("task_id",),
+}
 
-    required = {
-        "get_track": ["track_id"],
-        "get_metadata_suggestions": ["track_id"],
-        "request_metadata_refresh": ["track_ids"],
-        "get_draft": ["draft_id"],
-        "apply_draft": ["draft_id", "version", "idempotency_key"],
-        "create_draft": ["kind", "title", "payload"],
-        "cancel_task": ["task_id"],
-        "get_personal_library": ["kind"],
-        "get_operation_trace": ["trace_id"],
-        "get_task_diagnostics": ["task_id"],
-    }
+
+@functools.lru_cache(maxsize=1)
+def _cached_tool_definitions() -> tuple[dict, ...]:
     from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
     from wildstring.agent_music_models import DEFINITIONS as MUSIC_TOOLS
+    from wildstring.agent_tool_schemas import describe
 
     definitions = [
         {
@@ -233,7 +236,7 @@ def tool_definitions():
                         }
                         for key, value in properties.items()
                     },
-                    "required": required.get(name, []),
+                    "required": list(REQUIRED_TOOL_FIELDS.get(name, ())),
                     "additionalProperties": False,
                 },
             ),
@@ -256,13 +259,29 @@ def tool_definitions():
             "maxLength": 128,
             "description": "可选的音乐库 ID；只影响按音乐库执行的工具。",
         }
-    return definitions + [
-        {
-            "name": name,
-            "description": desc,
-            "scope": scope,
-            "read_only": readonly,
-            "input_schema": model.model_json_schema(),
-        }
-        for name, (desc, scope, readonly, model) in BOOK_TOOLS.items()
-    ]
+    return tuple(
+        definitions
+        + [
+            {
+                "name": name,
+                "description": desc,
+                "scope": scope,
+                "read_only": readonly,
+                "input_schema": model.model_json_schema(),
+            }
+            for name, (desc, scope, readonly, model) in BOOK_TOOLS.items()
+        ]
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _tool_definitions_by_name() -> dict[str, dict]:
+    return {tool["name"]: tool for tool in _cached_tool_definitions()}
+
+
+def tool_definitions():
+    return list(_cached_tool_definitions())
+
+
+def tool_definition(name: str) -> dict | None:
+    return _tool_definitions_by_name().get(name)

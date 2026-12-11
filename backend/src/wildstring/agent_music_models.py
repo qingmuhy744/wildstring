@@ -202,7 +202,7 @@ DEFINITIONS = {
         CoverCandidate,
     ),
     "list_drafts": (
-        "分页读取本人草案（默认 summary=true 省略 payload/before；完整内容请用 get_draft），可按状态过滤",
+        "分页读取本人草案（默认 summary=true 省略 payload/before 并折叠批量 result 明细为计数摘要；完整内容请用 get_draft），可按状态过滤",
         "drafts:write",
         True,
         DraftPage,

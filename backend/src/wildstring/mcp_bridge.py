@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
+import anyio
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import (
@@ -104,9 +105,17 @@ class BridgeProtocol(ABC):
             raise BridgeError("invalid_tool_catalog")
         return tools
 
+    def call_tool_sync(self, name, arguments, context=None):
+        catalog = self.catalog(context)
+        if not re.fullmatch(r"[a-z_]{1,80}", name) or not any(
+            item["name"] == name for item in catalog
+        ):
+            raise BridgeError("unknown_or_forbidden_tool")
+        return self.request("/tools/" + name, arguments or {}, context)
+
     def server(self):
         async def list_tools(_context, _params):
-            catalog = await asyncio.to_thread(self.catalog, _context)
+            catalog = await anyio.to_thread.run_sync(self.catalog, _context)
             return ListToolsResult(
                 tools=[
                     Tool(
@@ -135,13 +144,8 @@ class BridgeProtocol(ABC):
 
         async def call_tool(_context, params):
             try:
-                catalog = await asyncio.to_thread(self.catalog, _context)
-                if not re.fullmatch(r"[a-z_]{1,80}", params.name) or not any(
-                    item["name"] == params.name for item in catalog
-                ):
-                    raise BridgeError("unknown_or_forbidden_tool")
-                result = await asyncio.to_thread(
-                    self.request, "/tools/" + params.name, params.arguments or {}, _context
+                result = await anyio.to_thread.run_sync(
+                    self.call_tool_sync, params.name, params.arguments or {}, _context
                 )
                 content = []
                 if params.name == "get_cover_preview":
