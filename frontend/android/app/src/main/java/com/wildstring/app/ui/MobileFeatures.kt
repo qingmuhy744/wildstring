@@ -122,7 +122,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                         "offline" -> OfflinePanel(vm)
                         "statistics" -> StatisticsPanel(vm)
                         "devices" -> DevicesPanel(vm)
-                        "playlist" -> PlaylistEditor(vm, playlist, dismiss)
+                        "playlist" -> PlaylistEditor(vm, playlist, account.supportsRichMetadataFilters, dismiss)
                         "order" -> playlist?.let { PlaylistOrder(vm, it, dismiss) }
                         "gain" -> track?.let { PlaybackGainPanel(vm, it) }
                         else -> if (account.account?.profile in listOf("owner", "librarian", "editor")) when (route) {

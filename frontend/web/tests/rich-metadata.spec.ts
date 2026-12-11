@@ -191,7 +191,9 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
       return url.pathname === '/api/v1/artists' && url.searchParams.get('q') === writer;
     });
     await dialog.getByRole('button', { name: writer, exact: true }).click();
-    expect((await lookup).headers()['x-wildstring-library']).toBe(target.library_id);
+    const request = await lookup;
+    expect(request.headers()['x-wildstring-library']).toBe(target.library_id);
+    expect(new URL(request.url()).searchParams.get('exact')).toBe('true');
     expect((await works).ok()).toBe(true);
     await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveValue('lyricist');
     await expect(table(page)).toContainText(title);
@@ -244,6 +246,101 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     });
     await admin.dispose();
   }
+});
+
+test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字符上限', async ({ page }) => {
+  const short = 'ＢÉＬＡ  ＳＴＲＡẞＥ';
+  const legacyLimit = '𠮷'.repeat(256);
+  const richLimit = '林𠮷'.repeat(512);
+  const tooLong = richLimit + '林';
+  let richSupported = false;
+  await page.route('**/api/v1/auth/status', async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...status, capabilities: richSupported ? status.capabilities : [] },
+    });
+  });
+  const libraryByTitle: Record<string, string> = {};
+  await page.route('**/api/v1/tracks?*', async (route) => {
+    const response = await route.fetch();
+    const responsePage = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...responsePage,
+        items: responsePage.items.map((track: { title: string; library_id: string }) => {
+          libraryByTitle[track.title] = track.library_id;
+          return track.title === title
+            ? { ...track, lyricists: [short, legacyLimit, richLimit, tooLong] }
+            : track;
+        }),
+      },
+    });
+  });
+  type Lookup = { name: string | null; exact: string | null; library: string };
+  const lookups: Lookup[] = [];
+  let returnExact = false;
+  await page.route('**/api/v1/artists?*', (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (params.get('role') !== 'lyricist') return route.fallback();
+    const name = params.get('q');
+    lookups.push({
+      name,
+      exact: params.get('exact'),
+      library: request.headers()['x-wildstring-library'],
+    });
+    const items = [{ id: 'wrong-artist', name: name + '合唱团' }];
+    if (returnExact && name === short) {
+      items.push({ id: 'correct-artist', name: 'Béla strasse' });
+    }
+    return route.fulfill({ json: { items, total: items.length, offset: 0, limit: 20 } });
+  });
+  await page.route('**/api/v1/artists/correct-artist/tracks?*', async (route) => {
+    const response = await route.fetch({
+      url: new URL('/api/v1/tracks', route.request().url()).href,
+    });
+    await route.fulfill({ response });
+  });
+  const clickContributor = async (name: string) => {
+    await openInfo(table(page));
+    await infoDialog(page).getByRole('button', { name, exact: true }).click();
+  };
+
+  await login(page);
+  const notice = page.getByText(/没有找到艺人/);
+  await clickContributor(short);
+  await expect(notice).toBeVisible();
+  expect(new URL(page.url()).searchParams.has('artist')).toBe(false);
+  await clickContributor(legacyLimit);
+  await expect(notice).toContainText(legacyLimit);
+  await clickContributor(richLimit);
+  await expect(notice).toContainText(richLimit);
+  expect(lookups).toEqual(
+    [short, legacyLimit].map((name) => ({ name, exact: null, library: libraryByTitle[title] })),
+  );
+
+  richSupported = true;
+  await page.reload();
+  await expect(table(page)).toContainText(title);
+  await clickContributor(richLimit);
+  await expect(notice).toContainText(richLimit);
+  await clickContributor(tooLong);
+  await expect(notice).toContainText(tooLong);
+  expect(lookups.at(-1)).toEqual({
+    name: richLimit,
+    exact: 'true',
+    library: libraryByTitle[title],
+  });
+  expect(lookups).toHaveLength(3);
+
+  returnExact = true;
+  await clickContributor(short);
+  await expect(page.getByRole('heading', { name: 'Béla strasse', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveValue('lyricist');
+  expect(new URL(page.url()).searchParams.get('artist')).toBe('correct-artist');
 });
 
 test('队列恢复后切换歌曲，打开曲目资料时补齐详情', async ({ page }) => {

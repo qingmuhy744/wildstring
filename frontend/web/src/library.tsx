@@ -229,7 +229,28 @@ function fitCollectionMenu(menu: HTMLDetailsElement | null) {
   panel.style.translate = `${fitted - left}px`;
 }
 
-export function Library({ onLogout, user }: { onLogout: () => Promise<void>; user: User }) {
+function normalizeArtistName(name: string) {
+  return (
+    name
+      .normalize('NFKC')
+      // Fold one code point at a time so lowercasing cannot introduce a contextual final sigma.
+      .replace(/[^ı]/gu, (character) =>
+        character === 'ẞ' ? 'ss' : character.toUpperCase().toLowerCase(),
+      )
+      .trim()
+      .replace(/\s+/g, ' ')
+  );
+}
+
+export function Library({
+  onLogout,
+  user,
+  richMetadataFilters,
+}: {
+  onLogout: () => Promise<void>;
+  user: User;
+  richMetadataFilters: boolean;
+}) {
   const { t } = useTranslation();
   const collectionMenu = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => fitCollectionMenu(collectionMenu.current));
@@ -1014,27 +1035,26 @@ export function Library({ onLogout, user }: { onLogout: () => Promise<void>; use
     const query = name.trim();
     if (!query) return;
     navigationRequest.current?.abort();
+    if ([...query].length > (richMetadataFilters ? 1024 : 256)) {
+      setNotice(t('library.artistNotFound', { name: query }));
+      return;
+    }
     const controller = new AbortController();
     navigationRequest.current = controller;
     setNotice(t('library.openingArtist', { name: query }));
     try {
       const params = new URLSearchParams({ q: query, limit: '20', offset: '0' });
       if (role) params.set('role', role);
+      if (richMetadataFilters) params.set('exact', 'true');
       const result = await api<ArtistPage>(`/artists?${params}`, {
         signal: controller.signal,
-        headers:
-          selectedLibrary() === 'all' && libraryId
-            ? { 'X-Wildstring-Library': libraryId }
-            : undefined,
+        headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
       });
       if (controller.signal.aborted) return;
-      const item =
-        result.items.find((candidate) => candidate.name === query) ||
-        result.items.find(
-          (candidate) =>
-            candidate.name.localeCompare(query, undefined, { sensitivity: 'base' }) === 0,
-        ) ||
-        (result.items.length === 1 ? result.items[0] : undefined);
+      const normalized = normalizeArtistName(query);
+      const item = result.items.find(
+        (candidate) => normalizeArtistName(candidate.name) === normalized,
+      );
       if (!item) {
         setNotice(t('library.artistNotFound', { name: query }));
         return;

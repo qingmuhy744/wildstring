@@ -15,10 +15,12 @@ class DirectDlnaController(
     private val proxy: LocalMediaProxy,
     private val lanIpProvider: () -> String?,
 ) {
+    private data class PreloadedTrack(val index: Int, val streamUrl: String)
+
     private data class DeviceSession(
         var queue: List<Track> = emptyList(),
         var currentIndex: Int = 0,
-        var preloadedNextIndex: Int? = null,
+        var preloadedNext: PreloadedTrack? = null,
         val activeTokens: MutableList<String> = mutableListOf(),
         var lastTransport: TransportState? = null,
         var pausedByController: Boolean = false,
@@ -142,12 +144,12 @@ class DirectDlnaController(
         }
     }
 
-    suspend fun stop(device: DlnaDevice): CastPlaybackState = withContext(Dispatchers.IO) {
-        runCatching { soap.stop(device.avTransportControlUrl) }
+    suspend fun stop(device: DlnaDevice, offline: Boolean = false): CastPlaybackState = withContext(Dispatchers.IO) {
+        if (!offline) soap.stop(device.avTransportControlUrl)
         mutex.withLock {
             val sess = sessions.getOrPut(device.normalizedId) { DeviceSession() }
             revokeSessionTokens(sess)
-            sess.preloadedNextIndex = null
+            sess.preloadedNext = null
             sess.pausedByController = false
             sess.state = "stopped"
             sess.lastTransport = TransportState.STOPPED
@@ -190,18 +192,15 @@ class DirectDlnaController(
                 TransportState.PLAYING -> {
                     sess.pausedByController = false
                     sess.state = "playing"
-                    val preloadedIdx = sess.preloadedNextIndex
-                    if (preloadedIdx != null && pos != null) {
-                        val nextTrack = sess.queue.getOrNull(preloadedIdx)
-                        if (nextTrack != null && (pos.track > sess.currentIndex + 1 || pos.trackUri.contains(nextTrack.id))) {
-                            sess.currentIndex = preloadedIdx
-                            sess.preloadedNextIndex = null
-                            sess.durationMs = nextTrack.durationMs.takeIf { it > 0L }
-                            sess.maxPositionMs = 0L
-                        }
+                    val preloaded = sess.preloadedNext
+                    if (preloaded != null && pos?.trackUri == preloaded.streamUrl) {
+                        sess.currentIndex = preloaded.index
+                        sess.preloadedNext = null
+                        sess.durationMs = reportedDur ?: sess.queue[preloaded.index].durationMs.takeIf { it > 0L }
+                        sess.maxPositionMs = 0L
                     }
 
-                    if (sess.preloadedNextIndex == null && reportedRel != null) {
+                    if (sess.preloadedNext == null && reportedRel != null) {
                         val effectiveDuration = reportedDur ?: sess.durationMs ?: sess.queue.getOrNull(sess.currentIndex)?.durationMs?.takeIf { it > 0L }
                         val prevMax = sess.maxPositionMs
                         // Quirks fix: speakers that loop single tracks back to 0:00..0:03 at EOF.
@@ -256,7 +255,7 @@ class DirectDlnaController(
                             advanceQueue = sess.queue to nextIdx
                         } else {
                             sess.state = "stopped"
-                            sess.preloadedNextIndex = null
+                            sess.preloadedNext = null
                             sess.maxPositionMs = 0L
                             directUpdate = sess.toPlaybackState(device)
                         }
@@ -302,7 +301,7 @@ class DirectDlnaController(
 
         val (primaryToken, primaryMeta) = stageTrack(track, device, lanIp, sourceFactory)
         val stagedTokens = mutableListOf(primaryToken)
-        var preloadedNextIndex: Int? = null
+        var preloadedNext: PreloadedTrack? = null
 
         try {
             soap.setAvTransportUri(device.avTransportControlUrl, primaryMeta)
@@ -317,7 +316,7 @@ class DirectDlnaController(
                 val (nextToken, nextMeta) = stageTrack(nextTrack, device, lanIp, sourceFactory)
                 val nextResult = runCatching { soap.setNextAvTransportUri(device.avTransportControlUrl, nextMeta) }
                 if (nextResult.isSuccess) {
-                    preloadedNextIndex = index + 1
+                    preloadedNext = PreloadedTrack(index + 1, nextMeta.streamUrl)
                     stagedTokens.add(nextToken)
                 } else {
                     // Quirks fix: remember devices rejecting SetNextAVTransportURI so we avoid spurious faults.
@@ -339,7 +338,7 @@ class DirectDlnaController(
             sess.activeTokens.addAll(stagedTokens)
             sess.queue = queue
             sess.currentIndex = index
-            sess.preloadedNextIndex = preloadedNextIndex
+            sess.preloadedNext = preloadedNext
             sess.pausedByController = false
             sess.state = "playing"
             sess.lastTransport = TransportState.PLAYING

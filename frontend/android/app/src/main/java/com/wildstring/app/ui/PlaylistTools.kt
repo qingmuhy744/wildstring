@@ -20,7 +20,7 @@ import com.wildstring.app.data.*
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, dismiss: () -> Unit) {
+internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, supportsRichMetadataFilters: Boolean, dismiss: () -> Unit) {
     var serverRecord by remember(existing?.id) { mutableStateOf(existing) }
     var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
     var smart by remember(existing?.id) { mutableStateOf(existing?.kind == "smart") }
@@ -69,8 +69,10 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, dismiss: ()
                     Text(stringResource(R.string.pl_tools_only_loved))
                 }
                 OutlinedTextField(simple.artist, { update(simple.copy(artist = it.take(200))) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_artist_contains)) }, enabled = editable)
-                OutlinedTextField(simple.tag, { update(simple.copy(tag = it.take(200))) }, Modifier.fillMaxWidth().testTag("playlist-rule-tag"), label = { Text(stringResource(R.string.pl_tools_tag_contains)) }, singleLine = true, enabled = editable)
-                OutlinedTextField(simple.genre, { update(simple.copy(genre = it.take(200))) }, Modifier.fillMaxWidth().testTag("playlist-rule-genre"), label = { Text(stringResource(R.string.pl_tools_genre_contains)) }, singleLine = true, enabled = editable)
+                if (supportsRichMetadataFilters) {
+                    OutlinedTextField(simple.tag, { update(simple.copy(tag = it.take(200))) }, Modifier.fillMaxWidth().testTag("playlist-rule-tag"), label = { Text(stringResource(R.string.pl_tools_tag_contains)) }, singleLine = true, enabled = editable)
+                    OutlinedTextField(simple.genre, { update(simple.copy(genre = it.take(200))) }, Modifier.fillMaxWidth().testTag("playlist-rule-genre"), label = { Text(stringResource(R.string.pl_tools_genre_contains)) }, singleLine = true, enabled = editable)
+                }
                 OutlinedTextField(simple.days, { update(simple.copy(days = it.filter { digit -> digit in '0'..'9' }.take(4))) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_days_unplayed)) }, enabled = editable)
                 Text(stringResource(R.string.pl_tools_smart_sort_hint), style = MaterialTheme.typography.bodySmall)
             }

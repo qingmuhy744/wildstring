@@ -76,6 +76,7 @@ class MusicViewModel @Inject constructor(
         if (deleted != null) refreshCatalogAfterPlaylistDeletion(deleted, owner)
         else {
             invalidateCatalog(owner)
+            refreshRevertedTrackAssets(repository, imageLoader, owner, draft, { lyricTrack }, ::refreshLyrics)
             load()
         }
     }
@@ -211,7 +212,7 @@ class MusicViewModel @Inject constructor(
             scope = viewModelScope,
             context = context,
             onPlayStarted = {
-                pausePlayback()
+                castSession.handsetPlayer?.pause()
                 mutable.update { it.copy(bookBarActive = true) }
             },
             onSessionCleared = {
@@ -824,7 +825,7 @@ class MusicViewModel @Inject constructor(
         if (query.isBlank()) return
         viewModelScope.launch {
             try {
-                val item = repository.findArtist(query, role, libraryId)
+                val item = repository.findArtist(query, role, libraryId, mutable.value.supportsRichMetadataFilters)
                 if (item == null) {
                     notify(AppLanguage.string(R.string.vm_artist_not_found, query))
                     return@launch
@@ -1504,7 +1505,14 @@ class MusicViewModel @Inject constructor(
         return true
     }
     fun addToQueue(track: Track, next: Boolean = false, onComplete: (Boolean) -> Unit = {}) = addToQueue(listOf(track), next, onComplete)
-    fun playQueue(index: Int) { localPlaybackEpoch++; controller?.let { it.seekToDefaultPosition(index); it.prepare(); it.play() } }
+    fun playQueue(index: Int) {
+        localPlaybackEpoch++
+        if (cast.state.value.isCasting) {
+            val tracks = queueSnapshot.map { repository.knownTracks[it.trackId] }
+            if (cast.selectQueueItem(tracks, index)) return
+        }
+        controller?.let { it.seekToDefaultPosition(index); it.prepare(); it.play() }
+    }
     fun removeQueue(index: Int) { localPlaybackEpoch++; controller?.removeMediaItem(index) }
     fun removeQueueEntry(entryId: String): Pair<Int, MediaItem>? {
         val c = controller ?: return null
@@ -1755,11 +1763,9 @@ class MusicViewModel @Inject constructor(
             diskBufferJob?.cancel()
             mutableBuffered.value = rawBuffered
         }
-        if (c.isPlaying || c.playbackState == Player.STATE_BUFFERING) {
-            if (mutable.value.bookBarActive) bookPlayback.pause()
-        }
+        val bookBarActive = refreshBookBar(mutable.value.bookBarActive, castSession, bookPlayback::pause)
         mutable.update { it.copy(current = track, playing = c.isPlaying, buffering = c.playbackState == Player.STATE_BUFFERING,
-            bookBarActive = if (c.isPlaying || c.playbackState == Player.STATE_BUFFERING) false else it.bookBarActive,
+            bookBarActive = bookBarActive,
             duration = c.duration.takeIf { d -> d > 0 } ?: track?.durationMs ?: 0,
             queue = queue, heartBatch = item.heartBatch(), playbackQuality = c.mediaMetadata.description?.toString().orEmpty(), entryId = item?.mediaId, repeatMode = c.repeatMode, shuffle = c.shuffleModeEnabled,
             playbackError = c.playerError?.let { error -> com.wildstring.app.playback.playbackErrorMessage(error, podcast = id?.let(::podcastEpisodeId) != null) }) }
@@ -1786,6 +1792,44 @@ class MusicViewModel @Inject constructor(
         bookPlayback.release()
         controller?.removeListener(playerListener); MediaController.releaseFuture(controllerFuture); super.onCleared()
     }
+}
+
+internal suspend fun refreshRevertedTrackAssets(
+    repository: Repository,
+    imageLoader: ImageLoader,
+    owner: String?,
+    draft: com.google.gson.JsonObject,
+    loadedLyricsTrack: () -> String?,
+    reloadLyrics: () -> Unit,
+) {
+    val kind = draft.text("kind")
+    if (kind !in setOf("metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch")) return
+    val result = draft.objectOrNull("result") ?: return
+    val affected = result.getAsJsonArray("track_ids")?.map { it.asString }?.toSet()
+        ?: setOfNotNull(result.text("track_id").takeIf(String::isNotBlank))
+    if (affected.isEmpty()) return
+
+    if (kind in setOf("metadata", "metadata_batch", "cover")) {
+        val urls = affected.mapTo(mutableSetOf()) { repository.cover(it) }
+        val cache = repository.cache
+        val revisions = cache.coverRevisions.value
+        withContext(Dispatchers.IO) { cache.invalidateCovers(urls, owner) }
+        if (owner != repository.session.cacheScope()) return
+        imageLoader.memoryCache?.let { memory ->
+            for (url in urls) {
+                val revision = revisions[url] ?: 0L
+                memory.remove(coil.memory.MemoryCache.Key("$owner:$url:$revision"))
+                memory.remove(coil.memory.MemoryCache.Key("$owner:atmosphere:$url:$revision"))
+            }
+        }
+    }
+    if (loadedLyricsTrack() in affected) reloadLyrics()
+}
+
+internal fun refreshBookBar(bookBarActive: Boolean, castSession: CastSessionBinding, pauseBook: () -> Unit): Boolean {
+    if (!bookBarActive || !castSession.isHandsetPlaybackActive) return bookBarActive
+    pauseBook()
+    return false
 }
 
 internal fun shouldRemoveQueueItemForLibraries(

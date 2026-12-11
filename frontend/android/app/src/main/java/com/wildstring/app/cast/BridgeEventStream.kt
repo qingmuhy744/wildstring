@@ -24,7 +24,7 @@ class BridgeEventStream(
     private val onCastDevices: (CastSnapshot) -> Unit,
     private val onCastState: (CastPlaybackState) -> Unit,
     private val onConnectionChange: (Boolean) -> Unit,
-    private val onReconnected: suspend () -> Unit,
+    private val refreshSnapshot: suspend () -> Unit,
 ) {
     private val gson = Gson()
     private val sseClient = repository.client.newBuilder()
@@ -43,8 +43,8 @@ class BridgeEventStream(
         stop()
         boundScopeKey = key
         job = scope.launch(Dispatchers.IO) {
+            refreshSnapshot()
             var backoffMs = 1_000L
-            var previouslyConnected = false
             while (isActive) {
                 val connected = runCatching {
                     val activeOwner = repository.session.cacheScope()
@@ -65,8 +65,7 @@ class BridgeEventStream(
                             return@use false
                         }
                         onConnectionChange(true)
-                        if (previouslyConnected) onReconnected()
-                        previouslyConnected = true
+                        refreshSnapshot()
                         backoffMs = 1_000L
                         val stream = resp.body.byteStream()
                         val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))

@@ -1617,9 +1617,14 @@ internal fun Cover(vm: MusicViewModel, id: String?, title: String, modifier: Mod
     keepPrevious: Boolean = false) {
     val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
     val fallback = painterResource(R.drawable.ic_wildstring)
+    val coverRevisions by vm.repository.cache.coverRevisions.collectAsStateWithLifecycle()
     // The player swaps covers on track change; holding the last image avoids flashing the app logo in between.
     var previous by remember { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }
-    AsyncImage(model = id?.let { ImageRequest.Builder(LocalContext.current).data(vm.repository.cover(it)).memoryCacheKey("${profile}:${vm.repository.cover(it)}").crossfade(if (keepPrevious) 0 else 180).build() }, imageLoader = vm.imageLoader, contentDescription = title,
+    AsyncImage(model = id?.let {
+        val url = vm.repository.cover(it)
+        ImageRequest.Builder(LocalContext.current).data(url).memoryCacheKey("$profile:$url:${coverRevisions[url] ?: 0L}")
+            .crossfade(if (keepPrevious) 0 else 180).build()
+    }, imageLoader = vm.imageLoader, contentDescription = title,
         placeholder = if (keepPrevious) previous ?: fallback else fallback, error = fallback, fallback = fallback,
         onSuccess = { if (keepPrevious) previous = it.painter },
         contentScale = contentScale, modifier = modifier.clip(RoundedCornerShape(10.dp)))

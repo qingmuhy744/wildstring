@@ -2299,6 +2299,9 @@ a {
   justify-self: end;
   color: #eee4d77d;
 }
+.fullscreen-controls .volume[data-remote] {
+  display: flex;
+}
 .fullscreen-controls .volume input {
   width: 90px;
 }
@@ -2451,6 +2454,10 @@ a {
   .fullscreen-controls .volume,
   .fullscreen-quality {
     display: none;
+  }
+  .fullscreen-controls .volume[data-remote] {
+    font-size: 12px;
+    gap: 10px;
   }
   .fullscreen-controls .player-error {
     padding: 10px 20px;
@@ -5073,6 +5080,9 @@ textarea {
   position: relative;
   flex-shrink: 0;
   z-index: 50;
+}
+.app-shell[inert] .notification-popover-wrap {
+  visibility: hidden;
 }
 .notification-entry {
   position: relative;

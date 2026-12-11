@@ -5,7 +5,7 @@ import { api, time, type Lyrics, type Track } from './api';
 import type { CastController } from './cast';
 import { Icon } from './icons';
 import { Cover, coverUrl } from './cover';
-import { usePlaybackPosition } from './playback-state';
+import { usePlaybackPosition, type PlaybackPosition } from './playback-state';
 import { PlaybackVisual, usePlaybackStyle } from './playback-style';
 import { FavoriteButton, type Favorites } from './favorites';
 import {
@@ -124,7 +124,16 @@ export function NowPlaying({
   const [queueOpen, setQueueOpen] = useState(false);
   const queueOpenRef = useRef(false);
   queueOpenRef.current = queueOpen;
-  const current = player.current;
+  const casting = !!cast.activeTargetId && !player.current?.podcast_id;
+  const current = (casting ? cast.activeTrack : null) ?? player.current;
+  const queueIndex =
+    casting && cast.activeTrack
+      ? player.queue.findIndex((track) => track.id === cast.activeTrack?.id)
+      : player.index;
+  const positionSource = casting ? cast.position : player.position;
+  const playing = casting ? cast.playing : player.playing;
+  const duration = casting ? cast.duration : player.duration;
+  const canSeek = duration > 0 && (!casting || !!cast.activeDevice?.capabilities.can_seek);
   const isPodcast = current?.id.startsWith('podcast_ep_') || false;
   const style = usePlaybackStyle();
   const [palette, setPalette] = useState<{ track: string; colors: string[] } | null>(null);
@@ -375,15 +384,14 @@ export function NowPlaying({
                   style={style}
                   playing={
                     active &&
-                    player.playing &&
-                    !player.buffering &&
-                    !player.error &&
+                    playing &&
+                    (casting || (!player.buffering && !player.error)) &&
                     !(landscape && (panel || queueOpen)) &&
                     !artwork
                   }
-                  progressSource={player.position}
+                  progressSource={positionSource}
                   active={active}
-                  duration={player.duration}
+                  duration={duration}
                   phase={player.visualPhase}
                   onPreview={() => setArtwork(true)}
                   onImage={(image) => {
@@ -444,10 +452,14 @@ export function NowPlaying({
               {panel === 'lyrics' && (
                 <LyricsPanel
                   key={current.id}
-                  player={player}
+                  trackId={current.id}
+                  libraryId={current.library_id}
+                  positionSource={positionSource}
+                  playing={playing}
+                  canSeek={canSeek}
                   visible={active}
                   onSeek={(seconds) =>
-                    cast.activeTargetId ? void cast.seekRemote(seconds) : player.seek(seconds)
+                    casting ? void cast.seekRemote(seconds) : player.seek(seconds)
                   }
                   onTogglePanel={() => setPanel(null)}
                 />
@@ -494,22 +506,26 @@ export function NowPlaying({
           <div className="fullscreen-quality">
             {current && <span className="format">{current.format.toUpperCase()}</span>}
             <span>
-              {player.playbackLabel}
-              <small>
-                {t('nowPlaying.trackProgress', {
-                  current: player.index + 1,
-                  total: player.queue.length,
-                  unit: isPodcast ? t('nowPlaying.unitEpisode') : t('nowPlaying.unitTrack'),
-                })}
-              </small>
+              {casting
+                ? cast.activeDevice?.name || t('cast.deviceOfflineShort')
+                : player.playbackLabel}
+              {queueIndex >= 0 && (
+                <small>
+                  {t('nowPlaying.trackProgress', {
+                    current: queueIndex + 1,
+                    total: player.queue.length,
+                    unit: isPodcast ? t('nowPlaying.unitEpisode') : t('nowPlaying.unitTrack'),
+                  })}
+                </small>
+              )}
             </span>
           </div>
           <PlaybackControls player={player} cast={cast} active={active} />
           <div className="fullscreen-options">
             {isPodcast && <PlaybackRateControl player={player} />}
-            <SleepControl player={player} />
-            {!isPodcast && <QualityControl player={player} />}
-            <VolumeControl player={player} />
+            {!casting && <SleepControl player={player} />}
+            {!isPodcast && !casting && <QualityControl player={player} />}
+            <VolumeControl player={player} cast={cast} />
             <div
               className="fullscreen-panel-switches"
               role="group"
@@ -609,18 +625,25 @@ export function NowPlaying({
 type LyricSize = 'small' | 'medium' | 'large';
 
 function LyricsPanel({
-  player,
+  trackId,
+  libraryId,
+  positionSource,
+  playing,
+  canSeek,
   visible,
   onSeek,
   onTogglePanel,
 }: {
-  player: Player;
+  trackId: string;
+  libraryId?: string;
+  positionSource: PlaybackPosition;
+  playing: boolean;
+  canSeek: boolean;
   visible: boolean;
   onSeek: (seconds: number) => void;
   onTogglePanel: () => void;
 }) {
   const { t } = useTranslation();
-  const current = player.current;
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -638,11 +661,11 @@ function LyricsPanel({
   const drag = useRef<{ pointer: number; y: number; scrollTop: number; moved: boolean } | null>(
     null,
   );
-  const position = usePlaybackPosition(player.position, visible);
+  const position = usePlaybackPosition(positionSource, visible);
   const [displayPosition, setDisplayPosition] = useState(position);
   useEffect(() => {
     if (!visible) return;
-    if (!player.playing) {
+    if (!playing) {
       setDisplayPosition(position);
       return;
     }
@@ -656,7 +679,7 @@ function LyricsPanel({
     setDisplayPosition(anchor);
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [current?.id, visible, player.playing, position]);
+  }, [visible, playing, position]);
   useEffect(() => {
     const query = matchMedia('(pointer: coarse)');
     const changed = () => setCoarse(query.matches);
@@ -726,18 +749,20 @@ function LyricsPanel({
   }
   useEffect(() => {
     const changed = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail === current?.id)
+      if (event instanceof CustomEvent && event.detail === trackId)
         setRevision((value) => value + 1);
     };
     window.addEventListener('wildstring:lyrics-updated', changed);
     return () => window.removeEventListener('wildstring:lyrics-updated', changed);
-  }, [current?.id]);
+  }, [trackId]);
   useEffect(() => {
-    if (!current) return;
     const controller = new AbortController();
     setLyrics(null);
     setError(false);
-    api<Lyrics>(`/tracks/${encodeURIComponent(current.id)}/lyrics`, { signal: controller.signal })
+    api<Lyrics>(`/tracks/${encodeURIComponent(trackId)}/lyrics`, {
+      signal: controller.signal,
+      headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
+    })
       .then((result) => {
         if (!controller.signal.aborted) setLyrics(result);
       })
@@ -745,15 +770,15 @@ function LyricsPanel({
         if (!controller.signal.aborted) setError(true);
       });
     return () => controller.abort();
-  }, [current?.id, revision]);
+  }, [trackId, libraryId, revision]);
 
   // Browsing pauses follow; once scrolling stops and playback is running, return to
   // the playing line after two seconds. Paused playback suspends the timer.
   useEffect(() => {
-    if (follow || !player.playing || lyrics?.kind !== 'synced') return;
+    if (follow || !playing || lyrics?.kind !== 'synced') return;
     const timer = setTimeout(() => setFollow(true), 2000);
     return () => clearTimeout(timer);
-  }, [follow, player.playing, lyrics?.kind, interaction]);
+  }, [follow, playing, lyrics?.kind, interaction]);
 
   let active = -1;
   if (lyrics?.kind === 'synced') {
@@ -958,7 +983,7 @@ function LyricsPanel({
                               text: line.text || t('nowPlaying.interlude'),
                             })
                       }
-                      disabled={!player.duration}
+                      disabled={!canSeek && !coarse}
                       onClick={() => {
                         if (coarse) {
                           onTogglePanel();
@@ -1007,29 +1032,33 @@ function LyricsPanel({
           )}
         </div>
         {/* Coarse pointers switch to the cover on tap, so only they need an explicit seek confirm. */}
-        {coarse && !follow && preview !== null && lyrics?.lines[preview]?.time_ms != null && (
-          <div
-            className="lyric-seek-preview"
-            role="group"
-            aria-label={t('nowPlaying.seekPreviewAria')}
-          >
-            <span>{time(lyrics.lines[preview].time_ms! / 1000)}</span>
-            <button
-              aria-label={t('nowPlaying.confirmJumpTo', {
-                time: time(lyrics.lines[preview].time_ms! / 1000),
-              })}
-              onClick={() => {
-                onSeek(lyrics.lines[preview!].time_ms! / 1000);
-                setPreview(null);
-                setFollow(true);
-              }}
+        {canSeek &&
+          coarse &&
+          !follow &&
+          preview !== null &&
+          lyrics?.lines[preview]?.time_ms != null && (
+            <div
+              className="lyric-seek-preview"
+              role="group"
+              aria-label={t('nowPlaying.seekPreviewAria')}
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m8 5 11 7-11 7z" />
-              </svg>
-            </button>
-          </div>
-        )}
+              <span>{time(lyrics.lines[preview].time_ms! / 1000)}</span>
+              <button
+                aria-label={t('nowPlaying.confirmJumpTo', {
+                  time: time(lyrics.lines[preview].time_ms! / 1000),
+                })}
+                onClick={() => {
+                  onSeek(lyrics.lines[preview!].time_ms! / 1000);
+                  setPreview(null);
+                  setFollow(true);
+                }}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m8 5 11 7-11 7z" />
+                </svg>
+              </button>
+            </div>
+          )}
       </div>
     </div>
   );

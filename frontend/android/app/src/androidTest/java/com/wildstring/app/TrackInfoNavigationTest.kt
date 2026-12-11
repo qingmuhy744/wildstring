@@ -1,6 +1,7 @@
 package com.wildstring.app
 
 import android.graphics.Bitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -82,7 +83,7 @@ class TrackInfoNavigationTest {
                 compose.onNodeWithTag("catalog-metadata-filter").assertDoesNotExist()
                 assertEquals("lyricist", vm.state.value.role)
                 compose.onNodeWithTag("artist-role-lyricist").assertIsDisplayed().assertIsSelected()
-                assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist"))
+                assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist", "exact" to "true"))
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "lyricist"))
                 captureBothThemes(vm, "lyricist-works")
 
@@ -148,8 +149,7 @@ class TrackInfoNavigationTest {
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
                 compose.runOnIdle { vm.navigate("mine") }
-                compose.onNodeWithContentDescription(uiString(R.string.playlist_new)).performClick()
-                compose.onNodeWithTag("playlist-smart").performClick()
+                openNewSmartPlaylist()
                 val tag = compose.onNodeWithTag("playlist-rule-tag")
                 val genre = compose.onNodeWithTag("playlist-rule-genre")
                 tag.performScrollTo().performTextInput("Live acoustic")
@@ -165,6 +165,7 @@ class TrackInfoNavigationTest {
                 json.performTextReplacement("""{"any":[{"contains":{"tag":"Live acoustic"}}],"sort":"title"}""")
                 compose.onNodeWithText(uiString(R.string.pl_tools_simple_mode_unavailable)).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("playlist-advanced").assertIsNotEnabled()
+                closePlaylistEditor()
             } finally {
                 compose.runOnIdle {
                     vm.settings.appearance("system")
@@ -172,6 +173,55 @@ class TrackInfoNavigationTest {
                 }
             }
         }
+    }
+
+    @Test fun legacySmartPlaylistEditorHidesRichFieldsAndPreservesDefinitions() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        Fixture(supported = false).use { fixture ->
+            try {
+                val login = compose.runOnIdle {
+                    vm.settings.appearance("light")
+                    vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
+                }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                assertFalse(vm.state.value.supportsRichMetadataFilters)
+                compose.runOnIdle { vm.navigate("mine") }
+                openNewSmartPlaylist()
+                compose.onNodeWithTag("playlist-rule-tag").assertDoesNotExist()
+                compose.onNodeWithTag("playlist-rule-genre").assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.pl_tools_artist_contains)).assertIsDisplayed()
+                captureBothThemes(vm, "smart-playlist-alpha11")
+
+                val advanced = compose.onNodeWithTag("playlist-advanced")
+                advanced.performScrollTo().performClick()
+                val json = compose.onNodeWithTag("playlist-rule-json")
+                val definition = """{"all":[{"contains":{"tag":"Live"}},{"contains":{"genre":"Folk"}}],"sort":"lastPlayed","order":"asc","limit":100}"""
+                json.performTextReplacement(definition)
+                advanced.performScrollTo().performClick()
+                compose.onNodeWithTag("playlist-rule-tag").assertDoesNotExist()
+                compose.onNodeWithTag("playlist-rule-genre").assertDoesNotExist()
+                advanced.performScrollTo().performClick()
+                json.assertTextContains(definition)
+                closePlaylistEditor()
+            } finally {
+                compose.runOnIdle {
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
+    private fun openNewSmartPlaylist() {
+        compose.onNodeWithContentDescription(uiString(R.string.playlist_new)).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("playlist-smart").fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag("playlist-smart").performClick()
+    }
+
+    private fun closePlaylistEditor() {
+        compose.onNode(hasAnyAncestor(hasTestTag("feature-playlist")) and hasContentDescription(uiString(R.string.back)))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("feature-playlist").assertDoesNotExist()
     }
 
     private fun checkPlainMetadata(supported: Boolean, longValues: Boolean) {
@@ -196,7 +246,8 @@ class TrackInfoNavigationTest {
                 contributor(R.string.lyricists, "许嵩").performScrollTo().performClick()
                 waitForTracks(vm, fixture.lyricistWork)
                 assertEquals("xu-song", vm.state.value.collectionId)
-                assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist"))
+                assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist",
+                    "exact" to "true".takeIf { supported }))
             } finally {
                 compose.runOnIdle {
                     vm.settings.appearance("system")
@@ -310,7 +361,9 @@ class TrackInfoNavigationTest {
                             }))
                         "/api/v1/artists" -> if (role == "lyricist" && url.queryParameter("q") == "许嵩") {
                             val id = if (request.getHeader("X-Wildstring-Library") == LIBRARY) "xu-song" else "same-name"
-                            page(listOf(Artist(id, "许嵩", 1, null)))
+                            if (supported && url.queryParameter("exact") != "true") {
+                                page(List(20) { Artist("partial-$it", "许嵩 $it", 1, null) })
+                            } else page(listOf(Artist(id, "许嵩", 1, null)))
                         } else page(emptyList())
                         "/api/v1/artists/xu-song/tracks" -> page(if (role in listOf("lyricist", "composer")) filtered else emptyList())
                         "/api/v1/artists/xu-song/albums" -> page(

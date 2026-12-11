@@ -289,6 +289,7 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true).setWakeMode(C.WAKE_MODE_NETWORK).build()
         player = AbsolutePlayer(engine, resolver)
+        castSession.handsetPlayer = player
         player.onPlayWhenReadyRequested = { playWhenReady ->
             val item = player.currentMediaItem
             val podcast = podcastEpisodeId(item?.mediaMetadata?.extras?.getString("track_id")) != null
@@ -315,11 +316,18 @@ class PlaybackService : MediaSessionService() {
             override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) { health.audioUnderruns.incrementAndGet() }
         })
         val activity = PendingIntent.getActivity(this, 0, MainActivity.resumeIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun MediaSession.ControllerInfo.isHandsetController() =
+            uid == Process.myUid() && connectionHints.getBoolean(LOCAL_MUSIC_CONTROLLER)
         val sessionPlayer = CastSessionPlayer(player, castSession, isSystemRequest = {
-            val controller = session?.controllerForCurrentRequest
-            controller != null && !(controller.uid == Process.myUid() &&
-                controller.connectionHints.getBoolean(LOCAL_MUSIC_CONTROLLER))
+            session?.controllerForCurrentRequest?.isHandsetController() == false
         }, trackById = repository.knownTracks::get)
+        fun MediaSession.ControllerInfo.systemCommands(): Player.Commands {
+            sessionPlayer.remoteCommands()?.let { return it }
+            val base = if (isTrusted) MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                else MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS
+            return if (uid == Process.myUid()) base else base.buildUpon()
+                .remove(Player.COMMAND_SET_MEDIA_ITEM).remove(Player.COMMAND_CHANGE_MEDIA_ITEMS).build()
+        }
         session = MediaSession.Builder(this, sessionPlayer).setSessionActivity(activity)
             .setBitmapLoader(AuthenticatedBitmapLoader(repository, executor))
             .setCallback(object : MediaSession.Callback {
@@ -330,22 +338,37 @@ class PlaybackService : MediaSessionService() {
                     else com.google.common.util.concurrent.Futures.immediateFailedFuture(SecurityException(AppLanguage.string(R.string.pb_svc_server_or_account_changed)))
                 }
                 override fun onConnectAsync(session: MediaSession, controller: MediaSession.ControllerInfo): ListenableFuture<MediaSession.ConnectionResult> {
-                    val result = if (controller.uid == Process.myUid()) {
-                        MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
-                    } else if (!controller.isTrusted) {
+                    val result = if (controller.uid != Process.myUid() && !controller.isTrusted) {
                         MediaSession.ConnectionResult.reject()
                     } else {
-                        val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
-                            .remove(Player.COMMAND_SET_MEDIA_ITEM).remove(Player.COMMAND_CHANGE_MEDIA_ITEMS).build()
-                        MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).setAvailablePlayerCommands(commands).build()
+                        val accepted = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                        if (!controller.isHandsetController()) accepted.setAvailablePlayerCommands(controller.systemCommands())
+                        accepted.build()
                     }
                     return com.google.common.util.concurrent.Futures.immediateFuture(result)
                 }
             }).build()
+        var lastRemoteCommands: Player.Commands? = null
+        fun refreshSystemCommands() {
+            val remote = sessionPlayer.remoteCommands()
+            if (remote == lastRemoteCommands) return
+            lastRemoteCommands = remote
+            val activeSession = session ?: return
+            activeSession.connectedControllers.filterNot { it.isHandsetController() }.forEach { controller ->
+                val commands = if (controller.isTrusted) MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    else MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_SESSION_COMMANDS
+                activeSession.setAvailableCommands(controller, commands, controller.systemCommands())
+            }
+        }
         scope.launch {
             castSession.coordinator.collectLatest { coordinator ->
-                if (coordinator == null) sessionPlayer.updateCastState(com.wildstring.app.cast.CastUiState())
-                else coordinator.state.collect(sessionPlayer::updateCastState)
+                if (coordinator == null) {
+                    sessionPlayer.updateCastState(com.wildstring.app.cast.CastUiState())
+                    refreshSystemCommands()
+                } else coordinator.state.collect {
+                    sessionPlayer.updateCastState(it)
+                    refreshSystemCommands()
+                }
             }
         }
         val platform = android.media.session.MediaController(this, checkNotNull(session).platformToken)
@@ -368,6 +391,11 @@ class PlaybackService : MediaSessionService() {
                 engine.duration.takeIf { it >= 0 }, engine.isCurrentMediaItemLive, engine.isCurrentMediaItemSeekable)
         }
         player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    refreshSystemCommands()
+                }
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 if (error.errorCode in listOf(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)) {
                     val address = repository.session.activeRouteUrl
@@ -663,6 +691,7 @@ class PlaybackService : MediaSessionService() {
         checkpointPodcast(if (player.playbackState == Player.STATE_ENDED) "ended" else "stop", true)
         scope.cancel()
         health.diagnostics = null
+        castSession.handsetPlayer = null
         session?.release(); session = null
         player.release(); executor.shutdown()
         super.onDestroy()
