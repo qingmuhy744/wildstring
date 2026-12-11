@@ -23,6 +23,12 @@ BOOK_TOOLS = {
     "get_book_detail",
     "list_book_skipped_files",
 }
+SUMMARY_BOOL_ERROR = {
+    "error_code": "agent_invalid_input",
+    "validation_errors": [
+        {"field": "summary", "type": "bool_type", "message": "Input should be a valid boolean"}
+    ],
+}
 
 
 @pytest.fixture
@@ -394,7 +400,8 @@ def test_book_draft_stays_visible_when_switching_music_libraries(shelf, tmp_path
     assert read.status_code == 200, read.text
 
 
-def test_model_tool_loop_is_single_book_session_and_manual(shelf):
+@pytest.mark.parametrize("summary", [True, "true"], ids=["boolean", "string"])
+def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
     api, service, _, book, _ = shelf
     configured = api.post(
         BASE + "/connections",
@@ -447,6 +454,7 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf):
                 {
                     "kind": "book_curation",
                     "title": "AI proposal",
+                    "summary": summary,
                     "payload": {
                         "book_id": book["id"],
                         "state_digest": detail["state_digest"],
@@ -455,15 +463,24 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf):
                 },
             )
         else:
-            assert json.loads(last["content"])["status"] == "pending"
-            message = {"content": "Draft ready for review."}
+            feedback = json.loads(last["content"])
+            if summary is True:
+                assert feedback["status"] == "pending"
+                message = {"content": "Draft ready for review."}
+            else:
+                assert feedback == SUMMARY_BOOL_ERROR
+                message = {"content": "The draft needs a boolean summary option."}
         return {"choices": [{"message": message}]}
 
     service.transport = transport
     response = api.post(url, json=payload, headers=HEADERS)
     assert response.status_code == 200, response.text
     run = response.json()
-    assert run["draft"]["status"] == "pending" and run["tool_calls"] == 2 and run["trace_id"]
+    assert run["tool_calls"] == 2 and run["trace_id"]
+    if summary is True:
+        assert run["draft"]["status"] == "pending"
+    else:
+        assert run["draft"] is None
     no_paths(run, shelf)
     service.transport = lambda *_, **__: {
         "choices": [{"message": {"content": "No changes needed."}}]
@@ -820,7 +837,8 @@ def test_book_curation_drafts_require_all_book_libraries(shelf):
         assert member.get(BASE + f"/drafts/{single['id']}").status_code == 404
 
 
-def test_batch_jobs_scan_selection_and_model_privacy(shelf):
+@pytest.mark.parametrize("summary", [True, "true"], ids=["boolean", "string"])
+def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
     import time
 
     api, service, library, book, source = shelf
@@ -844,6 +862,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf):
                 {
                     "kind": "book_curation_batch",
                     "title": "AI batch",
+                    "summary": summary,
                     "payload": {
                         "items": [
                             {
@@ -856,8 +875,14 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf):
                 },
             )
         else:
-            assert json.loads(last["content"])["status"] == "pending"
-            return {"choices": [{"message": {"content": "Review prepared"}}]}
+            feedback = json.loads(last["content"])
+            if summary is True:
+                assert feedback["status"] == "pending"
+                content = "Review prepared"
+            else:
+                assert feedback == SUMMARY_BOOL_ERROR
+                content = "The draft needs a boolean summary option."
+            return {"choices": [{"message": {"content": content}}]}
         return {
             "choices": [
                 {
@@ -939,8 +964,14 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf):
                 time.sleep(0.02)
                 job = api.get(address).json()
             assert job["status"] == "completed", job
-            assert job["tool_calls"] == 2 and len(job["draft_ids"]) == 1
-            assert api.get(BASE + f"/drafts/{job['draft_ids'][0]}").json()["status"] == "pending"
+            assert job["tool_calls"] == 2
+            if summary is True:
+                assert len(job["draft_ids"]) == 1
+                assert (
+                    api.get(BASE + f"/drafts/{job['draft_ids'][0]}").json()["status"] == "pending"
+                )
+            else:
+                assert job["draft_ids"] == []
     assert "科幻 / 悬疑" in json.dumps(sent, ensure_ascii=False)
 
 

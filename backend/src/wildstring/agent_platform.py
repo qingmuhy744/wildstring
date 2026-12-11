@@ -1021,7 +1021,7 @@ class Core:
             "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
         for count in ("track_count", "book_count"):
-            if row[count] is not None:
+            if count in keys and row[count] is not None:
                 summary[count] = row[count]
         return summary
 
