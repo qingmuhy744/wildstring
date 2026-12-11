@@ -882,33 +882,52 @@ def _run_batch(service, actor, body, configuration, job, candidates, references)
 
 
 def path_sanitizer(roots):
-    # Protect URL spans before matching filesystem paths, including configured roots.
-    urls = re.compile(r"""https?://[^\s<>"'，。；]+""", re.IGNORECASE)
+    url_origin = r"""https?://[^\s/?#<>"'\\，。；]+"""
+    url_char = r"""[^\s<>"\\，。；]"""
+    url = rf"{url_origin}(?:[/?#]{url_char}*)?"
+    # Evidence links are validated on input. Here, exclude malformed values
+    # containing whitespace so they still pass through ordinary text redaction.
+    evidence_url = re.compile(r"""https?://[^\s<>"\\]+""", re.IGNORECASE)
+    # A closing prose quote ends the span. Apostrophes inside the URL are data.
+    quoted_url = rf"""'{url_origin}(?:[/?#]{url_char}*?)?'(?=$|[\s.,;:!?<>")\]}}，。；：！？])"""
+    local_prefix = r"(?:file:|/|~/|[A-Za-z]:[/\\]|\\\\)"
     component = r"""[^/\\\s"'<>|,;:!?()[\]{}。，；：！？]+"""
-    paths = re.compile(
-        rf"""(?<![\w:/\\])(?:[A-Za-z]:[/\\]{component}(?:[/\\]{component})*"""
+    tokens = re.compile(
+        rf"""(?P<url>{quoted_url}|{url})|"""
+        rf"""(?P<quote>["']){local_prefix}(?:(?!(?P=quote))[^\r\n])*(?P=quote)"""
+        rf"""|(?<!\w)file:(?://)?[^\s<>"'，。；]+"""
+        rf"""|(?<![\w:/\\])(?:[A-Za-z]:[/\\]{component}(?:[/\\]{component})*"""
         rf"""|\\\\{component}\\{component}(?:\\{component})*"""
-        rf"""|/(?={component}[/]|{component}\.[\w-]+\b){component}(?:/{component})*/?)"""
+        rf"""|(?:~/|/){component}(?:/{component})*/?)""",
+        re.IGNORECASE,
     )
 
-    def redact_local(text):
+    def redact_roots(text):
         for root in roots:
             text = text.replace(root, "[redacted]")
-        return paths.sub("[redacted]", text)
+        return text
 
-    def sanitize(value):
+    def sanitize(value, *, evidence=False):
         if isinstance(value, str):
+            if evidence and evidence_url.fullmatch(value):
+                return value
             pieces = []
             end = 0
-            for url in urls.finditer(value):
-                pieces.extend((redact_local(value[end : url.start()]), url[0]))
-                end = url.end()
-            pieces.append(redact_local(value[end:]))
+            for token in tokens.finditer(value):
+                pieces.append(redact_roots(value[end : token.start()]))
+                pieces.append(token[0] if token.group("url") else "[redacted]")
+                end = token.end()
+            pieces.append(redact_roots(value[end:]))
             return "".join(pieces)
         if isinstance(value, list):
-            return [sanitize(item) for item in value]
+            return [sanitize(item, evidence=evidence) for item in value]
         if isinstance(value, dict):
-            return {sanitize(key): sanitize(item) for key, item in value.items()}
+            return {
+                sanitize(key): sanitize(
+                    item, evidence=key == "evidence" or (evidence and key == "url")
+                )
+                for key, item in value.items()
+            }
         return value
 
     return sanitize

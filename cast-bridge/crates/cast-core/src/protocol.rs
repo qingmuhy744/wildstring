@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -49,6 +51,19 @@ pub enum PlaybackState {
     Error,
 }
 
+/// Local order of state snapshots, including across device session replacements.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReportSequence(u64);
+
+impl ReportSequence {
+    pub fn next() -> Self {
+        static SEQUENCE: Mutex<u64> = Mutex::new(0);
+        let mut sequence = SEQUENCE.lock().expect("report sequence mutex poisoned");
+        *sequence += 1;
+        Self(*sequence)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueTrack {
     pub track_id: String,
@@ -81,6 +96,8 @@ pub enum NodeMessage {
     },
     PlaybackStateUpdate {
         device_id: String,
+        #[serde(skip)]
+        report_seq: ReportSequence,
         state: PlaybackState,
         #[serde(default)]
         track_id: Option<String>,

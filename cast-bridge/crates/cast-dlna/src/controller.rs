@@ -4,7 +4,7 @@ use std::sync::Arc;
 use cast_core::proxy::ProxyTrack;
 use cast_core::{
     BoundedAudioCache, CastDevice, CommandAction, LanProxy, NodeMessage, PlaybackState, QueueTrack,
-    ServerCommand, WildStringClient,
+    ReportSequence, ServerCommand, WildStringClient,
 };
 use tokio::sync::Mutex;
 use tokio::time::{timeout, timeout_at, Duration, Instant};
@@ -89,6 +89,7 @@ impl DevicePlaybackSession {
     fn state_message(&self, device_id: &str, error: Option<String>) -> NodeMessage {
         NodeMessage::PlaybackStateUpdate {
             device_id: device_id.to_string(),
+            report_seq: ReportSequence::next(),
             state: self.state,
             track_id: self.current_track_id(),
             queue_index: self.is_active().then_some(self.current_index),
@@ -483,6 +484,7 @@ impl DlnaPlaybackController {
             if error.is_none() {
                 let mut guard = self.sessions.lock().await;
                 if let Some(sess) = guard.get_mut(device_id) {
+                    sess.transport_generation += 1;
                     sess.position_ms = pos;
                     sess.max_position_ms = pos;
                     report = sess.state_message(device_id, None);

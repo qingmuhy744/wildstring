@@ -18,7 +18,7 @@ pub use network::{
 };
 pub use protocol::{
     CastDevice, CastProtocol, CommandAction, DeviceCapabilities, NodeMessage, PlaybackState,
-    QueueTrack, ServerCommand, ServerMessage,
+    QueueTrack, ReportSequence, ServerCommand, ServerMessage,
 };
 pub use proxy::{generate_session_token, parse_range_header, ByteRange, LanProxy, ProxySession};
 pub use upstream::{ensure_rustls_provider, WildStringClient};

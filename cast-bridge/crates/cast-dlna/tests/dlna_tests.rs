@@ -1090,6 +1090,83 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
 }
 
 #[tokio::test]
+async fn initial_seek_invalidates_a_poll_that_sampled_position_zero() {
+    use tokio::sync::Notify;
+    use tokio::time::{timeout, Duration};
+
+    let seek_entered = Arc::new(Notify::new());
+    let finish_seek = Arc::new(Notify::new());
+    let renderer = Arc::new(Mutex::new(MockRendererState {
+        stall: Some(("Seek", seek_entered.clone(), finish_seek.clone())),
+        track_duration: Some("0:00:15".into()),
+        rel_time: "0:00:00".into(),
+        ..Default::default()
+    }));
+    let (controller, _, device_id, renderer_task, upstream_task) =
+        setup_mock_controller(renderer.clone()).await;
+    let CommandAction::PlayQueue { tracks, .. } = play_fixture_tracks(&["a", "b"]) else {
+        unreachable!();
+    };
+    let startup = tokio::spawn({
+        let controller = controller.clone();
+        async move {
+            controller
+                .execute_command(ServerCommand {
+                    command_id: 1,
+                    device_id,
+                    action: CommandAction::PlayQueue {
+                        tracks,
+                        start_index: 0,
+                        position_ms: Some(14_000),
+                    },
+                })
+                .await
+                .unwrap()
+        }
+    });
+    timeout(Duration::from_secs(2), seek_entered.notified())
+        .await
+        .unwrap();
+
+    // Stall after the poll has sampled PLAYING at zero, before it commits.
+    let poll_sampled = Arc::new(Notify::new());
+    let finish_poll = Arc::new(Notify::new());
+    renderer.lock().unwrap().stall = Some(("GetVolume", poll_sampled.clone(), finish_poll.clone()));
+    let poll = tokio::spawn({
+        let controller = controller.clone();
+        async move { controller.poll_states().await }
+    });
+    timeout(Duration::from_secs(2), poll_sampled.notified())
+        .await
+        .unwrap();
+    finish_seek.notify_one();
+    let started = startup.await.unwrap();
+    assert!(matches!(
+        started.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            queue_index: Some(0),
+            position_ms: 14_000,
+            state: PlaybackState::Playing,
+            ..
+        }]
+    ));
+
+    finish_poll.notify_one();
+    assert!(poll.await.unwrap().is_empty());
+    assert!(matches!(
+        controller.poll_states().await.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            queue_index: Some(0),
+            position_ms: 14_000,
+            state: PlaybackState::Playing,
+            ..
+        }]
+    ));
+    renderer_task.abort();
+    upstream_task.abort();
+}
+
+#[tokio::test]
 async fn initial_seek_timeout_keeps_playing_proxy_lease() {
     use tokio::sync::Notify;
     use tokio::time::{timeout, Duration, Instant};

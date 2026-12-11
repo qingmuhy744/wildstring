@@ -15,7 +15,9 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
 
 use crate::idempotency::CommandDeduplicator;
-use crate::protocol::{CastDevice, CommandAction, NodeMessage, ServerCommand, ServerMessage};
+use crate::protocol::{
+    CastDevice, CommandAction, NodeMessage, ReportSequence, ServerCommand, ServerMessage,
+};
 use crate::upstream::ensure_rustls_provider;
 use crate::CastError;
 
@@ -90,6 +92,7 @@ impl QueuedCommand {
 struct ReportState {
     active: Option<HashSet<String>>,
     pending: HashMap<String, (Instant, NodeMessage)>,
+    latest: HashMap<String, ReportSequence>,
 }
 
 /// Latest replaceable report for each device. Producers never wait for the socket.
@@ -101,7 +104,12 @@ pub struct PlaybackReports {
 
 impl PlaybackReports {
     pub fn publish(&self, report: NodeMessage) {
-        let NodeMessage::PlaybackStateUpdate { device_id, .. } = &report else {
+        let NodeMessage::PlaybackStateUpdate {
+            device_id,
+            report_seq,
+            ..
+        } = &report
+        else {
             unreachable!("only playback state can be coalesced");
         };
         let mut state = self.state.lock().expect("playback reports mutex poisoned");
@@ -112,6 +120,15 @@ impl PlaybackReports {
         {
             return;
         }
+        if state
+            .latest
+            .get(device_id)
+            .is_some_and(|seq| seq >= report_seq)
+        {
+            return;
+        }
+        // Keep the watermark after taking a pending report for the socket.
+        state.latest.insert(device_id.clone(), *report_seq);
         let pending = &mut state.pending;
         if pending.len() == MAX_PENDING_DEVICES && !pending.contains_key(device_id) {
             let oldest = pending
@@ -129,6 +146,7 @@ impl PlaybackReports {
         let active: HashSet<_> = devices.iter().map(|device| device.id.clone()).collect();
         let mut state = self.state.lock().expect("playback reports mutex poisoned");
         state.pending.retain(|id, _| active.contains(id));
+        state.latest.retain(|id, _| active.contains(id));
         state.active = Some(active);
     }
 
@@ -409,6 +427,41 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::PlaybackState;
+
+    #[test]
+    fn late_poll_batch_cannot_publish_playing_after_newer_stop() {
+        let reports = PlaybackReports::default();
+        let snapshot = |device_id: &str, state| NodeMessage::PlaybackStateUpdate {
+            device_id: device_id.into(),
+            report_seq: ReportSequence::next(),
+            state,
+            track_id: None,
+            queue_index: None,
+            position_ms: 0,
+            duration_ms: None,
+            volume: None,
+            muted: None,
+            error: None,
+        };
+        // A's sample is held while the poll batch waits for speaker B.
+        let stale = snapshot("dlna:a", PlaybackState::Playing);
+        let stopped = snapshot("dlna:a", PlaybackState::Stopped);
+        reports.publish(stopped.clone());
+        reports.publish(stale.clone());
+        assert_eq!(reports.take_next(), Some(stopped));
+
+        // Also reject an older report after the newer report has left the queue.
+        reports.publish(stale);
+        let other = snapshot("dlna:b", PlaybackState::Playing);
+        assert!(serde_json::to_value(&other)
+            .unwrap()
+            .get("report_seq")
+            .is_none());
+        reports.publish(other.clone());
+        assert_eq!(reports.take_next(), Some(other));
+        assert_eq!(reports.take_next(), None);
+    }
 
     struct Renderer;
 

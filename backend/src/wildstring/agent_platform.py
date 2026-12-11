@@ -897,14 +897,22 @@ class Core:
         for key in ("payload", "evidence", "result"):
             result[key] = json.loads(result[key]) if result[key] else None
         result["before"] = json.loads(row["before_values"])
+        if result["kind"] in PREVIEW_REQUIRED:
+            result["preview_digest"] = digest(encoded(result["payload"]))
         if result["kind"] in {"book_curation", "book_curation_batch"} and (
             "books:manage_libraries" not in scopes_for(actor)
         ):
             before = result["before"]
-            snapshots = before["items"] if result["kind"] == "book_curation_batch" else [before]
-            for snapshot in snapshots:
+            payload = result["payload"]
+            batch = result["kind"] == "book_curation_batch"
+            for snapshot in before["items"] if batch else [before]:
                 for item in snapshot.get("skipped_files", []):
                     item.pop("cleaned_preview", None)
+            for change in payload["items"] if batch else [payload]:
+                for item in change.get("skipped_files", []):
+                    if item["action"] == "absorb_description":
+                        # Stored drafts do not distinguish overrides from copied previews.
+                        item.pop("description", None)
         revert_values_raw = row["revert_values"] if "revert_values" in keys else None
         has_snapshot = bool(revert_values_raw)
         result["revertible"] = bool(row["status"] == "applied" and has_snapshot)
@@ -916,8 +924,6 @@ class Core:
             revert_values_raw=revert_values_raw,
         )
         result.setdefault("reverted_at", None)
-        if result["kind"] in PREVIEW_REQUIRED:
-            result["preview_digest"] = digest(encoded(result["payload"]))
         return result
 
     @staticmethod

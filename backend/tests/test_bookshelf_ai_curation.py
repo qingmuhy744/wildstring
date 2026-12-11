@@ -20,12 +20,20 @@ from wildstring.agent_models import Evidence
 from wildstring.library import sidecar
 
 FIXTURE = Path(__file__).parents[2] / "tests/fixtures/audio/playback.mp3"
-CATALOG_URL = "https://example.org/books/123"
+CATALOG_URL = "https://catalog.example.com/authors/O'Brien/books/123"
+DRAFT_TITLE = (
+    """"/作者 书库/作品/note.txt" file:///Users/作者/Downloads/info.txt """
+    f"'{CATALOG_URL}');"
+)
+REDACTED_DRAFT_TITLE = f"[redacted] [redacted] '{CATALOG_URL}');"
 IMPORTED_DESCRIPTION = (
     r"科幻/悬疑 · 2026/12/12 · 3/4 · A / B. /书库/有声书/foo.txt "
-    r"/Users/张/音乐/章节.txt C:\音乐\foo \\书房\共享\索引.txt"
+    r"/Users/张/音乐/章节.txt C:\音乐\foo \\书房\共享\索引.txt "
+    """"/作者 书库/作品/note.txt" '/Library 1/有声书/chapter' """
+    r"""file:///Users/作者/Downloads/info.txt "file:/作者 书库/作品/info.txt" """
+    r"""'~/我的 目录/文件' "C:\个人 书库\章节" '\\书房\共享 文件\索引.txt'"""
 )
-REDACTED_DESCRIPTION = "科幻/悬疑 · 2026/12/12 · 3/4 · A / B. " + " ".join(["[redacted]"] * 4)
+REDACTED_DESCRIPTION = "科幻/悬疑 · 2026/12/12 · 3/4 · A / B. " + " ".join(["[redacted]"] * 11)
 BOOK_TOOLS = {
     "list_book_libraries",
     "list_books",
@@ -124,6 +132,24 @@ def add_catalog_root(service, library):
             "INSERT INTO book_library_sources(library_id,id,root) VALUES (?,'catalog','/books')",
             (library["id"],),
         )
+
+
+def test_curation_redaction_distinguishes_quoted_urls_and_adjacent_local_paths():
+    sanitize = agent_book_curation.path_sanitizer(["/books"])
+    assert sanitize(f"'{CATALOG_URL}','/books/作者 目录/note.txt'") == (
+        f"'{CATALOG_URL}',[redacted]"
+    )
+    assert sanitize(f"({CATALOG_URL}); file:/Users/作者/info.txt") == (
+        f"({CATALOG_URL}); [redacted]"
+    )
+    assert sanitize("目录 /作者，标签 科幻/悬疑 · 3/4 · A / B") == (
+        "目录 [redacted]，标签 科幻/悬疑 · 3/4 · A / B"
+    )
+    evidence_url = CATALOG_URL + "'(附录。)/books/123."
+    evidence = {"evidence": [{"url": evidence_url, "summary": 'From: "/作者 书库/简介"'}]}
+    assert sanitize(evidence) == {
+        "evidence": [{"url": evidence_url, "summary": "From: [redacted]"}]
+    }
 
 
 def test_book_tools_http_mcp_paging_and_visibility(shelf):
@@ -478,7 +504,7 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
                 "create_draft",
                 {
                     "kind": "book_curation",
-                    "title": f"{IMPORTED_DESCRIPTION} {CATALOG_URL}",
+                    "title": DRAFT_TITLE,
                     "evidence": [
                         {
                             "source": "Book",
@@ -503,11 +529,13 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
                 assert ("payload" in feedback) is (not summary)
                 assert ("before" in feedback) is (not summary)
                 no_paths(feedback, shelf)
-                assert feedback["title"] == f"{REDACTED_DESCRIPTION} {CATALOG_URL}"
+                assert feedback["title"] == REDACTED_DRAFT_TITLE
                 if not summary:
                     assert feedback["payload"]["book_id"] == book["id"]
                     assert feedback["payload"]["metadata"]["description"].startswith("AI reviewed ")
-                    assert feedback["before"]["metadata"]["description"] == feedback["title"]
+                    assert feedback["before"]["metadata"]["description"] == (
+                        f"{REDACTED_DESCRIPTION} {CATALOG_URL}"
+                    )
                     assert "[redacted]" in feedback["evidence"][0]["summary"]
                     assert feedback["evidence"][0]["url"] == CATALOG_URL
                 message = {"content": "Draft ready for review."}
@@ -662,8 +690,15 @@ def test_cached_draft_hides_skipped_preview_after_librarian_downgrade(shelf, mon
     monkeypatch.setattr(service, "connection_for", lambda *_: {})
     job = {"library_id": library["id"], "job_id": "downgrade", "trace_id": "downgrade"}
 
-    def snapshot(draft):
-        return draft["before"]["items"][0] if batch else draft["before"]
+    def skipped_item(draft, field):
+        section = draft[field]
+        item = section["items"][0] if batch else section
+        return item["skipped_files"][0]
+
+    def assert_preview_hidden(draft):
+        assert "cleaned_preview" not in skipped_item(draft, "before")
+        assert "description" not in skipped_item(draft, "payload")
+        assert "A record of the coast." not in json.dumps(draft)
 
     def model_loop(current, *_args, tool_dispatch, **_kwargs):
         detail = tool_dispatch(current, "get_book_detail", {"book_id": book["id"]})
@@ -673,17 +708,18 @@ def test_cached_draft_hides_skipped_preview_after_librarian_downgrade(shelf, mon
         item = {
             "book_id": book["id"],
             "state_digest": detail["state_digest"],
-            "skipped_files": [{"item_id": skipped["id"], "action": "ignore"}],
+            "skipped_files": [{"item_id": skipped["id"], "action": "absorb_description"}],
         }
         proposal = {
-            "title": "Ignore reviewed note",
+            "title": "Absorb reviewed note",
             "kind": "book_curation_batch" if batch else "book_curation",
             "payload": {"items": [item]} if batch else item,
             "idempotency_key": "downgrade-test",
             "summary": False,
         }
         first = tool_dispatch(current, "create_draft", proposal)
-        assert snapshot(first)["skipped_files"][0]["cleaned_preview"] == "A record of the coast."
+        assert skipped_item(first, "before")["cleaned_preview"] == "A record of the coast."
+        assert skipped_item(first, "payload")["description"] == "A record of the coast."
         with service.database.connect(write=True) as db:
             db.execute("UPDATE users SET profile='editor' WHERE id=?", (user_id,))
         current = service.refresh_actor(current)
@@ -691,8 +727,10 @@ def test_cached_draft_hides_skipped_preview_after_librarian_downgrade(shelf, mon
         assert detail["skipped_files"] == []
         retried = tool_dispatch(current, "create_draft", proposal)
         assert retried["id"] == first["id"]
-        saved = snapshot(retried)["skipped_files"][0]
-        assert saved["id"] == skipped["id"] and "cleaned_preview" not in saved
+        assert retried["preview_digest"] == first["preview_digest"]
+        assert skipped_item(retried, "before")["id"] == skipped["id"]
+        assert skipped_item(retried, "payload")["item_id"] == skipped["id"]
+        assert_preview_hidden(retried)
         return {"content": "Ready", "tool_calls": 4}
 
     monkeypatch.setattr(service, "model_loop", model_loop)
@@ -713,11 +751,11 @@ def test_cached_draft_hides_skipped_preview_after_librarian_downgrade(shelf, mon
                 GenerateBookCuration(connection_id="synthetic"),
                 "downgrade",
             )
-            assert "cleaned_preview" not in snapshot(response["draft"])["skipped_files"][0]
+            assert_preview_hidden(response["draft"])
             identity = response["draft"]["id"]
         read = member.get(BASE + f"/drafts/{identity}", headers=HEADERS)
         assert read.status_code == 200, read.text
-        assert "cleaned_preview" not in snapshot(read.json())["skipped_files"][0]
+        assert_preview_hidden(read.json())
 
 
 @pytest.mark.parametrize("url", ["", "  \t\n"])
@@ -1068,7 +1106,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                 "create_draft",
                 {
                     "kind": "book_curation_batch",
-                    "title": f"{IMPORTED_DESCRIPTION} {CATALOG_URL}",
+                    "title": DRAFT_TITLE,
                     "evidence": [
                         {"source": "Catalog", "summary": "Book entry", "url": CATALOG_URL}
                     ],
@@ -1090,7 +1128,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                 assert feedback["status"] == "pending"
                 assert feedback["kind"] == "book_curation_batch"
                 assert feedback["preview_digest"]
-                assert feedback["title"] == f"{REDACTED_DESCRIPTION} {CATALOG_URL}"
+                assert feedback["title"] == REDACTED_DRAFT_TITLE
                 if summary:
                     assert feedback["book_count"] == 1
                     assert "payload" not in feedback and "before" not in feedback
@@ -1100,7 +1138,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                         == "Reviewed by AI"
                     )
                     description = feedback["before"]["items"][0]["metadata"]["description"]
-                    assert description.startswith(feedback["title"])
+                    assert description.startswith(f"{REDACTED_DESCRIPTION} {CATALOG_URL}")
                     assert feedback["evidence"][0]["url"] == CATALOG_URL
                 content = "Review prepared"
             else:

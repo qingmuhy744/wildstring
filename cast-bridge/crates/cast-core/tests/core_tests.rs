@@ -440,6 +440,7 @@ async fn ws_client_republishes_devices_and_replays_command_results_across_reconn
 fn playback_report(device_id: &str, position_ms: u64) -> NodeMessage {
     NodeMessage::PlaybackStateUpdate {
         device_id: device_id.into(),
+        report_seq: cast_core::ReportSequence::next(),
         state: cast_core::PlaybackState::Playing,
         track_id: Some("track".into()),
         queue_index: None,

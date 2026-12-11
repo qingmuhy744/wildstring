@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use cast_core::{
     BoundedAudioCache, CastDevice, CommandAction, CommandHandler, NodeMessage, PlaybackState,
-    QueueTrack, ServerCommand, WildStringClient,
+    QueueTrack, ReportSequence, ServerCommand, WildStringClient,
 };
 use tokio::sync::{Mutex, Notify};
 use tokio::time::{sleep_until, Duration, Instant};
@@ -64,6 +64,7 @@ impl AirPlayPlaybackSession {
     fn state_message(&self, device_id: &str, error: Option<String>) -> NodeMessage {
         NodeMessage::PlaybackStateUpdate {
             device_id: device_id.to_string(),
+            report_seq: ReportSequence::next(),
             state: self.state,
             track_id: self.current_track_id(),
             queue_index: self.is_active().then_some(self.current_index),
