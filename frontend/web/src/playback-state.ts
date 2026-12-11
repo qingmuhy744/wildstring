@@ -82,12 +82,16 @@ export function catalogMusicWindow(
   total: number,
   selected: number,
   signal: AbortSignal,
+  libraryId?: string,
 ) {
   const url = new URL(path, location.origin);
   return readMusicWindow(total, selected, (offset, limit) => {
     url.searchParams.set('offset', String(offset));
     url.searchParams.set('limit', String(limit));
-    return api<TrackPage>(url.pathname + url.search, { signal });
+    return api<TrackPage>(url.pathname + url.search, {
+      signal,
+      headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
+    });
   });
 }
 export interface SavedPlayback {
@@ -211,7 +215,11 @@ export function savePlayback(userId: string, state: SavedPlayback) {
   }
 }
 // Offline saving still collects the entire source.
-export async function collectTracks(path: string, signal?: AbortSignal): Promise<Track[]> {
+export async function collectTracks(
+  path: string,
+  signal?: AbortSignal,
+  libraryId?: string,
+): Promise<Track[]> {
   const url = new URL(path, location.origin);
   url.searchParams.set('limit', '200');
   const items: Track[] = [];
@@ -220,7 +228,10 @@ export async function collectTracks(path: string, signal?: AbortSignal): Promise
   let total = -1;
   while (true) {
     url.searchParams.set('offset', String(cursor));
-    const page = await api<TrackPage>(`${url.pathname}${url.search}`, { signal });
+    const page = await api<TrackPage>(`${url.pathname}${url.search}`, {
+      signal,
+      headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
+    });
     if (!Number.isInteger(page.total) || page.total > COLLECTION_LIMIT)
       throw new Error(i18n.t('playbackState.collectionLimitExceeded', { limit: COLLECTION_LIMIT }));
     if (total !== -1 && total !== page.total)

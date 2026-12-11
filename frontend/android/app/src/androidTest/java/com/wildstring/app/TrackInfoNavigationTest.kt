@@ -131,7 +131,7 @@ class TrackInfoNavigationTest {
         }
     }
 
-    @Test fun alpha11MetadataIsPlainAndAllLibrariesContributorUsesTrackLibrary() {
+    @Test fun alpha11MetadataIsPlainAndCrossLibraryContributorUsesTrackLibrary() {
         checkPlainMetadata(supported = false, longValues = false)
     }
 
@@ -145,6 +145,7 @@ class TrackInfoNavigationTest {
             try {
                 val login = compose.runOnIdle {
                     vm.settings.appearance("light")
+                    vm.settings.playbackStyle("cover")
                     vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
@@ -181,6 +182,7 @@ class TrackInfoNavigationTest {
             try {
                 val login = compose.runOnIdle {
                     vm.settings.appearance("light")
+                    vm.settings.playbackStyle("cover")
                     vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
@@ -226,10 +228,11 @@ class TrackInfoNavigationTest {
 
     private fun checkPlainMetadata(supported: Boolean, longValues: Boolean) {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
-        Fixture(supported, longValues).use { fixture ->
+        Fixture(supported, longValues, otherLibrary = true).use { fixture ->
             try {
                 val login = compose.runOnIdle {
                     vm.settings.appearance("light")
+                    vm.settings.playbackStyle("cover")
                     vm.connect("http://127.0.0.1:${fixture.server.port}/", "listener", "synthetic-password", true)
                 }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.librariesSupported && !vm.state.value.loading }
@@ -243,9 +246,21 @@ class TrackInfoNavigationTest {
                     compose.onNode(hasText(value) and hasClickAction()).assertDoesNotExist()
                 }
                 captureBothThemes(vm, if (supported) "track-info-long-metadata" else "track-info-alpha11")
+                compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
+                compose.runOnIdle { vm.play(listOf(fixture.rich), autoplay = false) }
+                compose.waitUntil(10_000) { vm.state.value.current?.id == fixture.rich.id }
+                compose.runOnIdle { vm.selectLibrary(OTHER_LIBRARY) }
+                compose.waitUntil(10_000) {
+                    vm.state.value.selectedLibraryId == OTHER_LIBRARY && !vm.state.value.loading
+                }
+                compose.onNodeWithTag("mini-player-open").performClick()
+                openTrackInfo(uiString(R.string.current_track_actions))
                 contributor(R.string.lyricists, "许嵩").performScrollTo().performClick()
                 waitForTracks(vm, fixture.lyricistWork)
                 assertEquals("xu-song", vm.state.value.collectionId)
+                assertEquals(OTHER_LIBRARY, vm.state.value.selectedLibraryId)
+                assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "lyricist"))
+                compose.waitUntil(10_000) { fixture.requested("/api/v1/browse-index", "artist_id" to "xu-song") }
                 assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist",
                     "exact" to "true".takeIf { supported }))
             } finally {
@@ -305,7 +320,11 @@ class TrackInfoNavigationTest {
         compose.runOnIdle { vm.settings.appearance("light") }
     }
 
-    private class Fixture(private val supported: Boolean = true, longValues: Boolean = false) : AutoCloseable {
+    private class Fixture(
+        private val supported: Boolean = true,
+        longValues: Boolean = false,
+        private val otherLibrary: Boolean = false,
+    ) : AutoCloseable {
         val server = MockWebServer()
         private val requests = ConcurrentLinkedQueue<RecordedRequest>()
         private val gson = Gson()
@@ -343,6 +362,11 @@ class TrackInfoNavigationTest {
                         role == "composer" -> listOf(rich)
                         else -> tracks
                     }
+                    val library = request.getHeader("X-Wildstring-Library")
+                    if (library != LIBRARY && (url.encodedPath.startsWith("/api/v1/artists/xu-song/") ||
+                            url.queryParameter("artist_id") == "xu-song")) {
+                        return json(mapOf("detail" to "artist_not_found")).setResponseCode(404)
+                    }
                     return when (val path = url.encodedPath) {
                         "/api/v1/auth/login" -> json(emptyMap<String, String>())
                             .setHeader("Set-Cookie", "wildstring_session=rich-fixture; Path=/; HttpOnly")
@@ -353,8 +377,11 @@ class TrackInfoNavigationTest {
                             if (!supported || !authenticated) body.remove("capabilities")
                             json(body)
                         }
-                        "/api/v1/libraries" -> json(listOf(MusicLibrary(LIBRARY, "测试曲库")))
-                        "/api/v1/tracks" -> page(filtered)
+                        "/api/v1/libraries" -> json(buildList {
+                            add(MusicLibrary(LIBRARY, "测试曲库"))
+                            if (otherLibrary) add(MusicLibrary(OTHER_LIBRARY, "另一曲库"))
+                        })
+                        "/api/v1/tracks" -> page(if (library == OTHER_LIBRARY) emptyList() else filtered)
                         "/api/v1/browse-index" -> json(BrowseIndex("tracks", filtered.size,
                             (listOf("0–9") + ('A'..'Z').map(Char::toString) + "#").map { key ->
                                 if (key == "#" && filtered.isNotEmpty()) BrowseGroup(key, 0, filtered.size) else BrowseGroup(key, null, 0)
@@ -393,5 +420,8 @@ class TrackInfoNavigationTest {
         override fun close() = server.close()
     }
 
-    private companion object { const val LIBRARY = "fixture-library" }
+    private companion object {
+        const val LIBRARY = "fixture-library"
+        const val OTHER_LIBRARY = "other-library"
+    }
 }

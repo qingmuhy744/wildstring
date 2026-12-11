@@ -2505,7 +2505,7 @@ select,
 textarea {
   font: inherit;
   color: inherit;
-  background: var(--surface-input);
+  background-color: var(--surface-input);
   border: 1px solid var(--border);
   border-radius: 6px;
   min-width: 0;
@@ -4095,8 +4095,8 @@ textarea {
 .account-list select {
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 10px;
-  background: transparent;
+  padding: 10px 32px 10px 10px;
+  background-color: transparent;
   color: inherit;
 }
 .user-library-dialog {
@@ -5065,7 +5065,7 @@ textarea {
   color: #25271f;
 }
 :root[data-theme='light'] .metadata-refresh-dialog select {
-  background: #faf9f5;
+  background-color: #faf9f5;
   color: #30332a;
   border-color: #c9cbbd;
 }

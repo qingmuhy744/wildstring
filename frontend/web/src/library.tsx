@@ -197,6 +197,7 @@ type CatalogLocation = {
   accountOpen: boolean;
   album: Album | null;
   selectedArtist: Artist | null;
+  artistLibraryId: string | undefined;
   artistRole: string;
   trackFilters?: Partial<Record<TrackFilter, string>>;
   artistView: 'tracks' | 'albums';
@@ -461,6 +462,7 @@ export function Library({
   const [lyricScanAlbum, setLyricScanAlbum] = useState<string | null>(null);
   const [lyricScanBatch, setLyricScanBatch] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
+  const [artistLibraryId, setArtistLibraryId] = useState<string>();
   const [artistRole, setArtistRole] = useState('');
   const [artistView, setArtistView] = useState<'tracks' | 'albums'>('tracks');
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
@@ -559,6 +561,7 @@ export function Library({
       query,
       album?.id,
       selectedArtist?.id,
+      artistLibraryId,
       artistRole,
       trackFilters,
       activePlaylist?.id,
@@ -642,10 +645,12 @@ export function Library({
     for (const [key, value] of Object.entries(trackFilters)) parameters.set(key, value);
   }
   const browseSource = `${browsePath}?${parameters}`;
-  const browseIdentity = `${revision}|${view}|${browseSource}|${activePlaylist?.version || 0}|${playlistGrid ? collectionRevision : 0}|${liveRules ? favorites.change : 0}`;
+  const browseLibraryId = selectedArtist ? artistLibraryId : undefined;
+  const browseIdentity = `${browseLibraryId ?? ''}|${revision}|${view}|${browseSource}|${activePlaylist?.version || 0}|${playlistGrid ? collectionRevision : 0}|${liveRules ? favorites.change : 0}`;
   const browse = useContinuousBrowse<Track | Album | Artist | Playlist>({
     identity: browseIdentity,
     path: browseSource,
+    libraryId: browseLibraryId,
     enabled: !specialView && !(view === 'favorites' && !activePlaylist),
   });
   const visible = browse.page;
@@ -690,7 +695,10 @@ export function Library({
     }
     if (selectedArtist) indexParameters.set('artist_id', selectedArtist.id);
     if (view === 'artists' && artistRole) indexParameters.set('role', artistRole);
-    api<BrowseIndex>(`/browse-index?${indexParameters}`, { signal: controller.signal })
+    api<BrowseIndex>(`/browse-index?${indexParameters}`, {
+      signal: controller.signal,
+      headers: browseLibraryId ? { 'X-Wildstring-Library': browseLibraryId } : undefined,
+    })
       .then((index) => {
         if (!controller.signal.aborted) setBrowseIndex({ identity: browseIdentity, index });
       })
@@ -698,7 +706,7 @@ export function Library({
         if (!controller.signal.aborted) setIndexError(true);
       });
     return () => controller.abort();
-  }, [browseIdentity, indexEnabled, indexRevision]);
+  }, [browseIdentity, browseLibraryId, indexEnabled, indexRevision]);
   const listRoot = useRef<HTMLDivElement>(null);
   const listEnd = useRef<HTMLDivElement>(null);
   const trackMeasurements = useRef<TrackBlockMeasurements>(new Map());
@@ -798,6 +806,7 @@ export function Library({
       accountOpen,
       album,
       selectedArtist,
+      artistLibraryId,
       artistRole,
       trackFilters,
       artistView,
@@ -917,6 +926,7 @@ export function Library({
     setAlbumLoading(false);
     setAlbum(previous.album);
     setSelectedArtist(previous.selectedArtist);
+    setArtistLibraryId(previous.artistLibraryId);
     setArtistRole(previous.artistRole);
     setTrackFilters(previous.trackFilters ?? {});
     setViewingTrackInfo(null);
@@ -996,6 +1006,7 @@ export function Library({
     setAlbumLoading(false);
     setAlbum(null);
     setSelectedArtist(null);
+    setArtistLibraryId(undefined);
     setPlaylist(null);
     clearSearch();
   }
@@ -1016,10 +1027,11 @@ export function Library({
     setAlbum(null);
     clearSearch();
   }
-  function openArtist(item: Artist) {
+  function openArtist(item: Artist, libraryId?: string) {
     rememberLocation();
     switchView('artists', false);
     setSelectedArtist(item);
+    setArtistLibraryId(libraryId);
     setArtistView('tracks');
   }
   function openTrackFilter(filter: TrackFilter, value: string) {
@@ -1032,7 +1044,7 @@ export function Library({
     setQueueOpen(false);
   }
   async function openArtistName(name: string, role = '', libraryId?: string) {
-    const query = name.trim();
+    const query = richMetadataFilters ? name : name.trim();
     if (!query) return;
     navigationRequest.current?.abort();
     if ([...query].length > (richMetadataFilters ? 1024 : 256)) {
@@ -1046,20 +1058,27 @@ export function Library({
       const params = new URLSearchParams({ q: query, limit: '20', offset: '0' });
       if (role) params.set('role', role);
       if (richMetadataFilters) params.set('exact', 'true');
-      const result = await api<ArtistPage>(`/artists?${params}`, {
-        signal: controller.signal,
-        headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
-      });
-      if (controller.signal.aborted) return;
-      const normalized = normalizeArtistName(query);
-      const item = result.items.find(
-        (candidate) => normalizeArtistName(candidate.name) === normalized,
-      );
+      const normalized = richMetadataFilters ? '' : normalizeArtistName(query);
+      let item: Artist | undefined;
+      let offset = 0;
+      while (true) {
+        params.set('offset', String(offset));
+        const result = await api<ArtistPage>(`/artists?${params}`, {
+          signal: controller.signal,
+          headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
+        });
+        if (controller.signal.aborted) return;
+        item = richMetadataFilters
+          ? result.items[0]
+          : result.items.find((candidate) => normalizeArtistName(candidate.name) === normalized);
+        offset += result.items.length;
+        if (richMetadataFilters || item || !result.items.length || offset >= result.total) break;
+      }
       if (!item) {
         setNotice(t('library.artistNotFound', { name: query }));
         return;
       }
-      openArtist(item);
+      openArtist(item, libraryId);
       setArtistRole(role);
       setLyricsOpen(false);
       setQueueOpen(false);
@@ -1090,6 +1109,7 @@ export function Library({
     setView(item.kind === 'favorites' ? 'favorites' : 'playlists');
     setPlaylist(item.kind === 'favorites' ? null : item);
     setSelectedArtist(null);
+    setArtistLibraryId(undefined);
     setAlbumLoading(false);
     setAlbum(null);
     clearSearch();
@@ -1245,7 +1265,7 @@ export function Library({
       const { offset, count } = musicWindow(total, selected);
       let collection: Track[];
       if (download) {
-        collection = await collectTracks(source, controller.signal);
+        collection = await collectTracks(source, controller.signal, browseLibraryId);
       } else if (
         page &&
         source === browseSource &&
@@ -1254,7 +1274,13 @@ export function Library({
       ) {
         collection = page.items.slice(offset - page.offset, offset - page.offset + count);
       } else {
-        collection = await catalogMusicWindow(source, total, selected, controller.signal);
+        collection = await catalogMusicWindow(
+          source,
+          total,
+          selected,
+          controller.signal,
+          browseLibraryId,
+        );
       }
       if (target && total > MUSIC_QUEUE_LIMIT && collection[0]?.id !== target.id)
         throw new Error(t('library.trackRemovedFromCollection'));
@@ -1926,6 +1952,7 @@ export function Library({
                       onChange={(e) => {
                         setArtistRole(e.target.value);
                         setSelectedArtist(null);
+                        setArtistLibraryId(undefined);
                         setAlbum(null);
                       }}
                     >
@@ -2378,7 +2405,12 @@ export function Library({
           />
         )}
         {queueOpen && (
-          <QueuePanel player={player} onClose={() => setQueueOpen(false)} onNotice={setNotice} />
+          <QueuePanel
+            player={player}
+            cast={cast}
+            onClose={() => setQueueOpen(false)}
+            onNotice={setNotice}
+          />
         )}
         <PlayerBar
           onOpenPodcast={openPodcastShow}
@@ -2591,6 +2623,7 @@ export function Library({
             player.refreshTrack(updated);
             setAlbum(null);
             setSelectedArtist(null);
+            setArtistLibraryId(undefined);
             refreshLibrary();
             setNotice(t('library.trackInfoSaved'));
           }}

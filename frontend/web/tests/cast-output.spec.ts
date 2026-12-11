@@ -245,6 +245,7 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
 
 test('投放节点配对、SSE 实时发现、输出切换与远程音量控制', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Runs in desktop browser project');
+  test.setTimeout(60_000);
 
   await login(page);
 
@@ -282,6 +283,11 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
   // Start playing a real track first so PlayerBar has active media before switching output.
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
   await expect(page.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
+
+  const catalog = page.getByRole('table', { name: '歌曲列表' });
+  const localTitle = (await page.locator('.player .now-playing-text strong').innerText()).trim();
+  await catalog.getByRole('button', { name: `歌曲操作 ${localTitle}` }).click();
+  await page.getByRole('button', { name: `将 ${localTitle} 加入队列`, exact: true }).click();
 
   const origin = new URL(page.url());
   const wsProto = origin.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -467,6 +473,44 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
 
     await page.keyboard.press('Escape');
     await expect(fullscreen).not.toBeVisible();
+    const compact = page.locator('.player');
+    const favorite = compact.getByRole('button', {
+      name: `喜欢 ${secondTrack.title}`,
+      exact: true,
+    });
+    const favoriteRequest = page.waitForRequest(
+      (request) =>
+        request.method() === 'PUT' &&
+        request.url().endsWith(`/tracks/${secondTrack.track_id}/favorite`),
+    );
+    await favorite.click();
+    await favoriteRequest;
+    await expect(
+      compact.getByRole('button', { name: `取消喜欢 ${secondTrack.title}` }),
+    ).toBeVisible();
+    const compactVolume = compact.getByRole('slider', { name: '设备音量' });
+    await expect(compactVolume).toHaveValue('0.37');
+    await compactVolume.fill('0.42');
+    await expect
+      .poll(() => mockNode.commands.at(-1))
+      .toMatchObject({
+        action: 'set_volume',
+        device_id: 'dlna:xiaoai-7972',
+        volume: 42,
+      });
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    const queue = page.locator('.queue-panel:visible');
+    await expect(queue.locator('li[aria-current="true"]')).toContainText(secondTrack.title);
+    if (SHOTS_DIR) {
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({
+          path: `${SHOTS_DIR}/desktop-${theme}-cast-compact-queue.png`,
+          animations: 'disabled',
+        });
+      }
+    }
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
     await trigger.click();
     const handoffStart = mockNode.commands.length;
     const edifier = popover.getByRole('button', { name: /EDIFIER S260/ });
@@ -485,8 +529,22 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await expect(popover.getByText('Synthetic stop failure').first()).toBeVisible();
     await expect(edifier).toHaveAttribute('aria-pressed', 'false');
 
+    let rejectPlay = true;
+    await page.route('**/api/v1/cast/commands', (route) => {
+      const payload = route.request().postDataJSON();
+      if (
+        !rejectPlay ||
+        payload.action !== 'play_queue' ||
+        payload.device_id !== 'airplay2:edifier-s260'
+      )
+        return route.fallback();
+      rejectPlay = false;
+      return route.fulfill({ status: 502, json: { detail: 'Synthetic play failure' } });
+    });
     await edifier.click();
     await expect(edifier).toHaveAttribute('aria-pressed', 'true');
+    await expect(popover.getByText('Synthetic play failure').first()).toBeVisible();
+    await compact.getByRole('button', { name: '播放', exact: true }).click();
     await expect
       .poll(() => mockNode.commands.slice(handoffStart).map((c) => [c.action, c.device_id]))
       .toEqual([
@@ -503,6 +561,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await expect(
       page.locator('.player').getByRole('button', { name: '暂停', exact: true }),
     ).toBeVisible();
+    await trigger.click();
     await local.click();
     await expect(local).toHaveAttribute('aria-pressed', 'true');
     expect(mockNode.commands.at(-1)).toMatchObject({
@@ -537,6 +596,34 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
       await local.click();
       await expect(local).toHaveAttribute('aria-pressed', 'true');
     }
+    await xiaoai.click();
+    await expect(xiaoai).toHaveAttribute('aria-pressed', 'true');
+    await expect(compact.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    expect(xiaoQueue.map((track) => track.track_id)).toEqual([
+      xiaoQueue[0].track_id,
+      xiaoQueue[1].track_id,
+      xiaoQueue[0].track_id,
+    ]);
+    await queue.locator('li').nth(2).getByRole('button', { name: localTitle }).click();
+    await expect
+      .poll(() => mockNode.commands.at(-1))
+      .toMatchObject({ action: 'play_queue', start_index: 2 });
+    await expect(queue.locator('li').nth(2)).toHaveAttribute('aria-current', 'true');
+    await expect(queue.locator('li').first()).not.toHaveAttribute('aria-current', 'true');
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    await trigger.click();
+    await edifier.click();
+    await expect
+      .poll(() => mockNode.commands.at(-1))
+      .toMatchObject({
+        action: 'play_queue',
+        device_id: 'airplay2:edifier-s260',
+        start_index: 2,
+      });
+    await local.click();
+    await expect(local).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
 
     const settingsAgain = await personalSettings(page, 'playback');
@@ -610,16 +697,28 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
       onerror?: () => void;
       private openStream = () => this.onopen?.();
       private dropStream = () => this.onerror?.();
+      private devices = (event: Event) =>
+        this.dispatchEvent(
+          new MessageEvent('cast.devices', { data: JSON.stringify((event as CustomEvent).detail) }),
+        );
+      private state = (event: Event) =>
+        this.dispatchEvent(
+          new MessageEvent('cast.state', { data: JSON.stringify((event as CustomEvent).detail) }),
+        );
 
       constructor() {
         super();
         window.addEventListener('test-sse-open', this.openStream);
         window.addEventListener('test-sse-drop', this.dropStream);
+        window.addEventListener('test-sse-devices', this.devices);
+        window.addEventListener('test-sse-state', this.state);
       }
 
       close() {
         window.removeEventListener('test-sse-open', this.openStream);
         window.removeEventListener('test-sse-drop', this.dropStream);
+        window.removeEventListener('test-sse-devices', this.devices);
+        window.removeEventListener('test-sse-state', this.state);
       }
     }
     Object.defineProperty(window, 'EventSource', { value: ControlledEventSource });
@@ -660,9 +759,12 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   const deviceB = speaker('dlna:b', '合成音箱 B');
   let snapshot: CastSnapshot = { nodes: [], devices: [], states: {} };
   let restReads = 0;
-  await page.route('**/api/v1/cast/devices', (route) => {
+  let holdSnapshot: Promise<void> | undefined;
+  await page.route('**/api/v1/cast/devices', async (route) => {
+    const captured = snapshot;
     restReads++;
-    return route.fulfill({ json: snapshot });
+    await holdSnapshot;
+    await route.fulfill({ json: captured });
   });
   const commands: {
     action: string;
@@ -718,18 +820,52 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
       },
     },
   };
+  let releaseStateSnapshot!: () => void;
+  holdSnapshot = new Promise<void>((resolve) => {
+    releaseStateSnapshot = resolve;
+  });
+  const beforeState = restReads;
   await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+  await expect.poll(() => restReads).toBeGreaterThan(beforeState);
+  const newerState = {
+    ...snapshot.states[deviceA.target_id],
+    position_ms: 97_000,
+    duration_ms: 200_000,
+  };
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test-sse-state', { detail })),
+    newerState,
+  );
+  const delayedState = page.waitForResponse('**/api/v1/cast/devices');
+  releaseStateSnapshot();
+  holdSnapshot = undefined;
+  await (await delayedState).finished();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   const fullscreen = page.locator('.fullscreen-player');
   await expect(fullscreen.getByRole('heading', { name: other.title, exact: true })).toBeVisible();
-  await expect(fullscreen.getByRole('slider', { name: '播放进度' })).toHaveValue('8');
+  await expect(fullscreen.getByRole('slider', { name: '播放进度' })).toHaveValue('97');
   await page.keyboard.press('Escape');
   await trigger.click();
   await page.evaluate(() => window.dispatchEvent(new Event('test-sse-drop')));
   await expect(popover.getByText('实时状态重连中…')).toBeVisible();
-  snapshot = { nodes: [node], devices: [deviceB], states: {} };
+  let releaseSnapshot!: () => void;
+  holdSnapshot = new Promise<void>((resolve) => {
+    releaseSnapshot = resolve;
+  });
+  const beforeReconnect = restReads;
   await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+  await expect.poll(() => restReads).toBeGreaterThan(beforeReconnect);
+  snapshot = { nodes: [node], devices: [deviceB], states: {} };
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test-sse-devices', { detail })),
+    snapshot,
+  );
+  await expect(first).toHaveCount(0);
+  const delayed = page.waitForResponse('**/api/v1/cast/devices');
+  releaseSnapshot();
+  holdSnapshot = undefined;
+  await (await delayed).finished();
   await expect(popover.getByText('实时状态重连中…')).toHaveCount(0);
   await expect(first).toHaveCount(0);
   await expect(popover.getByRole('alert')).toContainText('投放设备已离线');
@@ -742,7 +878,7 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
       ['play_queue', deviceA.id],
       ['play_queue', deviceB.id],
     ]);
-  expect(commands.at(-1)).toMatchObject({ track_ids: [other.id], position_ms: 8_000 });
+  expect(commands.at(-1)).toMatchObject({ track_ids: [other.id], position_ms: 97_000 });
 
   snapshot = { nodes: [{ ...node, online: false }], devices: [], states: {} };
   await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));

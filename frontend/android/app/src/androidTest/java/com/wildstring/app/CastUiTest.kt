@@ -42,6 +42,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.CastCapabilities
 import com.wildstring.app.data.CastCommandRequest
 import com.wildstring.app.data.CastDevice
@@ -202,6 +203,12 @@ class CastUiTest {
                     if (!authenticated) return json("""{"detail":"authentication_required"}""", 401)
                     if (path.endsWith("/auth/logout")) {
                         return MockResponse().setResponseCode(204).setHeader("Set-Cookie", "wildstring_session=; Max-Age=0; Path=/")
+                    }
+                    if (path == "/api/v1/books/cast-book/audiobook") {
+                        return json("""{"total_duration_ms":12000,"chapters":[{"chapter_index":0,"file_index":0,"start_file_ms":0,"end_file_ms":12000,"duration_ms":12000,"title":"第一章"}]}""")
+                    }
+                    if (path == "/api/v1/books/cast-book/listening-progress") {
+                        return json("""{"version":0,"chapter_index":0,"chapter_position_ms":0}""")
                     }
                     if (path.endsWith("/stream")) return audioStreamFixture(request, audio, "audio/mpeg", "\"fixture-v1\"")
                     if (path.endsWith("/cover")) return MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
@@ -385,6 +392,26 @@ class CastUiTest {
                 }
                 compose.onNodeWithTag("mini-player-cast-status", useUnmergedTree = true)
                     .assertTextContains("小爱音箱-7972", substring = true)
+
+                compose.runOnIdle {
+                    vm.bookPlayback.open(BookSummary(
+                        id = "cast-book", title = "并行播放测试有声书", subtitle = null,
+                        libraryId = "fixture-books", hasEbook = false, hasAudiobook = true,
+                    ))
+                }
+                compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing }
+                compose.onNodeWithTag("book-mini-player-open").performClick()
+                compose.onNodeWithTag("book-audio-collapse").performClick()
+                compose.onNodeWithTag("book-mini-player").assertIsDisplayed()
+                compose.onNodeWithTag("mini-player-cast").assertDoesNotExist()
+                assertTrue(vm.cast.state.value.activeState?.state == "playing")
+                captureScreenshot("cast-phone-light-collapsed-audiobook.png")
+                compose.runOnIdle { vm.settings.appearance("dark") }
+                captureScreenshot("cast-phone-dark-collapsed-audiobook.png")
+                compose.runOnIdle {
+                    vm.bookPlayback.stopAndClose()
+                    vm.settings.appearance("light")
+                }
 
                 compose.onNodeWithTag("mini-player-open").performClick()
                 compose.waitUntil(10_000) {

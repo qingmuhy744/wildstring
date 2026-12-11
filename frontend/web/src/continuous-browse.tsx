@@ -17,10 +17,12 @@ type Window<T> = { page: BrowsePage<T>; end: number };
 export function useContinuousBrowse<T extends { id: string }>({
   identity,
   path,
+  libraryId,
   enabled,
 }: {
   identity: string;
   path: string;
+  libraryId?: string;
   enabled: boolean;
 }) {
   const cache = useRef(new Map<string, Window<T>>());
@@ -55,6 +57,7 @@ export function useContinuousBrowse<T extends { id: string }>({
       parameters.set('offset', String(offset));
       const page = await api<BrowsePage<T>>(`${path.split('?')[0]}?${parameters}`, {
         signal: controller.signal,
+        headers: libraryId ? { 'X-Wildstring-Library': libraryId } : undefined,
       });
       if (
         controller.signal.aborted ||

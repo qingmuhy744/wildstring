@@ -287,8 +287,7 @@ fun WildStringApp(model: MusicViewModel) {
                         val isTablet = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
                         val bookState by model.bookPlayback.state.collectAsStateWithLifecycle()
                         val bookBarVisible = bookState.book != null &&
-                            (state.bookBarActive || state.current == null) &&
-                            !state.playing && !state.buffering &&
+                            showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
                             (state.tab != "assistant" || bookState.playing || bookState.buffering)
                         val miniVisible = bookBarVisible ||
                             (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
@@ -773,7 +772,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 ),
             ) {
             if (target == "settings") savedPages.SaveableStateProvider("settings") { SettingsScreen(vm, wide = rail && safeWidth >= 840.dp, bottomBar = {
-                val showBookInSettings = bookState.book != null && (state.bookBarActive || state.current == null) && !state.playing && !state.buffering
+                val showBookInSettings = bookState.book != null &&
+                    showBookMiniPlayer(state, bookState.playing || bookState.buffering)
                 Box(Modifier.onSizeChanged { settingsBottomPx = it.height }) {
                     if (showBookInSettings) {
                         BookMiniPlayer(
@@ -795,8 +795,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         RailItems(state, ::selectTab)
                     }
                     val showBookMini = bookState.book != null &&
-                        (state.bookBarActive || state.current == null) &&
-                        !state.playing && !state.buffering &&
+                        showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
                         (state.tab != "assistant" || bookState.playing || bookState.buffering)
                     val showMiniPlayer = showBookMini ||
                         (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
@@ -2508,3 +2507,6 @@ private fun NameDialog(title: String, initial: String, dismiss: () -> Unit, save
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { OutlinedTextField(name, { name = it.take(100) }, label = { Text(stringResource(R.string.playlist_name)) }, singleLine = true) },
         confirmButton = { TextButton({ save(name.trim()) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save)) } }, dismissButton = { TextButton(dismiss) { Text(stringResource(R.string.cancel)) } })
 }
+
+internal fun showBookMiniPlayer(state: MusicState, bookPlaying: Boolean): Boolean =
+    (state.bookBarActive || state.current == null) && (bookPlaying || (!state.playing && !state.buffering))

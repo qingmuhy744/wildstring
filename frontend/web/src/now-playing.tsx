@@ -126,10 +126,8 @@ export function NowPlaying({
   queueOpenRef.current = queueOpen;
   const casting = !!cast.activeTargetId && !player.current?.podcast_id;
   const current = (casting ? cast.activeTrack : null) ?? player.current;
-  const queueIndex =
-    casting && cast.activeTrack
-      ? player.queue.findIndex((track) => track.id === cast.activeTrack?.id)
-      : player.index;
+  const queueIndex = casting ? (cast.remoteQueue?.index ?? -1) : player.index;
+  const queueLength = casting ? (cast.remoteQueue?.tracks.length ?? 0) : player.queue.length;
   const positionSource = casting ? cast.position : player.position;
   const playing = casting ? cast.playing : player.playing;
   const duration = casting ? cast.duration : player.duration;
@@ -467,6 +465,7 @@ export function NowPlaying({
               {panel === 'queue' && (
                 <QueuePanel
                   player={player}
+                  cast={cast}
                   embedded
                   onNotice={setNotice}
                   onClose={() => {
@@ -492,6 +491,7 @@ export function NowPlaying({
             <div className="fullscreen-queue-popover">
               <QueuePanel
                 player={player}
+                cast={cast}
                 embedded
                 onNotice={setNotice}
                 onClose={() => {
@@ -513,7 +513,7 @@ export function NowPlaying({
                 <small>
                   {t('nowPlaying.trackProgress', {
                     current: queueIndex + 1,
-                    total: player.queue.length,
+                    total: queueLength,
                     unit: isPodcast ? t('nowPlaying.unitEpisode') : t('nowPlaying.unitTrack'),
                   })}
                 </small>

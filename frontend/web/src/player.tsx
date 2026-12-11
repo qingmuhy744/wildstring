@@ -2047,7 +2047,10 @@ export function PlayerBar({
   onOpenBook?: (book: Book) => void;
 }) {
   const { t } = useTranslation();
-  const { current, queue } = player;
+  const { queue } = player;
+  const casting = !!cast?.activeTargetId && !player.current?.podcast_id;
+  const current = casting ? cast.activeTrack : player.current;
+  const canOpenPlayer = !!current || !!player.current;
   const album = current?.album || t('nowPlaying.unknownAlbum');
   const bar = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -2085,7 +2088,7 @@ export function PlayerBar({
             <button
               className="playing-art"
               onClick={onLyrics}
-              disabled={!current}
+              disabled={!canOpenPlayer}
               aria-label={t('playerPage.fullscreenAria')}
               title={t(current ? 'playerPage.fullscreenAria' : 'playerPage.selectMedia')}
               aria-haspopup="dialog"
@@ -2201,7 +2204,7 @@ export function PlayerBar({
                 {t('playerPage.lyricsShort')}
               </button>
             )}
-            <VolumeControl player={player} />
+            <VolumeControl player={player} cast={cast} />
             <CastOutputControl cast={cast} />
             <button
               className={`icon-button ${queueOpen ? 'active' : ''}`}
