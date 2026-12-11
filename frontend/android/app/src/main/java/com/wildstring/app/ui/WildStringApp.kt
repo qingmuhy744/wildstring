@@ -25,6 +25,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -1001,18 +1003,21 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     }
                                     if (state.kind == "artists" && state.collection == null) {
                                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                listOf("album_artist" to stringResource(R.string.album_artists), "artist" to stringResource(R.string.artists), "vocalist" to stringResource(R.string.vocalists), "lyricist" to stringResource(R.string.lyricists), "composer" to stringResource(R.string.composers), "arranger" to stringResource(R.string.arrangers)).forEach { (key, name) -> FilterChip(state.role == key, { vm.role(key) }, label = { Text(name) }) }
-                                            }
+                                            ArtistRoleChips(state.role, vm::role, Modifier.weight(1f))
                                             if (state.query.isNotBlank() && !state.loading && state.error == null) {
                                                 Spacer(Modifier.width(8.dp))
                                                 Text(stringResource(R.string.artist_count, state.total), Modifier.testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
-                                    if (state.collection == "artists" && state.albumFilter == null) Row(Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilterChip(state.kind == "albums", { vm.kind("albums") }, label = { Text(stringResource(R.string.albums)) })
-                                        FilterChip(state.kind == "tracks", { vm.kind("tracks") }, label = { Text(stringResource(R.string.tracks)) })
+                                    if (state.collection == "artists" && state.albumFilter == null) {
+                                        Column(Modifier.fillMaxWidth().padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                FilterChip(state.kind == "albums", { vm.kind("albums") }, label = { Text(stringResource(R.string.albums)) })
+                                                FilterChip(state.kind == "tracks", { vm.kind("tracks") }, label = { Text(stringResource(R.string.tracks)) })
+                                            }
+                                            ArtistRoleChips(state.role, vm::role)
+                                        }
                                     }
                                     if (state.tab == "search" && state.kind == "discover") MobileShortcuts(discovery = true, compactWidth = rail) { feature = it }
                                     state.error?.let { ErrorMessage(it, vm::load) }
@@ -1666,7 +1671,7 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             Text(formatTime(track.durationMs), Modifier.width(52.dp).testTag("track-duration-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
         }
-        if (current) Icon(Icons.Default.GraphicEq, null, Modifier.size(18.dp).padding(end = 4.dp), tint = MaterialTheme.colorScheme.primary)
+        if (current) Icon(Icons.Default.GraphicEq, null, Modifier.padding(start = 8.dp, end = 4.dp).size(18.dp), tint = MaterialTheme.colorScheme.primary)
         if (checked != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Checkbox(checked, null) }
         else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -1703,6 +1708,34 @@ internal fun RowScope.TrackMetadataColumns(vm: MusicViewModel, track: Track, tag
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!track.album.isNullOrBlank() || !track.albumId.isNullOrBlank()) Icon(Icons.Default.Album, null, Modifier.size(18.dp), tint = Muted)
         Text(track.album?.takeIf { it.isNotBlank() } ?: "—", color = Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ArtistRoleChips(role: String, onRoleSelected: (String) -> Unit, modifier: Modifier = Modifier) {
+    val activeChip = remember(role) { BringIntoViewRequester() }
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(
+            "album_artist" to R.string.album_artists,
+            "artist" to R.string.artists,
+            "vocalist" to R.string.vocalists,
+            "lyricist" to R.string.lyricists,
+            "composer" to R.string.composers,
+            "arranger" to R.string.arrangers,
+        ).forEach { (key, label) ->
+            val selected = role == key
+            FilterChip(
+                selected = selected,
+                onClick = { onRoleSelected(key) },
+                label = { Text(stringResource(label)) },
+                modifier = Modifier.testTag("artist-role-$key")
+                    .then(if (selected) Modifier.bringIntoViewRequester(activeChip) else Modifier),
+            )
+        }
+    }
+    LaunchedEffect(activeChip) {
+        withFrameNanos { }
+        activeChip.bringIntoView()
     }
 }
 

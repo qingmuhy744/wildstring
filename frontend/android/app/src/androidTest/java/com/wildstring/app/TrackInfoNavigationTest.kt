@@ -81,9 +81,21 @@ class TrackInfoNavigationTest {
                 compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).assertDoesNotExist()
                 compose.onNodeWithTag("catalog-metadata-filter").assertDoesNotExist()
                 assertEquals("lyricist", vm.state.value.role)
+                compose.onNodeWithTag("artist-role-lyricist").assertIsDisplayed().assertIsSelected()
                 assertTrue(fixture.requested("/api/v1/artists", "q" to "许嵩", "role" to "lyricist"))
                 assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "lyricist"))
                 captureBothThemes(vm, "lyricist-works")
+
+                compose.onNode(hasText(uiString(R.string.albums)) and hasClickAction()).performClick()
+                compose.waitUntil(10_000) { !vm.state.value.loading && vm.state.value.albums.size == 1 }
+                compose.onNodeWithTag("artist-role-lyricist").assertIsDisplayed().assertIsSelected()
+                assertTrue(fixture.requested("/api/v1/artists/xu-song/albums", "role" to "lyricist"))
+                compose.onNode(hasText(uiString(R.string.tracks)) and hasClickAction()).performClick()
+                waitForTracks(vm, fixture.lyricistWork)
+                compose.onNodeWithTag("artist-role-composer").performScrollTo().performClick()
+                waitForTracks(vm, fixture.rich)
+                compose.onNodeWithTag("artist-role-composer").assertIsDisplayed().assertIsSelected()
+                assertTrue(fixture.requested("/api/v1/artists/xu-song/tracks", "role" to "composer"))
 
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
@@ -195,6 +207,7 @@ class TrackInfoNavigationTest {
                         url.queryParameter("q") == rich.title || url.queryParameter("genre") == "华语流行" ||
                             url.queryParameter("label") == "海蝶音乐" -> listOf(rich)
                         role == "lyricist" -> listOf(lyricistWork)
+                        role == "composer" -> listOf(rich)
                         else -> tracks
                     }
                     return when (val path = url.encodedPath) {
@@ -210,7 +223,11 @@ class TrackInfoNavigationTest {
                         "/api/v1/artists" -> if (role == "lyricist" && url.queryParameter("q") == "许嵩") {
                             page(listOf(Artist("xu-song", "许嵩", 1, null)))
                         } else page(emptyList())
-                        "/api/v1/artists/xu-song/tracks" -> page(if (role == "lyricist") filtered else emptyList())
+                        "/api/v1/artists/xu-song/tracks" -> page(if (role in listOf("lyricist", "composer")) filtered else emptyList())
+                        "/api/v1/artists/xu-song/albums" -> page(
+                            if (role == "lyricist") listOf(Album("lyricist-album", "雨后", listOf("合成艺人"), 1, null))
+                            else emptyList(),
+                        )
                         "/api/v1/albums" -> page(emptyList())
                         else -> when {
                             path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"rich-fixture\"")
