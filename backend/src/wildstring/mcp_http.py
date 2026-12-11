@@ -34,13 +34,10 @@ class LocalBridge(BridgeProtocol):
         if context is None or context.request is None:
             raise BridgeError("agent_credential_invalid")
         cached = getattr(context.request.state, "mcp_actor", None)
-        if cached is not None:
-            actor, from_request_state = cached, True
-        else:
-            actor, from_request_state = self.platform.actor(context.request), False
+        actor = cached if cached is not None else self.platform.actor(context.request)
         if not actor.credential_id:
             raise BridgeError("agent_credential_required")
-        return actor, from_request_state
+        return actor, cached is not None
 
     @staticmethod
     def _bridge_error(error: HTTPException) -> BridgeError:
@@ -64,13 +61,13 @@ class LocalBridge(BridgeProtocol):
 
     def call_tool_sync(self, name, arguments, context=None):
         try:
-            actor, from_request_state = self._resolve_actor(context)
+            actor, authenticated = self._resolve_actor(context)
             if not re.fullmatch(r"[a-z_]{1,80}", name) or not self.platform.tool_allowed(
                 actor, name
             ):
                 raise BridgeError("unknown_or_forbidden_tool")
             result = self.platform.execute_tool(
-                actor, name, arguments or {}, refreshed=from_request_state
+                actor, name, arguments or {}, request_authenticated=authenticated
             )
             trace = getattr(context.request.state, "trace_id", None) or uuid4().hex
             self.platform.log("agent.tool.executed", actor, trace_id=trace, tool=name)
@@ -79,17 +76,13 @@ class LocalBridge(BridgeProtocol):
             raise self._bridge_error(error) from None
 
     def request(self, path, payload=None, context=None):
+        if path.startswith("/tools/"):
+            return self.call_tool_sync(path.removeprefix("/tools/"), payload, context)
+        if path != "/tools":
+            raise BridgeError("unknown_or_forbidden_tool")
         try:
-            actor, from_request_state = self._resolve_actor(context)
-            if path == "/tools":
-                return {"tools": self.platform.tool_catalog(actor)}
-            if not path.startswith("/tools/"):
-                raise BridgeError("unknown_or_forbidden_tool")
-            name = path.removeprefix("/tools/")
-            result = self.platform.execute_tool(actor, name, payload, refreshed=from_request_state)
-            trace = getattr(context.request.state, "trace_id", None) or uuid4().hex
-            self.platform.log("agent.tool.executed", actor, trace_id=trace, tool=name)
-            return {"result": result, "trace_id": trace}
+            actor, _ = self._resolve_actor(context)
+            return {"tools": self.platform.tool_catalog(actor)}
         except HTTPException as error:
             raise self._bridge_error(error) from None
 

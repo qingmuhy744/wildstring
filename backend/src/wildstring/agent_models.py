@@ -140,7 +140,7 @@ class DraftCreate(Input):
         min_length=8,
         max_length=128,
         pattern=r"^[A-Za-z0-9_.:-]+$",
-        description="可选的创建幂等键（8–128 字符）；同键同类型同标题重试返回原草案，复用给不同草案返回 409 draft_idempotency_conflict。",
+        description="可选的创建幂等键（8–128 字符）。同键重试须匹配初次提交的类型、作用库、标题与 payload，冲突返回 409 draft_idempotency_conflict。",
     )
 
 

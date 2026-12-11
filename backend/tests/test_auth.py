@@ -64,7 +64,9 @@ def test_schema_62_preserves_sessions_and_removes_legacy_login_guard(settings):
             assert db.execute("PRAGMA index_info(sessions_by_expiry)").fetchone()[2] == "expires_at"
             assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='login_guard'").fetchone()
             assert [tuple(row) for row in db.execute("SELECT * FROM sessions")] == before
-        assert client.get("/api/v1/auth/status").json()["authenticated"]
+        status_data = client.get("/api/v1/auth/status").json()
+        assert status_data["authenticated"] is True
+        assert status_data["capabilities"] == ["rich_metadata_filters"]
 
 
 def test_no_default_admin_or_unauthenticated_library_access(settings):
@@ -72,6 +74,7 @@ def test_no_default_admin_or_unauthenticated_library_access(settings):
         status_data = client.get("/api/v1/auth/status").json()
         assert status_data["configured"] is False
         assert status_data["authenticated"] is False
+        assert "capabilities" not in status_data
         assert isinstance(status_data["version"], str)
         assert set(status_data["build"]) == {"build_number", "commit_sha", "commit_time", "dirty"}
         for path in ("tracks", "scans", "tracks/not-a-track/stream"):

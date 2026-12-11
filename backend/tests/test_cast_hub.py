@@ -17,6 +17,7 @@ from mutagen.flac import FLAC, Picture
 from starlette.websockets import WebSocketDisconnect
 from test_assets import image
 
+from wildstring.cast_hub import CastHub
 from wildstring.cast_schema import migrate as migrate_cast_nodes
 from wildstring.library.scanner import scan_library
 
@@ -322,6 +323,8 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
                     ],
                 }
             )
+            ws.send_json({"type": "heartbeat"})
+            assert ws.receive_json() == {"type": "heartbeat_ack"}
 
             snap = alice.get("/api/v1/cast/devices").json()
             assert len(snap["nodes"]) == 1
@@ -400,6 +403,25 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
                     )
                     assert fut.result(timeout=5).status_code == 200
 
+                fut = pool.submit(
+                    alice.post,
+                    "/api/v1/cast/commands",
+                    headers=HEADERS,
+                    json={"node_id": node_id, "device_id": "dlna:xiaoai-7972", "action": "resume"},
+                )
+                wire_cmd = ws.receive_json()
+                ws.send_json(
+                    {
+                        "type": "command_ack",
+                        "command_id": wire_cmd["command_id"],
+                        "ok": False,
+                        "error": "speaker_not_ready",
+                    }
+                )
+                failed = fut.result(timeout=5)
+                assert failed.status_code == 502
+                assert failed.json()["detail"] == "speaker_not_ready"
+
             ws.send_json(
                 {
                     "type": "playback_state_update",
@@ -412,6 +434,8 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
                     "muted": False,
                 }
             )
+            ws.send_json({"type": "heartbeat"})
+            assert ws.receive_json() == {"type": "heartbeat_ack"}
             updated = alice.get("/api/v1/cast/devices").json()
             state_entry = updated["states"][f"{node_id}:dlna:xiaoai-7972"]
             assert state_entry["state"] == "playing"
@@ -431,6 +455,66 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
         assert after_revoke["states"] == {}
 
 
+def test_cast_snapshot_restored_on_reconnect(settings, authenticated_client):
+    with authenticated_client(settings) as client:
+        paired = client.post("/api/v1/cast/nodes", headers=HEADERS, json={"name": "Bridge"}).json()
+        headers = {"Authorization": f"Bearer {paired['token']}"}
+        devices = [{"id": "dlna:one", "name": "Speaker", "protocol": "dlna"}]
+
+        for _ in range(2):
+            with client.websocket_connect("/api/cast/ws", headers=headers) as ws:
+                ws.send_json({"type": "node_hello", "node_name": "Bridge", "protocols": ["dlna"]})
+                ws.send_json({"type": "heartbeat"})
+                assert ws.receive_json() == {"type": "heartbeat_ack"}
+                assert client.get("/api/v1/cast/devices").json()["devices"] == []
+
+                ws.send_json({"type": "device_snapshot", "devices": devices})
+                ws.send_json({"type": "heartbeat"})
+                assert ws.receive_json() == {"type": "heartbeat_ack"}
+                snapshot = client.get("/api/v1/cast/devices").json()
+                assert [device["id"] for device in snapshot["devices"]] == ["dlna:one"]
+
+            assert client.get("/api/v1/cast/devices").json()["devices"] == []
+
+
+async def _open_events(app, cookie: bytes):
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/v1/events",
+        "raw_path": b"/api/v1/events",
+        "query_string": b"",
+        "headers": [(b"host", b"testserver"), (b"cookie", cookie)],
+        "client": ("127.0.0.1", 12345),
+        "server": ("testserver", 80),
+        "state": {},
+    }
+    started = asyncio.Queue()
+    chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
+    disconnect_event = asyncio.Event()
+
+    async def receive():
+        await disconnect_event.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            await started.put(message)
+        elif message["type"] == "http.response.body":
+            body = message.get("body", b"")
+            if body:
+                await chunks.put(body)
+            if not message.get("more_body", False):
+                await chunks.put(None)
+
+    task = asyncio.create_task(app(scope, receive, send))
+    start_msg = await asyncio.wait_for(started.get(), timeout=2.0)
+    return start_msg, chunks, disconnect_event, task
+
+
 def test_events_sse_isolation_heartbeat_and_cleanup(settings, authenticated_client):
     seed_test_music_library(settings, default_access=True, with_source=True)
     with authenticated_client(settings) as admin:
@@ -443,45 +527,8 @@ def test_events_sse_isolation_heartbeat_and_cleanup(settings, authenticated_clie
             alice_cookie = _cookie_header(alice)
             admin_cookie = _cookie_header(admin)
 
-            async def open_events(cookie: bytes):
-                scope = {
-                    "type": "http",
-                    "asgi": {"version": "3.0"},
-                    "http_version": "1.1",
-                    "method": "GET",
-                    "scheme": "http",
-                    "path": "/api/v1/events",
-                    "raw_path": b"/api/v1/events",
-                    "query_string": b"",
-                    "headers": [(b"host", b"testserver"), (b"cookie", cookie)],
-                    "client": ("127.0.0.1", 12345),
-                    "server": ("testserver", 80),
-                    "state": {},
-                }
-                started = asyncio.Queue()
-                chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
-                disconnect_event = asyncio.Event()
-
-                async def receive():
-                    await disconnect_event.wait()
-                    return {"type": "http.disconnect"}
-
-                async def send(message):
-                    if message["type"] == "http.response.start":
-                        await started.put(message)
-                    elif message["type"] == "http.response.body":
-                        body = message.get("body", b"")
-                        if body:
-                            await chunks.put(body)
-                        if not message.get("more_body", False):
-                            await chunks.put(None)
-
-                task = asyncio.create_task(admin.app(scope, receive, send))
-                start_msg = await asyncio.wait_for(started.get(), timeout=2.0)
-                return start_msg, chunks, disconnect_event, task
-
-            start_a, chunks_a, stop_a, task_a = await open_events(alice_cookie)
-            start_b, chunks_b, stop_b, task_b = await open_events(admin_cookie)
+            start_a, chunks_a, stop_a, task_a = await _open_events(admin.app, alice_cookie)
+            start_b, chunks_b, stop_b, task_b = await _open_events(admin.app, admin_cookie)
             try:
                 assert start_a["status"] == 200
                 hdrs_a = {k.lower(): v for k, v in start_a["headers"]}
@@ -536,5 +583,125 @@ def test_events_sse_isolation_heartbeat_and_cleanup(settings, authenticated_clie
                 await asyncio.wait_for(task_a, timeout=2.0)
                 await asyncio.wait_for(task_b, timeout=2.0)
                 assert hub.events._subscribers == {}
+
+        asyncio.run(exercise_sse())
+
+
+@pytest.mark.parametrize(
+    "transport,trusted_proxy,forwarded,host,accepted",
+    [
+        ("wss", False, None, "testserver", True),
+        ("wss", False, None, "wrong.example", False),
+        ("ws", False, None, "testserver", False),
+        ("ws", False, "https", "testserver", False),
+        ("ws", True, "https", "testserver", True),
+        ("ws", True, "https", "wrong.example", False),
+        ("wss", True, "http", "testserver", False),
+    ],
+)
+def test_cast_websocket_checks_host_and_transport_before_authentication(
+    settings, authenticated_client, monkeypatch, transport, trusted_proxy, forwarded, host, accepted
+):
+    if trusted_proxy:
+        settings.trusted_proxies = "testclient"
+    with authenticated_client(settings) as admin:
+        hub = admin.app.state.cast_hub
+        node = admin.post("/api/v1/cast/nodes", json={"name": "LAN"}, headers=HEADERS).json()
+        with hub.database.connect(write=True) as db:
+            db.execute("UPDATE site_access SET enabled=1, hosts='[\"testserver\"]'")
+            db.execute("UPDATE server_settings SET connection_policy='https_only'")
+        authenticate = hub.auth.authenticate_cast_node_token
+        attempted = []
+
+        def track_authentication(token):
+            attempted.append(token)
+            return authenticate(token)
+
+        monkeypatch.setattr(hub.auth, "authenticate_cast_node_token", track_authentication)
+        headers = {"Host": host, "Authorization": f"Bearer {node['token']}"}
+        if forwarded:
+            headers.update({"X-Forwarded-Proto": forwarded, "X-Forwarded-Host": "testserver"})
+        connection = admin.websocket_connect(
+            f"{transport}://testserver/api/cast/ws", headers=headers
+        )
+        if accepted:
+            with connection as ws:
+                ws.send_json({"type": "heartbeat"})
+                assert ws.receive_json() == {"type": "heartbeat_ack"}
+            assert attempted == [node["token"]]
+        else:
+            with pytest.raises(WebSocketDisconnect) as exc_info, connection:
+                pytest.fail("Disallowed WebSocket was accepted")
+            assert exc_info.value.code == 1008
+            assert attempted == []
+
+
+def test_hub_restart_uses_a_new_command_id_range(settings, authenticated_client, monkeypatch):
+    seeds = iter((1 << 51, 1 << 50))
+    monkeypatch.setattr("wildstring.cast_hub.secrets.randbits", lambda bits: next(seeds))
+    with authenticated_client(settings) as client:
+        first = client.app.state.cast_hub
+        restarted = CastHub(first.database, first.auth, first.repository)
+        previous_ids = [first._next_id() for _ in range(3)]
+        current_ids = [restarted._next_id() for _ in range(3)]
+        assert set(previous_ids).isdisjoint(current_ids)
+        for ids in (previous_ids, current_ids):
+            assert ids == list(range(ids[0], ids[0] + 3))
+            assert 0 < ids[0] < ids[-1] < 2**53
+
+
+@pytest.mark.parametrize("revocation", ["logout", "disable", "policy", "expire", "db_disable"])
+def test_events_sse_ends_after_session_revocation(settings, authenticated_client, revocation):
+    with authenticated_client(settings) as admin:
+        alice = _create_member_client(admin, "alice", [])
+        hub = admin.app.state.cast_hub
+        external = revocation in {"expire", "db_disable"}
+        hub.events.heartbeat_seconds = 0.1 if external else 60
+
+        async def exercise_sse():
+            start, chunks, disconnect, task = await _open_events(admin.app, _cookie_header(alice))
+            assert start["status"] == 200
+            try:
+                # Wait for an event to prove the stream is open and has authenticated.
+                with hub.database.connect(scoped=False) as db:
+                    user = db.execute(
+                        "SELECT id, version FROM users WHERE username='alice'"
+                    ).fetchone()
+                hub.events.publish(user["id"], "cast.devices", {"devices": []})
+                assert b"event: cast.devices" in await asyncio.wait_for(chunks.get(), timeout=2)
+                if revocation == "logout":
+                    reply = await asyncio.to_thread(
+                        alice.post, "/api/v1/auth/logout", headers=HEADERS
+                    )
+                    assert reply.status_code == 204
+                elif revocation == "disable":
+                    reply = await asyncio.to_thread(
+                        admin.put,
+                        f"/api/v1/manage/users/{user['id']}",
+                        headers=HEADERS,
+                        json={"version": user["version"], "profile": "listener", "enabled": False},
+                    )
+                    assert reply.status_code == 200
+                elif revocation == "policy":
+                    reply = await asyncio.to_thread(
+                        admin.patch,
+                        "/api/v1/manage/server",
+                        headers=HEADERS,
+                        json={"connection_policy": "https_only"},
+                    )
+                    assert reply.status_code == 200
+                else:
+                    with hub.database.connect(write=True) as db:
+                        if revocation == "expire":
+                            db.execute(
+                                "UPDATE sessions SET expires_at=0 WHERE user_id=?", (user["id"],)
+                            )
+                        else:
+                            db.execute("UPDATE users SET enabled=0 WHERE id=?", (user["id"],))
+                assert await asyncio.wait_for(chunks.get(), timeout=2) is None
+            finally:
+                disconnect.set()
+                await asyncio.wait_for(task, timeout=2)
+            assert hub.events._subscribers == {}
 
         asyncio.run(exercise_sse())

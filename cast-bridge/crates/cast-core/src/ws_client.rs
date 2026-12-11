@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::idempotency::CommandDeduplicator;
-use crate::protocol::{NodeMessage, ServerCommand, ServerMessage};
+use crate::protocol::{CastDevice, NodeMessage, ServerCommand, ServerMessage};
 use crate::upstream::ensure_rustls_provider;
 use crate::CastError;
 
@@ -53,6 +53,7 @@ impl WsClientOptions {
 pub async fn run_ws_loop(
     options: WsClientOptions,
     handler: Arc<dyn CommandHandler>,
+    mut devices_rx: watch::Receiver<Vec<CastDevice>>,
     mut outbound_rx: mpsc::Receiver<NodeMessage>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), CastError> {
@@ -65,6 +66,7 @@ pub async fn run_ws_loop(
             &options,
             &handler,
             &mut dedup,
+            &mut devices_rx,
             &mut outbound_rx,
             &mut shutdown_rx,
         )
@@ -104,6 +106,7 @@ async fn connect_once(
     options: &WsClientOptions,
     handler: &Arc<dyn CommandHandler>,
     dedup: &mut CommandDeduplicator,
+    devices_rx: &mut watch::Receiver<Vec<CastDevice>>,
     outbound_rx: &mut mpsc::Receiver<NodeMessage>,
     shutdown_rx: &mut watch::Receiver<bool>,
 ) -> Result<bool, CastError> {
@@ -128,6 +131,8 @@ async fn connect_once(
 
     let (mut write, mut read) = ws_stream.split();
     send_json_message(&mut write, &options.hello).await?;
+    let devices = devices_rx.borrow_and_update().clone();
+    send_json_message(&mut write, &NodeMessage::DeviceSnapshot { devices }).await?;
 
     let mut heartbeat_tick = interval(options.heartbeat_interval.max(Duration::from_millis(50)));
     heartbeat_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -141,6 +146,14 @@ async fn connect_once(
                     let _ = write.send(Message::Close(None)).await;
                     return Ok(true);
                 }
+            }
+            changed = devices_rx.changed() => {
+                if changed.is_err() {
+                    let _ = write.send(Message::Close(None)).await;
+                    return Ok(true);
+                }
+                let devices = devices_rx.borrow_and_update().clone();
+                send_json_message(&mut write, &NodeMessage::DeviceSnapshot { devices }).await?;
             }
             maybe_out = outbound_rx.recv() => {
                 match maybe_out {
@@ -167,14 +180,19 @@ async fn connect_once(
                         last_activity = Instant::now();
                         match serde_json::from_str::<ServerMessage>(&text) {
                             Ok(ServerMessage::Command(cmd)) => {
-                                let cmd_id = cmd.command_id;
-                                let ack = if dedup.check_and_record(cmd_id) {
-                                    match handler.handle_command(cmd).await {
-                                        Ok(()) => NodeMessage::CommandAck { command_id: cmd_id, ok: true, error: None },
-                                        Err(err) => NodeMessage::CommandAck { command_id: cmd_id, ok: false, error: Some(err) },
+                                let command_id = cmd.command_id;
+                                let result = match dedup.get(command_id) {
+                                    Some(result) => result.clone(),
+                                    None => {
+                                        let result = handler.handle_command(cmd).await;
+                                        dedup.record(command_id, result.clone());
+                                        result
                                     }
-                                } else {
-                                    NodeMessage::CommandAck { command_id: cmd_id, ok: true, error: None }
+                                };
+                                let ack = NodeMessage::CommandAck {
+                                    command_id,
+                                    ok: result.is_ok(),
+                                    error: result.err(),
                                 };
                                 send_json_message(&mut write, &ack).await?;
                             }

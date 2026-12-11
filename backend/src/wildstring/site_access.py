@@ -9,9 +9,8 @@ from urllib.parse import urlsplit
 import anyio
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from starlette.responses import JSONResponse
 
-from wildstring.server_settings import SERVER_ROW, connection_policy_applies
+from wildstring.server_settings import SERVER_ROW, connection_policy_applies, reject_connection
 
 
 def normalize_host(value: str) -> str:
@@ -106,7 +105,9 @@ class HostAllowlist:
 
     async def __call__(self, scope, receive, send):
         # Health probes expose no account/library data and remain available after a lockout.
-        if scope["type"] != "http" or scope["path"] in {"/health", "/health/ready"}:
+        if scope["type"] not in {"http", "websocket"} or (
+            scope["type"] == "http" and scope["path"] in {"/health", "/health/ready"}
+        ):
             await self.app(scope, receive, send)
             return
         path = scope["path"]
@@ -120,9 +121,9 @@ class HostAllowlist:
                 self.access.read_middleware, with_policy
             )
         except (sqlite3.Error, OSError):
-            await JSONResponse(
-                {"detail": "access_settings_unavailable"}, status_code=503, headers=private_headers
-            )(scope, receive, send)
+            await reject_connection(
+                scope, receive, send, "access_settings_unavailable", 503, private_headers
+            )
             return
         if settings["enabled"]:
             values = [value for name, value in scope["headers"] if name.lower() == b"host"]
@@ -159,9 +160,9 @@ class HostAllowlist:
                 except (ValueError, UnicodeError):
                     allowed = False
             if not allowed:
-                await JSONResponse(
-                    {"detail": "host_not_allowed"}, status_code=400, headers=private_headers
-                )(scope, receive, send)
+                await reject_connection(
+                    scope, receive, send, "host_not_allowed", 400, private_headers
+                )
                 return
 
         async def private_send(message):

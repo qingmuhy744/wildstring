@@ -5,6 +5,7 @@ import json
 import sqlite3
 
 from wildstring.library.metadata import normalize
+from wildstring.library.tag_fields import valid_date
 
 ARTIST_CREDITS = """WITH artist_credits AS (
     SELECT DISTINCT t.id AS track_id, p.id AS artist_id, p.name, p.normalized, p.name_sort, p.name_group
@@ -35,6 +36,7 @@ def configure_artist_queries(
 ) -> None:
     connection.create_function("artist_key", 2, artist_key, deterministic=True)
     connection.create_function("normalized", 1, normalize, deterministic=True)
+    connection.create_function("valid_date", 1, valid_date, deterministic=True)
     connection.create_function("credit_role", 0, lambda: role)
     connection.create_function(
         "track_available",

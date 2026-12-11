@@ -1,10 +1,10 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 #[derive(Debug, Clone)]
 pub struct CommandDeduplicator {
     capacity: usize,
     order: VecDeque<u64>,
-    seen: HashSet<u64>,
+    results: HashMap<u64, Result<(), String>>,
     last_command_id: Option<u64>,
 }
 
@@ -13,28 +13,30 @@ impl CommandDeduplicator {
         Self {
             capacity: capacity.max(1),
             order: VecDeque::with_capacity(capacity.max(1)),
-            seen: HashSet::with_capacity(capacity.max(1)),
+            results: HashMap::with_capacity(capacity.max(1)),
             last_command_id: None,
         }
     }
 
-    /// Returns `true` if `command_id` has not been seen inside the tracked window.
-    pub fn check_and_record(&mut self, command_id: u64) -> bool {
-        if self.seen.contains(&command_id) {
-            return false;
+    pub fn get(&self, command_id: u64) -> Option<&Result<(), String>> {
+        self.results.get(&command_id)
+    }
+
+    pub fn record(&mut self, command_id: u64, result: Result<(), String>) {
+        if self.results.contains_key(&command_id) {
+            return;
         }
         if self.order.len() == self.capacity {
             if let Some(evicted) = self.order.pop_front() {
-                self.seen.remove(&evicted);
+                self.results.remove(&evicted);
             }
         }
         self.order.push_back(command_id);
-        self.seen.insert(command_id);
+        self.results.insert(command_id, result);
         self.last_command_id = Some(
             self.last_command_id
                 .map_or(command_id, |prev| prev.max(command_id)),
         );
-        true
     }
 
     pub fn last_command_id(&self) -> Option<u64> {

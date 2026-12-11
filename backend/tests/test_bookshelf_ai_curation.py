@@ -29,13 +29,14 @@ BOOK_TOOLS = {
 def shelf(settings, authenticated_client, tmp_path):
     source = tmp_path / "physical-source"
     folder = source / "Tide Archive"
-    folder.mkdir(parents=True)
-    for name in ("01.mp3", "02.mp3", "03.mp3"):
+    disc = folder / "Disc 2"
+    disc.mkdir(parents=True)
+    for name in ("01.mp3", "02.mp3", "Disc 2/03.mp3"):
         shutil.copyfile(FIXTURE, folder / name)
     (folder / "metadata.json").write_text('{"title":"Tide Archive","author":"Old Author"}')
     (folder / "Note.txt").write_text("[b]A record of the coast.[/b]\nFor preview use only.")
     (folder / "Release.txt").write_text("Temporary information.")
-    (folder / "RELEASE.TXT").write_text("Duplicate temporary information.")
+    (disc / "RELEASE.TXT").write_text("Duplicate temporary information.")
     other = source / "Another"
     other.mkdir()
     shutil.copyfile(FIXTURE, other / "01.mp3")

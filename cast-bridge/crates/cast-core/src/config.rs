@@ -166,16 +166,18 @@ fn write_secret_file(path: &Path, data: &[u8]) -> Result<(), CastError> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(true)
-        .truncate(true)
+        .truncate(false)
         .mode(0o600)
         .open(path)
         .map_err(|err| CastError::Config(format!("failed to open {}: {err}", path.display())))?;
-    file.write_all(data)
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|err| {
+            CastError::Config(format!("failed to chmod 0600 {}: {err}", path.display()))
+        })?;
+    file.set_len(0)
+        .and_then(|_| file.write_all(data))
         .and_then(|_| file.sync_all())
         .map_err(|err| CastError::Config(format!("failed to write {}: {err}", path.display())))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|err| {
-        CastError::Config(format!("failed to chmod 0600 {}: {err}", path.display()))
-    })?;
     Ok(())
 }
 

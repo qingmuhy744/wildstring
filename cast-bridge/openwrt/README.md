@@ -40,16 +40,18 @@ Use `wildstring-cast diag` to inspect speaker protocol descriptors, safely probe
 
 ## OpenWrt `procd` Service Setup (Phase 1+ Daemon)
 
+Set `CAST_NODE_TOKEN` to the node token generated in WildString settings.
+
 ```sh
 install -m 0755 wildstring-cast /usr/bin/wildstring-cast
 install -m 0755 cast-bridge/openwrt/wildstring-cast.init /etc/init.d/wildstring-cast
 
 /usr/bin/wildstring-cast pair \
   --server https://your-wildstring.example.com \
-  --token <CAST_NODE_TOKEN> \
+  --token "$CAST_NODE_TOKEN" \
   --name openwrt-living-room \
   --interface br-lan \
-  --output /etc/wildstring-cast/config.toml
+  --config /etc/wildstring-cast/config.toml
 
 /etc/init.d/wildstring-cast enable
 /etc/init.d/wildstring-cast start

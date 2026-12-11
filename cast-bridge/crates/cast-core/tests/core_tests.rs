@@ -15,7 +15,7 @@ use bytes::Bytes;
 use cast_core::cache::CachePayload;
 use cast_core::network::LanInterface;
 use cast_core::protocol::{
-    CastProtocol, CommandAction, NodeMessage, QueueTrack, ServerCommand, ServerMessage,
+    CastDevice, CastProtocol, CommandAction, NodeMessage, ServerCommand, ServerMessage,
 };
 use cast_core::{
     parse_mount_fs_type, redact_token, run_ws_loop, select_lan_interface, BoundedAudioCache,
@@ -120,15 +120,18 @@ tmpfs /tmp tmpfs rw,nosuid,nodev,noatime 0 0
 #[test]
 fn command_dedup_tracks_bounded_window() {
     let mut dedup = CommandDeduplicator::new(3);
-    assert!(dedup.check_and_record(10));
-    assert!(!dedup.check_and_record(10));
-    assert!(dedup.check_and_record(11));
-    assert!(dedup.check_and_record(12));
-    assert!(dedup.check_and_record(13));
+    let failure = Err("speaker offline".to_string());
+    dedup.record(10, failure.clone());
+    dedup.record(10, Ok(()));
+    assert_eq!(dedup.get(10), Some(&failure));
+    dedup.record(11, Ok(()));
+    dedup.record(12, failure.clone());
+    dedup.record(13, Ok(()));
     assert_eq!(dedup.len(), 3);
     assert_eq!(dedup.last_command_id(), Some(13));
-    assert!(!dedup.check_and_record(12));
-    assert!(dedup.check_and_record(10));
+    assert_eq!(dedup.get(12), Some(&failure));
+    assert_eq!(dedup.get(13), Some(&Ok(())));
+    assert_eq!(dedup.get(10), None);
 }
 
 #[test]
@@ -288,106 +291,114 @@ async fn upstream_client_sends_bearer_token_and_caches_stream() {
 }
 
 struct RecordingHandler {
-    calls: Arc<AtomicUsize>,
+    calls: AtomicUsize,
 }
+
+const COMMAND_FAILURE: &str = "speaker refused to stop";
 
 impl CommandHandler for RecordingHandler {
     fn handle_command<'a>(
         &'a self,
-        _cmd: ServerCommand,
+        cmd: ServerCommand,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            if cmd.action == CommandAction::Stop {
+                Err(COMMAND_FAILURE.to_string())
+            } else {
+                Ok(())
+            }
+        })
     }
 }
 
+async fn read_node_message(
+    ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+) -> NodeMessage {
+    let frame = ws.next().await.unwrap().unwrap();
+    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+}
+
 #[tokio::test]
-async fn ws_client_deduplicates_command_id_across_reconnects() {
+async fn ws_client_republishes_devices_and_replays_command_results_across_reconnects() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let devices = vec![CastDevice {
+        id: "dlna:dev1".to_string(),
+        protocol: CastProtocol::Dlna,
+        name: "Test Speaker".to_string(),
+        manufacturer: String::new(),
+        model: String::new(),
+        host: "127.0.0.1".to_string(),
+        port: 80,
+        capabilities: Default::default(),
+    }];
+    let (devices_tx, devices_rx) = watch::channel(devices.clone());
 
-    let acks = Arc::new(Mutex::new(Vec::<(u64, bool)>::new()));
-    let hellos = Arc::new(AtomicUsize::new(0));
-    let auth_ok = Arc::new(AtomicUsize::new(0));
-
-    let acks_srv = acks.clone();
-    let hellos_srv = hellos.clone();
-    let auth_srv = auth_ok.clone();
-
-    tokio::spawn(async move {
-        for attempt in 0..2 {
+    let server = tokio::spawn(async move {
+        for attempt in 0..3 {
             let (stream, _) = listener.accept().await.unwrap();
-            let auth_check = auth_srv.clone();
-            let ws = tokio_tungstenite::accept_hdr_async(
+            let mut ws = tokio_tungstenite::accept_hdr_async(
                 stream,
-                move |req: &tokio_tungstenite::tungstenite::handshake::server::Request, resp| {
-                    if req
-                        .headers()
-                        .get("Authorization")
-                        .and_then(|v| v.to_str().ok())
-                        == Some("Bearer node_tok_123456")
-                    {
-                        auth_check.fetch_add(1, Ordering::SeqCst);
-                    }
+                |req: &tokio_tungstenite::tungstenite::handshake::server::Request, resp| {
+                    assert_eq!(req.headers()["Authorization"], "Bearer node_tok_123456");
                     Ok(resp)
                 },
             )
             .await
             .unwrap();
-            let (mut write, mut read) = ws.split();
-
-            if let Some(Ok(Message::Text(hello_txt))) = read.next().await {
-                if matches!(
-                    serde_json::from_str::<NodeMessage>(&hello_txt).unwrap(),
-                    NodeMessage::NodeHello { .. }
-                ) {
-                    hellos_srv.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-
-            let cmd = ServerMessage::Command(ServerCommand {
-                command_id: 99,
-                device_id: "dlna:dev1".to_string(),
-                action: CommandAction::PlayQueue {
-                    tracks: vec![QueueTrack {
-                        track_id: "t1".to_string(),
-                        title: "Song".to_string(),
-                        artist: "Artist".to_string(),
-                        album: "Album".to_string(),
-                        duration_ms: Some(1000),
-                        mime_type: None,
-                        cover_url: None,
-                    }],
-                    start_index: 0,
-                    position_ms: None,
-                },
-            });
-            write
-                .send(Message::Text(serde_json::to_string(&cmd).unwrap().into()))
-                .await
-                .unwrap();
-
-            if let Some(Ok(Message::Text(ack_txt))) = read.next().await {
-                if let NodeMessage::CommandAck { command_id, ok, .. } =
-                    serde_json::from_str(&ack_txt).unwrap()
-                {
-                    acks_srv.lock().unwrap().push((command_id, ok));
-                }
-            }
-
-            if attempt == 0 {
-                // Simulate network drop after attempt 0 to trigger reconnect + duplicate delivery.
-                drop(write);
+            assert!(matches!(
+                read_node_message(&mut ws).await,
+                NodeMessage::NodeHello { .. }
+            ));
+            let expected_devices = if attempt < 2 {
+                devices.clone()
             } else {
-                let _ = write.send(Message::Close(None)).await;
-                break;
+                Vec::new()
+            };
+            assert_eq!(
+                read_node_message(&mut ws).await,
+                NodeMessage::DeviceSnapshot {
+                    devices: expected_devices
+                },
+            );
+
+            for (command_id, action, error) in [
+                (99, CommandAction::Pause, None),
+                (100, CommandAction::Stop, Some(COMMAND_FAILURE)),
+            ] {
+                let cmd = ServerMessage::Command(ServerCommand {
+                    command_id,
+                    device_id: "dlna:dev1".to_string(),
+                    action,
+                });
+                ws.send(Message::Text(serde_json::to_string(&cmd).unwrap().into()))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    read_node_message(&mut ws).await,
+                    NodeMessage::CommandAck {
+                        command_id,
+                        ok: error.is_none(),
+                        error: error.map(String::from),
+                    },
+                );
+            }
+
+            if attempt == 1 {
+                devices_tx.send_replace(Vec::new());
+                assert_eq!(
+                    read_node_message(&mut ws).await,
+                    NodeMessage::DeviceSnapshot {
+                        devices: Vec::new()
+                    },
+                );
             }
         }
     });
 
-    let calls = Arc::new(AtomicUsize::new(0));
-    let handler: Arc<dyn CommandHandler> = Arc::new(RecordingHandler {
-        calls: calls.clone(),
+    let handler = Arc::new(RecordingHandler {
+        calls: AtomicUsize::new(0),
     });
     let options = WsClientOptions {
         ws_url: format!("ws://{addr}/api/cast/ws"),
@@ -409,25 +420,18 @@ async fn ws_client_deduplicates_command_id_across_reconnects() {
     let (_out_tx, out_rx) = mpsc::channel(8);
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
-    let loop_task = tokio::spawn(run_ws_loop(options, handler, out_rx, shutdown_rx));
-
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while acks.lock().unwrap().len() < 2 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-
-    let _ = shutdown_tx.send(true);
-    let _ = loop_task.await.unwrap();
-
-    assert_eq!(auth_ok.load(Ordering::SeqCst), 2);
-    assert_eq!(hellos.load(Ordering::SeqCst), 2);
-    assert_eq!(*acks.lock().unwrap(), vec![(99, true), (99, true)]);
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        1,
-        "command_id 99 must execute only once across reconnect"
-    );
+    let loop_task = tokio::spawn(run_ws_loop(
+        options,
+        handler.clone(),
+        devices_rx,
+        out_rx,
+        shutdown_rx,
+    ));
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+    shutdown_tx.send(true).unwrap();
+    loop_task.await.unwrap().unwrap();
+    assert_eq!(handler.calls.load(Ordering::SeqCst), 2);
 }

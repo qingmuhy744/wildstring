@@ -103,6 +103,57 @@ def test_native_http_initialization_discovery_draft_gate_and_revocation(
         assert rpc(api, token, "tools/list").status_code == 401
 
 
+@pytest.mark.parametrize(
+    ("revoked", "error"),
+    [(True, "agent_authorization_revoked"), (False, "agent_scope_required")],
+)
+def test_native_http_rechecks_credential_after_request_authentication(
+    settings, authenticated_client, monkeypatch, revoked, error
+):
+    with authenticated_client(settings) as api:
+        saved = credential(api, ["library:read", "drafts:write"])
+        service = api.app.state.agent_platform
+        authenticate = service.actor
+
+        def change_credential_after_authentication(request):
+            actor = authenticate(request)
+            assert actor.credential_id == saved["id"]
+            assert "drafts:write" in actor.scopes
+            with service.database.connect(write=True) as db:
+                if revoked:
+                    db.execute(
+                        "UPDATE agent_credentials SET revoked_at=created_at WHERE id=?",
+                        (saved["id"],),
+                    )
+                else:
+                    db.execute(
+                        "UPDATE agent_credentials SET scopes=? WHERE id=?",
+                        ('["library:read"]', saved["id"]),
+                    )
+            return actor
+
+        monkeypatch.setattr(service, "actor", change_credential_after_authentication)
+        response = rpc(
+            api,
+            saved["token"],
+            "tools/call",
+            {
+                "name": "create_draft",
+                "arguments": {
+                    "kind": "playlist",
+                    "title": "MCP authorization changed",
+                    "payload": {"name": "Unauthorized draft", "track_ids": []},
+                },
+            },
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()["result"]
+        assert result["isError"]
+        assert result["content"][0]["text"] == error
+        with service.database.connect() as db:
+            assert db.execute("SELECT count(*) FROM agent_drafts").fetchone()[0] == 0
+
+
 def test_native_http_credentials_origins_limits_and_parallel_scope_isolation(
     settings, authenticated_client
 ):
@@ -387,10 +438,11 @@ def test_native_http_hot_path_caches_schemas_and_avoids_duplicate_actor_queries(
         assert res.status_code == 200 and not res.json()["result"].get("isError")
         assert counts == {"actor": 1, "refresh": 0}
 
-        # Write paths inside apply_draft still perform live refresh checks.
+        # Mutating tools refresh at execution, and apply_draft rechecks in its domain path.
         track = rpc(api, token, "tools/call", {"name": "search_tracks", "arguments": {}}).json()[
             "result"
         ]["structuredContent"]["result"]["items"][0]
+        assert counts == {"actor": 2, "refresh": 0}
         draft = rpc(
             api,
             token,
@@ -404,6 +456,7 @@ def test_native_http_hot_path_caches_schemas_and_avoids_duplicate_actor_queries(
                 },
             },
         ).json()["result"]["structuredContent"]["result"]
+        assert counts["actor"] == 3 and counts["refresh"] >= 1
         assert (
             api.post(
                 f"/api/v1/agent/drafts/{draft['id']}/approve",
@@ -428,7 +481,7 @@ def test_native_http_hot_path_caches_schemas_and_avoids_duplicate_actor_queries(
             },
         )
         assert applied.status_code == 200 and not applied.json()["result"].get("isError")
-        assert counts == {"actor": 1, "refresh": 1}
+        assert counts == {"actor": 1, "refresh": 2}
 
         # Direct refresh_actor coverage: valid, narrowed credential scope, session actor, revoked, disabled user.
         session_actor = service.current_actor("admin")

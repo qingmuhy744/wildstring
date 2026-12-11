@@ -62,7 +62,7 @@
 | `duration`, `playCount`, `listened` | 歌曲时长（秒）、有效播放次数、累计收听（秒） | `is`, `isNot`, `gt`, `lt`, `inTheRange` |
 | `lastPlayed`, `dateAdded`, `dateLoved` | 最近播放、首次入库、收藏时间；条件值为正整数天数 | `inTheLast`, `notInTheLast` |
 
-发行年份从日期的四位年份提取。缺失或格式无效的日期仅匹配年份的 `isNot`。
+发行年份从有效日历日期字符串（`YYYY`、`YYYY-MM`、`YYYY-MM-DD`）的前四位提取。缺失值、JSON 数字和无效日期（如 `"2023-02-29"`、`"2024-13"`）仅匹配年份的 `isNot`。
 
 `notInTheLast` 包含从未发生的事件。排序支持标题、歌曲艺人、专辑、歌曲时长、播放次数、累计收听以及三个日期字段，`order` 为 asc/desc，ID 作为稳定次序；`limit` 为 1–5000。每组 1–30 个条件、最多 50 个节点、嵌套最多 5 层。未知字段/运算或无效类型返回 422；文本通配符按字面转义，所有用户值参数化，无 eval、任意 SQL 或文件路径访问。
 

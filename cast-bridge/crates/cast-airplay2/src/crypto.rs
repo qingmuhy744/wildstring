@@ -351,23 +351,30 @@ pub struct AudioCipher {
     key: [u8; 32],
     #[zeroize(skip)]
     cipher: ChaCha20Poly1305,
+    packet_counter: u64,
 }
 
 impl AudioCipher {
     pub fn new(key: [u8; 32]) -> Self {
         let cipher = ChaCha20Poly1305::new(&key.into());
-        Self { key, cipher }
+        Self {
+            key,
+            cipher,
+            packet_counter: 0,
+        }
     }
 
-    pub fn encrypt_with_seq(
-        &self,
+    pub fn encrypt_packet(
+        &mut self,
         audio_data: &[u8],
         rtp_timestamp: u32,
         ssrc: u32,
-        seqnum: u16,
     ) -> Result<EncryptedAudioPacket, AirPlayError> {
-        let mut nonce_12 = [0u8; 12];
-        nonce_12[4..6].copy_from_slice(&seqnum.to_le_bytes());
+        let counter = self.packet_counter;
+        self.packet_counter = counter
+            .checked_add(1)
+            .ok_or_else(|| AirPlayError::Crypto("audio packet nonce exhausted".into()))?;
+        let nonce_12 = counter_nonce(counter);
         let nonce = Nonce::from_slice(&nonce_12);
         let aad = build_audio_aad(rtp_timestamp, ssrc);
 
@@ -386,9 +393,7 @@ impl AudioCipher {
         let mut tag = [0u8; 16];
         tag.copy_from_slice(&tag_tail);
 
-        let mut nonce_8 = [0u8; 8];
-        nonce_8.copy_from_slice(&nonce_12[4..12]);
-        Ok((ciphertext, nonce_8, tag))
+        Ok((ciphertext, counter.to_le_bytes(), tag))
     }
 
     pub fn decrypt_with_trailer(

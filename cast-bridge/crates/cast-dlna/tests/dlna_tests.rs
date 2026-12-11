@@ -3,8 +3,8 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -12,13 +12,14 @@ use tokio::net::TcpListener;
 use url::Url;
 
 use cast_core::{
-    BoundedAudioCache, CacheMode, CommandAction, LanProxy, PlaybackState, QueueTrack, ServerCommand,
+    parse_range_header, BoundedAudioCache, ByteRange, CacheMode, CommandAction, LanProxy,
+    NodeMessage, PlaybackState, QueueTrack, ServerCommand, WildStringClient,
 };
 use cast_dlna::{
     build_didl_lite, build_msearch_packet, escape_xml, fetch_device_description,
     format_upnp_duration, parse_device_description, parse_protocol_info_codecs,
     parse_soap_response, parse_ssdp_response, parse_upnp_duration, DidlMetadata, DlnaClient,
-    DlnaError, DlnaPlaybackController, TransportState, ST_MEDIA_RENDERER,
+    DlnaDevice, DlnaError, DlnaPlaybackController, TransportState, ST_MEDIA_RENDERER,
 };
 
 #[derive(Default)]
@@ -515,15 +516,10 @@ async fn end_to_end_dlna_client_and_playback_controller_with_mock_speaker() {
     up_task.abort();
 }
 
-async fn setup_mock_controller(
+async fn start_mock_renderer(
+    client: &DlnaClient,
     renderer_state: Arc<Mutex<MockRendererState>>,
-) -> (
-    DlnaPlaybackController,
-    Arc<LanProxy>,
-    String,
-    tokio::task::JoinHandle<()>,
-    tokio::task::JoinHandle<()>,
-) {
+) -> (DlnaDevice, tokio::task::JoinHandle<()>) {
     let addr_slot = Arc::new(Mutex::new(None::<SocketAddr>));
     let listener = TcpListener::bind(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)))
         .await
@@ -552,6 +548,23 @@ async fn setup_mock_controller(
         let _ = axum::serve(listener, renderer_app).await;
     });
 
+    let loc = Url::parse(&format!("http://{local_addr}/description.xml")).unwrap();
+    let mut dev = fetch_device_description(client.http(), &loc).await.unwrap();
+    client.probe_capabilities(&mut dev).await.unwrap();
+    (dev, mock_task)
+}
+
+async fn setup_mock_controller(
+    renderer_state: Arc<Mutex<MockRendererState>>,
+) -> (
+    DlnaPlaybackController,
+    Arc<LanProxy>,
+    String,
+    tokio::task::JoinHandle<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let client = DlnaClient::new();
+    let (dev, mock_task) = start_mock_renderer(&client, renderer_state).await;
     let upstream_app = Router::new()
         .route(
             "/api/v1/tracks/{id}/stream",
@@ -575,11 +588,6 @@ async fn setup_mock_controller(
         let _ = axum::serve(up_listener, upstream_app).await;
     });
 
-    let client = DlnaClient::new();
-    let loc = Url::parse(&format!("http://{local_addr}/description.xml")).unwrap();
-    let mut dev = fetch_device_description(client.http(), &loc).await.unwrap();
-    client.probe_capabilities(&mut dev).await.unwrap();
-
     let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024 * 1024, false).unwrap();
     let proxy = Arc::new(
         LanProxy::start(Ipv4Addr::LOCALHOST, 0, cache.clone())
@@ -594,6 +602,333 @@ async fn setup_mock_controller(
     let dev_id = cast_devices[0].id.clone();
 
     (controller, proxy, dev_id, mock_task, up_task)
+}
+
+async fn fixture_stream(
+    Path(track): Path<String>,
+    State(tracks): State<HashMap<&'static str, Bytes>>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    assert_eq!(headers[header::AUTHORIZATION], "Bearer cast_node_secret");
+    let Some(data) = tracks.get(track.as_str()) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let len = data.len();
+    let mut response_headers = HeaderMap::new();
+    response_headers.insert(header::CONTENT_TYPE, "audio/mpeg".parse().unwrap());
+    response_headers.insert(header::ACCEPT_RANGES, "bytes".parse().unwrap());
+    match headers
+        .get(header::RANGE)
+        .filter(|_| method == Method::GET)
+        .map_or(ByteRange::All, |value| {
+            parse_range_header(value.to_str().unwrap(), len as u64)
+        }) {
+        ByteRange::All => (StatusCode::OK, response_headers, data.clone()).into_response(),
+        ByteRange::Partial { start, end } => {
+            response_headers.insert(
+                header::CONTENT_RANGE,
+                format!("bytes {start}-{end}/{len}").parse().unwrap(),
+            );
+            (
+                StatusCode::PARTIAL_CONTENT,
+                response_headers,
+                data.slice(start as usize..=end as usize),
+            )
+                .into_response()
+        }
+        ByteRange::Unsatisfiable => {
+            response_headers.insert(
+                header::CONTENT_RANGE,
+                format!("bytes */{len}").parse().unwrap(),
+            );
+            (StatusCode::RANGE_NOT_SATISFIABLE, response_headers).into_response()
+        }
+    }
+}
+
+async fn fixture_controller(
+    cache: &BoundedAudioCache,
+    speakers: &[Arc<Mutex<MockRendererState>>],
+    tracks: HashMap<&'static str, Bytes>,
+) -> (DlnaPlaybackController, Arc<LanProxy>, Vec<String>) {
+    let client = DlnaClient::new();
+    let mut devices = Vec::new();
+    for (index, state) in speakers.iter().enumerate() {
+        let (mut speaker, _) = start_mock_renderer(&client, state.clone()).await;
+        speaker.udn = format!("uuid:fixture-speaker-{index}");
+        devices.push(speaker);
+    }
+    let upstream_app = Router::new()
+        .route("/api/v1/tracks/{track}/stream", get(fixture_stream))
+        .with_state(tracks);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, upstream_app).await.unwrap() });
+
+    let proxy = Arc::new(
+        LanProxy::start(Ipv4Addr::LOCALHOST, 0, cache.clone())
+            .await
+            .unwrap(),
+    );
+    let upstream = WildStringClient::new(&format!("http://{addr}"), "cast_node_secret").unwrap();
+    let controller =
+        DlnaPlaybackController::new(client, proxy.clone(), cache.clone(), Some(upstream), None);
+    let ids = controller
+        .update_devices(devices)
+        .await
+        .into_iter()
+        .map(|device| device.id)
+        .collect();
+    (controller, proxy, ids)
+}
+
+fn play_fixture_tracks(ids: &[&str]) -> CommandAction {
+    CommandAction::PlayQueue {
+        tracks: ids
+            .iter()
+            .map(|&id| QueueTrack {
+                track_id: id.into(),
+                title: id.into(),
+                artist: "Artist".into(),
+                album: "Album".into(),
+                duration_ms: Some(15_000),
+                mime_type: None,
+                cover_url: None,
+            })
+            .collect(),
+        start_index: 0,
+        position_ms: None,
+    }
+}
+
+async fn fixture_command(
+    controller: &DlnaPlaybackController,
+    device_id: &str,
+    action: CommandAction,
+) {
+    controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: device_id.to_string(),
+            action,
+        })
+        .await
+        .unwrap();
+}
+
+async fn assert_fixture_audio(http: &reqwest::Client, url: &str, expected: &[u8]) {
+    let response = http.get(url).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), expected);
+}
+
+#[tokio::test]
+async fn shared_track_survives_speaker_replay_selection_of_preload_and_stop() {
+    for mode in [CacheMode::Memory, CacheMode::TempDir] {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = BoundedAudioCache::new(mode, temp.path(), 12, false).unwrap();
+        let room = Arc::new(Mutex::new(MockRendererState::default()));
+        let kitchen = Arc::new(Mutex::new(MockRendererState::default()));
+        let (controller, proxy, devices) = fixture_controller(
+            &cache,
+            &[room.clone(), kitchen.clone()],
+            HashMap::from([
+                ("first", Bytes::from_static(b"first!")),
+                ("next", Bytes::from_static(b"second")),
+            ]),
+        )
+        .await;
+        let http = reqwest::Client::new();
+
+        fixture_command(
+            &controller,
+            &devices[0],
+            play_fixture_tracks(&["first", "next"]),
+        )
+        .await;
+        fixture_command(&controller, &devices[1], play_fixture_tracks(&["first"])).await;
+        let kitchen_url = kitchen.lock().unwrap().current_uri.clone();
+        let first_room_url = room.lock().unwrap().current_uri.clone();
+        assert_ne!(first_room_url, kitchen_url);
+        assert_eq!(cache.current_bytes(), 12);
+        assert_fixture_audio(&http, &first_room_url, b"first!").await;
+        assert_fixture_audio(&http, &kitchen_url, b"first!").await;
+
+        fixture_command(
+            &controller,
+            &devices[0],
+            play_fixture_tracks(&["first", "next"]),
+        )
+        .await;
+        let (replay_url, preloaded_url) = {
+            let speaker = room.lock().unwrap();
+            (speaker.current_uri.clone(), speaker.next_uri.clone())
+        };
+        assert_fixture_audio(&http, &replay_url, b"first!").await;
+        assert_fixture_audio(&http, &preloaded_url, b"second").await;
+        assert_fixture_audio(&http, &kitchen_url, b"first!").await;
+
+        fixture_command(&controller, &devices[0], CommandAction::Next).await;
+        let selected_url = room.lock().unwrap().current_uri.clone();
+        assert_fixture_audio(&http, &selected_url, b"second").await;
+        assert_fixture_audio(&http, &kitchen_url, b"first!").await;
+
+        // Give both speakers a lease on the same track again before stopping one.
+        fixture_command(&controller, &devices[0], play_fixture_tracks(&["first"])).await;
+        let room_url = room.lock().unwrap().current_uri.clone();
+        fixture_command(&controller, &devices[1], CommandAction::Stop).await;
+        assert_eq!(
+            http.get(kitchen_url).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_fixture_audio(&http, &room_url, b"first!").await;
+        assert_eq!(cache.current_bytes(), 6);
+        fixture_command(&controller, &devices[0], CommandAction::Stop).await;
+        assert_eq!(proxy.active_sessions(), 0);
+        assert_eq!(cache.current_bytes(), 0);
+    }
+}
+
+#[tokio::test]
+async fn cache_pressure_preserves_playing_track_and_promotes_preloaded_url() {
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 8, false).unwrap();
+    let renderer = Arc::new(Mutex::new(MockRendererState::default()));
+    let (controller, proxy, devices) = fixture_controller(
+        &cache,
+        std::slice::from_ref(&renderer),
+        HashMap::from([
+            ("first", Bytes::from_static(b"first!")),
+            ("next", Bytes::from_static(b"second")),
+        ]),
+    )
+    .await;
+    let http = reqwest::Client::new();
+    fixture_command(
+        &controller,
+        &devices[0],
+        play_fixture_tracks(&["first", "next"]),
+    )
+    .await;
+    let (current_url, next_url) = {
+        let mut speaker = renderer.lock().unwrap();
+        let current_url = speaker.current_uri.clone();
+        let next_url = speaker.next_uri.clone();
+        speaker.current_uri.clone_from(&next_url);
+        (current_url, next_url)
+    };
+    assert_eq!(cache.current_bytes(), 6);
+    assert_eq!(proxy.active_sessions(), 2);
+    assert_fixture_audio(&http, &current_url, b"first!").await;
+    assert_fixture_audio(&http, &next_url, b"second").await;
+
+    let updates = controller.poll_states().await;
+    assert!(matches!(
+        updates.as_slice(),
+        [NodeMessage::PlaybackStateUpdate { track_id: Some(id), state: PlaybackState::Playing, .. }]
+            if id == "next"
+    ));
+    assert_eq!(cache.current_bytes(), 0);
+    assert_eq!(proxy.active_sessions(), 1);
+    assert_eq!(
+        http.get(current_url).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_fixture_audio(&http, &next_url, b"second").await;
+
+    renderer.lock().unwrap().transport_state = "STOPPED".into();
+    controller.poll_states().await;
+    assert_eq!(proxy.active_sessions(), 0);
+    assert_eq!(
+        http.get(next_url).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn track_over_64_mib_streams_with_ranges_and_preserves_cached_playback() {
+    const CACHE_LIMIT: usize = 64 * 1024 * 1024;
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", CACHE_LIMIT, false).unwrap();
+    let room = Arc::new(Mutex::new(MockRendererState::default()));
+    let kitchen = Arc::new(Mutex::new(MockRendererState::default()));
+    let mut large = vec![b'x'; CACHE_LIMIT + 3];
+    large[CACHE_LIMIT..].copy_from_slice(b"end");
+    let (controller, proxy, devices) = fixture_controller(
+        &cache,
+        &[room.clone(), kitchen.clone()],
+        HashMap::from([
+            ("small", Bytes::from_static(b"first!")),
+            ("large", Bytes::from(large)),
+        ]),
+    )
+    .await;
+    fixture_command(&controller, &devices[0], play_fixture_tracks(&["small"])).await;
+    fixture_command(&controller, &devices[1], play_fixture_tracks(&["large"])).await;
+    let small_url = room.lock().unwrap().current_uri.clone();
+    let large_url = kitchen.lock().unwrap().current_uri.clone();
+    let http = reqwest::Client::new();
+    let head = http.head(&large_url).send().await.unwrap();
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(
+        head.headers()[header::CONTENT_LENGTH],
+        (CACHE_LIMIT + 3).to_string()
+    );
+    assert_eq!(head.headers()[header::ACCEPT_RANGES], "bytes");
+    assert!(head.bytes().await.unwrap().is_empty());
+    let ranged_head = http
+        .head(&large_url)
+        .header(header::RANGE, "bytes=-3")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ranged_head.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(ranged_head.headers()[header::CONTENT_LENGTH], "3");
+    assert!(ranged_head.bytes().await.unwrap().is_empty());
+    let tail = http
+        .get(&large_url)
+        .header(header::RANGE, "bytes=-3")
+        .bearer_auth("renderer-token")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(tail.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(tail.headers()["transferMode.dlna.org"], "Streaming");
+    assert_eq!(
+        tail.headers()[header::CONTENT_RANGE],
+        format!(
+            "bytes {CACHE_LIMIT}-{}/{}",
+            CACHE_LIMIT + 2,
+            CACHE_LIMIT + 3
+        )
+    );
+    assert_eq!(tail.bytes().await.unwrap().as_ref(), b"end");
+    let invalid = http
+        .get(&large_url)
+        .header(header::RANGE, format!("bytes={}-", CACHE_LIMIT + 3))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        invalid.headers()[header::CONTENT_RANGE],
+        format!("bytes */{}", CACHE_LIMIT + 3)
+    );
+    let mut full = http.get(&large_url).send().await.unwrap();
+    assert_eq!(full.status(), StatusCode::OK);
+    let mut received = 0;
+    while let Some(chunk) = full.chunk().await.unwrap() {
+        received += chunk.len();
+        assert_eq!(cache.current_bytes(), 6);
+    }
+    assert_eq!(received, CACHE_LIMIT + 3);
+    assert_fixture_audio(&http, &small_url, b"first!").await;
+    fixture_command(&controller, &devices[1], CommandAction::Stop).await;
+    assert_eq!(
+        http.get(large_url).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(proxy.active_sessions(), 1);
+    assert_fixture_audio(&http, &small_url, b"first!").await;
 }
 
 #[tokio::test]
