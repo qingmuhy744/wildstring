@@ -392,12 +392,24 @@ class AgentWorkspaceTest {
             compose.onNodeWithText("原歌单 → 重新听见").assertExists()
             compose.onNodeWithText("从本人收藏挑选", substring = true).assertExists()
             assertEquals("pending", fixture.status)
+            compose.onNodeWithText(uiString(R.string.agent_ws_reject)).performClick()
+            compose.onNodeWithTag("draft-confirm-reject").assertIsDisplayed()
+            compose.onNodeWithTag("draft-confirm").assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.agent_ws_cancel)).performClick()
+            assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/reject") })
+            fixture.noticeDraftStatus = "applied"
+            fixture.noticeDraftRevertible = true
             compose.onNodeWithTag("draft-confirm").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("已应用").fetchSemanticsNodes().isNotEmpty() }
             assertEquals("applied", fixture.status)
             compose.onAllNodesWithText("已应用").onFirst().assertExists()
             assertEquals(1, fixture.requests.count { it.first.endsWith("/draft-one/accept") })
             capture("agent-draft-phone.png")
+            compose.onNodeWithTag("draft-revert").performClick()
+            compose.onNodeWithTag("draft-revert-confirm").assertIsDisplayed()
+            compose.onNodeWithTag("draft-revert").assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.agent_ws_cancel)).performClick()
+            assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/revert") })
             compose.onNodeWithText("关闭", useUnmergedTree = true).performClick()
             compose.onNodeWithTag("draft-open-draft-one").assertDoesNotExist()
             compose.onNodeWithTag("draft-filter-history").performClick()
@@ -558,6 +570,7 @@ class AgentWorkspaceTest {
             captureBothThemes("notice-change-summary")
             compose.onNodeWithTag("draft-revert").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("draft-revert-confirm").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("draft-revert").assertDoesNotExist()
             captureBothThemes("notice-revert-confirm")
             compose.onNodeWithTag("draft-revert-confirm").performClick()
             compose.waitUntil(15_000) { fixture.status == "reverted" }
