@@ -231,6 +231,45 @@ class Auth:
         return dependency
 
     @staticmethod
+    def cast_node_bearer_token(request: Request) -> str:
+        raw = request.headers.get("authorization", "").strip()
+        scheme, _, token = raw.partition(" ")
+        if scheme.lower() != "bearer":
+            return ""
+        return token.strip()
+
+    def authenticate_cast_node_token(
+        self, token: str, *, connection: sqlite3.Connection | None = None
+    ) -> tuple[dict, dict] | None:
+        if not token or len(token) > 128:
+            return None
+        digest = token_hash(token)
+
+        def lookup(db: sqlite3.Connection):
+            return db.execute(
+                "SELECT cn.id AS node_id, cn.owner_user_id AS owner_user_id, "
+                "cn.name AS node_name, u.* "
+                "FROM cast_nodes cn JOIN users u ON u.id = cn.owner_user_id "
+                "WHERE cn.token_hash=? AND cn.revoked_at IS NULL "
+                "AND u.enabled=1 AND u.password_hash IS NOT NULL",
+                (digest,),
+            ).fetchone()
+
+        if connection is not None:
+            row = lookup(connection)
+        else:
+            with self.database.connect(scoped=False) as db:
+                row = lookup(db)
+        if row is None:
+            return None
+        node = {
+            "id": row["node_id"],
+            "owner_user_id": row["owner_user_id"],
+            "name": row["node_name"],
+        }
+        return node, public_user(row)
+
+    @staticmethod
     def require_client(request: Request) -> None:
         if request.headers.get("x-wildstring-client") not in {"web", "android", "ios", "macos"}:
             raise HTTPException(403, "client_header_required")

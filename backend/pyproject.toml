@@ -17,6 +17,7 @@ dependencies = [
   "pydantic-settings>=2.7,<3",
   "pypinyin>=0.55,<0.56",
   "uvicorn>=0.34,<1",
+  "websockets>=14,<17",
 ]
 
 [project.optional-dependencies]

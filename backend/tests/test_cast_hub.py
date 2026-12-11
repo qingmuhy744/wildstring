@@ -1,0 +1,536 @@
+"""Tests for schema v72, scoped Cast Node tokens, `/api/cast/ws`, REST control, and `/api/v1/events`."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import shutil
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from conftest import seed_test_music_library
+from fastapi.testclient import TestClient
+from mutagen.flac import FLAC, Picture
+from starlette.websockets import WebSocketDisconnect
+from test_assets import image
+
+from wildstring.cast_schema import migrate as migrate_cast_nodes
+from wildstring.database import SCHEMA_VERSION
+from wildstring.library.scanner import scan_library
+
+HEADERS = {"X-Wildstring-Client": "web"}
+FLAC_FIXTURE = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.flac"
+MP3_FIXTURE = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.mp3"
+
+
+def _seed_flac_with_cover(target_path: Path, title: str) -> None:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(FLAC_FIXTURE, target_path)
+    tags = FLAC(target_path)
+    tags["title"] = title
+    tags["artist"] = ["测试艺人"]
+    tags["album"] = "测试专辑"
+    pic = Picture()
+    pic.type = 3
+    pic.mime = "image/png"
+    pic.data = image("red", (16, 16))
+    tags.clear_pictures()
+    tags.add_picture(pic)
+    tags.save()
+
+
+def _create_member_client(
+    admin_client: TestClient, username: str, library_ids: list[str]
+) -> TestClient:
+    password = "member-test-password-123"
+    res = admin_client.post(
+        "/api/v1/manage/users",
+        headers=HEADERS,
+        json={
+            "username": username,
+            "password": password,
+            "profile": "listener",
+            "library_ids": library_ids,
+        },
+    )
+    assert res.status_code == 201, res.text
+    client = TestClient(admin_client.app)
+    login = client.post(
+        "/api/v1/auth/login",
+        headers=HEADERS,
+        json={"username": username, "password": password},
+    )
+    assert login.status_code == 200, login.text
+    return client
+
+
+def _cookie_header(client: TestClient) -> bytes:
+    pairs = [f"{name}={value}" for name, value in client.cookies.items()]
+    return "; ".join(pairs).encode()
+
+
+def test_schema_71_to_72_migration_idempotent(tmp_path):
+    db_file = tmp_path / "wildstring.sqlite3"
+    with sqlite3.connect(db_file) as conn:
+        conn.execute("PRAGMA user_version = 71")
+        migrate_cast_nodes(conn)
+        migrate_cast_nodes(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 72
+        tables = {
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "cast_nodes" in tables
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(cast_nodes)")}
+        assert {"id", "owner_user_id", "token_prefix", "token_hash", "revoked_at"} <= cols
+
+
+def test_cast_node_crud_sha256_storage_and_user_isolation(settings, authenticated_client, tmp_path):
+    seed_test_music_library(settings, default_access=True, with_source=True)
+    with authenticated_client(settings) as admin:
+        lib_id = admin.get("/api/v1/libraries").json()[0]["id"]
+        alice = _create_member_client(admin, "alice", [lib_id])
+
+        created = admin.post(
+            "/api/v1/cast/nodes",
+            headers=HEADERS,
+            json={"name": "客厅 OpenWrt"},
+        )
+        assert created.status_code == 201, created.text
+        payload = created.json()
+        node = payload["node"]
+        token = payload["token"]
+        assert token.startswith("wsc_")
+        assert node["token_prefix"] == token[:12]
+        assert node["online"] is False
+
+        # Database stores SHA-256 digest only, never the raw token.
+        db_path = settings.data_dir / "wildstring.sqlite3"
+        with sqlite3.connect(db_path) as conn:
+            row = conn.execute(
+                "SELECT owner_user_id, token_prefix, token_hash, revoked_at FROM cast_nodes WHERE id=?",
+                (node["id"],),
+            ).fetchone()
+            assert row is not None
+            assert row[0] == "admin"
+            assert row[1] == token[:12]
+            assert row[2] == hashlib.sha256(token.encode()).hexdigest()
+            assert row[2] != token
+            assert row[3] is None
+
+        # Alice cannot list, view devices of, command, or revoke Admin's node.
+        assert alice.get("/api/v1/cast/nodes").json()["items"] == []
+        assert alice.get("/api/v1/cast/devices").json()["nodes"] == []
+        assert alice.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS).status_code == 404
+        assert (
+            alice.post(
+                "/api/v1/cast/commands",
+                headers=HEADERS,
+                json={"node_id": node["id"], "device_id": "dlna:dev1", "action": "pause"},
+            ).status_code
+            == 404
+        )
+
+        # Admin lists and revokes cleanly.
+        assert len(admin.get("/api/v1/cast/nodes").json()["items"]) == 1
+        assert admin.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS).status_code == 204
+        assert admin.get("/api/v1/cast/nodes").json()["items"] == []
+        assert admin.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS).status_code == 404
+
+
+def test_cast_node_bearer_token_media_scope_and_revocation(
+    settings, authenticated_client, tmp_path
+):
+    seed_test_music_library(settings, default_access=True, with_source=True)
+    _seed_flac_with_cover(settings.library_dir / "shared.flac", "公开曲目")
+    scan_library(settings)
+
+    hidden_source = tmp_path / "hidden-source"
+    hidden_source.mkdir()
+    with authenticated_client(settings) as admin:
+        shared_lib = admin.get("/api/v1/libraries").json()[0]
+        hidden_res = admin.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={
+                "name": "隐私曲库",
+                "source_roots": [str(hidden_source)],
+                "default_access": False,
+            },
+        )
+        assert hidden_res.status_code == 201, hidden_res.text
+        hidden_lib = hidden_res.json()
+        shutil.copyfile(MP3_FIXTURE, Path(hidden_lib["managed_root"]) / "secret.mp3")
+        scan_library(settings.model_copy(update={"library_dir": Path(hidden_lib["managed_root"])}))
+
+        all_tracks = admin.get("/api/v1/tracks").json()["items"]
+        shared_track = next(t for t in all_tracks if t["library_id"] == shared_lib["id"])
+        secret_track = next(t for t in all_tracks if t["library_id"] == hidden_lib["id"])
+
+        alice = _create_member_client(admin, "alice", [shared_lib["id"]])
+        node_res = alice.post("/api/v1/cast/nodes", headers=HEADERS, json={"name": "卧室音箱桥"})
+        assert node_res.status_code == 201, node_res.text
+        node_id = node_res.json()["node"]["id"]
+        bearer_headers = {"Authorization": f"Bearer {node_res.json()['token']}"}
+
+        anon = TestClient(admin.app)
+        # Allowed on owner's visible track stream (GET + HEAD) and cover.
+        assert (
+            anon.get(
+                f"/api/v1/tracks/{shared_track['id']}/stream", headers=bearer_headers
+            ).status_code
+            == 200
+        )
+        assert (
+            anon.head(
+                f"/api/v1/tracks/{shared_track['id']}/stream", headers=bearer_headers
+            ).status_code
+            == 200
+        )
+        assert (
+            anon.get(
+                f"/api/v1/tracks/{shared_track['id']}/cover", headers=bearer_headers
+            ).status_code
+            == 200
+        )
+
+        # Blocked on library invisible to token owner.
+        assert (
+            anon.get(
+                f"/api/v1/tracks/{secret_track['id']}/stream", headers=bearer_headers
+            ).status_code
+            == 404
+        )
+        assert (
+            anon.get(
+                f"/api/v1/tracks/{secret_track['id']}/cover", headers=bearer_headers
+            ).status_code
+            == 404
+        )
+
+        # Blocked on all non-media authenticated API endpoints (`/auth/status` stays unauthenticated).
+        assert (
+            anon.get("/api/v1/auth/status", headers=bearer_headers).json()["authenticated"] is False
+        )
+        for path in (
+            "/api/v1/tracks",
+            "/api/v1/manage/overview",
+            "/api/v1/cast/nodes",
+            "/api/v1/cast/devices",
+            "/api/v1/events",
+        ):
+            assert anon.get(path, headers=bearer_headers).status_code == 401, path
+
+        # Invalid or revoked Bearer tokens are rejected immediately.
+        assert (
+            anon.get(
+                f"/api/v1/tracks/{shared_track['id']}/stream",
+                headers={"Authorization": "Bearer wsc_invalid_token"},
+            ).status_code
+            == 401
+        )
+        assert alice.delete(f"/api/v1/cast/nodes/{node_id}", headers=HEADERS).status_code == 204
+        assert (
+            anon.get(
+                f"/api/v1/tracks/{shared_track['id']}/stream", headers=bearer_headers
+            ).status_code
+            == 401
+        )
+
+
+def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_client, tmp_path):
+    seed_test_music_library(settings, default_access=True, with_source=True)
+    _seed_flac_with_cover(settings.library_dir / "track1.flac", "星际回响")
+    scan_library(settings)
+
+    hidden_source = tmp_path / "private-src"
+    hidden_source.mkdir()
+    with authenticated_client(settings) as admin:
+        shared_lib = admin.get("/api/v1/libraries").json()[0]
+        hidden_lib = admin.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={
+                "name": "不可见库",
+                "source_roots": [str(hidden_source)],
+                "default_access": False,
+            },
+        ).json()
+        shutil.copyfile(MP3_FIXTURE, Path(hidden_lib["managed_root"]) / "private.mp3")
+        scan_library(settings.model_copy(update={"library_dir": Path(hidden_lib["managed_root"])}))
+
+        tracks = admin.get("/api/v1/tracks").json()["items"]
+        shared_track = next(t for t in tracks if t["library_id"] == shared_lib["id"])
+        private_track = next(t for t in tracks if t["library_id"] == hidden_lib["id"])
+
+        alice = _create_member_client(admin, "alice", [shared_lib["id"]])
+        node_payload = alice.post(
+            "/api/v1/cast/nodes", headers=HEADERS, json={"name": "书房路由"}
+        ).json()
+        node_id = node_payload["node"]["id"]
+        token = node_payload["token"]
+
+        anon = TestClient(admin.app)
+        with pytest.raises(WebSocketDisconnect):
+            with anon.websocket_connect(
+                "/api/cast/ws", headers={"Authorization": "Bearer wrong-token"}
+            ):
+                pass
+
+        with anon.websocket_connect(
+            "/api/cast/ws", headers={"Authorization": f"Bearer {token}"}
+        ) as ws:
+            ws.send_json(
+                {
+                    "type": "node_hello",
+                    "node_name": "openwrt-study",
+                    "version": "0.1.0",
+                    "protocols": ["dlna", "airplay2"],
+                    "lan_ip": "192.168.21.1",
+                    "capabilities": ["dlna", "airplay2"],
+                }
+            )
+            ws.send_json({"type": "heartbeat"})
+            assert ws.receive_json() == {"type": "heartbeat_ack"}
+
+            ws.send_json(
+                {
+                    "type": "device_snapshot",
+                    "devices": [
+                        {
+                            "id": "dlna:xiaoai-7972",
+                            "protocol": "dlna",
+                            "name": "小爱音箱-7972",
+                            "manufacturer": "Mi, Inc.",
+                            "model": "S12",
+                            "host": "192.168.21.138",
+                            "port": 9999,
+                            "capabilities": {
+                                "can_seek": True,
+                                "can_pause": True,
+                                "can_set_volume": True,
+                                "can_mute": True,
+                                "can_next_uri": False,
+                                "codecs": ["mp3", "flac"],
+                            },
+                        }
+                    ],
+                }
+            )
+
+            snap = alice.get("/api/v1/cast/devices").json()
+            assert len(snap["nodes"]) == 1
+            assert snap["nodes"][0]["online"] is True
+            assert snap["nodes"][0]["lan_ip"] == "192.168.21.1"
+            assert snap["devices"][0]["target_id"] == f"{node_id}:dlna:xiaoai-7972"
+
+            # Unauthorized track in play_queue fails with 404 before sending over WS.
+            denied = alice.post(
+                "/api/v1/cast/commands",
+                headers=HEADERS,
+                json={
+                    "node_id": node_id,
+                    "device_id": "dlna:xiaoai-7972",
+                    "action": "play_queue",
+                    "track_ids": [private_track["id"]],
+                },
+            )
+            assert denied.status_code == 404
+
+            # Dispatch commands from a worker thread while replying command_ack on WS thread.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                play_fut = pool.submit(
+                    alice.post,
+                    "/api/v1/cast/commands",
+                    headers=HEADERS,
+                    json={
+                        "node_id": node_id,
+                        "device_id": "dlna:xiaoai-7972",
+                        "action": "play_queue",
+                        "track_ids": [shared_track["id"]],
+                        "start_index": 0,
+                        "position_ms": 1500,
+                    },
+                )
+                wire_play = ws.receive_json()
+                assert wire_play["type"] == "command"
+                assert wire_play["device_id"] == "dlna:xiaoai-7972"
+                assert wire_play["action"] == "play_queue"
+                assert wire_play["start_index"] == 0
+                assert wire_play["position_ms"] == 1500
+                assert len(wire_play["tracks"]) == 1
+                assert wire_play["tracks"][0]["track_id"] == shared_track["id"]
+                assert wire_play["tracks"][0]["mime_type"] == "audio/flac"
+                assert (
+                    wire_play["tracks"][0]["cover_url"]
+                    == f"/api/v1/tracks/{shared_track['id']}/cover"
+                )
+                ws.send_json(
+                    {"type": "command_ack", "command_id": wire_play["command_id"], "ok": True}
+                )
+                assert play_fut.result(timeout=5).status_code == 200
+
+                for body, expected in (
+                    (
+                        {"action": "set_volume", "volume": 20},
+                        {"action": "set_volume", "volume": 20},
+                    ),
+                    ({"action": "pause"}, {"action": "pause"}),
+                    (
+                        {"action": "seek", "position_ms": 4200},
+                        {"action": "seek", "position_ms": 4200},
+                    ),
+                ):
+                    fut = pool.submit(
+                        alice.post,
+                        "/api/v1/cast/commands",
+                        headers=HEADERS,
+                        json={"node_id": node_id, "device_id": "dlna:xiaoai-7972", **body},
+                    )
+                    wire_cmd = ws.receive_json()
+                    for key, val in expected.items():
+                        assert wire_cmd[key] == val
+                    ws.send_json(
+                        {"type": "command_ack", "command_id": wire_cmd["command_id"], "ok": True}
+                    )
+                    assert fut.result(timeout=5).status_code == 200
+
+            ws.send_json(
+                {
+                    "type": "playback_state_update",
+                    "device_id": "dlna:xiaoai-7972",
+                    "state": "playing",
+                    "track_id": shared_track["id"],
+                    "position_ms": 4200,
+                    "duration_ms": shared_track["duration_ms"],
+                    "volume": 20,
+                    "muted": False,
+                }
+            )
+            updated = alice.get("/api/v1/cast/devices").json()
+            state_entry = updated["states"][f"{node_id}:dlna:xiaoai-7972"]
+            assert state_entry["state"] == "playing"
+            assert state_entry["volume"] == 20
+            assert state_entry["position_ms"] == 4200
+
+            # Revoking node disconnects the active WebSocket cleanly.
+            assert alice.delete(f"/api/v1/cast/nodes/{node_id}", headers=HEADERS).status_code == 204
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                ws.receive_text()
+            assert exc_info.value.code == 4001
+
+        after_revoke = alice.get("/api/v1/cast/devices").json()
+        assert after_revoke["nodes"] == []
+        assert after_revoke["devices"] == []
+        assert after_revoke["states"] == {}
+
+
+def test_events_sse_isolation_heartbeat_and_cleanup(settings, authenticated_client):
+    seed_test_music_library(settings, default_access=True, with_source=True)
+    with authenticated_client(settings) as admin:
+        lib_id = admin.get("/api/v1/libraries").json()[0]["id"]
+        alice = _create_member_client(admin, "alice", [lib_id])
+        admin.app.state.cast_hub.events.heartbeat_seconds = 0.05
+        hub = admin.app.state.cast_hub
+
+        async def exercise_sse():
+            alice_cookie = _cookie_header(alice)
+            admin_cookie = _cookie_header(admin)
+
+            async def open_events(cookie: bytes):
+                scope = {
+                    "type": "http",
+                    "asgi": {"version": "3.0"},
+                    "http_version": "1.1",
+                    "method": "GET",
+                    "scheme": "http",
+                    "path": "/api/v1/events",
+                    "raw_path": b"/api/v1/events",
+                    "query_string": b"",
+                    "headers": [(b"host", b"testserver"), (b"cookie", cookie)],
+                    "client": ("127.0.0.1", 12345),
+                    "server": ("testserver", 80),
+                    "state": {},
+                }
+                started = asyncio.Queue()
+                chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
+                disconnect_event = asyncio.Event()
+
+                async def receive():
+                    await disconnect_event.wait()
+                    return {"type": "http.disconnect"}
+
+                async def send(message):
+                    if message["type"] == "http.response.start":
+                        await started.put(message)
+                    elif message["type"] == "http.response.body":
+                        body = message.get("body", b"")
+                        if body:
+                            await chunks.put(body)
+                        if not message.get("more_body", False):
+                            await chunks.put(None)
+
+                task = asyncio.create_task(admin.app(scope, receive, send))
+                start_msg = await asyncio.wait_for(started.get(), timeout=2.0)
+                return start_msg, chunks, disconnect_event, task
+
+            start_a, chunks_a, stop_a, task_a = await open_events(alice_cookie)
+            start_b, chunks_b, stop_b, task_b = await open_events(admin_cookie)
+            try:
+                assert start_a["status"] == 200
+                hdrs_a = {k.lower(): v for k, v in start_a["headers"]}
+                assert b"text/event-stream" in hdrs_a[b"content-type"]
+                assert b"no-store" in hdrs_a[b"cache-control"]
+                assert hdrs_a[b"x-accel-buffering"] == b"no"
+
+                # Idle heartbeat `: ping\n\n`
+                hb_chunk = await asyncio.wait_for(chunks_a.get(), timeout=1.0)
+                assert hb_chunk == b": ping\n\n"
+
+                # Drain any queued heartbeat on admin before publishing to alice only.
+                while not chunks_b.empty():
+                    chunks_b.get_nowait()
+
+                hub.events.publish(
+                    "admin", "cast.devices", {"nodes": [], "devices": [], "states": {}}
+                )
+                # Publish cast.state exclusively to alice's user_id.
+                with hub.database.connect(scoped=False) as db:
+                    alice_id = db.execute("SELECT id FROM users WHERE username='alice'").fetchone()[
+                        0
+                    ]
+                hub.events.publish(
+                    alice_id,
+                    "cast.state",
+                    {"device_id": "dlna:xiaoai", "state": "playing", "volume": 20},
+                )
+
+                got_state = b""
+                for _ in range(5):
+                    part = await asyncio.wait_for(chunks_a.get(), timeout=1.0)
+                    if part and b"event: cast.state" in part:
+                        got_state = part
+                        break
+                assert b"event: cast.state" in got_state
+                assert json.loads(got_state.decode().split("data: ", 1)[1])["volume"] == 20
+
+                # Admin's stream should see its own cast.devices event, never Alice's cast.state.
+                admin_seen = b""
+                for _ in range(5):
+                    part = await asyncio.wait_for(chunks_b.get(), timeout=1.0)
+                    if part and b"event: " in part:
+                        admin_seen += part
+                        if b"event: cast.devices" in admin_seen:
+                            break
+                assert b"cast.state" not in admin_seen
+            finally:
+                stop_a.set()
+                stop_b.set()
+                hub.events.close_all()
+                await asyncio.wait_for(task_a, timeout=2.0)
+                await asyncio.wait_for(task_b, timeout=2.0)
+                assert hub.events._subscribers == {}
+
+        asyncio.run(exercise_sse())

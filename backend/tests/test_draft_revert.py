@@ -21,7 +21,6 @@ from test_source_plugins import package
 
 from wildstring.agent_platform import AgentPlatform
 from wildstring.agent_schema import migrate_draft_revert
-from wildstring.database import SCHEMA_VERSION
 from wildstring.library.artwork import CoverSelections
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
 from wildstring.library.lyric_edits import LyricsEditor, LyricsUpdate
@@ -78,7 +77,7 @@ def test_schema_70_to_71_migration_idempotent(tmp_path):
         )
         migrate_draft_revert(conn)
         migrate_draft_revert(conn)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 71
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 71
         cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_drafts)")}
         assert {"revert_values", "reverted_at"} <= cols
 
