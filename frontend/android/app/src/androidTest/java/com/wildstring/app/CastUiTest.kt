@@ -1,0 +1,455 @@
+package com.wildstring.app
+
+import android.content.ComponentName
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.SystemClock
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.Gson
+import com.google.gson.JsonParser
+import com.wildstring.app.data.CastCapabilities
+import com.wildstring.app.data.CastCommandRequest
+import com.wildstring.app.data.CastDevice
+import com.wildstring.app.data.CastNode
+import com.wildstring.app.data.CastPlaybackState
+import com.wildstring.app.data.CastSnapshot
+import com.wildstring.app.playback.PlaybackService
+import com.wildstring.app.ui.MusicViewModel
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CastUiTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    private val gson = Gson()
+
+    private fun captureScreenshot(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val output = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let(::File)
+            ?: File(
+                checkNotNull(instrumentation.targetContext.getExternalFilesDir(null)),
+                "cast-shots",
+            )
+        output.mkdirs()
+        compose.waitForIdle()
+        instrumentation.uiAutomation.waitForIdle(300, 3_000)
+        SystemClock.sleep(200)
+        instrumentation.uiAutomation.takeScreenshot()?.let { image ->
+            File(output, name).outputStream().use { stream ->
+                image.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            }
+            image.recycle()
+        }
+    }
+
+    @Test
+    fun bridgeCastOutputAndNodeManagementWorkEndToEnd() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        compose.runOnIdle {
+            vm.settings.playbackStyle("cover")
+            vm.settings.appearance("dark")
+            vm.settings.orientation("sensor")
+            vm.cast.selectLocal()
+            if (vm.state.value.connected || vm.repository.session.endpoint != null) {
+                vm.repository.session.invalidate()
+                vm.controller?.stop()
+                vm.controller?.clearMediaItems()
+            }
+        }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(uiString(R.string.server_address)).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
+        val coverBitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(24, 90, 210))
+            val canvas = Canvas(this)
+            val paint = Paint().apply { isAntiAlias = true; color = Color.rgb(245, 220, 160) }
+            canvas.drawCircle(36f, 24f, 14f, paint)
+        }
+        val cover = ByteArrayOutputStream().also { coverBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        coverBitmap.recycle()
+
+        val initialNode = CastNode(
+            id = "node-1",
+            name = "客厅路由",
+            tokenPrefix = "wsc_live",
+            online = true,
+            lanIp = "192.168.21.1",
+            version = "0.1.0",
+            protocols = listOf("dlna", "airplay2"),
+            capabilities = listOf("play_queue", "seek", "pause", "set_volume", "mute"),
+        )
+        val nodes = CopyOnWriteArrayList(listOf(initialNode))
+        val devices = CopyOnWriteArrayList(
+            listOf(
+                CastDevice(
+                    targetId = "node-1:dlna:uuid-xiaoai-7972",
+                    nodeId = "node-1",
+                    nodeName = "客厅路由",
+                    id = "dlna:uuid-xiaoai-7972",
+                    protocol = "dlna",
+                    name = "小爱音箱-7972",
+                    manufacturer = "Xiaomi",
+                    model = "LX06",
+                    host = "192.168.21.50",
+                    port = 53517,
+                    capabilities = CastCapabilities(
+                        canSeek = true,
+                        canPause = true,
+                        canSetVolume = true,
+                        canMute = true,
+                        canNextUri = false,
+                        codecs = listOf("mp3", "aac", "flac"),
+                    ),
+                ),
+                CastDevice(
+                    targetId = "node-1:airplay2:edifier-s260",
+                    nodeId = "node-1",
+                    nodeName = "客厅路由",
+                    id = "airplay2:edifier-s260",
+                    protocol = "airplay2",
+                    name = "EDIFIER S260",
+                    manufacturer = "EDIFIER",
+                    model = "S260",
+                    host = "192.168.21.123",
+                    port = 7000,
+                    capabilities = CastCapabilities(
+                        canSeek = false,
+                        canPause = true,
+                        canSetVolume = true,
+                        canMute = false,
+                        canNextUri = false,
+                        codecs = listOf("alac", "aac"),
+                    ),
+                ),
+            ),
+        )
+        val states = ConcurrentHashMap<String, CastPlaybackState>()
+        val castCommands = CopyOnWriteArrayList<CastCommandRequest>()
+        val requests = CopyOnWriteArrayList<String>()
+        val nextCommandId = AtomicLong(1L)
+        val trackJson = """{"id":"fixture-track","title":"接口测试歌曲","artists":["接口测试艺人"],"album":"接口测试专辑","duration_ms":12000,"has_cover":true,"loved":false,"format":"mp3","status":"available"}"""
+
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl!!.encodedPath
+                    val method = request.method ?: "GET"
+                    requests += "$method $path"
+                    val authenticated = request.getHeader("Cookie")?.contains("wildstring_session=instrumentation") == true
+                    fun json(body: String, code: Int = 200) = MockResponse()
+                        .setResponseCode(code)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(body)
+
+                    if (path.endsWith("/auth/status")) return json("""{"configured":true,"authenticated":$authenticated}""")
+                    if (path.endsWith("/auth/login")) {
+                        return json("""{"username":"admin"}""")
+                            .setHeader("Set-Cookie", "wildstring_session=instrumentation; Path=/; Max-Age=3600; HttpOnly")
+                    }
+                    if (!authenticated) return json("""{"detail":"authentication_required"}""", 401)
+                    if (path.endsWith("/auth/logout")) {
+                        return MockResponse().setResponseCode(204).setHeader("Set-Cookie", "wildstring_session=; Max-Age=0; Path=/")
+                    }
+                    if (path.endsWith("/stream")) return audioStreamFixture(request, audio, "audio/mpeg", "\"fixture-v1\"")
+                    if (path.endsWith("/cover")) return MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
+                    if (path.endsWith("/lyrics")) return json("""{"kind":"synced","source":"sidecar_lrc","lines":[{"time_ms":0,"text":"来自测试接口的歌词"}]}""")
+                    if (path.endsWith("/listening")) return json("""{"accepted_ms":5000}""")
+                    if (path.endsWith("/albums")) {
+                        return json("""{"items":[{"id":"fixture-album","title":"接口测试专辑","artists":["接口测试艺人"],"track_count":1,"cover_track_id":null}],"total":1,"limit":50,"offset":0}""")
+                    }
+                    if (path.endsWith("/tracks")) return json("""{"items":[$trackJson],"total":1,"limit":50,"offset":0}""")
+                    if (path.endsWith("/fixture-track")) return json(trackJson)
+
+                    if (path.endsWith("/api/v1/cast/nodes")) {
+                        if (method == "GET") {
+                            return json(gson.toJson(mapOf("items" to nodes.toList())))
+                        }
+                        if (method == "POST") {
+                            val bodyText = request.body.readUtf8()
+                            val name = JsonParser.parseString(bodyText).asJsonObject.get("name").asString
+                            val created = CastNode(
+                                id = "node-created-1",
+                                name = name,
+                                tokenPrefix = "wsc_test",
+                                online = false,
+                                protocols = listOf("dlna", "airplay2"),
+                            )
+                            nodes.add(created)
+                            return json(
+                                gson.toJson(
+                                    mapOf(
+                                        "node" to created,
+                                        "token" to "wsc_test_created_token_987654321",
+                                    ),
+                                ),
+                                code = 201,
+                            )
+                        }
+                    }
+                    if (path.contains("/api/v1/cast/nodes/") && method == "DELETE") {
+                        val nodeId = path.substringAfterLast("/")
+                        nodes.removeAll { it.id == nodeId }
+                        devices.removeAll { it.nodeId == nodeId }
+                        return MockResponse().setResponseCode(204)
+                    }
+                    if (path.endsWith("/api/v1/cast/devices")) {
+                        return json(gson.toJson(CastSnapshot(nodes.toList(), devices.toList(), states.toMap())))
+                    }
+                    if (path.endsWith("/api/v1/cast/commands") && method == "POST") {
+                        val cmd = gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        castCommands.add(cmd)
+                        val key = "${cmd.nodeId}:${cmd.deviceId}"
+                        val prev = states[key] ?: CastPlaybackState(
+                            nodeId = cmd.nodeId,
+                            deviceId = cmd.deviceId,
+                            targetId = key,
+                            volume = 25,
+                            muted = false,
+                        )
+                        val next = when (cmd.action) {
+                            "play_queue" -> prev.copy(
+                                state = "playing",
+                                trackId = cmd.trackIds?.firstOrNull() ?: prev.trackId ?: "fixture-track",
+                                positionMs = cmd.positionMs ?: 0L,
+                                durationMs = 12000L,
+                                volume = prev.volume ?: 25,
+                                muted = prev.muted ?: false,
+                            )
+                            "pause" -> prev.copy(state = "paused")
+                            "resume" -> prev.copy(state = "playing")
+                            "stop" -> prev.copy(state = "stopped")
+                            "seek" -> prev.copy(positionMs = cmd.positionMs ?: prev.positionMs)
+                            "set_volume" -> prev.copy(volume = cmd.volume ?: prev.volume)
+                            "set_mute" -> prev.copy(muted = cmd.muted ?: prev.muted)
+                            else -> prev
+                        }
+                        states[key] = next
+                        return json("""{"ok":true,"command_id":${nextCommandId.getAndIncrement()}}""")
+                    }
+                    if (path.endsWith("/api/v1/events")) {
+                        return MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "text/event-stream")
+                            .setBody(": connected\n\n")
+                    }
+                    return MockResponse().setResponseCode(404)
+                }
+            }
+            server.start()
+
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+            try {
+                // 1. Login and start playback of fixture track.
+                compose.onNodeWithText(uiString(R.string.server_address)).performTextReplacement(server.url("/").toString())
+                compose.onAllNodes(hasSetTextAction())[1].performTextReplacement("admin")
+                compose.onAllNodes(hasSetTextAction())[2].performTextInput("test-only-password")
+                compose.activityRule.scenario.onActivity { activity ->
+                    WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                        .hide(WindowInsetsCompat.Type.ime())
+                }
+                compose.onNode(isToggleable()).apply {
+                    if (fetchSemanticsNode().config[SemanticsProperties.ToggleableState] != ToggleableState.On) {
+                        performSemanticsAction(SemanticsActions.OnClick) { it() }
+                    }
+                    assertIsOn()
+                }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText(uiString(R.string.connect_sign_in)) and isEnabled())
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText(uiString(R.string.connect_sign_in))
+                    .performSemanticsAction(SemanticsActions.OnClick) { it() }
+
+                compose.waitUntil(30_000) {
+                    compose.onAllNodesWithText("接口测试专辑").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.runOnIdle { vm.settings.appearance("dark") }
+                compose.onNodeWithText("接口测试专辑").performClick()
+                compose.waitUntil(15_000) {
+                    compose.onAllNodesWithText("接口测试歌曲").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithText("接口测试歌曲").performClick()
+                compose.waitUntil(20_000) { requests.any { it.contains("/stream") } }
+
+                controllerFuture = compose.runOnIdle {
+                    MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java)))
+                        .buildAsync()
+                }
+                val player = controllerFuture.get(15, TimeUnit.SECONDS)
+                compose.waitUntil(20_000) {
+                    compose.runOnIdle { player.playbackState == Player.STATE_READY && player.currentPosition > 250 }
+                }
+                compose.runOnIdle { player.pause() }
+
+                // Wait for Bridge nodes/devices snapshot to populate.
+                compose.waitUntil(15_000) { vm.cast.state.value.hasAvailableTargets }
+
+                // 2. Collapse full player to MiniPlayer and verify MiniPlayer Cast button -> Output sheet.
+                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("mini-player-cast").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("mini-player-cast").assertIsDisplayed().performClick()
+
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("cast-output-sheet").fetchSemanticsNodes().isNotEmpty() ||
+                        compose.onAllNodesWithTag("cast-output-panel").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("cast-option-local").assertIsDisplayed()
+                compose.onNodeWithText("客厅路由").assertIsDisplayed()
+                compose.onNodeWithTag("cast-bridge-device-dlna:uuid-xiaoai-7972").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("cast-bridge-device-airplay2:edifier-s260").performScrollTo().assertIsDisplayed()
+
+                // 3. Select Bridge DLNA device, verify play_queue dispatched and remote volume slider works.
+                compose.onNodeWithTag("cast-bridge-device-dlna:uuid-xiaoai-7972").performClick()
+                compose.waitUntil(10_000) {
+                    castCommands.any { it.action == "play_queue" && it.deviceId == "dlna:uuid-xiaoai-7972" }
+                }
+                compose.onNodeWithTag("cast-volume-readout").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("cast-volume-slider").performScrollTo().performTouchInput {
+                    val y = centerY
+                    down(Offset(width * 0.25f, y))
+                    moveTo(Offset(width * 0.42f, y), delayMillis = 80)
+                    up()
+                }
+                compose.waitUntil(10_000) {
+                    castCommands.any { it.action == "set_volume" }
+                }
+                captureScreenshot("cast-phone-dark-output-sheet.png")
+
+                // Capture Light theme sheet as well.
+                compose.runOnIdle { vm.settings.appearance("light") }
+                captureScreenshot("cast-phone-light-output-sheet.png")
+
+                // 4. Close sheet, verify MiniPlayer cast subtitle and Full Player cast chip.
+                compose.onNodeWithTag("cast-sheet-close").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("mini-player-cast-status", useUnmergedTree = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("mini-player-cast-status", useUnmergedTree = true)
+                    .assertTextContains("小爱音箱-7972", substring = true)
+
+                compose.onNodeWithTag("mini-player-open").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("player-cast-chip").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("player-cast-chip").assertIsDisplayed()
+                captureScreenshot("cast-phone-light-player.png")
+
+                // Return playback output to Local Device.
+                compose.onNodeWithTag("player-cast-chip").performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("cast-option-local").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("cast-option-local").performScrollTo().performClick()
+                compose.waitUntil(10_000) {
+                    !vm.cast.state.value.isCasting && castCommands.any { it.action == "stop" }
+                }
+                compose.onNodeWithTag("cast-sheet-close").performClick()
+
+                // 5. Open Settings -> Playback -> Cast Nodes, create & revoke a node, capture screenshots.
+                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasContentDescription(uiString(R.string.settings_title)))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
+                compose.onNodeWithTag("setting-category-playback").performScrollTo().performClick()
+                compose.onNodeWithTag("setting-cast-nodes").performScrollTo().performClick()
+
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("cast-nodes-dialog").fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithTag("cast-node-row-客厅路由").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("cast-node-name-input").performTextReplacement("书房路由")
+                compose.onNodeWithTag("cast-node-create-button").performClick()
+
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("cast-token-reveal").fetchSemanticsNodes().isNotEmpty() &&
+                        compose.onAllNodesWithTag("cast-node-row-书房路由").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("cast-created-token", useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithTag("cast-pair-command", useUnmergedTree = true).assertIsDisplayed()
+
+                compose.runOnIdle { vm.settings.appearance("dark") }
+                captureScreenshot("cast-phone-dark-settings-nodes.png")
+
+                compose.runOnIdle { vm.settings.appearance("light") }
+                captureScreenshot("cast-phone-light-settings-nodes.png")
+
+                // Revoke created node cleanly.
+                compose.onAllNodesWithText(uiString(R.string.cast_revoke_node)).onLast().performScrollTo().performClick()
+                compose.onNodeWithText(uiString(R.string.cast_confirm_revoke)).performScrollTo().performClick()
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("cast-node-row-书房路由").fetchSemanticsNodes().isEmpty()
+                }
+                assertFalse(nodes.any { it.name == "书房路由" })
+                assertTrue(vm.cast.state.value.nodes.none { it.name == "书房路由" })
+            } finally {
+                compose.runOnIdle {
+                    vm.cast.selectLocal()
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                    vm.controller?.stop()
+                    vm.controller?.clearMediaItems()
+                }
+                controllerFuture?.let { future ->
+                    runCatching { compose.runOnIdle { MediaController.releaseFuture(future) } }
+                }
+            }
+        }
+    }
+}

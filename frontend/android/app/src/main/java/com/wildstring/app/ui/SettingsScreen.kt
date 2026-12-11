@@ -81,6 +81,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     var diagnostics by remember(settingsOwner) { mutableStateOf(false) }
     var crashReports by remember(settingsOwner) { mutableStateOf(false) }
     var downloadTasks by remember(settingsOwner) { mutableStateOf(false) }
+    var castNodesOpen by remember(settingsOwner) { mutableStateOf(false) }
     var feature by remember(settingsOwner) { mutableStateOf<String?>(null) }
     var podcastPlayback by remember(settingsOwner) { mutableStateOf<com.wildstring.app.data.PodcastPlaybackSettings?>(null) }
     var savingPodcastPlayback by remember(settingsOwner) { mutableStateOf(false) }
@@ -182,6 +183,21 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             else -> R.string.handoff_hint
                         })
                         SettingsAction(stringResource(R.string.settings_music_handoff), Icons.Default.Devices, subtitle = syncSubtitle) { feature = "devices" }
+                    }
+                    SettingsGroup(stringResource(R.string.cast_settings_group)) {
+                        val castState by vm.cast.state.collectAsStateWithLifecycle()
+                        val onlineCount = castState.nodes.count { it.online }
+                        val castSubtitle = when {
+                            onlineCount > 0 -> stringResource(R.string.cast_settings_summary_online, onlineCount)
+                            castState.nodes.isNotEmpty() -> stringResource(R.string.cast_settings_summary_offline, castState.nodes.size)
+                            else -> stringResource(R.string.cast_settings_summary_empty)
+                        }
+                        SettingsAction(
+                            title = stringResource(R.string.cast_settings_heading),
+                            icon = Icons.Default.Cast,
+                            subtitle = castSubtitle,
+                            tag = "cast-nodes",
+                        ) { castNodesOpen = true }
                     }
                 }
                 SettingsSection.Podcast -> {
@@ -354,6 +370,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     if (diagnostics) PlaybackDiagnosticsDialog(vm) { diagnostics = false }
     if (crashReports) CrashReportsDialog { crashReports = false }
     if (downloadTasks) PodcastDownloadQueueDialog(vm = vm, onDismiss = { downloadTasks = false })
+    if (castNodesOpen) CastNodesDialog(vm) { castNodesOpen = false }
     feature?.let { route -> FeatureDialog(vm, route) { feature = null } }
     if (logout) AlertDialog(onDismissRequest = { logout = false }, title = { Text(stringResource(R.string.logout_title)) }, text = { Text(stringResource(R.string.logout_message)) }, confirmButton = { TextButton({ logout = false; back(); vm.logout() }, destructive = true) { Text(stringResource(R.string.logout)) } }, dismissButton = { TextButton({ logout = false }) { Text(stringResource(R.string.cancel)) } })
     if (profile) ProfileDialog(vm) { profile = false }

@@ -1,0 +1,605 @@
+package com.wildstring.app
+
+import com.wildstring.app.cast.DidlMetadata
+import com.wildstring.app.cast.DirectDlnaController
+import com.wildstring.app.cast.DirectDlnaDiscovery
+import com.wildstring.app.cast.DlnaDevice
+import com.wildstring.app.cast.DlnaSoapFaultException
+import com.wildstring.app.cast.LocalMediaProxy
+import com.wildstring.app.cast.ProxySource
+import com.wildstring.app.cast.ST_AV_TRANSPORT
+import com.wildstring.app.cast.ST_MEDIA_RENDERER
+import com.wildstring.app.cast.TransportState
+import com.wildstring.app.cast.UpnpSoapClient
+import com.wildstring.app.cast.buildDidlLite
+import com.wildstring.app.cast.createDirectDlnaHttpClient
+import com.wildstring.app.cast.deduplicateDirectDevices
+import com.wildstring.app.cast.dlnaFeaturesForMime
+import com.wildstring.app.cast.escapeXml
+import com.wildstring.app.cast.formatUpnpDuration
+import com.wildstring.app.cast.normalizedDlnaDeviceId
+import com.wildstring.app.cast.parseProtocolInfoCodecs
+import com.wildstring.app.cast.parseUpnpDuration
+import com.wildstring.app.data.CastCapabilities
+import com.wildstring.app.data.CastDevice
+import com.wildstring.app.data.CastNode
+import com.wildstring.app.data.Track
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class CastEngineTest {
+
+    @Test
+    fun ssdpPacketAndResponseParsing() {
+        val msearch = DirectDlnaDiscovery.buildMsearchPacket(ST_MEDIA_RENDERER, mxSecs = 3)
+        assertTrue(msearch.startsWith("M-SEARCH * HTTP/1.1\r\n"))
+        assertTrue(msearch.contains("HOST: 239.255.255.250:1900\r\n"))
+        assertTrue(msearch.contains("MAN: \"ssdp:discover\"\r\n"))
+        assertTrue(msearch.contains("MX: 3\r\n"))
+        assertTrue(msearch.contains("ST: $ST_MEDIA_RENDERER\r\n"))
+        assertTrue(msearch.endsWith("\r\n\r\n"))
+
+        val valid = (
+            "HTTP/1.1 200 OK\r\n" +
+                "CACHE-CONTROL: max-age=1800\r\n" +
+                "LOCATION: http://192.168.21.138:9999/description.xml\r\n" +
+                "ST: $ST_MEDIA_RENDERER\r\n" +
+                "USN: uuid:xiaoai-7972::upnp:rootdevice\r\n" +
+                "SERVER: Linux/3.14 UPnP/1.0 Mi/1.0\r\n\r\n"
+            )
+        val parsed = DirectDlnaDiscovery.parseSsdpResponse(valid, "192.168.21.138")
+        assertNotNull(parsed)
+        assertEquals("http://192.168.21.138:9999/description.xml", parsed!!.location)
+        assertEquals("uuid:xiaoai-7972::upnp:rootdevice", parsed.usn)
+        assertEquals("192.168.21.138", parsed.sourceIp)
+
+        val notify = (
+            "NOTIFY * HTTP/1.1\r\n" +
+                "Location: https://192.168.21.55:8443/dev.xml\r\n" +
+                "NT: $ST_AV_TRANSPORT\r\n\r\n"
+            )
+        val parsedNotify = DirectDlnaDiscovery.parseSsdpResponse(notify, "192.168.21.55")
+        assertNotNull(parsedNotify)
+        assertEquals(ST_AV_TRANSPORT, parsedNotify!!.st)
+
+        val invalidScheme = "HTTP/1.1 200 OK\r\nLOCATION: file:///etc/passwd\r\n\r\n"
+        assertNull(DirectDlnaDiscovery.parseSsdpResponse(invalidScheme, "127.0.0.1"))
+    }
+
+    @Test
+    fun deviceDescriptionNestedXmlAndCodecs() {
+        val xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <root xmlns="urn:schemas-upnp-org:device-1-0">
+              <URLBase>http://192.168.21.138:9999</URLBase>
+              <device>
+                <deviceType>urn:schemas-upnp-org:device:Basic:1</deviceType>
+                <friendlyName>Outer Hub</friendlyName>
+                <UDN>uuid:outer-hub</UDN>
+                <deviceList>
+                  <device>
+                    <deviceType>$ST_MEDIA_RENDERER</deviceType>
+                    <friendlyName>小爱音箱-7972</friendlyName>
+                    <manufacturer>Mi, Inc.</manufacturer>
+                    <modelName>L09A</modelName>
+                    <modelDescription>XiaoAi Smart Speaker</modelDescription>
+                    <UDN>uuid:xiaoai-udn-7972</UDN>
+                    <serviceList>
+                      <service>
+                        <serviceType>$ST_AV_TRANSPORT</serviceType>
+                        <controlURL>AVTransport/control</controlURL>
+                      </service>
+                      <service>
+                        <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
+                        <controlURL>/RenderingControl/control</controlURL>
+                      </service>
+                      <service>
+                        <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
+                        <controlURL>/ConnectionManager/control</controlURL>
+                      </service>
+                    </serviceList>
+                  </device>
+                </deviceList>
+              </device>
+            </root>
+        """.trimIndent()
+
+        val dev = DirectDlnaDiscovery.parseDeviceDescription("http://192.168.21.138:9999/desc.xml", xml)
+        assertEquals("uuid:xiaoai-udn-7972", dev.udn)
+        assertEquals("dlna:xiaoai-udn-7972", dev.normalizedId)
+        assertEquals("小爱音箱-7972", dev.friendlyName)
+        assertEquals("L09A", dev.modelName)
+        assertEquals("192.168.21.138", dev.host)
+        assertEquals(9999, dev.port)
+        assertEquals("http://192.168.21.138:9999/AVTransport/control", dev.avTransportControlUrl)
+        assertEquals("http://192.168.21.138:9999/RenderingControl/control", dev.renderingControlUrl)
+        assertEquals("http://192.168.21.138:9999/ConnectionManager/control", dev.connectionManagerUrl)
+        assertTrue(dev.canSetVolume)
+        assertTrue(dev.canMute)
+
+        val codecs = parseProtocolInfoCodecs(
+            "http-get:*:audio/mpeg:*,http-get:*:audio/flac:DLNA.ORG_OP=01,http-get:*:audio/mp4:*,http-get:*:audio/L16:*",
+        )
+        assertEquals(listOf("aac", "flac", "lpcm", "mp3", "wav"), codecs)
+    }
+
+    @Test
+    fun didlLiteAndDurationHelpers() {
+        assertEquals("A &amp; B &lt;1&gt; &quot;hi&quot; &apos;x&apos;", escapeXml("A & B <1> \"hi\" 'x'"))
+        assertEquals("0:03:25", formatUpnpDuration(205_000L))
+        assertEquals("1:01:05", formatUpnpDuration(3_665_000L))
+        assertEquals(205_000L, parseUpnpDuration("0:03:25.42"))
+        assertNull(parseUpnpDuration("NOT_IMPLEMENTED"))
+        assertTrue(dlnaFeaturesForMime("audio/mpeg").contains("DLNA.ORG_PN=MP3"))
+        assertTrue(dlnaFeaturesForMime("audio/mp4").contains("DLNA.ORG_PN=AAC_ISO_320"))
+
+        val didl = buildDidlLite(
+            DidlMetadata(
+                id = "t1",
+                title = "晴天 & Snow",
+                artist = "周杰伦",
+                album = "叶惠美",
+                durationMs = 269_000L,
+                mimeType = "audio/flac",
+                streamUrl = "http://192.168.21.2:41000/stream/tok?a=1&b=2",
+                coverUrl = "http://192.168.21.2:41000/cover/tok",
+            ),
+        )
+        assertTrue(didl.contains("<dc:title>晴天 &amp; Snow</dc:title>"))
+        assertTrue(didl.contains("<dc:creator>周杰伦</dc:creator>"))
+        assertTrue(didl.contains("<upnp:albumArtURI>http://192.168.21.2:41000/cover/tok</upnp:albumArtURI>"))
+        assertTrue(didl.contains("duration=\"0:04:29\""))
+        assertTrue(didl.contains("http-get:*:audio/flac:"))
+        assertTrue(didl.contains("a=1&amp;b=2"))
+    }
+
+    @Test
+    fun soapClientRoundTripAndFault() {
+        val server = MockWebServer()
+        val client = createDirectDlnaHttpClient()
+        try {
+            server.start()
+            val controlUrl = server.url("/AVTransport/control").toString()
+            val rcUrl = server.url("/RenderingControl/control").toString()
+            val soap = UpnpSoapClient(client)
+
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                      <s:Body><u:SetAVTransportURIResponse xmlns:u="$ST_AV_TRANSPORT"/></s:Body>
+                    </s:Envelope>
+                    """.trimIndent(),
+                ),
+            )
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                      <s:Body><u:PlayResponse xmlns:u="$ST_AV_TRANSPORT"/></s:Body>
+                    </s:Envelope>
+                    """.trimIndent(),
+                ),
+            )
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                      <s:Body>
+                        <u:GetTransportInfoResponse xmlns:u="$ST_AV_TRANSPORT">
+                          <CurrentTransportState>PLAYING</CurrentTransportState>
+                          <CurrentTransportStatus>OK</CurrentTransportStatus>
+                          <CurrentSpeed>1</CurrentSpeed>
+                        </u:GetTransportInfoResponse>
+                      </s:Body>
+                    </s:Envelope>
+                    """.trimIndent(),
+                ),
+            )
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                      <s:Body>
+                        <u:GetPositionInfoResponse xmlns:u="$ST_AV_TRANSPORT">
+                          <Track>1</Track>
+                          <TrackDuration>0:03:20</TrackDuration>
+                          <RelTime>0:00:45</RelTime>
+                          <TrackURI>http://192.168.21.5:8080/stream/abc</TrackURI>
+                        </u:GetPositionInfoResponse>
+                      </s:Body>
+                    </s:Envelope>
+                    """.trimIndent(),
+                ),
+            )
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                      <s:Body>
+                        <u:SetVolumeResponse xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"/>
+                      </s:Body>
+                    </s:Envelope>
+                    """.trimIndent(),
+                ),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(500).setBody(
+                    """
+                    <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                      <s:Body>
+                        <s:Fault>
+                          <faultcode>s:Client</faultcode>
+                          <faultstring>UPnPError</faultstring>
+                          <detail>
+                            <UPnPError xmlns="urn:schemas-upnp-org:control-1-0">
+                              <errorCode>501</errorCode>
+                              <errorDescription>Action Failed</errorDescription>
+                            </UPnPError>
+                          </detail>
+                        </s:Fault>
+                      </s:Body>
+                    </s:Envelope>
+                    """.trimIndent(),
+                ),
+            )
+
+            soap.setAvTransportUri(
+                controlUrl,
+                DidlMetadata("t1", "Song", "Artist", "Album", 200_000L, "audio/mpeg", "http://192.168.21.5:8080/stream/abc"),
+            )
+            val setUriReq = server.takeRequest()
+            assertEquals("\"$ST_AV_TRANSPORT#SetAVTransportURI\"", setUriReq.getHeader("SOAPACTION"))
+            assertTrue(setUriReq.body.readUtf8().contains("&lt;DIDL-Lite"))
+
+            soap.play(controlUrl)
+            assertEquals("\"$ST_AV_TRANSPORT#Play\"", server.takeRequest().getHeader("SOAPACTION"))
+
+            val info = soap.getTransportInfo(controlUrl)
+            assertEquals(TransportState.PLAYING, info.state)
+            server.takeRequest()
+
+            val pos = soap.getPositionInfo(controlUrl)
+            assertEquals(45_000L, pos.relTimeMs)
+            assertEquals(200_000L, pos.durationMs)
+            server.takeRequest()
+
+            soap.setVolume(rcUrl, 20)
+            val volBody = server.takeRequest().body.readUtf8()
+            assertTrue(volBody.contains("<DesiredVolume>20</DesiredVolume>"))
+
+            try {
+                soap.pause(controlUrl)
+                fail("Expected DlnaSoapFaultException")
+            } catch (fault: DlnaSoapFaultException) {
+                assertEquals("501", fault.code)
+                assertEquals("Action Failed", fault.description)
+            }
+        } finally {
+            server.shutdown()
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun directControllerXiaoAiThreeQuirks() = runBlocking {
+        val server = MockWebServer()
+        val client = createDirectDlnaHttpClient()
+        val proxy = LocalMediaProxy()
+        val actions = CopyOnWriteArrayList<Pair<String, String>>()
+        val transportState = java.util.concurrent.atomic.AtomicReference("PLAYING")
+        val relTime = java.util.concurrent.atomic.AtomicReference("0:00:05")
+        val trackDuration = java.util.concurrent.atomic.AtomicReference("0:03:00")
+        val nextUriRequests = java.util.concurrent.atomic.AtomicInteger(0)
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val action = request.getHeader("SOAPACTION").orEmpty().substringAfter('#').trimEnd('"')
+                val body = request.body.readUtf8()
+                actions.add(action to body)
+                return when (action) {
+                    "SetNextAVTransportURI" -> {
+                        nextUriRequests.incrementAndGet()
+                        MockResponse().setResponseCode(500).setBody(
+                            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><s:Fault><detail><UPnPError><errorCode>501</errorCode><errorDescription>Unsupported</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>",
+                        )
+                    }
+                    "Pause" -> {
+                        // XiaoAi speaker quirk: Pause causes TransportState=STOPPED rather than PAUSED_PLAYBACK.
+                        transportState.set("STOPPED")
+                        MockResponse().setBody("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:PauseResponse xmlns:u=\"$ST_AV_TRANSPORT\"/></s:Body></s:Envelope>")
+                    }
+                    "Play" -> {
+                        transportState.set("PLAYING")
+                        MockResponse().setBody("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:PlayResponse xmlns:u=\"$ST_AV_TRANSPORT\"/></s:Body></s:Envelope>")
+                    }
+                    "GetTransportInfo" -> MockResponse().setBody(
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetTransportInfoResponse xmlns:u=\"$ST_AV_TRANSPORT\"><CurrentTransportState>${transportState.get()}</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed></u:GetTransportInfoResponse></s:Body></s:Envelope>",
+                    )
+                    "GetPositionInfo" -> MockResponse().setBody(
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetPositionInfoResponse xmlns:u=\"$ST_AV_TRANSPORT\"><Track>1</Track><TrackDuration>${trackDuration.get()}</TrackDuration><RelTime>${relTime.get()}</RelTime><TrackURI>http://127.0.0.1/stream</TrackURI></u:GetPositionInfoResponse></s:Body></s:Envelope>",
+                    )
+                    "GetVolume" -> MockResponse().setBody(
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetVolumeResponse xmlns:u=\"urn:schemas-upnp-org:service:RenderingControl:1\"><CurrentVolume>20</CurrentVolume></u:GetVolumeResponse></s:Body></s:Envelope>",
+                    )
+                    "GetMute" -> MockResponse().setBody(
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetMuteResponse xmlns:u=\"urn:schemas-upnp-org:service:RenderingControl:1\"><CurrentMute>0</CurrentMute></u:GetMuteResponse></s:Body></s:Envelope>",
+                    )
+                    else -> MockResponse().setBody(
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:${action}Response xmlns:u=\"$ST_AV_TRANSPORT\"/></s:Body></s:Envelope>",
+                    )
+                }
+            }
+        }
+
+        try {
+            server.start()
+            val controlUrl = server.url("/AVTransport/control").toString()
+            val rcUrl = server.url("/RenderingControl/control").toString()
+            val device = DlnaDevice(
+                udn = "uuid:xiaoai-quirk-test",
+                normalizedId = "dlna:xiaoai-quirk-test",
+                friendlyName = "小爱音箱-7972",
+                manufacturer = "Mi",
+                modelName = "L09A",
+                modelDescription = "",
+                location = server.url("/desc.xml").toString(),
+                host = "127.0.0.1",
+                port = server.port,
+                avTransportControlUrl = controlUrl,
+                renderingControlUrl = rcUrl,
+                connectionManagerUrl = null,
+            )
+            val tmpFile = File.createTempFile("wildstring-cast-test", ".mp3").apply {
+                writeBytes(ByteArray(128))
+                deleteOnExit()
+            }
+            val tracks = listOf(
+                Track("t1", "Track 1", listOf("Artist"), "Album", 180_000L, format = "mp3"),
+                Track("t2", "Track 2", listOf("Artist"), "Album", 180_000L, format = "mp3"),
+                Track("t3", "Track 3", listOf("Artist"), "Album", 180_000L, format = "mp3"),
+            )
+            val factory = { _: Track, _: DlnaDevice ->
+                ProxySource.LocalFile(tmpFile, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
+            }
+            val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
+
+            // Play track 0 -> SetNextAVTransportURI fails with 501 and enters backoff set.
+            val started = controller.playQueue(device, tracks, startIndex = 0, sourceFactory = factory)
+            assertEquals("playing", started.state)
+            assertEquals("t1", started.trackId)
+            assertTrue(controller.isNextUriUnsupported(device.normalizedId))
+            assertEquals(1, nextUriRequests.get())
+
+            // Quirk 1: Pause -> speaker reports STOPPED, controller must keep state="paused" and not skip to track 2.
+            val paused = controller.pause(device)
+            assertEquals("paused", paused.state)
+            val polledPaused = controller.pollOnce(device, factory)
+            assertNotNull(polledPaused)
+            assertEquals("paused", polledPaused!!.state)
+            assertEquals("t1", polledPaused.trackId)
+
+            // Resume -> simulate playback near end then loop wraparound back to 0:00:01 -> must advance to t2.
+            controller.resume(device)
+            relTime.set("0:02:58")
+            val nearEnd = controller.pollOnce(device, factory)
+            assertEquals("playing", nearEnd!!.state)
+            assertEquals(178_000L, nearEnd.positionMs)
+
+            relTime.set("0:00:01")
+            val wrappedToTrack2 = controller.pollOnce(device, factory)
+            assertNotNull(wrappedToTrack2)
+            assertEquals("t2", wrappedToTrack2!!.trackId)
+            assertEquals("playing", wrappedToTrack2.state)
+
+            // Quirk 3 verification: advancing to Track 2 must NOT call SetNextAVTransportURI again for Track 3.
+            assertEquals(1, nextUriRequests.get())
+
+            // Advance to last track t3, simulate wraparound EOF -> must call Stop cleanly.
+            val skippedToEnd = controller.next(device, factory)
+            assertEquals("t3", skippedToEnd.trackId)
+            assertEquals(1, nextUriRequests.get())
+
+            relTime.set("0:02:59")
+            controller.pollOnce(device, factory)
+            relTime.set("0:00:01")
+            val stoppedAtQueueEnd = controller.pollOnce(device, factory)
+            assertNotNull(stoppedAtQueueEnd)
+            assertEquals("stopped", stoppedAtQueueEnd!!.state)
+            assertTrue(actions.any { it.first == "Stop" })
+        } finally {
+            proxy.stop()
+            server.shutdown()
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun localMediaProxyRangeAndUpstreamCookieIsolation() {
+        val proxy = LocalMediaProxy()
+        val upstreamServer = MockWebServer()
+        val upstreamSeenCookie = java.util.concurrent.atomic.AtomicReference<String?>()
+        val upstreamSeenRange = java.util.concurrent.atomic.AtomicReference<String?>()
+
+        val payload = ByteArray(100) { idx -> idx.toByte() }
+        upstreamServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                upstreamSeenCookie.set(request.getHeader("Cookie"))
+                upstreamSeenRange.set(request.getHeader("Range"))
+                val rangeHeader = request.getHeader("Range")
+                if (rangeHeader == "bytes=10-29") {
+                    val slice = payload.copyOfRange(10, 30)
+                    val body = okio.Buffer().write(slice)
+                    val resp = MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Type", "audio/flac")
+                        .setHeader("Content-Range", "bytes 10-29/100")
+                        .setHeader("Set-Cookie", "wildstring_session=secret-upstream-cookie")
+                    return if (request.method == "HEAD") resp.setHeader("Content-Length", "20") else resp.setBody(body)
+                }
+                val resp = MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "audio/flac")
+                    .setHeader("Set-Cookie", "wildstring_session=secret-upstream-cookie")
+                return if (request.method == "HEAD") resp.setHeader("Content-Length", "100") else resp.setBody(okio.Buffer().write(payload))
+            }
+        }
+
+        val upstreamClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                chain.proceed(
+                    chain.request().newBuilder()
+                        .header("Cookie", "wildstring_session=secret-upstream-cookie")
+                        .build(),
+                )
+            }
+            .build()
+        val speakerClient = createDirectDlnaHttpClient()
+
+        try {
+            proxy.start()
+            upstreamServer.start()
+
+            val localFile = File.createTempFile("proxy-local", ".mp3").apply {
+                writeBytes(payload)
+                deleteOnExit()
+            }
+            val fileToken = proxy.register(
+                ProxySource.LocalFile(localFile, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg")),
+            )
+
+            // HEAD + Range 206 on LocalFile.
+            speakerClient.newCall(Request.Builder().url(proxy.streamUrl("127.0.0.1", fileToken)).head().build()).execute().use { headResp ->
+                assertEquals(200, headResp.code)
+                assertEquals("100", headResp.header("Content-Length"))
+                assertEquals("bytes", headResp.header("Accept-Ranges"))
+                assertTrue(headResp.header("contentFeatures.dlna.org").orEmpty().contains("DLNA.ORG_PN=MP3"))
+            }
+
+            speakerClient.newCall(
+                Request.Builder().url(proxy.streamUrl("127.0.0.1", fileToken)).header("Range", "bytes=10-29").get().build(),
+            ).execute().use { rangeResp ->
+                assertEquals(206, rangeResp.code)
+                assertEquals("bytes 10-29/100", rangeResp.header("Content-Range"))
+                val got = rangeResp.body!!.bytes()
+                assertEquals(20, got.size)
+                assertEquals(10.toByte(), got[0])
+                assertEquals(29.toByte(), got[19])
+            }
+
+            // UpstreamTrack must send auth Cookie upstream while stripping cookies from LAN speaker response.
+            val upstreamToken = proxy.register(
+                ProxySource.UpstreamTrack(
+                    streamUrl = upstreamServer.url("/api/v1/tracks/t1/stream").toString(),
+                    coverUrl = null,
+                    mimeType = "audio/flac",
+                    dlnaFeatures = dlnaFeaturesForMime("audio/flac"),
+                    upstreamClient = upstreamClient,
+                ),
+            )
+            speakerClient.newCall(
+                Request.Builder().url(proxy.streamUrl("127.0.0.1", upstreamToken)).header("Range", "bytes=10-29").get().build(),
+            ).execute().use { resp ->
+                assertEquals(206, resp.code)
+                assertEquals("bytes 10-29/100", resp.header("Content-Range"))
+                assertNull(resp.header("Set-Cookie"))
+                assertEquals("wildstring_session=secret-upstream-cookie", upstreamSeenCookie.get())
+                assertEquals("bytes=10-29", upstreamSeenRange.get())
+                val got = resp.body!!.bytes()
+                assertEquals(20, got.size)
+                assertEquals(10.toByte(), got[0])
+            }
+
+            // Revoked token returns 404.
+            proxy.revoke(fileToken)
+            speakerClient.newCall(Request.Builder().url(proxy.streamUrl("127.0.0.1", fileToken)).get().build()).execute().use { resp ->
+                assertEquals(404, resp.code)
+            }
+        } finally {
+            proxy.stop()
+            upstreamServer.shutdown()
+            upstreamClient.dispatcher.executorService.shutdown()
+            upstreamClient.connectionPool.evictAll()
+            speakerClient.dispatcher.executorService.shutdown()
+            speakerClient.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun bridgeDevicesDeduplicateDirectDlnaByUdnWhenOnline() {
+        val xiaoaiLocal = DlnaDevice(
+            udn = "uuid:xiaoai-7972-udn",
+            normalizedId = "dlna:xiaoai-7972-udn",
+            friendlyName = "小爱音箱-7972",
+            manufacturer = "Mi",
+            modelName = "L09A",
+            modelDescription = "",
+            location = "http://192.168.21.138:9999/desc.xml",
+            host = "192.168.21.138",
+            port = 9999,
+            avTransportControlUrl = "http://192.168.21.138:9999/av",
+            renderingControlUrl = null,
+            connectionManagerUrl = null,
+        )
+        val bedroomTvLocal = DlnaDevice(
+            udn = "uuid:bedroom-tv-udn",
+            normalizedId = "dlna:bedroom-tv-udn",
+            friendlyName = "卧室电视",
+            manufacturer = "Sony",
+            modelName = "Bravia",
+            modelDescription = "",
+            location = "http://192.168.21.190:52323/desc.xml",
+            host = "192.168.21.190",
+            port = 52323,
+            avTransportControlUrl = "http://192.168.21.190:52323/av",
+            renderingControlUrl = null,
+            connectionManagerUrl = null,
+        )
+
+        val bridgeNodeOnline = CastNode(id = "node-1", name = "客厅路由", online = true)
+        val bridgeNodeOffline = CastNode(id = "node-1", name = "客厅路由", online = false)
+        val bridgeXiaoai = CastDevice(
+            targetId = "node-1:dlna:xiaoai-7972-udn",
+            nodeId = "node-1",
+            nodeName = "客厅路由",
+            id = "dlna:xiaoai-7972-udn",
+            protocol = "dlna",
+            name = "小爱音箱-7972",
+            host = "192.168.21.138",
+            port = 9999,
+            capabilities = CastCapabilities(),
+        )
+
+        // When bridge node is online, XiaoAi is hidden from directDevices (Bridge wins), TV stays.
+        val dedupOnline = deduplicateDirectDevices(
+            bridgeNodes = listOf(bridgeNodeOnline),
+            bridgeDevices = listOf(bridgeXiaoai),
+            localDevices = listOf(xiaoaiLocal, bedroomTvLocal),
+        )
+        assertEquals(listOf("dlna:bedroom-tv-udn"), dedupOnline.map { it.normalizedId })
+
+        // When bridge node goes offline, XiaoAi reappears in directDevices automatically.
+        val dedupOffline = deduplicateDirectDevices(
+            bridgeNodes = listOf(bridgeNodeOffline),
+            bridgeDevices = listOf(bridgeXiaoai),
+            localDevices = listOf(xiaoaiLocal, bedroomTvLocal),
+        )
+        assertEquals(listOf("dlna:xiaoai-7972-udn", "dlna:bedroom-tv-udn"), dedupOffline.map { it.normalizedId })
+    }
+}
