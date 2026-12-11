@@ -123,7 +123,8 @@ def test_cast_node_crud_sha256_storage_and_user_isolation(settings, authenticate
         # Alice cannot list, view devices of, command, or revoke Admin's node.
         assert alice.get("/api/v1/cast/nodes").json()["items"] == []
         assert alice.get("/api/v1/cast/devices").json()["nodes"] == []
-        assert alice.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS).status_code == 404
+        forbidden_delete = alice.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS)
+        assert forbidden_delete.status_code == 404
         assert (
             alice.post(
                 "/api/v1/cast/commands",
@@ -135,9 +136,11 @@ def test_cast_node_crud_sha256_storage_and_user_isolation(settings, authenticate
 
         # Admin lists and revokes cleanly.
         assert len(admin.get("/api/v1/cast/nodes").json()["items"]) == 1
-        assert admin.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS).status_code == 204
+        revoked = admin.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS)
+        assert revoked.status_code == 204
         assert admin.get("/api/v1/cast/nodes").json()["items"] == []
-        assert admin.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS).status_code == 404
+        missing_delete = admin.delete(f"/api/v1/cast/nodes/{node['id']}", headers=HEADERS)
+        assert missing_delete.status_code == 404
 
 
 def test_cast_node_bearer_token_media_scope_and_revocation(
@@ -231,7 +234,8 @@ def test_cast_node_bearer_token_media_scope_and_revocation(
             ).status_code
             == 401
         )
-        assert alice.delete(f"/api/v1/cast/nodes/{node_id}", headers=HEADERS).status_code == 204
+        revoked_node = alice.delete(f"/api/v1/cast/nodes/{node_id}", headers=HEADERS)
+        assert revoked_node.status_code == 204
         assert (
             anon.get(
                 f"/api/v1/tracks/{shared_track['id']}/stream", headers=bearer_headers
@@ -416,7 +420,8 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
             assert state_entry["position_ms"] == 4200
 
             # Revoking node disconnects the active WebSocket cleanly.
-            assert alice.delete(f"/api/v1/cast/nodes/{node_id}", headers=HEADERS).status_code == 204
+            revoked_ws = alice.delete(f"/api/v1/cast/nodes/{node_id}", headers=HEADERS)
+            assert revoked_ws.status_code == 204
             with pytest.raises(WebSocketDisconnect) as exc_info:
                 ws.receive_text()
             assert exc_info.value.code == 4001
