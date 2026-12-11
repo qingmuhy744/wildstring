@@ -383,6 +383,7 @@ class CastEngineTest {
             val started = controller.playQueue(device, tracks, startIndex = 0, sourceFactory = factory)
             assertEquals("playing", started.state)
             assertEquals("t1", started.trackId)
+            assertEquals(0, started.queueIndex)
             assertTrue(controller.isNextUriUnsupported(device.normalizedId))
             assertEquals(1, nextUriRequests.get())
 
@@ -405,6 +406,7 @@ class CastEngineTest {
             val wrappedToTrack2 = controller.pollOnce(device, factory)
             assertNotNull(wrappedToTrack2)
             assertEquals("t2", wrappedToTrack2!!.trackId)
+            assertEquals(1, wrappedToTrack2.queueIndex)
             assertEquals("playing", wrappedToTrack2.state)
 
             // Quirk 3 verification: advancing to Track 2 must NOT call SetNextAVTransportURI again for Track 3.
@@ -421,6 +423,7 @@ class CastEngineTest {
             val stoppedAtQueueEnd = controller.pollOnce(device, factory)
             assertNotNull(stoppedAtQueueEnd)
             assertEquals("stopped", stoppedAtQueueEnd!!.state)
+            assertNull(stoppedAtQueueEnd.queueIndex)
             assertTrue(actions.any { it.first == "Stop" })
         } finally {
             proxy.stop()

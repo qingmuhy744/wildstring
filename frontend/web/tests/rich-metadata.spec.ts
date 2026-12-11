@@ -560,7 +560,23 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
         json: { kind: url.searchParams.get('kind'), total: 52, groups: [] },
       });
     if (path.endsWith('/albums'))
-      return route.fulfill({ json: { items: [], total: 0, limit, offset } });
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              id: 'source-album',
+              title: '来源专辑',
+              artists: [track.artists[0]],
+              track_count: 1,
+              duration_ms: track.duration_ms,
+              cover_track_id: track.id,
+            },
+          ],
+          total: 1,
+          limit,
+          offset,
+        },
+      });
     const all = [track, ...Array.from({ length: 51 }, (_, n) => ({ ...track, id: `work-${n}` }))];
     return route.fulfill({
       json: {
@@ -584,6 +600,16 @@ test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', as
   await expect
     .poll(() => requests.some(({ path }) => path === '/api/v1/artists/source-artist/albums'))
     .toBe(true);
+  const lookup = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === '/api/v1/artists' &&
+      new URL(request.url()).searchParams.get('q') === track.artists[0],
+  );
+  await page
+    .locator('.album-card-artists')
+    .getByRole('button', { name: track.artists[0], exact: true })
+    .click();
+  expect((await lookup).headers()['x-wildstring-library']).toBe(source);
   await page
     .getByRole('group', { name: '曲库显示方式' })
     .getByRole('button', { name: '歌曲' })

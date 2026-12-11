@@ -51,14 +51,8 @@ internal class CastSessionPlayer(
         val commands = Player.Commands.Builder()
             .addAllReadOnlyCommands()
             .addIf(Player.COMMAND_PLAY_PAUSE, target !is ActiveCastTarget.Bridge || target.device.capabilities.canPause)
-            .addAll(
-                Player.COMMAND_STOP,
-                Player.COMMAND_SEEK_TO_MEDIA_ITEM,
-                Player.COMMAND_SEEK_TO_NEXT,
-                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                Player.COMMAND_SEEK_TO_PREVIOUS,
-                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-            )
+            .addAll(Player.COMMAND_STOP, Player.COMMAND_SEEK_TO_MEDIA_ITEM)
+        if (!castState.queueCleared) commands.addAll(*QUEUE_STEP_COMMANDS)
         if (target !is ActiveCastTarget.Bridge || target.device.capabilities.canSeek) {
             commands.addAll(
                 Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
@@ -73,8 +67,9 @@ internal class CastSessionPlayer(
     override fun getState(): State {
         val state = super.getState()
         val remoteCommands = remoteCommands() ?: return state
-        val projected = state.buildUpon()
-            .setAvailableCommands(state.availableCommands.buildUpon().addAll(remoteCommands).build())
+        val commands = state.availableCommands.buildUpon().addAll(remoteCommands)
+        if (castState.queueCleared) commands.removeAll(*QUEUE_STEP_COMMANDS)
+        val projected = state.buildUpon().setAvailableCommands(commands.build())
         val remote = castState.activeState
         if (remote == null || state.timeline.isEmpty || local.playerError != null) return projected.build()
         val playing = remote.state == "playing" || remote.state == "buffering"
@@ -85,10 +80,15 @@ internal class CastSessionPlayer(
             else -> Player.STATE_IDLE
         }
         val queue = castState.activeQueue
-        val index = queue?.index
-        if (index != null && index in 0 until local.mediaItemCount &&
-            queue.tracks.map { it.id } == (0 until local.mediaItemCount).map(::trackId)
-        ) projected.setCurrentMediaItemIndex(index)
+        val entryId = queue?.entryIds?.getOrNull(queue.index)
+        val index = if (entryId != null) {
+            (0 until local.mediaItemCount).firstOrNull { local.getMediaItemAt(it).mediaId == entryId }
+        } else {
+            val remoteId = queue?.tracks?.getOrNull(queue.index)?.id ?: remote.trackId
+            val occurrence = queue?.tracks?.take(queue.index)?.count { it.id == remoteId } ?: 0
+            (0 until local.mediaItemCount).filter { trackId(it) == remoteId }.getOrNull(occurrence)
+        }
+        if (index != null) projected.setCurrentMediaItemIndex(index)
         if (remote.state == "error") {
             projected.setPlayerError(PlaybackException(remote.error, null, PlaybackException.ERROR_CODE_REMOTE_ERROR))
         }
@@ -104,7 +104,10 @@ internal class CastSessionPlayer(
         val cast = binding.coordinator.value
         if (isSystemRequest() && castingMusic() && cast?.state?.value?.isCasting == true) {
             val tracks = (0 until local.mediaItemCount).map { trackId(it)?.let(trackById) }
-            cast.setPlaying(playWhenReady, tracks, local.currentMediaItemIndex, local.currentPosition)
+            cast.setPlaying(
+                playWhenReady, tracks, local.currentMediaItemIndex, local.currentPosition,
+                (0 until local.mediaItemCount).map { local.getMediaItemAt(it).mediaId },
+            )
             return Futures.immediateVoidFuture()
         }
         return super.handleSetPlayWhenReady(playWhenReady)
@@ -122,7 +125,7 @@ internal class CastSessionPlayer(
         if (isSystemRequest() && castingMusic() && cast?.state?.value?.isCasting == true) {
             if (seekCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM) {
                 val queue = (0 until local.mediaItemCount).map { trackId(it)?.let(trackById) }
-                cast.selectQueueItem(queue, mediaItemIndex, positionMs)
+                cast.selectQueueItem(queue, mediaItemIndex, positionMs, (0 until local.mediaItemCount).map { local.getMediaItemAt(it).mediaId })
             } else {
                 cast.seekFromMediaSession(seekCommand, positionMs)
             }
@@ -131,3 +134,10 @@ internal class CastSessionPlayer(
         return super.handleSeek(mediaItemIndex, positionMs, seekCommand)
     }
 }
+
+private val QUEUE_STEP_COMMANDS = intArrayOf(
+    Player.COMMAND_SEEK_TO_NEXT,
+    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+    Player.COMMAND_SEEK_TO_PREVIOUS,
+    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+)
