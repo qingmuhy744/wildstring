@@ -348,18 +348,19 @@ a {
   color: var(--muted, #9f9e8e);
   background: transparent;
   cursor: pointer;
-  transition:
-    background 0.12s,
-    color 0.12s;
 }
-.nav-button:hover {
+.nav-button:where(:not(:disabled)):hover {
   background: var(--bg-hover);
   color: var(--text);
 }
-.nav-current {
-  background: #342f2a !important;
-  color: #f0dcc6 !important;
+.nav-button.nav-current {
+  background: #342f2a;
+  color: #f0dcc6;
   font-weight: 500;
+}
+[data-theme='light'] .nav-button.nav-current {
+  background: var(--nav-active);
+  color: #57492f;
 }
 .nav-button .nav-icon {
   width: 20px;
@@ -1637,9 +1638,6 @@ a {
 .view-switch button[aria-pressed='true'] {
   background: #3e362e;
   color: #eee7ce;
-}
-.sidebar .nav-current {
-  color: #f0dcc6;
 }
 .album-grid {
   display: grid;
@@ -3991,8 +3989,8 @@ textarea {
 }
 .theme-control select {
   width: auto;
-  padding: 8px 10px;
-  background: transparent;
+  padding: 8px 32px 8px 10px;
+  background-color: transparent;
   border: 1px solid var(--border);
   border-radius: 6px;
   color: inherit;
@@ -4016,10 +4014,13 @@ textarea {
   width: 100%;
   font: inherit;
   color: inherit;
-  background: var(--surface-input);
+  background-color: var(--surface-input);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 12px;
+}
+.account-form select {
+  padding-right: 32px;
 }
 .account-form textarea {
   resize: vertical;
@@ -4185,8 +4186,8 @@ textarea {
   width: 160px;
   min-width: 0;
   min-height: 44px;
-  padding: 8px 12px;
-  background: var(--surface-input);
+  padding: 8px 32px 8px 12px;
+  background-color: var(--surface-input);
   border: 1px solid var(--border);
   border-radius: 6px;
   color: var(--text);
@@ -4452,17 +4453,23 @@ textarea {
     .login-card
   )
   :is(input:not([type='range']):not([type='checkbox']), textarea, select) {
-  background: #faf9f5;
+  background-color: #faf9f5;
   color: #30332a;
   border-color: #c9cbbd;
 }
 [data-theme='light']
-  button:not(:disabled, .primary, .play-button, .track-title, .track-artist-link):hover {
+  button:not(
+    :disabled,
+    .primary,
+    .play-button,
+    .track-title,
+    .track-artist-link,
+    .nav-button
+  ):hover {
   background: #e0e3d4;
 }
 [data-theme='light']
   :is(
-    .nav-current,
     .view-switch button[aria-pressed='true'],
     .track-row.current,
     .management-tabs button[aria-pressed='true'],
