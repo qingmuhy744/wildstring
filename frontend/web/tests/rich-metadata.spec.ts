@@ -168,6 +168,20 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
     await expect(table(page)).toContainText(other);
     await openInfo(table(page), other);
     await expect(infoDialog(page).getByText('暂无更多曲目资料', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: '关闭曲目资料' }).click();
+    await openInfo(table(page));
+    const latest = (await (await admin.get(endpoint)).json()).version;
+    expect(
+      (
+        await admin.put(endpoint, {
+          data: { version: latest, overrides: { ...rich, tags: ['更新后的标签'] } },
+        })
+      ).ok(),
+    ).toBe(true);
+    await dialog.getByRole('button', { name: '伤感', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '没有找到匹配的歌曲' })).toBeVisible();
+    await page.getByRole('button', { name: '移除筛选 标签：伤感' }).click();
+    await expect(table(page)).toContainText(title);
   } finally {
     const latest = await (await admin.get(endpoint)).json();
     await admin.put(endpoint, {
