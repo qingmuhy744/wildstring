@@ -74,7 +74,7 @@ flowchart TB
    - 构造规范的 `DIDL-Lite` 元数据（标题、艺人、专辑、时长与 MIME/DLNA profile），优先探测并利用 `SetNextAVTransportURI` 实现无缝切歌；对不支持预载下一首的音箱，由本地状态轮询 / `STOPPED` 事件触发精确推进。
 2. **AirPlay 2 模块（`cast-airplay2`）**：
    - 通过纯 Rust `mdns-sd` 持续监听 `_airplay._tcp.local.`（并交叉核对 `_raop._tcp.local.`），解析 TXT 记录中的 `features` 位掩码、设备型号、`pk` 与鉴权要求，过滤不兼容或需密码锁定的异常状态并向控制端给出明确错误原因。
-   - 通过 `AirPlaySender` trait 隔离发送引擎，当前采用 `symphonia` 将服务端返回的 MP3 / FLAC / ALAC / AAC 音频实时解码为标准 PCM，再喂给静态编译并链接的 `cliraop`（C 实现）完成 AirPlay 2 / HAP 瞬态配对、NTP/PTP 时钟同步、加密帧传输、封面元数据（DMAP/artwork）与音量控制；后续若有成熟的纯 Rust AirPlay 2 sender crate，可在不改 `cast-core` 的前提下直接替换该 trait 实现。
+   - 通过 `AirPlaySender` trait 隔离发送引擎，采用 `symphonia` 将音频实时解码并重采样至目标 PCM（与发送节拍线程解耦，避免 48/96 kHz 重采样阻塞 OpenWrt ARM64 发包），可选用纯 Rust + ALAC 发送路径（结合实机验证的 PTP/RTCP 修正，详见 [真机协议与格式互通调研](../research/cast-bridge-device-interop.md)）或 `cliraop` 实现；后续也可在不改 `cast-core` 的前提下直接替换 `AirPlaySender` 实现。
 
 ### 4. 安全、配对与 OpenWrt / Docker 交付形态
 
@@ -91,9 +91,9 @@ flowchart TB
 
 | 阶段 | 核心内容 | 完成标志 |
 | --- | --- | --- |
-| Phase 0（真机协议摸底） | 先基于 `cast-bridge/` 的轻量探针在目标 OpenWrt ARM64 路由器上对 **漫步者 S260（Edifier S260）** 做一次实测抓包/探测，验证同一局域网下的 DLNA `MediaRenderer` SOAP 支持细节与 AirPlay 2 `_airplay._tcp` TXT capabilities / 瞬态配对能力 | 确认 S260 的实际编码兼容矩阵、DIDL-Lite 字段敏感点与 AirPlay 2 配对握手参数 |
-| Phase 1（`cast-core` + `cast-dlna`） | 完成 Cargo workspace、配置与 `rustls` 客户端、有界缓存、本地 HTTP 局域网代理与完整 DLNA 发现/控制/切歌闭环，并先用 CLI 在漫步者 S260 跑通播放、暂停、拖拽与切歌 | `cast-dlna` 单元测试通过；OpenWrt ARM64 真机连续播放无 OOM、切歌与音量控制正常 |
-| Phase 2（`cast-airplay2`） | 接入 `mdns-sd` 发现、`symphonia` PCM 解码与 `AirPlaySender` (`cliraop`) 封装，跑通漫步者 S260 AirPlay 2 投放、时钟同步与音量控制 | AirPlay 2 发现、瞬态配对、连续播放与暂停恢复在 S260 上验证通过 |
+| Phase 0（真机协议摸底） | 先基于 `cast-bridge/` 的轻量探针在目标 OpenWrt ARM64 路由器上对 **漫步者 S260（Edifier S260）** 及局域网现有音箱做实测抓包/探测，验证 DLNA `MediaRenderer` SOAP 支持细节与 AirPlay 2 `_airplay._tcp` TXT / `/info` / 瞬态配对与 PTP/RTCP 参数 | 已完成 S260（AirPlay 2）与小爱音箱-7972（DLNA）真机互通探测与格式矩阵，详见 [真机协议与格式互通调研](../research/cast-bridge-device-interop.md) |
+| Phase 1（`cast-core` + `cast-dlna`） | 完成 Cargo workspace、配置与 `rustls` 客户端、有界缓存、本地 HTTP 局域网代理与完整 DLNA 发现/控制/切歌闭环，适配小爱等渲染器的 `Pause->STOPPED`、循环回绕与 `SetNextAVTransportURI` 退避，并先用 CLI 在局域网音箱跑通播放与控制 | `cast-dlna` 单元测试通过；OpenWrt ARM64 真机连续播放无 OOM、切歌与音量控制正常 |
+| Phase 2（`cast-airplay2`） | 接入 `mdns-sd` 发现、前置异步 `symphonia` 解码/重采样流水线与 `AirPlaySender` 封装（默认推荐纯 Rust ALAC + 实机验证的 PTP/RTCP 修正，详见 [真机协议与格式互通调研](../research/cast-bridge-device-interop.md)），跑通漫步者 S260 AirPlay 2 投放、时钟同步与音量控制 | AirPlay 2 发现、瞬态配对、44.1/48/96 kHz 无抖动连续播放与音量/暂停恢复在 S260 上验证通过 |
 | Phase 3（服务端 Cast Hub 与账号级 SSE 代理） | 补齐结构化数据库表（按 additive migration 增量扩展，表结构与版本号以后端代码常量为准）、`websockets` 依赖、`/api/cast/ws` 双向通道、节点配对与吊销 API、控制端 REST 指令接口，以及可扩展的账号级单向 SSE 事件代理（`/api/v1/events`，首发发布 `cast.devices` 与 `cast.state`，带账号隔离与 `: ping` 心跳），并沉淀接口契约文档 | 后端单测（含 WebSocket 重连/幂等与 `/api/v1/events` 账号隔离/心跳清理测试）及 `make check` 全绿 |
 | Phase 4（Web 共享 SSE 订阅与投放遥控） | 在 Web 端实现共享 `/api/v1/events` SSE 订阅器，接入投放设备列表、选定投屏与遥控进度/音量反馈；补齐无节点、节点离线、音箱掉线与配对失败的平静错误提示 | 受影响 Playwright 桌面与手机冒烟测试及浅深主题视觉验收通过 |
 | Phase 5（轮询收口、CI/Release 与文档收口） | 逐步把前端分散的状态定时器（曲库任务、AI 工作台任务、播客下载队列、通知收件箱及可选的播放接力提示加速）收敛到 `/api/v1/events`（保留重连 REST 快照兜底）；接入 CI 交叉编译 `musl` 与多架构 Docker 构建发布流程，并同步更新 [产品范围](../product/scope.md) 与 [开发与本地部署](../development.md) 入口文档 | `make ci` 全量通过；二进制与容器产物可复现构建与启动，且各受控页面断线重连状态一致 |

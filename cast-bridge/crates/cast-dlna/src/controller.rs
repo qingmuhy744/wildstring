@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -20,8 +20,10 @@ struct DevicePlaybackSession {
     preloaded_next_index: Option<usize>,
     active_tokens: Vec<String>,
     last_transport: Option<TransportState>,
+    paused_by_controller: bool,
     state: PlaybackState,
     position_ms: u64,
+    max_position_ms: u64,
     duration_ms: Option<u64>,
     volume: Option<u8>,
     muted: Option<bool>,
@@ -35,8 +37,10 @@ impl DevicePlaybackSession {
             preloaded_next_index: None,
             active_tokens: Vec::new(),
             last_transport: None,
+            paused_by_controller: false,
             state: PlaybackState::Stopped,
             position_ms: 0,
+            max_position_ms: 0,
             duration_ms: None,
             volume: None,
             muted: None,
@@ -75,6 +79,7 @@ pub struct DlnaPlaybackController {
     outbound: Option<mpsc::Sender<NodeMessage>>,
     devices: Arc<Mutex<HashMap<String, DlnaDevice>>>,
     sessions: Arc<Mutex<HashMap<String, DevicePlaybackSession>>>,
+    next_uri_unsupported: Arc<Mutex<HashSet<String>>>,
 }
 
 impl DlnaPlaybackController {
@@ -93,6 +98,7 @@ impl DlnaPlaybackController {
             outbound,
             devices: Arc::new(Mutex::new(HashMap::new())),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            next_uri_unsupported: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -156,6 +162,7 @@ impl DlnaPlaybackController {
                     .entry(cmd.device_id.clone())
                     .or_insert_with(DevicePlaybackSession::new_stopped);
                 sess.position_ms = position_ms;
+                sess.max_position_ms = position_ms;
                 Ok(vec![sess.state_message(&cmd.device_id, None)])
             }
             CommandAction::Pause => {
@@ -167,6 +174,7 @@ impl DlnaPlaybackController {
                 let sess = guard
                     .entry(cmd.device_id.clone())
                     .or_insert_with(DevicePlaybackSession::new_stopped);
+                sess.paused_by_controller = true;
                 sess.state = PlaybackState::Paused;
                 sess.last_transport = Some(TransportState::PausedPlayback);
                 Ok(vec![sess.state_message(&cmd.device_id, None)])
@@ -180,6 +188,7 @@ impl DlnaPlaybackController {
                 let sess = guard
                     .entry(cmd.device_id.clone())
                     .or_insert_with(DevicePlaybackSession::new_stopped);
+                sess.paused_by_controller = false;
                 sess.state = PlaybackState::Playing;
                 sess.last_transport = Some(TransportState::Playing);
                 Ok(vec![sess.state_message(&cmd.device_id, None)])
@@ -263,9 +272,11 @@ impl DlnaPlaybackController {
                     self.proxy.revoke_session(&tok);
                 }
                 sess.preloaded_next_index = None;
+                sess.paused_by_controller = false;
                 sess.state = PlaybackState::Stopped;
                 sess.last_transport = Some(TransportState::Stopped);
                 sess.position_ms = 0;
+                sess.max_position_ms = 0;
                 Ok(vec![sess.state_message(&cmd.device_id, None)])
             }
             CommandAction::RefreshDevices => Ok(Vec::new()),
@@ -311,22 +322,30 @@ impl DlnaPlaybackController {
 
         let mut tokens = vec![primary_token];
         let mut preloaded_next_index = None;
-        if let Some(next_track) = queue.get(index + 1) {
-            if let Ok((next_tok, next_meta)) = self.stage_track(upstream, next_track).await {
-                if self
-                    .dlna
-                    .set_next_av_transport_uri(&device.av_transport_control_url, &next_meta)
-                    .await
-                    .is_ok()
-                {
-                    preloaded_next_index = Some(index + 1);
-                    tokens.push(next_tok);
-                } else {
-                    self.proxy.revoke_session(&next_tok);
+        let skip_next_uri = self.next_uri_unsupported.lock().await.contains(device_id);
+        if !skip_next_uri {
+            if let Some(next_track) = queue.get(index + 1) {
+                if let Ok((next_tok, next_meta)) = self.stage_track(upstream, next_track).await {
+                    if self
+                        .dlna
+                        .set_next_av_transport_uri(&device.av_transport_control_url, &next_meta)
+                        .await
+                        .is_ok()
+                    {
+                        preloaded_next_index = Some(index + 1);
+                        tokens.push(next_tok);
+                    } else {
+                        self.proxy.revoke_session(&next_tok);
+                        self.next_uri_unsupported
+                            .lock()
+                            .await
+                            .insert(device_id.to_string());
+                    }
                 }
             }
         }
 
+        let initial_pos = position_ms.unwrap_or(0);
         let mut guard = self.sessions.lock().await;
         let sess = guard
             .entry(device_id.to_string())
@@ -338,9 +357,11 @@ impl DlnaPlaybackController {
         sess.queue = queue;
         sess.current_index = index;
         sess.preloaded_next_index = preloaded_next_index;
+        sess.paused_by_controller = false;
         sess.state = PlaybackState::Playing;
         sess.last_transport = Some(TransportState::Playing);
-        sess.position_ms = position_ms.unwrap_or(0);
+        sess.position_ms = initial_pos;
+        sess.max_position_ms = initial_pos;
         sess.duration_ms = track.duration_ms;
 
         Ok(sess.state_message(device_id, None))
@@ -434,6 +455,7 @@ impl DlnaPlaybackController {
             };
 
             let mut advance_queue: Option<(Vec<QueueTrack>, usize)> = None;
+            let mut stop_looped_end = false;
             {
                 let mut guard = self.sessions.lock().await;
                 let Some(sess) = guard.get_mut(&device_id) else {
@@ -441,13 +463,10 @@ impl DlnaPlaybackController {
                 };
                 let was_playing = sess.last_transport == Some(TransportState::Playing);
                 sess.last_transport = Some(info.state);
-                if let Some(p) = &pos {
-                    if let Some(rel) = p.rel_time_ms {
-                        sess.position_ms = rel;
-                    }
-                    if p.duration_ms.is_some() {
-                        sess.duration_ms = p.duration_ms;
-                    }
+                let reported_rel = pos.as_ref().and_then(|p| p.rel_time_ms);
+                let reported_dur = pos.as_ref().and_then(|p| p.duration_ms).filter(|&d| d > 0);
+                if let Some(d) = reported_dur {
+                    sess.duration_ms = Some(d);
                 }
                 if vol.is_some() {
                     sess.volume = vol;
@@ -458,6 +477,7 @@ impl DlnaPlaybackController {
 
                 match info.state {
                     TransportState::Playing => {
+                        sess.paused_by_controller = false;
                         sess.state = PlaybackState::Playing;
                         if let Some(next_idx) = sess.preloaded_next_index {
                             if let Some(p) = &pos {
@@ -467,35 +487,115 @@ impl DlnaPlaybackController {
                                     {
                                         sess.current_index = next_idx;
                                         sess.preloaded_next_index = None;
+                                        sess.duration_ms =
+                                            sess.queue.get(next_idx).and_then(|t| t.duration_ms);
+                                        sess.max_position_ms = 0;
                                     }
                                 }
                             }
                         }
-                        updates.push(sess.state_message(&device_id, None));
+
+                        if sess.preloaded_next_index.is_none() {
+                            if let Some(rel) = reported_rel {
+                                let effective_duration =
+                                    reported_dur.or(sess.duration_ms).or_else(|| {
+                                        sess.queue
+                                            .get(sess.current_index)
+                                            .and_then(|t| t.duration_ms)
+                                    });
+                                let prev_max = sess.max_position_ms;
+                                let wrapped_eof = prev_max >= 3_000
+                                    && effective_duration.is_some_and(|dur| {
+                                        dur >= 3_000 && prev_max.saturating_add(4_000) >= dur
+                                    })
+                                    && rel.saturating_add(2_500) < prev_max
+                                    && rel <= 3_000;
+                                if wrapped_eof {
+                                    let next_idx = sess.current_index + 1;
+                                    if next_idx < sess.queue.len() {
+                                        advance_queue = Some((sess.queue.clone(), next_idx));
+                                    } else {
+                                        stop_looped_end = true;
+                                    }
+                                } else {
+                                    sess.position_ms = rel;
+                                    sess.max_position_ms = sess.max_position_ms.max(rel);
+                                    updates.push(sess.state_message(&device_id, None));
+                                }
+                            } else {
+                                updates.push(sess.state_message(&device_id, None));
+                            }
+                        } else {
+                            if let Some(rel) = reported_rel {
+                                sess.position_ms = rel;
+                                sess.max_position_ms = sess.max_position_ms.max(rel);
+                            }
+                            updates.push(sess.state_message(&device_id, None));
+                        }
                     }
                     TransportState::PausedPlayback => {
+                        sess.paused_by_controller = false;
+                        if let Some(rel) = reported_rel {
+                            sess.position_ms = rel;
+                        }
                         sess.state = PlaybackState::Paused;
                         updates.push(sess.state_message(&device_id, None));
                     }
                     TransportState::Transitioning => {
+                        if let Some(rel) = reported_rel {
+                            sess.position_ms = rel;
+                        }
                         sess.state = PlaybackState::Buffering;
                         updates.push(sess.state_message(&device_id, None));
                     }
                     TransportState::Stopped | TransportState::NoMediaPresent => {
-                        let next_idx = sess.current_index + 1;
-                        if was_playing && next_idx < sess.queue.len() {
-                            advance_queue = Some((sess.queue.clone(), next_idx));
-                        } else {
-                            sess.state = PlaybackState::Stopped;
-                            sess.preloaded_next_index = None;
+                        if info.state == TransportState::Stopped && sess.paused_by_controller {
+                            if let Some(rel) = reported_rel.filter(|&r| r > 0) {
+                                sess.position_ms = rel;
+                            }
+                            sess.state = PlaybackState::Paused;
                             updates.push(sess.state_message(&device_id, None));
+                        } else {
+                            sess.paused_by_controller = false;
+                            if let Some(rel) = reported_rel {
+                                sess.position_ms = rel;
+                            }
+                            let next_idx = sess.current_index + 1;
+                            if was_playing && next_idx < sess.queue.len() {
+                                advance_queue = Some((sess.queue.clone(), next_idx));
+                            } else {
+                                sess.state = PlaybackState::Stopped;
+                                sess.preloaded_next_index = None;
+                                sess.max_position_ms = 0;
+                                updates.push(sess.state_message(&device_id, None));
+                            }
                         }
                     }
                     TransportState::Unknown => {}
                 }
             }
 
-            if let Some((queue, next_idx)) = advance_queue {
+            if stop_looped_end {
+                if let Err(err) = self.dlna.stop(&device.av_transport_control_url).await {
+                    tracing::debug!(
+                        device = %device.friendly_name,
+                        "stop after looped track end failed: {err}"
+                    );
+                }
+                let mut guard = self.sessions.lock().await;
+                if let Some(sess) = guard.get_mut(&device_id) {
+                    for tok in sess.active_tokens.drain(..) {
+                        self.proxy.revoke_session(&tok);
+                    }
+                    sess.preloaded_next_index = None;
+                    sess.paused_by_controller = false;
+                    sess.state = PlaybackState::Stopped;
+                    sess.last_transport = Some(TransportState::Stopped);
+                    sess.position_ms = 0;
+                    sess.max_position_ms = 0;
+                    updates.push(sess.state_message(&device_id, None));
+                }
+            } else if let Some((queue, next_idx)) = advance_queue {
                 match self
                     .load_and_play(&device, &device_id, queue, next_idx, None)
                     .await
