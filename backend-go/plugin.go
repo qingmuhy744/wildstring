@@ -542,17 +542,43 @@ func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, 
 	if err := s.media.MkdirAll(state, 0700); err != nil {
 		return nil, err
 	}
-	request, err := json.Marshal(object{"path": dir, "entrypoint": p.Manifest.Entrypoint, "method": method, "value": value,
-		"config": p.Config, "secrets": secrets, "proxy_mode": "direct", "directory": filepath.Join(s.media.Name(), state)})
+	options, ok := ctx.Value(pluginRateKey{}).(pluginRateOptions)
+	if !ok {
+		options = pluginRateOptions{interactive: true, interval: 800 * time.Millisecond}
+	}
+	ctx, cancel := context.WithTimeout(ctx, max(50*time.Second, 30*time.Second+options.interval*6))
+	defer cancel()
+	pacing, stop, err := s.pluginPacingSocket(ctx, dir, p.Manifest.ID, options)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
+	defer stop()
+	settings, credentials, _, err := s.loadProviders(ctx, s.db, false)
+	if err != nil {
+		return nil, err
+	}
+	policy := object{"socket": pacing, "batch_id": options.batch, "interval_seconds": options.interval.Seconds()}
+	payload := object{"path": dir, "entrypoint": p.Manifest.Entrypoint, "method": method, "value": value,
+		"config": p.Config, "secrets": secrets, "proxy_mode": settings.ProxyMode, "proxy_url": credentials.ProxyURL,
+		"directory": filepath.Join(s.media.Name(), state), "cooldown_rate": policy}
+	if p.Manifest.RequestPacing {
+		payload["rate"] = policy
+	}
+	request, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.CommandContext(ctx, python, "-m", "wildstring.plugin_worker")
 	cmd.Stdin = bytes.NewReader(request)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PYTHONPATH=" + environment("WILDSTRING_GO_PLUGIN_PYTHONPATH", os.Getenv("PYTHONPATH")),
 		"PYTHONUTF8=1", "TMPDIR=" + dir, "HOME=" + filepath.Join(s.media.Name(), state)}
+	if settings.ProxyMode == "environment" {
+		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"} {
+			if value, exists := os.LookupEnv(name); exists {
+				cmd.Env = append(cmd.Env, name+"="+value)
+			}
+		}
+	}
 	output, err := cmd.Output()
 	if ctx.Err() != nil {
 		return nil, failure(502, "source_plugin_timeout")
@@ -568,7 +594,7 @@ func (s *server) callPlugin(ctx context.Context, p pluginConfig, method string, 
 		return nil, failure(502, "source_plugin_invalid_response")
 	}
 	if result.Error != "" {
-		if !pluginErrorPattern.MatchString(result.Error) {
+		if !pluginErrorPattern.MatchString(result.Error) && result.Error != "lyric_scan_paused" {
 			result.Error = "source_plugin_worker_failed"
 		}
 		return nil, failure(502, result.Error)

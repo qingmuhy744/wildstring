@@ -84,12 +84,13 @@ func bootstrapOwner(ctx context.Context, db *pgxpool.Pool, password string) erro
 
 func (s *server) session(r *http.Request) (user, error) {
 	var u user
-	cookie, err := r.Cookie(cookieName)
-	if err != nil || cookie.Value == "" || len(cookie.Value) > 128 {
+	token := requestSessionToken(r)
+	if token == "" || len(token) > 128 {
 		return u, failure(401, "authentication_required")
 	}
-	err = s.db.QueryRow(r.Context(), "SELECT "+userColumns+` FROM users u JOIN sessions ss ON ss.user_id=u.id
-		WHERE ss.token_hash=$1 AND ss.expires_at>now() AND u.enabled`, tokenHash(cookie.Value)).Scan(u.fields()...)
+	err := s.db.QueryRow(r.Context(), "SELECT "+userColumns+` FROM users u JOIN sessions ss ON ss.user_id=u.id
+		WHERE ss.token_hash=$1 AND ss.expires_at>now() AND u.enabled
+		AND (ss.transport=$2 OR (ss.transport='' AND $3))`, tokenHash(token), requestTransport(r), sessionPolicy(r) == "legacy").Scan(u.fields()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = failure(401, "authentication_required")
 	}
@@ -102,12 +103,17 @@ func (s *server) session(r *http.Request) (user, error) {
 func (s *server) authStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var configured bool
-	var instance string
-	if err := s.db.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM users WHERE profile='owner' AND enabled),instance_id::text FROM instance_settings").Scan(&configured, &instance); err != nil {
+	if err := s.db.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM users WHERE profile='owner' AND enabled)").Scan(&configured); err != nil {
 		writeError(w, err)
 		return
 	}
-	result := object{"configured": configured, "authenticated": false, "version": "0.9.0-go-preview", "server": object{"name": "WildString", "connection_policy": "legacy", "instance_id": instance}}
+	instance, err := s.instance(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	instance.Sources = nil
+	result := object{"configured": configured, "authenticated": false, "version": "0.9.0-go-preview", "server": instance}
 	language := r.Header.Get("Accept-Language")
 	if u, err := s.session(r); err == nil {
 		result["user"], result["authenticated"] = u, true
@@ -164,17 +170,12 @@ func (s *server) loginRequest(w http.ResponseWriter, r *http.Request) error {
 	if !configured {
 		return failure(503, "owner_setup_required")
 	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", guard); err != nil {
+	if err := lockLoginAttempt(ctx, tx, guard); err != nil {
+		var problem apiError
+		if errors.As(err, &problem) && problem.status == 429 {
+			w.Header().Set("Retry-After", "60")
+		}
 		return err
-	}
-	var locked bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM login_attempts
-		WHERE identity=$1 AND failures>=5 AND last_failure>now()-interval '60 seconds')`, guard).Scan(&locked); err != nil {
-		return err
-	}
-	if locked {
-		w.Header().Set("Retry-After", "60")
-		return failure(429, "login_rate_limited")
 	}
 	var u user
 	var hash string
@@ -185,10 +186,7 @@ func (s *server) loginRequest(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if !matchesPassword(hash, body.Password) || !u.Enabled {
-		_, err := tx.Exec(ctx, `INSERT INTO login_attempts VALUES ($1,1,now()) ON CONFLICT(identity)
-			DO UPDATE SET failures=CASE WHEN login_attempts.last_failure>now()-interval '60 seconds'
-			THEN login_attempts.failures+1 ELSE 1 END,last_failure=now()`, guard)
-		if err != nil {
+		if err := recordLoginFailure(ctx, tx, guard); err != nil {
 			return err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -201,7 +199,7 @@ func (s *server) loginRequest(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	value := hex.EncodeToString(token)
-	if _, err := tx.Exec(ctx, "INSERT INTO sessions VALUES ($1,$2,$3)", tokenHash(value), u.ID, time.Now().Add(sessionDuration)); err != nil {
+	if _, err := tx.Exec(ctx, "INSERT INTO sessions(token_hash,user_id,expires_at,transport) VALUES ($1,$2,$3,$4)", tokenHash(value), u.ID, time.Now().Add(sessionDuration), requestTransport(r)); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE expires_at<=now()"); err != nil {
@@ -213,13 +211,17 @@ func (s *server) loginRequest(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.setCookie(w, value, int(sessionDuration.Seconds()))
+	s.setCookie(w, r, value, int(sessionDuration.Seconds()))
 	writeJSON(w, 200, u)
 	return nil
 }
 
-func (s *server) setCookie(w http.ResponseWriter, value string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: value, MaxAge: age, Path: "/", HttpOnly: true, Secure: s.secureCookie, SameSite: http.SameSiteStrictMode})
+func (s *server) setCookie(w http.ResponseWriter, r *http.Request, value string, age int) {
+	secure := s.secureCookie
+	if sessionPolicy(r) != "legacy" {
+		secure = requestTransport(r) == "https"
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookieName(r), Value: value, MaxAge: age, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode})
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
@@ -227,12 +229,94 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	if cookie, err := r.Cookie(cookieName); err == nil {
-		if _, err := s.db.Exec(r.Context(), "DELETE FROM sessions WHERE token_hash=$1", tokenHash(cookie.Value)); err != nil {
+	if token := requestSessionToken(r); token != "" {
+		if _, err := s.db.Exec(r.Context(), "DELETE FROM sessions WHERE token_hash=$1", tokenHash(token)); err != nil {
 			writeError(w, err)
 			return
 		}
 	}
-	s.setCookie(w, "", -1)
+	s.setCookie(w, r, "", -1)
 	w.WriteHeader(204)
+}
+
+func (s *server) changePassword(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.Current == "" || len(body.Current) > 512 {
+		return failure(422, "invalid_account_input")
+	}
+	hash, err := hashPassword(body.New)
+	if err != nil {
+		return failure(422, "invalid_account_input")
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	guard := tokenHash(host + "\x00self:" + u.ID)
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockLoginAttempt(ctx, tx, guard); err != nil {
+		var problem apiError
+		if errors.As(err, &problem) && problem.status == 429 {
+			w.Header().Set("Retry-After", "60")
+		}
+		return err
+	}
+	var current string
+	if err := tx.QueryRow(ctx, "SELECT password_hash FROM users WHERE id=$1 AND enabled FOR UPDATE", u.ID).Scan(&current); err != nil {
+		return err
+	}
+	if !matchesPassword(current, body.Current) {
+		if err := recordLoginFailure(ctx, tx, guard); err != nil {
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+		return failure(400, "current_password_incorrect")
+	}
+	if _, err := tx.Exec(ctx, "UPDATE users SET password_hash=$2,version=version+1 WHERE id=$1", u.ID, hash); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id=$1", u.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM login_attempts WHERE identity=$1", guard); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.setCookie(w, r, "", -1)
+	w.WriteHeader(204)
+	return nil
+}
+
+func lockLoginAttempt(ctx context.Context, tx pgx.Tx, guard string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", guard); err != nil {
+		return err
+	}
+	var locked bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM login_attempts
+		WHERE identity=$1 AND failures>=5 AND last_failure>now()-interval '60 seconds')`, guard).Scan(&locked); err != nil {
+		return err
+	}
+	if locked {
+		return failure(429, "login_rate_limited")
+	}
+	return nil
+}
+
+func recordLoginFailure(ctx context.Context, tx pgx.Tx, guard string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO login_attempts VALUES ($1,1,now()) ON CONFLICT(identity)
+		DO UPDATE SET failures=CASE WHEN login_attempts.last_failure>now()-interval '60 seconds'
+		THEN login_attempts.failures+1 ELSE 1 END,last_failure=now()`, guard)
+	return err
 }

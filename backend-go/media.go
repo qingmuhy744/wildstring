@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,7 +74,7 @@ func playbackPlan(r *http.Request, t trackRecord, f *os.File) (object, error) {
 		kind.codec = metadata.Codec
 		kind.lossless = metadata.Codec == "flac" || metadata.Codec == "alac" || strings.HasPrefix(metadata.Codec, "pcm_")
 	}
-	if format == "aac" {
+	if format == "aac" && f != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels,sample_rate", "-of", "json", "/dev/fd/3")
@@ -107,6 +110,9 @@ func playbackPlan(r *http.Request, t trackRecord, f *os.File) (object, error) {
 		if int64(start) >= t.Duration {
 			return nil, failure(416, "invalid_playback_position")
 		}
+		if metadata.Channels == nil || *metadata.Channels < 1 {
+			return nil, failure(503, "audio_probe_failed")
+		}
 		channels := min(*metadata.Channels, 2)
 		target := kbps
 		if channels == 1 && target > 256 {
@@ -126,7 +132,12 @@ func (s *server) openTrack(t trackRecord) (*os.File, error) {
 	if t.Status != "available" {
 		return nil, failure(409, "track_unavailable")
 	}
-	f, err := s.media.Open(t.RelativePath)
+	storage, release, _, err := s.musicStorageRoot(context.Background(), t.LibraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	f, err := storage.Open(t.RelativePath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, failure(404, "track_not_found")
 	}
@@ -292,16 +303,63 @@ func (s *server) cover(w http.ResponseWriter, r *http.Request, u user) error {
 	if t.CoverPath == nil {
 		return failure(404, "cover_not_found")
 	}
-	f, err := s.media.Open(*t.CoverPath)
+	size := 320
+	if raw := r.URL.Query().Get("size"); raw != "" {
+		size, err = strconv.Atoi(raw)
+		if err != nil || size < 64 || size > 768 {
+			return failure(422, "invalid_cover_size")
+		}
+	}
+	switch {
+	case size <= 96:
+		size = 96
+	case size <= 320:
+		size = 320
+	default:
+		size = 768
+	}
+	storage, release, _, err := s.musicStorageRoot(r.Context(), t.LibraryID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if strings.HasPrefix(*t.CoverPath, "provider-covers/") {
+		storage = s.media
+	}
+	f, err := storage.Open(*t.CoverPath)
 	if err != nil {
 		return failure(404, "cover_not_found")
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 8<<20 {
 		return failure(404, "cover_not_found")
 	}
-	w.Header().Set("X-Wildstring-Cover-Source", "sidecar")
-	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	original, err := io.ReadAll(io.LimitReader(f, (8<<20)+1))
+	if err != nil || !validMusicCover(original) {
+		return failure(404, "cover_not_found")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease", size, size)
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", filter, "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1")
+	cmd.Stdin = bytes.NewReader(original)
+	data, err := cmd.Output()
+	if err != nil || len(data) == 0 || len(data) > 8<<20 {
+		return failure(404, "cover_not_found")
+	}
+	digest := sha256.Sum256(data)
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("ETag", `"`+hex.EncodeToString(digest[:])+`"`)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("Vary", "Cookie, Authorization, X-Wildstring-Library")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	var meta struct {
+		CoverSource string `json:"cover_source"`
+	}
+	if json.Unmarshal(t.Metadata, &meta) == nil && meta.CoverSource != "" {
+		w.Header().Set("X-Wildstring-Cover-Source", meta.CoverSource)
+	}
+	http.ServeContent(w, r, "cover.jpg", info.ModTime(), bytes.NewReader(data))
 	return nil
 }

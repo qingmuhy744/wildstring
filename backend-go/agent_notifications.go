@@ -1,0 +1,213 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const agentNotificationSchema = `
+CREATE SEQUENCE IF NOT EXISTS go_agent_notification_changes;
+CREATE TABLE IF NOT EXISTS go_agent_notifications (
+ id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+ event_type text NOT NULL, title text NOT NULL, summary text NOT NULL, severity text NOT NULL DEFAULT 'info',
+ draft_id text, task_id text,
+ created_at timestamptz NOT NULL DEFAULT now(), read_at timestamptz, version integer NOT NULL DEFAULT 1,
+ changed_seq bigint NOT NULL DEFAULT nextval('go_agent_notification_changes'));
+ALTER TABLE go_agent_notifications DROP CONSTRAINT IF EXISTS go_agent_notifications_draft_id_fkey;
+CREATE INDEX IF NOT EXISTS go_agent_notifications_user ON go_agent_notifications(user_id,changed_seq);
+CREATE TABLE IF NOT EXISTS go_agent_notification_preferences (
+ user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE, settings jsonb NOT NULL);
+`
+
+func (s *server) registerAgentNotifications(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/agent/notifications", s.protected(s.agentNotifications))
+	mux.HandleFunc("POST /api/v1/agent/notifications/read", s.protected(s.agentNotificationsRead))
+	mux.HandleFunc("POST /api/v1/agent/notifications/read-all", s.protected(s.agentNotificationsReadAll))
+	mux.HandleFunc("GET /api/v1/agent/notification-preferences", s.protected(s.agentNotificationPreferences))
+	mux.HandleFunc("PUT /api/v1/agent/notification-preferences", s.protected(s.agentSaveNotificationPreferences))
+}
+func agentNotify(ctx context.Context, tx pgx.Tx, userID, event, title, summary string, draftID *string, read bool) error {
+	id, err := agentID()
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO go_agent_notifications(id,user_id,event_type,title,summary,draft_id,read_at) VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $7 THEN now() ELSE NULL END)`, id, userID, event, title, summary, draftID, read)
+	if err != nil {
+		return err
+	}
+	if !read {
+		return agentQueueDeliveries(ctx, tx, userID, id, event, "info")
+	}
+	return nil
+}
+func agentSettleDraftNotification(ctx context.Context, tx pgx.Tx, userID, draftID string) error {
+	_, err := tx.Exec(ctx, `UPDATE go_agent_notifications SET read_at=coalesce(read_at,now()),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND draft_id=$2 AND event_type='draft.pending'`, userID, draftID)
+	return err
+}
+func (s *server) agentNotifications(w http.ResponseWriter, r *http.Request, u user) error {
+	limit, offset, err := pageValues(r, 100)
+	if err != nil {
+		return err
+	}
+	cursor := r.URL.Query().Get("cursor")
+	var since int64
+	if cursor != "" {
+		since, err = strconv.ParseInt(cursor, 10, 64)
+		if err != nil || since < 0 {
+			return failure(422, "invalid_notification_cursor")
+		}
+	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var unread, total int
+	var high int64
+	err = tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE read_at IS NULL),coalesce(max(changed_seq),0),count(*) FILTER(WHERE $2::boolean=false OR changed_seq>$3) FROM go_agent_notifications WHERE user_id=$1`, u.ID, cursor != "", since).Scan(&unread, &high, &total)
+	if err != nil {
+		return err
+	}
+	order := `n.created_at DESC,n.id DESC`
+	if cursor != "" {
+		order = `n.changed_seq ASC,n.id ASC`
+	}
+	rows, err := tx.Query(ctx, `SELECT jsonb_build_object('id',n.id,'event_id',n.id,'event_type',n.event_type,'title',n.title,'summary',n.summary,'severity',n.severity,'task_id',n.task_id,'draft_id',n.draft_id,'draft_status',coalesce(d.status,c.status,b.status),'draft_kind',coalesce(d.kind,CASE WHEN c.id IS NOT NULL THEN 'cover' END,b.kind),'draft_version',coalesce(d.version,c.version,b.version),'draft_revertible',coalesce((d.status='applied' AND d.revert_values IS NOT NULL),(c.status='applied' AND c.revert_values IS NOT NULL),(b.status='applied' AND b.revert_values IS NOT NULL),false),'trace_id',n.draft_id,'created_at',n.created_at,'read_at',n.read_at,'version',n.version,'detail_route',NULL,'actions','[]'::jsonb),n.changed_seq FROM go_agent_notifications n LEFT JOIN go_agent_drafts d ON d.id=n.draft_id AND d.user_id=n.user_id LEFT JOIN go_agent_cover_drafts c ON c.id=n.draft_id AND c.user_id=n.user_id LEFT JOIN go_agent_book_drafts b ON b.id=n.draft_id AND b.user_id=n.user_id WHERE n.user_id=$1 AND ($2::boolean=false OR n.changed_seq>$3) ORDER BY `+order+` LIMIT $4 OFFSET $5`, u.ID, cursor != "", since, limit, offset)
+	if err != nil {
+		return err
+	}
+	items := []json.RawMessage{}
+	next := since
+	for rows.Next() {
+		var item json.RawMessage
+		var change int64
+		if err = rows.Scan(&item, &change); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, item)
+		if change > next {
+			next = change
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if cursor == "" {
+		next = high
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"items": items, "total": total, "limit": limit, "offset": offset, "unread_count": unread, "high_watermark": high, "next_cursor": strconv.FormatInt(next, 10)})
+	return nil
+}
+func (s *server) agentNotificationsRead(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if len(body.IDs) > 500 {
+		return failure(422, "agent_invalid_input")
+	}
+	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_notifications SET read_at=now(),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND read_at IS NULL AND id=ANY($2::text[])`, u.ID, body.IDs)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"updated": result.RowsAffected()})
+	return nil
+}
+func (s *server) agentNotificationsReadAll(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		HighWatermark int64 `json:"high_watermark"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.HighWatermark < 0 {
+		return failure(422, "agent_invalid_input")
+	}
+	result, err := s.db.Exec(r.Context(), `UPDATE go_agent_notifications SET read_at=now(),version=version+1,changed_seq=nextval('go_agent_notification_changes') WHERE user_id=$1 AND read_at IS NULL AND changed_seq<=$2`, u.ID, body.HighWatermark)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"updated": result.RowsAffected()})
+	return nil
+}
+
+type agentNotificationSettings struct {
+	TelegramEnabled bool     `json:"telegram_enabled"`
+	EventTypes      []string `json:"event_types"`
+	MinSeverity     string   `json:"min_severity"`
+	QuietStart      *string  `json:"quiet_start"`
+	QuietEnd        *string  `json:"quiet_end"`
+	Timezone        string   `json:"timezone"`
+}
+
+func (s *server) agentNotificationPreferences(w http.ResponseWriter, r *http.Request, u user) error {
+	settings := agentNotificationSettings{EventTypes: []string{}, MinSeverity: "info", Timezone: "Asia/Shanghai"}
+	var data []byte
+	err := s.db.QueryRow(r.Context(), `SELECT settings FROM go_agent_notification_preferences WHERE user_id=$1`, u.ID).Scan(&data)
+	if err == nil {
+		if err = json.Unmarshal(data, &settings); err != nil {
+			return err
+		}
+	} else if err != pgx.ErrNoRows {
+		return err
+	}
+	writeJSON(w, 200, settings)
+	return nil
+}
+
+var agentClockTime = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+func (s *server) agentSaveNotificationPreferences(w http.ResponseWriter, r *http.Request, u user) error {
+	var body agentNotificationSettings
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.EventTypes == nil {
+		body.EventTypes = []string{}
+	}
+	if len(body.EventTypes) > 30 || (body.MinSeverity != "info" && body.MinSeverity != "warning" && body.MinSeverity != "error") || (body.QuietStart != nil && !agentClockTime.MatchString(*body.QuietStart)) || (body.QuietEnd != nil && !agentClockTime.MatchString(*body.QuietEnd)) {
+		return failure(422, "agent_invalid_input")
+	}
+	if _, err := time.LoadLocation(body.Timezone); err != nil {
+		return failure(422, "agent_invalid_input")
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `INSERT INTO go_agent_notification_preferences(user_id,settings) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings`, u.ID, data)
+	if err != nil {
+		return err
+	}
+	if !body.TelegramEnabled {
+		if _, err = tx.Exec(ctx, `UPDATE go_agent_deliveries SET status='cancelled',error_code='subscription_disabled',updated_at=now() WHERE target_id IN (SELECT id FROM go_agent_telegram_targets WHERE user_id=$1) AND status IN ('queued','retry_wait')`, u.ID); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	writeJSON(w, 200, body)
+	return nil
+}

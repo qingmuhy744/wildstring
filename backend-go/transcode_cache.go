@@ -306,6 +306,10 @@ func (c *transcodeCache) open(key string) (*os.File, os.FileInfo, func()) {
 }
 
 func (c *transcodeCache) serve(w http.ResponseWriter, r *http.Request, f *os.File, t trackRecord, plan object, id string) error {
+	return c.serveWithSource(w, r, t, plan, id, func() (*os.File, func(), error) { return f, func() {}, nil })
+}
+
+func (c *transcodeCache) serveWithSource(w http.ResponseWriter, r *http.Request, t trackRecord, plan object, id string, source func() (*os.File, func(), error)) error {
 	if c.initErr != nil {
 		return failure(503, "transcoding_unavailable")
 	}
@@ -351,7 +355,11 @@ func (c *transcodeCache) serve(w http.ResponseWriter, r *http.Request, f *os.Fil
 			job := &transcodeJob{done: make(chan struct{}), epoch: c.epoch}
 			c.jobs[key] = job
 			c.mu.Unlock()
-			err := c.encode(w, r, f, t, plan, key, job, settings)
+			file, release, err := source()
+			if err == nil {
+				err = c.encode(w, r, file, t, plan, key, job, settings)
+				release()
+			}
 			c.mu.Lock()
 			job.err = err
 			delete(c.jobs, key)
@@ -377,6 +385,10 @@ func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *
 	start := plan["start_ms"].(int)
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return failure(503, "transcoding_unavailable")
+	}
+	before, err := source.Stat()
+	if err != nil || before.Size() != t.Size || (!strings.HasPrefix(t.RelativePath, "gdrive/") && before.ModTime().UnixNano() != t.Mtime) {
+		return failure(409, "track_changed")
 	}
 	temp, err := os.CreateTemp(c.dir, key+"-*.part")
 	if err != nil {
@@ -448,7 +460,7 @@ func (c *transcodeCache) encode(w http.ResponseWriter, r *http.Request, source *
 	}
 	if cacheOK {
 		info, e := source.Stat()
-		if e != nil || info.Size() != t.Size || info.ModTime().UnixNano() != t.Mtime {
+		if e != nil || info.Size() != before.Size() || !info.ModTime().Equal(before.ModTime()) {
 			cacheOK = false
 		}
 	}

@@ -31,6 +31,9 @@ func (s *server) savePodcastEpisode(w http.ResponseWriter, r *http.Request, u us
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
 	if err := requireEpisode(r, tx, u, id); err != nil {
 		return err
 	}
@@ -60,6 +63,9 @@ func (s *server) savePodcastEpisode(w http.ResponseWriter, r *http.Request, u us
 			return err
 		}
 	}
+	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -73,10 +79,25 @@ func (s *server) savePodcastEpisode(w http.ResponseWriter, r *http.Request, u us
 
 func (s *server) releasePodcastEpisode(w http.ResponseWriter, r *http.Request, u user) error {
 	id := r.PathValue("episode")
-	if err := requireEpisode(r, s.db, u, id); err != nil {
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), "DELETE FROM podcast_saved_episodes WHERE user_id=$1 AND episode_id=$2", u.ID, id); err != nil {
+	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
+	if err := requireEpisode(r, tx, u, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM podcast_saved_episodes WHERE user_id=$1 AND episode_id=$2", u.ID, id); err != nil {
+		return err
+	}
+	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	writeJSON(w, 200, object{"id": id, "saved": false})
@@ -92,12 +113,14 @@ func (s *server) listPodcastDownloads(w http.ResponseWriter, r *http.Request, u 
 		'episode_id',e.id,'podcast_id',s.id,'episode_title',e.metadata->>'title',
 		'podcast_title',s.title,'pub_date',e.metadata->>'pub_date',
 		'duration_seconds',(e.metadata->>'duration_seconds')::integer,
-		'status',coalesce(j.status,'downloaded'),'error',j.error),coalesce(j.status,'downloaded')
+		'status',coalesce(j.status,'downloaded'),'error',j.error,'completed_at',h.completed_at),coalesce(j.status,'downloaded')
 		FROM podcast_episodes e JOIN podcast_shows s ON s.id=e.show_id
 		LEFT JOIN podcast_download_jobs j ON j.episode_id=e.id
-		WHERE (j.episode_id IS NOT NULL OR e.relative_path<>'') AND ($2 OR EXISTS (
+		LEFT JOIN podcast_download_history h ON h.episode_id=e.id
+		WHERE (j.episode_id IS NOT NULL OR h.episode_id IS NOT NULL) AND ($2 OR EXISTS (
 		SELECT 1 FROM podcast_saved_episodes a WHERE a.episode_id=e.id AND a.user_id=$1
-		UNION ALL SELECT 1 FROM podcast_automatic_saves a WHERE a.episode_id=e.id AND a.user_id=$1))
+		UNION ALL SELECT 1 FROM podcast_automatic_saves a WHERE a.episode_id=e.id AND a.user_id=$1
+		UNION ALL SELECT 1 FROM podcast_playback_cache a WHERE a.episode_id=e.id AND a.user_id=$1))
 		ORDER BY coalesce(j.queued_at,e.published_at) DESC,e.id`, u.ID, all)
 	if err != nil {
 		return err
@@ -320,10 +343,21 @@ func (s *server) downloadEpisode(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, "UPDATE podcast_episodes SET relative_path=$2 WHERE id=$1", id, target); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM podcast_download_jobs WHERE episode_id=$1", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO podcast_download_history(episode_id) VALUES($1)
+		ON CONFLICT(episode_id) DO UPDATE SET completed_at=now()`, id); err != nil {
+		return err
+	}
+
+	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

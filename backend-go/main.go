@@ -35,13 +35,21 @@ var musicSchema string
 //go:embed drive.sql
 var driveSchema string
 
+var applicationSchema = schema + serverSettingsSchema + rssSchema + booksSchema + musicSchema +
+	agentSchema + agentMCPSchema + agentOAuthSchema + agentModelSchema + agentDraftSchema + agentRunSchema +
+	agentNotificationSchema + agentTaskSchema + agentDeliverySchema + agentResearchSchema + agentMemorySchema +
+	pluginSchema + pluginPacingSchema + pluginLyricsSchema + driveSchema + providerSchema + providerTaskSchema +
+	providerReleaseSchema + agentReviewSchema + agentCoverDraftSchema + lastfmSchema + diagnosticSchema + lyricScanSchema
+
 type server struct {
-	db           *pgxpool.Pool
-	media        *os.Root
-	secureCookie bool
-	dummyHash    string
-	podcastHTTP  *http.Client
-	transcoding  *transcodeCache
+	db                *pgxpool.Pool
+	media             *os.Root
+	secureCookie      bool
+	dummyHash         string
+	podcastHTTP       *http.Client
+	providerTransport http.RoundTripper
+	diagnostics       *diagnosticState
+	transcoding       *transcodeCache
 }
 
 type object map[string]any
@@ -57,8 +65,8 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	dsn := os.Getenv("WILDSTRING_POSTGRES_DSN")
-	if dsn == "" {
-		return errors.New("WILDSTRING_POSTGRES_DSN is required")
+	if dsn == "" && os.Getenv("PGHOST") == "" {
+		return errors.New("configure PostgreSQL with WILDSTRING_POSTGRES_DSN or PGHOST")
 	}
 	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -67,7 +75,7 @@ func run() error {
 	defer db.Close()
 	setup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := db.Exec(setup, schema+rssSchema+booksSchema+musicSchema+agentSchema+agentMCPSchema+agentModelSchema+agentDraftSchema+pluginSchema+pluginLyricsSchema+driveSchema); err != nil {
+	if _, err := db.Exec(setup, applicationSchema); err != nil {
 		return fmt.Errorf("initialize PostgreSQL: %w", err)
 	}
 	mediaDir := environment("WILDSTRING_GO_MEDIA_DIR", "media")
@@ -93,6 +101,27 @@ func run() error {
 		return fmt.Errorf("locate built Web client: %w", err)
 	}
 	s := &server{db: db, media: media, podcastHTTP: podcastHTTP(), secureCookie: os.Getenv("WILDSTRING_COOKIE_SECURE") == "true"}
+	if err := s.recoverBookMigrations(setup); err != nil {
+		return fmt.Errorf("recover bookshelf migrations: %w", err)
+	}
+	if err := s.recoverMusicMigrations(setup); err != nil {
+		return fmt.Errorf("recover music library migrations: %w", err)
+	}
+	if err := s.startDiagnostics(ctx, setup); err != nil {
+		return fmt.Errorf("initialize diagnostics: %w", err)
+	}
+	if err := s.recoverAgentRuns(setup); err != nil {
+		return fmt.Errorf("recover assistant runs: %w", err)
+	}
+	if err := s.recoverAgentTasks(setup); err != nil {
+		return fmt.Errorf("recover assistant tasks: %w", err)
+	}
+	if err := s.recoverAgentDeliveries(setup); err != nil {
+		return fmt.Errorf("recover assistant deliveries: %w", err)
+	}
+	if err := s.recoverAgentBookJobs(setup); err != nil {
+		return fmt.Errorf("recover bookshelf curation: %w", err)
+	}
 	s.transcoding = newTranscodeCache(ctx, db, filepath.Join(mediaDir, "cache", "transcoding"))
 	s.dummyHash, err = hashPassword("wildstring-unused-dummy-password")
 	if err != nil {
@@ -115,7 +144,16 @@ func run() error {
 	}()
 	go s.runPodcastJobs(ctx)
 	go s.runPodcastRefresh(ctx)
+	go s.processPodcastCleanup(ctx)
+	go s.runPodcastBackfill(ctx)
 	go s.runPluginLyricJobs(ctx)
+	go s.runMusicJobs(ctx)
+	go s.runBookWatches(ctx)
+	go s.runProviders(ctx)
+	go s.runLyricScans(ctx)
+	go s.runAgentScheduler(ctx)
+	go s.runAgentDeliveries(ctx)
+	go s.runAssistantRetention(ctx)
 	log.Printf("WildString Go preview listening on %s", httpServer.Addr)
 	if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -184,29 +222,55 @@ func (s *server) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/v1/browse-index", s.protected(s.browseIndex))
 	s.registerPersonal(mux)
 	s.registerMusicUpload(mux)
+	s.registerMusicManagement(mux)
+	s.registerMusicHistory(mux)
+	s.registerMusicGain(mux)
+	s.registerMusicEdits(mux)
+	s.registerMusicFiles(mux)
+	s.registerMusicBatch(mux)
+	s.registerMusicTrash(mux)
+	s.registerMusicIntake(mux)
+	s.registerMusicMigrations(mux)
+	s.registerMusicRebind(mux)
+	mux.HandleFunc("POST /api/v1/manage/export-sidecars", s.protected(s.exportMusicPortable))
 	s.registerTranscoding(mux)
 	s.registerAccounts(mux)
+	s.registerServerSettings(mux)
+	s.registerAvatars(mux)
+	mux.HandleFunc("POST /api/v1/auth/password", s.protected(s.changePassword))
 	s.registerPodcasts(mux)
 	s.registerBooks(mux)
 	s.registerAgent(mux)
 	s.registerAgentMCP(mux)
+	s.registerAgentOAuth(mux, webDir)
 	s.registerAgentModels(mux)
 	s.registerAgentDrafts(mux)
+	s.registerAgentNotifications(mux)
+	s.registerAgentTasks(mux)
+	s.registerAgentDeliveries(mux)
+	s.registerAgentResearch(mux)
+	s.registerAgentMemory(mux)
+	s.registerAgentBook(mux)
 	s.registerPlugins(mux)
 	s.registerPluginLyrics(mux)
 	s.registerDrive(mux)
-	for _, path := range []string{
-		"/api/", "GET /api/v1/podcasts/playback-settings",
-	} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
-			writeError(w, failure(501, "go_preview_endpoint_unimplemented"))
-		})
-	}
+	s.registerDiagnostics(mux)
+	s.registerRecommendations(mux)
+	mux.HandleFunc("POST /api/v1/ai/catalog-gaps", s.protected(s.catalogGaps))
+	s.registerLastfm(mux)
+	s.registerProviders(mux)
+	s.registerReleaseLocks(mux)
+	s.registerAgentReview(mux)
+	s.registerAgentCoverDrafts(mux)
+	s.registerLyricScans(mux)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, failure(404, "route_not_found"))
+	})
 	mux.HandleFunc("GET /books/{book}/read", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, webDir+"/index.html")
 	})
 	mux.Handle("/", http.FileServer(http.Dir(webDir)))
-	return mux
+	return s.diagnosticHandler(s.requestSecurity(mux))
 }
 
 type apiError struct {

@@ -29,14 +29,18 @@ type localLibraryInput struct {
 	Version           int      `json:"version"`
 }
 
-func (input localLibraryInput) basicStorage() bool {
-	return len(input.SourceRoots) == 0 && len(input.PausedSourceRoots) == 0 && input.ManagedRoot == "" &&
-		(input.StorageMode == "" || input.StorageMode == "copy")
-}
-
-func localLibraryDocument(id, name string, enabled, defaultAccess bool, version int, root string) object {
-	return object{"id": id, "name": name, "enabled": enabled, "version": version, "storage_backend": "local",
-		"default_access": defaultAccess, "sources": []any{}, "storage_mode": "copy", "managed_root": root}
+func localLibraryDocument(id, name string, enabled, defaultAccess bool, version int, root, mode string, roots, paused []string) object {
+	sources := []object{}
+	for _, source := range roots {
+		watch := 1
+		for _, p := range paused {
+			if p == source {
+				watch = 0
+			}
+		}
+		sources = append(sources, object{"id": importID(id, source), "root": source, "watch_enabled": watch})
+	}
+	return object{"id": id, "name": name, "enabled": enabled, "version": version, "storage_backend": "local", "default_access": defaultAccess, "sources": sources, "storage_mode": mode, "managed_root": root}
 }
 
 func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u user) error {
@@ -51,25 +55,115 @@ func (s *server) updateLocalLibrary(w http.ResponseWriter, r *http.Request, u us
 	if input.Name == "" || len([]rune(input.Name)) > 120 || input.Version < 1 {
 		return failure(422, "invalid_library_name")
 	}
-	if !input.basicStorage() {
-		return failure(501, "go_preview_library_storage_unimplemented")
-	}
 	id := r.PathValue("library")
 	ctx := r.Context()
+	var oldRoot, oldMode string
+	err := s.db.QueryRow(ctx, `SELECT coalesce(st.managed_root,''),coalesce(st.mode,'copy') FROM libraries l LEFT JOIN music_library_storage st ON st.library_id=l.id WHERE l.id=$1 AND NOT EXISTS(SELECT 1 FROM drive_music_libraries d WHERE d.library_id=l.id)`, id).Scan(&oldRoot, &oldMode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "library_not_found")
+	}
+	if err != nil {
+		return err
+	}
+	if input.SourceRoots == nil || input.PausedSourceRoots == nil {
+		rows, err := s.db.Query(ctx, "SELECT root,watch_enabled FROM music_sources WHERE library_id=$1 ORDER BY root", id)
+		if err != nil {
+			return err
+		}
+		roots, paused := []string{}, []string{}
+		for rows.Next() {
+			var root string
+			var watch bool
+			if err := rows.Scan(&root, &watch); err != nil {
+				rows.Close()
+				return err
+			}
+			roots = append(roots, root)
+			if !watch {
+				paused = append(paused, root)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if input.SourceRoots == nil {
+			input.SourceRoots = roots
+		}
+		if input.PausedSourceRoots == nil {
+			for _, value := range paused {
+				for _, root := range input.SourceRoots {
+					if value == root {
+						input.PausedSourceRoots = append(input.PausedSourceRoots, value)
+					}
+				}
+			}
+		}
+	}
+	roots, err := s.prepareMusicSources(r, input, id)
+	if err != nil {
+		return err
+	}
+	mode := input.StorageMode
+	if mode == "" {
+		mode = oldMode
+	}
+	if mode != "copy" && mode != "hardlink" {
+		return failure(422, "invalid_request")
+	}
+	desired := oldRoot
+	if input.ManagedRoot != "" {
+		desired = input.ManagedRoot
+	}
+	if desired != oldRoot || mode != oldMode {
+		var hasData bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tracks WHERE library_id=$1) OR EXISTS(SELECT 1 FROM music_intake_reviews WHERE library_id=$1) OR EXISTS(SELECT 1 FROM music_jobs WHERE library_id=$1)`, id).Scan(&hasData); err != nil {
+			return err
+		}
+		if hasData {
+			return failure(409, "library_migration_required")
+		}
+		if desired != oldRoot && desired != "" {
+			desired, err = s.validateMusicDestination(r, desired, roots, id)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	target := s.media.Name()
+	if desired != "" {
+		target = desired
+	}
+	if mode == "hardlink" {
+		if err := s.preflightMusicHardlink(target, roots); err != nil {
+			return err
+		}
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
 	var enabled, defaults bool
 	var version int
-	err := s.db.QueryRow(ctx, `UPDATE libraries SET name=$2,enabled=coalesce($3,enabled),
-		default_access=coalesce($4,default_access),version=version+1 WHERE id=$1 AND version=$5
-		AND NOT EXISTS(SELECT 1 FROM drive_music_libraries d WHERE d.library_id=$1)
-		RETURNING enabled,default_access,version`, id, input.Name, input.Enabled, input.DefaultAccess, input.Version).
-		Scan(&enabled, &defaults, &version)
+	err = tx.QueryRow(ctx, `UPDATE libraries SET name=$2,enabled=coalesce($3,enabled),default_access=coalesce($4,default_access),version=version+1 WHERE id=$1 AND version=$5 RETURNING enabled,default_access,version`, id, input.Name, input.Enabled, input.DefaultAccess, input.Version).Scan(&enabled, &defaults, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(409, "library_version_conflict")
 	}
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, localLibraryDocument(id, input.Name, enabled, defaults, version, s.media.Name()))
+	if _, err = tx.Exec(ctx, `INSERT INTO music_library_storage(library_id,managed_root,mode) VALUES($1,$2,$3) ON CONFLICT(library_id) DO UPDATE SET managed_root=excluded.managed_root,mode=excluded.mode`, id, desired, mode); err != nil {
+		return err
+	}
+	if err = saveMusicSources(ctx, tx, id, roots, input.PausedSourceRoots); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	writeJSON(w, 200, localLibraryDocument(id, input.Name, enabled, defaults, version, target, mode, roots, input.PausedSourceRoots))
 	return nil
 }
 
@@ -79,9 +173,11 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	}
 	ctx := r.Context()
 	var library string
-	err := s.db.QueryRow(ctx, `SELECT l.id FROM libraries l WHERE `+allowedLibrary+`
-		AND ($3='' OR l.id=$3) AND NOT EXISTS(SELECT 1 FROM drive_music_libraries d WHERE d.library_id=l.id)
-		ORDER BY l.name,l.id LIMIT 1`, catalogArgs(r, u)...).Scan(&library)
+	var remoteAccount, remoteFolder *string
+	err := s.db.QueryRow(ctx, `SELECT l.id,d.account_id,d.root_folder_id FROM libraries l
+		LEFT JOIN drive_music_libraries d ON d.library_id=l.id WHERE `+allowedLibrary+`
+		AND (($3='' AND d.library_id IS NULL) OR l.id=$3)
+		ORDER BY l.name,l.id LIMIT 1`, catalogArgs(r, u)...).Scan(&library, &remoteAccount, &remoteFolder)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "library_not_found")
 	}
@@ -112,6 +208,9 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 	ext := strings.ToLower(path.Ext(name))
 	kind := strings.TrimPrefix(ext, ".")
 	lyrics := ext == ".lrc" || ext == ".txt"
+	if ext == ".wav" {
+		return failure(400, "unsupported_audio_format: .wav")
+	}
 	if !lyrics && mediaTypes[kind].media == "" {
 		return failure(422, "unsupported_audio_format")
 	}
@@ -143,6 +242,10 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	defer source.Close()
+	if remoteAccount != nil {
+		drive := &driveService{s: s, client: driveHTTPClient}
+		return drive.uploadDriveMusic(w, r, u, library, *remoteAccount, *remoteFolder, source, target, name, header.Size, lyrics)
+	}
 	if lyrics {
 		base := strings.TrimSuffix(name, path.Ext(name))
 		var id, sourceName string
@@ -161,10 +264,16 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		if _, err := s.db.Exec(ctx, "UPDATE tracks SET lyrics=$2,lyrics_version=lyrics_version+1 WHERE id=$1", id, payload); err != nil {
 			return err
 		}
+		s.refreshMusicPortable(ctx, id)
 		writeJSON(w, 200, object{"id": id, "status": "imported", "target_path": name})
 		return nil
 	}
-	managed := filepath.Join(s.media.Name(), "imported", importID(library))
+	storage, release, _, err := s.musicStorageRoot(ctx, library)
+	if err != nil {
+		return err
+	}
+	defer release()
+	managed := filepath.Join(storage.Name(), "imported", importID(library))
 	if err := os.MkdirAll(managed, 0700); err != nil {
 		return err
 	}
@@ -175,7 +284,7 @@ func (s *server) uploadMusic(w http.ResponseWriter, r *http.Request, u user) err
 		return err
 	}
 	tags := importOverrides{artist: trimText(r.FormValue("override_artist"), 256), album: trimText(r.FormValue("override_album"), 256)}
-	if err := importTrack(ctx, s.db, source, s.media.Name(), managed, library, "web-upload", name, kind, tags); err != nil {
+	if err := importTrack(ctx, s.db, source, storage.Name(), managed, library, "web-upload", name, kind, tags); err != nil {
 		return failure(422, "metadata_invalid")
 	}
 	var imported string

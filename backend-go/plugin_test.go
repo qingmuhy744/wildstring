@@ -24,15 +24,19 @@ func pluginFixture(t *testing.T, version, extra string) []byte {
 	writer := zip.NewWriter(&buf)
 	files := map[string]string{"manifest.json": fmt.Sprintf(`{
 		"id":"mock-source","name":"Synthetic Source","version":%q,"api_version":2,"entrypoint":"adapter:Plugin",
-		"license":"MIT","capabilities":["lyrics"],"settings":[{"key":"cookie","label":"Cookie","type":"secret","required":true}]}`, version),
+		"license":"MIT","capabilities":["lyrics"],"request_pacing":true,"settings":[{"key":"cookie","label":"Cookie","type":"secret","required":true}]}`, version),
 		"adapter.py": `from wildstring.plugin_api import PluginError
 class Plugin:
     def search(self, context, value):
+        context.throttle()
         if context.data["secrets"].get("cookie") != "synthetic-session":
             raise PluginError("source_plugin_auth_or_rejected")
+        if value == "Scan fixture Test Artist":
+            return [{"id": "scan-track", "title": "Scan fixture", "artists": ["Test Artist"], "duration_ms": 60000}]
         return [{"id": "synthetic-track", "title": value, "artists": []}]
 
     def lyrics(self, context, value):
+        context.throttle()
         return {"normalized": {"kind": "synced", "format": "lrc",
                 "lines": [{"text": "可核对的合成歌词", "time_ms": 1000}]}}
 `}
@@ -96,7 +100,7 @@ func TestPluginLifecyclePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(ctx, schema+musicSchema+driveSchema+pluginSchema+pluginLyricsSchema); err != nil {
+	if _, err := db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES
@@ -114,6 +118,7 @@ func TestPluginLifecyclePostgres(t *testing.T) {
 	mux := http.NewServeMux()
 	s.registerPlugins(mux)
 	s.registerPluginLyrics(mux)
+	s.registerLyricScans(mux)
 	s.registerMusicUpload(mux)
 	mux.HandleFunc("GET /api/v1/tracks/{track}/lyrics", s.protected(s.lyrics))
 	request := func(method, path, actor string, body []byte, status int) *httptest.ResponseRecorder {
@@ -229,6 +234,49 @@ func TestPluginLifecyclePostgres(t *testing.T) {
 	if !strings.Contains(lyrics.Body.String(), "可核对的合成歌词") || !strings.Contains(lyrics.Body.String(), "1100") {
 		t.Fatalf("applied lyrics missing or offset mismatch: %s", lyrics.Body.String())
 	}
+	if _, err := db.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata)
+		VALUES('scan-track','library-fixture','scan.wav',1,1,'scan','scan',
+		'{"title":"Scan fixture","artists":["Test Artist"],"album_id":"scan-only","duration_ms":60000,"status":"available","format":"wav"}')`); err != nil {
+		t.Fatal(err)
+	}
+	const scans = "/api/v1/manage/lyric-scans"
+	const scanOptions = `{"scope":"album","scope_id":"scan-only","mode":"missing","goal":1,"rate_profile":"custom","interval_seconds":1}`
+	request("POST", scans+"/preview", "owner", []byte(scanOptions), 200)
+	var scan struct {
+		ID    string `json:"id"`
+		Items []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(request("POST", scans, "owner", []byte(scanOptions), 200).Body.Bytes(), &scan); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", scans+"/"+scan.ID+"/control", "owner", []byte(`{"action":"pause"}`), 200)
+	if err := s.processLyricScan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	request("POST", scans+"/"+scan.ID+"/control", "owner", []byte(`{"action":"resume"}`), 200)
+	if err := s.processLyricScan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	finished := request("GET", scans+"/"+scan.ID, "owner", nil, 200)
+	if err := json.Unmarshal(finished.Body.Bytes(), &scan); err != nil || len(scan.Items) != 1 || scan.Items[0].Status != "ready" {
+		t.Fatalf("batch candidate unavailable: %s", finished.Body.String())
+	}
+	item := scan.Items[0].ID
+	scanApply := []byte(fmt.Sprintf(`{"item_ids":[%q]}`, item))
+	request("PUT", "/api/v1/manage/tracks/scan-track/lyric-lock", "owner", []byte(`{"version":1,"locked":true}`), 200)
+	conflict := request("POST", scans+"/"+scan.ID+"/apply", "owner", scanApply, 200)
+	if !strings.Contains(conflict.Body.String(), "lyric_track_locked") {
+		t.Fatal(conflict.Body.String())
+	}
+	request("PUT", "/api/v1/manage/tracks/scan-track/lyric-lock", "owner", []byte(`{"version":2,"locked":false}`), 200)
+	applied := request("POST", scans+"/"+scan.ID+"/apply", "owner", scanApply, 200)
+	if !strings.Contains(applied.Body.String(), `"status":"applied"`) {
+		t.Fatal(applied.Body.String())
+	}
+	request("POST", "/api/v1/manage/lyric-scan-items/"+item+"/restore", "owner", nil, 200)
 	request("PUT", pluginPath, "owner", save(4, false, ""), 200)
 	request("DELETE", pluginPath+"?version=5", "owner", nil, 200)
 	request("POST", pluginPath+"/test", "owner", nil, 404)

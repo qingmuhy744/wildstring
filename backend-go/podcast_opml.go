@@ -75,11 +75,7 @@ func readOPML(content string) ([]object, int, int, error) {
 				invalid++
 				continue
 			}
-			host := u.Hostname()
-			if port := u.Port(); port != "" && port != "80" && port != "443" {
-				host += ":" + port
-			}
-			key := host + strings.TrimRight(u.EscapedPath(), "/") + "?" + u.RawQuery
+			key := podcastFeedIdentity(u)
 			if seen[key] {
 				duplicate++
 				continue
@@ -220,9 +216,19 @@ func (s *server) exportOPML(w http.ResponseWriter, r *http.Request, u user) erro
 
 // Check the viewer's distinct catalog memberships without leaking another
 // account's follows through OPML preview or subscription status.
-func (s *server) findSubscribedFeed(rctx context.Context, address, actor string) (id, title string, followed bool, err error) {
-	err = s.db.QueryRow(rctx, `SELECT s.id,s.title,EXISTS(SELECT 1 FROM podcast_follows f WHERE f.show_id=s.id AND f.user_id=$2)
-		FROM podcast_shows s WHERE s.feed_url=$1`, address, actor).Scan(&id, &title, &followed)
+func feedIdentityOf(address string) string {
+	u, err := feedURL(address)
+	if err != nil {
+		return ""
+	}
+	return podcastFeedIdentity(u)
+}
+
+func findSubscribedFeed(ctx context.Context, db queryable, address, itunes, actor string) (id, title string, followed bool, err error) {
+	err = db.QueryRow(ctx, `SELECT s.id,s.title,EXISTS(SELECT 1 FROM podcast_follows f WHERE f.show_id=s.id AND f.user_id=$2)
+		FROM podcast_shows s WHERE s.feed_url=$1 OR s.itunes_id=nullif($3,'') OR EXISTS(
+			SELECT 1 FROM podcast_feed_keys k WHERE k.show_id=s.id AND k.key=$4) ORDER BY s.id LIMIT 1`,
+		address, actor, itunes, feedIdentityOf(address)).Scan(&id, &title, &followed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}

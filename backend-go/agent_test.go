@@ -26,7 +26,7 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, ddl := range []string{schema, musicSchema, agentSchema, agentMCPSchema, agentModelSchema, agentDraftSchema} {
+	for _, ddl := range []string{schema, serverSettingsSchema, musicSchema, providerReleaseSchema, agentSchema, agentMCPSchema, agentOAuthSchema, agentModelSchema, booksSchema, agentDraftSchema, agentNotificationSchema, agentResearchSchema, agentMemorySchema, agentDeliverySchema, agentCoverDraftSchema, agentRunSchema} {
 		if _, err = db.Exec(ctx, ddl); err != nil {
 			t.Fatal(err)
 		}
@@ -56,12 +56,26 @@ func TestAgentLocalAndMCP(t *testing.T) {
 		}
 	}
 
+	if _, err = db.Exec(ctx, `UPDATE tracks SET metadata=metadata||jsonb_build_object('album','Visible Album','album_id',$1::text,'album_artists',jsonb_build_array('Artist')) WHERE id=$2`, prefix+"album", prefix+"visible-track"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE tracks SET metadata=metadata||jsonb_build_object('album','Hidden Album','album_id',$1::text,'album_artists',jsonb_build_array('Secret Artist')) WHERE id=$2`, prefix+"hidden-album", prefix+"hidden-track"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `INSERT INTO artists(id,name,sort_key,search_text) VALUES($1,'Artist','artist','artist'),($2,'Secret Artist','secret','secret artist')`, prefix+"artist", prefix+"secret-artist"); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(ctx, `DELETE FROM artists WHERE id=$1 OR id=$2`, prefix+"artist", prefix+"secret-artist")
+	if _, err = db.Exec(ctx, `INSERT INTO track_artists(track_id,artist_id,role) VALUES($1,$2,'artist'),($3,$4,'artist')`, prefix+"visible-track", prefix+"artist", prefix+"hidden-track", prefix+"secret-artist"); err != nil {
+		t.Fatal(err)
+	}
 	s := &server{db: db}
 	mux := http.NewServeMux()
 	s.registerAgent(mux)
 	s.registerAgentMCP(mux)
 	s.registerAgentModels(mux)
 	s.registerAgentDrafts(mux)
+	s.registerAgentNotifications(mux)
 	call := func(method, path, body, session, token, accept string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -115,6 +129,116 @@ func TestAgentLocalAndMCP(t *testing.T) {
 			t.Fatalf("MCP discovery: %d %s", w.Code, w.Body.String())
 		}
 	}
+	w = call("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "", credential.Token, "")
+	if strings.Contains(w.Body.String(), `"create_draft"`) || !strings.Contains(w.Body.String(), `"search_tracks"`) {
+		t.Fatalf("scope discovery: %s", w.Body.String())
+	}
+	w = call("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_personal_library","arguments":{"kind":"favorites"}}}`, "", credential.Token, "")
+	if !strings.Contains(w.Body.String(), "permission_required") {
+		t.Fatalf("scope enforcement: %s", w.Body.String())
+	}
+	w = call("POST", "/api/v1/agent/credentials", `{"name":"personal","scopes":["personal:read","drafts:write"],"expires_in_days":1}`, session, "", "")
+	if w.Code != 200 {
+		t.Fatalf("scoped credential: %d %s", w.Code, w.Body.String())
+	}
+	var scoped struct{ Token string }
+	if err = json.Unmarshal(w.Body.Bytes(), &scoped); err != nil {
+		t.Fatal(err)
+	}
+	w = call("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "", scoped.Token, "")
+	if strings.Contains(w.Body.String(), `"search_tracks"`) || strings.Contains(w.Body.String(), `"apply_draft"`) || !strings.Contains(w.Body.String(), `"create_draft"`) {
+		t.Fatalf("scope discovery: %s", w.Body.String())
+	}
+	w = call("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_personal_library","arguments":{"kind":"favorites"}}}`, "", scoped.Token, "")
+	if strings.Contains(w.Body.String(), `"error"`) || strings.Contains(w.Body.String(), `"isError"`) {
+		t.Fatalf("personal library: %s", w.Body.String())
+	}
+	w = call("POST", "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_draft","arguments":{"kind":"playlist","title":"Synthetic","payload":{"name":"Synthetic","track_ids":[%q]}}}}`, prefix+"visible-track"), "", scoped.Token, "")
+	if strings.Contains(w.Body.String(), `"error"`) || strings.Contains(w.Body.String(), `"isError"`) || !strings.Contains(w.Body.String(), `"pending"`) {
+		t.Fatalf("scoped create: %s", w.Body.String())
+	}
+	var created struct {
+		Result struct {
+			Structured struct {
+				Draft struct {
+					ID string `json:"id"`
+				} `json:"result"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.Result.Structured.Draft.ID == "" {
+		t.Fatalf("draft response: %s", w.Body.String())
+	}
+	scopedDraftID := created.Result.Structured.Draft.ID
+	w = call("POST", "/api/v1/agent/credentials", `{"name":"apply","scopes":["drafts:apply"],"expires_in_days":1}`, session, "", "")
+	var applier struct{ Token string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &applier) != nil {
+		t.Fatalf("apply credential: %s", w.Body.String())
+	}
+	apply := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"apply_draft","arguments":{"draft_id":%q,"version":1,"idempotency_key":"test-12345"}}}`, scopedDraftID)
+	w = call("POST", "/mcp", apply, "", applier.Token, "")
+	if !strings.Contains(w.Body.String(), "draft_approval_required") {
+		t.Fatalf("unapproved application: %s", w.Body.String())
+	}
+	w = call("POST", "/api/v1/agent/drafts/"+scopedDraftID+"/approve", `{"version":1}`, session, "", "")
+	if w.Code != 200 {
+		t.Fatalf("approve: %d %s", w.Code, w.Body.String())
+	}
+	w = call("POST", "/mcp", apply, "", applier.Token, "")
+	if strings.Contains(w.Body.String(), `"isError"`) || !strings.Contains(w.Body.String(), `"applied"`) {
+		t.Fatalf("approved MCP application: %s", w.Body.String())
+	}
+	w = call("POST", "/mcp", fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"revert_draft","arguments":{"draft_id":%q,"version":1}}}`, scopedDraftID), "", applier.Token, "")
+	if strings.Contains(w.Body.String(), `"isError"`) || !strings.Contains(w.Body.String(), `"reverted"`) {
+		t.Fatalf("MCP revert: %s", w.Body.String())
+	}
+	w = call("GET", "/api/v1/agent/application-policy", "", session, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"mode":"manual"`) {
+		t.Fatalf("default policy: %s", w.Body.String())
+	}
+	w = call("PUT", "/api/v1/agent/application-policy", `{"mode":"automatic","kinds":["playlist"],"version":1}`, session, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"version":2`) {
+		t.Fatalf("save policy: %s", w.Body.String())
+	}
+	w = call("PUT", "/api/v1/agent/application-policy", `{"mode":"manual","kinds":["playlist"],"version":1}`, session, "", "")
+	if w.Code != 409 {
+		t.Fatalf("stale policy: %d %s", w.Code, w.Body.String())
+	}
+	w = call("POST", "/api/v1/agent/credentials", `{"name":"automatic","scopes":["drafts:write","drafts:apply"],"expires_in_days":1}`, session, "", "")
+	var automatic struct{ Token string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &automatic) != nil {
+		t.Fatalf("auto credential: %s", w.Body.String())
+	}
+	create := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_draft","arguments":{"kind":"playlist","title":"Synthetic","payload":{"name":"Synthetic automatic","track_ids":[%q]}}}}`, prefix+"visible-track")
+	w = call("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_application_policy","arguments":{}}}`, "", automatic.Token, "")
+	if strings.Contains(w.Body.String(), `"isError"`) || !strings.Contains(w.Body.String(), `"mode":"automatic"`) {
+		t.Fatalf("MCP policy: %s", w.Body.String())
+	}
+	w = call("POST", "/mcp", create, "", automatic.Token, "")
+	if strings.Contains(w.Body.String(), `"isError"`) || !strings.Contains(w.Body.String(), `"application_mode":"automatic"`) {
+		t.Fatalf("auto application: %s", w.Body.String())
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM playlists WHERE user_id=$1 AND name='Synthetic automatic'`, listener); err != nil {
+		t.Fatal(err)
+	}
+	w = call("POST", "/mcp", create, "", scoped.Token, "")
+	if strings.Contains(w.Body.String(), `"isError"`) || !strings.Contains(w.Body.String(), `"pending"`) {
+		t.Fatalf("automatic requires apply scope: %s", w.Body.String())
+	}
+	w = call("PUT", "/api/v1/agent/application-policy", `{"mode":"manual","kinds":["playlist"],"version":2}`, session, "", "")
+	if w.Code != 200 {
+		t.Fatalf("reset policy: %s", w.Body.String())
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM go_agent_notifications WHERE user_id=$1 AND draft_id IN (SELECT id FROM go_agent_drafts WHERE user_id=$1 AND title='Synthetic')`, listener); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `DELETE FROM go_agent_drafts WHERE user_id=$1 AND title='Synthetic'`, listener); err != nil {
+		t.Fatal(err)
+	}
+	w = call("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"apply_draft","arguments":{"draft_id":"x","version":1,"idempotency_key":"x"}}}`, "", scoped.Token, "")
+	if !strings.Contains(w.Body.String(), "permission_required") {
+		t.Fatalf("apply scope: %s", w.Body.String())
+	}
 	w = call("GET", "/api/v1/agent/credentials", "", session, "", "")
 	if strings.Contains(w.Body.String(), credential.Token) {
 		t.Fatal("credential list disclosed token")
@@ -128,6 +252,22 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Visible Melody") || strings.Contains(w.Body.String(), "Hidden Melody") || strings.Contains(w.Body.String(), "visible.flac") {
 		t.Fatalf("MCP search: %d %s", w.Code, w.Body.String())
 	}
+	for _, tc := range []struct{ name, arguments, want, forbidden string }{
+		{"list_music_libraries", `{}`, visible, hidden},
+		{"get_inspection_rules", `{}`, "missing_title", "not_a_rule"},
+		{"inspect_library", fmt.Sprintf(`{"library_id":%q,"only_issues":true}`, visible), prefix + "visible-track", prefix + "hidden-track"},
+		{"get_library_summary", fmt.Sprintf(`{"library_id":%q}`, visible), `"track_count":1`, hidden},
+		{"search_albums", `{"q":"album"}`, "Visible Album", "Hidden Album"},
+		{"search_artists", `{"q":"artist"}`, "Artist", "Secret Artist"},
+		{"get_album_tracks", fmt.Sprintf(`{"album_id":%q}`, prefix+"album"), prefix + "visible-track", prefix + "hidden-track"},
+		{"search_tracks", fmt.Sprintf(`{"artist_id":%q,"missing_release_date":true}`, prefix+"artist"), prefix + "visible-track", prefix + "hidden-track"},
+	} {
+		rpc := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, tc.name, tc.arguments)
+		w = call("POST", "/mcp", rpc, "", credential.Token, "")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), tc.want) || strings.Contains(w.Body.String(), tc.forbidden) || strings.Contains(w.Body.String(), `"isError":true`) {
+			t.Fatalf("catalog tool %s: %d %s", tc.name, w.Code, w.Body.String())
+		}
+	}
 	hiddenCall := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_track","arguments":{"track_id":%q}}}`, prefix+"hidden-track")
 	w = call("POST", "/mcp", hiddenCall, "", credential.Token, "")
 	if !strings.Contains(w.Body.String(), "track_not_found") {
@@ -135,6 +275,51 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	}
 	provider := mockAgentProvider(t)
 	defer provider.Close()
+	sharedConfig := fmt.Sprintf(`{"name":"Shared","scope":"instance","shared":true,"base_url":%q,"model":"mock","api_key":"synthetic-test-key","timeout":5,"daily_call_budget":5,"enabled":true,"protocol":"chat_completions","provider":"generic","reasoning_effort":"low","max_output_tokens":256,"native_search":false,"stream_output":true}`, provider.URL+"/v1")
+	w = call("POST", "/api/v1/agent/connections", sharedConfig, prefix+"owner-session", "", "")
+	if w.Code != 200 {
+		t.Fatalf("shared model create: %d %s", w.Code, w.Body.String())
+	}
+	var shared struct {
+		ID string `json:"id"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &shared); err != nil {
+		t.Fatal(err)
+	}
+	w = call("GET", "/api/v1/agent/connections", "", session, "", "")
+	if !strings.Contains(w.Body.String(), shared.ID) || !strings.Contains(w.Body.String(), `"read_only":true`) {
+		t.Fatalf("shared visibility: %s", w.Body.String())
+	}
+	w = call("PATCH", "/api/v1/agent/connections/"+shared.ID, `{"version":1,"name":"change"}`, session, "", "")
+	if w.Code != 403 {
+		t.Fatalf("shared edit by listener: %d", w.Code)
+	}
+	w = call("POST", "/api/v1/agent/conversations", fmt.Sprintf(`{"title":"shared","connection_id":%q}`, shared.ID), session, "", "")
+	if w.Code != 200 {
+		t.Fatalf("shared conversation: %d %s", w.Code, w.Body.String())
+	}
+	var sharedChat struct {
+		ID string `json:"id"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &sharedChat); err != nil {
+		t.Fatal(err)
+	}
+	w = call("POST", "/api/v1/agent/conversations/"+sharedChat.ID+"/messages", `{"content":"hello","max_calls":1}`, session, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"succeeded"`) {
+		t.Fatalf("shared run: %d %s", w.Code, w.Body.String())
+	}
+	w = call("PATCH", "/api/v1/agent/connections/"+shared.ID, `{"version":1,"shared":false}`, prefix+"owner-session", "", "")
+	if w.Code != 200 {
+		t.Fatalf("unshare: %d %s", w.Code, w.Body.String())
+	}
+	w = call("POST", "/api/v1/agent/conversations/"+sharedChat.ID+"/messages", `{"content":"again","max_calls":1}`, session, "", "")
+	if w.Code != 404 {
+		t.Fatalf("unshared connection accessible: %d", w.Code)
+	}
+	w = call("DELETE", "/api/v1/agent/connections/"+shared.ID, "", prefix+"owner-session", "", "")
+	if w.Code != 200 {
+		t.Fatalf("delete shared model: %d", w.Code)
+	}
 	policy := `{"allowed_hosts":["127.0.0.1"],"allow_private":true}`
 	w = call("PUT", "/api/v1/agent/endpoint-policy", policy, prefix+"owner-session", "", "")
 	if w.Code != 200 {
@@ -229,6 +414,23 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), prefix+"visible-track") || !strings.Contains(w.Body.String(), `"status":"pending"`) {
 		t.Fatalf("playlist preview: %d %s", w.Code, w.Body.String())
 	}
+	w = call("GET", "/api/v1/agent/notifications?limit=100", "", session, "", "")
+	if w.Code != 200 {
+		t.Fatalf("notifications: %d %s", w.Code, w.Body.String())
+	}
+	var inbox struct {
+		Unread int    `json:"unread_count"`
+		High   int64  `json:"high_watermark"`
+		Cursor string `json:"next_cursor"`
+	}
+	if err = json.Unmarshal(w.Body.Bytes(), &inbox); err != nil || inbox.Unread != 1 || !strings.Contains(w.Body.String(), draftID) {
+		t.Fatalf("pending notification: %s %v", w.Body.String(), err)
+	}
+	oldHigh, oldCursor := inbox.High, inbox.Cursor
+	w = call("GET", "/api/v1/agent/notifications?limit=100", "", prefix+"owner-session", "", "")
+	if strings.Contains(w.Body.String(), draftID) {
+		t.Fatal("notification leaked across accounts")
+	}
 	w = call("GET", "/api/v1/agent/drafts/"+draftID, "", prefix+"owner-session", "", "")
 	if w.Code != 404 {
 		t.Fatalf("cross-account draft: %d", w.Code)
@@ -244,6 +446,10 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	w = call("POST", "/api/v1/agent/drafts/"+draftID+"/accept", `{"version":1,"idempotency_key":"synthetic-key-1"}`, session, "", "")
 	if w.Code != 200 {
 		t.Fatalf("repeat acceptance: %d %s", w.Code, w.Body.String())
+	}
+	w = call("GET", "/api/v1/agent/notifications?limit=100&cursor="+oldCursor, "", session, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "draft.applied") || !strings.Contains(w.Body.String(), `"draft_status":"applied"`) || !strings.Contains(w.Body.String(), `"unread_count":0`) {
+		t.Fatalf("settled notifications: %d %s", w.Code, w.Body.String())
 	}
 	var playlistCount, trackCount int
 	if err = db.QueryRow(ctx, `SELECT count(*),coalesce((SELECT count(*) FROM playlist_tracks t JOIN playlists p ON p.id=t.playlist_id WHERE p.user_id=$1),0) FROM playlists WHERE user_id=$1`, listener).Scan(&playlistCount, &trackCount); err != nil || playlistCount != 1 || trackCount != 1 {
@@ -268,6 +474,14 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	}
 	if err = json.Unmarshal(w.Body.Bytes(), &later); err != nil {
 		t.Fatal(err)
+	}
+	w = call("POST", "/api/v1/agent/notifications/read-all", fmt.Sprintf(`{"high_watermark":%d}`, oldHigh), session, "", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"updated":0`) {
+		t.Fatalf("watermark read all: %d %s", w.Code, w.Body.String())
+	}
+	w = call("GET", "/api/v1/agent/notifications?limit=100", "", session, "", "")
+	if !strings.Contains(w.Body.String(), `"unread_count":1`) {
+		t.Fatalf("new notification was read by old watermark: %s", w.Body.String())
 	}
 	w = call("GET", "/api/v1/agent/drafts?limit=20&status=pending", "", session, "", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), later.ID) || strings.Contains(w.Body.String(), draftID) {
@@ -298,6 +512,41 @@ func TestAgentLocalAndMCP(t *testing.T) {
 	w = call("POST", "/api/v1/agent/drafts/"+later.ID+"/reject", `{"version":2}`, session, "", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"rejected"`) {
 		t.Fatalf("reject draft: %d %s", w.Code, w.Body.String())
+	}
+	for _, protocol := range []struct{ name, provider, want string }{{"responses", "openai", "Responses model reply"}, {"gemini", "gemini", "Gemini model reply"}} {
+		input := fmt.Sprintf(`{"name":%q,"scope":"personal","base_url":%q,"model":"mock","api_key":"synthetic-test-key","timeout":5,"daily_call_budget":3,"enabled":true,"protocol":%q,"provider":%q,"reasoning_effort":"low","max_output_tokens":256,"native_search":true,"stream_output":true}`, protocol.name, provider.URL+"/v1", protocol.name, protocol.provider)
+		w = call("POST", "/api/v1/agent/connections", input, session, "", "")
+		if w.Code != 200 {
+			t.Fatalf("%s config: %d %s", protocol.name, w.Code, w.Body.String())
+		}
+		var model struct {
+			ID string `json:"id"`
+		}
+		if err = json.Unmarshal(w.Body.Bytes(), &model); err != nil {
+			t.Fatal(err)
+		}
+		w = call("POST", "/api/v1/agent/connections/"+model.ID+"/test", `{}`, session, "", "")
+		if w.Code != 200 {
+			t.Fatalf("%s test: %d %s", protocol.name, w.Code, w.Body.String())
+		}
+		w = call("POST", "/api/v1/agent/conversations", fmt.Sprintf(`{"title":%q,"connection_id":%q}`, protocol.name, model.ID), session, "", "")
+		if w.Code != 200 {
+			t.Fatalf("%s conversation: %d %s", protocol.name, w.Code, w.Body.String())
+		}
+		var chat struct {
+			ID string `json:"id"`
+		}
+		if err = json.Unmarshal(w.Body.Bytes(), &chat); err != nil {
+			t.Fatal(err)
+		}
+		w = call("POST", "/api/v1/agent/conversations/"+chat.ID+"/messages", `{"content":"find melody","max_calls":2}`, session, "", "")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), protocol.want) || !strings.Contains(w.Body.String(), `"status":"succeeded"`) || !strings.Contains(w.Body.String(), "example.test/story?a=1") {
+			t.Fatalf("%s tool roundtrip: %d %s", protocol.name, w.Code, w.Body.String())
+		}
+		w = call("DELETE", "/api/v1/agent/connections/"+model.ID, "", session, "", "")
+		if w.Code != 200 {
+			t.Fatalf("%s delete: %d", protocol.name, w.Code)
+		}
 	}
 	updated := strings.Replace(config, `,"api_key":"synthetic-test-key"`, "", 1)
 	updated = strings.TrimSuffix(updated, "}") + `,"version":2,"clear_api_key":true}`

@@ -16,7 +16,6 @@ import (
 )
 
 const pluginLyricsSchema = `
-ALTER TABLE tracks ADD COLUMN IF NOT EXISTS lyrics_version integer NOT NULL DEFAULT 1;
 CREATE TABLE IF NOT EXISTS plugin_lyric_jobs (
  id text PRIMARY KEY, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE,
  user_id text NOT NULL REFERENCES users ON DELETE CASCADE, plugin_ids text[] NOT NULL,
@@ -393,6 +392,7 @@ func (s *server) applyPluginLyrics(w http.ResponseWriter, r *http.Request, u use
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	s.refreshMusicPortable(ctx, trackID)
 	writeJSON(w, 200, object{"candidate_id": candidateID, "track_id": trackID, "version": version + 1})
 	return nil
 }

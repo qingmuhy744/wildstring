@@ -62,6 +62,8 @@ func (d *driveService) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/remote-storage/revoke", d.s.protected(d.owner(d.revoke)))
 	mux.HandleFunc("POST /api/v1/remote-storage/libraries", d.s.protected(d.owner(d.createMusicLibrary)))
 	mux.HandleFunc("POST /api/v1/remote-storage/sync", d.s.protected(d.owner(d.syncMusicLibrary)))
+	mux.HandleFunc("POST /api/v1/remote-storage/cache", d.s.protected(d.owner(d.setCacheLimit)))
+	mux.HandleFunc("POST /api/v1/remote-storage/cache/clear", d.s.protected(d.owner(d.clearCache)))
 	mux.HandleFunc("GET /api/v1/remote-storage/callback", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -200,11 +202,7 @@ func (d *driveService) create(w http.ResponseWriter, r *http.Request, u user) er
 	return nil
 }
 func driveRedirect(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host + driveCallbackPath
+	return requestTransport(r) + "://" + r.Host + driveCallbackPath
 }
 func (d *driveService) authorize(w http.ResponseWriter, r *http.Request, u user) error {
 	var b struct {
@@ -217,8 +215,8 @@ func (d *driveService) authorize(w http.ResponseWriter, r *http.Request, u user)
 	if err != nil {
 		return err
 	}
-	cookie, err := r.Cookie(cookieName)
-	if err != nil {
+	session := requestSessionToken(r)
+	if session == "" {
 		return failure(401, "authentication_required")
 	}
 	state, err := driveRandom(32)
@@ -229,7 +227,7 @@ func (d *driveService) authorize(w http.ResponseWriter, r *http.Request, u user)
 	if _, err := d.s.db.Exec(r.Context(), `DELETE FROM drive_oauth_states WHERE expires_at<=now()`); err != nil {
 		return err
 	}
-	_, err = d.s.db.Exec(r.Context(), `INSERT INTO drive_oauth_states(state_hash,session_hash,account_id,redirect_uri,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes')`, tokenHash(state), tokenHash(cookie.Value), a.ID, redirect)
+	_, err = d.s.db.Exec(r.Context(), `INSERT INTO drive_oauth_states(state_hash,session_hash,account_id,redirect_uri,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes')`, tokenHash(state), tokenHash(session), a.ID, redirect)
 	if err != nil {
 		return err
 	}
@@ -329,12 +327,12 @@ func (d *driveService) finish(w http.ResponseWriter, r *http.Request, u user) er
 	if b.State == "" || len(b.State) > 100 || (b.Code != nil && (len(*b.Code) < 1 || len(*b.Code) > 2048)) {
 		return failure(400, "remote_storage_oauth_state_invalid")
 	}
-	cookie, err := r.Cookie(cookieName)
-	if err != nil {
+	session := requestSessionToken(r)
+	if session == "" {
 		return failure(401, "authentication_required")
 	}
 	var id string
-	err = d.s.db.QueryRow(r.Context(), `DELETE FROM drive_oauth_states WHERE state_hash=$1 AND session_hash=$2 AND redirect_uri=$3 AND expires_at>now() RETURNING account_id`, tokenHash(b.State), tokenHash(cookie.Value), driveRedirect(r)).Scan(&id)
+	err := d.s.db.QueryRow(r.Context(), `DELETE FROM drive_oauth_states WHERE state_hash=$1 AND session_hash=$2 AND redirect_uri=$3 AND expires_at>now() RETURNING account_id`, tokenHash(b.State), tokenHash(session), driveRedirect(r)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(400, "remote_storage_oauth_state_invalid")
 	}

@@ -123,15 +123,20 @@ func (s *server) listening(w http.ResponseWriter, r *http.Request, u user) error
 	}
 	var userID, trackID string
 	var started time.Time
+	var clientStarted *time.Time
 	var previous int64
 	var counted bool
-	err = tx.QueryRow(ctx, `SELECT user_id,track_id,started_at,reported_ms,counted
-		FROM listening_sessions WHERE id=$1 FOR UPDATE`, id).Scan(&userID, &trackID, &started, &previous, &counted)
+	err = tx.QueryRow(ctx, `SELECT user_id,track_id,started_at,reported_ms,counted,client_started_at
+		FROM listening_sessions WHERE id=$1 FOR UPDATE`, id).Scan(&userID, &trackID, &started, &previous, &counted, &clientStarted)
 	if err != nil {
 		return err
 	}
 	if userID != u.ID || trackID != body.TrackID {
 		return failure(409, "listening_session_conflict")
+	}
+	if body.StartedAt != nil && clientStarted == nil && *body.StartedAt >= float64(started.Unix()-60) && *body.StartedAt <= float64(started.Unix()+60) {
+		value := time.Unix(int64(*body.StartedAt), 0)
+		clientStarted = &value
 	}
 	accepted := max(previous, min(*body.ListenedMS, max(0, clock.Sub(started).Milliseconds())+1000, 21_600_000))
 	increment := 0
@@ -139,7 +144,7 @@ func (s *server) listening(w http.ResponseWriter, r *http.Request, u user) error
 		increment = 1
 		counted = true
 	}
-	if _, err := tx.Exec(ctx, `UPDATE listening_sessions SET reported_ms=$2,counted=$3,playback_state=$4 WHERE id=$1`, id, accepted, counted, body.State); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE listening_sessions SET reported_ms=$2,counted=$3,playback_state=$4,client_started_at=$5 WHERE id=$1`, id, accepted, counted, body.State, clientStarted); err != nil {
 		return err
 	}
 	var count, listened int64
@@ -151,6 +156,11 @@ func (s *server) listening(w http.ResponseWriter, r *http.Request, u user) error
 		RETURNING play_count,listened_ms`, u.ID, body.TrackID, increment, accepted-previous).Scan(&count, &listened)
 	if err != nil {
 		return err
+	}
+	if clientStarted != nil {
+		if err := queueLastfmListening(ctx, tx, u.ID, id, track, body.State == "playing" && accepted > previous, *clientStarted, accepted); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err

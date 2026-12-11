@@ -6,15 +6,16 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
-    expires_at timestamptz NOT NULL
+    expires_at timestamptz NOT NULL, transport text NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS login_attempts (
     identity text PRIMARY KEY, failures integer NOT NULL, last_failure timestamptz NOT NULL
 );
 CREATE TABLE IF NOT EXISTS libraries (
     id text PRIMARY KEY, name text NOT NULL, enabled boolean NOT NULL DEFAULT true,
-    version integer NOT NULL DEFAULT 1
+    version integer NOT NULL DEFAULT 1, created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE libraries ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS user_library_access (
     user_id text REFERENCES users ON DELETE CASCADE,
     library_id text REFERENCES libraries ON DELETE CASCADE,
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     sort_key text NOT NULL, search_text text NOT NULL, metadata jsonb NOT NULL,
     lyrics jsonb, cover_path text, UNIQUE (library_id, relative_path)
 );
+ALTER TABLE tracks ADD COLUMN IF NOT EXISTS lyrics_version integer NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS tracks_by_library_title ON tracks (library_id, sort_key, id);
 CREATE INDEX IF NOT EXISTS tracks_by_album ON tracks ((metadata->>'album_id'));
 CREATE TABLE IF NOT EXISTS artists (
@@ -47,7 +49,7 @@ CREATE TABLE IF NOT EXISTS listening_sessions (
     id uuid PRIMARY KEY, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE,
     user_id text NOT NULL REFERENCES users ON DELETE CASCADE, started_at timestamptz NOT NULL,
     reported_ms bigint NOT NULL DEFAULT 0, counted boolean NOT NULL DEFAULT false,
-    playback_state text NOT NULL DEFAULT 'paused'
+    playback_state text NOT NULL DEFAULT 'paused', client_started_at timestamptz
 );
 CREATE TABLE IF NOT EXISTS playback_states (
     user_id text PRIMARY KEY REFERENCES users ON DELETE CASCADE, version integer NOT NULL,

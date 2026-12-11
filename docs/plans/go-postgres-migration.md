@@ -1,4 +1,4 @@
-状态：已确认
+状态：已实施
 
 # Go 与 PostgreSQL 服务端迁移
 
@@ -25,6 +25,6 @@
 
 实验服务使用独立 Compose 项目和持久卷，停止服务即可回到当前发行入口。旧库迁移验证使用一致快照，保留源库。
 
-## 当前进度
+## 交付核对
 
-音乐、RSS 播客、EPUB／TXT、助手与只读 MCP、ZIP 插件和 Drive 音乐均已有可运行路径。新装验收范围、部分实现与剩余缺口见 [Go 试用说明](../../backend-go/README.md)。
+服务在独立 PostgreSQL 中建表，按原 API 声明检查路由，并使用合成媒体核对功能、归属和授权。Web 和 Android 使用现有客户端连接 Go 服务。MCP 覆盖 Streamable HTTP 和现有 stdio 转接。容器验收包含 PostgreSQL 与媒体卷的配套恢复，以及恢复后的原音 Range。外部账户和数据源在自动化中使用模拟提供方。安装、各模块使用路径和检查命令见 [Go 试用说明](../../backend-go/README.md)。

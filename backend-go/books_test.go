@@ -5,16 +5,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 
 	"errors"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"strings"
 	"testing"
+	"time"
 )
 
 func syntheticEPUB(t *testing.T, extra map[string]string) []byte {
@@ -83,7 +89,7 @@ func TestBookHTTPFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(ctx, schema+booksSchema); err != nil {
+	if _, err = db.Exec(ctx, schema+serverSettingsSchema+rssSchema+musicSchema+booksSchema+driveSchema+agentSchema+agentDraftSchema+agentNotificationSchema+agentDeliverySchema+agentModelSchema); err != nil {
 		t.Fatal(err)
 	}
 	_, err = db.Exec(ctx, `INSERT INTO users(id,username,password_hash,profile) VALUES('owner','owner','unused','owner'),('reader','reader','unused','listener') ON CONFLICT DO NOTHING`)
@@ -129,6 +135,35 @@ func TestBookHTTPFixture(t *testing.T) {
 		return request(method, url, who, "application/json", strings.NewReader(body))
 	}
 	lib := decode(jsonreq("POST", "/api/v1/book-libraries", "owner", `{"name":"合成书库","default_access":"restricted","source_roots":[],"paused_source_roots":[],"storage_mode":"copy","external_metadata_mode":"sanitized","ignore_patterns":[]}`), 201)["id"].(string)
+	var imageData bytes.Buffer
+	imageDoc := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	if err = png.Encode(&imageData, imageDoc); err != nil {
+		t.Fatal(err)
+	}
+	rich := syntheticEPUB(t, map[string]string{"OEBPS/picture.png": imageData.String(), "OEBPS/chapter.xhtml": `<html><body><p>Text <b>bold</b>.</p><img src="picture.png"/></body></html>`})
+	var richBody bytes.Buffer
+	richForm := multipart.NewWriter(&richBody)
+	richFile, err := richForm.CreateFormFile("file", "rich.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = richFile.Write(rich); err != nil {
+		t.Fatal(err)
+	}
+	if err = richForm.WriteField("library_id", lib); err != nil {
+		t.Fatal(err)
+	}
+	if err = richForm.Close(); err != nil {
+		t.Fatal(err)
+	}
+	richID := decode(request("POST", "/api/v1/books/upload", "owner", richForm.FormDataContentType(), &richBody), 201)["id"].(string)
+	assetPath := "/api/v1/books/" + richID + "/ebook/assets/0.jpg"
+	asset := request("GET", assetPath, "owner", "", nil)
+	if asset.Code != 200 || asset.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("embedded asset: %d", asset.Code)
+	}
+	decode(request("GET", assetPath, "reader", "", nil), 404)
+
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	part, err := form.CreateFormFile("file", "test.epub")
@@ -146,7 +181,241 @@ func TestBookHTTPFixture(t *testing.T) {
 	}
 	id := decode(request("POST", "/api/v1/books/upload", "owner", form.FormDataContentType(), &body), 201)["id"].(string)
 	prefix := "/api/v1/books/" + id
+	s.providerTransport = contractTransport(func(req *http.Request) (*http.Response, error) {
+		payload := `{}`
+		switch req.URL.Hostname() {
+		case "itunes.apple.com":
+			payload = `{"results":[{"trackId":1,"trackName":"Apple","artistName":"Fixture"}]}`
+		case "openlibrary.org":
+			payload = `{"docs":[{"key":"/works/1","title":"Open","author_name":["Fixture"]}]}`
+		case "www.googleapis.com":
+			payload = `{"items":[{"id":"2","volumeInfo":{"title":"Google"}}]}`
+		default:
+			t.Fatalf("unexpected provider %s", req.URL.Hostname())
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(payload)), Request: req}, nil
+	})
+	if _, err = db.Exec(ctx, `UPDATE book_metadata_settings SET itunes=true,openlibrary=true,google_books=false WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	sources := decode(request("GET", "/api/v1/books/metadata/sources", "owner", "", nil), 200)
+	if len(sources["items"].([]any)) != 2 {
+		t.Fatal(sources)
+	}
+	search := decode(request("GET", prefix+"/metadata/search?q=Fixture", "owner", "", nil), 200)
+	if len(search["items"].([]any)) != 2 {
+		t.Fatal(search)
+	}
+	decode(request("GET", prefix+"/metadata/search?sources=google_books", "owner", "", nil), 422)
+	decode(jsonreq("PUT", "/api/v1/books/metadata/sources", "owner", `{"google_books":true}`), 200)
+	search = decode(request("GET", prefix+"/metadata/search?provider=google_books", "owner", "", nil), 200)
+	if search["items"].([]any)[0].(map[string]any)["fields"].(map[string]any)["title"] != "Google" {
+		t.Fatal(search)
+	}
+	if _, err = db.Exec(ctx, `UPDATE book_metadata_settings SET itunes=true,openlibrary=true,google_books=false WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
 
+	owner := user{ID: "owner", Profile: "owner"}
+	makeBatch := func() string {
+		raw, _ := json.Marshal(object{"kind": "book_curation_batch", "title": "Fixture batch", "payload": object{"items": []object{{"book_id": richID, "metadata": object{"publisher": "Batch A"}}, {"book_id": id, "metadata": object{"publisher": "Batch B"}}}}})
+		_, draft, e := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, raw)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return draft
+	}
+	perform := func(draft, step string) error {
+		body := `{"version":1}`
+		handler := s.agentBookRevertDraft
+		if step == "accept" {
+			var digest string
+			if e := db.QueryRow(ctx, `SELECT preview_digest FROM go_agent_book_drafts WHERE id=$1`, draft).Scan(&digest); e != nil {
+				t.Fatal(e)
+			}
+			data, _ := json.Marshal(object{"version": 1, "idempotency_key": "batch-test", "preview_digest": digest})
+			body = string(data)
+			handler = s.agentBookAcceptDraft
+		}
+		req := httptest.NewRequest("POST", "/api/v1/agent/drafts/"+draft+"/"+step, strings.NewReader(body))
+		req.SetPathValue("draft", draft)
+		return handler(httptest.NewRecorder(), req, owner)
+	}
+	staleBatch := makeBatch()
+	if _, err = db.Exec(ctx, `UPDATE books SET metadata_version=metadata_version+1 WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if e := perform(staleBatch, "accept"); e == nil {
+		t.Fatal("stale batch unexpectedly applied")
+	}
+	untouched := decode(request("GET", "/api/v1/books/"+richID+"/metadata", "owner", "", nil), 200)
+	if untouched["publisher"] != nil {
+		t.Fatal(untouched)
+	}
+	batchDraft := makeBatch()
+	if e := perform(batchDraft, "accept"); e != nil {
+		t.Fatal(e)
+	}
+	firstBatch := decode(request("GET", "/api/v1/books/"+richID+"/metadata", "owner", "", nil), 200)
+	secondBatch := decode(request("GET", prefix+"/metadata", "owner", "", nil), 200)
+	if firstBatch["publisher"] != "Batch A" || secondBatch["publisher"] != "Batch B" {
+		t.Fatal(firstBatch, secondBatch)
+	}
+	if e := perform(batchDraft, "revert"); e != nil {
+		t.Fatal(e)
+	}
+	firstBatch = decode(request("GET", "/api/v1/books/"+richID+"/metadata", "owner", "", nil), 200)
+	secondBatch = decode(request("GET", prefix+"/metadata", "owner", "", nil), 200)
+	if firstBatch["publisher"] != nil || secondBatch["publisher"] != nil {
+		t.Fatal(firstBatch, secondBatch)
+	}
+	sourceID := "fixture-intake-" + lib
+	if _, err = db.Exec(ctx, `INSERT INTO book_sources(id,library_id,root) VALUES($1,$2,$3)`, sourceID, lib, "/synthetic/"+lib); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct{ id, book, path string }{{"skip-a-" + lib, richID, "a.txt"}, {"skip-b-" + lib, id, "b.txt"}} {
+		if _, err = db.Exec(ctx, `INSERT INTO book_skipped_files(id,library_id,source_id,book_id,relative_path,source_size,source_mtime_ns,reason) VALUES($1,$2,$3,$4,$5,1,1,'short_text')`, entry.id, lib, sourceID, entry.book, entry.path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patternPayload := object{"kind": "book_curation_batch", "title": "Pattern batch", "payload": object{"items": []object{{"book_id": richID, "skipped_files": []object{{"item_id": "skip-a-" + lib, "action": "ignore", "add_pattern": "a.txt"}}}, {"book_id": id, "skipped_files": []object{{"item_id": "skip-b-" + lib, "action": "ignore", "add_pattern": "b.txt"}}}}}}
+	patternRaw, _ := json.Marshal(patternPayload)
+	_, patternDraft, err := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, patternRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := perform(patternDraft, "accept"); e != nil {
+		t.Fatal(e)
+	}
+	var patterns []string
+	if err = db.QueryRow(ctx, `SELECT ignore_patterns FROM book_libraries WHERE id=$1`, lib).Scan(&patterns); err != nil || len(patterns) != 2 {
+		t.Fatal(patterns, err)
+	}
+	var ignored int
+	if err = db.QueryRow(ctx, `SELECT count(*) FROM book_skipped_files WHERE library_id=$1 AND status='ignored'`, lib).Scan(&ignored); err != nil || ignored != 2 {
+		t.Fatal(ignored, err)
+	}
+	if e := perform(patternDraft, "revert"); e != nil {
+		t.Fatal(e)
+	}
+	if err = db.QueryRow(ctx, `SELECT ignore_patterns FROM book_libraries WHERE id=$1`, lib).Scan(&patterns); err != nil || len(patterns) != 0 {
+		t.Fatal(patterns, err)
+	}
+	otherLib := decode(jsonreq("POST", "/api/v1/book-libraries", "owner", `{"name":"Second fixture"}`), 201)["id"].(string)
+	otherBook := "cross-lib-" + lib
+	if _, err = db.Exec(ctx, `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) SELECT $1,$2,title,authors,path,sha256,chapters,total_chars FROM books WHERE id=$3`, otherBook, otherLib, richID); err != nil {
+		t.Fatal(err)
+	}
+	crossRaw, _ := json.Marshal(object{"kind": "book_curation_batch", "title": "Cross library", "payload": object{"items": []object{{"book_id": richID, "metadata": object{"publisher": "First"}}, {"book_id": otherBook, "metadata": object{"publisher": "Second"}}}}})
+	_, crossDraft, err := s.agentCreateBookDraft(httptest.NewRequest("POST", "/api/v1/agent/drafts", nil), owner, crossRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := perform(crossDraft, "accept"); e != nil {
+		t.Fatal(e)
+	}
+	if e := perform(crossDraft, "revert"); e != nil {
+		t.Fatal(e)
+	}
+	patchDraft := makeBatch()
+	var oldPreview string
+	if err = db.QueryRow(ctx, `SELECT preview_digest FROM go_agent_book_drafts WHERE id=$1`, patchDraft).Scan(&oldPreview); err != nil {
+		t.Fatal(err)
+	}
+	approveBody, _ := json.Marshal(object{"version": 1, "preview_digest": oldPreview})
+	approveReq := httptest.NewRequest("POST", "/api/v1/agent/drafts/"+patchDraft+"/approve", bytes.NewReader(approveBody))
+	approveReq.SetPathValue("draft", patchDraft)
+	if err = s.agentBookApproveDraft(httptest.NewRecorder(), approveReq, owner); err != nil {
+		t.Fatal(err)
+	}
+	patchBody, _ := json.Marshal(object{"version": 1, "title": "Edited batch", "payload": object{"items": []object{{"book_id": richID, "metadata": object{"publisher": "Edited A"}}, {"book_id": id, "metadata": object{"publisher": "Edited B"}}}}})
+	patchReq := httptest.NewRequest("PATCH", "/api/v1/agent/drafts/"+patchDraft, bytes.NewReader(patchBody))
+	patchReq.SetPathValue("draft", patchDraft)
+	patchRes := httptest.NewRecorder()
+	if err = s.agentBookPatchDraft(patchRes, patchReq, owner); err != nil {
+		t.Fatal(err)
+	}
+	patched := decode(patchRes, 200)
+	if patched["version"] != float64(2) || patched["status"] != "pending" || patched["approved_version"] != nil || patched["preview_digest"] == oldPreview {
+		t.Fatal(patched)
+	}
+	stalePatchReq := httptest.NewRequest("PATCH", "/api/v1/agent/drafts/"+patchDraft, bytes.NewReader(patchBody))
+	stalePatchReq.SetPathValue("draft", patchDraft)
+	if err = s.agentBookPatchDraft(httptest.NewRecorder(), stalePatchReq, owner); err == nil {
+		t.Fatal("stale patch accepted")
+	}
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		var content string
+		if strings.Contains(string(body), "items array") {
+			data, _ := json.Marshal(object{"items": []object{{"book_id": richID, "metadata": object{"publisher": "AI publisher"}}, {"book_id": id, "metadata": object{"language": "en"}}}})
+			content = string(data)
+		} else if strings.Contains(string(body), "proposed_rules") {
+			content = `{"proposed_rules":{"series_aliases":{"a":"b"},"noise_words":[]},"book_ids":[]}`
+		} else {
+			content = `{"metadata":{"publisher":"AI publisher"}}`
+		}
+		_ = json.NewEncoder(w).Encode(object{"choices": []object{{"message": object{"role": "assistant", "content": content}}}})
+	}))
+	defer model.Close()
+	connection := "fixture-model-" + lib
+	if _, err = db.Exec(ctx, `INSERT INTO go_agent_connections(id,user_id,name,base_url,model,timeout,daily_call_budget,enabled,options) VALUES($1,'owner','Fixture',$2,'mock',5,10,true,$3)`, connection, model.URL, object{"protocol": "chat_completions", "provider": "generic", "max_output_tokens": 256}); err != nil {
+		t.Fatal(err)
+	}
+	batchBody, _ := json.Marshal(object{"mode": "selection", "book_ids": []string{richID, id}, "connection_id": connection})
+	batchReq := httptest.NewRequest("POST", "/api/v1/agent/book-libraries/"+lib+"/curate-batch", bytes.NewReader(batchBody))
+	batchReq.SetPathValue("library", lib)
+	batchReq.Header.Set("X-Wildstring-Client", "web")
+	batchRec := httptest.NewRecorder()
+	if err = s.agentGenerateBookBatch(batchRec, batchReq, owner); err != nil {
+		t.Fatal(err)
+	}
+	job := decode(batchRec, 202)["job_id"].(string)
+	deadline := time.Now().Add(5 * time.Second)
+	var jobState object
+	for time.Now().Before(deadline) {
+		if err = db.QueryRow(ctx, `SELECT state FROM go_agent_book_jobs WHERE id=$1`, job).Scan(&jobState); err != nil {
+			t.Fatal(err)
+		}
+		if jobState["status"] != "running" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if jobState["status"] != "completed" || len(jobState["draft_ids"].([]any)) != 1 {
+		t.Fatal(jobState)
+	}
+	generatedID := jobState["draft_ids"].([]any)[0].(string)
+	generated, err := s.agentBookDraft(ctx, owner, generatedID)
+	if err != nil || !strings.Contains(string(generated), `"kind": "book_curation_batch"`) && !strings.Contains(string(generated), `"kind":"book_curation_batch"`) {
+		t.Fatalf("batch draft %s: %v", generated, err)
+	}
+	for _, tc := range []struct {
+		path, key, value string
+		handler          actorHandler
+	}{{"/api/v1/agent/books/" + id + "/curation-draft", "book", id, s.agentGenerateBookDraft}, {"/api/v1/agent/book-libraries/" + lib + "/rule-draft", "library", lib, s.agentGenerateBookRule}} {
+		payload, _ := json.Marshal(object{"connection_id": connection})
+		req := httptest.NewRequest("POST", tc.path, bytes.NewReader(payload))
+		req.SetPathValue(tc.key, tc.value)
+		req.Header.Set("X-Wildstring-Client", "web")
+		rec := httptest.NewRecorder()
+		if err = tc.handler(rec, req, owner); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != 200 {
+			t.Fatal(rec.Body.String())
+		}
+	}
+	interrupted := "interrupted-" + lib
+	if _, err = db.Exec(ctx, `INSERT INTO go_agent_book_jobs(id,user_id,state) VALUES($1,'owner',$2)`, interrupted, object{"status": "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.recoverAgentBookJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.QueryRow(ctx, `SELECT state FROM go_agent_book_jobs WHERE id=$1`, interrupted).Scan(&jobState); err != nil || jobState["status"] != "failed" || jobState["error_code"] != "book_curation_interrupted" {
+		t.Fatal(jobState, err)
+	}
 	var txtBody bytes.Buffer
 	txtForm := multipart.NewWriter(&txtBody)
 	txtPart, err := txtForm.CreateFormFile("file", "Fixture.txt")
@@ -179,19 +448,108 @@ func TestBookHTTPFixture(t *testing.T) {
 	}
 	txtProgress := `{"session_id":"txt-session-123456","device_id":"synthetic","base_version":0,"sequence":1,"spine_index":1,"block_index":1,"char_offset":2}`
 	decode(jsonreq("PUT", txtPrefix+"/reading-progress", "owner", txtProgress), 200)
+	var oldParse []bookChapter
+	if err = db.QueryRow(ctx, `SELECT chapters FROM books WHERE id=$1`, txtID).Scan(&oldParse); err != nil {
+		t.Fatal(err)
+	}
+	headingChars := oldParse[1].Blocks[0].CharLen
+	combined := oldParse[1].Blocks[0]
+	combined.Text += oldParse[1].Blocks[1].Text
+	combined.CharLen += oldParse[1].Blocks[1].CharLen
+	oldParse[1].Blocks = []bookBlock{combined}
+	if _, err = db.Exec(ctx, `UPDATE books SET chapters=$2 WHERE id=$1`, txtID, oldParse); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(ctx, `UPDATE book_reading_progress SET state=jsonb_set(jsonb_set(state,'{block_index}','0'),'{char_offset}',to_jsonb($2::int)) WHERE book_id=$1`, txtID, headingChars+2); err != nil {
+		t.Fatal(err)
+	}
+	repairBookmarkBody := fmt.Sprintf(`{"kind":"ebook","spine_index":1,"block_index":0,"char_offset":%d}`, headingChars+1)
+	decode(jsonreq("POST", txtPrefix+"/bookmarks", "owner", repairBookmarkBody), 201)
+	annotationBody := fmt.Sprintf(`{"spine_index":1,"start_block_index":0,"start_char_offset":%d,"end_block_index":0,"end_char_offset":%d,"selected_text":"正文","color":"sage"}`, headingChars+1, headingChars+3)
+	decode(jsonreq("POST", txtPrefix+"/annotations", "owner", annotationBody), 201)
+	decode(jsonreq("POST", txtPrefix+"/rescan", "owner", `{}`), 200)
+	repaired := decode(request("GET", txtPrefix+"/reading-progress", "owner", "", nil), 200)
+	if repaired["block_index"] != float64(1) || repaired["char_offset"] != float64(2) || repaired["version"] != float64(2) || repaired["session_id"] != "" {
+		t.Fatal(repaired)
+	}
+	repairedMarks := decode(request("GET", txtPrefix+"/bookmarks", "owner", "", nil), 200)["items"].([]any)
+	if repairedMarks[0].(map[string]any)["block_index"] != float64(1) || repairedMarks[0].(map[string]any)["char_offset"] != float64(1) {
+		t.Fatal(repairedMarks)
+	}
+	repairedNotes := decode(request("GET", txtPrefix+"/annotations", "owner", "", nil), 200)["items"].([]any)
+	if repairedNotes[0].(map[string]any)["start_block_index"] != float64(1) || repairedNotes[0].(map[string]any)["end_char_offset"] != float64(3) {
+		t.Fatal(repairedNotes)
+	}
+	var txtPath string
+	if err = db.QueryRow(ctx, `SELECT path FROM books WHERE id=$1`, txtID).Scan(&txtPath); err != nil {
+		t.Fatal(err)
+	}
+	if err = root.WriteFile(txtPath, []byte("synthetic changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	decode(jsonreq("POST", txtPrefix+"/rescan", "owner", `{}`), 409)
+	if err = root.WriteFile(txtPath, txtData, 0600); err != nil {
+		t.Fatal(err)
+	}
 	txtDownload := request("GET", txtPrefix+"/ebook/download", "owner", "", nil)
 	if txtDownload.Code != 200 || !bytes.Equal(txtDownload.Body.Bytes(), txtData) || txtDownload.Header().Get("Content-Type") != "text/plain" {
 		t.Fatal("TXT download mismatch")
 	}
+
+	updated := decode(jsonreq("PATCH", prefix+"/metadata", "owner", `{"metadata_version":6,"title":"Revised title","authors":["Fixture author"],"series_name":"Synthetic series"}`), 200)
+	if updated["metadata_version"] != float64(7) || updated["title"] != "Revised title" {
+		t.Fatal(updated)
+	}
+	decode(jsonreq("PATCH", prefix+"/metadata", "owner", `{"metadata_version":1,"title":"Stale edit"}`), 409)
+	series := decode(request("GET", "/api/v1/books/series?library_id="+lib, "owner", "", nil), 200)
+	if len(series["items"].([]any)) != 1 {
+		t.Fatal(series)
+	}
+	filtered := decode(request("GET", "/api/v1/books?library_id="+lib+"&series_name=Synthetic%20series", "owner", "", nil), 200)
+	if filtered["total"] != float64(1) {
+		t.Fatal(filtered)
+	}
+
 	decode(request("GET", prefix, "reader", "", nil), 404)
 	decode(jsonreq("PUT", "/api/v1/book-libraries/"+lib+"/access/reader", "owner", `{"granted":true}`), 200)
 	detail := decode(request("GET", prefix, "reader", "", nil), 200)
-	if detail["title"] != "虚构的书" {
+	if detail["title"] != "Revised title" {
 		t.Fatal(detail)
 	}
 	chapter := decode(request("GET", prefix+"/ebook/chapters/0", "reader", "", nil), 200)
 	if len(chapter["blocks"].([]any)) != 2 {
 		t.Fatal(chapter)
+	}
+	matches := decode(request("GET", prefix+"/ebook/search?q="+url.QueryEscape("正文"), "reader", "", nil), 200)
+	if len(matches["items"].([]any)) != 1 {
+		t.Fatal(matches)
+	}
+	var coverBytes bytes.Buffer
+	picture := image.NewRGBA(image.Rect(0, 0, 3, 2))
+	picture.Set(0, 0, color.RGBA{R: 200, A: 255})
+	if err = png.Encode(&coverBytes, picture); err != nil {
+		t.Fatal(err)
+	}
+	var coverFormBody bytes.Buffer
+	coverForm := multipart.NewWriter(&coverFormBody)
+	coverPart, err := coverForm.CreateFormFile("file", "cover.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = coverPart.Write(coverBytes.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err = coverForm.Close(); err != nil {
+		t.Fatal(err)
+	}
+	decode(request("POST", prefix+"/cover", "owner", coverForm.FormDataContentType(), &coverFormBody), 200)
+	coverResponse := request("GET", prefix+"/cover", "reader", "", nil)
+	if coverResponse.Code != 200 || coverResponse.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("cover: %d", coverResponse.Code)
+	}
+	detailWithCover := decode(request("GET", prefix, "reader", "", nil), 200)
+	if detailWithCover["has_cover"] != true {
+		t.Fatal(detailWithCover)
 	}
 	decode(request("GET", prefix+"/ebook/manifest", "reader", "", nil), 200)
 	state := `{"session_id":"1234567890123456","device_id":"synthetic","base_version":0,"sequence":1,"spine_index":0,"block_index":1,"char_offset":2}`
@@ -230,4 +588,32 @@ func TestBookHTTPFixture(t *testing.T) {
 	}
 	decode(jsonreq("PUT", "/api/v1/book-libraries/"+lib+"/access/reader", "owner", `{"granted":false}`), 200)
 	decode(request("GET", prefix+"/ebook/manifest", "reader", "", nil), 404)
+}
+func TestBookEPUBRichBlocks(t *testing.T) {
+	var picture bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 4, 3))
+	img.Set(0, 0, color.RGBA{R: 200, G: 20, B: 30, A: 255})
+	if err := png.Encode(&picture, img); err != nil {
+		t.Fatal(err)
+	}
+	epub := syntheticEPUB(t, map[string]string{"OEBPS/cover.png": picture.String(), "OEBPS/chapter.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter</h1><p>Before <strong>bold</strong> tail <em>italic</em> <code>mono</code>.</p><img src="cover.png"/><img src="https://example.invalid/remote.png"/><script>ignored</script></body></html>`})
+	_, _, chapters, assets, err := parseBookEPUBFull(epub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || len(chapters[0].Blocks) != 3 || len(assets) != 1 || chapters[0].Blocks[2].ImageKey == nil || *chapters[0].Blocks[2].ImageKey != "0.jpg" {
+		t.Fatalf("chapter=%+v assets=%d", chapters, len(assets))
+	}
+	runs := chapters[0].Blocks[1].Runs
+	seen := map[string]bool{}
+	for _, run := range runs {
+		for _, key := range []string{"bold", "italic", "code"} {
+			if run[key] == true {
+				seen[key] = true
+			}
+		}
+	}
+	if !seen["bold"] || !seen["italic"] || !seen["code"] || chapters[0].Blocks[1].Text != "Before bold tail italic mono." {
+		t.Fatalf("runs=%+v", runs)
+	}
 }

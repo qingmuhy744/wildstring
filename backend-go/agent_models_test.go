@@ -13,6 +13,72 @@ import (
 func mockAgentProvider(t *testing.T) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/responses" {
+			if r.Header.Get("Authorization") != "Bearer synthetic-test-key" {
+				http.Error(w, "wrong key", 400)
+				return
+			}
+			var req struct {
+				Input []map[string]any `json:"input"`
+				Tools []any            `json:"tools"`
+			}
+			if json.NewDecoder(r.Body).Decode(&req) != nil {
+				http.Error(w, "invalid request", 400)
+				return
+			}
+			if len(req.Tools) > 0 {
+				encoded, _ := json.Marshal(req.Tools)
+				if !strings.Contains(string(encoded), "web_search") {
+					http.Error(w, "missing native search", 400)
+					return
+				}
+				fmt.Fprint(w, `{"status":"completed","output":[{"type":"function_call","call_id":"r-call","name":"search_tracks","arguments":"{\"q\":\"melody\"}"}]}`)
+				return
+			}
+			if len(req.Input) > 0 && req.Input[len(req.Input)-1]["type"] == "function_call_output" {
+				last := req.Input[len(req.Input)-1]
+				text, _ := last["output"].(string)
+				if last["call_id"] != "r-call" || !strings.Contains(text, "Visible Melody") || strings.Contains(text, "Hidden Melody") {
+					http.Error(w, "bad tool result", 500)
+					return
+				}
+			}
+			fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Responses model reply","annotations":[{"type":"url_citation","url":"https://example.test/story?a=1","title":"Source"}]}]}]}`)
+			return
+		}
+		if r.URL.Path == "/v1/models/mock:generateContent" || r.URL.Path == "/v1/models/mock:streamGenerateContent" {
+			if r.Header.Get("x-goog-api-key") != "synthetic-test-key" || r.Header.Get("Authorization") != "" {
+				http.Error(w, "wrong key", 400)
+				return
+			}
+			var req struct {
+				Contents []map[string]any `json:"contents"`
+				Tools    []any            `json:"tools"`
+			}
+			if json.NewDecoder(r.Body).Decode(&req) != nil {
+				http.Error(w, "invalid request", 400)
+				return
+			}
+			if len(req.Tools) > 0 {
+				encoded, _ := json.Marshal(req.Tools)
+				if !strings.Contains(string(encoded), "googleSearch") {
+					http.Error(w, "missing native search", 400)
+					return
+				}
+				fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"functionCall":{"id":"g-call","name":"search_tracks","args":{"q":"melody"}},"thoughtSignature":"synthetic"}]}}]}`)
+				return
+			}
+			if len(req.Contents) > 1 {
+				encoded, _ := json.Marshal(req.Contents)
+				text := string(encoded)
+				if !strings.Contains(text, "Visible Melody") || strings.Contains(text, "Hidden Melody") || !strings.Contains(text, "thoughtSignature") || !strings.Contains(text, "g-call") {
+					http.Error(w, "bad Gemini continuation", 500)
+					return
+				}
+			}
+			fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"Gemini model reply"}]},"finishReason":"STOP","groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://example.test/story?a=1","title":"Source"}}]}}]}`)
+			return
+		}
 		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer synthetic-test-key" {
 			http.Error(w, "invalid request", 400)
 			return

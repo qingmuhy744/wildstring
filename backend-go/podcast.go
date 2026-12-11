@@ -17,6 +17,17 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 	s.registerOPML(mux)
 	s.registerPodcastDownloads(mux)
 	s.registerPodcastAutoDownloads(mux)
+	s.registerPodcastResources(mux)
+	s.registerPodcastPublishers(mux)
+	s.registerPodcastAdmin(mux)
+	s.registerPodcastIdentity(mux)
+	mux.HandleFunc("GET /api/v1/podcasts/search-settings", s.protected(s.getDirectorySettings))
+	mux.HandleFunc("PUT /api/v1/podcasts/search-settings", s.protected(s.updateDirectorySettings))
+	mux.HandleFunc("GET /api/v1/podcasts/search", s.protected(s.searchDirectory))
+	mux.HandleFunc("GET /api/v1/podcasts/discover", s.protected(s.discoverDirectory))
+	mux.HandleFunc("GET /api/v1/podcasts/directory-cover/{key}", s.protected(s.directoryCover))
+	mux.HandleFunc("GET /api/v1/podcasts/playback-settings", s.protected(s.podcastPlaybackSettings))
+	mux.HandleFunc("PUT /api/v1/podcasts/playback-settings", s.protected(s.updatePodcastPlaybackSettings))
 	mux.HandleFunc("GET /api/v1/podcasts", s.protected(s.podcasts))
 	mux.HandleFunc("GET /api/v1/podcasts/{show}", s.protected(s.podcast))
 	mux.HandleFunc("PUT /api/v1/podcasts/{show}/follow", s.protected(s.followPodcast))
@@ -36,7 +47,8 @@ func (s *server) registerPodcasts(mux *http.ServeMux) {
 }
 
 const showDocuments = `SELECT s.metadata || jsonb_build_object('id',s.id,'title',s.title,
-	'followed',f.user_id IS NOT NULL,
+	'publisher_version',s.publisher_version,'publisher',(SELECT jsonb_build_object('id',pp.id,'name',pp.name) FROM podcast_publishers pp WHERE pp.id=s.publisher_id),
+	'followed',f.user_id IS NOT NULL,'cover_url',CASE WHEN coalesce(s.metadata->>'upstream_cover','')<>'' THEN '/api/v1/podcasts/'||s.id||'/cover' ELSE '' END,
 	'follower_count',(SELECT count(*) FROM podcast_follows WHERE show_id=s.id),
 	'total_episodes',count(e.id),'downloaded_episodes',count(e.id) FILTER(WHERE e.relative_path<>''),
 	'unplayed_episodes',count(e.id) FILTER(WHERE NOT coalesce(p.completed,false))) AS document
@@ -47,14 +59,17 @@ const showDocuments = `SELECT s.metadata || jsonb_build_object('id',s.id,'title'
 const episodeDocuments = `SELECT e.metadata || jsonb_build_object(
 	'id',e.id,'podcast_id',e.show_id,'position_seconds',coalesce(p.position_seconds,0),
 	'completed',coalesce(p.completed,false),'favorite',f.user_id IS NOT NULL,
-	'favorited',f.user_id IS NOT NULL,'loved',f.user_id IS NOT NULL,'last_listened_at',p.updated_at,
+	'favorited',f.user_id IS NOT NULL,'loved',f.user_id IS NOT NULL,'favorited_at',f.created_at,
+	'podcast_title',p_show.title,'author',p_show.metadata->>'author','cover_url',CASE WHEN coalesce(p_show.metadata->>'upstream_cover','')<>'' THEN '/api/v1/podcasts/'||p_show.id||'/cover' ELSE '' END,'last_listened_at',p.updated_at,
 	'download_status',coalesce(j.status,CASE WHEN e.relative_path<>'' THEN 'downloaded' ELSE 'none' END),
 	'resource_saved',saved.user_id IS NOT NULL,'resource_automatic',automatic.user_id IS NOT NULL,
+	'resource_playback_cached',cached.user_id IS NOT NULL,
 	'audio_url',coalesce(nullif(e.upstream_audio,''),'/api/v1/podcasts/episodes/'||e.id||'/stream'))
-	FROM podcast_episodes e LEFT JOIN podcast_progress p ON p.episode_id=e.id AND p.user_id=$1
+	FROM podcast_episodes e JOIN podcast_shows p_show ON p_show.id=e.show_id LEFT JOIN podcast_progress p ON p.episode_id=e.id AND p.user_id=$1
 	LEFT JOIN podcast_favorites f ON f.episode_id=e.id AND f.user_id=$1
 	LEFT JOIN podcast_saved_episodes saved ON saved.episode_id=e.id AND saved.user_id=$1
 	LEFT JOIN podcast_automatic_saves automatic ON automatic.episode_id=e.id AND automatic.user_id=$1
+	LEFT JOIN podcast_playback_cache cached ON cached.episode_id=e.id AND cached.user_id=$1
 	LEFT JOIN podcast_download_jobs j ON j.episode_id=e.id`
 
 func (s *server) podcasts(w http.ResponseWriter, r *http.Request, u user) error {
@@ -128,6 +143,9 @@ func (s *server) followPodcast(w http.ResponseWriter, r *http.Request, u user) e
 			return err
 		}
 		defer tx.Rollback(ctx)
+		if err := lockPodcastResources(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "DELETE FROM podcast_follows WHERE user_id=$1 AND show_id=$2", u.ID, id); err != nil {
 			return err
 		}
@@ -150,7 +168,13 @@ func (s *server) podcastSection(w http.ResponseWriter, r *http.Request, u user) 
 	if r.PathValue("section") == "download-settings" {
 		return s.downloadPreferences(w, r, u)
 	}
-	return failure(501, "go_preview_endpoint_unimplemented")
+	if r.PathValue("section") == "cover" {
+		return s.programmeCover(w, r, u)
+	}
+	if r.PathValue("section") == "storage" {
+		return s.podcastStorage(w, r, u)
+	}
+	return failure(404, "route_not_found")
 }
 
 func (s *server) episode(w http.ResponseWriter, r *http.Request, u user) error {
@@ -170,35 +194,31 @@ func (s *server) episode(w http.ResponseWriter, r *http.Request, u user) error {
 }
 
 func (s *server) episodeStream(w http.ResponseWriter, r *http.Request, u user) error {
-	id := r.PathValue("episode")
-	if err := requireEpisode(r, s.db, u, id); err != nil {
-		return err
-	}
-	var relativePath, upstream, title string
-	err := s.db.QueryRow(r.Context(), `SELECT relative_path,upstream_audio,coalesce(metadata->>'title','episode')
-		FROM podcast_episodes WHERE id=$1`, id).Scan(&relativePath, &upstream, &title)
+	f, release, upstream, title, err := s.acquirePodcastMedia(r.Context(), r, u, r.PathValue("episode"))
 	if err != nil {
 		return err
 	}
-	if relativePath != "" {
-		f, err := s.media.Open(relativePath)
-		if err == nil {
-			defer f.Close()
-			info, err := f.Stat()
-			if err == nil && info.Mode().IsRegular() {
-				if kind := mime.TypeByExtension(path.Ext(relativePath)); kind != "" {
-					w.Header().Set("Content-Type", kind)
-				}
-				w.Header().Set("X-Content-Type-Options", "nosniff")
-				if r.URL.Query().Get("download") == "1" {
-					w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
-						"filename": title + path.Ext(relativePath),
-					}))
-				}
-				http.ServeContent(w, r, info.Name(), info.ModTime(), f)
-				return nil
-			}
+	if f != nil {
+		defer release()
+		info, err := f.Stat()
+		if err != nil {
+			return err
 		}
+		suffix := strings.ToLower(path.Ext(info.Name()))
+		media := mime.TypeByExtension(suffix)
+		if media == "" {
+			media = "application/octet-stream"
+		}
+		w.Header().Set("Content-Type", media)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		if r.URL.Query().Get("download") == "1" {
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{
+				"filename": title + suffix,
+			}))
+		}
+		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+		return nil
 	}
 	if upstream == "" {
 		return failure(404, "episode_unavailable")
@@ -238,25 +258,42 @@ func (s *server) favoriteEpisode(w http.ResponseWriter, r *http.Request, u user)
 		Favorite *bool `json:"favorite"`
 		Loved    *bool `json:"loved"`
 	}
-	if err := readJSON(w, r, &body); err != nil {
-		return err
+	if r.ContentLength != 0 {
+		if err := readJSON(w, r, &body); err != nil {
+			return err
+		}
 	}
 	if body.Favorite == nil {
 		body.Favorite = body.Loved
 	}
-	if body.Favorite == nil || (body.Loved != nil && *body.Favorite != *body.Loved) {
-		return failure(422, "invalid_request")
+	if body.Favorite == nil {
+		value := true
+		body.Favorite = &value
 	}
 	id := r.PathValue("episode")
 	ctx := r.Context()
-	if err := requireEpisode(r, s.db, u, id); err != nil {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
+	if err := requireEpisode(r, tx, u, id); err != nil {
 		return err
 	}
 	query := "DELETE FROM podcast_favorites WHERE user_id=$1 AND episode_id=$2"
 	if *body.Favorite {
-		query = "INSERT INTO podcast_favorites VALUES($1,$2) ON CONFLICT DO NOTHING"
+		query = "INSERT INTO podcast_favorites(user_id,episode_id) VALUES($1,$2) ON CONFLICT DO NOTHING"
 	}
-	if _, err := s.db.Exec(ctx, query, u.ID, id); err != nil {
+	if _, err := tx.Exec(ctx, query, u.ID, id); err != nil {
+		return err
+	}
+	if err := syncPodcastResourceState(ctx, tx, id, ""); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	writeJSON(w, 200, object{"episode_id": id, "favorite": *body.Favorite, "loved": *body.Favorite})
@@ -343,6 +380,9 @@ func (s *server) saveEpisodeProgress(w http.ResponseWriter, r *http.Request, u u
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM users WHERE id=$1 FOR UPDATE", u.ID); err != nil {
 		return err
 	}
@@ -453,6 +493,9 @@ func (s *server) savePodcastQueue(w http.ResponseWriter, r *http.Request, u user
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM users WHERE id=$1 FOR UPDATE", u.ID); err != nil {
 		return err
 	}

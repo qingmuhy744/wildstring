@@ -22,7 +22,6 @@ func (s *server) registerAccounts(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/manage/users", s.protected(s.createUser))
 	mux.HandleFunc("PUT /api/v1/manage/users/{user}", s.protected(s.updateUser))
 	mux.HandleFunc("POST /api/v1/manage/users/{user}/password", s.protected(s.resetUserPassword))
-	mux.HandleFunc("GET /api/v1/libraries/access/{user}", s.protected(s.libraryAccess))
 	mux.HandleFunc("PUT /api/v1/libraries/access/{user}", s.protected(s.setLibraryAccess))
 }
 

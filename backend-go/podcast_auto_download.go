@@ -55,6 +55,9 @@ func (s *server) saveDownloadPreferences(w http.ResponseWriter, r *http.Request,
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
 	var active, visible bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM podcast_follows WHERE show_id=$2 AND user_id=$1),
 		EXISTS (SELECT 1 FROM podcast_shows s WHERE s.id=$2 AND ($3 OR EXISTS(
@@ -122,7 +125,10 @@ func reconcilePodcastDownloads(ctx context.Context, tx pgx.Tx, show, actor strin
 		FROM podcast_episodes e WHERE e.show_id=$1 AND e.relative_path='' AND e.upstream_audio<>'' AND EXISTS(
 			SELECT 1 FROM podcast_automatic_saves a WHERE a.episode_id=e.id)
 		ON CONFLICT DO NOTHING`, show)
-	return err
+	if err != nil {
+		return err
+	}
+	return syncPodcastResourceState(ctx, tx, "", show)
 }
 
 func (s *server) saveAllEpisodes(w http.ResponseWriter, r *http.Request, u user) error {
@@ -136,6 +142,9 @@ func (s *server) saveAllEpisodes(w http.ResponseWriter, r *http.Request, u user)
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
 	var exists bool
 	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM podcast_shows WHERE id=$1)", id).Scan(&exists); err != nil {
 		return err
@@ -153,9 +162,12 @@ func (s *server) saveAllEpisodes(w http.ResponseWriter, r *http.Request, u user)
 	if err != nil {
 		return err
 	}
+	if err := syncPodcastResourceState(ctx, tx, "", id); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	writeJSON(w, 200, object{"queued_episodes": queued.RowsAffected()})
+	writeJSON(w, 200, object{"id": id, "status": "queued", "queued_episodes": queued.RowsAffected()})
 	return nil
 }

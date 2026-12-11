@@ -4,16 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,12 +30,13 @@ const driveFolderMIME = "application/vnd.google-apps.folder"
 var driveIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 
 type driveFile struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	MIME    string `json:"mimeType"`
-	Size    string `json:"size"`
-	Version string `json:"version"`
-	Trashed bool   `json:"trashed"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	MIME    string   `json:"mimeType"`
+	Size    string   `json:"size"`
+	Version string   `json:"version"`
+	Trashed bool     `json:"trashed"`
+	Parents []string `json:"parents,omitempty"`
 }
 
 func (d *driveService) request(r *http.Request, a driveAccount, method, address string, body io.Reader, contentType string) (*http.Response, error) {
@@ -113,12 +116,13 @@ func (d *driveService) createMusicLibrary(w http.ResponseWriter, r *http.Request
 		DefaultAccess bool    `json:"default_access"`
 		AutoPair      bool    `json:"auto_pair"`
 	}
+	b.AutoPair = true
 	if err := readJSON(w, r, &b); err != nil {
 		return err
 	}
 	b.Name = strings.TrimSpace(b.Name)
-	if b.Collection != "music" {
-		return failure(501, "go_preview_drive_books_unimplemented")
+	if b.Collection != "music" && b.Collection != "books" {
+		return failure(422, "invalid_request")
 	}
 	if b.Name == "" || len([]rune(b.Name)) > 100 || (b.CacheMaxMB != nil && (*b.CacheMaxMB < 0 || *b.CacheMaxMB > 1048576)) {
 		return failure(422, "invalid_request")
@@ -159,20 +163,34 @@ func (d *driveService) createMusicLibrary(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	defer tx.Rollback(r.Context())
-	if _, err = tx.Exec(r.Context(), `INSERT INTO libraries(id,name,enabled,default_access) VALUES($1,$2,true,$3)`, id, b.Name, b.DefaultAccess); err != nil {
+	if b.Collection == "music" {
+		_, err = tx.Exec(r.Context(), `INSERT INTO libraries(id,name,enabled,default_access) VALUES($1,$2,true,$3)`, id, b.Name, b.DefaultAccess)
+	} else {
+		access := "restricted"
+		if b.DefaultAccess {
+			access = "all"
+		}
+		_, err = tx.Exec(r.Context(), `INSERT INTO book_libraries(id,name,default_access,auto_pair) VALUES($1,$2,$3,$4)`, id, b.Name, access, b.AutoPair)
+	}
+	if err != nil {
 		return err
 	}
-	cache := 0
+	cache := 2048
 	if b.CacheMaxMB != nil {
 		cache = *b.CacheMaxMB
 	}
-	if _, err = tx.Exec(r.Context(), `INSERT INTO drive_music_libraries(library_id,account_id,root_folder_id,root_folder_name,cache_max_mb) VALUES($1,$2,$3,$4,$5)`, id, a.ID, folder.ID, folder.Name, cache); err != nil {
+	if b.Collection == "music" {
+		_, err = tx.Exec(r.Context(), `INSERT INTO drive_music_libraries(library_id,account_id,root_folder_id,root_folder_name,cache_max_mb) VALUES($1,$2,$3,$4,$5)`, id, a.ID, folder.ID, folder.Name, cache)
+	} else {
+		_, err = tx.Exec(r.Context(), `INSERT INTO drive_book_libraries(library_id,account_id,root_folder_id,root_folder_name,cache_max_mb) VALUES($1,$2,$3,$4,$5)`, id, a.ID, folder.ID, folder.Name, cache)
+	}
+	if err != nil {
 		return failure(409, "remote_storage_folder_already_bound")
 	}
 	if err = tx.Commit(r.Context()); err != nil {
 		return err
 	}
-	writeJSON(w, 201, object{"id": id, "storage_backend": "gdrive", "remote": object{"collection": "music", "library_id": id, "account_id": a.ID, "root_folder_name": folder.Name, "last_synced_at": nil, "cache_max_mb": cache, "cache_used_bytes": 0, "scope_mode": a.ScopeMode, "account_status": a.Status, "last_error": nil}})
+	writeJSON(w, 201, object{"id": id, "storage_backend": "gdrive", "remote": object{"collection": b.Collection, "library_id": id, "account_id": a.ID, "root_folder_name": folder.Name, "last_synced_at": nil, "cache_max_mb": cache, "cache_used_bytes": 0, "scope_mode": a.ScopeMode, "account_status": a.Status, "last_error": nil}})
 	return nil
 }
 func (d *driveService) driveMedia(r *http.Request, a driveAccount, id, rangeHeader string) (*http.Response, error) {
@@ -239,7 +257,11 @@ func (d *driveService) probeDriveFile(r *http.Request, a driveAccount, file driv
 	if err = errors.Join(copyErr, closeErr); err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(f.Name())
+	return readDriveMusicTags(r, f.Name(), file)
+}
+
+func readDriveMusicTags(r *http.Request, filename string, file driveFile) (object, error) {
+	info, err := os.Stat(filename)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +270,7 @@ func (d *driveService) probeDriveFile(r *http.Request, a driveAccount, file driv
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	data, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", f.Name()).Output()
+	data, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", filename).Output()
 	if err != nil {
 		return nil, failure(422, "audio_probe_failed")
 	}
@@ -260,31 +282,26 @@ func (d *driveService) probeDriveFile(r *http.Request, a driveAccount, file driv
 	if err != nil || duration <= 0 || duration > 86400 {
 		return nil, failure(422, "audio_probe_failed")
 	}
-	tags := map[string]string{}
-	for key, value := range probe.Format.Tags {
-		tags[strings.ToLower(key)] = strings.TrimSpace(value)
-	}
 	format := strings.TrimPrefix(strings.ToLower(filepath.Ext(file.Name)), ".")
-	title := tags["title"]
+	tagFile, err := os.Open(filename)
+	if err != nil {
+		return nil, err
+	}
+	tags := readMusicAudioTags(tagFile, format, probe.Format.Tags)
+	tagFile.Close()
+	title := tags.first("title")
 	titleSource := "tag"
 	if title == "" {
 		title = strings.TrimSuffix(file.Name, filepath.Ext(file.Name))
 		titleSource = "filename"
 	}
-	artist := tags["artist"]
-	albumArtist := tags["album_artist"]
+	artist := tags.first("artist")
+	albumArtist := tags.first("album_artist", "albumartist")
 	if albumArtist == "" {
 		albumArtist = artist
 	}
-	authors := []string{}
-	if artist != "" {
-		authors = append(authors, artist)
-	}
-	albumAuthors := []string{}
-	if albumArtist != "" {
-		albumAuthors = append(albumAuthors, albumArtist)
-	}
-	album := tags["album"]
+	authors, albumAuthors := tags.artistLists()
+	album := tags.first("album")
 	albumID := ""
 	if album != "" {
 		albumID = importID("gdrive-album", normalize(album), normalize(albumArtist))
@@ -303,15 +320,21 @@ func (d *driveService) probeDriveFile(r *http.Request, a driveAccount, file driv
 		return nil, failure(422, "audio_probe_failed")
 	}
 	bitrate, _ := strconv.Atoi(probe.Format.BitRate)
-	number := func(key string) any {
-		value, _, _ := strings.Cut(tags[key], "/")
-		n, _ := strconv.Atoi(value)
-		if n > 0 {
-			return n
-		}
-		return nil
+	metadata := object{"title": title, "title_source": titleSource, "album": album, "album_id": albumID, "album_sort_key": normalize(album), "artists": authors, "album_artists": albumAuthors, "artist_credit": artist, "album_artist_credit": albumArtist, "track_number": musicTagNumber(tags.first("track", "tracknumber")), "disc_number": musicTagNumber(tags.first("disc", "discnumber")), "duration_ms": int64(duration * 1000), "format": format, "codec": codec, "sample_rate": rate, "channels": channels, "bitrate_kbps": bitrate / 1000, "size_bytes": info.Size(), "relative_path": file.Name, "status": "available", "has_cover": false, "added_at": time.Now().UTC()}
+	for key, value := range tags.details() {
+		metadata[key] = value
 	}
-	return object{"title": title, "title_source": titleSource, "album": album, "album_id": albumID, "album_sort_key": normalize(album), "artists": authors, "album_artists": albumAuthors, "artist_credit": artist, "album_artist_credit": albumArtist, "track_number": number("track"), "disc_number": number("disc"), "track_total": nil, "disc_total": nil, "duration_ms": int64(duration * 1000), "format": format, "codec": codec, "sample_rate": rate, "channels": channels, "bitrate_kbps": bitrate / 1000, "size_bytes": info.Size(), "relative_path": file.Name, "status": "available", "has_cover": false, "added_at": time.Now().UTC(), "composers": []string{}, "lyricists": []string{}, "arrangers": []string{}, "vocalists": []string{}, "genres": []string{}, "tags": []string{}, "release_date": nil, "original_date": nil, "external_ids": object{}, "description": ""}, nil
+	if raw := tags.first("lyrics", "unsyncedlyrics"); raw != "" {
+		if parsed, err := parseMusicLyricsMode(raw, false); err == nil && parsed.Kind != "none" {
+			label := "embedded"
+			parsed.Source = &label
+			metadata["_embedded_lyrics"] = parsed
+		}
+	}
+	if image := readEmbeddedMusicCover(ctx, filename, probe); len(image) > 0 {
+		metadata["_embedded_cover"] = image
+	}
+	return metadata, nil
 }
 
 var driveSyncMutex sync.Mutex
@@ -324,11 +347,18 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 	if err := readJSON(w, r, &b); err != nil {
 		return err
 	}
-	if b.Collection != "music" {
-		return failure(501, "go_preview_drive_books_unimplemented")
+	if b.Collection == "books" {
+		return d.syncDriveBooks(w, r, b.LibraryID)
 	}
+	if b.Collection != "music" {
+		return failure(422, "invalid_request")
+	}
+	driveSyncMutex.Lock()
+	defer driveSyncMutex.Unlock()
 	var accountID, rootID string
-	err := d.s.db.QueryRow(r.Context(), `SELECT account_id,root_folder_id FROM drive_music_libraries WHERE library_id=$1`, b.LibraryID).Scan(&accountID, &rootID)
+	var cursor *string
+	var previous driveTree
+	err := d.s.db.QueryRow(r.Context(), `SELECT account_id,root_folder_id,changes_cursor,file_tree FROM drive_music_libraries WHERE library_id=$1`, b.LibraryID).Scan(&accountID, &rootID, &cursor, &previous)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return failure(404, "remote_storage_library_not_found")
 	}
@@ -339,56 +369,44 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	driveSyncMutex.Lock()
-	defer driveSyncMutex.Unlock()
-	folders := []string{rootID}
-	visited := map[string]bool{rootID: true}
+	nextCursor, tree, unchanged, err := d.reconcileDriveTree(r, a, rootID, cursor, previous)
+	if err != nil {
+		return err
+	}
+	if unchanged {
+		_, err = d.s.db.Exec(r.Context(), `UPDATE drive_music_libraries SET changes_cursor=$2,last_synced_at=now() WHERE library_id=$1`, b.LibraryID, nextCursor)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, object{"id": importID("drive-sync", b.LibraryID, time.Now().UTC().Format(time.RFC3339Nano)), "status": "completed", "visited": 0, "added": 0, "updated": 0, "skipped": 0, "errors": 0})
+		return nil
+	}
 	files := []driveFile{}
-	for len(folders) > 0 {
-		folder := folders[len(folders)-1]
-		folders = folders[:len(folders)-1]
-		pageToken := ""
-		for {
-			query := url.Values{"q": {"'" + folder + "' in parents and trashed=false"}, "pageSize": {"1000"}, "fields": {"nextPageToken,files(id,name,mimeType,size,version,trashed)"}, "spaces": {"drive"}}
-			if pageToken != "" {
-				query.Set("pageToken", pageToken)
+	paths := driveTreePaths(tree, rootID)
+	sidecars := map[string]driveFile{}
+	for _, file := range tree {
+		ext := strings.ToLower(filepath.Ext(file.Name))
+		format := strings.TrimPrefix(ext, ".")
+		if mediaTypes[format].media != "" {
+			files = append(files, file)
+		}
+		if ext == ".lrc" || ext == ".txt" {
+			stem := drivePathStem(paths[file.ID])
+			previous := sidecars[stem]
+			if previous.ID == "" || (ext == ".lrc" && !strings.EqualFold(filepath.Ext(previous.Name), ".lrc")) ||
+				(strings.EqualFold(ext, filepath.Ext(previous.Name)) && file.ID < previous.ID) {
+				sidecars[stem] = file
 			}
-			var result struct {
-				Next  string      `json:"nextPageToken"`
-				Files []driveFile `json:"files"`
-			}
-			if err = d.driveJSON(r, a, "GET", driveFilesURL+"?"+query.Encode(), nil, &result); err != nil {
-				return err
-			}
-			for _, f := range result.Files {
-				if !driveIDPattern.MatchString(f.ID) || f.Trashed || visited[f.ID] {
-					continue
-				}
-				visited[f.ID] = true
-				if f.MIME == driveFolderMIME {
-					folders = append(folders, f.ID)
-					continue
-				}
-				format := strings.TrimPrefix(strings.ToLower(filepath.Ext(f.Name)), ".")
-				if mediaTypes[format].media != "" {
-					files = append(files, f)
-				}
-			}
-			if result.Next == "" {
-				break
-			}
-			if result.Next == pageToken {
-				return failure(503, "remote_storage_invalid_response")
-			}
-			pageToken = result.Next
 		}
 	}
+	sort.Slice(files, func(i, j int) bool { return files[i].ID < files[j].ID })
 	added, updated, skipped, failed := 0, 0, 0, 0
 	for _, file := range files {
 		id := importID("gdrive", b.LibraryID, file.ID)
 		var oldVersion string
-		var oldStatus string
-		err = d.s.db.QueryRow(r.Context(), `SELECT f.remote_version,t.metadata->>'status' FROM drive_music_files f JOIN tracks t ON t.id=f.track_id WHERE f.track_id=$1`, id).Scan(&oldVersion, &oldStatus)
+		var oldStatus, oldLyric, oldPath string
+		err = d.s.db.QueryRow(r.Context(), `SELECT f.remote_version,t.metadata->>'status',f.lyric_version,t.metadata->>'relative_path'
+		 FROM drive_music_files f JOIN tracks t ON t.id=f.track_id WHERE f.track_id=$1`, id).Scan(&oldVersion, &oldStatus, &oldLyric, &oldPath)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -397,7 +415,13 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 		if version == "" {
 			version = file.Size
 		}
-		if exists && oldVersion == version && oldStatus == "available" {
+		relative := paths[file.ID]
+		lyric := sidecars[drivePathStem(relative)]
+		lyricVersion := ""
+		if lyric.ID != "" {
+			lyricVersion = importID(lyric.ID, lyric.Version, lyric.Size)
+		}
+		if exists && oldVersion == version && oldStatus == "available" && oldLyric == lyricVersion && oldPath == relative {
 			skipped++
 			continue
 		}
@@ -406,39 +430,21 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 			failed++
 			continue
 		}
-		metadata["id"] = id
-		metadata["library_id"] = b.LibraryID
-		tx, err := d.s.db.Begin(r.Context())
-		if err != nil {
-			return err
-		}
-		size := metadata["size_bytes"].(int64)
-		_, err = tx.Exec(r.Context(), `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata) VALUES($1,$2,$3,$4,0,$5,$6,$7) ON CONFLICT(id) DO UPDATE SET size_bytes=excluded.size_bytes,sort_key=excluded.sort_key,search_text=excluded.search_text,metadata=jsonb_set(excluded.metadata,'{added_at}',tracks.metadata->'added_at')`, id, b.LibraryID, "gdrive/"+file.ID, size, normalize(metadata["title"].(string)), normalize(metadata["title"].(string)+" "+metadata["artist_credit"].(string)+" "+metadata["album"].(string)), metadata)
-		if err == nil {
-			_, err = tx.Exec(r.Context(), `INSERT INTO drive_music_files(track_id,library_id,remote_file_id,remote_version) VALUES($1,$2,$3,$4) ON CONFLICT(track_id) DO UPDATE SET remote_version=excluded.remote_version`, id, b.LibraryID, file.ID, version)
-		}
-		if err == nil {
-			_, err = tx.Exec(r.Context(), `DELETE FROM track_artists WHERE track_id=$1`, id)
-		}
-		if err == nil {
-			for _, credit := range []struct{ name, role string }{{metadata["artist_credit"].(string), "artist"}, {metadata["album_artist_credit"].(string), "album_artist"}} {
-				if credit.name == "" {
-					continue
-				}
-				artistID := importID("artist", normalize(credit.name))
-				if _, err = tx.Exec(r.Context(), `INSERT INTO artists VALUES($1,$2,$3,$3) ON CONFLICT DO NOTHING`, artistID, credit.name, normalize(credit.name)); err != nil {
-					break
-				}
-				if _, err = tx.Exec(r.Context(), `INSERT INTO track_artists VALUES($1,$2,$3)`, id, artistID, credit.role); err != nil {
-					break
-				}
+		metadata["relative_path"] = relative
+		metadata["_lyric_version"] = lyricVersion
+		if lyric.ID != "" {
+			data, err := d.downloadDriveBook(r, a, lyric.ID, 512<<10)
+			if err != nil {
+				failed++
+				continue
+			}
+			if parsed, err := parseMusicLyricsMode(string(data), false); err == nil && parsed.Kind != "none" {
+				label := "sidecar"
+				parsed.Source = &label
+				metadata["_embedded_lyrics"] = parsed
 			}
 		}
-		if err != nil {
-			tx.Rollback(r.Context())
-			return err
-		}
-		if err = tx.Commit(r.Context()); err != nil {
+		if _, err := d.saveDriveMusicTrack(r, b.LibraryID, file, version, metadata); err != nil {
 			return err
 		}
 		if exists {
@@ -455,7 +461,10 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		return err
 	}
-	if _, err = d.s.db.Exec(r.Context(), `UPDATE drive_music_libraries SET last_synced_at=now() WHERE library_id=$1`, b.LibraryID); err != nil {
+	if failed > 0 {
+		nextCursor = ""
+	}
+	if _, err = d.s.db.Exec(r.Context(), `UPDATE drive_music_libraries SET last_synced_at=now(),changes_cursor=NULLIF($2,''),file_tree=$3 WHERE library_id=$1`, b.LibraryID, nextCursor, tree); err != nil {
 		return err
 	}
 	status := "completed"
@@ -465,6 +474,140 @@ func (d *driveService) syncMusicLibrary(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, 200, object{"id": importID("drive-sync", b.LibraryID, time.Now().UTC().Format(time.RFC3339Nano)), "status": status, "visited": len(files), "added": added, "updated": updated, "skipped": skipped, "errors": failed})
 	return nil
 }
+
+func drivePathStem(name string) string {
+	return normalize(strings.TrimSuffix(name, filepath.Ext(name)))
+}
+func (d *driveService) saveDriveMusicTrack(r *http.Request, library string, file driveFile, version string, metadata object) (string, error) {
+	ctx := r.Context()
+	id := importID("gdrive", library, file.ID)
+	metadata["id"], metadata["library_id"] = id, library
+	lyrics, hasLyrics := metadata["_embedded_lyrics"].(lyricsValue)
+	delete(metadata, "_embedded_lyrics")
+	lyricVersion := remoteText(metadata["_lyric_version"])
+	delete(metadata, "_lyric_version")
+	var coverPath *string
+	if cover, ok := metadata["_embedded_cover"].([]byte); ok {
+		path := fmt.Sprintf("drive-artwork/%x.jpg", sha256.Sum256(cover))
+		if err := d.s.media.MkdirAll("drive-artwork", 0700); err != nil {
+			return "", err
+		}
+		file, err := d.s.media.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err == nil {
+			_, writeErr := file.Write(cover)
+			if err = errors.Join(writeErr, file.Close()); err != nil {
+				_ = d.s.media.Remove(path)
+				return "", err
+			}
+		} else if !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+		coverPath = &path
+		metadata["has_cover"], metadata["cover_source"] = true, "embedded"
+	}
+	delete(metadata, "_embedded_cover")
+	tx, err := d.s.db.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback(ctx)
+	var overrides object
+	if err = tx.QueryRow(ctx, "SELECT overrides FROM music_metadata WHERE track_id=$1 FOR UPDATE", id).Scan(&overrides); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	if overrides == nil {
+		overrides = object{}
+	}
+	effective := maps.Clone(metadata)
+	for key, value := range overrides {
+		effective[key] = value
+	}
+	if title, ok := effective["title"].(string); !ok || title == "" {
+		effective["title"] = metadata["title"]
+	}
+	album := remoteText(effective["album"])
+	if album == "" {
+		effective["album_id"] = ""
+	} else {
+		effective["album_id"] = importID(library, normalize(album), normalize(remoteText(effective["album_artist_credit"])))
+	}
+	effective["album_sort_key"] = normalize(album)
+	if _, ok := overrides["title"]; ok {
+		effective["title_source"] = "user"
+	}
+	terms := []string{remoteText(effective["title"]), album}
+	for key := range metadataArrays {
+		terms = append(terms, strings.Join(driveMusicNames(effective[key]), " "))
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO tracks(id,library_id,relative_path,size_bytes,mtime_ns,sort_key,search_text,metadata,cover_path)
+	 VALUES($1,$2,$3,$4,hashtextextended($8,0),$5,$6,$7,$9) ON CONFLICT(id) DO UPDATE SET size_bytes=excluded.size_bytes,
+	 mtime_ns=excluded.mtime_ns,sort_key=excluded.sort_key,search_text=excluded.search_text,
+	 cover_path=CASE WHEN tracks.metadata->>'cover_source' IN ('online','user') THEN tracks.cover_path ELSE excluded.cover_path END,
+	 metadata=excluded.metadata||jsonb_build_object('added_at',tracks.metadata->'added_at','has_cover',
+	 CASE WHEN tracks.metadata->>'cover_source' IN ('online','user') THEN tracks.cover_path IS NOT NULL ELSE excluded.cover_path IS NOT NULL END,
+	 'cover_source',CASE WHEN tracks.metadata->>'cover_source' IN ('online','user') THEN tracks.metadata->>'cover_source' ELSE excluded.metadata->>'cover_source' END)`,
+		id, library, "gdrive/"+file.ID, metadata["size_bytes"], normalize(remoteText(effective["title"])), normalize(strings.Join(terms, " ")), effective, version, coverPath)
+	if err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO music_metadata(track_id,observed,overrides) VALUES($1,$2,$3)
+	 ON CONFLICT(track_id) DO UPDATE SET observed=excluded.observed,version=music_metadata.version+1`, id, metadata, overrides); err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO drive_music_files(track_id,library_id,remote_file_id,remote_version,lyric_version) VALUES($1,$2,$3,$4,$5)
+	 ON CONFLICT(track_id) DO UPDATE SET remote_version=excluded.remote_version,lyric_version=excluded.lyric_version`, id, library, file.ID, version, lyricVersion); err != nil {
+		return "", err
+	}
+	if !hasLyrics {
+		lyrics = noneMusicLyrics()
+	}
+	if err = updateDriveObservedLyrics(ctx, tx, id, lyrics); err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM track_artists WHERE track_id=$1", id); err != nil {
+		return "", err
+	}
+	for key, role := range metadataArrays {
+		if role == "" {
+			continue
+		}
+		for _, name := range driveMusicNames(effective[key]) {
+			artist := importID("artist", normalize(name))
+			if _, err = tx.Exec(ctx, "INSERT INTO artists(id,name,sort_key,search_text) VALUES($1,$2,$3,$3) ON CONFLICT DO NOTHING", artist, name, normalize(name)); err != nil {
+				return "", err
+			}
+			if _, err = tx.Exec(ctx, "INSERT INTO track_artists(track_id,artist_id,role) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", id, artist, role); err != nil {
+				return "", err
+			}
+		}
+	}
+	return id, tx.Commit(ctx)
+}
+
+func driveMusicNames(value any) []string {
+	if names, ok := value.([]string); ok {
+		return names
+	}
+	names := []string{}
+	for _, name := range remoteItems(value) {
+		if text := remoteText(name); text != "" {
+			names = append(names, text)
+		}
+	}
+	return names
+}
+
+func updateDriveObservedLyrics(ctx context.Context, tx pgx.Tx, track string, lyrics any) error {
+	_, err := tx.Exec(ctx, `WITH manual AS (
+	 UPDATE music_lyric_overrides o SET observed=$2,lyrics_version=o.lyrics_version+1 FROM tracks t
+	 WHERE t.id=$1 AND o.track_id=t.id AND o.lyrics_version=t.lyrics_version AND o.observed IS DISTINCT FROM $2
+	 RETURNING o.track_id)
+	 UPDATE tracks t SET lyrics=CASE WHEN EXISTS(SELECT 1 FROM manual) THEN lyrics ELSE $2 END,lyrics_version=lyrics_version+1
+	 WHERE id=$1 AND (EXISTS(SELECT 1 FROM manual) OR (lyrics IS DISTINCT FROM $2 AND coalesce(lyrics->>'source','')<>'online'
+	 AND NOT EXISTS(SELECT 1 FROM music_lyric_overrides o WHERE o.track_id=t.id AND o.lyrics_version=t.lyrics_version)))`, track, lyrics)
+	return err
+}
+
 func (d *driveService) driveTrack(r *http.Request, u user, id string, selected bool) (bool, trackRecord, driveAccount, string, error) {
 	var accountID, fileID string
 	err := d.s.db.QueryRow(r.Context(), `SELECT l.account_id,f.remote_file_id FROM drive_music_files f JOIN drive_music_libraries l ON l.library_id=f.library_id WHERE f.track_id=$1`, id).Scan(&accountID, &fileID)
@@ -497,35 +640,39 @@ func (d *driveService) streamTrack(w http.ResponseWriter, r *http.Request, u use
 	if !handled || err != nil {
 		return handled, err
 	}
-	if r.URL.RawQuery != "" {
-		if _, err := drivePlaybackPlan(r, track, id); err != nil {
-			return true, err
-		}
-	}
-	response, err := d.driveMedia(r, a, fileID, r.Header.Get("Range"))
+	plan, err := drivePlaybackPlan(r, track, id)
 	if err != nil {
 		return true, err
 	}
-	defer response.Body.Close()
-	if response.StatusCode != 200 && response.StatusCode != 206 && response.StatusCode != 416 {
-		if response.StatusCode == 404 {
-			return true, failure(409, "track_unavailable")
+	var library, version string
+	if err := d.s.db.QueryRow(r.Context(), `SELECT library_id,remote_version FROM drive_music_files WHERE track_id=$1`, id).Scan(&library, &version); err != nil {
+		return true, err
+	}
+	if plan["mode"] == "transcode" {
+		source := func() (*os.File, func(), error) {
+			return d.openDriveTranscodeSource(r, a, "music", library, fileID, version, track.Size)
 		}
-		return true, driveHTTPError(response.StatusCode)
+		if d.s.transcoding != nil {
+			return true, d.s.transcoding.serveWithSource(w, r, track, plan, id, source)
+		}
+		if r.Method == http.MethodHead {
+			return true, transcodeStream(w, r, nil, plan)
+		}
+		file, release, err := source()
+		if err != nil {
+			return true, err
+		}
+		defer release()
+		return true, transcodeStream(w, r, file, plan)
+	}
+	if r.URL.Query().Get("format") == "aac" {
+		w.Header().Set("X-Wildstring-Playback", "original")
+		w.Header().Set("X-Wildstring-Codec", plan["source"].(object)["codec"].(string))
 	}
 	if kind := mediaTypes[track.Format]; kind.media != "" {
 		w.Header().Set("Content-Type", kind.media)
 	}
-	for _, header := range []string{"Accept-Ranges", "Content-Length", "Content-Range", "ETag", "Last-Modified"} {
-		if value := response.Header.Get(header); value != "" {
-			w.Header().Set(header, value)
-		}
-	}
-	w.WriteHeader(response.StatusCode)
-	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, response.Body)
-	}
-	return true, nil
+	return true, d.serveDriveMedia(w, r, a, "music", library, fileID, version, track.Size)
 }
 func (s *server) drivePlayback(w http.ResponseWriter, r *http.Request, u user, id string) (bool, error) {
 	d := &driveService{s: s, client: driveHTTPClient}
@@ -537,48 +684,97 @@ func (s *server) drivePlayback(w http.ResponseWriter, r *http.Request, u user, i
 	if err != nil {
 		return true, err
 	}
+	if plan["mode"] == "transcode" && s.transcoding != nil {
+		plan["cache_state"] = s.transcoding.cacheState(r.Context(), cacheKey(id, track, plan))
+	}
 	writeJSON(w, 200, plan)
 	return true, nil
 }
 func drivePlaybackPlan(r *http.Request, track trackRecord, id string) (object, error) {
-	q := r.URL.Query()
-	format := q.Get("format")
-	rate := q.Get("bitrate_kbps")
-	start := q.Get("start_ms")
-	if format == "" {
-		plan, err := playbackPlan(r, track, nil)
-		if err == nil {
-			plan["stream_url"] = "/api/v1/tracks/" + url.PathEscape(id) + "/stream"
+	if r.PathValue("track") != id {
+		r = r.Clone(r.Context())
+		r.SetPathValue("track", id)
+	}
+	// Drive files already carry the stream details from the versioned sync probe.
+	return playbackPlan(r, track, nil)
+}
+
+func (d *driveService) openDriveTranscodeSource(r *http.Request, a driveAccount, collection, library, id, version string, size int64) (*os.File, func(), error) {
+	if a.Status != "connected" {
+		return nil, nil, failure(503, "remote_storage_auth_required")
+	}
+	ctx := r.Context()
+	var path string
+	err := d.s.db.QueryRow(ctx, `SELECT path FROM drive_media_cache WHERE collection=$1 AND library_id=$2 AND remote_file_id=$3
+	 AND remote_version=$4 AND size_bytes=$5`, collection, library, id, version, size).Scan(&path)
+	if err == nil {
+		if cached, openErr := d.s.media.Open(path); openErr == nil {
+			if stat, statErr := cached.Stat(); statErr == nil && stat.Mode().IsRegular() && stat.Size() == size {
+				_, _ = d.s.db.Exec(ctx, `UPDATE drive_media_cache SET accessed_at=now()
+					 WHERE collection=$1 AND library_id=$2 AND remote_file_id=$3 AND remote_version=$4`, collection, library, id, version)
+				return cached, func() { _ = cached.Close() }, nil
+			}
+			_ = cached.Close()
 		}
-		return plan, err
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, err
 	}
-	if format != "aac" || !(rate == "128" || rate == "192" || rate == "256" || rate == "320") {
-		return nil, failure(422, "invalid_transcoding_parameters")
+	if size < 1 || size > 1<<30 {
+		return nil, nil, failure(422, "remote_storage_file_too_large")
 	}
-	if start != "" {
-		n, err := strconv.Atoi(start)
-		if err != nil || n < 0 || n > 86400000 {
-			return nil, failure(422, "invalid_transcoding_parameters")
-		}
+	downloadCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	res, err := d.driveMedia(r.WithContext(downloadCtx), a, id, "")
+	if err != nil {
+		return nil, nil, err
 	}
-	kind := mediaTypes[track.Format]
-	var metadata struct {
-		Codec      string `json:"codec"`
-		Bitrate    *int   `json:"bitrate_kbps"`
-		SampleRate *int   `json:"sample_rate"`
-		Channels   *int   `json:"channels"`
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, nil, driveHTTPError(res.StatusCode)
 	}
-	if err := json.Unmarshal(track.Metadata, &metadata); err != nil {
-		return nil, err
+	if err := d.s.media.MkdirAll("drive-tmp", 0700); err != nil {
+		return nil, nil, err
 	}
-	if metadata.Codec != "" {
-		kind.codec = metadata.Codec
-		kind.lossless = metadata.Codec == "flac" || metadata.Codec == "alac" || strings.HasPrefix(metadata.Codec, "pcm_")
+	file, err := os.CreateTemp(filepath.Join(d.s.media.Name(), "drive-tmp"), "transcode-*")
+	if err != nil {
+		return nil, nil, err
 	}
-	if kind.lossless {
-		return nil, failure(501, "go_preview_drive_transcoding_unimplemented")
+	release := func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
 	}
-	rateN, _ := strconv.Atoi(rate)
-	source := object{"codec": kind.codec, "lossless": false, "container": track.Format, "duration_ms": track.Duration, "bitrate_kbps": metadata.Bitrate, "sample_rate": metadata.SampleRate, "channels": metadata.Channels, "bit_depth": nil}
-	return object{"mode": "original", "reason": "lossy_passthrough", "source": source, "output": source, "duration_ms": track.Duration, "start_ms": 0, "requested_bitrate_kbps": rateN, "cache_state": "none", "stream_url": "/api/v1/tracks/" + url.PathEscape(id) + "/stream"}, nil
+	n, err := io.Copy(file, io.LimitReader(res.Body, size+1))
+	if err != nil || n != size {
+		release()
+		return nil, nil, failure(409, "track_changed")
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		release()
+		return nil, nil, err
+	}
+	return file, release, nil
+}
+
+func (s *server) openMusicAnalysisFile(ctx context.Context, id string, track trackRecord) (*os.File, func(), error) {
+	if !strings.HasPrefix(track.RelativePath, "gdrive/") {
+		file, err := s.openTrack(track)
+		return file, func() { _ = file.Close() }, err
+	}
+	var library, account, remote, version string
+	err := s.db.QueryRow(ctx, `SELECT f.library_id,l.account_id,f.remote_file_id,f.remote_version
+		FROM drive_music_files f JOIN drive_music_libraries l ON l.library_id=f.library_id WHERE f.track_id=$1`, id).
+		Scan(&library, &account, &remote, &version)
+	if err != nil {
+		return nil, nil, err
+	}
+	d := &driveService{s: s, client: driveHTTPClient}
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	a, err := d.account(r, account)
+	if err != nil {
+		return nil, nil, err
+	}
+	return d.openDriveTranscodeSource(r, a, "music", library, remote, version, track.Size)
 }

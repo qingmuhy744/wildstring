@@ -55,9 +55,9 @@ type feedEpisode struct {
 }
 
 type loadedFeed struct {
-	url, title, author, description, cover string
-	serial                                 bool
-	episodes                               []feedEpisode
+	url, input, verifiedID, title, author, description, cover string
+	serial                                                    bool
+	episodes                                                  []feedEpisode
 }
 
 func trimText(value string, limit int) string {
@@ -149,7 +149,7 @@ func (s *server) loadRSS(ctx context.Context, u *url.URL) (loadedFeed, error) {
 	if err != nil {
 		return loadedFeed{}, failure(422, "podcast_feed_invalid")
 	}
-	result := loadedFeed{url: feedAddr.String(), title: trimText(c.Title, 256), author: trimText(c.Author, 256),
+	result := loadedFeed{url: feedAddr.String(), input: u.String(), title: trimText(c.Title, 256), author: trimText(c.Author, 256),
 		description: trimText(c.Description, 4000), serial: strings.EqualFold(c.Type, "serial")}
 	for _, image := range c.Image {
 		candidate := image.Href
@@ -241,9 +241,15 @@ func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) erro
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
+	if body.ItunesID != nil && !itunesIDPattern.MatchString(*body.ItunesID) {
+		return failure(422, "podcast_feed_invalid")
+	}
 	input, err := feedURL(body.FeedURL)
 	if err != nil {
 		return failure(422, "podcast_feed_invalid")
+	}
+	if err := s.reservePodcastDirectory(r.Context(), "preview:"+u.ID, 12, "podcast_search_rate_limited"); err != nil {
+		return directoryResponseError(w, err)
 	}
 	feed, err := s.loadRSS(r.Context(), input)
 	if err != nil {
@@ -252,9 +258,10 @@ func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) erro
 	var id *string
 	var followed bool
 	err = s.db.QueryRow(r.Context(), `SELECT s.id,EXISTS(SELECT 1 FROM podcast_follows WHERE show_id=s.id AND user_id=$1)
-		FROM podcast_shows s WHERE s.feed_url=ANY($2) AND ($3 OR EXISTS(
+		FROM podcast_shows s WHERE (s.feed_url=ANY($2) OR EXISTS(SELECT 1 FROM podcast_feed_keys k
+		WHERE k.show_id=s.id AND k.key=ANY($4))) AND ($3 OR EXISTS(
 		SELECT 1 FROM podcast_catalog_access a WHERE a.show_id=s.id AND a.user_id=$1)) LIMIT 1`,
-		u.ID, []string{input.String(), feed.url}, managesPodcasts(u)).Scan(&id, &followed)
+		u.ID, []string{input.String(), feed.url}, managesPodcasts(u), []string{podcastFeedIdentity(input), feedIdentityOf(feed.url)}).Scan(&id, &followed)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -263,8 +270,16 @@ func (s *server) previewRSS(w http.ResponseWriter, r *http.Request, u user) erro
 		latest = append(latest, object{"title": episode.metadata["title"], "pub_date": episode.metadata["pub_date"],
 			"duration_seconds": episode.metadata["duration_seconds"]})
 	}
+	cover := ""
+	if feed.cover != "" {
+		key, err := s.registerPodcastArtwork(r.Context(), feed.cover)
+		if err != nil {
+			return err
+		}
+		cover = "/api/v1/podcasts/directory-cover/" + key
+	}
 	writeJSON(w, 200, object{"feed_url": input.String(), "resolved_feed_url": feed.url, "title": feed.title,
-		"author": feed.author, "description": feed.description, "cover_url": "", "episode_count": len(feed.episodes),
+		"author": feed.author, "description": feed.description, "cover_url": cover, "episode_count": len(feed.episodes),
 		"latest_episodes": latest, "in_catalog": id != nil, "catalog_podcast_id": id, "followed": followed})
 	return nil
 }
@@ -274,7 +289,7 @@ func (s *server) subscribeRSS(w http.ResponseWriter, r *http.Request, u user) er
 	if err := readJSON(w, r, &body); err != nil {
 		return err
 	}
-	if !body.valid() {
+	if !body.valid() || (body.ItunesID != nil && !itunesIDPattern.MatchString(*body.ItunesID)) {
 		return failure(422, "invalid_podcast_settings")
 	}
 	if err := s.canSubscribeRSS(r.Context(), u, body); err != nil {
@@ -310,7 +325,7 @@ func (s *server) subscribeRSSAddress(ctx context.Context, u user, body feedInput
 	if err != nil {
 		return "", "", "", failure(422, "podcast_feed_invalid")
 	}
-	id, title, followed, err := s.findSubscribedFeed(ctx, input.String(), u.ID)
+	id, title, followed, err := findSubscribedFeed(ctx, s.db, input.String(), "", u.ID)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -320,12 +335,19 @@ func (s *server) subscribeRSSAddress(ctx context.Context, u user, body feedInput
 		if err != nil {
 			return "", "", "", err
 		}
-		id, title, followed, err = s.findSubscribedFeed(ctx, feed.url, u.ID)
+		feed.verifiedID = s.verifiedDirectoryID(ctx, body.ItunesID, input.String(), feed.url)
+		id, title, followed, err = findSubscribedFeed(ctx, s.db, feed.url, feed.verifiedID, u.ID)
 		if err != nil {
 			return "", "", "", err
 		}
 	}
 	if id != "" {
+		if feed.verifiedID != "" {
+			if _, err = s.db.Exec(ctx, `UPDATE podcast_shows SET itunes_id=$2 WHERE id=$1 AND itunes_id IS NULL AND NOT EXISTS(
+				SELECT 1 FROM podcast_shows WHERE itunes_id=$2)`, id, feed.verifiedID); err != nil {
+				return "", "", "", err
+			}
+		}
 		if followed {
 			return id, title, "already_followed", nil
 		}
@@ -349,6 +371,9 @@ func (s *server) followRSS(ctx context.Context, actor, show string) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return err
+	}
 	if err := addPodcastSubscription(ctx, tx, actor, show); err != nil {
 		return err
 	}
@@ -390,25 +415,45 @@ func (s *server) storeRSS(ctx context.Context, feed loadedFeed, id, subscriber s
 		return "", err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockPodcastResources(ctx, tx); err != nil {
+		return "", err
+	}
 	now := time.Now().UTC()
 	initial := false
 	if id == "" {
-		id = importID("podcast-feed", feed.url)
+		existing, _, _, err := findSubscribedFeed(ctx, tx, feed.url, feed.verifiedID, subscriber)
+		if err != nil {
+			return "", err
+		}
+		if existing != "" {
+			id = existing
+		}
+	}
+	if id == "" {
+		id = importID("podcast-feed", feedIdentityOf(feed.url))
 		settings := object{"author": feed.author, "description": feed.description, "upstream_cover": feed.cover,
 			"cover_url": "", "feed_url": feed.url, "auto_update": true, "update_interval_minutes": 60, "download_policy": "none",
 			"retention_policy": "keep", "last_updated_at": now, "created_at": now, "storage_path": "", "serial": feed.serial,
-			"slow_download": false, "max_retries": 3, "retry_backoff_base": 5}
+			"slow_download": false, "max_retries": 3, "retry_backoff_base": 5, "redirects": feed.input != feed.url}
 		for key, value := range settingsDocument(body) {
 			settings[key] = value
 		}
-		result, err := tx.Exec(ctx, `INSERT INTO podcast_shows(id,title,metadata,feed_url,refresh_at)
+		result, err := tx.Exec(ctx, `INSERT INTO podcast_shows(id,title,metadata,feed_url,refresh_at,itunes_id)
 			VALUES($1,$2,$3,$4,CASE WHEN ($3::jsonb->>'auto_update')::boolean
-			THEN now()+make_interval(mins=>($3::jsonb->>'update_interval_minutes')::int) END)
-			ON CONFLICT(id) DO NOTHING`, id, feed.title, settings, feed.url)
+			THEN now()+make_interval(mins=>($3::jsonb->>'update_interval_minutes')::int) END,nullif($5,''))
+			ON CONFLICT(id) DO NOTHING`, id, feed.title, settings, feed.url, feed.verifiedID)
 		if err != nil {
 			return "", err
 		}
 		initial = result.RowsAffected() == 1
+	}
+	for _, key := range []string{feedIdentityOf(feed.url), feedIdentityOf(feed.input)} {
+		if key == "" {
+			continue
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO podcast_feed_keys VALUES($1,$2) ON CONFLICT DO NOTHING", key, id); err != nil {
+			return "", err
+		}
 	}
 	// Serializing each show's refresh means only genuinely new GUIDs are
 	// delivered, even when the worker and a manual refresh overlap.
@@ -420,8 +465,16 @@ func (s *server) storeRSS(ctx context.Context, feed loadedFeed, id, subscriber s
 	for _, episode := range feed.episodes {
 		episode.metadata["created_at"] = now
 		episodeID := importID(id, episode.guid)
+		var movedID string
+		err := tx.QueryRow(ctx, `SELECT id FROM podcast_episodes WHERE show_id=$1 AND metadata->>'guid'=$2 ORDER BY id LIMIT 1`,
+			id, episode.guid).Scan(&movedID)
+		if err == nil {
+			episodeID = movedID
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
 		var inserted bool
-		err := tx.QueryRow(ctx, `WITH inserted AS (
+		err = tx.QueryRow(ctx, `WITH inserted AS (
 			INSERT INTO podcast_episodes(id,show_id,relative_path,published_at,metadata,upstream_audio)
 			VALUES($1,$2,'',$3,$4,$5) ON CONFLICT(id) DO NOTHING RETURNING id
 		) SELECT EXISTS(SELECT 1 FROM inserted)`, episodeID, id, episode.published, episode.metadata, episode.audio).Scan(&inserted)
@@ -505,7 +558,7 @@ func (s *server) refreshRSS(w http.ResponseWriter, r *http.Request, u user) erro
 }
 
 func (s *server) readRefreshIDs(ctx context.Context, due bool) ([]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT id FROM podcast_shows WHERE feed_url<>'' AND (NOT $1 OR refresh_at<=now())
+	rows, err := s.db.Query(ctx, `SELECT id FROM podcast_shows WHERE feed_url<>'' AND (NOT $1 OR (refresh_at<=now() AND EXISTS(SELECT 1 FROM podcast_follows f WHERE f.show_id=podcast_shows.id)))
 		ORDER BY refresh_at NULLS LAST,id`, due)
 	if err != nil {
 		return nil, err
@@ -676,6 +729,9 @@ func (s *server) runPodcastRefresh(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			if err := s.prunePodcastDirectory(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("podcast directory prune: %v", err)
+			}
 			ids, err := s.readRefreshIDs(ctx, true)
 			if err != nil {
 				if ctx.Err() == nil {

@@ -47,7 +47,7 @@ func TestPodcastRSSPreviewAndDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(ctx, schema+rssSchema+booksSchema+musicSchema+agentSchema+agentMCPSchema+agentModelSchema+agentDraftSchema+pluginSchema+pluginLyricsSchema+driveSchema); err != nil {
+	if _, err := db.Exec(ctx, applicationSchema); err != nil {
 		t.Fatal(err)
 	}
 	const password = "fixture-podcast-password"

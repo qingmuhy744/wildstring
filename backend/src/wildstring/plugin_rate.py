@@ -1,6 +1,7 @@
 """A cross-process, no-burst source gate shared by Python and Node adapters."""
 
 import json
+import socket
 import sqlite3
 import sys
 import time
@@ -9,8 +10,25 @@ from contextlib import closing
 from wildstring.source_plugins import PluginError
 
 
+def go_gate(policy, action, delay=0):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(4)
+            client.connect(policy["socket"])
+            client.sendall(json.dumps({"action": action, "delay": delay}).encode() + b"\n")
+            with client.makefile("rb") as stream:
+                response = json.loads(stream.readline(2049))
+    except (OSError, ValueError) as error:
+        raise PluginError("source_plugin_worker_failed") from error
+    if response.get("error"):
+        raise PluginError(response["error"], cooldown_until=response.get("cooldown_until"))
+    return response
+
+
 def permit(policy, clock=None):
     """Reserve at most one request; callers wait outside all DB transactions."""
+    if policy.get("socket"):
+        return go_gate(policy, "permit")["wait"]
     now = time.time() if clock is None else clock
     with closing(sqlite3.connect(policy["database"], timeout=10)) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -58,6 +76,8 @@ def wait(policy, deadline=None):
 def cooldown(policy, delay=900, reason="source_plugin_rate_limited") -> float | None:
     if not policy:
         return None
+    if policy.get("socket"):
+        return go_gate(policy, "cooldown", delay)["cooldown_until"]
     with closing(sqlite3.connect(policy["database"], timeout=10)) as db, db:
         db.execute(
             "INSERT INTO plugin_request_gates(plugin_id,cooldown_until,reason) VALUES (?,?,?) ON CONFLICT(plugin_id) DO UPDATE SET cooldown_until=max(cooldown_until,excluded.cooldown_until),reason=excluded.reason",

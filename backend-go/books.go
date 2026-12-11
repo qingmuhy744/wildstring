@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"mime"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type bookChapter struct {
@@ -35,20 +37,63 @@ type bookBlock struct {
 	Runs       []object `json:"runs"`
 	Text       string   `json:"text"`
 	CharLen    int      `json:"char_len"`
+	ImageKey   *string  `json:"image_key,omitempty"`
 }
 
 func (s *server) registerBooks(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/books/metadata/sources", s.protected(s.bookMetadataSources))
+	mux.HandleFunc("PUT /api/v1/books/metadata/sources", s.protected(s.updateBookMetadataSources))
+	mux.HandleFunc("GET /api/v1/books/{book}/metadata/search", s.protected(s.searchBookMetadata))
 	mux.HandleFunc("GET /api/v1/book-libraries", s.protected(s.bookLibraries))
 	mux.HandleFunc("POST /api/v1/book-libraries", s.protected(s.createBookLibrary))
+	mux.HandleFunc("PUT /api/v1/book-libraries/{library}", s.protected(s.updateBookLibrary))
+	mux.HandleFunc("DELETE /api/v1/book-libraries/{library}", s.protected(s.deleteBookLibrary))
+	mux.HandleFunc("DELETE /api/v1/books/{book}", s.protected(s.deleteBook))
+	mux.HandleFunc("DELETE /api/v1/books/{book}/carriers/{carrier}", s.protected(s.removeBookCarrier))
+	mux.HandleFunc("POST /api/v1/books/batch", s.protected(s.batchBooks))
+	mux.HandleFunc("POST /api/v1/books/{book}/rescan", s.protected(s.rescanBook))
+	mux.HandleFunc("DELETE /api/v1/books/{book}/progress", s.protected(s.clearBookProgress))
+	mux.HandleFunc("POST /api/v1/books/{book}/progress/complete", s.protected(s.completeBookProgress))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/scan", s.protected(s.scanBookLibrary))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/repair", s.protected(s.scanBookLibrary))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/export-sidecars", s.protected(s.exportBookSidecars))
+	mux.HandleFunc("GET /api/v1/book-libraries/{library}/migrations", s.protected(s.bookMigrations))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/migrations", s.protected(s.submitBookMigration))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/migrations/{job}/retry", s.protected(s.retryBookMigration))
+	mux.HandleFunc("GET /api/v1/book-libraries/{library}/skipped-files", s.protected(s.bookSkippedFiles))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/skipped-files/{item}/resolve", s.protected(s.resolveBookSkipped))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/skipped-files/batch-resolve", s.protected(s.batchResolveBookSkipped))
+	mux.HandleFunc("GET /api/v1/book-libraries/{library}/scans", s.protected(s.bookScans))
+	mux.HandleFunc("GET /api/v1/books/{book}/audiobook", s.protected(s.audioManifest))
+	mux.HandleFunc("PATCH /api/v1/books/{book}/audiobook/chapters/{chapter}", s.protected(s.patchAudioChapter))
+	mux.HandleFunc("PATCH /api/v1/books/{book}/audiobook/chapters/batch", s.protected(s.patchAudioChapterBatch))
+	mux.HandleFunc("POST /api/v1/books/{book}/audiobook/chapters/reset-from-tracks", s.protected(s.resetAudioChapters))
+	mux.HandleFunc("POST /api/v1/books/{book}/audiobook/files/reorder", s.protected(s.reorderAudioFiles))
+	mux.HandleFunc("GET /api/v1/books/{book}/audiobook/files/{file}/stream", s.protected(s.audioStream))
+	mux.HandleFunc("GET /api/v1/books/{book}/listening-progress", s.protected(s.listeningProgress))
+	mux.HandleFunc("PUT /api/v1/books/{book}/listening-progress", s.protected(s.saveListeningProgress))
+	mux.HandleFunc("POST /api/v1/books/{book}/pair", s.protected(s.pairBooks))
+
 	mux.HandleFunc("GET /api/v1/book-libraries/{library}/access", s.protected(s.bookGrants))
+	mux.HandleFunc("GET /api/v1/book-libraries/{library}/rules", s.protected(s.getBookRules))
+	mux.HandleFunc("POST /api/v1/book-libraries/{library}/rules/preview", s.protected(s.previewBookRules))
+	mux.HandleFunc("PUT /api/v1/book-libraries/{library}/rules", s.protected(s.saveBookRules))
 	mux.HandleFunc("PUT /api/v1/book-libraries/{library}/access/{user}", s.protected(s.setBookGrant))
 	mux.HandleFunc("GET /api/v1/books", s.protected(s.books))
 	mux.HandleFunc("GET /api/v1/books/series", s.protected(s.bookSeries))
 	mux.HandleFunc("POST /api/v1/books/upload", s.protected(s.uploadBook))
+	mux.HandleFunc("POST /api/v1/books/{book}/ebook", s.protected(s.uploadBook))
+	mux.HandleFunc("POST /api/v1/books/{book}/split", s.protected(s.splitBook))
 	mux.HandleFunc("GET /api/v1/books/{book}", s.protected(s.bookDetail))
+	mux.HandleFunc("GET /api/v1/books/{book}/metadata", s.protected(s.getBookMetadata))
+	mux.HandleFunc("PATCH /api/v1/books/{book}/metadata", s.protected(s.updateBookMetadata))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/manifest", s.protected(s.bookManifest))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/chapters/{spine}", s.protected(s.bookChapter))
 	mux.HandleFunc("GET /api/v1/books/{book}/ebook/download", s.protected(s.bookDownload))
+	mux.HandleFunc("GET /api/v1/books/{book}/ebook/search", s.protected(s.searchBookText))
+	mux.HandleFunc("GET /api/v1/books/{book}/ebook/assets/{asset}", s.protected(s.bookEbookAsset))
+	mux.HandleFunc("GET /api/v1/books/{book}/cover", s.protected(s.bookCover))
+	mux.HandleFunc("POST /api/v1/books/{book}/cover", s.protected(s.uploadBookCover))
 	mux.HandleFunc("GET /api/v1/books/{book}/reading-progress", s.protected(s.readingProgress))
 	mux.HandleFunc("PUT /api/v1/books/{book}/reading-progress", s.protected(s.saveReadingProgress))
 	for _, kind := range []string{"bookmarks", "annotations"} {
@@ -98,6 +143,50 @@ func (s *server) bookLibraries(w http.ResponseWriter, r *http.Request, u user) e
 	if rows.Err() != nil {
 		return rows.Err()
 	}
+	rows.Close()
+	for _, item := range items {
+		var patterns []string
+		var mode, metadataMode, managedRoot string
+		var pending int
+		if err = s.db.QueryRow(r.Context(), `SELECT ignore_patterns,storage_mode,external_metadata_mode,managed_root,(SELECT COUNT(*) FROM book_skipped_files WHERE library_id=$1 AND status='pending') FROM book_libraries WHERE id=$1`, item["id"]).Scan(&patterns, &mode, &metadataMode, &managedRoot, &pending); err != nil {
+			return err
+		}
+		item["ignore_patterns"] = patterns
+		item["storage_mode"] = mode
+		item["external_metadata_mode"] = metadataMode
+		if u.Profile == "owner" && managedRoot != "" {
+			item["managed_root"] = managedRoot
+		}
+		if u.Profile == "owner" || u.Profile == "librarian" {
+			item["pending_skipped_count"] = pending
+		}
+		if err := s.enrichDriveBookLibrary(r, u, item); err != nil {
+			return err
+		}
+	}
+	if u.Profile == "owner" || u.Profile == "librarian" {
+		for _, item := range items {
+			sources, err := s.bookSources(r, item["id"].(string))
+			if err != nil {
+				return err
+			}
+			if u.Profile == "owner" {
+				var rules object
+				if err = s.db.QueryRow(r.Context(), `SELECT book_rules FROM book_libraries WHERE id=$1`, item["id"]).Scan(&rules); err != nil {
+					return err
+				}
+				item["book_rules"] = rules
+				item["sources"] = sources
+			} else {
+				var rules object
+				if err = s.db.QueryRow(r.Context(), `SELECT book_rules FROM book_libraries WHERE id=$1`, item["id"]).Scan(&rules); err != nil {
+					return err
+				}
+				item["book_rules"] = rules
+				item["source_count"] = len(sources)
+			}
+		}
+	}
 	writeJSON(w, 200, object{"items": items})
 	return nil
 }
@@ -123,8 +212,22 @@ func (s *server) createBookLibrary(w http.ResponseWriter, r *http.Request, u use
 	if b.Name == "" || utf8.RuneCountInString(b.Name) > 100 {
 		return failure(422, "invalid_library_name")
 	}
-	if len(b.SourceRoots) > 0 || len(b.PausedSourceRoots) > 0 || b.ManagedRoot != "" || (b.StorageMode != "" && b.StorageMode != "copy") || len(b.IgnorePatterns) > 0 || (b.ExternalMetadataMode != "" && b.ExternalMetadataMode != "sanitized") {
-		return failure(501, "go_preview_book_storage_unimplemented")
+
+	if b.StorageMode == "" {
+		b.StorageMode = "copy"
+	}
+	if b.StorageMode != "copy" && b.StorageMode != "hardlink" {
+		return failure(422, "invalid_request")
+	}
+	if b.ExternalMetadataMode == "" {
+		b.ExternalMetadataMode = "sanitized"
+	}
+	if b.ExternalMetadataMode != "sanitized" && b.ExternalMetadataMode != "off" {
+		return failure(422, "invalid_request")
+	}
+	patterns, err := canonicalBookPatterns(b.IgnorePatterns)
+	if err != nil {
+		return err
 	}
 	if b.DefaultAccess == "" {
 		b.DefaultAccess = "restricted"
@@ -132,15 +235,66 @@ func (s *server) createBookLibrary(w http.ResponseWriter, r *http.Request, u use
 	if b.DefaultAccess != "all" && b.DefaultAccess != "restricted" {
 		return failure(422, "invalid_request")
 	}
+	sources, err := s.validateBookSources(r, b.SourceRoots, b.PausedSourceRoots, "")
+	if err != nil {
+		return err
+	}
+	managedRoot := ""
+	if b.ManagedRoot != "" {
+		managedRoot, err = s.validateBookDestination(r, b.ManagedRoot, sources, "")
+		if err != nil {
+			return err
+		}
+	}
+	storagePath := s.media.Name()
+	if managedRoot != "" {
+		storagePath = managedRoot
+	}
+	if b.StorageMode == "hardlink" {
+		if err = preflightBookHardlink(storagePath, sources); err != nil {
+			return err
+		}
+	}
 	auto := b.AutoPair == nil || *b.AutoPair
 	id := importID(b.Name, time.Now().UTC().Format(time.RFC3339Nano))
-	if err := s.media.MkdirAll("books/"+id, 0700); err != nil {
+	storage := s.media
+	closeStorage := func() {}
+	if managedRoot != "" {
+		storage, err = os.OpenRoot(managedRoot)
+		if err != nil {
+			return err
+		}
+		closeStorage = func() { storage.Close() }
+	}
+	defer closeStorage()
+	if err = storage.MkdirAll("books/"+id, 0700); err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(r.Context(), `INSERT INTO book_libraries(id,name,default_access,auto_pair) VALUES($1,$2,$3,$4)`, id, b.Name, b.DefaultAccess, auto); err != nil {
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
 		return err
 	}
-	writeJSON(w, 201, bookLibraryJSON(id, b.Name, b.DefaultAccess, auto, 1, true, s.media.Name()))
+	defer tx.Rollback(r.Context())
+	if _, err = tx.Exec(r.Context(), `INSERT INTO book_libraries(id,name,default_access,auto_pair,storage_mode,external_metadata_mode,ignore_patterns,managed_root) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, b.Name, b.DefaultAccess, auto, b.StorageMode, b.ExternalMetadataMode, patterns, managedRoot); err != nil {
+		return err
+	}
+	for _, source := range sources {
+		if _, err = tx.Exec(r.Context(), `INSERT INTO book_sources(id,library_id,root,watch_enabled) VALUES($1,$2,$3,$4)`, source.ID, id, source.Root, source.Watch); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		return err
+	}
+	result := bookLibraryJSON(id, b.Name, b.DefaultAccess, auto, 1, true, s.media.Name())
+	result["sources"] = sources
+	if managedRoot != "" {
+		result["managed_root"] = managedRoot
+	}
+	result["storage_mode"] = b.StorageMode
+	result["external_metadata_mode"] = b.ExternalMetadataMode
+	result["ignore_patterns"] = patterns
+	writeJSON(w, 201, result)
 	return nil
 }
 func (s *server) allowedBookLibrary(r *http.Request, u user, id string) error {
@@ -187,7 +341,12 @@ func bookDocument(id, library, title, filename string, authors []string, chapter
 	if chapterCount == 0 {
 		chapterCount = len(chapters)
 	}
-	return object{"id": id, "library_id": library, "title": title, "subtitle": nil, "authors": authors, "narrators": []string{}, "series_name": nil, "series_index": nil, "description": nil, "metadata_version": 1, "has_cover": false, "has_ebook": true, "has_audiobook": false, "ebook_summary": object{"format": strings.TrimPrefix(filepath.Ext(filename), "."), "spine_count": len(chapters), "chapter_count": chapterCount, "total_chars": total}, "audiobook_summary": nil, "reading_progress": summary, "listening_progress": nil, "progress_status": status, "resume_kind": resume, "publisher": nil, "published_year": nil, "language": nil, "isbn10": nil, "isbn13": nil, "tags": []string{}, "locked_fields": []string{}, "overrides": object{}}
+	item := object{"id": id, "library_id": library, "title": title, "subtitle": nil, "authors": authors, "narrators": []string{}, "series_name": nil, "series_index": nil, "description": nil, "metadata_version": 1, "has_cover": false, "has_ebook": true, "has_audiobook": false, "ebook_summary": object{"format": strings.TrimPrefix(filepath.Ext(filename), "."), "spine_count": len(chapters), "chapter_count": chapterCount, "total_chars": total}, "audiobook_summary": nil, "reading_progress": summary, "listening_progress": nil, "progress_status": status, "resume_kind": resume, "publisher": nil, "published_year": nil, "language": nil, "isbn10": nil, "isbn13": nil, "tags": []string{}, "locked_fields": []string{}, "overrides": object{}}
+	if filename == "" {
+		item["has_ebook"] = false
+		item["ebook_summary"] = nil
+	}
+	return item
 }
 func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 	q := r.URL.Query()
@@ -197,9 +356,7 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			return err
 		}
 	}
-	if q.Get("series_name") != "" {
-		return failure(501, "go_preview_series_unimplemented")
-	}
+
 	format := q.Get("format")
 	if format != "" && format != "ebook" && format != "audio" && format != "audiobook" {
 		return failure(422, "invalid_request")
@@ -223,7 +380,7 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			return failure(422, "invalid_request")
 		}
 	}
-	rows, err := s.db.Query(r.Context(), `SELECT b.id,b.library_id,b.title,b.path,b.authors,b.chapters,b.total_chars,p.state FROM books b JOIN book_libraries l ON l.id=b.library_id LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1 WHERE `+visibleBookLibrary+` AND ($3='' OR b.library_id=$3) AND ($4='' OR position(lower($4) in lower(b.title || ' ' || b.authors::text))>0) ORDER BY COALESCE((p.state->>'updated_at')::float,0) DESC,lower(b.title),b.id`, u.ID, u.Profile, library, strings.TrimSpace(q.Get("q")))
+	rows, err := s.db.Query(r.Context(), `SELECT b.id,b.library_id,b.title,b.path,b.authors,b.chapters,b.total_chars,p.state FROM books b JOIN book_libraries l ON l.id=b.library_id LEFT JOIN book_reading_progress p ON p.book_id=b.id AND p.user_id=$1 WHERE `+visibleBookLibrary+` AND ($3='' OR b.library_id=$3) AND ($4='' OR position(lower($4) in lower(b.title || ' ' || b.authors::text || ' ' || b.extra_metadata::text))>0) ORDER BY COALESCE((p.state->>'updated_at')::float,0) DESC,lower(b.title),b.id`, u.ID, u.Profile, library, strings.TrimSpace(q.Get("q")))
 	if err != nil {
 		return err
 	}
@@ -239,13 +396,31 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 			return err
 		}
 		v := bookDocument(id, lib, title, filename, authors, chapters, total, progress)
-		if (format == "audio" || format == "audiobook") || (status != "" && v["progress_status"] != status) {
+		if err := s.enrichBookMetadata(r, id, v); err != nil {
+			return err
+		}
+		if err := s.enrichAudioBook(r, u, id, v); err != nil {
+			return err
+		}
+		if series := q.Get("series_name"); series != "" {
+			name, _ := v["series_name"].(string)
+			if normalize(name) != normalize(series) {
+				continue
+			}
+		}
+		if ((format == "audio" || format == "audiobook") && v["has_audiobook"] != true) || (format == "ebook" && v["has_ebook"] != true) || (status != "" && v["progress_status"] != status) {
 			continue
 		}
 		items = append(items, v)
 	}
 	if rows.Err() != nil {
 		return rows.Err()
+	}
+	sortBookItems(items, q.Get("series_name") != "")
+	if strings.HasSuffix(r.URL.Path, "/books/series") {
+		items = groupBookSeries(items, true)
+	} else if q.Get("group_by_series") == "true" && q.Get("series_name") == "" {
+		items = groupBookSeries(items, false)
 	}
 	count := len(items)
 	if offset > count {
@@ -256,24 +431,11 @@ func (s *server) books(w http.ResponseWriter, r *http.Request, u user) error {
 		end = count
 	}
 	page := items[offset:end]
-	if q.Get("group_by_series") == "true" {
-		grouped := make([]object, 0, len(page))
-		for _, item := range page {
-			grouped = append(grouped, object{"entry_kind": "book", "book": item})
-		}
-		page = grouped
-	}
 	writeJSON(w, 200, object{"items": page, "total": count, "has_more": end < count})
 	return nil
 }
 func (s *server) bookSeries(w http.ResponseWriter, r *http.Request, u user) error {
-	if id := r.URL.Query().Get("library_id"); id != "" {
-		if err := s.allowedBookLibrary(r, u, id); err != nil {
-			return err
-		}
-	}
-	writeJSON(w, 200, object{"items": []any{}, "total": 0, "has_more": false})
-	return nil
+	return s.books(w, r, u)
 }
 func (s *server) bookDetail(w http.ResponseWriter, r *http.Request, u user) error {
 	id, _, _, _, _, _, err := s.bookRecord(r, u)
@@ -289,40 +451,47 @@ func (s *server) bookDetail(w http.ResponseWriter, r *http.Request, u user) erro
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, bookDocument(id, lib, title, filename, authors, chapters, total, progress))
+	item := bookDocument(id, lib, title, filename, authors, chapters, total, progress)
+	if err := s.enrichBookMetadata(r, id, item); err != nil {
+		return err
+	}
+	if err := s.enrichAudioBook(r, u, id, item); err != nil {
+		return err
+	}
+	writeJSON(w, 200, item)
 	return nil
 }
 
-// parseBookEPUB returns only text blocks; no document markup or remote resources are served.
-func parseBookEPUB(data []byte) (string, []string, []bookChapter, error) {
+// parseBookEPUBFull returns sanitized semantic blocks and normalized embedded images.
+func parseBookEPUBFull(data []byte) (string, []string, []bookChapter, map[string][]byte, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return "", nil, nil, failure(422, "invalid_epub")
+		return "", nil, nil, nil, failure(422, "invalid_epub")
 	}
 	if len(zr.File) > 5000 {
-		return "", nil, nil, failure(422, "invalid_epub")
+		return "", nil, nil, nil, failure(422, "invalid_epub")
 	}
 	files := map[string]*zip.File{}
 	var unpacked uint64
 	for _, f := range zr.File {
 		n := path.Clean(f.Name)
 		if strings.HasPrefix(n, "../") || strings.HasPrefix(n, "/") || (n != f.Name && !(f.FileInfo().IsDir() && n+"/" == f.Name)) {
-			return "", nil, nil, failure(422, "invalid_epub")
+			return "", nil, nil, nil, failure(422, "invalid_epub")
 		}
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		unpacked += f.UncompressedSize64
 		if unpacked > 512<<20 {
-			return "", nil, nil, failure(422, "invalid_epub")
+			return "", nil, nil, nil, failure(422, "invalid_epub")
 		}
 		ext := strings.ToLower(path.Ext(n))
 		switch ext {
 		case ".mp3", ".m4a", ".m4b", ".wav", ".ogg", ".opus", ".flac", ".mp4", ".webm", ".aac":
-			return "", nil, nil, failure(422, "audio_upload_forbidden")
+			return "", nil, nil, nil, failure(422, "audio_upload_forbidden")
 		}
 		if _, exists := files[n]; exists {
-			return "", nil, nil, failure(422, "invalid_epub")
+			return "", nil, nil, nil, failure(422, "invalid_epub")
 		}
 		files[n] = f
 	}
@@ -344,7 +513,7 @@ func parseBookEPUB(data []byte) (string, []string, []bookChapter, error) {
 	}
 	container, err := read("META-INF/container.xml")
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, nil, nil, err
 	}
 	var c struct {
 		Rootfiles []struct {
@@ -352,12 +521,12 @@ func parseBookEPUB(data []byte) (string, []string, []bookChapter, error) {
 		} `xml:"rootfiles>rootfile"`
 	}
 	if xml.Unmarshal(container, &c) != nil || len(c.Rootfiles) == 0 {
-		return "", nil, nil, failure(422, "invalid_epub")
+		return "", nil, nil, nil, failure(422, "invalid_epub")
 	}
 	opfPath := c.Rootfiles[0].FullPath
 	opf, err := read(opfPath)
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, nil, nil, err
 	}
 	var p struct {
 		Metadata struct {
@@ -374,30 +543,65 @@ func parseBookEPUB(data []byte) (string, []string, []bookChapter, error) {
 		} `xml:"spine>itemref"`
 	}
 	if xml.Unmarshal(opf, &p) != nil || len(p.Spine) == 0 || len(p.Spine) > 1000 {
-		return "", nil, nil, failure(422, "invalid_epub")
+		return "", nil, nil, nil, failure(422, "invalid_epub")
 	}
 	entries := map[string]string{}
 	for _, v := range p.Manifest {
 		if strings.HasPrefix(v.MediaType, "audio/") || strings.HasPrefix(v.MediaType, "video/") {
-			return "", nil, nil, failure(422, "audio_upload_forbidden")
+			return "", nil, nil, nil, failure(422, "audio_upload_forbidden")
 		}
 		if v.MediaType == "application/xhtml+xml" || v.MediaType == "text/html" {
 			reference, err := url.Parse(v.Href)
 			if err != nil || reference.IsAbs() || reference.Host != "" {
-				return "", nil, nil, failure(422, "invalid_epub")
+				return "", nil, nil, nil, failure(422, "invalid_epub")
 			}
 			entries[v.ID] = path.Join(path.Dir(opfPath), reference.Path)
 		}
 	}
 	chapters := []bookChapter{}
+	assets := map[string][]byte{}
+	assetKeys := map[string]string{}
 	for _, ref := range p.Spine {
 		doc, err := read(entries[ref.IDRef])
 		if err != nil {
-			return "", nil, nil, err
+			return "", nil, nil, nil, err
 		}
-		chapter, err := parseBookXHTML(doc)
+		docPath := entries[ref.IDRef]
+		resolver := func(raw string) (*string, error) {
+			reference, e := url.Parse(raw)
+			if e != nil || reference.IsAbs() || reference.Host != "" || reference.RawQuery != "" || strings.HasPrefix(reference.Path, "/") || strings.Contains(reference.Path, "\\") {
+				return nil, nil
+			}
+			name := path.Clean(path.Join(path.Dir(docPath), reference.Path))
+			if name == ".." || strings.HasPrefix(name, "../") {
+				return nil, nil
+			}
+			if key, ok := assetKeys[name]; ok {
+				return &key, nil
+			}
+			if files[name] == nil {
+				return nil, nil
+			}
+			imageBytes, e := read(name)
+			if e != nil || len(imageBytes) > 8<<20 {
+				return nil, failure(422, "book_image_invalid")
+			}
+			cfg, kind, e := image.DecodeConfig(bytes.NewReader(imageBytes))
+			if e != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 24_000_000 || (kind != "jpeg" && kind != "png" && kind != "webp") {
+				return nil, failure(422, "book_image_invalid")
+			}
+			normalized, e := normalizeBookImage(imageBytes, 24_000_000)
+			if e != nil {
+				return nil, failure(422, "book_image_invalid")
+			}
+			key := fmt.Sprintf("%d.jpg", len(assets))
+			assets[key] = normalized
+			assetKeys[name] = key
+			return &key, nil
+		}
+		chapter, err := parseBookXHTMLWithAssets(doc, resolver)
 		if err != nil {
-			return "", nil, nil, err
+			return "", nil, nil, nil, err
 		}
 		if chapter.Title == "" {
 			chapter.Title = fmt.Sprintf("第 %d 段", len(chapters)+1)
@@ -410,67 +614,11 @@ func parseBookEPUB(data []byte) (string, []string, []bookChapter, error) {
 			authors = append(authors, a)
 		}
 	}
-	return strings.TrimSpace(p.Metadata.Title), authors, chapters, nil
+	return strings.TrimSpace(p.Metadata.Title), authors, chapters, assets, nil
 }
-func parseBookXHTML(data []byte) (bookChapter, error) {
-	chapter := bookChapter{Blocks: []bookBlock{}}
-	d := xml.NewDecoder(bytes.NewReader(data))
-	depth := 0
-	skip := 0
-	blockDepth := 0
-	tag := ""
-	var content strings.Builder
-	for {
-		tok, err := d.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return chapter, failure(422, "invalid_epub")
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			depth++
-			name := strings.ToLower(t.Name.Local)
-			if skip > 0 {
-				continue
-			}
-			switch name {
-			case "head", "script", "style", "iframe", "object", "embed", "svg", "audio", "video":
-				skip = depth
-				continue
-			}
-			if blockDepth == 0 {
-				switch name {
-				case "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "pre", "dt", "dd", "figcaption":
-					tag = name
-					blockDepth = depth
-					content.Reset()
-				}
-			}
-		case xml.CharData:
-			if skip == 0 && blockDepth > 0 {
-				content.Write([]byte(t))
-			}
-		case xml.EndElement:
-			if skip == depth {
-				skip = 0
-			}
-			if skip == 0 && blockDepth == depth {
-				text := strings.TrimSpace(content.String())
-				if text != "" {
-					if chapter.Title == "" && strings.HasPrefix(tag, "h") {
-						chapter.Title = text
-						chapter.Level = 3
-					}
-					chapter.Blocks = append(chapter.Blocks, bookBlock{BlockIndex: len(chapter.Blocks), Tag: tag, Runs: []object{{"text": text}}, Text: text, CharLen: utf8.RuneCountInString(text)})
-				}
-				blockDepth = 0
-			}
-			depth--
-		}
-	}
-	return chapter, nil
+func parseBookEPUB(data []byte) (string, []string, []bookChapter, error) {
+	title, authors, chapters, _, err := parseBookEPUBFull(data)
+	return title, authors, chapters, err
 }
 func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) error {
 	if u.Profile != "owner" && u.Profile != "librarian" {
@@ -509,8 +657,9 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 	var title string
 	authors := []string{}
 	var chapters []bookChapter
+	assets := map[string][]byte{}
 	if extension == ".epub" {
-		title, authors, chapters, err = parseBookEPUB(data)
+		title, authors, chapters, assets, err = parseBookEPUBFull(data)
 	} else {
 		chapters, err = parseBookTXT(data)
 	}
@@ -524,12 +673,25 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 		return failure(422, "invalid_epub")
 	}
 	lib := strings.TrimSpace(r.FormValue("library_id"))
+	attachID := r.PathValue("book")
+	if attachID != "" {
+		id, _, _, existing, _, _, err := s.bookRecord(r, u)
+		if err != nil {
+			return err
+		}
+		if existing != "" {
+			return failure(409, "book_ebook_already_attached")
+		}
+		if err = s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, id).Scan(&lib); err != nil {
+			return err
+		}
+	}
 	if lib != "" {
 		if err := s.allowedBookLibrary(r, u, lib); err != nil {
 			return err
 		}
 	} else {
-		err = s.db.QueryRow(r.Context(), `SELECT l.id FROM book_libraries l WHERE `+visibleBookLibrary+` ORDER BY l.name,l.id LIMIT 1`, u.ID, u.Profile).Scan(&lib)
+		err = s.db.QueryRow(r.Context(), `SELECT l.id FROM book_libraries l WHERE `+visibleBookLibrary+` AND l.storage_mode='copy' AND NOT EXISTS(SELECT 1 FROM drive_book_libraries d WHERE d.library_id=l.id) ORDER BY l.name,l.id LIMIT 1`, u.ID, u.Profile).Scan(&lib)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if u.Profile != "owner" {
 				return failure(403, "book_upload_library_required")
@@ -541,21 +703,19 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 			return err
 		}
 	}
-	id := importID(lib, header.Filename, time.Now().UTC().Format(time.RFC3339Nano))
-	filename := "books/" + lib + "/" + id + extension
-	if err = s.media.MkdirAll("books/"+lib, 0700); err != nil {
+	var targetMode string
+	if err = s.db.QueryRow(r.Context(), `SELECT storage_mode FROM book_libraries WHERE id=$1`, lib).Scan(&targetMode); err != nil {
 		return err
 	}
-	file, err := s.media.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
+	if targetMode != "copy" {
+		return failure(409, "book_upload_library_required")
 	}
-	_, writeErr := file.Write(data)
-	closeErr := file.Close()
-	if err = errors.Join(writeErr, closeErr); err != nil {
-		_ = s.media.Remove(filename)
-		return err
+	storedID := importID(lib, header.Filename, time.Now().UTC().Format(time.RFC3339Nano))
+	id := storedID
+	if attachID != "" {
+		id = attachID
 	}
+	filename := "books/" + lib + "/" + id + "/" + storedID + extension
 	digest := sha256.Sum256(data)
 	total := 0
 	for _, c := range chapters {
@@ -563,11 +723,72 @@ func (s *server) uploadBook(w http.ResponseWriter, r *http.Request, u user) erro
 			total += b.CharLen
 		}
 	}
-	_, err = s.db.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, lib, title, authors, filename, hex.EncodeToString(digest[:]), chapters, total)
+	drive := &driveService{s: s, client: driveHTTPClient}
+	remoteContentType := "application/epub+zip"
+	if extension == ".txt" {
+		remoteContentType = "text/plain"
+	}
+	upload, err := drive.beginBookUpload(r, u, lib, filepath.Base(header.Filename), remoteContentType, data)
 	if err != nil {
-		_ = s.media.Remove(filename)
 		return err
 	}
+	var rollback func()
+	if upload != nil {
+		filename = "gdrive/" + upload.id + extension
+		rollback = func() { drive.discardUploadedBook(r, upload) }
+	} else {
+		storage, closeStorage, err := s.bookStorageRoot(r.Context(), lib)
+		if err != nil {
+			return err
+		}
+		defer closeStorage()
+		if err = storage.MkdirAll(filepath.Dir(filename), 0700); err != nil {
+			return err
+		}
+		file, err := storage.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.Write(data)
+		if err = errors.Join(writeErr, file.Close()); err != nil {
+			_ = storage.Remove(filename)
+			return err
+		}
+		rollback = func() { _ = storage.Remove(filename) }
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			rollback()
+		}
+	}()
+	tx, err := s.db.Begin(r.Context())
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(r.Context())
+	if attachID != "" {
+		var result pgconn.CommandTag
+		result, err = tx.Exec(r.Context(), `UPDATE books SET path=$2,sha256=$3,chapters=$4,total_chars=$5,metadata_version=metadata_version+1 WHERE id=$1 AND path=''`, id, filename, hex.EncodeToString(digest[:]), chapters, total)
+		if err == nil && result.RowsAffected() != 1 {
+			err = failure(409, "book_ebook_already_attached")
+		}
+	} else {
+		_, err = tx.Exec(r.Context(), `INSERT INTO books(id,library_id,title,authors,path,sha256,chapters,total_chars) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, lib, title, authors, filename, hex.EncodeToString(digest[:]), chapters, total)
+	}
+	if err == nil {
+		err = storeBookAssets(r, tx, id, assets)
+	}
+	if err == nil && upload != nil {
+		_, err = tx.Exec(r.Context(), `INSERT INTO drive_book_items(library_id,remote_file_id,remote_version,book_id,kind,file_size) VALUES($1,$2,$3,$4,'ebook',$5)`, lib, upload.id, upload.version, id, len(data))
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		return err
+	}
+	committed = true
 	writeJSON(w, 201, object{"id": id})
 	return nil
 }
@@ -575,6 +796,9 @@ func (s *server) bookManifest(w http.ResponseWriter, r *http.Request, u user) er
 	id, _, sha, filename, chapters, total, err := s.bookRecord(r, u)
 	if err != nil {
 		return err
+	}
+	if filename == "" {
+		return failure(404, "ebook_not_found")
 	}
 	items := []object{}
 	start := 0
@@ -590,9 +814,12 @@ func (s *server) bookManifest(w http.ResponseWriter, r *http.Request, u user) er
 	return nil
 }
 func (s *server) bookChapter(w http.ResponseWriter, r *http.Request, u user) error {
-	_, _, _, _, chapters, _, err := s.bookRecord(r, u)
+	_, _, _, filename, chapters, _, err := s.bookRecord(r, u)
 	if err != nil {
 		return err
+	}
+	if filename == "" {
+		return failure(404, "ebook_not_found")
 	}
 	n, err := strconv.Atoi(r.PathValue("spine"))
 	if err != nil || n < 0 || n >= len(chapters) {
@@ -606,14 +833,8 @@ func (s *server) bookDownload(w http.ResponseWriter, r *http.Request, u user) er
 	if err != nil {
 		return err
 	}
-	f, err := s.media.Open(filename)
-	if err != nil {
+	if filename == "" {
 		return failure(404, "ebook_not_found")
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
 	}
 	extension := filepath.Ext(filename)
 	contentType := "application/epub+zip"
@@ -622,13 +843,37 @@ func (s *server) bookDownload(w http.ResponseWriter, r *http.Request, u user) er
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": title + extension}))
+	if handled, err := s.streamDriveBook(w, r, r.PathValue("book"), "ebook", 0, nil); handled {
+		return err
+	}
+	var library string
+	if err = s.db.QueryRow(r.Context(), `SELECT library_id FROM books WHERE id=$1`, r.PathValue("book")).Scan(&library); err != nil {
+		return err
+	}
+	storage, closeStorage, err := s.bookStorageRoot(r.Context(), library)
+	if err != nil {
+		return err
+	}
+	defer closeStorage()
+	f, err := storage.Open(filename)
+	if err != nil {
+		return failure(404, "ebook_not_found")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	return nil
 }
 func (s *server) readingProgress(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, _, _, _, err := s.bookRecord(r, u)
+	id, _, _, filename, _, _, err := s.bookRecord(r, u)
 	if err != nil {
 		return err
+	}
+	if filename == "" {
+		return failure(404, "ebook_not_found")
 	}
 	var state object
 	err = s.db.QueryRow(r.Context(), `SELECT state FROM book_reading_progress WHERE book_id=$1 AND user_id=$2`, id, u.ID).Scan(&state)
@@ -641,9 +886,12 @@ func (s *server) readingProgress(w http.ResponseWriter, r *http.Request, u user)
 	return nil
 }
 func (s *server) saveReadingProgress(w http.ResponseWriter, r *http.Request, u user) error {
-	id, _, _, _, chapters, total, err := s.bookRecord(r, u)
+	id, _, _, filename, chapters, total, err := s.bookRecord(r, u)
 	if err != nil {
 		return err
+	}
+	if filename == "" {
+		return failure(404, "ebook_not_found")
 	}
 	var b struct {
 		SessionID   string `json:"session_id"`
@@ -784,7 +1032,23 @@ func (s *server) saveBookItem(w http.ResponseWriter, r *http.Request, u user, ki
 		return failure(422, "invalid_request")
 	}
 	if kind == "bookmarks" {
-		if body.Kind != "ebook" || !anchor(body.SpineIndex, body.BlockIndex, body.CharOffset) || body.ChapterIndex != nil || body.PositionMS != nil || (body.Excerpt != nil && len([]rune(*body.Excerpt)) > 2048) {
+		if body.Excerpt != nil && len([]rune(*body.Excerpt)) > 2048 {
+			return failure(422, "book_anchor_invalid")
+		}
+		if body.Kind == "ebook" {
+			if !anchor(body.SpineIndex, body.BlockIndex, body.CharOffset) || body.ChapterIndex != nil || body.PositionMS != nil {
+				return failure(422, "book_anchor_invalid")
+			}
+		} else if body.Kind == "audio" {
+			files, err := s.bookAudioFiles(r, id)
+			if err != nil {
+				return err
+			}
+			chapters := bookAudioChapters(files)
+			if body.ChapterIndex == nil || body.PositionMS == nil || *body.ChapterIndex < 0 || *body.ChapterIndex >= len(chapters) || *body.PositionMS < 0 || int64(*body.PositionMS) > chapters[*body.ChapterIndex].Duration || body.SpineIndex != nil || body.BlockIndex != nil || body.CharOffset != nil {
+				return failure(422, "book_anchor_invalid")
+			}
+		} else {
 			return failure(422, "book_anchor_invalid")
 		}
 	} else {
@@ -800,7 +1064,7 @@ func (s *server) saveBookItem(w http.ResponseWriter, r *http.Request, u user, ki
 	}
 	var state object
 	if kind == "bookmarks" {
-		state = object{"kind": body.Kind, "spine_index": body.SpineIndex, "block_index": body.BlockIndex, "char_offset": body.CharOffset, "chapter_index": nil, "position_ms": nil, "excerpt": body.Excerpt, "note": body.Note}
+		state = object{"kind": body.Kind, "spine_index": body.SpineIndex, "block_index": body.BlockIndex, "char_offset": body.CharOffset, "chapter_index": body.ChapterIndex, "position_ms": body.PositionMS, "excerpt": body.Excerpt, "note": body.Note}
 	} else {
 		state = object{"spine_index": body.SpineIndex, "start_block_index": body.StartBlockIndex, "start_char_offset": body.StartCharOffset, "end_block_index": body.EndBlockIndex, "end_char_offset": body.EndCharOffset, "selected_text": body.SelectedText, "note": body.Note, "color": body.Color}
 	}

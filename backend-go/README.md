@@ -1,59 +1,58 @@
 # WildString Go + PostgreSQL 试用
 
-这是全功能迁移的首个可运行切片。现有 Web 构建产物由 Go 提供，业务数据保存在 PostgreSQL。媒体文件由 Go 从独立目录串流。方案与范围见 [Go 与 PostgreSQL 服务端迁移](../docs/plans/go-postgres-migration.md)。
+Go 服务提供现有 Web、Android 和 MCP 客户端使用的接口。PostgreSQL 存放业务数据，媒体文件存放在独立持久目录。本分支以空 PostgreSQL 新装为范围，旧 SQLite 数据导入另行处理。参见 [迁移方案](../docs/plans/go-postgres-migration.md)。
 
-## 已接通
-
-| 范围 | 可用路径 |
+| 模块 | 新装使用路径 |
 | --- | --- |
-| 音乐 | 账号和曲库授权，基础曲库创建，网页上传音频、命令行只读文件夹导入，歌曲／艺人／专辑浏览，原音 Range，FLAC／ALAC 到 AAC 及有界转码缓存，收藏，手工和智能歌单，收听事件及版本化的音乐播放快照。 |
-| 播客 | RSS 预览、添加和关注，OPML 导入／导出，手动和后台刷新，远端原音 Range，个人下载及共享复用，每节目自动保存偏好，单集收藏、待播和带版本的续听书签。 |
-| 书架 | 受限书库、EPUB 与 TXT 上传、文本章节阅读、账号级进度、书签与批注。 |
-| 助手与 MCP | 本地关键词搜索、对话历史、个人 OpenAI 兼容 Chat Completions 连接，受曲库权限限制的曲目查询和显式确认的新歌单草案，MCP 的静态凭据及两个只读音乐工具。 |
-| 数据源插件 | 所有者导入、配置、启用、试跑、升级、导出和卸载 API v2 ZIP，在线歌词候选经用户确认后落库。沿用 Python 插件 worker。 |
-| Google Drive | 所有者 OAuth 连接、音乐文件夹绑定、递归全量同步和经 WildString 服务端转发原音 Range。 |
+| 音乐 | 曲库和账号授权、自动与手工导入、托管目录迁移、CUE／WAV 无损转 FLAC、元数据与歌词编辑、封面、文件整理和回收站、原音和 AAC、个人增益、收藏、歌单、听歌记录及推荐。 |
+| 播客 | 目录检索、RSS 和 OPML、关注与后台刷新、发布者管理、远端播放、下载复用、收藏、队列、跨端进度和资源回收。 |
+| 书架 | EPUB、TXT 和有声书导入，章节读取与播放、书签、批注、进度、系列与配对整理、待确认文本、元数据草案和书库文件迁移。 |
+| 助手与 MCP | 本地检索、模型连接、流式运行及恢复、联网检索、巡检和调度、草案审批与撤销、个人记忆、站内通知与 Telegram、OAuth 和个人令牌。 |
+| 外部数据源 | API v2 ZIP 插件、MusicBrainz、Cover Art Archive、AcoustID、Last.fm 绑定和 scrobble、Google Drive 音乐与书库同步、分页诊断和固定提供方网络探测。 |
 
-## 启动
+## 用 Docker 启动
 
-准备 Go（版本见 [go.mod](go.mod)）、PostgreSQL 16、Node 和 FFmpeg（生成合成音频或导入时需要）。为试用版准备一个空数据库，数据库角色需要在该库建表的权限。
+在仓库根目录创建私有环境文件 `.env.go-preview`，为 `WILDSTRING_GO_PG_PASSWORD` 和 `WILDSTRING_ADMIN_PASSWORD` 设置独立值。可选的 `WILDSTRING_PREVIEW_LISTENER_PASSWORD` 用于合成听众账号。Compose 默认绑定 `127.0.0.1:18791`，也可从环境文件设置 `WILDSTRING_GO_PORT`。
 
-在仓库根目录构建现有 Web。
+```bash
+docker compose --env-file .env.go-preview -f deploy/compose.go-preview.yaml up -d --build --wait
+curl --fail http://127.0.0.1:18791/health/ready
+```
+
+打开 [本地 Go 试用页](http://127.0.0.1:18791)，以 `admin` 登录。可在独立环境中添加一套合成音乐和播客。
+
+```bash
+docker compose --env-file .env.go-preview -f deploy/compose.go-preview.yaml exec api wildstring-go seed-preview
+```
+
+合成听众 `listener` 只能访问合成公共曲库。主机测试媒体可通过单独的 Compose 覆盖文件只读挂载到 `/import`，再在管理中心把容器内路径添加为来源。媒体和 PostgreSQL 使用不同持久卷。
+
+备份时停止 `api`，通过 PostgreSQL 容器的 `pg_dump --format=custom --no-owner` 导出数据库，同时用 `tar --format=pax` 归档媒体卷。PAX 保留播放校验依赖的纳秒级文件时间。恢复时将两份归档写入同一个新 Compose 项目的空卷，先执行 `pg_restore --exit-on-error --no-owner`，再启动 `api`。私有凭据同媒体卷存放，备份应继承私有权限。
+
+## 从源码启动
+
+准备 Go（版本见 [go.mod](go.mod)）、PostgreSQL、Node 和 FFmpeg。为服务准备一个独立空数据库，数据库角色需要在该库建表的权限。
 
 ```bash
 npm --prefix frontend/web ci
 npm --prefix frontend/web run build
-```
-
-从本机终端设置 `WILDSTRING_POSTGRES_DSN`、`WILDSTRING_ADMIN_PASSWORD` 和 `WILDSTRING_PREVIEW_LISTENER_PASSWORD`。将 `WILDSTRING_GO_MEDIA_DIR` 指向独立的媒体目录。三项凭据从本地环境文件载入。
-
-```bash
 cd backend-go
 go build -o /tmp/wildstring-go .
-/tmp/wildstring-go seed-preview
-/tmp/wildstring-go
 ```
 
-打开 [本地试用页](http://127.0.0.1:18791)。合成账号 `admin` 能访问两套曲库，`listener` 只能访问合成公共曲库。播客页提供「合成电台」。初次启动也可以仅设置管理员密码，随后用管理员创建测试曲库与账号。
-
-导入本地测试音乐时，用已经创建的曲库 ID 和本地源目录。导入工具只读源文件，并把媒体内容复制到独立托管目录。同一曲库、源目录和相对路径得到同一曲目 ID。
+从私有环境文件加载 `WILDSTRING_POSTGRES_DSN` 和 `WILDSTRING_ADMIN_PASSWORD`，将 `WILDSTRING_GO_MEDIA_DIR` 指向试用媒体目录。可先运行 `/tmp/wildstring-go seed-preview`，再运行 `/tmp/wildstring-go`。命令行也可以将只读来源中的音乐导入已创建的曲库。
 
 ```bash
 /tmp/wildstring-go import-music demo-public /absolute/path/to/test-music
 ```
 
-## 插件运行环境
+API v2 ZIP 插件沿用原 Python worker。源码运行时，将 `WILDSTRING_GO_PLUGIN_PYTHON` 指向安装了后端依赖的 Python 3.12，将 `WILDSTRING_GO_PLUGIN_PYTHONPATH` 指向本仓库的 `backend/src`。Compose 镜像已包含兼容运行环境。
 
-Go 进程调用现有 Python worker 执行已启用的插件。在 Python 3.12 环境中准备原后端插件依赖后，将 `WILDSTRING_GO_PLUGIN_PYTHON` 指向该解释器。源码运行时，将 `WILDSTRING_GO_PLUGIN_PYTHONPATH` 指向本仓库的 `backend/src`。随包依赖另按各插件要求准备。插件凭据、Drive OAuth 凭据和模型密钥使用媒体目录中的私有子目录，原始插件 ZIP 的导出不包含这些配置。
+## 验收入口
 
-## 兼容范围
+```bash
+make go-check
+make go-test GO_TEST_FLAGS='-count=1 -race'
+```
 
-当前交付按空 PostgreSQL 新装验收，SQLite 历史数据导入另行处理。待补的主要能力包括完整曲库整理和元数据管理、播客目录检索与资源回收、有声书及配对、共享模型连接、其他模型协议和助手断线恢复、MCP OAuth 与其余工具、插件元数据和批量歌词任务，以及 Drive 书库、增量同步和远端转码。未移植的操作可能返回 501。
-
-## 自检
-
-- 使用空 PostgreSQL 的 Go 集成测试覆盖账号和权限、AAC、智能歌单、RSS、OPML、下载复用、书目阅读、插件执行和歌词确认。
-- 模型和 Google Drive 以本地模拟提供方完成测试。模型工具仅返回有权访问的曲目，Drive 覆盖 OAuth、递归同步和原音 Range。
-- 现有 Web 在 Chromium 实际完成音乐播放、拖动进度、RSS 添加后播放及通过阅读链接打开已上传的 TXT。对照查看了桌面浅深主题和 390px 音乐列表。
-- 合成媒体重复导入时只保留一条曲目，导入源的 SHA-256 保持一致。仓库 `make check` 通过，原项目全量 CI 和 Android 设备回归另行验证。
-
-可以通过 `go test ./...` 运行纯 Go 检查。集成测试请使用隔离的空 PostgreSQL，将 `WILDSTRING_TEST_POSTGRES_DSN`、`WILDSTRING_BOOK_TEST_DSN`、`WILDSTRING_DRIVE_TEST_DSN` 指向试验库，并设置 `WILDSTRING_TEST_PLUGIN_PYTHON`。Drive 和书架测试会创建合成数据，使用专用数据库。
+运行 PostgreSQL 集成测试时，将 `WILDSTRING_TEST_POSTGRES_DSN`、`WILDSTRING_BOOK_TEST_DSN` 和 `WILDSTRING_DRIVE_TEST_DSN` 指向独立试验数据库，并设置 `WILDSTRING_TEST_PLUGIN_PYTHON`。集成测试使用合成媒体，部分用例会在独立库内创建专用 schema。外部集成使用协议兼容的模拟提供方，真实账户的授权另行验证。

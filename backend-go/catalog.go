@@ -21,7 +21,7 @@ const visibleTracks = `
 		coalesce(p.listened_ms,0) AS listened_ms,p.last_played_at,p.loved_at
 	FROM tracks t JOIN libraries l ON l.id=t.library_id
 	LEFT JOIN user_track_state p ON p.track_id=t.id AND p.user_id=$1
-	WHERE ` + allowedLibrary + ` AND ($3='' OR l.id=$3)`
+	WHERE ` + allowedLibrary + ` AND NOT t.trashed AND ($3='' OR l.id=$3)`
 const trackJSON = `metadata || jsonb_build_object('id',id,'library_id',library_id,
 	'loved',loved,'play_count',play_count,'listened_ms',listened_ms,'last_played_at',last_played_at)`
 
@@ -44,13 +44,13 @@ func normalize(value string) string {
 func (s *server) libraries(w http.ResponseWriter, r *http.Request, u user) error {
 	rows, err := s.db.Query(r.Context(), `SELECT jsonb_build_object('id',l.id,'name',l.name,'enabled',l.enabled,'version',l.version,
 		'storage_backend',CASE WHEN d.library_id IS NULL THEN 'local' ELSE 'gdrive' END) ||
-		CASE WHEN $2='owner' THEN jsonb_build_object('default_access',l.default_access,'sources','[]'::jsonb,
-			'storage_mode','copy','managed_root',$4::text,'remote',CASE WHEN d.library_id IS NOT NULL THEN
+		CASE WHEN $2='owner' THEN jsonb_build_object('default_access',l.default_access,'sources',coalesce((SELECT jsonb_agg(jsonb_build_object('id',ms.id,'root',ms.root,'watch_enabled',CASE WHEN ms.watch_enabled THEN 1 ELSE 0 END) ORDER BY ms.root) FROM music_sources ms WHERE ms.library_id=l.id),'[]'::jsonb),
+			'storage_mode',coalesce(st.mode,'copy'),'managed_root',coalesce(nullif(st.managed_root,''),$4::text),'remote',CASE WHEN d.library_id IS NOT NULL THEN
 			jsonb_build_object('collection','music','library_id',l.id,'account_id',d.account_id,
 				'root_folder_name',d.root_folder_name,'last_synced_at',d.last_synced_at,
-				'cache_max_mb',d.cache_max_mb,'cache_used_bytes',0,'scope_mode',a.scope_mode,
+				'cache_max_mb',d.cache_max_mb,'cache_used_bytes',COALESCE((SELECT SUM(size_bytes) FROM drive_media_cache c WHERE c.collection='music' AND c.library_id=l.id),0),'scope_mode',a.scope_mode,
 				'account_status',a.status,'last_error',a.last_error) END) ELSE '{}'::jsonb END
-		FROM libraries l LEFT JOIN drive_music_libraries d ON d.library_id=l.id
+		FROM libraries l LEFT JOIN music_library_storage st ON st.library_id=l.id LEFT JOIN drive_music_libraries d ON d.library_id=l.id
 		LEFT JOIN drive_accounts a ON a.id=d.account_id WHERE (`+allowedLibrary+`) OR ($2='owner' AND $3)
 		ORDER BY l.name,l.id`, u.ID, u.Profile, r.URL.Query().Get("include_disabled") == "true", s.media.Name())
 	if err != nil {
@@ -271,6 +271,7 @@ type queryable interface {
 }
 
 type trackRecord struct {
+	LibraryID    string
 	Metadata     json.RawMessage
 	Lyrics       json.RawMessage
 	RelativePath string
@@ -285,9 +286,9 @@ type trackRecord struct {
 func findTrack(ctx context.Context, db queryable, args []any, id string) (trackRecord, error) {
 	var track trackRecord
 	err := db.QueryRow(ctx, `WITH visible AS (`+visibleTracks+`) SELECT `+trackJSON+`,lyrics,
-		relative_path,size_bytes,mtime_ns,cover_path,metadata->>'status',metadata->>'format',
+		relative_path,size_bytes,mtime_ns,cover_path,metadata->>'status',metadata->>'format',library_id,
 		(metadata->>'duration_ms')::bigint FROM visible WHERE id=$4`, append(args, id)...).
-		Scan(&track.Metadata, &track.Lyrics, &track.RelativePath, &track.Size, &track.Mtime, &track.CoverPath, &track.Status, &track.Format, &track.Duration)
+		Scan(&track.Metadata, &track.Lyrics, &track.RelativePath, &track.Size, &track.Mtime, &track.CoverPath, &track.Status, &track.Format, &track.LibraryID, &track.Duration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return track, failure(404, "track_not_found")
 	}

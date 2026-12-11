@@ -1,0 +1,583 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const providerTaskSchema = `
+CREATE TABLE IF NOT EXISTS music_provider_jobs (
+ id text PRIMARY KEY, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE, metadata_version integer NOT NULL,
+ status text NOT NULL DEFAULT 'queued', error text, warnings jsonb NOT NULL DEFAULT '[]', options jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+ next_attempt timestamptz NOT NULL DEFAULT now(), attempts integer NOT NULL DEFAULT 0, acknowledged_at timestamptz);
+CREATE UNIQUE INDEX IF NOT EXISTS music_provider_one_active ON music_provider_jobs(track_id) WHERE status IN ('queued','running');
+CREATE TABLE IF NOT EXISTS music_provider_intents (
+ track_id text PRIMARY KEY REFERENCES tracks ON DELETE CASCADE, metadata_version integer NOT NULL, options jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS music_provider_batches (id text PRIMARY KEY, library_id text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS music_provider_batch_members (
+ batch_id text NOT NULL REFERENCES music_provider_batches ON DELETE CASCADE, job_id text NOT NULL, track_id text NOT NULL,
+ title text NOT NULL, position integer NOT NULL, PRIMARY KEY(batch_id,track_id));
+CREATE TABLE IF NOT EXISTS music_provider_suggestions (
+ id text PRIMARY KEY, job_id text NOT NULL REFERENCES music_provider_jobs ON DELETE CASCADE, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE,
+ metadata_version integer NOT NULL, provider text NOT NULL, source_url text NOT NULL, cover_url text,
+ fields jsonb NOT NULL, match jsonb NOT NULL DEFAULT '{}', status text NOT NULL DEFAULT 'pending', created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS music_provider_suggestions_track ON music_provider_suggestions(track_id,created_at DESC);
+`
+
+type providerOptions struct {
+	Sources     []string `json:"sources"`
+	Title       string   `json:"query_title"`
+	Artist      string   `json:"query_artist"`
+	Mode        string   `json:"mode"`
+	Force       bool     `json:"force"`
+	Interactive bool     `json:"interactive"`
+}
+type providerSource struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+type providerJob struct {
+	ID, Track         string
+	Version, Attempts int
+	Options           providerOptions
+}
+type providerCandidate struct {
+	Provider, URL, Cover string
+	Fields, Match        object
+}
+
+func (s *server) registerProviders(mux *http.ServeMux) {
+	prefix := "/api/v1/manage/providers"
+	for route, handler := range map[string]actorHandler{
+		"GET ": s.providerConfig, "PUT ": s.saveProviderConfig,
+		"POST /network-test": s.providerNetworkTest, "GET /sources": s.providerSources,
+		"POST /query": s.providerQueue, "POST /refresh": s.providerQueue, "GET /refresh/{batch}": s.providerProgress,
+		"GET /tasks": s.providerTasks, "GET /jobs": s.providerTasks,
+		"POST /tasks/history/clear": s.providerArchive, "POST /tasks/attention/clear": s.providerArchive,
+		"POST /tasks/clear-queued": s.providerArchive, "POST /tasks/tracks/{track}/review": s.providerArchive,
+		"POST /tasks/{job}/retry": s.providerArchive, "GET /tracks/{track}": s.providerResults,
+		"POST /suggestions/{suggestion}/apply": s.providerApply,
+		"POST /suggestions/{suggestion}/cover": s.providerApplyCover, "GET /suggestions/{suggestion}/cover-preview": s.providerCoverPreview,
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		mux.HandleFunc(method+" "+prefix+path, s.protected(func(w http.ResponseWriter, r *http.Request, u user) error {
+			if err := userOwner(u); err != nil {
+				return err
+			}
+			return handler(w, r, u)
+		}))
+	}
+}
+
+func (s *server) availableProviderSources(ctx context.Context, cfg providerSettings, creds providerCredentials) ([]providerSource, error) {
+	items := []providerSource{}
+	for _, id := range cfg.Priority {
+		switch {
+		case id == "musicbrainz" && cfg.MusicBrainz:
+			items = append(items, providerSource{id, "MusicBrainz", "builtin"})
+		case id == "lastfm" && cfg.LastFM && creds.APIKey != "":
+			items = append(items, providerSource{id, "Last.fm", "builtin"})
+		}
+	}
+	rows, err := s.db.Query(ctx, `SELECT manifest FROM source_plugins WHERE enabled AND metadata_enabled AND manifest->'capabilities' ? 'metadata' ORDER BY priority,id`)
+	if err != nil {
+		return nil, err
+	}
+	manifests, err := pgx.CollectRows(rows, pgx.RowTo[pluginManifest])
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range manifests {
+		if pluginAvailable(p) {
+			items = append(items, providerSource{p.ID, p.Name, "plugin"})
+		}
+	}
+	return items, nil
+}
+
+func (s *server) providerSources(w http.ResponseWriter, r *http.Request, u user) error {
+	cfg, creds, _, err := s.loadProviders(r.Context(), s.db, false)
+	if err != nil {
+		return err
+	}
+	items, err := s.availableProviderSources(r.Context(), cfg, creds)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"items": items})
+	return nil
+}
+
+func (s *server) providerQueue(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		providerOptions
+		TrackIDs []string `json:"track_ids"`
+		Scope    string   `json:"scope"`
+		ID       string   `json:"id"`
+	}
+	refresh := strings.HasSuffix(r.URL.Path, "/refresh")
+	body.Mode = "all"
+	if refresh {
+		body.Mode = "missing"
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	body.Title, body.Artist = strings.TrimSpace(body.Title), strings.TrimSpace(body.Artist)
+	if refresh {
+		if !slices.Contains([]string{"library", "album", "track"}, body.Scope) || (body.Scope == "library") != (body.ID == "") ||
+			len(body.ID) > 128 || (body.Mode != "missing" && body.Mode != "all") || body.TrackIDs != nil || body.Title != "" || body.Artist != "" {
+			return failure(422, "invalid_refresh_scope")
+		}
+		body.Interactive = body.Scope == "track"
+	} else {
+		if len(body.TrackIDs) == 0 || len(body.TrackIDs) > 100 || body.Scope != "" || body.ID != "" || len(body.Title) > 1200 || len(body.Artist) > 1200 {
+			return failure(422, "invalid_request")
+		}
+		if (body.Title != "" || body.Artist != "") && len(body.TrackIDs) != 1 {
+			return failure(422, "invalid_query_override")
+		}
+		body.TrackIDs = uniqueProviderIDs(body.TrackIDs)
+	}
+	ctx := r.Context()
+	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
+	if err != nil {
+		return err
+	}
+	if !cfg.Enabled {
+		return failure(409, "providers_disabled")
+	}
+	sources, err := s.availableProviderSources(ctx, cfg, creds)
+	if err != nil {
+		return err
+	}
+	if body.Sources != nil {
+		if len(body.Sources) == 0 || len(body.Sources) > 20 {
+			return failure(422, "invalid_provider_sources")
+		}
+		for _, id := range body.Sources {
+			if !slices.ContainsFunc(sources, func(src providerSource) bool { return src.ID == id }) {
+				return failure(422, "invalid_provider_sources")
+			}
+		}
+		body.Sources = uniqueProviderIDs(body.Sources)
+	}
+	lib := selectedLibrary(r)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `SELECT t.id,t.metadata->>'title',coalesce(m.version,1) FROM tracks t JOIN libraries l ON l.id=t.library_id
+	 LEFT JOIN music_metadata m ON m.track_id=t.id WHERE l.enabled AND ($1='' OR t.library_id=$1) AND t.metadata->>'status'='available'
+	 AND ($2='library' OR ($2='album' AND t.metadata->>'album_id'=$3) OR ($2='track' AND t.id=$3)
+	      OR ($2='' AND t.id=ANY($4))) ORDER BY t.id FOR UPDATE OF t`, lib, body.Scope, body.ID, body.TrackIDs)
+	if err != nil {
+		return err
+	}
+	type target struct {
+		ID, Title string
+		Version   int
+	}
+	tracks, err := pgx.CollectRows(rows, pgx.RowToStructByPos[target])
+	if err != nil {
+		return err
+	}
+	if (body.Scope == "" && len(tracks) != len(body.TrackIDs)) || ((body.Scope == "track" || body.Scope == "album") && len(tracks) == 0) {
+		return failure(404, "track_not_found")
+	}
+	result := object{"queued": 0, "already_active": 0, "total": len(tracks)}
+	batch, err := agentID()
+	if err != nil {
+		return err
+	}
+	if refresh {
+		if _, err = tx.Exec(ctx, "INSERT INTO music_provider_batches(id,library_id) VALUES($1,$2)", batch, lib); err != nil {
+			return err
+		}
+		result["batch_id"] = batch
+	}
+	added, upgraded, intents := 0, 0, 0
+	for i, track := range tracks {
+		job, changed, err := enqueueProviderTrack(ctx, tx, track.ID, track.Version, body.providerOptions)
+		if err != nil {
+			return err
+		}
+		switch changed {
+		case "added":
+			added++
+		case "upgraded":
+			upgraded++
+		case "intent":
+			intents++
+		}
+		if refresh {
+			if _, err = tx.Exec(ctx, "INSERT INTO music_provider_batch_members VALUES($1,$2,$3,$4,$5)", batch, job, track.ID, track.Title, i); err != nil {
+				return err
+			}
+		}
+	}
+	result["queued"], result["already_active"] = added, len(tracks)-added
+	if upgraded > 0 {
+		result["upgraded"] = upgraded
+	}
+	if intents > 0 {
+		result["refresh_intents"] = intents
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	writeJSON(w, 200, result)
+	return nil
+}
+
+func uniqueProviderIDs(values []string) []string {
+	seen := map[string]bool{}
+	result := make([]string, 0, len(values))
+	for _, id := range values {
+		if !seen[id] {
+			result = append(result, id)
+			seen[id] = true
+		}
+	}
+	return result
+}
+
+func enqueueProviderTrack(ctx context.Context, tx pgx.Tx, track string, version int, requested providerOptions) (string, string, error) {
+	id, err := agentID()
+	if err != nil {
+		return "", "", err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO music_provider_seen VALUES($1) ON CONFLICT DO NOTHING", track); err != nil {
+		return "", "", err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO music_provider_jobs(id,track_id,metadata_version,options)
+	 VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, id, track, version, requested)
+	if err != nil {
+		return "", "", err
+	}
+	if tag.RowsAffected() > 0 {
+		return id, "added", nil
+	}
+	var status string
+	var previousVersion int
+	var options providerOptions
+	err = tx.QueryRow(ctx, `SELECT id,status,metadata_version,options FROM music_provider_jobs
+	 WHERE track_id=$1 AND status IN ('queued','running') FOR UPDATE`, track).Scan(&id, &status, &previousVersion, &options)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return enqueueProviderTrack(ctx, tx, track, version, requested)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	merged := options
+	if requested.Interactive || len(requested.Sources) > 0 {
+		merged.Sources, merged.Title, merged.Artist = requested.Sources, requested.Title, requested.Artist
+	}
+	if requested.Mode == "all" {
+		merged.Mode = "all"
+	}
+	merged.Force, merged.Interactive = merged.Force || requested.Force, merged.Interactive || requested.Interactive
+	if previousVersion == version && !requested.Force && options.Mode == merged.Mode && options.Interactive == merged.Interactive &&
+		options.Title == merged.Title && options.Artist == merged.Artist && slices.Equal(options.Sources, merged.Sources) {
+		return id, "", nil
+	}
+	if status == "queued" {
+		_, err = tx.Exec(ctx, `UPDATE music_provider_jobs SET options=$2,metadata_version=$3,updated_at=now(),
+		 next_attempt=CASE WHEN $4 THEN now() ELSE next_attempt END WHERE id=$1`, id, merged, version, requested.Interactive)
+		return id, "upgraded", err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO music_provider_intents VALUES($1,$2,$3)
+	 ON CONFLICT(track_id) DO UPDATE SET metadata_version=excluded.metadata_version,options=excluded.options`, track, version, merged)
+	return id, "intent", err
+}
+
+const providerBatchRows = `SELECT m.job_id id,m.track_id,coalesce(t.metadata->>'title',m.title) title,
+ coalesce(j.status,'stale') status,CASE WHEN j.id IS NULL THEN 'refresh_target_removed' ELSE j.error END error,
+ coalesce(j.warnings::text,'[]') warnings,m.position
+ FROM music_provider_batch_members m LEFT JOIN music_provider_jobs j ON j.id=m.job_id LEFT JOIN tracks t ON t.id=m.track_id WHERE m.batch_id=$1`
+
+func (s *server) providerProgress(w http.ResponseWriter, r *http.Request, u user) error {
+	ctx := r.Context()
+	id := r.PathValue("batch")
+	var ok bool
+	if err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM music_provider_batches WHERE id=$1 AND library_id=$2)", id, selectedLibrary(r)).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return failure(404, "refresh_batch_not_found")
+	}
+	rows, err := s.db.Query(ctx, `WITH jobs AS (`+providerBatchRows+`) SELECT jsonb_build_object('total',(SELECT count(*) FROM jobs),
+	 'truncated',(SELECT count(*)>1000 FROM jobs),'counts',coalesce((SELECT jsonb_object_agg(status,n) FROM (SELECT status,count(*) n FROM jobs GROUP BY status) c),'{}'),
+	 'items',coalesce((SELECT jsonb_agg(to_jsonb(i)-'position') FROM (SELECT * FROM jobs ORDER BY position LIMIT 1000) i),'[]'))`, id)
+	if err != nil {
+		return err
+	}
+	result, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[object])
+	if err != nil {
+		return err
+	}
+	counts, _ := result["counts"].(map[string]any)
+	delete(result, "counts")
+	for _, status := range []string{"queued", "running", "completed", "failed", "no_match", "stale"} {
+		result[status] = 0
+		if n, ok := counts[status]; ok {
+			result[status] = n
+		}
+	}
+	writeJSON(w, 200, result)
+	return nil
+}
+
+const providerTaskRows = `SELECT j.id,t.id track_id,t.metadata->>'title' title,j.status,j.error,j.warnings::text warnings,
+ extract(epoch from j.created_at) created_at,extract(epoch from j.updated_at) updated_at,
+ extract(epoch from j.acknowledged_at) acknowledged_at,
+ (SELECT count(*) FROM music_provider_jobs o WHERE o.track_id=t.id) job_count,
+ (SELECT count(*) FROM music_provider_suggestions s WHERE s.track_id=t.id AND s.status='pending') suggestion_count,
+ CASE WHEN j.status='failed' OR j.warnings<>'[]' THEN 1 ELSE 0 END has_issue,
+ CASE WHEN j.acknowledged_at IS NULL AND (j.status='failed' OR j.warnings<>'[]') THEN 1 ELSE 0 END requires_attention
+ FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id WHERE ($1='' OR t.library_id=$1)
+ AND ($2='' OR EXISTS(SELECT 1 FROM music_provider_batch_members b WHERE b.batch_id=$2 AND b.job_id=j.id))`
+
+func (s *server) providerTasks(w http.ResponseWriter, r *http.Request, u user) error {
+	q := r.URL.Query()
+	view := q.Get("view")
+	if view == "" {
+		view = "queue"
+	}
+	if view != "queue" && view != "history" && view != "attention" && view != "active" {
+		return failure(422, "invalid_task_view")
+	}
+	limit, offset, err := pageValues(r, 50)
+	if err != nil {
+		return err
+	}
+	if !q.Has("limit") {
+		limit = 20
+	}
+	jobs := strings.HasSuffix(r.URL.Path, "/jobs")
+	rows, err := s.db.Query(r.Context(), `WITH all_jobs AS (`+providerTaskRows+`), latest AS (
+	 SELECT DISTINCT ON (track_id) * FROM all_jobs ORDER BY track_id,(status IN ('queued','running')) DESC,updated_at DESC,id DESC
+	 ), selected AS (SELECT * FROM latest WHERE CASE $3 WHEN 'history' THEN status NOT IN ('queued','running') AND (acknowledged_at IS NOT NULL OR (suggestion_count=0 AND requires_attention=0))
+	 WHEN 'attention' THEN requires_attention=1 WHEN 'active' THEN status IN ('queued','running')
+	 ELSE status IN ('queued','running') OR (acknowledged_at IS NULL AND (suggestion_count>0 OR requires_attention=1)) END),
+	 page AS (SELECT * FROM selected ORDER BY updated_at DESC,id LIMIT $4 OFFSET $5)
+	 SELECT jsonb_build_object('items',CASE WHEN $6::boolean THEN coalesce((SELECT jsonb_agg(to_jsonb(j)) FROM
+	 (SELECT * FROM all_jobs ORDER BY updated_at DESC,id LIMIT 20) j),'[]') ELSE coalesce((SELECT jsonb_agg(to_jsonb(page)) FROM page),'[]') END,
+	 'total',(SELECT count(*) FROM selected),'view',$3::text,'limit',$4::int,'offset',$5::int,
+	 'queued',(SELECT count(*) FROM all_jobs WHERE status='queued'),'running',(SELECT count(*) FROM all_jobs WHERE status='running'),
+	 'snapshot_at',extract(epoch from now()),'retention_days',30,'counts',jsonb_build_object(
+	  'active',(SELECT count(*) FROM latest WHERE status IN ('queued','running')),
+	  'pending',(SELECT count(*) FROM latest WHERE acknowledged_at IS NULL AND suggestion_count>0 AND requires_attention=0),
+	  'attention',(SELECT count(*) FROM latest WHERE requires_attention=1),
+	  'history',(SELECT count(*) FROM latest WHERE status NOT IN ('queued','running') AND (acknowledged_at IS NOT NULL OR (suggestion_count=0 AND requires_attention=0)))))`,
+		selectedLibrary(r), q.Get("batch_id"), view, limit, offset, jobs)
+	if err != nil {
+		return err
+	}
+	result, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[json.RawMessage])
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, result)
+	return nil
+}
+
+func (s *server) providerArchive(w http.ResponseWriter, r *http.Request, u user) error {
+	ctx := r.Context()
+	lib := selectedLibrary(r)
+	if id := r.PathValue("job"); id != "" {
+		var track string
+		var version int
+		var options providerOptions
+		err := s.db.QueryRow(ctx, `SELECT j.track_id,coalesce(m.version,1),j.options FROM music_provider_jobs j JOIN tracks t ON t.id=j.track_id
+		 LEFT JOIN music_metadata m ON m.track_id=t.id WHERE j.id=$1 AND ($2='' OR t.library_id=$2) AND j.status IN ('failed','no_match','stale')`,
+			id, lib).Scan(&track, &version, &options)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return failure(404, "provider_task_not_found")
+		}
+		if err != nil {
+			return err
+		}
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		options.Interactive = true
+		next, _, err := enqueueProviderTrack(ctx, tx, track, version, options)
+		if err != nil {
+			return err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return err
+		}
+		writeJSON(w, 200, object{"id": next, "status": "queued"})
+		return nil
+	}
+	var body struct {
+		Through float64 `json:"through"`
+		Batch   string  `json:"batch_id"`
+		View    string  `json:"view"`
+	}
+	if r.ContentLength != 0 {
+		if err := readJSON(w, r, &body); err != nil {
+			return err
+		}
+	}
+	if body.Through == 0 {
+		body.Through = float64(time.Now().UnixNano()) / 1e9
+	}
+	var rows int64
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/clear-queued"):
+		tag, err := s.db.Exec(ctx, `UPDATE music_provider_jobs j SET status='stale',error='refresh_cancelled',updated_at=now(),acknowledged_at=now()
+		 FROM tracks t WHERE j.track_id=t.id AND ($1='' OR t.library_id=$1) AND j.status='queued'`, lib)
+		if err != nil {
+			return err
+		}
+		rows = tag.RowsAffected()
+	case strings.HasSuffix(r.URL.Path, "/history/clear"):
+		tag, err := s.db.Exec(ctx, `DELETE FROM music_provider_jobs j USING tracks t WHERE j.track_id=t.id AND ($1='' OR t.library_id=$1)
+		 AND j.updated_at<=to_timestamp($2) AND j.status NOT IN ('queued','running')
+		 AND (j.acknowledged_at IS NOT NULL OR (j.status<>'failed' AND j.warnings='[]' AND NOT EXISTS
+		   (SELECT 1 FROM music_provider_suggestions s WHERE s.job_id=j.id AND s.status='pending')))`, lib, body.Through)
+		if err != nil {
+			return err
+		}
+		rows = tag.RowsAffected()
+	default:
+		tag, err := s.db.Exec(ctx, `UPDATE music_provider_jobs j SET acknowledged_at=now() FROM tracks t WHERE j.track_id=t.id
+		 AND ($1='' OR t.library_id=$1) AND j.updated_at<=to_timestamp($2) AND j.status NOT IN ('queued','running')
+		 AND ($3='' OR EXISTS(SELECT 1 FROM music_provider_batch_members b WHERE b.batch_id=$3 AND b.job_id=j.id))
+		 AND ($4='' OR t.id=$4) AND j.acknowledged_at IS NULL`, lib, body.Through, body.Batch, r.PathValue("track"))
+		if err != nil {
+			return err
+		}
+		rows = tag.RowsAffected()
+	}
+	writeJSON(w, 200, object{"cleared": rows, "updated": rows, "cancelled": rows})
+	return nil
+}
+
+func (s *server) providerResults(w http.ResponseWriter, r *http.Request, u user) error {
+	ctx := r.Context()
+	id := r.PathValue("track")
+	if _, err := findTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
+		return err
+	}
+	cfg, creds, _, err := s.loadProviders(ctx, s.db, false)
+	if err != nil {
+		return err
+	}
+	sources, err := s.availableProviderSources(ctx, cfg, creds)
+	if err != nil {
+		return err
+	}
+	names := map[string]string{"musicbrainz": "MusicBrainz", "lastfm": "Last.fm"}
+	priority := make([]string, 0, len(sources))
+	for _, source := range sources {
+		names[source.ID] = source.Name
+		priority = append(priority, source.ID)
+	}
+	var suggestions, jobs json.RawMessage
+	err = s.db.QueryRow(ctx, `SELECT
+	 (SELECT coalesce(jsonb_agg(to_jsonb(s)-'job_id'),'[]') FROM (
+	   SELECT * FROM music_provider_suggestions WHERE track_id=$1 ORDER BY array_position($2::text[],provider) NULLS LAST,
+	    coalesce((match->>'score')::numeric,0) DESC,created_at DESC LIMIT 30) s),
+	 (SELECT coalesce(jsonb_agg(to_jsonb(j)),'[]') FROM (
+	   SELECT id,status,error,warnings::text warnings,extract(epoch from updated_at) updated_at FROM music_provider_jobs WHERE track_id=$1 ORDER BY created_at DESC LIMIT 10) j)`,
+		id, priority).Scan(&suggestions, &jobs)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"suggestions": suggestions, "jobs": jobs, "provider_names": names, "available_sources": sources})
+	return nil
+}
+
+func (s *server) providerApply(w http.ResponseWriter, r *http.Request, u user) error {
+	var body struct {
+		Version int      `json:"version"`
+		Fields  []string `json:"fields"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.Version < 1 || len(body.Fields) == 0 || len(body.Fields) > 30 {
+		return failure(422, "invalid_suggestion_fields")
+	}
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var id, provider, release string
+	var version int
+	var snapshot []byte
+	suggestion := r.PathValue("suggestion")
+	err = tx.QueryRow(ctx, `SELECT track_id,metadata_version,fields,provider,coalesce(match->>'release_id','')
+		FROM music_provider_suggestions WHERE id=$1 AND status='pending' FOR UPDATE`,
+		suggestion).Scan(&id, &version, &snapshot, &provider, &release)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "suggestion_not_found")
+	}
+	if err != nil {
+		return err
+	}
+	if version != body.Version {
+		return failure(409, "metadata_version_conflict")
+	}
+	track, err := findTrack(ctx, tx, catalogArgs(r, u), id)
+	if err != nil {
+		return err
+	}
+	var fields map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(snapshot)))
+	decoder.UseNumber()
+	if err = decoder.Decode(&fields); err != nil {
+		return err
+	}
+	_, _, overrides, err := loadMetadataEdit(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	chosen := make(map[string]any, len(body.Fields))
+	for _, key := range body.Fields {
+		value, ok := fields[key]
+		if !ok {
+			return failure(422, "invalid_suggestion_fields")
+		}
+		chosen[key] = value
+	}
+	if err = validateMusicOverrides(chosen); err != nil {
+		return err
+	}
+	maps.Copy(overrides, chosen)
+	if err = providerReleaseConflict(ctx, tx, id, provider, release, body.Fields); err != nil {
+		return err
+	}
+	doc, err := saveMetadataEdit(ctx, tx, id, version, overrides, track)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE music_provider_suggestions SET status='applied' WHERE id=$1", suggestion); err != nil {
+		return err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.refreshMusicPortable(ctx, id)
+	writeJSON(w, 200, doc)
+	return nil
+}
