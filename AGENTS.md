@@ -5,6 +5,7 @@
 - 产品定位为 AI native 的自托管音乐与播客播放器，覆盖 Python 后端及 Web、Android 客户端（原生 macOS 与 iOS 客户端已暂时归档）。
 - 动手前先读 `docs/product/scope.md`、`DESIGN.md` 和相关契约。文档中的计划不代表已实现，交付时分别说明实现与验证状态。活动树只保留现行文档与未结束方案；历史方案、审计和批次细节通过 Git 查询，发布记录保留在 `docs/releases/`。
 - 文档职责：`AGENTS.md` 管工作流程与验收，`DESIGN.md` 管视觉与布局规范（数值只在这里维护，技能与其他文档引用而不复制），产品范围以 `docs/product/scope.md` 为准，开发运维入口见 `docs/development.md`，版本记录见 `docs/releases/`，实现状态以其引用契约为准。命令以 `Makefile`、schema 以代码常量为准，其他文档链接而不复制易变数值。
+- 新增或修改 MCP 工具、草案、Prompt 或 Resource 前，先按 `docs/architecture/mcp-design.md` 完成准入评审并同步更新对应契约。
 - 跨文件重构、批量机械改动、需要反复跑测试的重活，先落 `docs/plans/<主题>.md` 并标状态，按 `docs/plans/README.md` 的生命周期推进；这类改动只在用户显式点名时交给外部 agent，默认不自动拆分。
 - 发现过时条目或相互冲突时，结合当前用户要求和实际实现核对并修正文档，不选择性套用；无法确定的产品决策再向用户澄清。修改 `AGENTS.md` 或 `DESIGN.md` 前先说明原因，并与功能改动分开提交。
 - 删除或重命名代码、文件、接口与配置时，用 `git grep` 反查文档里的引用和链接一并修正。发版时同步版本入口：两份 README 的最新版本、`scope.md`「当前状态」、`CHANGELOG.md` 与对应 `docs/releases/` 发布说明，并核对各端构建配置中的版本与构建号。
