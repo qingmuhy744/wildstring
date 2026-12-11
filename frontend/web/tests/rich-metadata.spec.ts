@@ -1,5 +1,5 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
-import { audio, login, section, test } from './helpers';
+import { audio, login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 const title = '夜晚测试曲';
@@ -268,6 +268,7 @@ test('听众从播放和曲目菜单浏览标签、流派、厂牌和作词作�
 
 test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字符上限', async ({ page }) => {
   const short = 'ＢÉＬＡ  ＳＴＲＡẞＥ';
+  const nelCredit = 'Béla\u0085strasse';
   const legacyLimit = '𠮷'.repeat(256);
   const richLimit = '林𠮷'.repeat(512);
   const tooLong = richLimit + '林';
@@ -291,7 +292,7 @@ test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字�
         items: responsePage.items.map((track: { title: string; library_id: string }) => {
           libraryByTitle[track.title] = track.library_id;
           return track.title === title
-            ? { ...track, lyricists: [short, legacyLimit, richLimit, tooLong] }
+            ? { ...track, lyricists: [short, legacyLimit, richLimit, tooLong, nelCredit] }
             : track;
         }),
       },
@@ -299,7 +300,7 @@ test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字�
   });
   type Lookup = { name: string | null; exact: string | null; library: string };
   const lookups: Lookup[] = [];
-  let returnExact = false;
+  let returnMatch = false;
   await page.route('**/api/v1/artists?*', (route) => {
     const request = route.request();
     const params = new URL(request.url()).searchParams;
@@ -310,11 +311,22 @@ test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字�
       exact: params.get('exact'),
       library: request.headers()['x-wildstring-library'],
     });
-    const items = [{ id: 'wrong-artist', name: name + '合唱团' }];
-    if (returnExact && name === short) {
-      items.push({ id: 'correct-artist', name: 'Béla strasse' });
+    const offset = Number(params.get('offset'));
+    const match = { id: 'correct-artist', name: 'Béla strasse' };
+    if (params.get('exact') === 'true') {
+      const items = returnMatch && name === nelCredit ? [match] : [];
+      return route.fulfill({ json: { items, total: items.length, offset, limit: 20 } });
     }
-    return route.fulfill({ json: { items, total: items.length, offset: 0, limit: 20 } });
+    const items =
+      offset === 20
+        ? [match]
+        : Array.from({ length: 20 }, (_, index) => ({
+            id: `wrong-${index}`,
+            name: `${name} ${index}`,
+          }));
+    return route.fulfill({
+      json: { items, total: returnMatch && name === short ? 21 : 20, offset, limit: 20 },
+    });
   });
   await page.route('**/api/v1/artists/correct-artist/tracks?*', async (route) => {
     const response = await route.fetch({
@@ -340,7 +352,13 @@ test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字�
     [short, legacyLimit].map((name) => ({ name, exact: null, library: libraryByTitle[title] })),
   );
 
+  returnMatch = true;
+  await clickContributor(short);
+  await expect(page.getByRole('heading', { name: 'Béla strasse', exact: true })).toBeVisible();
+  expect(lookups.slice(-2).map((lookup) => lookup.name)).toEqual([short, short]);
+  await section(page, '全部歌曲');
   richSupported = true;
+  returnMatch = false;
   await page.reload();
   await expect(table(page)).toContainText(title);
   await clickContributor(richLimit);
@@ -352,10 +370,10 @@ test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字�
     exact: 'true',
     library: libraryByTitle[title],
   });
-  expect(lookups).toHaveLength(3);
+  expect(lookups).toHaveLength(5);
 
-  returnExact = true;
-  await clickContributor(short);
+  returnMatch = true;
+  await clickContributor(nelCredit);
   await expect(page.getByRole('heading', { name: 'Béla strasse', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: '艺人参与角色' })).toHaveValue('lyricist');
   expect(new URL(page.url()).searchParams.get('artist')).toBe('correct-artist');
@@ -487,5 +505,121 @@ test('编辑员保存丰富资料字段并将标签和年份用于规则歌单',
       data: { version: latest.version, overrides: initial.overrides },
     });
     await admin.dispose();
+  }
+});
+
+test('艺人作品沿用播放曲目的来源库，返回后保留浏览库', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Desktop library switcher');
+  await login(page);
+  const tracks = await (await page.request.get('/api/v1/tracks')).json();
+  const track = tracks.items.find((item: { title: string }) => item.title === title);
+  const source = track.library_id;
+  const browsing = 'synthetic-browsing-library';
+  await page.route('**/api/v1/libraries', (route) =>
+    route.fulfill({
+      json: [
+        { id: source, name: '来源曲库', enabled: true, version: 1 },
+        { id: browsing, name: '浏览曲库', enabled: true, version: 1 },
+      ],
+    }),
+  );
+  await page.route('**/api/v1/tracks?*', (route) => {
+    if (route.request().headers()['x-wildstring-library'] !== browsing) return route.fallback();
+    return route.fulfill({ json: { items: [], total: 0, limit: 50, offset: 0 } });
+  });
+  await page.getByRole('button', { name: `播放 ${title}`, exact: true }).click();
+  await expect.poll(async () => (await audio(page)).source).toContain(track.id);
+  await page.evaluate(() => window.dispatchEvent(new Event('wildstring:libraries-updated')));
+  const picker = page.getByRole('combobox', { name: '选择音乐库' });
+  await picker.selectOption(browsing);
+
+  const requests: { path: string; offset: number; limit: number; library?: string }[] = [];
+  await page.route(/\/api\/v1\/(?:artists|browse-index)(?:[/?]|$)/, (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const library = request.headers()['x-wildstring-library'];
+    const path = url.pathname;
+    const offset = Number(url.searchParams.get('offset'));
+    const limit = Number(url.searchParams.get('limit'));
+    const artistId = url.searchParams.get('artist_id');
+    if (path === '/api/v1/browse-index' && !artistId) return route.fallback();
+    requests.push({ path, offset, limit, library });
+    if (library !== source)
+      return route.fulfill({ status: 404, json: { detail: 'artist_not_found' } });
+    if (path === '/api/v1/artists')
+      return route.fulfill({
+        json: {
+          items: [{ id: 'source-artist', name: track.artists[0], track_count: 52, album_count: 1 }],
+          total: 1,
+          limit,
+          offset,
+        },
+      });
+    if (path.endsWith('/browse-index'))
+      return route.fulfill({
+        json: { kind: url.searchParams.get('kind'), total: 52, groups: [] },
+      });
+    if (path.endsWith('/albums'))
+      return route.fulfill({ json: { items: [], total: 0, limit, offset } });
+    const all = [track, ...Array.from({ length: 51 }, (_, n) => ({ ...track, id: `work-${n}` }))];
+    return route.fulfill({
+      json: {
+        items: all.slice(offset, offset + Math.min(limit, 50)),
+        total: all.length,
+        limit,
+        offset,
+      },
+    });
+  });
+  await page
+    .locator('.player')
+    .getByRole('button', { name: `查看艺人 ${track.artists[0]}`, exact: true })
+    .click();
+  await expect(table(page)).toContainText(title);
+  await expect(picker).toHaveValue(browsing);
+  await page
+    .getByRole('group', { name: '曲库显示方式' })
+    .getByRole('button', { name: '专辑' })
+    .click();
+  await expect
+    .poll(() => requests.some(({ path }) => path === '/api/v1/artists/source-artist/albums'))
+    .toBe(true);
+  await page
+    .getByRole('group', { name: '曲库显示方式' })
+    .getByRole('button', { name: '歌曲' })
+    .click();
+  await page.getByRole('button', { name: '播放艺人', exact: true }).click();
+  await expect
+    .poll(() => requests.some(({ path, offset }) => path.endsWith('/tracks') && offset === 50))
+    .toBe(true);
+  expect(requests.some(({ path }) => path.endsWith('/browse-index'))).toBe(true);
+  expect(requests.every(({ library }) => library === source)).toBe(true);
+  await page.getByRole('button', { name: /返回艺人/ }).click();
+  await expect(picker).toHaveValue(browsing);
+});
+
+test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Desktop account settings');
+  await login(page);
+  await page.getByRole('button', { name: `歌曲操作 ${title}`, exact: true }).click();
+  await page.getByRole('button', { name: '更新元数据', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '更新元数据', exact: true });
+  const update = dialog.getByLabel('更新方式');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(update).toHaveCSS('background-image', /data:image\/svg\+xml/);
+    await expect(update).toHaveCSS('padding-right', '32px');
+    await screenshot(page, `metadata-update-mode-${theme}`);
+  }
+  await page.keyboard.press('Escape');
+  await manageTab(page, '用户');
+  const role = page.locator('.account-list select').first();
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(role).toHaveCSS('background-image', /data:image\/svg\+xml/);
+    await expect(role).toHaveCSS('padding-right', '32px');
+    await screenshot(page, `account-role-${theme}`);
   }
 });

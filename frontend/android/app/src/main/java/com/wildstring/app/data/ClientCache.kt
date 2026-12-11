@@ -84,6 +84,12 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
     @Synchronized fun invalidateCatalog(expected: String? = session.cacheScope()) {
         session.withStorageScope(expected) { ensureOwner(); catalogRevision++; prefs.edit().putLong("revision:$owner", catalogRevision).apply() }
     }
+    @Synchronized fun invalidateLyrics(trackIds: Set<String>, expected: String?) {
+        session.withStorageScope(expected) { storage ->
+            ensureOwner()
+            trackIds.forEach { metadata.remove(scopedKey(storage, "lyrics:$it")) }
+        }
+    }
     @Synchronized fun invalidateCovers(urls: Set<String>, expected: String?) {
         session.withStorageScope(expected) { storage ->
             ensureOwner()

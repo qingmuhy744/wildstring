@@ -49,6 +49,7 @@ data class MusicState(
     val playbackError: String? = null, val lyrics: Lyrics = Lyrics(), val lyricsLoading: Boolean = false,
     val lyricsError: String? = null, val offline: Boolean = false, val hasContent: Boolean = false,
     val discs: List<DiscSummary> = emptyList(), val order: String = "asc", val role: String = "album_artist", val sort: String = "title", val albumFilter: String? = null, val collecting: Boolean = false, val preparingTrackId: String? = null,
+    val artistLibraryId: String? = null,
     val tagFilter: String? = null, val genreFilter: String? = null, val labelFilter: String? = null,
     val contentKey: String = "", val canGoBack: Boolean = false, val navigationDepth: Int = 0,
     val window: CatalogWindow = CatalogWindow(), val rangeLoading: Set<Int> = emptySet(),
@@ -76,7 +77,7 @@ class MusicViewModel @Inject constructor(
         if (deleted != null) refreshCatalogAfterPlaylistDeletion(deleted, owner)
         else {
             invalidateCatalog(owner)
-            refreshRevertedTrackAssets(repository, imageLoader, owner, draft, { lyricTrack }, ::refreshLyrics)
+            refreshRevertedTrackAssets(repository, imageLoader, owner, draft, { lyricTrack }) { refreshLyrics(discardCurrent = true) }
             load()
         }
     }
@@ -153,7 +154,7 @@ class MusicViewModel @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CatalogPage>?) = size > 24
     }
     private fun query() = mutable.value.let { CatalogQuery(it.tab, it.kind, it.title, it.query, it.offset, it.collection, it.collectionId, it.activePlaylist, it.role, it.sort, it.albumFilter, it.order, repository.selectedLibraryId,
-        it.tagFilter, it.genreFilter, it.labelFilter) }
+        it.tagFilter, it.genreFilter, it.labelFilter, it.artistLibraryId) }
     private fun MusicState.withPage(page: CatalogPage) = copy(tracks = page.tracks.map { track -> track.copy(loved = optimisticFavorites[track.id] ?: repository.knownTracks[track.id]?.loved ?: track.loved) }, albums = page.albums, artists = page.artists,
         addedTracks = page.addedTracks.orEmpty(), playlists = page.playlists, total = page.total, discs = page.discs.orEmpty(), hasContent = true)
     private fun MusicState.withWindow(value: CatalogWindow): MusicState {
@@ -439,11 +440,11 @@ class MusicViewModel @Inject constructor(
         invalidationMessage = AppLanguage.string(R.string.vm_password_changed_relogin)
         repository.session.invalidate()
     }
-    fun refreshLyrics() {
+    fun refreshLyrics(discardCurrent: Boolean = false) {
         val id = mutable.value.current?.id ?: return
         lyricJob?.cancel()
         lyricJob = viewModelScope.launch {
-            mutable.update { it.copy(lyricsLoading = true, lyricsError = null) }
+            mutable.update { it.copy(lyrics = if (discardCurrent) Lyrics() else it.lyrics, lyricsLoading = true, lyricsError = null) }
             try { val lyrics = repository.lyrics(id); if (lyricTrack == id) mutable.update { it.copy(lyrics = lyrics) } }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (lyricTrack == id) mutable.update { it.copy(lyricsError = friendlyError(e)) } }
@@ -535,7 +536,7 @@ class MusicViewModel @Inject constructor(
                 }
                 tabs.clear(); history.clear()
                 mutable.update { it.copy(tracks = emptyList(), albums = emptyList(), artists = emptyList(), total = 0, hasContent = false,
-                    collection = null, collectionId = null, albumFilter = null) }
+                    collection = null, collectionId = null, albumFilter = null, artistLibraryId = null) }
                 load()
             }
         } catch (e: CancellationException) { throw e }
@@ -561,7 +562,7 @@ class MusicViewModel @Inject constructor(
         invalidateCatalog()
         tabs.clear(); history.clear()
         mutable.update { it.copy(selectedLibraryId = id, tracks = emptyList(), albums = emptyList(), artists = emptyList(), hasContent = false,
-            collection = null, collectionId = null, albumFilter = null, query = "", offset = 0,
+            collection = null, collectionId = null, albumFilter = null, artistLibraryId = null, query = "", offset = 0,
             tagFilter = null, genreFilter = null, labelFilter = null) }
         load()
     }
@@ -573,12 +574,13 @@ class MusicViewModel @Inject constructor(
     private fun show(target: CatalogQuery, delayMs: Long = 0) {
         val context = catalogSortContext(target.kind, target.collection, target.albumFilter)
         val preference = context?.let { settings.catalogSort(repository.session.cacheScope(), it) }
-        val target = target.copy(offset = 0, sort = preference?.sort ?: target.sort, order = preference?.order ?: target.order, libraryId = repository.selectedLibraryId)
+        val target = target.copy(offset = 0, sort = preference?.sort ?: target.sort, order = preference?.order ?: target.order, libraryId = repository.selectedLibraryId,
+            artistLibraryId = target.artistLibraryId.takeIf { target.collection == "artists" })
         val savedWindow = windows[target.key] ?: pages[target.key]?.let { CatalogWindow(mapOf(0 to it)) }
         mutable.update { current ->
             val next = current.copy(tab = target.tab, kind = target.kind, title = target.title, query = target.query, offset = target.offset,
                 collection = target.collection, collectionId = target.collectionId, activePlaylist = target.playlist, role = target.role, sort = target.sort, order = target.order, albumFilter = target.albumFilter, discs = emptyList(),
-                tagFilter = target.tagFilter, genreFilter = target.genreFilter, labelFilter = target.labelFilter,
+                tagFilter = target.tagFilter, genreFilter = target.genreFilter, labelFilter = target.labelFilter, artistLibraryId = target.artistLibraryId,
                 contentKey = target.key, canGoBack = history[target.tab]?.isNotEmpty() == true,
                 navigationDepth = history[target.tab]?.size ?: 0, error = null,
                 window = CatalogWindow(), rangeLoading = emptySet(), rangeErrors = emptyMap(), browseIndex = browseIndices[target.key],
@@ -803,7 +805,7 @@ class MusicViewModel @Inject constructor(
                 val preference = settings.catalogSort(owner, "album-tracks")
                 val destination = query().withoutMetadataFilters().copy(kind = "tracks", collection = "albums", collectionId = id,
                     title = current.album ?: AppLanguage.string(R.string.vm_unknown_album), query = "", offset = 0, playlist = null,
-                    albumFilter = null, sort = preference.sort, order = preference.order)
+                    albumFilter = null, sort = preference.sort, order = preference.order, artistLibraryId = null)
                 // Resolve the first page before dismissing the player. A failed lookup leaves it visible.
                 val first = repository.catalog(destination)
                 requireOwner(owner)
@@ -819,20 +821,21 @@ class MusicViewModel @Inject constructor(
             }
         }
     }
-    fun openArtist(artist: Artist) = open(query().withoutMetadataFilters().copy(kind = "albums", albumFilter = null, collection = "artists", collectionId = artist.id, title = artist.name, query = "", offset = 0, playlist = null))
+    fun openArtist(artist: Artist) = open(query().withoutMetadataFilters().copy(kind = "albums", albumFilter = null, collection = "artists", collectionId = artist.id, artistLibraryId = null, title = artist.name, query = "", offset = 0, playlist = null))
     fun openArtistName(name: String, role: String = "artist", libraryId: String? = null, onOpened: () -> Unit = {}) {
-        val query = name.trim()
+        val rich = mutable.value.supportsRichMetadataFilters
+        val query = if (rich) name else name.trim()
         if (query.isBlank()) return
         viewModelScope.launch {
             try {
-                val item = repository.findArtist(query, role, libraryId, mutable.value.supportsRichMetadataFilters)
+                val item = repository.findArtist(query, role, libraryId, rich)
                 if (item == null) {
                     notify(AppLanguage.string(R.string.vm_artist_not_found, query))
                     return@launch
                 }
                 val kind = if (role in setOf("lyricist", "composer", "arranger", "vocalist")) "tracks" else "albums"
                 open(query().withoutMetadataFilters().copy(kind = kind, role = role, albumFilter = null, collection = "artists",
-                    collectionId = item.id, title = item.name, query = "", offset = 0, playlist = null, sort = "title"))
+                    collectionId = item.id, artistLibraryId = libraryId?.takeIf(String::isNotBlank), title = item.name, query = "", offset = 0, playlist = null, sort = "title"))
                 onOpened()
             } catch (error: CancellationException) {
                 throw error
@@ -1123,7 +1126,7 @@ class MusicViewModel @Inject constructor(
                 c.addMediaItems(0, items)
                 c.seekTo(0, startPos)
                 c.prepare(); c.playWhenReady = if (castingMusic) false else autoplay; refreshPlayer()
-                if (castingMusic) cast.forwardIfCasting(tracks, target, startPos)
+                if (castingMusic) cast.selectQueueItem(tracks, index, startPos)
                 return true
             }
             catalogPlayback = null
@@ -1137,7 +1140,7 @@ class MusicViewModel @Inject constructor(
                 c.repeatMode = Player.REPEAT_MODE_OFF
             }
             c.prepare(); c.playWhenReady = if (castingMusic) false else autoplay; refreshPlayer()
-            if (castingMusic) cast.forwardIfCasting(tracks, target, startPos)
+            if (castingMusic) cast.selectQueueItem(tracks, index, startPos)
             return true
         } catch (e: Exception) {
             if (previous.isNotEmpty()) { c.setMediaItems(previous.take(100), 0, 0); previous.drop(100).chunked(100).forEach { c.addMediaItems(it) }; c.seekTo(previousIndex, position); c.prepare(); c.playWhenReady = previousAutoplay }
@@ -1346,26 +1349,24 @@ class MusicViewModel @Inject constructor(
         mutable.update { if (it.connected || it.error == null) it else it.copy(error = null) }
     }
 
-    private fun currentMusicQueueTracks(): List<Track> {
-        val fromQueue = queueSnapshot.mapNotNull { repository.knownTracks[it.trackId] }
-            .filter { !it.isPodcast && it.isAvailable }
-        if (fromQueue.isNotEmpty()) return fromQueue
-        return listOfNotNull(mutable.value.current?.takeIf { !it.isPodcast && it.isAvailable })
-    }
+    private fun currentQueueTracks(): List<Track?> =
+        queueSnapshot.map { repository.knownTracks[it.trackId] ?: mutable.value.current?.takeIf { track -> track.id == it.trackId } }
 
-    fun selectCastLocal() = cast.selectLocal()
+    fun selectCastLocal() = cast.selectLocal { queue, positionMs ->
+        play(queue.tracks, queue.index, autoplay = false, positionMs = positionMs)
+    }
 
     fun selectCastBridge(device: CastDevice) = cast.selectBridgeDevice(
         device = device,
-        queueTracks = currentMusicQueueTracks(),
-        activeTrackId = mutable.value.current?.id,
+        queueTracks = currentQueueTracks(),
+        activeIndex = controller?.currentMediaItemIndex ?: 0,
         positionMs = mutablePosition.value,
     )
 
     fun selectCastDirect(device: com.wildstring.app.cast.DlnaDevice) = cast.selectDirectDevice(
         device = device,
-        queueTracks = currentMusicQueueTracks(),
-        activeTrackId = mutable.value.current?.id,
+        queueTracks = currentQueueTracks(),
+        activeIndex = controller?.currentMediaItemIndex ?: 0,
         positionMs = mutablePosition.value,
     )
 
@@ -1374,7 +1375,7 @@ class MusicViewModel @Inject constructor(
     fun pausePlayback() { controller?.pause() }
     fun toggle() {
         if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
-            cast.toggle(currentMusicQueueTracks(), mutable.value.current, mutablePosition.value)
+            cast.toggle(currentQueueTracks(), controller?.currentMediaItemIndex ?: 0, mutablePosition.value)
             return
         }
         localPlaybackEpoch++
@@ -1533,7 +1534,14 @@ class MusicViewModel @Inject constructor(
         localPlaybackEpoch++
         c.addMediaItem(index.coerceIn(0, c.mediaItemCount), item)
     }
-    fun clearQueue() { catalogPlayback = null; localPlaybackEpoch++; queueReplacementGeneration++; controller?.let { it.stop(); it.clearMediaItems(); rebuildQueue(); refreshPlayer() } }
+    fun clearQueue() {
+        cast.clearQueue {
+            catalogPlayback = null
+            localPlaybackEpoch++
+            queueReplacementGeneration++
+            controller?.let { it.stop(); it.clearMediaItems(); rebuildQueue(); refreshPlayer() }
+        }
+    }
     fun moveQueue(entryId: String, toIndex: Int) {
         localPlaybackEpoch++
         controller?.let { c ->
@@ -1823,7 +1831,8 @@ internal suspend fun refreshRevertedTrackAssets(
             }
         }
     }
-    if (loadedLyricsTrack() in affected) reloadLyrics()
+    withContext(Dispatchers.IO) { repository.cache.invalidateLyrics(affected, owner) }
+    if (owner == repository.session.cacheScope() && loadedLyricsTrack() in affected) reloadLyrics()
 }
 
 internal fun refreshBookBar(bookBarActive: Boolean, castSession: CastSessionBinding, pauseBook: () -> Unit): Boolean {

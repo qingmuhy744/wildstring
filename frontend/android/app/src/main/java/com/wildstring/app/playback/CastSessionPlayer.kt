@@ -2,6 +2,7 @@
 package com.wildstring.app.playback
 
 import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -41,7 +42,7 @@ internal class CastSessionPlayer(
 
     private fun trackId(index: Int) = local.getMediaItemAt(index).mediaMetadata.extras?.getString("track_id")
 
-    private fun castingMusic() = local.mediaItemCount > 0 &&
+    private fun castingMusic() = local.mediaItemCount == 0 ||
         podcastEpisodeId(trackId(local.currentMediaItemIndex)) == null
 
     fun remoteCommands(): Player.Commands? {
@@ -77,8 +78,22 @@ internal class CastSessionPlayer(
         val remote = castState.activeState
         if (remote == null || state.timeline.isEmpty || local.playerError != null) return projected.build()
         val playing = remote.state == "playing" || remote.state == "buffering"
+        val playbackState = when (remote.state) {
+            "buffering" -> Player.STATE_BUFFERING
+            "playing", "paused" -> Player.STATE_READY
+            "stopped", "error" -> Player.STATE_IDLE
+            else -> Player.STATE_IDLE
+        }
+        val queue = castState.activeQueue
+        val index = queue?.index
+        if (index != null && index in 0 until local.mediaItemCount &&
+            queue.tracks.map { it.id } == (0 until local.mediaItemCount).map(::trackId)
+        ) projected.setCurrentMediaItemIndex(index)
+        if (remote.state == "error") {
+            projected.setPlayerError(PlaybackException(remote.error, null, PlaybackException.ERROR_CODE_REMOTE_ERROR))
+        }
         return projected
-            .setPlaybackState(if (remote.state == "buffering") Player.STATE_BUFFERING else Player.STATE_READY)
+            .setPlaybackState(playbackState)
             .setPlayWhenReady(playing, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackSuppressionReason(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
             .setContentPositionMs(remote.positionMs.coerceAtLeast(0))
@@ -88,9 +103,8 @@ internal class CastSessionPlayer(
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         val cast = binding.coordinator.value
         if (isSystemRequest() && castingMusic() && cast?.state?.value?.isCasting == true) {
-            val tracks = (0 until local.mediaItemCount).mapNotNull { trackId(it)?.let(trackById) }
-            val track = trackId(local.currentMediaItemIndex)?.let(trackById)
-            cast.setPlaying(playWhenReady, tracks, track, local.currentPosition)
+            val tracks = (0 until local.mediaItemCount).map { trackId(it)?.let(trackById) }
+            cast.setPlaying(playWhenReady, tracks, local.currentMediaItemIndex, local.currentPosition)
             return Futures.immediateVoidFuture()
         }
         return super.handleSetPlayWhenReady(playWhenReady)

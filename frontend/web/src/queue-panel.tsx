@@ -1,17 +1,20 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist } from './api';
+import type { CastController } from './cast';
 import type { Player } from './player';
 import { PlaybackIndicator } from './playback-indicator';
 import type { PodcastOrder } from './podcast-continuation';
 
 export function QueuePanel({
   player,
+  cast,
   onClose,
   onNotice,
   embedded = false,
 }: {
   player: Player;
+  cast?: CastController;
   onClose: () => void;
   onNotice: (message: string) => void;
   embedded?: boolean;
@@ -19,6 +22,9 @@ export function QueuePanel({
   const { t } = useTranslation();
   const instruction = useId();
   const isPodcast = Boolean(player.current?.podcast_id) && !embedded;
+  const casting = !!cast?.activeTargetId && !player.current?.podcast_id;
+  const queue = casting ? (cast.remoteQueue?.tracks ?? player.queue) : player.queue;
+  const index = casting ? (cast.remoteQueue?.index ?? -1) : player.index;
   const preview = isPodcast ? player.podcastPreview : [];
   const preference = player.podcastPreference;
   const auto = preference.order !== 'off' && preference.autoContinue !== false;
@@ -46,7 +52,7 @@ export function QueuePanel({
                   : 'queuePanel.heartAfter'
                 : 'queuePanel.title',
             )}{' '}
-            <small>{player.queue.length}</small>
+            <small>{queue.length}</small>
           </h2>
         </div>
         <button className="icon-button" onClick={onClose} aria-label={t('queuePanel.close')}>
@@ -56,57 +62,71 @@ export function QueuePanel({
       <p className="sr-only" id={instruction}>
         {t('queuePanel.reorderInstruction')}
       </p>
-      {player.queue.length ? (
+      {queue.length ? (
         <ol>
-          {player.queue.map((track, i) => (
+          {queue.map((track, i) => (
             <li
               key={`${track.id}-${i}`}
-              aria-current={i === player.index ? 'true' : undefined}
-              className={i === player.index ? 'selected' : ''}
+              aria-current={i === index ? 'true' : undefined}
+              className={i === index ? 'selected' : ''}
             >
               <span className="queue-index">
-                {i === player.index ? (
-                  <PlaybackIndicator playing={player.playing} buffering={player.buffering} />
+                {i === index ? (
+                  <PlaybackIndicator
+                    playing={casting ? cast.playing : player.playing}
+                    buffering={casting ? cast.activeState?.state === 'buffering' : player.buffering}
+                  />
                 ) : (
                   i + 1
                 )}
               </span>
-              <button className="track-title" onClick={() => player.start(player.queue, i)}>
+              <button
+                className="track-title"
+                onClick={() =>
+                  casting && cast.remoteQueue
+                    ? cast.selectRemoteQueueItem(i)
+                    : player.start(queue, i)
+                }
+              >
                 <strong>{track.title}</strong>
                 <small>{artist(track)}</small>
               </button>
-              <span
-                className="queue-reorder"
-                role="group"
-                aria-label={t('queuePanel.adjustIndex', { index: i + 1 })}
-              >
-                <button
-                  className="icon-button"
-                  disabled={i === 0}
-                  onClick={() => move(i, i - 1)}
-                  aria-label={t('queuePanel.moveUpIndex', { index: i + 1 })}
-                  aria-describedby={instruction}
-                >
-                  ↑
-                </button>
-                <button
-                  className="icon-button"
-                  disabled={i === player.queue.length - 1}
-                  onClick={() => move(i, i + 1)}
-                  aria-label={t('queuePanel.moveDownIndex', { index: i + 1 })}
-                  aria-describedby={instruction}
-                >
-                  ↓
-                </button>
-              </span>
-              <button
-                className="icon-button"
-                disabled={i === player.index}
-                onClick={() => player.remove(i)}
-                aria-label={t('queuePanel.removeIndex', { index: i + 1 })}
-              >
-                ×
-              </button>
+              {!casting && (
+                <>
+                  <span
+                    className="queue-reorder"
+                    role="group"
+                    aria-label={t('queuePanel.adjustIndex', { index: i + 1 })}
+                  >
+                    <button
+                      className="icon-button"
+                      disabled={i === 0}
+                      onClick={() => move(i, i - 1)}
+                      aria-label={t('queuePanel.moveUpIndex', { index: i + 1 })}
+                      aria-describedby={instruction}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      className="icon-button"
+                      disabled={i === player.queue.length - 1}
+                      onClick={() => move(i, i + 1)}
+                      aria-label={t('queuePanel.moveDownIndex', { index: i + 1 })}
+                      aria-describedby={instruction}
+                    >
+                      ↓
+                    </button>
+                  </span>
+                  <button
+                    className="icon-button"
+                    disabled={i === index}
+                    onClick={() => player.remove(i)}
+                    aria-label={t('queuePanel.removeIndex', { index: i + 1 })}
+                  >
+                    ×
+                  </button>
+                </>
+              )}
             </li>
           ))}
         </ol>

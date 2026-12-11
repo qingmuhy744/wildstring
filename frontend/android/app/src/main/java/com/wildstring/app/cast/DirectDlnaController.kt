@@ -39,6 +39,7 @@ class DirectDlnaController(
                 targetId = "$LOCAL_NODE_ID:${device.normalizedId}",
                 state = state,
                 trackId = currentTrack?.id,
+                queueIndex = currentIndex.takeIf { currentTrack != null },
                 positionMs = positionMs,
                 durationMs = durationMs ?: currentTrack?.durationMs,
                 volume = volume,

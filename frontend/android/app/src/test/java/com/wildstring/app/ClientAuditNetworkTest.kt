@@ -9,10 +9,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.cast.CastCoordinator
+import com.wildstring.app.cast.CastQueue
+import com.wildstring.app.cast.DlnaDevice
 import com.wildstring.app.data.*
 import com.wildstring.app.playback.CastSessionBinding
 import com.wildstring.app.playback.CastSessionPlayer
+import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.refreshRevertedTrackAssets
+import com.wildstring.app.ui.showBookMiniPlayer
 import coil.memory.MemoryCache
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicInteger
@@ -111,7 +115,7 @@ class ClientAuditNetworkTest {
             }
             try {
                 cast.refreshBridge()
-                cast.selectBridgeDevice(device, tracks, tracks.first().id, 0)
+                cast.selectBridgeDevice(device, tracks, 0, 0)
                 suspend fun assertCommand(action: String, position: Long? = null): CastCommandRequest {
                     val command = withTimeout(5_000) { commands.receive() }
                     assertEquals(device.id, command.deviceId)
@@ -172,7 +176,7 @@ class ClientAuditNetworkTest {
             try {
                 val first = Track("first", "First", listOf("Artist"), null, 10_000L)
                 val second = first.copy(id = "second", title = "Second")
-                cast.selectBridgeDevice(device, listOf(first, second, first), first.id, 0)
+                cast.selectBridgeDevice(device, listOf(first, second, first), 0, 0)
                 assertEquals(0, withTimeout(5_000) { commands.receive() }.startIndex)
                 assertTrue(cast.selectQueueItem(listOf(first, null, second, first), 3))
                 val command = withTimeout(5_000) { commands.receive() }
@@ -222,17 +226,17 @@ class ClientAuditNetworkTest {
             val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
             suspend fun nextCommand() = withTimeout(5_000) { commands.receive() }
             try {
-                cast.selectBridgeDevice(device, listOf(local), local.id, 1_000L)
+                cast.selectBridgeDevice(device, listOf(local), 0, 1_000L)
                 assertEquals("play_queue", nextCommand().action)
                 cast.refreshBridge()
-                cast.selectBridgeDevice(alternate, listOf(local), local.id, 1_000L)
+                cast.selectBridgeDevice(alternate, listOf(local), 0, 1_000L)
                 assertEquals("stop", nextCommand().action)
                 val failure = withTimeout(5_000) { cast.state.first { !it.busy && it.errorCode == "command_failed" } }
                 assertEquals(device.targetId, failure.activeTarget?.targetKey)
                 assertTrue(commands.tryReceive().isFailure)
 
                 stopResponse.set(409)
-                cast.selectBridgeDevice(alternate, listOf(local), local.id, 1_000L)
+                cast.selectBridgeDevice(alternate, listOf(local), 0, 1_000L)
                 assertEquals(device.id, nextCommand().deviceId)
                 val recovered = nextCommand()
                 assertEquals("play_queue", recovered.action)
@@ -240,13 +244,13 @@ class ClientAuditNetworkTest {
                 assertEquals(listOf(remoteTrack.id), recovered.trackIds)
                 assertEquals(13_000L, recovered.positionMs)
 
-                cast.selectBridgeDevice(device, listOf(local), local.id, 1_000L)
+                cast.selectBridgeDevice(device, listOf(local), 0, 1_000L)
                 assertEquals(alternate.id, nextCommand().deviceId)
                 assertEquals(device.id, nextCommand().deviceId)
                 cast.refreshBridge(silent = true)
                 cast.refreshBridge(silent = true)
                 assertEquals("device_offline", cast.state.value.errorCode)
-                cast.selectBridgeDevice(alternate, listOf(local), local.id, 1_000L)
+                cast.selectBridgeDevice(alternate, listOf(local), 0, 1_000L)
                 val recoveredFromSnapshot = nextCommand()
                 assertEquals("play_queue", recoveredFromSnapshot.action)
                 assertEquals(alternate.id, recoveredFromSnapshot.deviceId)
@@ -255,6 +259,221 @@ class ClientAuditNetworkTest {
             } finally {
                 cast.close()
             }
+        }
+    }
+
+    @Test fun directHandoffRequiresStopOnlyWhileDiscovered() = Fixture().use { fixture ->
+        runBlocking {
+            val stopCalls = AtomicInteger()
+            fixture.respond { request ->
+                if (request.getHeader("SOAPACTION")?.endsWith("#Stop\"") == true) stopCalls.incrementAndGet()
+                MockResponse().setResponseCode(500)
+            }
+            fun speaker(id: String) = DlnaDevice(
+                udn = "uuid:$id", normalizedId = "dlna:$id", friendlyName = id, manufacturer = "", modelName = "", modelDescription = "",
+                location = fixture.server.url("/description").toString(), host = "127.0.0.1",
+                port = fixture.server.port, avTransportControlUrl = fixture.server.url("/transport").toString(),
+                renderingControlUrl = null, connectionManagerUrl = null,
+            )
+            val first = speaker("first")
+            val second = speaker("second")
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.applyLocalDiscovery(listOf(first, second))
+                cast.selectDirectDevice(first, emptyList(), 0, 0).join()
+                cast.selectDirectDevice(second, emptyList(), 0, 0).join()
+                assertEquals(1, stopCalls.get())
+                assertEquals("first", cast.state.value.activeTarget?.displayName)
+                assertEquals("dlna_failed", cast.state.value.errorCode)
+
+                cast.applyLocalDiscovery(listOf(second))
+                cast.selectDirectDevice(second, emptyList(), 0, 0).join()
+                assertEquals("second", cast.state.value.activeTarget?.displayName)
+                assertEquals(1, stopCalls.get())
+            } finally {
+                cast.close()
+            }
+        }
+    }
+
+    @Test fun localRestoreAndClearWaitForStopAndKeepQueueOnFailure() = Fixture().use { fixture ->
+        runBlocking {
+            val track = Track("a", "A", listOf("Artist"), null, 200_000)
+            val tracks = listOf(track, track.copy(id = "b", title = "B"), track)
+            val stopCalls = AtomicInteger()
+            val stopStatus = AtomicInteger(502)
+            val online = java.util.concurrent.atomic.AtomicBoolean(true)
+            val enteredStop = Channel<Unit>(Channel.UNLIMITED)
+            val releaseStop = java.util.concurrent.Semaphore(0)
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(
+                        if (online.get()) CastSnapshot(
+                            listOf(node), listOf(device), mapOf(device.targetId to remote.copy(
+                                trackId = track.id, state = "playing", positionMs = 97_000L,
+                            )),
+                        ) else CastSnapshot()
+                    ))
+                    "/api/v1/cast/commands" -> {
+                        val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        if (command.action == "stop") {
+                            stopCalls.incrementAndGet()
+                            enteredStop.trySend(Unit)
+                            if (stopStatus.get() == 200) releaseStop.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS)
+                            if (stopStatus.get() != 200) return@respond json("""{"detail":"stop_failed"}""").setResponseCode(502)
+                        } else assertEquals(2, command.startIndex)
+                        json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            try {
+                cast.selectBridgeDevice(device, tracks, 2, 0).join()
+                cast.refreshBridge()
+                var restored: Pair<CastQueue, Long>? = null
+                var clears = 0
+                cast.selectLocal { queue, position -> restored = queue to position }.join()
+                assertEquals(Unit, enteredStop.tryReceive().getOrThrow())
+                assertNull(restored)
+                assertEquals(device.targetId, cast.state.value.activeTarget?.targetKey)
+                assertEquals("command_failed", cast.state.value.errorCode)
+                assertEquals(2, cast.state.value.activeQueue?.index)
+
+                cast.clearQueue { clears++ }.join()
+                assertEquals(Unit, enteredStop.tryReceive().getOrThrow())
+                assertEquals(0, clears)
+                assertEquals("playing", cast.state.value.activeState?.state)
+
+                stopStatus.set(200)
+                val clearing = cast.clearQueue { clears++ }
+                withTimeout(5_000) { enteredStop.receive() }
+                assertEquals(0, clears)
+                assertEquals(2, cast.state.value.activeQueue?.index)
+                releaseStop.release()
+                clearing.join()
+                assertEquals(1, clears)
+                assertNull(cast.state.value.activeQueue)
+                assertEquals("stopped", cast.state.value.activeState?.state)
+
+                cast.selectLocal().also {
+                    withTimeout(5_000) { enteredStop.receive() }
+                    releaseStop.release()
+                }.join()
+                cast.selectBridgeDevice(device, tracks, 2, 0).join()
+                cast.refreshBridge()
+                val switching = cast.selectLocal { queue, position -> restored = queue to position }
+                withTimeout(5_000) { enteredStop.receive() }
+                assertTrue(cast.state.value.isCasting)
+                assertNull(restored)
+                releaseStop.release()
+                switching.join()
+                assertFalse(cast.state.value.isCasting)
+                assertEquals(CastQueue(tracks, 2) to 97_000L, restored)
+
+                cast.selectBridgeDevice(device, tracks, 2, 0).join()
+                cast.refreshBridge()
+                online.set(false)
+                cast.refreshBridge()
+                restored = null
+                val stopsBeforeOffline = stopCalls.get()
+                cast.selectLocal { queue, position -> restored = queue to position }.join()
+                assertFalse(cast.state.value.isCasting)
+                assertEquals(stopsBeforeOffline, stopCalls.get())
+                assertEquals(CastQueue(tracks, 2) to 97_000L, restored)
+            } finally {
+                releaseStop.release()
+                cast.close()
+            }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun mediaSessionReportsDuplicateOccurrenceAndIdleStatesWithStopAvailable() = Fixture().use { fixture ->
+        runBlocking {
+            val first = Track("a", "A", listOf("Artist"), null, 200_000)
+            val tracks = listOf(first, first.copy(id = "b"), first)
+            withContext(Dispatchers.Main) {
+                val local = ExoPlayer.Builder(fixture.context).build()
+                try {
+                    local.setMediaItems(tracks.map { track ->
+                        MediaItem.Builder().setMediaId(track.id).setUri("https://example.test/${track.id}")
+                            .setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply {
+                                putString("track_id", track.id)
+                            }).build()).build()
+                    })
+                    val player = CastSessionPlayer(local, CastSessionBinding(), { true }) { null }
+                    val cast = com.wildstring.app.cast.CastUiState(
+                        activeTarget = com.wildstring.app.cast.ActiveCastTarget.Bridge(device),
+                        activeQueue = CastQueue(tracks, 2),
+                        activeState = remote.copy(trackId = first.id, state = "playing"),
+                    )
+                    player.updateCastState(cast)
+                    assertEquals(2, player.currentMediaItemIndex)
+                    assertEquals(Player.STATE_READY, player.playbackState)
+                    player.updateCastState(cast.copy(activeState = cast.activeState?.copy(state = "stopped")))
+                    assertEquals(Player.STATE_IDLE, player.playbackState)
+                    assertFalse(player.isPlaying)
+                    assertNull(player.playerError)
+                    player.updateCastState(cast.copy(activeState = cast.activeState?.copy(state = "error", error = "remote failure")))
+                    assertEquals(Player.STATE_IDLE, player.playbackState)
+                    assertEquals("remote failure", player.playerError?.message)
+                    local.clearMediaItems()
+                    assertTrue(player.availableCommands.contains(Player.COMMAND_STOP))
+                } finally {
+                    local.release()
+                }
+            }
+        }
+    }
+
+    @Test fun collapsedPlayingBookKeepsItsMiniPlayerOverProjectedCastPlayback() {
+        val music = Track("a", "Remote music", listOf("Artist"), null, 200_000)
+        val state = MusicState(title = "Library", current = music, bookBarActive = true, playing = true)
+        assertTrue(showBookMiniPlayer(state, bookPlaying = true))
+        assertTrue(showBookMiniPlayer(state.copy(playing = false, buffering = true), bookPlaying = true))
+        assertFalse(showBookMiniPlayer(state, bookPlaying = false))
+        assertFalse(showBookMiniPlayer(state.copy(bookBarActive = false), bookPlaying = true))
+    }
+
+    @Test fun contributorWorksKeepSourceLibraryThroughPaginationIndexAndPlayback() = Fixture().use { fixture ->
+        runBlocking {
+            val source = "track-library"
+            val selected = "browsing-library"
+            val track = Track("song", "Song", listOf("Béla strasse"), null, 20_000L, libraryId = source)
+            val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val groups = (listOf("0–9") + ('A'..'Z').map(Char::toString) + "#").joinToString(",") {
+                """{"key":"$it","count":0,"offset":null}"""
+            }
+            fixture.respond { request ->
+                val url = checkNotNull(request.requestUrl)
+                val offset = url.queryParameter("offset")?.toInt() ?: 0
+                val limit = url.queryParameter("limit")?.toInt() ?: 50
+                if (request.getHeader("X-Wildstring-Library") != source)
+                    return@respond json("""{"detail":"artist_not_found"}""").setResponseCode(404)
+                paths.add("${url.encodedPath}:$offset:$limit")
+                when (url.encodedPath) {
+                    "/api/v1/artists" -> json(fixture.gson.toJson(Page(listOf(Artist("artist", "Béla strasse", 1, null)), 1, limit, offset)))
+                    "/api/v1/artists/artist/tracks" -> json(fixture.gson.toJson(Page(
+                        (offset until minOf(offset + limit, 51)).map { track.copy(id = "song-$it") }, 51, limit, offset,
+                    )))
+                    "/api/v1/artists/artist/albums" -> json(fixture.gson.toJson(Page<Album>(emptyList(), 0, limit, offset)))
+                    "/api/v1/browse-index" -> json("""{"kind":"tracks","total":51,"groups":[$groups]}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val repository = fixture.repository
+            repository.selectLibrary(selected)
+            val credit = repository.findArtist("Béla\u0085strasse", "lyricist", track.libraryId, true)!!
+            val works = CatalogQuery(title = credit.name, kind = "tracks", collection = "artists",
+                collectionId = credit.id, role = "lyricist", libraryId = selected, artistLibraryId = track.libraryId)
+            assertEquals(50, repository.catalog(works).tracks.size)
+            assertEquals(listOf("song-50"), repository.catalog(works.copy(offset = 50)).tracks.map { it.id })
+            assertTrue(repository.catalog(works.copy(kind = "albums")).albums.isEmpty())
+            assertEquals(51, repository.browseIndex(works)?.total)
+            assertEquals(listOf("song-50"), repository.playbackPage(works, 50, 1).items.map { it.id })
+            assertTrue(paths.contains("/api/v1/artists/artist/tracks:50:1"))
+            assertEquals(selected, repository.selectedLibraryId)
         }
     }
 
@@ -269,15 +488,19 @@ class ClientAuditNetworkTest {
                 val path = request.requestUrl!!
                 assertEquals("/api/v1/artists", path.encodedPath)
                 assertEquals("lyricist", path.queryParameter("role"))
+                val offset = path.queryParameter("offset")!!.toInt()
                 val items = when (path.queryParameter("q")) {
                     "Partial" -> listOf(Artist("partial", "Partial Match", 1, null))
                     longCredit -> if (path.queryParameter("exact") == "true") listOf(Artist("long", longCredit, 1, null)) else emptyList()
                     "STRASSE Name" -> if (path.queryParameter("exact") == "true") {
                         listOf(Artist(id, "Ｓtraße　Name", 1, null))
+                    } else if (offset == 20) {
+                        listOf(Artist(id, "Ｓtraße　Name", 1, null))
                     } else List(20) { Artist("partial-$it", "STRASSE Name $it", 1, null) }
                     else -> emptyList()
                 }
-                json(fixture.gson.toJson(Page(items, items.size, 20, 0)))
+                val total = if (path.queryParameter("q") == "STRASSE Name" && path.queryParameter("exact") == null) 21 else items.size
+                json(fixture.gson.toJson(Page(items, total, 20, offset)))
             }
             val repository = fixture.repository
             repository.selectLibrary("another-library")
@@ -286,7 +509,8 @@ class ClientAuditNetworkTest {
             assertEquals("long", repository.findArtist(longCredit, "lyricist", "track-library", true)?.id)
             assertNull(repository.findArtist("Partial", "lyricist", "track-library", false))
             assertNull(repository.findArtist(longCredit, "lyricist", "track-library", false))
-            assertEquals(4, calls.get())
+            assertEquals("correct-person", repository.findArtist("STRASSE Name", "lyricist", "track-library", false)?.id)
+            assertEquals(6, calls.get())
         }
     }
 
@@ -315,7 +539,7 @@ class ClientAuditNetworkTest {
                         json("""{"kind":"lyrics_batch","status":"reverted","result":{"track_ids":["song","other"]}}""")
                     }
                     "/api/v1/agent/drafts/cover/revert" -> json("""{"kind":"cover","status":"reverted","result":{"track_id":"song","track_ids":["song"]}}""")
-                    "/api/v1/tracks/song/lyrics" -> {
+                    "/api/v1/tracks/song/lyrics", "/api/v1/tracks/other/lyrics", "/api/v1/tracks/another/lyrics" -> {
                         val line = if (lyricVersion.get() == 0) "Draft line" else "Restored line"
                         json("""{"kind":"plain","lines":[{"text":"$line"}]}""")
                     }
@@ -333,10 +557,14 @@ class ClientAuditNetworkTest {
             }
             try {
                 assertEquals("Draft line", repository.lyrics(current).lines.single().text)
+                assertEquals("Draft line", repository.lyrics("other").lines.single().text)
+                assertEquals("Draft line", repository.lyrics("another").lines.single().text)
                 agent.revertDraft("lyrics", 1)
                 val lyrics = withTimeout(5_000) { reloads.receive() }
                 assertEquals("Restored line", lyrics.lines.single().text)
                 assertEquals(lyrics, repository.cachedLyrics(current))
+                assertNull(repository.cachedLyrics("other"))
+                assertEquals("Draft line", repository.cachedLyrics("another")?.lines?.single()?.text)
                 assertNotNull(cache.read(cover, cover = true))
                 current = "another"
                 agent.revertDraft("cover", 1)
@@ -403,7 +631,7 @@ class ClientAuditNetworkTest {
         private val client = ApplicationModule.client(session, cache)
         private val database = Room.inMemoryDatabaseBuilder(context, QueueDatabase::class.java).build()
         val repository = Repository(context, session, client, database, cache, settings, OfflineDownloads(context, session, client))
-        private val server = MockWebServer()
+        val server = MockWebServer()
 
         init {
             AppLanguage.install(context)
