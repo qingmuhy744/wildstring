@@ -21,11 +21,16 @@ from wildstring.library import sidecar
 
 FIXTURE = Path(__file__).parents[2] / "tests/fixtures/audio/playback.mp3"
 CATALOG_URL = "https://catalog.example.com/authors/O'Brien/books/123"
+PUBLISHER_URL = "https://catalog.example.com/books/456"
+ARCHIVE_ROOT = "/Volumes/Book Archive"
+ARCHIVE_PATH = f"{ARCHIVE_ROOT}/作者/未发布.txt"
 DRAFT_TITLE = (
     """"/作者 书库/作品/note.txt" file:///Users/作者/Downloads/info.txt """
-    f"'{CATALOG_URL}');"
+    f"位于 {ARCHIVE_PATH}，见 {PUBLISHER_URL} 和 '{CATALOG_URL}');"
 )
-REDACTED_DRAFT_TITLE = f"[redacted] [redacted] '{CATALOG_URL}');"
+REDACTED_DRAFT_TITLE = (
+    f"[redacted] [redacted] 位于 [redacted]，见 {PUBLISHER_URL} 和 '{CATALOG_URL}');"
+)
 IMPORTED_DESCRIPTION = (
     r"科幻/悬疑 · 2026/12/12 · 3/4 · A / B. /书库/有声书/foo.txt "
     r"/Users/张/音乐/章节.txt C:\音乐\foo \\书房\共享\索引.txt "
@@ -126,11 +131,11 @@ def no_paths(value, shelf):
         assert forbidden not in raw
 
 
-def add_catalog_root(service, library):
+def add_redaction_roots(service, library):
     with service.database.connect(write=True) as db:
-        db.execute(
-            "INSERT INTO book_library_sources(library_id,id,root) VALUES (?,'catalog','/books')",
-            (library["id"],),
+        db.executemany(
+            "INSERT INTO book_library_sources(library_id,id,root) VALUES (?,?,?)",
+            [(library["id"], "catalog", "/books"), (library["id"], "archive", ARCHIVE_ROOT)],
         )
 
 
@@ -150,6 +155,19 @@ def test_curation_redaction_distinguishes_quoted_urls_and_adjacent_local_paths()
     assert sanitize(evidence) == {
         "evidence": [{"url": evidence_url, "summary": "From: [redacted]"}]
     }
+
+
+def test_curation_redaction_prefers_longest_configured_root():
+    nested_root = f"{ARCHIVE_ROOT}/Author Folder"
+    sanitize = agent_book_curation.path_sanitizer(
+        ["", "   ", "/", "/Volumes/Book", ARCHIVE_ROOT, f" {ARCHIVE_ROOT}/ ", nested_root, "/books"]
+    )
+    assert sanitize(f"位于 {nested_root}/目录/文件.txt，标签 科幻/悬疑") == (
+        "位于 [redacted]，标签 科幻/悬疑"
+    )
+    assert sanitize(f'"{nested_root}/新 目录/文件.txt" /bookshelf file://{ARCHIVE_PATH}') == (
+        "[redacted] [redacted] [redacted]"
+    )
 
 
 def test_book_tools_http_mcp_paging_and_visibility(shelf):
@@ -446,7 +464,7 @@ def test_book_draft_stays_visible_when_switching_music_libraries(shelf, tmp_path
 @pytest.mark.parametrize("summary", [True, False, "true"], ids=["compact", "full", "string"])
 def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
     api, service, library, book, source = shelf
-    add_catalog_root(service, library)
+    add_redaction_roots(service, library)
     seeded = api.patch(
         f"/api/v1/books/{book['id']}/metadata",
         json={"description": f"{IMPORTED_DESCRIPTION} {CATALOG_URL}"},
@@ -508,7 +526,7 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
                     "evidence": [
                         {
                             "source": "Book",
-                            "summary": f"From {source}/evidence.txt",
+                            "summary": f"From {ARCHIVE_PATH}",
                             "url": CATALOG_URL,
                         }
                     ],
@@ -536,7 +554,7 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
                     assert feedback["before"]["metadata"]["description"] == (
                         f"{REDACTED_DESCRIPTION} {CATALOG_URL}"
                     )
-                    assert "[redacted]" in feedback["evidence"][0]["summary"]
+                    assert feedback["evidence"][0]["summary"] == "From [redacted]"
                     assert feedback["evidence"][0]["url"] == CATALOG_URL
                 message = {"content": "Draft ready for review."}
             else:
@@ -755,7 +773,25 @@ def test_cached_draft_hides_skipped_preview_after_librarian_downgrade(shelf, mon
             identity = response["draft"]["id"]
         read = member.get(BASE + f"/drafts/{identity}", headers=HEADERS)
         assert read.status_code == 200, read.text
-        assert_preview_hidden(read.json())
+        draft = read.json()
+        assert_preview_hidden(draft)
+        approval = {"preview_digest": draft["preview_digest"]}
+        denied = decision(member, draft, "approve", **approval)
+        assert denied.status_code == 403, denied.text
+        assert denied.json() == {"detail": "permission_required"}
+        assert member.get(BASE + f"/drafts/{identity}").json()["status"] == "pending"
+
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE users SET profile='librarian' WHERE id=?", (user_id,))
+        approved = decision(member, draft, "approve", **approval)
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["status"] == "approved"
+
+        with service.database.connect(write=True) as db:
+            db.execute("UPDATE users SET profile='editor' WHERE id=?", (user_id,))
+        rejected = decision(member, draft, "reject")
+        assert rejected.status_code == 200, rejected.text
+        assert rejected.json()["status"] == "rejected"
 
 
 @pytest.mark.parametrize("url", ["", "  \t\n"])
@@ -1088,7 +1124,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
     api, service, library, book, source = shelf
     url = BASE + f"/book-libraries/{library['id']}/curate-batch"
     clean = create_library(api, "Clean library")
-    add_catalog_root(service, library)
+    add_redaction_roots(service, library)
     sent = []
 
     def transport(_url, *, payload, **kwargs):
@@ -1108,7 +1144,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                     "kind": "book_curation_batch",
                     "title": DRAFT_TITLE,
                     "evidence": [
-                        {"source": "Catalog", "summary": "Book entry", "url": CATALOG_URL}
+                        {"source": "Catalog", "summary": f"From {ARCHIVE_PATH}", "url": CATALOG_URL}
                     ],
                     "summary": summary,
                     "payload": {
@@ -1139,6 +1175,7 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                     )
                     description = feedback["before"]["items"][0]["metadata"]["description"]
                     assert description.startswith(f"{REDACTED_DESCRIPTION} {CATALOG_URL}")
+                    assert feedback["evidence"][0]["summary"] == "From [redacted]"
                     assert feedback["evidence"][0]["url"] == CATALOG_URL
                 content = "Review prepared"
             else:

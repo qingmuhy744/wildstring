@@ -101,7 +101,9 @@ Web／Android 默认仅显示未读通知，已读通知保留在「已读记录
 
 共享曲库只有一份，个人对象全部用户隔离；角色和 enabled 在每个调用及后台批次重新检查。外部输出仅业务投影，无绝对路径、密钥、原始音频或服务端内部撤销快照（`revert_values`）；歌词内容与有界摘录允许按需读取用于质量核对。模型/Telegram 明确启用后才调用。Telegram 已确认 sent 不重发；响应丢失记 unknown，不自动重试。真实服务验证与合成自动化结果分别记录。
 
-单书与批量 AI 书目整理的 `create_draft` 回包按当前书库授权和任务目标复核草案，包括幂等重试读到的已编辑草案。草案目标变化时返回 `409 book_curation_conflict`。发给模型的摘要与完整投影均递归遮蔽已配置的本地根目录、`file:` URI 及可识别的 POSIX、Windows 盘符与 UNC 路径，支持带引号的含空格路径与 Unicode 路径，保留 HTTP(S) 网址（含证据链接）。当前权限含 `books:manage_libraries` 时，完整草案才返回 `before.skipped_files[].cleaned_preview` 和 `payload.skipped_files[]` 中 `absorb_description` 动作的 `description`。批量草案在对应的 `items[]` 中应用相同规则。
+单书与批量 AI 书目整理的 `create_draft` 回包按当前书库授权和任务目标复核草案，包括幂等重试读到的已编辑草案。草案目标变化时返回 `409 book_curation_conflict`。发给模型的摘要与完整投影均递归遮蔽已配置的本地根目录、`file:` URI 及可识别的 POSIX、Windows 盘符与 UNC 路径，支持 Unicode 路径、带引号的含空格路径，以及正文中未加引号的含空格配置根目录和紧接的路径段。HTTP(S) 网址（含证据链接）原样保留。当前权限含 `books:manage_libraries` 时，完整草案才返回 `before.skipped_files[].cleaned_preview` 和 `payload.skipped_files[]` 中 `absorb_description` 动作的 `description`。批量草案在对应的 `items[]` 中应用相同规则。
+
+单书或批量书目草案包含待确认文件动作时，独立 `/approve` 要求当前账号具有 `books:manage_libraries`，权限不足返回 `403 permission_required`。`/reject` 仍按书目草案的编辑权限处理。
 
 ## 0.5.0 助手扩展
 
