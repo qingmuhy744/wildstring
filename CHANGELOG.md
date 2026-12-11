@@ -6,6 +6,12 @@
 
 ## [0.9.0-alpha.10]
 
+- **SQLite 后端性能优化与多进程冷启加固（PR #270 / #271）**：
+  - 引入按路径复用的有界只读 SQLite 连接池（`sqlite_reads.py`）与连接级 `PRAGMA data_version` 缓存，合并 `HostAllowlist` / `ConnectionSecurity` / `LibraryAccess` 请求期查库；
+  - 消除曲目、专辑、拼音索引与草案列表中的逐行 Python UDF，剪除无 `artist_id` 时的 `artist_credits` CTE 物化并将封面子查询与 `user_track_state` 关联下推至分页之后，专辑成员水化由 N+1 合并为单次批量查询；
+  - 为封面接口增加 `singleflight` 缓存与零读盘早 `304`，有界小 Range（`<= 256 KiB`）单次读取直出，音乐导入复用邻轨标签与待发布摘要，并新增默认关闭的 `WILDSTRING_SERVER_TIMING=1` 诊断头；
+  - 将通知列表 4 处重复 `agent_drafts` 子查询合并为单次 `LEFT JOIN`，消除批量歌词与封面应用/撤回在 `BEGIN IMMEDIATE` 写锁内的重复 `mutagen`/原图/SHA-256 校验，歌单 `patch` 改用纯 SQL 替代 5,000 轨完整水化，巡检指纹接入 `PRAGMA data_version` 缓存与 `singleflight`，并为 `Database.initialize()` 补充跨进程 `fcntl.flock` 锁。
+- **标准化手动 `k6` 性能基准套件（PR #270）**：新增仅手动触发的 `make bench` / `make bench-compare` 与 `benchmarks/` 套件，支持同资源预算下对比 SQLite 与 PostgreSQL 镜像的语义门禁、吞吐/尾延迟、`Server-Timing` 与容器 `cgroup v2` 净内存/CPU。
 - **全库审计高优先级缺陷修复（PR #268）**：
   - 曲目文件整理（`file_reorganizer.py`）在移动磁盘文件前检查数据库 `(library_id, path)` 占位（含 `missing` 曲目），写库失败时回滚已移动的音频、侧车文件与空目录；
   - Web 播客待播队列（`podcast-inbox.tsx` / `podcast-remote.ts`）遇到 `409` 版本冲突时保留本地列表与版本号，提供三选一解决提示并禁用冲突态拖拽与移除；同时修复自动入队规则加载失败时误填 `auto_limit: 3` 与修改入队动作覆盖自定义上限的问题；

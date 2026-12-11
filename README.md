@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.10](docs/releases/v0.9.0-alpha.10.md)** · 在 `0.9.0-alpha.9`（schema 71、原子化草案撤销与一键撤回、`lyrics_batch`、同专辑封面复用及 Android 书架系列功能）基础上，修复曲目文件整理回滚、Web 播客队列 `409` 冲突与自动规则恢复、Docker `/data/.tmp` 大文件上传缓冲、网易云／酷狗插件大响应截断与分类、Android 离线书架同步丢进度、书目整理草案权限收敛及容器自检白名单兼容等问题；仅发布于 Pre-release 渠道，不影响稳定版更新。
+- **预发布 [v0.9.0-alpha.10](docs/releases/v0.9.0-alpha.10.md)** · 在 `0.9.0-alpha.9`（schema 71、原子化草案撤销与一键撤回、`lyrics_batch`、同专辑封面复用及 Android 书架系列功能）基础上，系统性重构 SQLite 只读连接池、纯 SQL 浏览与专辑批量水化、封面单飞早 `304`、小 Range 直出、通知 `LEFT JOIN`、写锁去重与多 worker 冷启文件锁（600 轨基准平均 CPU 降 ~30 倍、并发吞吐提升 11–156 倍、24 封面 304 压至 64ms），新增手动触发的 `k6` 标准性能基准套件，并修复曲目文件整理回滚、Web 播客队列 `409` 冲突与自动规则恢复、Docker `/data/.tmp` 大文件上传缓冲、网易云／酷狗插件大响应截断与分类、Android 离线书架同步丢进度、书目整理草案权限收敛及容器自检白名单兼容等问题；仅发布于 Pre-release 渠道，不影响稳定版更新。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
