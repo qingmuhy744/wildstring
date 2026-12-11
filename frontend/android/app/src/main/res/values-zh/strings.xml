@@ -2151,6 +2151,8 @@
     <string name="cast_err_device_not_found">找不到该投放设备，请刷新设备列表后重试。</string>
     <string name="cast_err_command_timeout">投放节点响应超时，请稍后重试。</string>
     <string name="cast_err_command_failed">投放设备未能执行该指令。</string>
+    <string name="cast_initial_seek_failed">已开始播放，定位失败。可拖动进度条重试。</string>
+    <string name="cast_initial_seek_timeout">已开始播放，定位超时。可拖动进度条重试。</string>
     <string name="cast_err_invalid_name">请输入 1 到 64 个字符的节点名称。</string>
     <string name="track_info">曲目资料</string>
     <string name="track_info_catalog_number">目录编号</string>

@@ -1,7 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { expect, type Page } from '@playwright/test';
-import type { CastDevice, CastNode, CastSnapshot } from '../src/cast';
+import type {
+  CastCommandPayload,
+  CastDevice,
+  CastNode,
+  CastPlaybackState,
+  CastSnapshot,
+} from '../src/cast';
 import { audio, leaveSettings, login, personalSettings, test } from './helpers';
 
 const SHOTS_DIR = process.env.WILDSTRING_CAST_SHOTS;
@@ -712,7 +718,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
   }
 });
 
-test('首次连接和重连补读投放快照，允许切离已经消失的设备', async ({ page }) => {
+async function installControlledCastEvents(page: Page) {
   await page.addInitScript(() => {
     class ControlledEventSource extends EventTarget {
       onopen?: () => void;
@@ -745,6 +751,9 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
     }
     Object.defineProperty(window, 'EventSource', { value: ControlledEventSource });
   });
+}
+
+function castFixtures() {
   const node: CastNode = {
     id: 'sse-node',
     name: '合成投放节点',
@@ -779,6 +788,32 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   });
   const deviceA = speaker('dlna:a', '合成音箱 A');
   const deviceB = speaker('dlna:b', '合成音箱 B');
+  const state: CastPlaybackState = {
+    node_id: node.id,
+    device_id: deviceA.id,
+    target_id: deviceA.target_id,
+    state: 'stopped',
+    track_id: null,
+    queue_index: null,
+    position_ms: 0,
+    duration_ms: null,
+    volume: 62,
+    muted: false,
+    error: null,
+  };
+  return { node, deviceA, deviceB, state };
+}
+
+function sendCastState(page: Page, detail: CastPlaybackState) {
+  return page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test-sse-state', { detail })),
+    detail,
+  );
+}
+
+test('首次连接和重连补读投放快照，允许切离已经消失的设备', async ({ page }) => {
+  await installControlledCastEvents(page);
+  const { node, deviceA, deviceB, state: initialState } = castFixtures();
   let snapshot: CastSnapshot = { nodes: [], devices: [], states: {} };
   let restReads = 0;
   let holdSnapshot: Promise<void> | undefined;
@@ -813,24 +848,7 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   const beforeOpen = restReads;
   await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
   await expect.poll(() => restReads).toBeGreaterThan(beforeOpen);
-  const sendState = (detail: CastSnapshot['states'][string]) =>
-    page.evaluate(
-      (detail) => window.dispatchEvent(new CustomEvent('test-sse-state', { detail })),
-      detail,
-    );
-  const initialState: CastSnapshot['states'][string] = {
-    node_id: node.id,
-    device_id: deviceA.id,
-    target_id: deviceA.target_id,
-    state: 'stopped',
-    track_id: null,
-    queue_index: null,
-    position_ms: 0,
-    duration_ms: null,
-    volume: 62,
-    muted: false,
-    error: null,
-  };
+  const sendState = (detail: CastPlaybackState) => sendCastState(page, detail);
   await sendState(initialState);
   releaseInitial();
   holdSnapshot = undefined;
@@ -1011,3 +1029,214 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
     await localQueueButton.click();
   }
 });
+
+async function openCastFixture(page: Page) {
+  await installControlledCastEvents(page);
+  const fixtures = castFixtures();
+  const { node, deviceA, state } = fixtures;
+  await page.route('**/api/v1/cast/devices', (route) =>
+    route.fulfill({
+      json: { nodes: [node], devices: [deviceA], states: { [deviceA.target_id]: state } },
+    }),
+  );
+  const trigger = page.getByTestId('cast-output-trigger');
+  const popover = page.getByTestId('cast-output-popover');
+  return {
+    ...fixtures,
+    trigger,
+    popover,
+    speaker: popover.getByRole('button', { name: /合成音箱 A/ }),
+    local: popover.getByRole('button', { name: /本机浏览器/ }),
+    compact: page.locator('.player'),
+  };
+}
+
+for (const [code, reportBeforeAck, warning] of [
+  ['dlna_initial_seek_failed', true, '未能跳转到原进度'],
+  ['dlna_initial_seek_timeout', false, '跳转到原进度时超时'],
+] as const) {
+  test(`DLNA 初次定位异常后继续控制音箱并按实时进度切回本机 (${code})`, async ({ page }) => {
+    const { trigger, popover, speaker, local, compact, state } = await openCastFixture(page);
+    const commands: CastCommandPayload[] = [];
+    const reportPlaying = () =>
+      sendCastState(page, {
+        ...state,
+        state: 'playing',
+        track_id: commands[0].track_ids![0],
+        queue_index: 0,
+        position_ms: 4_250,
+        error: code,
+      });
+    await page.route('**/api/v1/cast/commands', async (route) => {
+      const command: CastCommandPayload = route.request().postDataJSON();
+      commands.push(command);
+      if (command.action === 'play_queue') {
+        if (reportBeforeAck) await reportPlaying();
+        await route.fulfill({ status: 502, json: { detail: code } });
+      } else {
+        await route.fulfill({ json: { ok: true, command_id: commands.length } });
+      }
+    });
+
+    await login(page);
+    await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+    await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+    await page.locator('audio').evaluate((element: HTMLAudioElement) => {
+      element.currentTime = 8;
+    });
+    await trigger.click();
+    await speaker.click();
+    await expect(popover.getByRole('alert')).toContainText(warning);
+    expect(commands[0].position_ms).toBeGreaterThanOrEqual(8_000);
+    await expect(compact.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
+    if (!reportBeforeAck) await reportPlaying();
+    if (SHOTS_DIR) {
+      for (const viewport of [
+        { width: 1360, height: 900 },
+        { width: 900, height: 700 },
+        { width: 390, height: 844 },
+      ]) {
+        await page.setViewportSize(viewport);
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+          await popover.screenshot({
+            path: path.join(SHOTS_DIR, `${code}-${viewport.width}-${theme}.png`),
+          });
+        }
+      }
+      await page.setViewportSize({ width: 1360, height: 900 });
+    }
+    await page.keyboard.press('Escape');
+    await compact.getByRole('button', { name: '暂停', exact: true }).click();
+    await expect.poll(() => commands.map(({ action }) => action)).toEqual(['play_queue', 'pause']);
+
+    await trigger.click();
+    await local.click();
+    await expect(local).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(async () => (await audio(page)).time).toBeCloseTo(4.25);
+    expect(commands.map(({ action }) => action)).toEqual(['play_queue', 'pause', 'stop']);
+  });
+}
+
+test('离线音箱的外部曲目无法读取时保留本机队列并切回浏览器', async ({ page }) => {
+  const { node, deviceA, trigger, popover, speaker, local, compact, state } =
+    await openCastFixture(page);
+  const commands: CastCommandPayload[] = [];
+  await page.route('**/api/v1/cast/commands', (route) => {
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, command_id: commands.length } });
+  });
+  await page.route('**/api/v1/tracks/unavailable-cast-track', (route) =>
+    route.fulfill({ status: 404, json: { detail: 'Synthetic track lookup failure' } }),
+  );
+
+  await login(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+  const before = await audio(page);
+  await trigger.click();
+  await speaker.click();
+  await expect.poll(() => commands.length).toBe(1);
+  await sendCastState(page, { ...state, state: 'playing', track_id: 'unavailable-cast-track' });
+  await local.click();
+  await expect(popover.getByRole('alert')).toContainText('Synthetic track lookup failure');
+  await expect(speaker).toHaveAttribute('aria-pressed', 'true');
+
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test-sse-devices', { detail })),
+    { nodes: [{ ...node, online: false }], devices: [deviceA], states: {} },
+  );
+  await expect(popover.getByRole('alert')).toContainText('投放设备已离线');
+  await local.click();
+  await expect(trigger).toHaveCount(0);
+  await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+  const rows = page.getByRole('complementary', { name: '播放队列' }).getByRole('listitem');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+  expect((await audio(page)).source).toBe(before.source);
+  expect(commands.map(({ action }) => action)).toEqual(['play_queue']);
+});
+
+for (const edit of ['play-next', 'append'] as const) {
+  test(`切回浏览器时保留本机队列编辑和投放曲目位置 (${edit})`, async ({ page }) => {
+    const { trigger, speaker, local, compact, state } = await openCastFixture(page);
+    const commands: CastCommandPayload[] = [];
+    let completeStop!: () => void;
+    const stopPending = new Promise<void>((resolve) => {
+      completeStop = resolve;
+    });
+    await page.route('**/api/v1/cast/commands', async (route) => {
+      const command: CastCommandPayload = route.request().postDataJSON();
+      commands.push(command);
+      if (command.action === 'stop') await stopPending;
+      await route.fulfill({ json: { ok: true, command_id: commands.length } });
+    });
+
+    const a = '晴天测试曲';
+    const b = '夜晚测试曲';
+    const editQueue = async (title: string, playNext = false) => {
+      await page.getByRole('button', { name: `歌曲操作 ${title}` }).click();
+      await page
+        .getByRole('button', {
+          name: playNext ? '下一首播放' : `将 ${title} 加入队列`,
+          exact: true,
+        })
+        .click();
+    };
+    await login(page);
+    const search = page.getByRole('searchbox', { name: '搜索曲库' });
+    const table = page.getByRole('table', { name: '歌曲列表' });
+    await search.fill(a);
+    await search.press('Enter');
+    await expect(table.getByRole('row')).toHaveCount(2);
+    await page.getByRole('button', { name: `播放 ${a}`, exact: true }).click();
+    await search.fill('');
+    await search.press('Enter');
+    await expect(table.getByRole('row')).toHaveCount(3);
+    await editQueue(b);
+    if (edit === 'play-next') await editQueue(a);
+    await trigger.click();
+    await speaker.click();
+    await expect.poll(() => commands.length).toBe(1);
+    const forwarded = commands[0].track_ids!;
+    const remoteIndex = edit === 'play-next' ? 2 : 1;
+    expect(forwarded).toHaveLength(remoteIndex + 1);
+    if (edit === 'play-next') expect(forwarded[2]).toBe(forwarded[0]);
+    await sendCastState(page, {
+      ...state,
+      state: 'paused',
+      track_id: forwarded[remoteIndex],
+      queue_index: remoteIndex,
+      position_ms: 6_000,
+    });
+    if (edit === 'play-next') {
+      await page.keyboard.press('Escape');
+      await editQueue(a, true);
+      await trigger.click();
+    }
+    await local.click();
+    await expect.poll(() => commands.at(-1)?.action).toBe('stop');
+    try {
+      if (edit === 'append') {
+        await page.keyboard.press('Escape');
+        await editQueue(a);
+      }
+    } finally {
+      completeStop();
+    }
+    await expect(trigger).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Escape');
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    const rows = page.getByRole('complementary', { name: '播放队列' }).getByRole('listitem');
+    const expected = edit === 'play-next' ? [a, a, b, a] : [a, b, a];
+    await expect(rows).toHaveCount(expected.length);
+    for (const [index, title] of expected.entries()) {
+      await expect(rows.nth(index)).toContainText(title);
+    }
+    await expect(rows.nth(edit === 'play-next' ? 3 : 1)).toHaveAttribute('aria-current', 'true');
+    await expect.poll(async () => (await audio(page)).time).toBeCloseTo(6);
+  });
+}

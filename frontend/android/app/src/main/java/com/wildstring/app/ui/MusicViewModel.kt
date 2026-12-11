@@ -1557,7 +1557,7 @@ class MusicViewModel @Inject constructor(
         c.addMediaItem(index.coerceIn(0, c.mediaItemCount), item)
     }
     fun clearQueue() {
-        cast.clearQueue {
+        cast.clearQueue({ localPlaybackEpoch }) {
             catalogPlayback = null
             localPlaybackEpoch++
             queueReplacementGeneration++

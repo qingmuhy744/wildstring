@@ -2143,6 +2143,8 @@
     <string name="cast_err_device_not_found">Cast device not found. Refresh devices and try again.</string>
     <string name="cast_err_command_timeout">Cast node timed out. Try again in a moment.</string>
     <string name="cast_err_command_failed">Cast device could not execute the command.</string>
+    <string name="cast_initial_seek_failed">Playback started. Seeking failed. Use the progress slider to try again.</string>
+    <string name="cast_initial_seek_timeout">Playback started. Seeking timed out. Use the progress slider to try again.</string>
     <string name="cast_err_invalid_name">Enter a node name between 1 and 64 characters.</string>
     <string name="track_info">Track info</string>
     <string name="track_info_catalog_number">Catalog number</string>

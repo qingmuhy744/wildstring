@@ -64,7 +64,7 @@ internal class CastSessionPlayer(
         return commands.build()
     }
 
-    override fun getState(): State {
+    public override fun getState(): State {
         val state = super.getState()
         val remoteCommands = remoteCommands() ?: return state
         val commands = state.availableCommands.buildUpon().addAll(remoteCommands)
@@ -79,7 +79,7 @@ internal class CastSessionPlayer(
             "stopped", "error" -> Player.STATE_IDLE
             else -> Player.STATE_IDLE
         }
-        val queue = castState.activeQueue
+        val queue = castState.activeQueue?.takeIf { it.index >= 0 }
         val entryId = queue?.entryIds?.getOrNull(queue.index)
         val index = if (entryId != null) {
             (0 until local.mediaItemCount).firstOrNull { local.getMediaItemAt(it).mediaId == entryId }

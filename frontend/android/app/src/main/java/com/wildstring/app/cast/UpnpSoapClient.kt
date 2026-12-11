@@ -10,6 +10,8 @@ import org.w3c.dom.Element
 import org.w3c.dom.Node
 import org.xml.sax.InputSource
 
+internal class DlnaConnectionException(cause: IOException) : IOException(cause.message, cause)
+
 class UpnpSoapClient(private val httpClient: OkHttpClient) {
 
     fun buildSoapEnvelope(serviceType: String, action: String, argsXml: String): String {
@@ -77,20 +79,21 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
 
         val call = httpClient.newCall(request)
         if (timeoutMs != null) call.timeout().timeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-        call.execute().use { resp ->
-            val status = resp.code
-            val body = resp.body.string()
-            val faultOrParsed = runCatching { parseSoapResponse(action, body) }
-            faultOrParsed.exceptionOrNull()?.let { err ->
-                if (err is DlnaSoapFaultException) throw err
+        val response = try {
+            call.execute()
+        } catch (error: IOException) {
+            throw DlnaConnectionException(error)
+        }
+        response.use { resp ->
+            val rejection = if (resp.isSuccessful) null else DlnaSoapFaultException(resp.code.toString(), "HTTP ${resp.code} from $action")
+            val body = try {
+                resp.body.string()
+            } catch (error: IOException) {
+                throw rejection ?: DlnaConnectionException(error)
             }
-            if (resp.isSuccessful && faultOrParsed.isSuccess) {
-                return faultOrParsed.getOrThrow()
-            }
-            if (!resp.isSuccessful) {
-                throw DlnaSoapFaultException(status.toString(), "HTTP $status from $action")
-            }
-            return faultOrParsed.getOrThrow()
+            if (rejection == null) return parseSoapResponse(action, body)
+            val fault = if (body.isBlank()) null else runCatching { parseSoapResponse(action, body) }.exceptionOrNull() as? DlnaSoapFaultException
+            throw fault ?: rejection
         }
     }
 

@@ -78,6 +78,12 @@ import {
   type RemoteQueueItem,
 } from './podcast-remote';
 
+let nextQueueEntryId = 0;
+
+function createQueueEntries(tracks: Track[]) {
+  return tracks.map((track) => ({ id: ++nextQueueEntryId, track }));
+}
+
 export function usePlayer(userId: string) {
   const [saved] = useState(() => readPlayback(userId));
   const [heart, setHeart] = useState<HeartBatch | null>(saved?.heart ?? null);
@@ -106,10 +112,17 @@ export function usePlayer(userId: string) {
   const audio = useRef<HTMLAudioElement>(null);
   const visualPhase = useRef(0);
   const tracker = useRef(new ListeningTracker(userId));
-  const [queue, setQueue] = useState<Track[]>(saved?.tracks || []);
+  const [queueEntries, setQueueEntries] = useState(() => createQueueEntries(saved?.tracks ?? []));
+  const queue = useMemo(() => queueEntries.map((entry) => entry.track), [queueEntries]);
   const [index, setIndex] = useState(saved?.index ?? -1);
-  const accessQueue = useRef({ queue, index });
-  accessQueue.current = { queue, index };
+  const accessQueue = useRef({ queue, index, queueEntries });
+  accessQueue.current = { queue, index, queueEntries };
+  const replaceQueue = (tracks: Track[]) => setQueueEntries(createQueueEntries(tracks));
+  const refreshTrack = (track: Track) => {
+    setQueueEntries((items) =>
+      items.map((item) => (item.track.id === track.id ? { ...item, track } : item)),
+    );
+  };
   const accessValidated = useRef(false);
   const [playing, setPlaying] = useState(false);
   // The catalog renders independently of the media clock. Only the transport,
@@ -127,19 +140,19 @@ export function usePlayer(userId: string) {
       void api<MusicLibrary[]>('/libraries')
         .then(async (libraries) => {
           if (libraryUser() !== userId) return;
-          const { queue, index } = accessQueue.current;
+          const { queue, index, queueEntries } = accessQueue.current;
           const allowed = new Set(libraries.map((library) => library.id));
           const permitted = (track: Track) =>
             !!track.podcast_id || (!!track.library_id && allowed.has(track.library_id));
-          const filtered = queue.filter(permitted);
-          const active = queue[index];
+          const filtered = queueEntries.filter((item) => permitted(item.track));
+          const active = queueEntries[index];
           if (filtered.length !== queue.length) {
-            if (active && !permitted(active)) {
+            if (active && !permitted(active.track)) {
               audio.current?.pause();
               setPlaying(false);
             }
-            setQueue(filtered);
-            setIndex(active && permitted(active) ? filtered.indexOf(active) : -1);
+            setQueueEntries(filtered);
+            setIndex(active ? filtered.indexOf(active) : -1);
           }
           if (activeOfflineUserId() !== userId) return;
           const records = await offlineTracks();
@@ -414,7 +427,7 @@ export function usePlayer(userId: string) {
           signal: controller.signal,
         });
       if (!controller.signal.aborted) {
-        setQueue((items) => items.map((item) => (item.id === track.id ? track : item)));
+        refreshTrack(track);
         podcastTrack.current = track;
         tracker.current.start(track, audio.current!);
         await loadSource(track, state.position, false);
@@ -618,6 +631,7 @@ export function usePlayer(userId: string) {
     const element = audio.current;
     const track = tracks[target];
     if (!element || !track) return;
+    let entries = tracks === queue ? queueEntries : undefined;
     const unavailable = trackUnavailableReason(track);
     if (unavailable) {
       setError(
@@ -634,12 +648,14 @@ export function usePlayer(userId: string) {
       !tracks.some((item) => item.podcast_id)
     ) {
       tracks = tracks.slice(target, target + MUSIC_QUEUE_LIMIT);
+      entries = entries?.slice(target, target + MUSIC_QUEUE_LIMIT);
       target = 0;
       batch = { library: selectedLibrary(), recommended: false };
     }
     if (tracks.some((item) => trackUnavailableReason(item))) {
       target = tracks.slice(0, target).filter((item) => !trackUnavailableReason(item)).length;
       tracks = tracks.filter((item) => !trackUnavailableReason(item));
+      entries = entries?.filter((item) => !trackUnavailableReason(item.track));
     }
     if (tracks.length > COLLECTION_LIMIT) {
       setError(i18n.t('playerPage.queueLimitMessage', { limit: COLLECTION_LIMIT }));
@@ -658,7 +674,8 @@ export function usePlayer(userId: string) {
       if (!automatic && tracks !== queue) dismissedEpisodes.current.clear();
       setHeart(track.podcast_id ? null : batch);
       if (batch && tracks !== queue) setMode('sequential');
-      setQueue(tracks);
+      if (entries) setQueueEntries(entries);
+      else replaceQueue(tracks);
       setIndex(target);
       void loadSource(track, position, autoplay);
     };
@@ -932,13 +949,13 @@ export function usePlayer(userId: string) {
     const audible = audibleFromItems(items, tracks);
     const currentTrack = previous[at];
     if (currentTrack?.podcast_queue_origin === 'auto') {
-      setQueue([currentTrack, ...audible]);
+      replaceQueue([currentTrack, ...audible]);
       setIndex(0);
       return;
     }
     if (!currentTrack?.podcast_id) return;
     const found = audible.findIndex((track) => track.id === currentTrack.id);
-    setQueue(found >= 0 ? audible : [currentTrack, ...audible]);
+    replaceQueue(found >= 0 ? audible : [currentTrack, ...audible]);
     setIndex(found >= 0 ? found : 0);
   }
 
@@ -964,7 +981,7 @@ export function usePlayer(userId: string) {
           audio.current?.pause();
           audio.current?.removeAttribute('src');
           audio.current?.load();
-          setQueue([]);
+          replaceQueue([]);
           setIndex(-1);
         }
         return;
@@ -1195,10 +1212,11 @@ export function usePlayer(userId: string) {
       start(tracks, 0);
       return true;
     }
-    setQueue((items) => {
-      if (items.length + tracks.length > MUSIC_QUEUE_LIMIT) return items;
+    const inserted = createQueueEntries(tracks);
+    setQueueEntries((items) => {
+      if (items.length + inserted.length > MUSIC_QUEUE_LIMIT) return items;
       const at = next ? index + 1 : items.length;
-      return [...items.slice(0, at), ...tracks, ...items.slice(at)];
+      return [...items.slice(0, at), ...inserted, ...items.slice(at)];
     });
     return true;
   }
@@ -1423,6 +1441,7 @@ export function usePlayer(userId: string) {
       }
     },
     queue,
+    queueEntries,
     index,
     current,
     playing,
@@ -1467,10 +1486,10 @@ export function usePlayer(userId: string) {
         if (podcastLine.current === 'queue' && playing?.podcast_id) {
           const found = tracks.findIndex((track) => track.id === playing.id);
           if (found >= 0) {
-            setQueue(tracks);
+            replaceQueue(tracks);
             setIndex(found);
           } else {
-            setQueue([{ ...playing, podcast_queue_origin: 'auto' }, ...tracks]);
+            replaceQueue([{ ...playing, podcast_queue_origin: 'auto' }, ...tracks]);
             setIndex(0);
           }
         }
@@ -1576,7 +1595,7 @@ export function usePlayer(userId: string) {
       const target = queue.findIndex((item) => item.id === trackId);
       if (target < 0) return;
       if (target !== index) {
-        setQueue((items) => items.filter((_, i) => i !== target));
+        setQueueEntries((items) => items.filter((_, i) => i !== target));
         if (target < index) setIndex(index - 1);
         return;
       }
@@ -1588,7 +1607,7 @@ export function usePlayer(userId: string) {
           audio.current?.pause();
           audio.current?.removeAttribute('src');
           audio.current?.load();
-          setQueue([]);
+          replaceQueue([]);
           setIndex(-1);
         }
       }
@@ -1598,25 +1617,24 @@ export function usePlayer(userId: string) {
     toggle,
     pause: pauseUser,
     setVolume,
-    refreshTrack: (track: Track) => {
-      setQueue((items) => items.map((item) => (item.id === track.id ? track : item)));
-    },
+    refreshTrack,
     addToQueue,
     playNext: (track: Track) => addToQueue([track], true),
     move: (from: number, to: number) => {
       heartRequest.current?.abort();
       if (from < 0 || to < 0 || from >= queue.length || to >= queue.length || from === to) return;
-      const next = [...queue];
+      const next = [...queueEntries];
       next.splice(to, 0, next.splice(from, 1)[0]);
-      if (next[to].podcast_queue_origin === 'rule')
-        next[to] = { ...next[to], podcast_queue_origin: 'manual' };
-      setQueue(next);
+      const moved = next[to];
+      if (moved.track.podcast_queue_origin === 'rule')
+        next[to] = { ...moved, track: { ...moved.track, podcast_queue_origin: 'manual' } };
+      setQueueEntries(next);
       if (from === index) setIndex(to);
       else if (from < index && to >= index) setIndex(index - 1);
       else if (from > index && to <= index) setIndex(index + 1);
-      if (next.some((track) => track.podcast_id)) {
+      if (next.some(({ track }) => track.podcast_id)) {
         const items: RemoteQueueItem[] = [];
-        for (const track of next) {
+        for (const { track } of next) {
           const id = episodeId(track.id);
           if (!id || track.podcast_queue_origin === 'auto') continue;
           items.push({
@@ -1640,7 +1658,7 @@ export function usePlayer(userId: string) {
         if (id)
           void commitQueue(remoteQueue.current.items.filter((item) => item.episode_id !== id));
       }
-      setQueue((items) => items.filter((_, i) => i !== target));
+      setQueueEntries((items) => items.filter((_, i) => i !== target));
       if (target < index) setIndex(index - 1);
     },
     audioEvents: {

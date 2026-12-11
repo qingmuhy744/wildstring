@@ -259,6 +259,7 @@ class CastUiTest {
                     if (path.endsWith("/api/v1/cast/commands") && method == "POST") {
                         val cmd = gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
                         castCommands.add(cmd)
+                        val initialSeekFailed = cmd.action == "play_queue" && castCommands.count { it.action == "play_queue" } == 1
                         val key = "${cmd.nodeId}:${cmd.deviceId}"
                         val prev = states[key] ?: CastPlaybackState(
                             nodeId = cmd.nodeId,
@@ -271,7 +272,7 @@ class CastUiTest {
                             "play_queue" -> prev.copy(
                                 state = "playing",
                                 trackId = cmd.trackIds?.getOrNull(cmd.startIndex ?: 0) ?: prev.trackId ?: "fixture-track",
-                                positionMs = cmd.positionMs ?: 0L,
+                                positionMs = if (initialSeekFailed) 0L else cmd.positionMs ?: 0L,
                                 durationMs = 12000L,
                                 volume = prev.volume ?: 25,
                                 muted = prev.muted ?: false,
@@ -285,6 +286,7 @@ class CastUiTest {
                             else -> prev
                         }
                         states[key] = next
+                        if (initialSeekFailed) return json("""{"detail":"dlna_initial_seek_failed"}""", 502)
                         return json("""{"ok":true,"command_id":${nextCommandId.getAndIncrement()}}""")
                     }
                     if (path.endsWith("/api/v1/events")) {
@@ -368,6 +370,14 @@ class CastUiTest {
                 compose.waitUntil(10_000) {
                     castCommands.any { it.action == "play_queue" && it.deviceId == "dlna:uuid-xiaoai-7972" }
                 }
+                compose.waitUntil(10_000) {
+                    vm.cast.state.value.errorCode == "dlna_initial_seek_failed" && vm.cast.state.value.activeState?.state == "playing"
+                }
+                compose.onNodeWithText(uiString(R.string.cast_initial_seek_failed)).performScrollTo().assertIsDisplayed()
+                captureScreenshot("cast-phone-dark-output-sheet.png")
+                compose.runOnIdle { vm.settings.appearance("light") }
+                captureScreenshot("cast-phone-light-output-sheet.png")
+
                 compose.onNodeWithTag("cast-volume-readout").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("cast-volume-slider").performScrollTo().performTouchInput {
                     val y = centerY
@@ -378,12 +388,6 @@ class CastUiTest {
                 compose.waitUntil(10_000) {
                     castCommands.any { it.action == "set_volume" }
                 }
-                captureScreenshot("cast-phone-dark-output-sheet.png")
-
-                // Capture Light theme sheet as well.
-                compose.runOnIdle { vm.settings.appearance("light") }
-                captureScreenshot("cast-phone-light-output-sheet.png")
-
                 // 4. Close sheet, verify MiniPlayer cast subtitle and Full Player cast chip.
                 compose.onNodeWithTag("cast-sheet-close").performClick()
                 compose.waitUntil(10_000) {

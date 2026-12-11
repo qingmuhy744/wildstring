@@ -19,7 +19,11 @@ import com.wildstring.app.ui.refreshRevertedTrackAssets
 import com.wildstring.app.ui.showBookMiniPlayer
 import coil.memory.MemoryCache
 import java.net.InetAddress
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -32,6 +36,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -159,7 +164,7 @@ class ClientAuditNetworkTest {
                     player.seekToDefaultPosition(1)
                     assertEquals(1, local.currentMediaItemIndex)
                 }
-                cast.clearQueue {}.join()
+                cast.clearQueue({ 0 }) {}.join()
                 assertCommand("stop")
                 withContext(Dispatchers.Main) {
                     systemRequest = true
@@ -376,9 +381,11 @@ class ClientAuditNetworkTest {
     @Test fun directHandoffTriesKnownControlUrlAfterDiscoveryOmitsSpeaker() = Fixture().use { fixture ->
         runBlocking {
             val stopCalls = AtomicInteger()
+            val disconnected = AtomicBoolean(false)
             fixture.respond { request ->
                 if (request.getHeader("SOAPACTION")?.endsWith("#Stop\"") == true) stopCalls.incrementAndGet()
-                MockResponse().setResponseCode(500)
+                if (disconnected.get()) MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                else MockResponse().setResponseCode(500)
             }
             fun speaker(id: String) = DlnaDevice(
                 udn = "uuid:$id", normalizedId = "dlna:$id", friendlyName = id, manufacturer = "", modelName = "", modelDescription = "",
@@ -399,8 +406,126 @@ class ClientAuditNetworkTest {
 
                 cast.applyLocalDiscovery(listOf(second))
                 cast.selectDirectDevice(second, emptyList(), 0, 0).join()
-                assertEquals("second", cast.state.value.activeTarget?.displayName)
                 assertEquals(2, stopCalls.get())
+                assertEquals("first", cast.state.value.activeTarget?.displayName)
+                assertEquals("dlna_failed", cast.state.value.errorCode)
+
+                disconnected.set(true)
+                cast.selectDirectDevice(second, emptyList(), 0, 0).join()
+                assertTrue(stopCalls.get() > 2)
+                assertEquals("second", cast.state.value.activeTarget?.displayName)
+                assertNull(cast.state.value.errorCode)
+            } finally {
+                cast.close()
+            }
+        }
+    }
+
+    @Test fun initialDlnaSeekFailureKeepsLivePlaybackBeforeAck() =
+        initialDlnaSeekWarning("dlna_initial_seek_failed", R.string.cast_initial_seek_failed, true)
+
+    @Test fun initialDlnaSeekTimeoutKeepsLivePlaybackAfterAck() =
+        initialDlnaSeekWarning("dlna_initial_seek_timeout", R.string.cast_initial_seek_timeout, false)
+
+    private fun initialDlnaSeekWarning(warning: String, message: Int, stateBeforeAck: Boolean) = Fixture().use { fixture ->
+        runBlocking {
+            val track = Track("a", "A", emptyList(), null, 200_000)
+            val playRequests = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            val releaseAck = Semaphore(0)
+            val playback = remote.copy(state = "playing", trackId = track.id, positionMs = 4_000L, error = warning)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(
+                        nodes = listOf(node), devices = listOf(device),
+                    )))
+                    "/api/v1/events" -> MockResponse().setHeader("Content-Type", "text/event-stream")
+                        .setBody("event: cast.state\ndata: ${fixture.gson.toJson(playback)}\n\n")
+                    "/api/v1/cast/commands" -> {
+                        val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        if (command.action == "play_queue") {
+                            playRequests.trySend(command)
+                            releaseAck.tryAcquire(5, TimeUnit.SECONDS)
+                            json("""{"detail":"$warning"}""").setResponseCode(502)
+                        } else json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                suspend fun reportPlayback() {
+                    withContext(Dispatchers.Main) { cast.onSessionActive(true) }
+                    withTimeout(5_000) { cast.state.first { it.activeState == playback } }
+                }
+                val selecting = cast.selectBridgeDevice(device, listOf(track), 0, 97_000L)
+                assertEquals(97_000L, withTimeout(5_000) { playRequests.receive() }.positionMs)
+                if (stateBeforeAck) reportPlayback()
+                // A Play request racing with the pending ACK must not start the same queue again.
+                cast.setPlaying(true, listOf(track), 0, 97_000L)
+                releaseAck.release()
+                selecting.join()
+                assertEquals("playing", cast.state.value.activeState?.state)
+                assertEquals(if (stateBeforeAck) 4_000L else 0L, cast.state.value.activeState?.positionMs)
+                assertEquals(warning, cast.state.value.errorCode)
+                assertEquals(AppLanguage.string(message), cast.state.value.error)
+                if (!stateBeforeAck) reportPlayback()
+                assertEquals(warning, cast.state.value.errorCode)
+                assertEquals(AppLanguage.string(message), cast.state.value.error)
+                assertEquals(playback, cast.state.value.activeState)
+                cast.setPlaying(true, listOf(track), 0, 97_000L)
+                assertNull(withTimeoutOrNull(300) { playRequests.receive() })
+
+                var restored: Pair<CastQueue, Long>? = null
+                cast.selectLocal { queue, position -> restored = queue to position }.join()
+                assertEquals(CastQueue(listOf(track), 0) to 4_000L, restored)
+            } finally {
+                releaseAck.release()
+                cast.close()
+            }
+        }
+    }
+
+    @Test fun unresolvedExternalTrackOnlyAllowsLocalReturnWhenSourceIsUnavailable() = Fixture().use { fixture ->
+        runBlocking {
+            val handset = Track("handset", "Handset", emptyList(), null, 200_000)
+            val handsetQueue = CastQueue(listOf(handset), 0, listOf("handset-entry"))
+            val external = remote.copy(state = "playing", trackId = "external", positionMs = 15_000L)
+            val online = AtomicBoolean(true)
+            val trackRequests = AtomicInteger()
+            val stopRequests = AtomicInteger()
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(
+                        if (online.get()) CastSnapshot(listOf(node), listOf(device), mapOf(device.targetId to external)) else CastSnapshot(),
+                    ))
+                    "/api/v1/tracks/external" -> {
+                        trackRequests.incrementAndGet()
+                        MockResponse().setResponseCode(404)
+                    }
+                    "/api/v1/cast/commands" -> {
+                        stopRequests.incrementAndGet()
+                        json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.refreshBridge()
+                cast.selectBridgeDevice(device, emptyList(), 0, 0).join()
+                var queue = handsetQueue
+                cast.selectLocalWithQueue({ queue }) { restored, _ -> queue = restored }.join()
+                assertTrue(cast.state.value.isCasting)
+                assertEquals("command_failed", cast.state.value.errorCode)
+                assertEquals(external, cast.state.value.activeState)
+
+                online.set(false)
+                cast.refreshBridge(silent = true)
+                cast.selectLocalWithQueue({ queue }) { restored, _ -> queue = restored }.join()
+                assertFalse(cast.state.value.isCasting)
+                assertEquals(handsetQueue, queue)
+                assertEquals(2, trackRequests.get())
+                assertEquals(0, stopRequests.get())
             } finally {
                 cast.close()
             }
@@ -451,13 +576,13 @@ class ClientAuditNetworkTest {
                 assertEquals("command_failed", cast.state.value.errorCode)
                 assertEquals(2, cast.state.value.activeQueue?.index)
 
-                cast.clearQueue { clears++ }.join()
+                cast.clearQueue({ 0 }) { clears++ }.join()
                 assertEquals(Unit, enteredStop.tryReceive().getOrThrow())
                 assertEquals(0, clears)
                 assertEquals("playing", cast.state.value.activeState?.state)
 
                 stopStatus.set(200)
-                val clearing = cast.clearQueue { clears++ }
+                val clearing = cast.clearQueue({ 0 }) { clears++ }
                 withTimeout(5_000) { enteredStop.receive() }
                 assertEquals(0, clears)
                 assertEquals(2, cast.state.value.activeQueue?.index)
@@ -499,6 +624,81 @@ class ClientAuditNetworkTest {
         }
     }
 
+    @Test fun delayedClearKeepsNewHandsetQueueAndRecognizesNewRendererSessions() = Fixture().use { fixture ->
+        runBlocking {
+            val a = Track("a", "A", emptyList(), null, 200_000)
+            val c = a.copy(id = "c", title = "C")
+            val playingA = remote.copy(state = "playing", trackId = a.id, queueIndex = 0, positionMs = 15_000L)
+            val reported = AtomicReference(playingA)
+            val enteredStop = Channel<Unit>(Channel.UNLIMITED)
+            val releaseStop = Semaphore(0)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(
+                        listOf(node), listOf(device), mapOf(device.targetId to reported.get()),
+                    )))
+                    "/api/v1/cast/commands" -> {
+                        val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        if (command.action == "stop") {
+                            enteredStop.trySend(Unit)
+                            releaseStop.tryAcquire(5, TimeUnit.SECONDS)
+                        }
+                        json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.refreshBridge()
+                cast.selectBridgeDevice(device, listOf(a), 0, 0).join()
+                var handsetQueue = listOf(a)
+                var revision = 0L
+                suspend fun beginClear() = cast.clearQueue({ revision }) { handsetQueue = emptyList() }.also {
+                    withTimeout(5_000) { enteredStop.receive() }
+                }
+                suspend fun finishClear(clearing: kotlinx.coroutines.Job) {
+                    releaseStop.release()
+                    clearing.join()
+                }
+
+                val staleClear = beginClear()
+                handsetQueue = listOf(c)
+                revision++
+                finishClear(staleClear)
+                assertEquals(listOf(c), handsetQueue)
+                assertFalse(cast.state.value.queueCleared)
+
+                finishClear(beginClear())
+                assertTrue(handsetQueue.isEmpty())
+                assertTrue(cast.state.value.queueCleared)
+                cast.refreshBridge(silent = true)
+                assertTrue(cast.state.value.queueCleared)
+                assertNull(cast.state.value.activeState?.trackId)
+
+                val bufferingB = playingA.copy(state = "buffering", trackId = "b", positionMs = 0L)
+                reported.set(bufferingB)
+                cast.refreshBridge(silent = true)
+                assertFalse(cast.state.value.queueCleared)
+                assertEquals(bufferingB, cast.state.value.activeState)
+
+                val stoppedBeforeAck = beginClear()
+                reported.set(bufferingB.copy(state = "stopped", trackId = null, queueIndex = null))
+                cast.refreshBridge(silent = true)
+                finishClear(stoppedBeforeAck)
+                assertTrue(cast.state.value.queueCleared)
+                val restartedB = bufferingB.copy(state = "playing", positionMs = 1_000L)
+                reported.set(restartedB)
+                cast.refreshBridge(silent = true)
+                assertFalse(cast.state.value.queueCleared)
+                assertEquals(restartedB, cast.state.value.activeState)
+            } finally {
+                releaseStop.release()
+                cast.close()
+            }
+        }
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun mediaSessionReportsDuplicateOccurrenceAndIdleStatesWithStopAvailable() = Fixture().use { fixture ->
         runBlocking {
@@ -522,6 +722,15 @@ class ClientAuditNetworkTest {
                     player.updateCastState(cast)
                     assertEquals(2, player.currentMediaItemIndex)
                     assertEquals(Player.STATE_READY, player.playbackState)
+                    val external = remote.copy(state = "playing", trackId = "external", positionMs = 9_500L)
+                    val priorQueue = CastQueue(tracks.take(2), 0)
+                    val externalQueue = priorQueue.reported(external)
+                    assertEquals(-1, externalQueue.index)
+                    player.updateCastState(cast.copy(activeQueue = externalQueue, activeState = external))
+                    val projected = player.getState()
+                    assertEquals(Player.STATE_READY, projected.playbackState)
+                    assertTrue(projected.playWhenReady)
+                    assertEquals(9_500L, player.currentPosition)
                     player.updateCastState(cast.copy(activeState = cast.activeState?.copy(state = "stopped")))
                     assertEquals(Player.STATE_IDLE, player.playbackState)
                     assertFalse(player.isPlaying)
