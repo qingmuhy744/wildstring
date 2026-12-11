@@ -123,6 +123,7 @@ def compile_rules(root: dict) -> tuple[str, dict]:
         if field in NUMBER or field in YEARS:
             date = YEARS.get(field)
             column = NUMBER.get(field)
+            valid_year = ""
             if date is not None:
                 column = f"CAST(substr({date}, 1, 4) AS INTEGER)"
                 valid_year = (
@@ -144,7 +145,7 @@ def compile_rules(root: dict) -> tuple[str, dict]:
             if operator in ("is", "isNot", "gt", "lt"):
                 comparison = {"is": "=", "isNot": "!=", "gt": ">", "lt": "<"}[operator]
                 clause = f"{column} {comparison} {numeric(value)}"
-                if date is not None:
+                if valid_year:
                     guard = f"NOT ({valid_year}) OR" if operator == "isNot" else f"{valid_year} AND"
                     clause = f"{guard} {clause}"
                 return f"({clause})"
@@ -152,7 +153,7 @@ def compile_rules(root: dict) -> tuple[str, dict]:
                 low, high = numeric(value[0]), numeric(value[1])
                 if value[0] > value[1]:
                     raise ValueError("Invalid range")
-                guard = f"{valid_year} AND " if date is not None else ""
+                guard = f"{valid_year} AND " if valid_year else ""
                 return f"({guard}{column} BETWEEN {low} AND {high})"
         if (
             field in DATES
