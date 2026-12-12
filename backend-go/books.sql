@@ -1,0 +1,99 @@
+CREATE TABLE IF NOT EXISTS book_libraries (
+ id text PRIMARY KEY, name text NOT NULL, default_access text NOT NULL DEFAULT 'restricted',
+ auto_pair boolean NOT NULL DEFAULT true, version integer NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS book_library_grants (
+ library_id text REFERENCES book_libraries ON DELETE CASCADE, user_id text REFERENCES users ON DELETE CASCADE,
+ PRIMARY KEY(library_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS books (
+ id text PRIMARY KEY, library_id text NOT NULL REFERENCES book_libraries ON DELETE CASCADE,
+ title text NOT NULL, authors jsonb NOT NULL, path text NOT NULL, sha256 text NOT NULL,
+ chapters jsonb NOT NULL, total_chars integer NOT NULL
+);
+CREATE TABLE IF NOT EXISTS book_reading_progress (
+ book_id text REFERENCES books ON DELETE CASCADE, user_id text REFERENCES users ON DELETE CASCADE,
+ state jsonb NOT NULL, version integer NOT NULL, session_id text NOT NULL, device_id text NOT NULL,
+ sequence integer NOT NULL, PRIMARY KEY(book_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS book_personal_items (
+ id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE,
+ book_id text NOT NULL REFERENCES books ON DELETE CASCADE, kind text NOT NULL,
+ state jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS book_personal_items_owner ON book_personal_items(user_id,book_id,kind,created_at);
+CREATE TABLE IF NOT EXISTS book_sources (
+ id text PRIMARY KEY, library_id text NOT NULL REFERENCES book_libraries ON DELETE CASCADE,
+ root text NOT NULL UNIQUE, watch_enabled boolean NOT NULL DEFAULT true
+);
+CREATE TABLE IF NOT EXISTS book_audio_files (
+ book_id text NOT NULL REFERENCES books ON DELETE CASCADE, file_index integer NOT NULL,
+ source_key text NOT NULL, source_size bigint NOT NULL, source_mtime_ns bigint NOT NULL,
+ managed_path text NOT NULL, relative_name text NOT NULL, duration_ms bigint NOT NULL,
+ codec text NOT NULL, file_size bigint NOT NULL, start_book_ms bigint NOT NULL,
+ chapter_title text NOT NULL, section_title text, hidden boolean NOT NULL DEFAULT false,
+ PRIMARY KEY(book_id,file_index), UNIQUE(book_id,source_key)
+);
+CREATE TABLE IF NOT EXISTS book_listening_progress (
+ book_id text REFERENCES books ON DELETE CASCADE, user_id text REFERENCES users ON DELETE CASCADE,
+ state jsonb NOT NULL, version integer NOT NULL, session_id text NOT NULL, device_id text NOT NULL,
+ sequence integer NOT NULL, PRIMARY KEY(book_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS book_scan_jobs (
+ id text PRIMARY KEY, library_id text NOT NULL REFERENCES book_libraries ON DELETE CASCADE,
+ state jsonb NOT NULL, started_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS book_audio_groups (
+ library_id text NOT NULL REFERENCES book_libraries ON DELETE CASCADE,
+ source_id text NOT NULL REFERENCES book_sources ON DELETE CASCADE,
+ source_group text NOT NULL, book_id text NOT NULL REFERENCES books ON DELETE CASCADE,
+ PRIMARY KEY(library_id,source_id,source_group)
+);
+ALTER TABLE books ADD COLUMN IF NOT EXISTS extra_metadata jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE books ADD COLUMN IF NOT EXISTS metadata_version integer NOT NULL DEFAULT 1;
+ALTER TABLE book_libraries ADD COLUMN IF NOT EXISTS external_metadata_mode text NOT NULL DEFAULT 'sanitized';
+ALTER TABLE book_libraries ADD COLUMN IF NOT EXISTS ignore_patterns jsonb NOT NULL DEFAULT '[]';
+CREATE TABLE IF NOT EXISTS book_ebook_sources (
+ source_id text NOT NULL REFERENCES book_sources ON DELETE CASCADE,
+ source_path text NOT NULL, source_size bigint NOT NULL, source_mtime_ns bigint NOT NULL,
+ book_id text NOT NULL REFERENCES books ON DELETE CASCADE, PRIMARY KEY(source_id,source_path)
+);
+ALTER TABLE book_sources ADD COLUMN IF NOT EXISTS watch_snapshot text;
+ALTER TABLE books ADD COLUMN IF NOT EXISTS cover_path text;
+ALTER TABLE book_libraries ADD COLUMN IF NOT EXISTS book_rules jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE book_libraries ADD COLUMN IF NOT EXISTS rules_updated_at double precision NOT NULL DEFAULT extract(epoch from now());
+CREATE TABLE IF NOT EXISTS book_ebook_assets (
+ book_id text NOT NULL REFERENCES books ON DELETE CASCADE,
+ asset_key text NOT NULL, data bytea NOT NULL, PRIMARY KEY(book_id,asset_key)
+);
+CREATE TABLE IF NOT EXISTS book_skipped_files (
+ id text PRIMARY KEY, library_id text NOT NULL REFERENCES book_libraries ON DELETE CASCADE,
+ source_id text NOT NULL REFERENCES book_sources ON DELETE CASCADE, relative_path text NOT NULL,
+ book_id text REFERENCES books ON DELETE SET NULL, source_size bigint NOT NULL,
+ source_mtime_ns bigint NOT NULL, status text NOT NULL DEFAULT 'pending', reason text NOT NULL,
+ preview_text text NOT NULL DEFAULT '', cleaned_preview text NOT NULL DEFAULT '',
+ updated_at double precision NOT NULL DEFAULT extract(epoch from now()), UNIQUE(source_id,relative_path)
+);
+ALTER TABLE book_libraries ADD COLUMN IF NOT EXISTS storage_mode text NOT NULL DEFAULT 'copy';
+ALTER TABLE book_libraries ADD COLUMN IF NOT EXISTS managed_root text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS book_migration_jobs (
+ id text PRIMARY KEY, library_id text NOT NULL REFERENCES book_libraries ON DELETE CASCADE,
+ state jsonb NOT NULL, request jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE book_migration_jobs ADD COLUMN IF NOT EXISTS recovery jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE books ADD COLUMN IF NOT EXISTS audio_order_custom boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS book_metadata_settings (id integer PRIMARY KEY CHECK(id=1), itunes boolean NOT NULL DEFAULT true, openlibrary boolean NOT NULL DEFAULT true, google_books boolean NOT NULL DEFAULT false);
+INSERT INTO book_metadata_settings(id) VALUES(1) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS go_agent_book_drafts (
+ id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE, kind text NOT NULL,
+ title text NOT NULL, payload jsonb NOT NULL, before_values jsonb NOT NULL, evidence jsonb NOT NULL DEFAULT '[]',
+ status text NOT NULL DEFAULT 'pending', version integer NOT NULL DEFAULT 1, approved_version integer,
+ result jsonb, revert_values jsonb, reverted_at timestamptz, idempotency_key text,
+ created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS go_agent_book_jobs (
+ id text PRIMARY KEY, user_id text NOT NULL REFERENCES users ON DELETE CASCADE, state jsonb NOT NULL
+);
+ALTER TABLE go_agent_book_drafts ADD COLUMN IF NOT EXISTS preview_digest text;
+CREATE TABLE IF NOT EXISTS go_agent_draft_audit (id bigserial PRIMARY KEY,user_id text NOT NULL REFERENCES users ON DELETE CASCADE,draft_id text NOT NULL,action text NOT NULL,object_id text NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE book_audio_files ADD COLUMN IF NOT EXISTS embedded_chapters jsonb NOT NULL DEFAULT '[]';

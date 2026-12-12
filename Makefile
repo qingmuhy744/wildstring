@@ -384,3 +384,13 @@ test-research: ## Verify model protocols, live-search contracts, summaries and u
 .PHONY: test-mcp-setup
 test-mcp-setup: ## Check external-client MCP templates without credentials or external services
 	node --experimental-strip-types --test frontend/web/tests/mcp-setup.node.mjs
+
+GO ?= go
+.PHONY: go-check go-test
+go-check: ## Verify Go preview formatting and static analysis
+	@goroot="$$($(GO) env GOROOT)"; unformatted="$$($$goroot/bin/gofmt -l backend-go)"; \
+		if [ -n "$$unformatted" ]; then printf '%s\n' "$$unformatted"; exit 1; fi
+	$(GO) -C backend-go vet ./...
+
+go-test: ## Run Go preview tests, including PostgreSQL when a test DSN is set
+	$(GO) -C backend-go test $(GO_TEST_FLAGS) ./...
