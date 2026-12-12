@@ -733,6 +733,7 @@ export function useCast(userId: string, player: Player) {
                 ? positionMs / 1000
                 : undefined,
             queueEntries: entries,
+            requireLiveQueueEntry: intent === 'user_select' && !!entries,
           },
         ));
       }
@@ -740,11 +741,12 @@ export function useCast(userId: string, player: Player) {
       let musicSelection: number | null = null;
       if (!commit) {
         musicIntent = playerRef.current.cancelPodcastIntent();
-        musicSelection = playerRef.current.currentMediaSelection();
+        musicSelection = playerRef.current.advanceMediaSelection();
       }
       const isPhase1Valid = () =>
         activeTargetRef.current === device.target_id &&
         (isCurrent ? isCurrent() : true) &&
+        (canCommit ? canCommit() : true) &&
         (musicIntent === null || playerRef.current.isPodcastIntentCurrent(musicIntent));
       if (!isPhase1Valid()) return false;
       let activeQueue = queue;
@@ -797,7 +799,26 @@ export function useCast(userId: string, player: Player) {
               episode.current = null;
               return false;
             }
-            if (live.hasNext) return await live.retry();
+            if (live.hasNext) {
+              const recovered = await live.retry();
+              if (recovered) return true;
+              const stillOwned = !live.isOwned || live.isOwned();
+              if (
+                stillOwned &&
+                activeTargetRef.current === device.target_id &&
+                castTargetEpoch.current === targetEpoch &&
+                pauseEpoch.current === pauseBefore
+              ) {
+                playerRef.current.leaveCastPodcast();
+                episode.current = null;
+                await dispatchFor({
+                  node_id: device.node_id,
+                  device_id: device.id,
+                  action: 'stop',
+                });
+              }
+              return false;
+            }
             playerRef.current.leaveCastPodcast();
             episode.current = null;
             if (
@@ -1171,7 +1192,8 @@ export function useCast(userId: string, player: Player) {
         );
         return;
       }
-      if (!prepared.isCurrent() || activeTargetRef.current !== targetId) return;
+      if (!prepared.isCurrent() || !prepared.canCommit() || activeTargetRef.current !== targetId)
+        return;
       const before = snapshotRef.current.states[targetId] ?? null;
       const revision = stateRevision.current;
       const targetEpoch = ++castTargetEpoch.current;
@@ -1374,6 +1396,7 @@ export function useCast(userId: string, player: Player) {
         return;
       }
       playerRef.current.cancelPodcastIntent();
+      playerRef.current.advanceMediaSelection();
       castTargetEpoch.current += 1;
       const ok = await dispatchFor({
         node_id: activeDevice.node_id,
