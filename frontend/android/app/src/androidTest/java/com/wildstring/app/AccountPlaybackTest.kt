@@ -136,9 +136,9 @@ class AccountPlaybackTest {
             login(address, "alice")
             assertEquals("alice", vm.state.value.account!!.username)
             val firstProfile = vm.repository.session.cacheScope()
-            compose.onNodeWithText("同步测试专辑").performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("无损测试曲目").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("无损测试曲目").performClick()
+            compose.onNodeWithContentDescription("同步测试专辑").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("track-title-0", true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("track-title-0", true).assertTextEquals("无损测试曲目").performTouchInput { click() }
             compose.waitUntil(15_000) { compose.runOnIdle { vm.controller!!.isPlaying && vm.controller!!.currentPosition > 500 } }
             compose.runOnIdle { vm.controller!!.pause(); vm.seek(0); vm.controller!!.repeatMode = Player.REPEAT_MODE_ONE }
             val originalPosition = compose.runOnIdle { vm.controller!!.currentPosition }
@@ -161,8 +161,9 @@ class AccountPlaybackTest {
             }
             assertFalse(compose.runOnIdle { vm.controller!!.playWhenReady })
             assertTrue(kotlin.math.abs(compose.runOnIdle { vm.controller!!.currentPosition } - originalPosition) < 200)
+            val split = compose.onNodeWithTag("settings-two-pane").isDisplayed()
             compose.onNodeWithTag("settings-back").performClick()
-            compose.onNodeWithTag("settings-back").performClick()
+            if (!split) compose.onNodeWithTag("settings-back").performClick()
             compose.onNodeWithTag("mini-player-open").performClick()
             compose.runOnIdle { vm.seek(6000) }
             compose.waitUntil(15_000) { requests.any { it.contains("/lossless/stream?format=aac") && it.contains("start_ms=6000") } && compose.runOnIdle { vm.controller!!.playbackState == Player.STATE_READY } }
@@ -172,7 +173,7 @@ class AccountPlaybackTest {
             compose.waitUntil(15_000) { vm.state.value.playbackQuality == "AAC · 320 kbps" && compose.runOnIdle { vm.controller!!.playbackState == Player.STATE_READY } }
             assertTrue(kotlin.math.abs(compose.runOnIdle { vm.controller!!.currentPosition } - 6000) < 200)
             assertFalse(compose.runOnIdle { vm.controller!!.playWhenReady })
-            compose.onNodeWithTag("player-visual-stage").performTouchInput { click(androidx.compose.ui.geometry.Offset(4f, 4f)) }
+            if (!compose.onNodeWithTag("player-tablet").isDisplayed()) compose.onNodeWithTag("player-visual-stage").performTouchInput { click(androidx.compose.ui.geometry.Offset(4f, 4f)) }
             compose.waitUntil(10_000) { compose.onAllNodesWithText("六秒后的人工歌词").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("六秒后的人工歌词").assertIsDisplayed()
             // READY/bufferedPosition may still describe the previous quality while Media3 drains its loader.

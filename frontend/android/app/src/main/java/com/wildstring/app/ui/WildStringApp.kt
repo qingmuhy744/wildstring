@@ -531,7 +531,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var playlistActions by remember { mutableStateOf<Playlist?>(null) }
     var albumActions by remember { mutableStateOf<Album?>(null) }
     val playlistAction = remember { FeatureAction() }
-    var actions by remember { mutableStateOf<Track?>(null) }
+    var actions by remember { mutableStateOf<SongActionTarget?>(null) }
     var trackInfoTarget by remember { mutableStateOf<Track?>(null) }
     val offlineConfirmation by vm.offlineConfirmation.collectAsStateWithLifecycle()
     var selectedTracks by remember(state.contentKey, state.server, state.account?.id) {
@@ -1073,7 +1073,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             albumActions = { albumActions = it })
                                         else CatalogBrowser(vm, state, tabReselections, header,
                                             play = { track, index -> vm.playCollection(track.id, index) { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } },
-                                            actions = { actions = it }, select = ::selectTracks, selectedIds = selectedTracks?.keys, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
+                                            actions = { actions = SongActionTarget(it, fromPlayer = false) }, select = ::selectTracks, selectedIds = selectedTracks?.keys, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
                                     }
                                 }
                             }
@@ -1152,7 +1152,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { castSheetOpen = true },
                         onAlbum = { shownTrack?.let(::openTrackAlbum) },
                         onArtist = { name -> shownTrack?.let { openTrackArtist(it, name) } },
-                        onAdd = { actions = shownTrack }, onSleep = { sleepDialog = true },
+                        onAdd = { shownTrack?.let { actions = SongActionTarget(it, fromPlayer = true) } }, onSleep = { sleepDialog = true },
                         onOpenShow = ::openPlayingShowFromPlayer)
                 }
             }
@@ -1380,85 +1380,34 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             onLabel = { label -> openTrackDestination { _, opened -> vm.openLabelFilter(label, opened) } },
         )
     }
-    actions?.let { track ->
-        val songSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-        onDismissRequest = { actions = null },
-        modifier = Modifier.testTag("song-actions-sheet"),
-        sheetState = songSheet,
-        // Only the list consumes vertical flings; the sheet must not share their velocity.
-        sheetGesturesEnabled = false,
-        dragHandle = {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.track_actions), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                IconButton({ actions = null }) { Icon(Icons.Default.Close, stringResource(R.string.track_actions_close)) }
-            }
-        },
-    ) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).testTag("song-actions-scroll").verticalScroll(rememberScrollState(), overscrollEffect = null)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Cover(vm, track.coverId, track.title, Modifier.size(48.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (!track.isPodcast) {
-            SongAction(stringResource(R.string.track_info), Icons.Default.Info, navigate = true) {
+    actions?.let { target ->
+        val track = target.track
+        SongActionsSheet(
+            vm, target, state, shownTrack,
+            onDismiss = { actions = null },
+            onAlbum = { openTrackAlbum(track) },
+            onArtist = { openTrackArtist(track, it) },
+            onInfo = { actions = null; trackInfoTarget = track },
+            onSleep = { sleepDialog = true; actions = null },
+            onSelect = { selectTracks(track) },
+            onFeature = { featureTrack = track; feature = it; actions = null },
+            onPlaylist = {
+                chooseTrack = track
+                actions = null
                 scope.launch {
-                    songSheet.hide()
-                    actions = null
-                    trackInfoTarget = track
+                    try { playlistChoices = vm.playlistsForAdd() }
+                    catch (e: Exception) { localError = friendlyError(e) }
                 }
-            }
-        }
-        if (expanded && track.id == shownTrack?.id && !track.isPodcast) {
-            val landscapeNow by vm.playerLandscape.collectAsStateWithLifecycle()
-            val preferences by vm.settings.state.collectAsStateWithLifecycle()
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("sheet-playback-style"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf("vinyl" to R.string.style_vinyl, "cassette" to R.string.style_cassette, "cover" to R.string.style_cover).forEach { (key, label) ->
-                    FilterChip(preferences.playbackStyle == key, tactile { vm.settings.playbackStyle(key) }, label = { Text(stringResource(label)) })
+            },
+            onRemove = { playlist ->
+                actions = null
+                scope.launch {
+                    try { vm.removePlaylistTrack(track, playlist) }
+                    catch (e: Exception) { localError = friendlyError(e) }
                 }
-            }
-            SongAction(stringResource(if (landscapeNow) R.string.player_landscape_exit else R.string.player_landscape_enter), Icons.Default.ScreenRotation) {
-                vm.playerLandscape.value = !landscapeNow; actions = null
-            }
-            SongAction(stringResource(R.string.sleep_timer), Icons.Default.Bedtime) { sleepDialog = true; actions = null }
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        }
-        SongAction(stringResource(R.string.open_album), Icons.Default.Album, navigate = true) { openTrackAlbum(track) }
-        track.artists.filter { it.isNotBlank() }.forEach { artist ->
-            SongAction(if (track.artists.size > 1) stringResource(R.string.open_artist_named, artist) else stringResource(R.string.open_artist), Icons.Default.Person, navigate = true) { openTrackArtist(track, artist) }
-        }
-        SongAction(stringResource(R.string.playback_gain), Icons.AutoMirrored.Filled.VolumeUp) { feature = "gain"; featureTrack = track; actions = null }
-        if (track.id == shownTrack?.id) {
-            SongAction(stringResource(R.string.lyrics_refresh), Icons.Default.Refresh) { vm.refreshLyrics(); actions = null }
-        }
-        HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        SongAction(stringResource(R.string.play_next), Icons.AutoMirrored.Filled.PlaylistPlay, onClick = tactile { vm.addToQueue(track, true); actions = null })
-        SongAction(stringResource(R.string.queue_add), Icons.AutoMirrored.Filled.QueueMusic, onClick = tactile { vm.addToQueue(track); actions = null })
-        SongAction(if (track.loved) stringResource(R.string.favorite_remove) else stringResource(R.string.favorite_add), if (track.loved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, onClick = tactile { vm.favorite(track); actions = null })
-        SongAction(stringResource(R.string.playlist_add), Icons.AutoMirrored.Filled.PlaylistAdd) {
-            chooseTrack = track; actions = null
-            scope.launch { try { playlistChoices = vm.playlistsForAdd() } catch (e: Exception) { localError = friendlyError(e) } }
-        }
-        SongAction(stringResource(R.string.ws_app_offline_save), Icons.Default.Download) { vm.download(listOf(track)); actions = null }
-        if (state.kind in listOf("tracks", "recent")) {
-            SongAction(stringResource(R.string.track_select_multiple), Icons.AutoMirrored.Filled.QueueMusic) { selectTracks(track) }
-        }
-        state.activePlaylist?.takeIf { it.kind == "manual" }?.let { playlist -> SongAction(stringResource(R.string.playlist_remove_track), Icons.Default.RemoveCircleOutline, destructive = true) { actions = null; scope.launch { try { vm.removePlaylistTrack(track, playlist) } catch (e: Exception) { localError = friendlyError(e) } } } }
-        if (state.account?.profile in listOf("owner", "librarian", "editor")) {
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            listOf(
-                Triple("metadata", stringResource(R.string.track_edit), Icons.Default.Edit),
-                Triple("lyrics", stringResource(R.string.lyrics_edit_timing), Icons.Default.Lyrics)
-            ).forEach { (route, title, icon) ->
-                SongAction(title, icon, navigate = true) { featureTrack = track; feature = route; actions = null }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-        }
-    } }
+            },
+        )
+    }
     playlistChoices?.let { choices -> AlertDialog(onDismissRequest = { playlistChoices = null; playlistTracksToAdd = null }, title = { Text(stringResource(R.string.playlist_add)) }, text = {
         Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
             if (choices.isEmpty()) Text(stringResource(R.string.playlist_empty_hint), color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
@@ -1516,25 +1465,23 @@ private fun AlbumActionsSheet(
             }
         }
     }
+    val dark = LocalDarkAppearance.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        modifier = Modifier.testTag("album-actions-sheet"),
+        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         sheetGesturesEnabled = false,
-        dragHandle = {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.album_actions), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                IconButton(onDismiss) { Icon(Icons.Default.Close, stringResource(R.string.album_actions_close)) }
-            }
-        },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = !dark, isAppearanceLightNavigationBars = !dark),
+        dragHandle = null,
     ) {
+        MusicSheetHeader(vm, album.coverTrackId, album.title, stringResource(R.string.album_actions_close), onDismiss) {
+            val artist = album.artists.joinToString(" / ")
+            Text(listOf(artist, stringResource(R.string.track_count, album.trackCount)).filter(String::isNotBlank).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = Muted,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         Column(Modifier.fillMaxWidth().heightIn(max = 680.dp).verticalScroll(rememberScrollState(), overscrollEffect = null)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Cover(vm, album.coverTrackId, album.title, Modifier.size(64.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(album.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(album.artists.joinToString(" / ") + " · " + stringResource(R.string.track_count, album.trackCount), style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            }
             ActionStatus(action)
             SongAction(stringResource(R.string.album_play), Icons.Default.PlayArrow, onClick = tactile {
                 withPlaybackPage(vm::playAlbumTracks)

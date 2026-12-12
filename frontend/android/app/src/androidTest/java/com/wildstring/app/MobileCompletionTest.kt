@@ -532,8 +532,12 @@ class MobileCompletionTest {
                 compose.waitUntil(30_000) { compose.onAllNodesWithTag("agent-chat-input").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("agent-chat-input").assertIsDisplayed()
                 compose.onNodeWithTag("bottom-navigation").assertDoesNotExist()
-                compose.onNodeWithTag("assistant-back").assertIsDisplayed().performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty() }
+                if (compose.onNodeWithTag("navigation-rail").isDisplayed()) {
+                    compose.onNodeWithTag("nav-mine").assertIsDisplayed()
+                } else {
+                    compose.onNodeWithTag("assistant-back").assertIsDisplayed().performClick()
+                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty() }
+                }
                 compose.onNodeWithTag("nav-mine").performClick()
                 compose.onNodeWithContentDescription(uiString(R.string.playlist_new)).performClick()
                 compose.onNodeWithText(uiString(R.string.pl_tools_playlist_name)).performTextInput("手机规则歌单")
@@ -546,10 +550,11 @@ class MobileCompletionTest {
                 compose.runOnIdle { vm.openAlbum(Album("completion-album", "手机测试专辑", listOf("测试艺人"), 3, null)) }
                 compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(uiString(R.string.track_actions_named, "手机测试歌曲 0")).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithContentDescription(uiString(R.string.track_actions_named, "手机测试歌曲 0")).performClick(); compose.onNodeWithText(uiString(R.string.track_edit)).performScrollTo().performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.lib_mgmt_field_title)).fetchSemanticsNodes().isNotEmpty() }
+                val titleField = hasText(uiString(R.string.lib_mgmt_field_title)) and hasSetTextAction()
+                compose.waitUntil(10_000) { compose.onAllNodes(titleField).fetchSemanticsNodes().isNotEmpty() }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(uiString(R.string.lib_mgmt_save_changes)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 capture("mobile-metadata.png")
-                compose.onNodeWithText(uiString(R.string.lib_mgmt_field_title)).performTextReplacement("手机修正标题")
+                compose.onNode(titleField).performTextReplacement("手机修正标题")
                 capture("mobile-metadata-edit-footer.png")
                 // The footer remains visible while the focused field requests the IME.
                 // Exercise its real accessibility click action rather than racing a changing

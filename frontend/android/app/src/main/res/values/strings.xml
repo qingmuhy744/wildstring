@@ -2177,4 +2177,12 @@
     <string name="offline_any_network">Any network</string>
     <string name="offline_playlist_count">Auto playlists (%1$d)</string>
     <string name="offline_empty_title">No offline songs yet</string>
+    <string name="song_like">Like</string>
+    <string name="song_unlike">Unlike</string>
+    <string name="song_gain">Playback gain</string>
+    <string name="song_saved">Saved offline</string>
+    <string name="song_downloading">Downloading</string>
+    <string name="song_choose_artist">Choose artist</string>
+    <string name="song_artists">Artists · %1$d</string>
+    <string name="song_remove_confirm">Remove “%1$s” from “%2$s”?</string>
 </resources>
