@@ -152,8 +152,12 @@ private fun CastPlaybackState.hasPlaybackChangeFrom(before: CastPlaybackState?) 
 
 private fun CastPlaybackState?.confirmsCommitted(expected: CastPlaybackState, before: CastPlaybackState?) =
     this != null && matchesCommitted(expected.trackId, expected.queueIndex, requirePlaying = true) &&
-        (hasPlaybackChangeFrom(before) ||
-            (before?.updatedAt != null && updatedAt != null && updatedAt != before.updatedAt))
+        hasPlaybackChangeFrom(before)
+
+private fun availableBridgeDevice(nodes: List<CastNode>, devices: List<CastDevice>, targetId: String?) =
+    devices.firstOrNull { it.targetId == targetId }?.takeIf { device ->
+        nodes.any { it.id == device.nodeId && it.online }
+    }
 
 private fun CastUiState.withActivePlayback(
     playback: CastPlaybackState?,
@@ -252,6 +256,7 @@ class CastCoordinator(
     private val outputMutex = Mutex()
     internal var queueRevision = 0L
     private var snapshotEpoch = 0L
+    private var deviceListEpoch = 0L
     private var stateRevision = 0L
     private val latestTargetStates = mutableMapOf<String, TargetStateRecord>()
     private var pendingHandoff: Pair<CastQueue, Long>? = null
@@ -291,6 +296,7 @@ class CastCoordinator(
 
     fun reset() {
         snapshotEpoch++
+        deviceListEpoch++
         latestTargetStates.clear()
         sse.stop()
         discoveryJob?.cancel()
@@ -329,11 +335,12 @@ class CastCoordinator(
 
     suspend fun refreshBridge(silent: Boolean = false) {
         val epoch = ++snapshotEpoch
+        val startDeviceListEpoch = deviceListEpoch
         val startStateRevision = stateRevision
         try {
             val snap = repository.castSnapshot()
             if (epoch != snapshotEpoch) return
-            applyBridgeSnapshot(snap, startStateRevision)
+            applyBridgeSnapshot(snap, startStateRevision, startDeviceListEpoch)
             if (!silent) {
                 mutable.update { if (it.errorCode in INITIAL_SEEK_WARNINGS) it else it.copy(error = null, errorCode = null) }
             }
@@ -892,11 +899,11 @@ class CastCoordinator(
         }
     }
 
-    internal fun applyBridgeSnapshot(snapshot: CastSnapshot, startStateRevision: Long? = null) {
-        val activeKey = (mutable.value.activeTarget as? ActiveCastTarget.Bridge)?.targetKey
-        val available = snapshot.devices.firstOrNull { it.targetId == activeKey }?.takeIf { device ->
-            snapshot.nodes.any { it.id == device.nodeId && it.online }
-        }
+    internal fun applyBridgeSnapshot(
+        snapshot: CastSnapshot,
+        startStateRevision: Long? = null,
+        startDeviceListEpoch: Long? = null,
+    ) {
         val states = snapshot.states.toMutableMap()
         if (startStateRevision != null) {
             // Only reports and commands committed after this REST read started take precedence.
@@ -905,32 +912,45 @@ class CastCoordinator(
                 if (record.state.nodeId != DirectDlnaController.LOCAL_NODE_ID) states[key] = record.state
             }
         } else {
+            deviceListEpoch++
+            val activeKey = (mutable.value.activeTarget as? ActiveCastTarget.Bridge)?.targetKey
             val record = latestTargetStates[activeKey]
-            if (available != null && record?.awaitingConfirmation == true &&
+            if (activeKey != null && record?.awaitingConfirmation == true &&
+                availableBridgeDevice(snapshot.nodes, snapshot.devices, activeKey) != null &&
                 !states[activeKey].confirmsCommitted(record.state, record.before)) {
                 // An unconfirmed device event must leave a post-ACK REST read in flight.
-                states[available.targetId] = record.state
+                states[activeKey] = record.state
             } else {
                 snapshotEpoch++
                 latestTargetStates.clear()
             }
         }
-        val postClearSnapshot = startStateRevision != null && activeKey !in latestTargetStates
+        // A device event can supersede the list without confirming playback.
+        val keepLiveDevices = startDeviceListEpoch != null && startDeviceListEpoch != deviceListEpoch
         mutable.update { cur ->
+            val effectiveNodes = if (keepLiveDevices) cur.nodes else snapshot.nodes
+            val effectiveDevices = if (keepLiveDevices) cur.bridgeDevices else snapshot.devices
+            val effectiveStates = if (keepLiveDevices) {
+                val liveTargets = effectiveDevices.mapTo(HashSet()) { it.targetId }
+                states.filterKeys { it in liveTargets }
+            } else states
             val updated = cur.copy(
-                nodes = snapshot.nodes,
-                bridgeDevices = snapshot.devices,
-                directDevices = deduplicateDirectDevices(snapshot.nodes, snapshot.devices, cur.allLocalDevices),
-                states = cur.states.filterValues { it.nodeId == DirectDlnaController.LOCAL_NODE_ID } + states,
+                nodes = effectiveNodes,
+                bridgeDevices = effectiveDevices,
+                directDevices = deduplicateDirectDevices(effectiveNodes, effectiveDevices, cur.allLocalDevices),
+                states = cur.states.filterValues { it.nodeId == DirectDlnaController.LOCAL_NODE_ID } + effectiveStates,
                 loaded = true,
             )
             if (cur.activeTarget !is ActiveCastTarget.Bridge) return@update updated
+            val activeKey = cur.activeTarget.targetKey
+            val available = availableBridgeDevice(effectiveNodes, effectiveDevices, activeKey)
             if (available == null) {
                 return@update updated.copy(activeState = null, error = null, errorCode = "device_offline")
             }
+            val postClearSnapshot = startStateRevision != null && activeKey !in latestTargetStates
             val online = if (cur.errorCode == "device_offline") updated.copy(error = null, errorCode = null) else updated
             online.copy(activeTarget = ActiveCastTarget.Bridge(available))
-                .withActivePlayback(states[available.targetId], postClearSnapshot = postClearSnapshot)
+                .withActivePlayback(effectiveStates[activeKey], postClearSnapshot = postClearSnapshot)
         }
     }
 

@@ -1259,14 +1259,22 @@ for (const [code, warning, duplicate] of [
   });
 }
 
-for (const [seekFailed, refreshBeforeAck] of [
-  [true, true],
-  [true, false],
-  [false, true],
-  [false, false],
+for (const [seekFailed, scenario] of [
+  [true, 'beforeAck'],
+  [true, 'afterAck'],
+  [false, 'beforeAck'],
+  [false, 'afterAck'],
+  [true, 'timestampOnly'],
+  [true, 'speakerRemoved'],
 ] as const) {
+  const refreshBeforeAck = scenario === 'beforeAck';
   const prior = seekFailed ? '播放中 63 秒' : '已停止 0 秒';
-  const source = refreshBeforeAck ? '先前的 REST 请求' : '设备事件和随后返回的新 REST 快照';
+  const source = {
+    beforeAck: '先前的 REST 请求',
+    afterAck: '设备事件和随后返回的新 REST 快照',
+    timestampOnly: '仅更新时间的设备事件',
+    speakerRemoved: '移除音箱 A 后返回的 REST 快照',
+  }[scenario];
   test(`同曲同序号切换音箱保留确认进度（${prior}，${source}）`, async ({ page }) => {
     const { node, deviceA, deviceB, state, trigger, speaker, popover, compact } =
       await openCastFixture(page);
@@ -1288,16 +1296,18 @@ for (const [seekFailed, refreshBeforeAck] of [
       target_id: deviceB.target_id,
       state: seekFailed ? 'playing' : 'stopped',
       position_ms: seekFailed ? 63_000 : 0,
+      updated_at:
+        scenario === 'timestampOnly' ? new Date(Date.now() - 1000).toISOString() : undefined,
     };
     const snapshot = (name: string, target = before): CastSnapshot => ({
       nodes: [{ ...node, name }],
       devices: [deviceA, deviceB],
       states: { [deviceA.target_id]: sourceState, [deviceB.target_id]: target },
     });
-    const sendDevices = (name: string, target = before) =>
+    const sendDevices = (detail: CastSnapshot) =>
       page.evaluate(
         (detail) => window.dispatchEvent(new CustomEvent('test-sse-devices', { detail })),
-        snapshot(name, target),
+        detail,
       );
     const commands: CastCommandPayload[] = [];
     await page.route('**/api/v1/cast/commands', (route) => {
@@ -1308,7 +1318,7 @@ for (const [seekFailed, refreshBeforeAck] of [
         : route.fulfill({ json: { ok: true, command_id: commands.length } });
     });
     await trigger.click();
-    await sendDevices(node.name);
+    await sendDevices(snapshot(node.name));
     await speaker.click();
     const progress = compact.getByRole('slider', { name: '播放进度' });
     await expect(progress).toHaveValue('97');
@@ -1323,7 +1333,10 @@ for (const [seekFailed, refreshBeforeAck] of [
           position_ms: 97_000,
         });
       await expect(popover.locator('#cast-volume-range')).toHaveValue('62');
-      if (seekFailed) await expect(popover.getByRole('alert')).toContainText('未能跳转到原进度');
+      if (seekFailed) {
+        await expect(popover.getByRole('alert')).toContainText('未能跳转到原进度');
+        await expect(progress).toHaveValue('0');
+      }
     };
     if (!refreshBeforeAck) await handoff();
     let capture!: (route: Route) => void;
@@ -1333,24 +1346,45 @@ for (const [seekFailed, refreshBeforeAck] of [
     await page.route('**/api/v1/cast/devices', capture);
     await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
     const request = await pending;
+    const paused: CastPlaybackState = { ...before, state: 'paused', position_ms: 12_000 };
+    const captured = snapshot('最新设备快照', paused);
     if (refreshBeforeAck) {
       await handoff();
       await request.fulfill({ json: snapshot('先前的设备快照') });
       await expect(popover.getByText('先前的设备快照')).toBeVisible();
+    } else if (scenario === 'speakerRemoved') {
+      await sendDevices({
+        nodes: [{ ...node, name: '实时设备列表' }],
+        devices: [deviceB],
+        states: { [deviceB.target_id]: before },
+      });
+      await expect(speaker).toHaveCount(0);
     } else {
-      await sendDevices('延迟的设备事件');
+      const reported =
+        scenario === 'timestampOnly' ? { ...before, updated_at: new Date().toISOString() } : before;
+      await sendDevices(snapshot('延迟的设备事件', reported));
       await expect(popover.getByText('延迟的设备事件')).toBeVisible();
     }
     const committedPosition = seekFailed ? '0' : '97';
     await expect(progress).toHaveValue(committedPosition);
-    if (!refreshBeforeAck) {
+    if (scenario === 'afterAck') {
       // A changed paused report cannot confirm play_queue, but the post-ACK read is authoritative.
-      const paused: CastPlaybackState = { ...before, state: 'paused', position_ms: 12_000 };
-      await sendDevices('暂停的设备事件', paused);
+      await sendDevices(snapshot('暂停的设备事件', paused));
       await expect(popover.getByText('暂停的设备事件')).toBeVisible();
       await expect(progress).toHaveValue(committedPosition);
-      await request.fulfill({ json: snapshot('最新设备快照', paused) });
+    }
+    if (!refreshBeforeAck) {
+      await request.fulfill({ json: captured });
       await expect(progress).toHaveValue('12');
+      await expect(compact.getByRole('button', { name: '播放', exact: true })).toBeVisible();
+    }
+    if (scenario === 'speakerRemoved') {
+      await expect(speaker).toHaveCount(0);
+      await expect(popover.getByText('实时设备列表')).toBeVisible();
+      await expect(popover.getByRole('button', { name: /合成音箱 B/ })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
     }
   });
 }
