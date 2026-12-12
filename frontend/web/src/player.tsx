@@ -232,12 +232,44 @@ export function usePlayer(userId: string) {
     ) => Promise<boolean>;
     pause: () => void;
     takeOver: (session: string) => void;
+    reconcilePendingPlayback: () => Promise<void>;
   } | null>(null);
   const podcastTrack = useRef<Track | null>(null);
   const podcastIntent = useRef(0);
   const deviceDispatchEpoch = useRef(0);
+  const settledDispatchEpoch = useRef(0);
+  const inFlightDispatches = useRef<Set<number>>(new Set());
+  const activePreparations = useRef<Set<number>>(new Set());
   function claimDeviceDispatch() {
-    return ++deviceDispatchEpoch.current;
+    const epoch = ++deviceDispatchEpoch.current;
+    settledDispatchEpoch.current = epoch;
+    inFlightDispatches.current.clear();
+    return epoch;
+  }
+  function claimPendingDeviceDispatch() {
+    const epoch = ++deviceDispatchEpoch.current;
+    inFlightDispatches.current.add(epoch);
+    return epoch;
+  }
+  function settleDeviceDispatch(epoch: number) {
+    inFlightDispatches.current.delete(epoch);
+    settledDispatchEpoch.current = Math.max(settledDispatchEpoch.current, epoch);
+  }
+  function abandonDeviceDispatch(epoch: number) {
+    inFlightDispatches.current.delete(epoch);
+  }
+  function isDeviceDispatchAuthoritative(epoch: number) {
+    if (settledDispatchEpoch.current > epoch) return false;
+    for (const inFlight of inFlightDispatches.current) {
+      if (inFlight > epoch) return false;
+    }
+    return true;
+  }
+  function hasNewerSettledDispatch(epoch: number) {
+    return settledDispatchEpoch.current > epoch;
+  }
+  function hasActivePreparation() {
+    return activePreparations.current.size > 0;
   }
   const podcastRead = useRef<AbortController | null>(null);
   const podcastStartRead = useRef<AbortController | null>(null);
@@ -769,7 +801,7 @@ export function usePlayer(userId: string) {
     };
     const id = episodeId(track.id);
     if (!id || !autoplay) {
-      claimDeviceDispatch();
+      if (!castOutput.current) claimDeviceDispatch();
       const preserveActivePodcast = !!id && !!podcastProgress.current?.isActive(id);
       if (!preserveActivePodcast) {
         checkpointPodcast(audio.current?.ended ? 'ended' : 'stop', true);
@@ -784,32 +816,51 @@ export function usePlayer(userId: string) {
     const startIntent: PodcastStartIntent =
       options?.intent ?? (automatic ? 'auto_advance' : 'user_select');
     const targetEntry = nextEntries[target];
+    let claimedDispatch = deviceDispatchEpoch.current;
+    let liveCompensated = false;
     const liveResolver =
       options?.resolveAutoAdvance ??
       ((options?.requireLiveQueueEntry ||
         (tracks === queue && !automatic && startIntent === 'user_select')) &&
       targetEntry
-        ? createLiveQueueTargetResolver(targetEntry)
+        ? createLiveQueueTargetResolver(targetEntry, undefined, {
+            isOwned: () =>
+              !liveCompensated &&
+              podcastIntent.current === intent &&
+              isDeviceDispatchAuthoritative(claimedDispatch),
+            markCompensated: () => {
+              liveCompensated = true;
+            },
+          })
         : undefined);
     return (async (): Promise<boolean> => {
       const store = podcastProgress.current;
       if (!store || !id) return false;
       const startOutput = castOutput.current;
       const isCast = !!startOutput;
+      if (isCast) activePreparations.current.add(intent);
+      let dispatched = false;
+      const releasePreparation = () => {
+        activePreparations.current.delete(intent);
+      };
+      let controller: AbortController | null = null;
       const prepareDispatch = deviceDispatchEpoch.current;
       const isCurrent = () =>
         intent === podcastIntent.current &&
         prepareDispatch === deviceDispatchEpoch.current &&
         castOutput.current === startOutput;
       const canCommit = (dispatchEpoch: number) =>
-        dispatchEpoch === deviceDispatchEpoch.current && castOutput.current === startOutput;
-      if (!isCast && (!audio.current?.paused || audio.current?.ended)) {
-        checkpointPodcast(audio.current?.ended ? 'ended' : 'pause', true);
-      }
-      if (!isCast) element.pause();
-      const controller = new AbortController();
-      podcastStartRead.current = controller;
+        castOutput.current === startOutput &&
+        (startOutput
+          ? isDeviceDispatchAuthoritative(dispatchEpoch)
+          : dispatchEpoch === deviceDispatchEpoch.current);
       try {
+        if (!isCast && (!audio.current?.paused || audio.current?.ended)) {
+          checkpointPodcast(audio.current?.ended ? 'ended' : 'pause', true);
+        }
+        if (!isCast) element.pause();
+        controller = new AbortController();
+        podcastStartRead.current = controller;
         // Cancelling or failing a cast selection must leave the previous speaker session intact.
         const { remote, local, online } = await store.inspect(
           id,
@@ -939,13 +990,21 @@ export function usePlayer(userId: string) {
             isCurrent,
             canCommit,
             liveResolver,
-            options?.onDispatchClaimed,
+            (dispatchEpoch) => {
+              dispatched = true;
+              claimedDispatch = dispatchEpoch;
+              releasePreparation();
+              options?.onDispatchClaimed?.(dispatchEpoch);
+            },
           );
         }
         if (!isCurrent()) return false;
         setError('');
         setPodcastProgressMessage('');
         const dispatchEpoch = claimDeviceDispatch();
+        dispatched = true;
+        claimedDispatch = dispatchEpoch;
+        releasePreparation();
         options?.onDispatchClaimed?.(dispatchEpoch);
         const session = store.begin(
           id,
@@ -963,17 +1022,26 @@ export function usePlayer(userId: string) {
         if (store.conflicted(id))
           setPodcastProgressMessage(i18n.t('podcastProgress.conflictNotice'));
         return !!session;
+      } catch (reason: unknown) {
+        if (
+          intent === podcastIntent.current &&
+          !(reason instanceof DOMException && reason.name === 'AbortError')
+        )
+          setError(i18n.t('playerPage.cannotReadPodcastProgress'));
+        return false;
       } finally {
-        if (podcastStartRead.current === controller) podcastStartRead.current = null;
+        if (controller && podcastStartRead.current === controller) podcastStartRead.current = null;
+        releasePreparation();
+        if (
+          isCast &&
+          !dispatched &&
+          intent === podcastIntent.current &&
+          castOutput.current === startOutput
+        ) {
+          await startOutput.reconcilePendingPlayback();
+        }
       }
-    })().catch((reason: unknown) => {
-      if (
-        intent === podcastIntent.current &&
-        !(reason instanceof DOMException && reason.name === 'AbortError')
-      )
-        setError(i18n.t('playerPage.cannotReadPodcastProgress'));
-      return false;
-    });
+    })();
   }
 
   function pauseUser() {
@@ -1027,7 +1095,7 @@ export function usePlayer(userId: string) {
     const canCommit = (dispatchEpoch?: number) =>
       startOutput
         ? dispatchEpoch !== undefined &&
-          dispatchEpoch === deviceDispatchEpoch.current &&
+          isDeviceDispatchAuthoritative(dispatchEpoch) &&
           castOutput.current === startOutput
         : intent === podcastIntent.current &&
           prepareDispatch === deviceDispatchEpoch.current &&
@@ -1334,6 +1402,7 @@ export function usePlayer(userId: string) {
   function createLiveQueueTargetResolver(
     candidate: { id: number; track: Track },
     exclude?: { entryId?: number; trackId?: string },
+    ownership?: { isOwned?: () => boolean; markCompensated?: () => void },
   ): () => AutoAdvanceResolution {
     const wasRemoteAlive = isRemotePodcastEntryAlive(candidate.track);
     return (): AutoAdvanceResolution => {
@@ -1361,6 +1430,8 @@ export function usePlayer(userId: string) {
           valid: false,
           hasNext: false,
           retry: async () => false,
+          isOwned: ownership?.isOwned,
+          markCompensated: ownership?.markCompensated,
         };
       }
       return {
@@ -1385,7 +1456,7 @@ export function usePlayer(userId: string) {
     const isChainOwned = () =>
       !compensated &&
       podcastIntent.current === chainIntent &&
-      deviceDispatchEpoch.current === chainDispatch;
+      isDeviceDispatchAuthoritative(chainDispatch);
     const recordChainIntent = (intent: number) => {
       chainIntent = intent;
     };
@@ -1554,7 +1625,7 @@ export function usePlayer(userId: string) {
         const isChainOwned = () =>
           !compensated &&
           podcastIntent.current === chainIntent &&
-          deviceDispatchEpoch.current === chainDispatch;
+          isDeviceDispatchAuthoritative(chainDispatch);
         const recordChainIntent = (intent: number) => {
           chainIntent = intent;
         };
@@ -2033,9 +2104,16 @@ export function usePlayer(userId: string) {
     visualPhase,
     castOutput,
     cancelPodcastIntent,
+    currentPodcastIntent: () => podcastIntent.current,
     isPodcastIntentCurrent: (intent: number) => intent === podcastIntent.current,
     currentDeviceDispatch: () => deviceDispatchEpoch.current,
     claimDeviceDispatch,
+    claimPendingDeviceDispatch,
+    settleDeviceDispatch,
+    abandonDeviceDispatch,
+    isDeviceDispatchAuthoritative,
+    hasNewerSettledDispatch,
+    hasActivePreparation,
     isDeviceDispatchCurrent: (epoch: number) => epoch === deviceDispatchEpoch.current,
     isPreparingCastResume: () => !!podcastRead.current,
     async prepareCastResume(track: Track, seconds: number, explicit: number | null) {
@@ -2043,9 +2121,15 @@ export function usePlayer(userId: string) {
       const id = episodeId(track.id);
       if (!store || !id || podcastRead.current) return;
       const intent = cancelPodcastIntent();
+      const startOutput = castOutput.current;
+      if (startOutput) activePreparations.current.add(intent);
+      const releasePreparation = () => {
+        activePreparations.current.delete(intent);
+      };
       const controller = new AbortController();
       podcastRead.current = controller;
       setError('');
+      let handedOff = false;
       try {
         const prepared = await prepareResume(
           store,
@@ -2057,7 +2141,12 @@ export function usePlayer(userId: string) {
           () => seconds,
         );
         if (!prepared || !prepared.isCurrent()) return;
-        return prepared;
+        handedOff = true;
+        return {
+          ...prepared,
+          intent,
+          releasePreparation,
+        };
       } catch (reason) {
         if (
           intent === podcastIntent.current &&
@@ -2066,6 +2155,16 @@ export function usePlayer(userId: string) {
           setError(i18n.t('playerPage.cannotReadPodcastProgress'));
       } finally {
         if (podcastRead.current === controller) podcastRead.current = null;
+        if (!handedOff) {
+          releasePreparation();
+          if (
+            startOutput &&
+            intent === podcastIntent.current &&
+            castOutput.current === startOutput
+          ) {
+            await startOutput.reconcilePendingPlayback();
+          }
+        }
       }
     },
     leaveCastPodcast() {
@@ -2269,74 +2368,120 @@ export function usePlayer(userId: string) {
     playPodcastQueue: async (episodeId?: string) => {
       if (remoteQueue.current.loaded && !remoteQueue.current.items.length) return;
       const intent = cancelPodcastIntent();
+      const startOutput = castOutput.current;
+      if (startOutput) activePreparations.current.add(intent);
       const prepareDispatch = deviceDispatchEpoch.current;
+      let handedToStart = false;
       try {
-        await ensureRemoteQueue();
-      } catch {
-        setPodcastSync('error');
-      }
-      if (intent !== podcastIntent.current || prepareDispatch !== deviceDispatchEpoch.current)
-        return;
-      const items = remoteQueue.current.items;
-      if (!items.length) return;
-      const startAt = (tracks: Track[]) => {
-        if (!episodeId) return 0;
-        const found = tracks.findIndex((track) => track.id === `podcast_ep_${episodeId}`);
-        return found < 0 ? 0 : found;
-      };
-      const startLiveQueue = (tracks: Track[]) => {
-        const target = startAt(tracks);
-        const initialEntries = createQueueEntries(tracks);
-        const targetEntry = initialEntries[target];
-        void start(tracks, target, undefined, true, false, false, null, {
-          podcastLine: 'queue',
-          intent: 'user_select',
-          queueEntries: initialEntries,
-          resolveAutoAdvance: targetEntry
-            ? (): AutoAdvanceResolution => {
-                if (!isRemotePodcastEntryAlive(targetEntry.track)) {
-                  return {
-                    valid: false,
-                    hasNext: false,
-                    retry: async () => false,
-                  };
-                }
-                const liveEntries = initialEntries.filter((entry) =>
-                  isRemotePodcastEntryAlive(entry.track),
-                );
-                const liveIdx = findQueueEntryIndex(liveEntries, targetEntry);
-                if (liveIdx < 0) {
-                  return {
-                    valid: false,
-                    hasNext: false,
-                    retry: async () => false,
-                  };
-                }
-                return {
-                  valid: true,
-                  entries: liveEntries,
-                  index: liveIdx,
-                };
-              }
-            : undefined,
-        });
-      };
-      const known = audibleFromItems(items, []);
-      if (known.length === items.length) {
-        startLiveQueue(known);
-        return;
-      }
-      try {
-        const tracks = await resolveQueuedTracks(items);
+        try {
+          await ensureRemoteQueue();
+        } catch {
+          setPodcastSync('error');
+        }
         if (
           intent !== podcastIntent.current ||
           prepareDispatch !== deviceDispatchEpoch.current ||
-          !tracks.length
+          castOutput.current !== startOutput
         )
           return;
-        startLiveQueue(tracks);
-      } catch {
-        setPodcastSync('error');
+        const items = remoteQueue.current.items;
+        if (!items.length) return;
+        const startAt = (tracks: Track[]) => {
+          if (!episodeId) return 0;
+          const found = tracks.findIndex((track) => track.id === `podcast_ep_${episodeId}`);
+          return found < 0 ? 0 : found;
+        };
+        const startLiveQueue = (tracks: Track[]) => {
+          const target = startAt(tracks);
+          const initialEntries = createQueueEntries(tracks);
+          const targetEntry = initialEntries[target];
+          let targetIntent = podcastIntent.current;
+          let targetDispatch = deviceDispatchEpoch.current;
+          let compensated = false;
+          const isOwned = () =>
+            !compensated &&
+            podcastIntent.current === targetIntent &&
+            isDeviceDispatchAuthoritative(targetDispatch);
+          const markCompensated = () => {
+            compensated = true;
+          };
+          handedToStart = true;
+          const started = start(tracks, target, undefined, true, false, false, null, {
+            podcastLine: 'queue',
+            intent: 'user_select',
+            queueEntries: initialEntries,
+            onStartIntent: (nextIntent) => {
+              targetIntent = nextIntent;
+            },
+            onDispatchClaimed: (dispatchEpoch) => {
+              targetDispatch = dispatchEpoch;
+            },
+            resolveAutoAdvance: targetEntry
+              ? (): AutoAdvanceResolution => {
+                  if (!isRemotePodcastEntryAlive(targetEntry.track)) {
+                    return {
+                      valid: false,
+                      hasNext: false,
+                      retry: async () => false,
+                      isOwned,
+                      markCompensated,
+                    };
+                  }
+                  const liveEntries = initialEntries.filter((entry) =>
+                    isRemotePodcastEntryAlive(entry.track),
+                  );
+                  const liveIdx = findQueueEntryIndex(liveEntries, targetEntry);
+                  if (liveIdx < 0) {
+                    return {
+                      valid: false,
+                      hasNext: false,
+                      retry: async () => false,
+                      isOwned,
+                      markCompensated,
+                    };
+                  }
+                  return {
+                    valid: true,
+                    entries: liveEntries,
+                    index: liveIdx,
+                  };
+                }
+              : undefined,
+          });
+          if (!started) {
+            handedToStart = false;
+          } else {
+            void started;
+          }
+        };
+        const known = audibleFromItems(items, []);
+        if (known.length === items.length) {
+          startLiveQueue(known);
+          return;
+        }
+        try {
+          const tracks = await resolveQueuedTracks(items);
+          if (
+            intent !== podcastIntent.current ||
+            prepareDispatch !== deviceDispatchEpoch.current ||
+            castOutput.current !== startOutput ||
+            !tracks.length
+          )
+            return;
+          startLiveQueue(tracks);
+        } catch {
+          setPodcastSync('error');
+        }
+      } finally {
+        activePreparations.current.delete(intent);
+        if (
+          !handedToStart &&
+          startOutput &&
+          intent === podcastIntent.current &&
+          castOutput.current === startOutput
+        ) {
+          await startOutput.reconcilePendingPlayback();
+        }
       }
     },
     removePodcastQueueEpisode: (id: string) => {
