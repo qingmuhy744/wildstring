@@ -6,9 +6,10 @@ import sqlite3
 from fastapi import HTTPException
 from pydantic import Field
 
-from wildstring.agent_common import digest, encoded
-from wildstring.agent_models import Apply, DraftCreate, Evidence, Input
+from wildstring.agent_common import digest, encoded, validate
+from wildstring.agent_models import AlbumMetadataPayload, Apply, DraftCreate, Evidence, Input
 from wildstring.agent_sources import evidence_url
+from wildstring.library import album_metadata
 from wildstring.metadata_matching import candidate_matches
 
 
@@ -69,6 +70,16 @@ class ReviewAccept(Input):
 
 
 class Review:
+    def review_album_metadata(self, payload):
+        body = validate(AlbumMetadataPayload, payload)
+        with self.database.connect() as connection:
+            before = album_metadata.check(
+                connection, self.library_id, body.album_id, body.metadata_version
+            )
+        return body.model_dump() | {
+            "description": album_metadata.normalize_description(body.description)
+        }, {"description": before["description"], "metadata_version": before["version"]}
+
     def review_albums(self, actor, limit=100, offset=0):
         actor.require("library:manage", admin=True)
         library_id = self.library_id

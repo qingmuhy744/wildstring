@@ -367,6 +367,7 @@ class LibraryCatalog:
                         "agent_tasks",
                         "agent_schedules",
                         "admin_jobs",
+                        "album_metadata",
                         "album_release_locks",
                         "intake_download_state",
                         "intake_items",

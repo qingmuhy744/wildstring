@@ -39,13 +39,16 @@ from wildstring.agent_music_models import DEFINITIONS as MUSIC_TOOLS
 from wildstring.agent_notifications import Notifications
 from wildstring.agent_research import Research
 from wildstring.agent_review import Review
+from wildstring.library import album_metadata
 from wildstring.library.edits import MetadataEditor, MetadataUpdate
 from wildstring.library.playlists import PlaylistStore
 from wildstring.library.repository import now
 from wildstring.permissions import profile_for, scopes_for
 
 BOOK_DRAFTS = {"book_curation", "book_curation_batch", "book_rule"}
-PREVIEW_REQUIRED = frozenset({"cover", "metadata_batch", "lyrics_batch"} | BOOK_DRAFTS)
+PREVIEW_REQUIRED = frozenset(
+    {"cover", "album_metadata", "metadata_batch", "lyrics_batch"} | BOOK_DRAFTS
+)
 DESTRUCTIVE_TOOLS = frozenset(
     {
         "create_draft",
@@ -676,6 +679,8 @@ class Core:
                     }
             return body.model_dump(exclude_none=True), before
         actor.require("drafts:write", admin=True)
+        if kind == "album_metadata":
+            return self.review_album_metadata(payload)
         expected = {"track_id", "metadata_version", "overrides"}
         if set(payload) != expected:
             issues = [
@@ -1331,6 +1336,24 @@ class Core:
                     result, books = agent_book_curation.apply_batch(
                         self, actor, connection, payload
                     )
+                elif record["kind"] == "album_metadata":
+                    album_id = payload["album_id"]
+                    saved = album_metadata.save(
+                        connection,
+                        raw["library_id"],
+                        album_id,
+                        payload["description"],
+                        payload["metadata_version"],
+                    )
+                    result = {"album_id": album_id, "metadata_version": saved["version"]}
+                    revert_snapshot = {
+                        "kind": "album_metadata",
+                        "album_id": album_id,
+                        "before_description": record["before"]["description"],
+                        "before_version": payload["metadata_version"],
+                        "applied_version": saved["version"],
+                    }
+                    refresh_ids = album_metadata.track_ids(connection, raw["library_id"], album_id)
                 elif record["kind"] in {"cover", "metadata_batch"}:
                     from wildstring.agent_curation import apply
 
@@ -1362,6 +1385,7 @@ class Core:
                     or result.get("track_ids")
                     or [
                         result.get("book_id")
+                        or result.get("album_id")
                         or result.get("playlist_id", result.get("track_id", result.get("item_id")))
                         or result.get("library_id")
                     ]
@@ -1424,7 +1448,10 @@ class Core:
         if record["kind"] not in BOOK_DRAFTS | {"playlist", "intake"}:
             from wildstring.library.sidecar import refresh_music_tracks
 
-            refresh_music_tracks(self.repository_for(actor), object_ids)
+            refresh_music_tracks(
+                self.repository_for(actor),
+                refresh_ids if record["kind"] == "album_metadata" else object_ids,
+            )
         return self.draft(actor, identity)
 
     def revert_draft(self, actor, identity, version, *, via_mcp=False):

@@ -7,12 +7,19 @@
 | GET | `/api/v1/tracks?q=&limit=50&offset=0` | 分页查询当前曲库中 available 的文件；limit 为 1–200，offset 不小于 0 |
 | GET | `/api/v1/tracks/{id}` | 按内部曲目 ID 查询，含 available、missing、unreadable 状态；不存在返回 404 |
 | GET | `/api/v1/albums?q=&limit=50&offset=0` | 分页查询专辑；limit 为 1–100 |
+| GET | `/api/v1/albums/{album_id}` | 单张专辑详情，按可见库与可用性过滤，不存在返回 404 |
 | GET | `/api/v1/artists?q=&exact=false&role=&limit=50&offset=0` | 分页查询贡献者；limit 为 1–100，role 可限制贡献角色 |
 | GET | `/api/v1/browse-index?kind=tracks&q=` | 查询整个筛选结果的名称分组数量和首项偏移；kind 为 tracks、albums 或 artists |
 | GET | `/api/v1/scans?limit=20` | 最近扫描记录，limit 为 1–100 |
 | GET | `/api/v1/scans/{id}` | 指定扫描结果，不存在返回 404 |
 
 分页结果包含 `items`、`total`、`limit`、`offset`。歌曲和专辑的 q 对标题、艺人、专辑与专辑艺人的归一化文本做字面子串匹配；艺人列表的 q 只匹配贡献者名称。支持中文、Unicode NFKC 与大小写折叠；`%`、`_` 不作为通配符。当前没有拼音搜索、简繁互转、模糊搜索或语义检索。
+
+## 专辑资料
+
+专辑列表、艺人专辑列表与详情按同一范围的成员曲目聚合。每页一次批量读取成员。`release_date` 取最小非空日期，缺失为 null。`label` 忽略空值，非空厂牌规范化后一致才返回，否则为 `""`。`genres`、`tags` 为字符串数组，缺失为 `[]`。按 NFKC、大小写折叠及空白归一化去重，按归一化键稳定排序，展示保留代表值。
+
+仅详情带独立的 `description` 和 `metadata_version`，无记录时分别为 `""`、`0`。清空后版本仍递增。列表不带简介。曲目说明及版本与此无关。编辑见[曲库管理](library-management.md)。
 
 ## 名称排序与字母定位
 

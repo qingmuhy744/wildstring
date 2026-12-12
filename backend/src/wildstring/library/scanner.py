@@ -1,5 +1,6 @@
 """A read-only, incremental scanner isolated from the HTTP process."""
 
+import json
 import os
 import stat
 import time
@@ -10,6 +11,7 @@ from mutagen import MutagenError
 
 from wildstring.config import Settings
 from wildstring.database import Database
+from wildstring.library import album_metadata
 from wildstring.library.fs import SourceChangedError, fingerprint, open_directory, open_source
 from wildstring.library.metadata import SUPPORTED_SUFFIXES, read_metadata
 from wildstring.library.repository import COUNTERS, LibraryRepository
@@ -90,6 +92,7 @@ def scan_library(
         from wildstring.library.sidecar import (
             album_folder,
             clear_removed_sidecar,
+            export_music,
             inspect_folder_sidecar,
             load_sidecar_states,
             restore_music_track,
@@ -97,6 +100,7 @@ def scan_library(
         )
 
         library_id = repository.library_id()
+        origins = {}
         known_sidecars = load_sidecar_states(database, library_id)
         folder_checks: dict[Path, tuple[str, int | None, str | None]] = {}
 
@@ -157,7 +161,14 @@ def scan_library(
                                 raise SourceChangedError
                         if fingerprint(path.stat(follow_symlinks=False)) != fingerprint(before):
                             raise SourceChangedError
-                        repository.save(key, metadata, before.st_size, before.st_mtime_ns, run_id)
+                        repository.save(
+                            key,
+                            metadata,
+                            before.st_size,
+                            before.st_mtime_ns,
+                            run_id,
+                            origins=origins,
+                        )
                         counts["updated" if existing else "added"] += 1
                     folder = album_folder(relative)
                     if folder not in folder_checks:
@@ -176,6 +187,7 @@ def scan_library(
                         relative,
                         settings.library_dir,
                         folder,
+                        origins=origins,
                         sync_unlocked=(sidecar_state == "changed" and existing is not None),
                     ):
                         pass
@@ -204,6 +216,19 @@ def scan_library(
                     save_sidecar_state(database, library_id, folder, mtime_ns, manifest_sha)
                 elif sidecar_state == "removed":
                     clear_removed_sidecar(database, settings.library_dir, library_id, folder)
+            if origins:
+                with database.connect(write=True) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    moved = album_metadata.finish_moves(db, library_id, origins)
+                    folders = {
+                        album_folder(Path(row[0]))
+                        for row in db.execute(
+                            "SELECT path FROM tracks WHERE library_id=? AND album_id IN (SELECT value FROM json_each(?)) AND status='available'",
+                            (library_id, json.dumps(list(moved))),
+                        )
+                    }
+                if folders:
+                    export_music(database, settings.library_dir, library_id, folders)
             status = "completed" if counts["errors"] == 0 else "completed_with_errors"
         except OSError:
             record_error(".", "root_unavailable")

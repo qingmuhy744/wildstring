@@ -11,7 +11,7 @@ from wildstring.agent_book_models import (
 )
 from wildstring.agent_common import TRACK_FILTER_LENGTHS, TRACK_SEARCH_ROLES
 from wildstring.agent_curation_models import MetadataBatch
-from wildstring.agent_models import Evidence, PlaylistPayload
+from wildstring.agent_models import AlbumMetadataPayload, Evidence, PlaylistPayload
 from wildstring.agent_music_models import IntakePayload, LyricsBatchPayload, LyricsPayload
 from wildstring.library.artwork import CoverProposal
 from wildstring.library.edits import Overrides
@@ -98,6 +98,7 @@ def describe(name, schema):
             "lyrics_batch",
             "cover",
             "metadata_batch",
+            "album_metadata",
             "book_curation",
             "book_curation_batch",
             "book_rule",
@@ -113,6 +114,7 @@ def describe(name, schema):
                 ("playlist", playlist),
                 ("metadata", metadata),
                 ("metadata_batch", metadata_batch),
+                ("album_metadata", model_schema(AlbumMetadataPayload)),
                 ("cover", cover_schema),
                 ("intake", model_schema(IntakePayload)),
                 ("lyrics", model_schema(LyricsPayload)),

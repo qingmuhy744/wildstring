@@ -42,6 +42,18 @@ def clean_text(value):
     )
 
 
+def read_album_description(manifest, entry):
+    from wildstring.library.album_metadata import MAX_DESCRIPTION
+
+    key = entry.get("album_key")
+    groups = manifest.get("album_metadata")
+    if not isinstance(key, str) or not _SHA256_RE.fullmatch(key) or not isinstance(groups, dict):
+        return None
+    group = groups.get(key)
+    value = group.get("description") if isinstance(group, dict) else None
+    return value if clean_text(value) and len(value) <= MAX_DESCRIPTION else None
+
+
 def read_asset(root, relative, limit):
     try:
         with open_source(root, relative) as stream:

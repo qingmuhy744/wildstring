@@ -16,7 +16,7 @@ from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
 from wildstring.server_timing import TimedConnection, TimedReader, current_timing, measure_sqlite
 from wildstring.sqlite_reads import Reader, read_pool
 
-SCHEMA_VERSION = 75
+SCHEMA_VERSION = 76
 PODCAST_SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS podcasts (
@@ -944,6 +944,22 @@ class Database:
                 from wildstring.agent_schema import migrate_draft_creation_fingerprint
 
                 migrate_draft_creation_fingerprint(connection)
+            if current < 76:
+                connection.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS album_metadata (
+                        library_id TEXT NOT NULL REFERENCES libraries(id),
+                        album_id TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        version INTEGER NOT NULL DEFAULT 1,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (library_id, album_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS album_metadata_library
+                        ON album_metadata(library_id, updated_at);
+                    PRAGMA user_version = 76;
+                    COMMIT;
+                """)
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS tracks_by_album ON tracks(album_id, status)"
             )
