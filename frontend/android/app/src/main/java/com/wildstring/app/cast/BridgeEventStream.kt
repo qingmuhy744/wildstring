@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Request
 
@@ -27,6 +28,8 @@ class BridgeEventStream(
     private val refreshSnapshot: suspend () -> Unit,
 ) {
     private val gson = Gson()
+    // Apply playback reports on the coordinator's dispatcher in stream order.
+    private val playbackContext = scope.coroutineContext.minusKey(Job)
     private val sseClient = repository.client.newBuilder()
         .readTimeout(0, TimeUnit.SECONDS)
         .build()
@@ -43,7 +46,7 @@ class BridgeEventStream(
         stop()
         boundScopeKey = key
         job = scope.launch(Dispatchers.IO) {
-            refreshSnapshot()
+            withContext(playbackContext) { refreshSnapshot() }
             var backoffMs = 1_000L
             while (isActive) {
                 val connected = runCatching {
@@ -65,7 +68,7 @@ class BridgeEventStream(
                             return@use false
                         }
                         onConnectionChange(true)
-                        refreshSnapshot()
+                        withContext(playbackContext) { refreshSnapshot() }
                         backoffMs = 1_000L
                         val stream = resp.body.byteStream()
                         val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
@@ -117,14 +120,14 @@ class BridgeEventStream(
         onConnectionChange(false)
     }
 
-    private fun dispatchEvent(event: String, payload: String) {
+    private suspend fun dispatchEvent(event: String, payload: String) {
         when (event) {
             "cast.devices" -> runCatching { gson.fromJson(payload, CastSnapshot::class.java) }
                 .getOrNull()
-                ?.let(onCastDevices)
+                ?.let { withContext(playbackContext) { onCastDevices(it) } }
             "cast.state" -> runCatching { gson.fromJson(payload, CastPlaybackState::class.java) }
                 .getOrNull()
-                ?.let(onCastState)
+                ?.let { withContext(playbackContext) { onCastState(it) } }
         }
     }
 }

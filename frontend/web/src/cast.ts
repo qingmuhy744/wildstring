@@ -97,6 +97,8 @@ const EMPTY_SNAPSHOT: CastSnapshot = {
   states: {},
 };
 
+const INITIAL_SEEK_WARNINGS = ['dlna_initial_seek_failed', 'dlna_initial_seek_timeout'] as const;
+
 export async function listCastNodes(): Promise<CastNode[]> {
   const res = await api<{ items: CastNode[] }>('/cast/nodes');
   return res.items;
@@ -190,7 +192,12 @@ export function useCast(userId: string, player: Player) {
   const pendingHandoff = useRef<Handoff | null>(null);
   const snapshotEpoch = useRef(0);
   const stateRevision = useRef(0);
-  const stateDeltas = useRef(new Map<string, { revision: number; state: CastPlaybackState }>());
+  const stateDeltas = useRef(
+    new Map<
+      string,
+      { revision: number; state: CastPlaybackState; beforeCommandAt?: string | null }
+    >(),
+  );
 
   const publishQueue = useCallback((queue: QueueCursor | null) => {
     queueRef.current = queue;
@@ -240,11 +247,18 @@ export function useCast(userId: string, player: Player) {
       try {
         const next = await getCastSnapshot(signal);
         if (signal?.aborted || epoch !== snapshotEpoch.current) return;
-        if (!silent) setError('');
+        if (!silent) {
+          setError((prev) =>
+            INITIAL_SEEK_WARNINGS.some((code) => localizedErrorCodeMessage(code) === prev)
+              ? prev
+              : '',
+          );
+        }
         const states = { ...next.states };
-        for (const device of next.devices) {
-          const delta = stateDeltas.current.get(device.target_id);
-          if (delta && delta.revision > revision) states[device.target_id] = delta.state;
+        const targets = new Set([...Object.keys(states), ...next.devices.map((d) => d.target_id)]);
+        for (const targetId of targets) {
+          const delta = stateDeltas.current.get(targetId);
+          if (delta && delta.revision > revision) states[targetId] = delta.state;
         }
         applySnapshot({ ...next, states });
       } catch (reason) {
@@ -286,7 +300,33 @@ export function useCast(userId: string, player: Player) {
       onCastDevices: (next) => {
         if (cancelled) return;
         ++snapshotEpoch.current;
+        const activeId = activeTargetRef.current;
+        const delta = activeId ? stateDeltas.current.get(activeId) : undefined;
         stateDeltas.current.clear();
+        if (
+          activeId &&
+          delta &&
+          delta.beforeCommandAt !== undefined &&
+          availableDevice(next, activeId)
+        ) {
+          // A device-list event can still contain playback from before the command ACK.
+          const reported = next.states[activeId];
+          const previous = delta.state.updated_at ?? delta.beforeCommandAt;
+          const fresh =
+            reported &&
+            (previous && reported.updated_at
+              ? Date.parse(reported.updated_at) > Date.parse(previous)
+              : reported.track_id === delta.state.track_id &&
+                (reported.queue_index == null ||
+                  reported.queue_index === delta.state.queue_index) &&
+                (!delta.state.error ||
+                  reported.state === 'playing' ||
+                  reported.state === 'buffering'));
+          if (!fresh) {
+            stateDeltas.current.set(activeId, delta);
+            next = { ...next, states: { ...next.states, [activeId]: delta.state } };
+          }
+        }
         applySnapshot(next);
       },
       onCastState: (state) => {
@@ -372,12 +412,9 @@ export function useCast(userId: string, player: Player) {
         return true;
       }
       setError(reason instanceof Error ? reason.message : i18n.t('cast.commandFailed'));
-      if (
-        body.action === 'play_queue' &&
-        reason instanceof ApiError &&
-        (reason.code === 'dlna_initial_seek_failed' || reason.code === 'dlna_initial_seek_timeout')
-      ) {
-        return reason.code;
+      if (body.action === 'play_queue' && reason instanceof ApiError) {
+        const warning = INITIAL_SEEK_WARNINGS.find((code) => code === reason.code);
+        if (warning) return warning;
       }
       return false;
     } finally {
@@ -406,7 +443,7 @@ export function useCast(userId: string, player: Player) {
         const reported = snapshot.states[device.target_id];
         const started = result !== true;
         const delta = stateDeltas.current.get(device.target_id);
-        if (
+        const matches =
           reported?.track_id === track.id &&
           (reported.queue_index == null || reported.queue_index === index) &&
           (!started || reported.state === 'playing' || reported.state === 'buffering') &&
@@ -414,35 +451,37 @@ export function useCast(userId: string, player: Player) {
             reported.track_id !== before?.track_id ||
             reported.queue_index !== before.queue_index ||
             reported.state !== before.state ||
-            reported.position_ms !== before.position_ms)
-        ) {
-          recoveryPlayback.current = reported;
-          publishQueue(queue);
-        } else {
-          const fallback: CastPlaybackState = {
-            target_id: device.target_id,
-            node_id: device.node_id,
-            device_id: device.id,
-            state: started ? 'playing' : 'paused',
-            track_id: track.id,
-            queue_index: index,
-            position_ms: started ? 0 : positionMs,
-            duration_ms: track.duration_ms,
-            volume: reported?.volume ?? null,
-            muted: reported?.muted ?? null,
-            error: started ? result : null,
-          };
-          recoveryPlayback.current = fallback;
-          if (started) {
-            const next = {
-              ...snapshot,
-              states: { ...snapshot.states, [device.target_id]: fallback },
+            reported.position_ms !== before.position_ms);
+        const committed: CastPlaybackState = matches
+          ? reported
+          : {
+              target_id: device.target_id,
+              node_id: device.node_id,
+              device_id: device.id,
+              state: started ? 'playing' : 'paused',
+              track_id: track.id,
+              queue_index: index,
+              position_ms: started ? 0 : positionMs,
+              duration_ms: track.duration_ms,
+              volume: reported?.volume ?? null,
+              muted: reported?.muted ?? null,
+              error: started ? result : null,
             };
-            snapshotRef.current = next;
-            setSnapshot(next);
-          }
-          publishQueue(queue);
+        stateDeltas.current.set(device.target_id, {
+          revision: ++stateRevision.current,
+          state: committed,
+          beforeCommandAt: reported?.updated_at ?? before?.updated_at ?? null,
+        });
+        recoveryPlayback.current = committed;
+        if (started && !matches) {
+          const next = {
+            ...snapshot,
+            states: { ...snapshot.states, [device.target_id]: committed },
+          };
+          snapshotRef.current = next;
+          setSnapshot(next);
         }
+        publishQueue(queue);
       }
     },
     [dispatchFor, publishQueue],
