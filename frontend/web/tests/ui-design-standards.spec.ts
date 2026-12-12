@@ -210,6 +210,49 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
     }
     await page.screenshot({ path: info.outputPath(`music-${theme}.png`), animations: 'disabled' });
   }
+  if (!isMobile) {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('wildstring:theme-changed', { detail: 'system' }));
+    });
+    const themeToggle = page.locator('.sidebar-bottom .theme-toggle-compact');
+    const logoutLink = page.locator('.sidebar-bottom .logout-link');
+    await expect(themeToggle).toContainText('跟随系统');
+    for (const selector of [
+      '.sidebar-bottom .theme-toggle-compact',
+      '.sidebar-bottom .logout-link',
+    ]) {
+      const box = await page.locator(selector).evaluate((el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const textLines: DOMRect[] = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!node.textContent?.trim()) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          textLines.push(
+            ...Array.from(range.getClientRects()).filter(
+              (rect) => rect.width > 0 && rect.height > 0,
+            ),
+          );
+        }
+        const tops = new Set(textLines.map((rect) => Math.round(rect.top)));
+        return { height: el.getBoundingClientRect().height, lineRows: tops.size };
+      });
+      expect(box.lineRows, `${selector} should stay on one text line at 900px`).toBe(1);
+      expect(box.height, `${selector} height at 900px`).toBeLessThanOrEqual(28);
+    }
+    const [toggleRect, logoutRect] = await Promise.all([
+      themeToggle.boundingBox(),
+      logoutLink.boundingBox(),
+    ]);
+    expect(Math.abs((toggleRect?.y ?? 0) - (logoutRect?.y ?? 999))).toBeLessThanOrEqual(4);
+    expect((toggleRect?.x ?? 0) + (toggleRect?.width ?? 0)).toBeLessThanOrEqual(logoutRect?.x ?? 0);
+    await page.screenshot({
+      path: info.outputPath('sidebar-900-narrow.png'),
+      animations: 'disabled',
+    });
+    await page.setViewportSize({ width: 1360, height: 900 });
+  }
 });
 
 test('播客状态与收音机显示可辨认的操作和时间', async ({ page, isMobile }, info) => {
