@@ -123,7 +123,14 @@ internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckp
             }
             val position = stopped?.positionMs?.takeIf { it > 0L } ?: last.positionMs
             val duration = stopped?.durationMs?.takeIf { it > 0L } ?: last.durationMs
-            emit(last.copy(positionMs = position, durationMs = duration, event = "progress", force = true))
+            val explicitStop = cast.explicitStop && report?.state == "stopped" && report.stopReason != "ended" &&
+                (report.trackId == null || podcastEpisodeId(report.trackId) == last.episodeId)
+            emit(last.copy(
+                positionMs = position,
+                durationMs = duration,
+                event = if (explicitStop) "stop" else "progress",
+                force = true,
+            ))
         }
         if (current == null) return@collect
         val pausedSeek = last?.episodeId == current.episodeId && last.event == "pause" && current.event == "pause" &&
@@ -197,15 +204,21 @@ class PlaybackService : MediaSessionService() {
         engine.pause()
         val explicitIntent = consumedPodcastIntents.add(item.mediaId) && extras.containsKey("podcast_requested_position")
         val explicit = requestedMs ?: if (explicitIntent) extras.getLong("podcast_requested_position") else null
-        val fallback = player.currentPosition.coerceAtLeast(0L).takeIf { it > 0L }
-            ?: extras.getLong("podcast_fallback_position", 0L).takeIf { it > 0L }
+        val restoredFallback = if (extras.getBoolean("podcast_restored_entry") && extras.containsKey("podcast_fallback_position")) {
+            extras.getLong("podcast_fallback_position").coerceAtLeast(0L)
+        } else null
+        val fallback = player.currentPosition.coerceAtLeast(0L).takeIf { it > 0L } ?: restoredFallback
+        val metadataFallback = if (restoredFallback == null) {
+            extras.getLong("podcast_fallback_position", 0L).takeIf { it > 0L }
+        } else null
         podcastStart = scope.launch {
             var completed = false
             var completedAutoplay = false
             try {
                 val automaticNext = podcastProgress.consumeAutomaticNext(id)
                 val preparation = podcastProgress.prepare(id, item.mediaMetadata.title?.toString().orEmpty(), extras.getLong("duration_ms"), explicit, automatic || automaticNext, fallback, explicitRestart = explicitIntent && explicit == 0L,
-                    start = if (automatic || automaticNext) PodcastStart.AUTOMATIC else start) ?: return@launch
+                    start = if (automatic || automaticNext) PodcastStart.AUTOMATIC else start,
+                    metadataFallbackMs = metadataFallback) ?: return@launch
                 if (owner != repository.session.cacheScope() || player.currentMediaItem?.mediaId != item.mediaId) return@launch
                 if (preparation == PodcastPreparation.Completed) {
                     completed = true

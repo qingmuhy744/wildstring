@@ -109,6 +109,19 @@ class PodcastQueueController(
     private val positions: () -> Map<String, EpisodeProgress>,
     private val beforeAutomatic: (episodeId: String) -> Unit = {},
     private val activeEpisodeId: () -> String? = { null },
+    private val startPlaybackWithContext: (
+        tracks: List<Track>,
+        index: Int,
+        positionMs: Long?,
+        autoplay: Boolean,
+        items: List<MediaItem>,
+        followsQueue: Boolean,
+        onCommitted: () -> Unit,
+    ) -> Unit = { tracks, index, positionMs, autoplay, items, _, onCommitted ->
+        onCommitted()
+        startPlayback(tracks, index, positionMs, autoplay, items)
+    },
+    private val onQueueMutated: () -> Unit = {},
 ) {
     private val mutex = Mutex()
     private val work = PodcastQueueWork(scope, repository.session::cacheScope)
@@ -173,6 +186,7 @@ class PodcastQueueController(
         mutable.update { it.copy(queue = items, queueRows = rows.map { row -> row.copy(origin = "manual") }) }
         mutex.withLock {
             snapshot = snapshot.copy(items = items)
+            if (followsQueue()) onQueueMutated()
             pushOrKeep(items)
         }
         if (followsQueue()) syncQueuePlayer(items)
@@ -184,6 +198,7 @@ class PodcastQueueController(
             val next = podcastQueueRemoveEpisode(snapshot.items, episodeId)
             snapshot = snapshot.copy(items = next)
             mutable.update { it.copy(queue = next, queueRows = it.queueRows.filter { row -> row.episodeId != episodeId }) }
+            if (followsQueue()) onQueueMutated()
             pushOrKeep(next)
             snapshot.items
         }
@@ -208,6 +223,7 @@ class PodcastQueueController(
                         if (rows.none { it.episodeId == row.episodeId }) rows.add(index.coerceIn(0, rows.size), row)
                         state.copy(queue = edited, queueRows = rows)
                     }
+                    if (followsQueue()) onQueueMutated()
                     pushOrKeep(edited)
                     snapshot.items
                 }
@@ -251,7 +267,10 @@ class PodcastQueueController(
                 diverged = choice == PodcastQueueConflictChoice.KEEP_LOCAL
                 mutable.update { it.copy(queue = decision.items, conflict = if (diverged) conflict else null, syncError = null) }
             }
-            if (choice == PodcastQueueConflictChoice.USE_SERVER && followsQueue()) syncQueuePlayer(decision.items)
+            if (choice == PodcastQueueConflictChoice.USE_SERVER && followsQueue()) {
+                onQueueMutated()
+                syncQueuePlayer(decision.items)
+            }
             publishQueueRows(decision.items)
             return@launch
         }
@@ -261,7 +280,10 @@ class PodcastQueueController(
             diverged = false
             pushOrKeep(decision.items)
         }
-        if (uploaded && followsQueue()) syncQueuePlayer(decision.items)
+        if (uploaded && followsQueue()) {
+            onQueueMutated()
+            syncQueuePlayer(decision.items)
+        }
     }
 
     fun onEpisodeFinished(episodeId: String, advanceLocally: Boolean) {
@@ -338,12 +360,23 @@ class PodcastQueueController(
         if (!diverged && queueResult.isSuccess) publishQueueRows(queueItems)
     }
 
-    private suspend fun play(tracks: List<Track>, index: Int, positionMs: Long?, autoplay: Boolean) {
+    private suspend fun play(
+        tracks: List<Track>,
+        index: Int,
+        positionMs: Long?,
+        autoplay: Boolean,
+        targetContext: PodcastPlaybackContext,
+    ) {
         work.check()
         val owner = repository.session.cacheScope()
         val items = withContext(Dispatchers.Default) { tracks.mediaItems(repository) }
         requireOwner(owner)
-        startPlayback(tracks, index, positionMs, autoplay, items)
+        startPlaybackWithContext(tracks, index, positionMs, autoplay, items, targetContext == PodcastPlaybackContext.QUEUE) {
+            if (repository.session.cacheScope() == owner) {
+                playbackContext = targetContext
+                prepareAdvance()
+            }
+        }
     }
 
     /** Show, episode, search, and favorites. Does not rewrite the cloud queue. */
@@ -361,10 +394,8 @@ class PodcastQueueController(
         }
         currentCoroutineContext().ensureActive()
         requireOwner(owner)
-        playbackContext = PodcastPlaybackContext.SHOW
-        prepareAdvance()
         val index = tracks.indexOfFirst { podcastEpisodeId(it.id) == episode.id }.coerceAtLeast(0)
-        play(tracks.ifEmpty { listOf(repository.rememberPodcastEpisode(episode, summary)) }, index, positionMs, true)
+        play(tracks.ifEmpty { listOf(repository.rememberPodcastEpisode(episode, summary)) }, index, positionMs, true, PodcastPlaybackContext.SHOW)
     }
 
     /** Pending list and play-all. Starts at [startEpisodeId] when that episode is queued. */
@@ -399,9 +430,7 @@ class PodcastQueueController(
         val index = tracks.indexOfFirst { podcastEpisodeId(it.id) == anchorItem.episodeId }.coerceAtLeast(0)
         currentCoroutineContext().ensureActive()
         requireOwner(owner)
-        playbackContext = PodcastPlaybackContext.QUEUE
-        prepareAdvance()
-        play(tracks, index, null, true)
+        play(tracks, index, null, true, PodcastPlaybackContext.QUEUE)
     }
 
     private suspend fun enqueueNow(episodeId: String, next: Boolean) {
@@ -744,10 +773,10 @@ class PodcastQueueController(
             if (afterItems.isNotEmpty()) {
                 afterItems.chunked(100).forEach { chunk -> livePlayer.addMediaItems(chunk) }
             }
+            onQueueMutated()
             return
         }
-        prepareAdvance()
-        play(tracks, index, null, c.playWhenReady)
+        play(tracks, index, null, c.playWhenReady, PodcastPlaybackContext.QUEUE)
     }
 
     private fun removePlayedMediaItem(episodeId: String) {

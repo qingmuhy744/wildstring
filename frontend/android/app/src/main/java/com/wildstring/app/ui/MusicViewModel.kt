@@ -246,6 +246,13 @@ class MusicViewModel @Inject constructor(
         { podcastProgress.positions.value },
         { episodeId -> podcastProgress.prepareNextAutomatically(episodeId) },
         { cast.state.value.displayedTrack(mutable.value.current)?.podcastEpisodeId },
+        startPlaybackWithContext = { tracks, index, position, autoplay, items, followsQueue, onCommitted ->
+            playPrepared(tracks, index, autoplay, position, false, items, podcastQueueContext = followsQueue, onCommitted = onCommitted)
+        },
+        onQueueMutated = {
+            rebuildQueue()
+            localPlaybackEpoch++
+        },
     )
     val podcastCloud = podcastQueues.state
 
@@ -1252,6 +1259,8 @@ class MusicViewModel @Inject constructor(
         preparedItems: List<MediaItem>?,
         incrementEpoch: Boolean = true,
         explicitPosition: Boolean = true,
+        podcastQueueContext: Boolean = podcastQueues.followsQueue(),
+        onCommitted: (() -> Unit)? = null,
     ): Boolean {
         val c = controller ?: return false
         if (tracks.isEmpty()) return false
@@ -1277,7 +1286,7 @@ class MusicViewModel @Inject constructor(
         val items = (readyItems ?: tracks.mediaItems(repository)).mapIndexed { itemIndex, original ->
             val track = tracks[itemIndex]
             val item = if (track.podcastEpisodeId == null) original else {
-                val extras = android.os.Bundle(original.mediaMetadata.extras).apply { putBoolean("podcast_queue_context", podcastQueues.followsQueue()) }
+                val extras = android.os.Bundle(original.mediaMetadata.extras).apply { putBoolean("podcast_queue_context", podcastQueueContext) }
                 original.buildUpon().setMediaMetadata(original.mediaMetadata.buildUpon().setExtras(extras).build()).build()
             }
             if (itemIndex == index && track.podcastEpisodeId != null && positionMs != null) {
@@ -1300,12 +1309,15 @@ class MusicViewModel @Inject constructor(
                 items.map { it.mediaId },
                 requestedMs = if (explicitPosition) positionMs else null,
                 onCommitted = {
+                    onCommitted?.invoke()
                     applyHandsetQueueItems(c, items, index, startPos, preserveQueue, autoplay, casting = true, incrementEpoch = incrementEpoch)
                 },
             )
         }
         if (incrementEpoch) localPlaybackEpoch++
-        return applyHandsetQueueItems(c, items, index, startPos, preserveQueue, autoplay, casting = false, incrementEpoch = incrementEpoch)
+        val applied = applyHandsetQueueItems(c, items, index, startPos, preserveQueue, autoplay, casting = false, incrementEpoch = incrementEpoch)
+        if (applied) onCommitted?.invoke()
+        return applied
     }
     fun cancelCollectionPlayback() {
         if (collectionPlaybackJob?.isActive == true) {
@@ -1693,7 +1705,7 @@ class MusicViewModel @Inject constructor(
         }
         controller?.let { it.seekToDefaultPosition(index); it.prepare(); it.play() }
     }
-    fun removeQueue(index: Int) { localPlaybackEpoch++; controller?.removeMediaItem(index) }
+    fun removeQueue(index: Int) { localPlaybackEpoch++; controller?.removeMediaItem(index); rebuildQueue() }
     fun removeQueueEntry(entryId: String): Pair<Int, MediaItem>? {
         val c = controller ?: return null
         if (c.currentMediaItem?.mediaId == entryId) return null
@@ -1701,6 +1713,7 @@ class MusicViewModel @Inject constructor(
         val item = c.getMediaItemAt(index)
         localPlaybackEpoch++
         c.removeMediaItem(index)
+        rebuildQueue()
         return index to item
     }
     fun restoreQueueEntry(index: Int, item: MediaItem) {
@@ -1712,6 +1725,7 @@ class MusicViewModel @Inject constructor(
         }
         localPlaybackEpoch++
         c.addMediaItem(index.coerceIn(0, c.mediaItemCount), item)
+        rebuildQueue()
     }
     fun clearQueue() {
         cast.clearQueue {
@@ -1724,7 +1738,10 @@ class MusicViewModel @Inject constructor(
         localPlaybackEpoch++
         controller?.let { c ->
             val from = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == entryId } ?: return
-            if (toIndex in 0 until c.mediaItemCount && from != toIndex) c.moveMediaItem(from, toIndex)
+            if (toIndex in 0 until c.mediaItemCount && from != toIndex) {
+                c.moveMediaItem(from, toIndex)
+                rebuildQueue()
+            }
         }
     }
     private fun showFavorite(track: Track) {

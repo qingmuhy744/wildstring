@@ -53,6 +53,17 @@ class DirectDlnaController(
         val canPoll: Boolean get() = !commandPending &&
             (state == "playing" || state == "paused" || state == "buffering")
 
+        fun recordReportedPosition(relMs: Long) {
+            val rel = relMs.coerceAtLeast(0L)
+            positionMs = rel
+            maxPositionMs = if (rel + BACKWARD_SEEK_TOLERANCE_MS < maxPositionMs) {
+                // Reset high watermark on backward seek so later stops do not report false EOF.
+                rel
+            } else {
+                maxOf(maxPositionMs, rel)
+            }
+        }
+
         fun toPlaybackState(device: DlnaDevice, error: String? = null): CastPlaybackState {
             val currentTrack = queue.getOrNull(currentIndex)
             return CastPlaybackState(
@@ -168,6 +179,7 @@ class DirectDlnaController(
             val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
             val nextIndex = currentIndex + 1
             if (nextIndex >= queue.size) throw IOException("Already at end of queue")
+            if (queue[nextIndex].isPodcast) throw IOException("Podcast episodes require explicit play_queue")
             val generation = mutex.withLock { ++supersededGeneration }
             loadAndPlay(device, queue, nextIndex, 0L, factory, generation)
         }
@@ -175,9 +187,11 @@ class DirectDlnaController(
     suspend fun previous(device: DlnaDevice, sourceFactory: TrackSourceFactory? = null): CastPlaybackState =
         userCommand(device, replacesPlayback = false) {
             val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
-            if (currentIndex <= 0) throw IOException("Already at start of queue")
+            val prevIndex = currentIndex - 1
+            if (prevIndex < 0) throw IOException("Already at start of queue")
+            if (queue[prevIndex].isPodcast) throw IOException("Podcast episodes require explicit play_queue")
             val generation = mutex.withLock { ++supersededGeneration }
-            loadAndPlay(device, queue, currentIndex - 1, 0L, factory, generation)
+            loadAndPlay(device, queue, prevIndex, 0L, factory, generation)
         }
 
     suspend fun setVolume(device: DlnaDevice, volume: Int): CastPlaybackState {
@@ -323,47 +337,57 @@ class DirectDlnaController(
                         val wrappedEof = prevMax >= 3_000L &&
                             effectiveDuration != null &&
                             effectiveDuration >= 3_000L &&
-                            prevMax + 4_000L >= effectiveDuration &&
+                            prevMax + END_TOLERANCE_MS >= effectiveDuration &&
                             reportedRel + 2_500L < prevMax &&
                             reportedRel <= 3_000L
                         if (wrappedEof) {
                             advanceIndex = sess.currentIndex + 1
                         } else {
-                            sess.positionMs = reportedRel
-                            sess.maxPositionMs = maxOf(sess.maxPositionMs, reportedRel)
+                            sess.recordReportedPosition(reportedRel)
                             directUpdate = sess.toPlaybackState(device)
                         }
                     } else {
                         if (reportedRel != null) {
-                            sess.positionMs = reportedRel
-                            sess.maxPositionMs = maxOf(sess.maxPositionMs, reportedRel)
+                            sess.recordReportedPosition(reportedRel)
                         }
                         directUpdate = sess.toPlaybackState(device)
                     }
                 }
                 TransportState.PAUSED_PLAYBACK -> {
-                    if (reportedRel != null && (!sess.pausedByController || reportedRel > 0L)) sess.positionMs = reportedRel
+                    if (reportedRel != null && (!sess.pausedByController || reportedRel > 0L)) {
+                        sess.recordReportedPosition(reportedRel)
+                    }
                     sess.state = "paused"
                     directUpdate = sess.toPlaybackState(device)
                 }
                 TransportState.TRANSITIONING -> {
-                    if (reportedRel != null) sess.positionMs = reportedRel
+                    if (reportedRel != null) {
+                        if (reportedRel > 0L) sess.recordReportedPosition(reportedRel)
+                        else sess.positionMs = 0L
+                    }
                     sess.state = "buffering"
                     directUpdate = sess.toPlaybackState(device)
                 }
                 TransportState.STOPPED, TransportState.NO_MEDIA_PRESENT -> {
                     // Quirks fix: XiaoAi reports STOPPED immediately after Pause.
                     if (sess.pausedByController) {
-                        if (reportedRel != null && reportedRel > 0L) sess.positionMs = reportedRel
+                        if (reportedRel != null && reportedRel > 0L) sess.recordReportedPosition(reportedRel)
                         sess.state = "paused"
                         directUpdate = sess.toPlaybackState(device)
                     } else {
                         sess.pausedByController = false
-                        val effectivePos = maxOf(sess.positionMs, sess.maxPositionMs, reportedRel ?: 0L)
-                        if (reportedRel != null) sess.positionMs = if (podcast || nextIsPodcast) maxOf(sess.positionMs, reportedRel) else reportedRel
+                        if (reportedRel != null && reportedRel > 0L) {
+                            sess.recordReportedPosition(reportedRel)
+                        }
                         val nextIdx = sess.currentIndex + 1
-                        val duration = sess.durationMs
-                        if ((podcast || nextIsPodcast) && wasPlaying && duration != null && effectivePos > 0L && effectivePos + 4_000L >= duration) {
+                        val duration = sess.durationMs ?: sess.queue.getOrNull(sess.currentIndex)?.durationMs?.takeIf { it > 0L }
+                        val reached = sess.positionMs
+                        val ended = wasPlaying &&
+                            reached > 0L &&
+                            duration != null &&
+                            duration > 0L &&
+                            reached + END_TOLERANCE_MS >= duration
+                        if ((podcast || nextIsPodcast) && ended) {
                             directUpdate = endPodcast(sess, device)
                         } else if (!podcast && !nextIsPodcast && wasPlaying && nextIdx < sess.queue.size) {
                             advanceIndex = nextIdx
@@ -518,7 +542,8 @@ class DirectDlnaController(
     private fun endPodcast(session: DeviceSession, device: DlnaDevice): CastPlaybackState {
         revokeSessionTokens(session)
         session.state = "stopped"
-        session.positionMs = session.durationMs ?: session.maxPositionMs
+        session.positionMs = session.durationMs?.takeIf { it > 0L } ?: maxOf(session.positionMs, session.maxPositionMs)
+        session.maxPositionMs = 0L
         return session.toPlaybackState(device).copy(stopReason = "ended")
     }
 
@@ -531,5 +556,7 @@ class DirectDlnaController(
 
     companion object {
         const val LOCAL_NODE_ID = "local-dlna"
+        private const val END_TOLERANCE_MS = 4_000L
+        private const val BACKWARD_SEEK_TOLERANCE_MS = 2_000L
     }
 }

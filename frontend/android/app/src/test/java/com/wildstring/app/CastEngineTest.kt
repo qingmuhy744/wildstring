@@ -715,6 +715,64 @@ class CastEngineTest {
         }
     }
 
+    @Test fun directDlnaBackwardSeekResetsHighWatermarkAndPreventsFalseEnded() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            for (stopState in listOf("STOPPED", "NO_MEDIA_PRESENT")) {
+                renderer.elapsed = "0:29:58"
+                renderer.transportState = "PLAYING"
+                renderer.play("podcast_ep_long", durationMs = 1_800_000L)
+                val nearEnd = checkNotNull(renderer.controller.pollOnce(renderer.device))
+                assertEquals(1_798_000L, nearEnd.positionMs)
+
+                // Speaker backward seek to 600s resets maxPositionMs so a later stop does not report ended.
+                renderer.elapsed = "0:10:00"
+                val rewound = checkNotNull(renderer.controller.pollOnce(renderer.device))
+                assertEquals("playing", rewound.state)
+                assertEquals(600_000L, rewound.positionMs)
+
+                renderer.transportState = stopState
+                renderer.elapsed = "0:00:00"
+                val stopped = checkNotNull(renderer.controller.pollOnce(renderer.device))
+                assertEquals("stopped", stopped.state)
+                assertNull(stopped.stopReason)
+                assertEquals(600_000L, stopped.positionMs)
+            }
+
+            // Without a backward seek, STOPPED from 1798s/1800s still triggers natural end.
+            renderer.elapsed = "0:29:58"
+            renderer.transportState = "PLAYING"
+            renderer.play("podcast_ep_long", durationMs = 1_800_000L)
+            assertEquals(1_798_000L, renderer.controller.pollOnce(renderer.device)?.positionMs)
+            renderer.transportState = "STOPPED"
+            renderer.elapsed = "0:00:00"
+            val ended = checkNotNull(renderer.controller.pollOnce(renderer.device))
+            assertEquals("stopped", ended.state)
+            assertEquals("ended", ended.stopReason)
+            assertEquals(1_800_000L, ended.positionMs)
+
+            // DirectDlnaController next/previous reject stepping directly into a podcast item.
+            val music = Track("music_m", "Music M", emptyList(), null, 180_000L)
+            val podcast = Track("podcast_ep_two", "Pod B", emptyList(), null, 1_800_000L)
+            renderer.transportState = "PLAYING"
+            renderer.elapsed = "0:00:05"
+            renderer.controller.playQueue(renderer.device, listOf(music, podcast), startIndex = 0) { _, _ ->
+                ProxySource.LocalFile(File.createTempFile("dlna-guard", ".mp3").apply { deleteOnExit() }, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
+            }
+            assertEquals(
+                "Podcast episodes require explicit play_queue",
+                runCatching { renderer.controller.next(renderer.device) }.exceptionOrNull()?.message,
+            )
+            renderer.controller.playQueue(renderer.device, listOf(podcast, music), startIndex = 1) { _, _ ->
+                ProxySource.LocalFile(File.createTempFile("dlna-guard-prev", ".mp3").apply { deleteOnExit() }, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
+            }
+            assertEquals(
+                "Podcast episodes require explicit play_queue",
+                runCatching { renderer.controller.previous(renderer.device) }.exceptionOrNull()?.message,
+            )
+        }
+    }
+
     private class DelayedRenderer : Dispatcher(), AutoCloseable {
         private val server = MockWebServer().also { it.dispatcher = this }
         private val client = createDirectDlnaHttpClient()
@@ -750,8 +808,8 @@ class CastEngineTest {
             connectionManagerUrl = null,
         )
 
-        suspend fun play(vararg ids: String, positionMs: Long = 0L) = controller.playQueue(
-            device, ids.map { Track(it, it, emptyList(), null, 30_000L) }, startIndex = 0, positionMs = positionMs,
+        suspend fun play(vararg ids: String, positionMs: Long = 0L, durationMs: Long = 30_000L) = controller.playQueue(
+            device, ids.map { Track(it, it, emptyList(), null, durationMs) }, startIndex = 0, positionMs = positionMs,
         ) { track, _ ->
             staged.add(track.id)
             ProxySource.LocalFile(file, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))

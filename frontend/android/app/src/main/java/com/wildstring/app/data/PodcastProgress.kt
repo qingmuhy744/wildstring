@@ -38,11 +38,20 @@ internal sealed interface DeferredPodcastPreparation {
 }
 
 /** An accepted rewind is newer too. Only our own not-yet-uploaded checkpoint can beat its server echo. */
-fun podcastResumePosition(remote: EpisodeProgress?, local: EpisodeCheckpoint?, fallbackMs: Long?): Long {
+fun podcastResumePosition(
+    remote: EpisodeProgress?,
+    local: EpisodeCheckpoint?,
+    fallbackMs: Long?,
+    metadataFallbackMs: Long? = null,
+): Long {
     val same = remote != null && local != null && remote.sessionId == local.update.sessionId &&
         remote.deviceId == local.update.deviceId && local.update.sequence >= remote.sequence
     return if (remote == null || remote.version == 0L || same)
-        fallbackMs ?: local?.update?.positionSeconds?.times(1000) ?: remote?.positionSeconds?.times(1000) ?: 0L
+        fallbackMs
+            ?: local?.update?.positionSeconds?.times(1000)
+            ?: remote?.takeIf { it.version > 0L }?.positionSeconds?.times(1000)
+            ?: metadataFallbackMs
+            ?: 0L
     else remote.positionSeconds * 1000L
 }
 
@@ -110,8 +119,20 @@ class PodcastProgress @Inject constructor(
     private val stateLock = Mutex()
     private val networkLocks = mutableMapOf<String, Mutex>()
     private val lastSent = mutableMapOf<String, Long>()
-    private var active: Triple<String, String, String>? = null
-    private var activeConflicted = false
+    @Volatile private var active: Triple<String, String, String>? = null
+    @Volatile private var activeConflicted = false
+    private val takeoverLock = Any()
+    @Volatile private var takeoverJob: Job? = null
+    @Volatile private var takeoverSession: Triple<String, String, String>? = null
+    private fun cancelTakeover() {
+        val previous = synchronized(takeoverLock) {
+            val job = takeoverJob
+            takeoverJob = null
+            takeoverSession = null
+            job
+        }
+        previous?.cancel()
+    }
     private val mutableConflict = MutableStateFlow(false)
     val conflict = mutableConflict.asStateFlow()
     private var modeRevision = 0
@@ -189,7 +210,7 @@ class PodcastProgress @Inject constructor(
             answer?.complete(null)
         }
     }
-    fun leave() { active = null; activeConflicted = false; mutableConflict.value = false }
+    fun leave() { cancelTakeover(); active = null; activeConflicted = false; mutableConflict.value = false }
     internal fun sessionId(id: String) = active?.takeIf { it.first == repository.session.cacheScope() && it.second == id }?.third
     fun owns(id: String) = sessionId(id) != null
     fun deviceId() = device
@@ -203,6 +224,7 @@ class PodcastProgress @Inject constructor(
                 durationSeconds = progress.durationSeconds, event = if (completed) "ended" else "stop",
                 intent = if (completed) "resume" else "restart")
             save(session.first, id, latest.copy(remote = progress, update = update, dirty = false, conflict = false))
+            cancelTakeover()
             active = Triple(session.first, id, progress.sessionId)
             activeConflicted = false
             mutableConflict.value = false
@@ -223,10 +245,10 @@ class PodcastProgress @Inject constructor(
         catch (_: TimeoutCancellationException) { throw IOException(AppLanguage.string(R.string.pod_prog_not_synced)) }
 
     /** Only called for a play/seek intent, never on passive restoration or background retry. */
-    suspend fun prepare(id: String, title: String, durationMs: Long, requestedMs: Long? = null, automatic: Boolean = false, fallbackMs: Long? = null, explicitRestart: Boolean = false, start: PodcastStart = if (automatic) PodcastStart.AUTOMATIC else PodcastStart.SELECT): PodcastPreparation? {
+    suspend fun prepare(id: String, title: String, durationMs: Long, requestedMs: Long? = null, automatic: Boolean = false, fallbackMs: Long? = null, explicitRestart: Boolean = false, start: PodcastStart = if (automatic) PodcastStart.AUTOMATIC else PodcastStart.SELECT, metadataFallbackMs: Long? = null): PodcastPreparation? {
         val owner = repository.session.cacheScope() ?: return null
         if (start != PodcastStart.RESUME && start != PodcastStart.HANDOFF) leave()
-        val prepared = prepareDeferred(id, title, durationMs, requestedMs, automatic, fallbackMs, explicitRestart, start)
+        val prepared = prepareDeferred(id, title, durationMs, requestedMs, automatic, fallbackMs, explicitRestart, start, metadataFallbackMs)
             ?: return null
         return when (prepared) {
             is DeferredPodcastPreparation.Completed -> {
@@ -258,6 +280,7 @@ class PodcastProgress @Inject constructor(
         fallbackMs: Long? = null,
         explicitRestart: Boolean = false,
         start: PodcastStart = if (automatic) PodcastStart.AUTOMATIC else PodcastStart.SELECT,
+        metadataFallbackMs: Long? = null,
     ): DeferredPodcastPreparation? {
         val owner = repository.session.cacheScope() ?: return null
         val previous = active
@@ -281,9 +304,9 @@ class PodcastProgress @Inject constructor(
         val restart = explicitRestart || (selecting && podcastShouldRestart(remote.completed, false, explicitRestart, requestedMs, mode.value))
         val same = local != null && remote.sessionId == local.update.sessionId && remote.deviceId == local.update.deviceId
         var position = requestedMs ?: if (start == PodcastStart.RESUME || start == PodcastStart.HANDOFF)
-            podcastResumePosition(fetched, local, fallbackMs)
+            podcastResumePosition(fetched, local, fallbackMs, metadataFallbackMs)
         else if (!online || remote.version == 0L || (same && local.update.sequence >= remote.sequence))
-            local?.update?.positionSeconds?.times(1000) ?: fallbackMs ?: remote.positionSeconds * 1000L
+            local?.update?.positionSeconds?.times(1000) ?: fallbackMs ?: metadataFallbackMs ?: remote.positionSeconds * 1000L
         else remote.positionSeconds * 1000L
         var intent = if (restart) "restart" else "resume"
         if (restart && requestedMs == null) position = 0
@@ -334,6 +357,7 @@ class PodcastProgress @Inject constructor(
                     (prepared.positionMs / 1000).coerceAtLeast(0), (prepared.durationMs / 1000).coerceAtLeast(0), "play", prepared.intent),
                     supersededSessionId = predecessor?.update?.sessionId)
             save(owner, id, value)
+            cancelTakeover()
             active = Triple(owner, id, value.update.sessionId)
             activeConflicted = false
             mutableConflict.value = false
@@ -453,27 +477,66 @@ class PodcastProgress @Inject constructor(
 
     fun useLocalProgress() {
         val session = active ?: return
-        scope.launch {
-            val current = try { request { repository.api().podcastProgress(session.second, RequestOwner(session.first)) } }
-                catch (error: CancellationException) { throw error }
-                catch (_: Exception) { mutableMessage.value = AppLanguage.string(R.string.pod_prog_sync_failed_check_network); return@launch }
-            stateLock.withLock {
-                val latest = read(session.first, session.second)?.takeIf { it.update.sessionId == session.third && it.conflict } ?: return@launch
-                val nextSession = UUID.randomUUID().toString()
-                val update = latest.update.copy(sessionId = nextSession, baseVersion = current.version, sequence = 1, intent = "resume")
-                save(session.first, session.second, latest.copy(remote = current, update = update, dirty = true, conflict = false))
-                active = Triple(session.first, session.second, nextSession)
-                activeConflicted = false
-                mutableSessionRebindings.tryEmit(Triple(session.second, session.third, nextSession))
+        if (!activeConflicted) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val self = currentCoroutineContext()[Job]
+            try {
+                val current = try { request { repository.api().podcastProgress(session.second, RequestOwner(session.first)) } }
+                    catch (error: CancellationException) { throw error }
+                    catch (_: Exception) {
+                        if (active == session && session.first == repository.session.cacheScope()) {
+                            mutableMessage.value = AppLanguage.string(R.string.pod_prog_sync_failed_check_network)
+                        }
+                        return@launch
+                    }
+                val claimedSession = stateLock.withLock {
+                    if (active != session || session.first != repository.session.cacheScope()) return@withLock null
+                    val latest = read(session.first, session.second)
+                        ?.takeIf { it.update.sessionId == session.third && it.conflict }
+                        ?: return@withLock null
+                    val nextSession = UUID.randomUUID().toString()
+                    val update = latest.update.copy(sessionId = nextSession, baseVersion = current.version, sequence = 1, intent = "resume")
+                    save(session.first, session.second, latest.copy(remote = current, update = update, dirty = true, conflict = false))
+                    val nextActive = Triple(session.first, session.second, nextSession)
+                    active = nextActive
+                    activeConflicted = false
+                    mutableSessionRebindings.tryEmit(Triple(session.second, session.third, nextSession))
+                    nextActive
+                } ?: return@launch
+                flush(claimedSession.first, claimedSession.second)
+                stateLock.withLock {
+                    if (active != claimedSession || claimedSession.first != repository.session.cacheScope()) return@withLock
+                    val latest = read(claimedSession.first, claimedSession.second)
+                        ?.takeIf { it.update.sessionId == claimedSession.third }
+                        ?: return@withLock
+                    val claimed = !latest.conflict && latest.remote.sessionId == claimedSession.third
+                    if (claimed && !activeConflicted) {
+                        mutableConflict.value = false
+                    } else {
+                        save(claimedSession.first, claimedSession.second, latest.copy(conflict = true))
+                        activeConflicted = true
+                        mutableConflict.value = true
+                    }
+                }
+            } finally {
+                synchronized(takeoverLock) {
+                    if (takeoverJob === self) {
+                        takeoverJob = null
+                        takeoverSession = null
+                    }
+                }
             }
-            flush(session.first, session.second)
-            val claimed = stateLock.withLock {
-                val current = active ?: return@withLock false
-                read(current.first, current.second)?.remote?.sessionId == current.third
-            }
-            if (claimed && !activeConflicted) mutableConflict.value = false
-            else active?.let { markConflict(it.first, it.second, it.third) }
         }
+        synchronized(takeoverLock) {
+            if (active != session || !activeConflicted || (takeoverJob?.isActive == true && takeoverSession == session)) {
+                job.cancel()
+                return
+            }
+            takeoverJob?.cancel()
+            takeoverJob = job
+            takeoverSession = session
+        }
+        job.start()
     }
 
 }
