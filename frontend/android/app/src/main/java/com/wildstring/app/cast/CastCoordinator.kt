@@ -46,7 +46,13 @@ private val INITIAL_SEEK_WARNINGS = mapOf(
     "dlna_initial_seek_timeout" to R.string.cast_initial_seek_timeout,
 )
 
-private enum class BridgeCommandResult { APPLIED, STARTED_WITHOUT_SEEK, FAILED }
+private enum class BridgeCommandResult { APPLIED, STARTED_WITHOUT_SEEK, UNAVAILABLE, FAILED }
+
+private data class CapturedHandoff(
+    val queue: CastQueue,
+    val positionMs: Long,
+    val positionKnown: Boolean = false,
+)
 
 private data class TargetStateRecord(
     val revision: Long,
@@ -120,6 +126,14 @@ data class CastQueue(
         return live.tracks.indices.filter { live.tracks[it].id == track.id }.getOrElse(occurrence) { -1 }
     }
 
+    internal fun findCandidateIndex(trackId: String, entryId: String?, afterIndex: Int): Int {
+        if (entryId != null && entryIds.isNotEmpty()) {
+            val idx = entryIds.indexOf(entryId)
+            return if (idx > afterIndex && tracks.getOrNull(idx)?.id == trackId) idx else -1
+        }
+        return ((afterIndex + 1).coerceAtLeast(0) until tracks.size).firstOrNull { tracks[it].id == trackId } ?: -1
+    }
+
     internal fun reported(state: CastPlaybackState?): CastQueue {
         val id = state?.trackId ?: return this
         val reportedIndex = state.queueIndex
@@ -158,6 +172,8 @@ data class CastUiState(
     internal val queueCleared: Boolean = false,
     internal val clearedPlayback: CastPlaybackState? = null,
     internal val explicitSeekMs: Long? = null,
+    internal val confirmedZeroTrackId: String? = null,
+    internal val explicitStop: Boolean = false,
     internal val lastTransitionAutomatic: Boolean = true,
     val loaded: Boolean = false,
     val discoveringLocal: Boolean = false,
@@ -209,6 +225,7 @@ private fun CastUiState.withActivePlayback(
     playbackErrorCode: String? = null,
     postClearSnapshot: Boolean = false,
     manualTransitionMatched: Boolean? = null,
+    explicitStop: Boolean = false,
 ): CastUiState {
     if (queueCleared) {
         if (playback == null) return this
@@ -219,6 +236,8 @@ private fun CastUiState.withActivePlayback(
                 remoteTrack = null,
                 clearedPlayback = null,
                 explicitSeekMs = null,
+                confirmedZeroTrackId = null,
+                explicitStop = false,
             )
         }
         if (playback.trackId == null || playback.state !in listOf("playing", "buffering")) return this
@@ -236,12 +255,26 @@ private fun CastUiState.withActivePlayback(
         activeState?.trackId != playback.trackId ||
             (playback.queueIndex != null && activeState.queueIndex != null && activeState.queueIndex != playback.queueIndex)
         )
-    val explicitZero = explicitSeekMs == 0L && playback?.trackId == activeState?.trackId
+    val explicitZero = (explicitSeekMs == 0L || (confirmedZeroTrackId != null && confirmedZeroTrackId == playback?.trackId)) &&
+        playback?.trackId == activeState?.trackId
     val clearExplicitZero = playback?.trackId == null ||
         playback.trackId != activeState?.trackId ||
         playback.state == "stopped" ||
         playback.state == "error" ||
         (explicitSeekMs == 0L && playback.positionMs > 0L)
+    val nextConfirmedZeroTrackId = when {
+        playback?.trackId == null -> null
+        playback.positionMs > 0L -> null
+        confirmedZeroTrackId == playback.trackId -> confirmedZeroTrackId
+        explicitSeekMs == 0L && playback.trackId == activeState?.trackId -> playback.trackId
+        else -> null
+    }
+    val nextExplicitStop = when {
+        explicitStop && playback?.state == "stopped" && playback.stopReason != "ended" -> true
+        this.explicitStop && playback?.state == "stopped" && playback.stopReason != "ended" &&
+            playback.trackId == activeState?.trackId -> true
+        else -> false
+    }
     val nextAutomatic = when {
         manualTransitionMatched != null -> !manualTransitionMatched
         trackChanged -> true
@@ -262,6 +295,8 @@ private fun CastUiState.withActivePlayback(
         queueCleared = false,
         clearedPlayback = null,
         explicitSeekMs = if (clearExplicitZero) null else explicitSeekMs,
+        confirmedZeroTrackId = nextConfirmedZeroTrackId,
+        explicitStop = nextExplicitStop,
         lastTransitionAutomatic = nextAutomatic,
         error = warning?.let { AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(it)) } ?: reportedError ?: error,
         errorCode = warning ?: playbackErrorCode?.takeIf { reportedError != null } ?: errorCode,
@@ -344,9 +379,10 @@ class CastCoordinator(
     private var deviceListEpoch = 0L
     private var stateRevision = 0L
     private val latestTargetStates = mutableMapOf<String, TargetStateRecord>()
-    private var pendingHandoff: Pair<CastQueue, Long>? = null
+    private var pendingHandoff: CapturedHandoff? = null
     private var musicEndHandled = false
     private var pendingManualTransition: PendingManualTransition? = null
+    private var pendingExplicitStopTargetKey: String? = null
     private var discoveryJob: Job? = null
     private var dlnaPollJob: Job? = null
     private val sessionRebindJob = podcastProgress?.let { progress ->
@@ -416,6 +452,7 @@ class CastCoordinator(
         pendingHandoff = null
         musicEndHandled = false
         pendingManualTransition = null
+        pendingExplicitStopTargetKey = null
         mutable.value = CastUiState()
     }
 
@@ -533,28 +570,32 @@ class CastCoordinator(
         entryIds: List<String> = emptyList(),
     ) = switchTarget(ActiveCastTarget.LocalDlna(device), CastQueue.fromLocal(queueTracks, activeIndex, entryIds), positionMs)
 
-    private suspend fun captureRemoteQueue(current: CastUiState, liveQueue: CastQueue?): Pair<CastQueue, Long>? {
+    private suspend fun captureRemoteQueue(current: CastUiState, liveQueue: CastQueue?): CapturedHandoff? {
         if (current.queueCleared) return null
         val captured = pendingHandoff ?: run {
             val remote = current.recoveryState ?: return null
             val id = remote.trackId ?: return null
+            val pos = remote.positionMs.coerceAtLeast(0L)
+            val known = pos > 0L ||
+                current.explicitSeekMs == 0L ||
+                current.confirmedZeroTrackId == id ||
+                (pausedSeekMs == 0L && current.activeState?.trackId == id)
             val queue = current.activeQueue?.reported(remote)?.takeIf { it.index >= 0 } ?: run {
                 val liveOccurrence = liveQueue?.reported(remote)?.takeIf { it.index >= 0 }
-                if (liveOccurrence != null) return liveOccurrence to remote.positionMs.coerceAtLeast(0L)
+                if (liveOccurrence != null) return CapturedHandoff(liveOccurrence, pos, known)
                 val track = repository.knownTracks[id] ?: repository.track(id)
                 require(track.id == id && track.isAvailable) {
                     AppLanguage.string(R.string.cast_err_command_failed)
                 }
                 CastQueue(listOf(track), 0)
             }
-            queue to remote.positionMs.coerceAtLeast(0L)
+            CapturedHandoff(queue, pos, known)
         }
         if (liveQueue == null) return captured
-        val (queue, position) = captured
-        val liveIndex = queue.indexIn(liveQueue)
+        val liveIndex = captured.queue.indexIn(liveQueue)
         return when {
-            liveIndex >= 0 -> liveQueue.copy(index = liveIndex) to position
-            queue.entryIds.isNotEmpty() -> liveQueue to 0L
+            liveIndex >= 0 -> captured.copy(queue = liveQueue.copy(index = liveIndex))
+            captured.queue.entryIds.isNotEmpty() -> CapturedHandoff(liveQueue, 0L, positionKnown = false)
             else -> captured
         }
     }
@@ -566,7 +607,9 @@ class CastCoordinator(
             val previous = current.activeTarget
             if (previous?.targetKey == target.targetKey) return@withLock
             val handoff = try {
-                captureRemoteQueue(current, liveQueue) ?: liveQueue?.let { it to localPositionMs }
+                captureRemoteQueue(current, liveQueue) ?: liveQueue?.let {
+                    CapturedHandoff(it, localPositionMs, positionKnown = localPositionMs > 0L)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -576,9 +619,11 @@ class CastCoordinator(
             if (previous != null && !sendTransportAction(previous, "stop", allowUnavailable = true)) return@withLock
             dlnaPollJob?.cancel()
             onPauseLocalPlayback()
+            pausedSeekMs = null
             pendingHandoff = handoff
             musicEndHandled = false
             pendingManualTransition = null
+            pendingExplicitStopTargetKey = null
             mutable.update {
                 val reported = it.states[target.targetKey].takeUnless {
                     handoff != null && previous != null
@@ -588,12 +633,21 @@ class CastCoordinator(
                     podcastSessionId = null,
                     recoveryState = reported?.takeIf { state -> state.trackId != null },
                     queueCleared = false, clearedPlayback = null,
-                    explicitSeekMs = null, lastTransitionAutomatic = false,
+                    explicitSeekMs = null, confirmedZeroTrackId = null, explicitStop = false,
+                    lastTransitionAutomatic = false,
                     error = null, errorCode = null,
                 )
             }
             if (target is ActiveCastTarget.LocalDlna) startDlnaPolling(target.device)
-            if (handoff != null) playQueueOnTarget(target, handoff.first, handoff.second, start = PodcastStart.HANDOFF)
+            if (handoff != null) {
+                playQueueOnTarget(
+                    target = target,
+                    queue = handoff.queue,
+                    positionMs = handoff.positionMs,
+                    start = PodcastStart.HANDOFF,
+                    fallbackKnown = handoff.positionKnown,
+                )
+            }
         }
     }
 
@@ -621,19 +675,22 @@ class CastCoordinator(
             }
             if (!sendTransportAction(target, "stop", allowUnavailable = true)) return@withLock
             dlnaPollJob?.cancel()
+            pausedSeekMs = null
             pendingHandoff = null
             musicEndHandled = false
             pendingManualTransition = null
+            pendingExplicitStopTargetKey = null
             mutable.update {
                 it.copy(
                     activeTarget = null, activeState = null, activeQueue = null, podcastSessionId = null,
                     recoveryState = null, remoteTrack = null,
                     queueCleared = false, clearedPlayback = null,
-                    explicitSeekMs = null, lastTransitionAutomatic = true,
+                    explicitSeekMs = null, confirmedZeroTrackId = null, explicitStop = false,
+                    lastTransitionAutomatic = true,
                     error = null, errorCode = null,
                 )
             }
-            if (handoff != null) onRestore(handoff.first, handoff.second)
+            if (handoff != null) onRestore(handoff.queue, handoff.positionMs)
         }
     }
 
@@ -647,9 +704,11 @@ class CastCoordinator(
                     if (!sendTransportAction(target, "stop", allowUnavailable = true) || queueRevision != revision) return@withLock
                     snapshotEpoch++
                     latestTargetStates.remove(target.targetKey)
+                    pausedSeekMs = null
                     pendingHandoff = null
                     musicEndHandled = false
                     pendingManualTransition = null
+                    pendingExplicitStopTargetKey = null
                     mutable.update { current ->
                         val stopped = current.activeState?.copy(state = "stopped", trackId = null, queueIndex = null, positionMs = 0L)
                         current.copy(
@@ -660,6 +719,8 @@ class CastCoordinator(
                             recoveryState = null,
                             queueCleared = true,
                             explicitSeekMs = null,
+                            confirmedZeroTrackId = null,
+                            explicitStop = false,
                             clearedPlayback = when {
                                 current.queueCleared -> current.clearedPlayback
                                 current.activeState?.state == "stopped" -> null
@@ -679,6 +740,7 @@ class CastCoordinator(
         entryStillPresent: (() -> Boolean)? = null,
         requestedMs: Long? = null,
         start: PodcastStart = PodcastStart.SELECT,
+        positionKnown: Boolean = false,
         onCommitted: (() -> Unit)? = null,
     ): Boolean {
         val target = mutable.value.activeTarget ?: return false
@@ -689,7 +751,20 @@ class CastCoordinator(
                 if (queueRevision != revision || entryStillPresent?.invoke() == false ||
                     mutable.value.activeTarget?.targetKey != target.targetKey) return@withLock
                 onPauseLocalPlayback()
-                playQueueOnTarget(target, eligible, positionMs, start, requestedMs, onCommitted)
+                playQueueOnTarget(
+                    target = target,
+                    queue = eligible,
+                    positionMs = positionMs,
+                    start = start,
+                    requestedMs = requestedMs,
+                    fallbackKnown = positionKnown,
+                    stillValid = {
+                        queueRevision == revision &&
+                            entryStillPresent?.invoke() != false &&
+                            mutable.value.activeTarget?.targetKey == target.targetKey
+                    },
+                    onCommitted = onCommitted,
+                )
             }
         }
         return true
@@ -707,18 +782,22 @@ class CastCoordinator(
         fallback: Long,
         start: PodcastStart,
         requestedMs: Long?,
+        fallbackKnown: Boolean = false,
     ): CoordinatorPrepareResult {
         val id = track.podcastEpisodeId ?: return CoordinatorPrepareResult.Ready(null)
         val progress = podcastProgress ?: return CoordinatorPrepareResult.Aborted
         preparingPodcast = kotlinx.coroutines.currentCoroutineContext()[Job]
         return try {
+            val liveFallbackMs = fallback.takeIf { it > 0L || fallbackKnown }
+            val metadataFallbackMs = track.podcast?.resumePositionMs?.takeIf { it > 0L }
             val prepared = progress.prepareDeferred(
                 id = id,
                 title = track.title,
                 durationMs = track.durationMs,
                 requestedMs = requestedMs,
                 automatic = start == PodcastStart.AUTOMATIC,
-                fallbackMs = fallback.takeIf { it > 0L } ?: track.podcast?.resumePositionMs?.takeIf { it > 0L },
+                fallbackMs = liveFallbackMs,
+                metadataFallbackMs = metadataFallbackMs,
                 explicitRestart = start == PodcastStart.SELECT && requestedMs == 0L,
                 start = start,
             )
@@ -743,16 +822,19 @@ class CastCoordinator(
         positionMs: Long,
         start: PodcastStart = PodcastStart.SELECT,
         requestedMs: Long? = null,
+        fallbackKnown: Boolean = false,
+        stillValid: () -> Boolean = { true },
         onCommitted: (() -> Unit)? = null,
     ): Boolean {
         val track = queue.tracks[queue.index]
-        return when (val prep = prepareDeferred(track, positionMs, start, requestedMs)) {
+        return when (val prep = prepareDeferred(track, positionMs, start, requestedMs, fallbackKnown = fallbackKnown)) {
             CoordinatorPrepareResult.Aborted -> false
             CoordinatorPrepareResult.Completed -> {
                 podcastProgress?.completed()
                 false
             }
             is CoordinatorPrepareResult.Ready -> {
+                if (!stillValid()) return false
                 val initialPosition = prep.session?.positionMs ?: positionMs.coerceAtLeast(0L)
                 sendPreparedQueue(
                     target = target,
@@ -868,6 +950,8 @@ class CastCoordinator(
                     states = if (seekFailed && reported == null) current.states + (target.targetKey to committed) else current.states,
                     recoveryState = committed, queueCleared = false, clearedPlayback = null,
                     explicitSeekMs = null,
+                    confirmedZeroTrackId = null,
+                    explicitStop = false,
                     lastTransitionAutomatic = automatic,
                     busy = false,
                 )
@@ -898,7 +982,15 @@ class CastCoordinator(
                     if (queueRevision != revision || entryStillPresent?.invoke() == false ||
                         pendingHandoff == null || mutable.value.activeTarget?.targetKey != target.targetKey) return@withLock
                     val handoff = captureRemoteQueue(mutable.value, CastQueue.fromLocal(queueTracks, activeIndex, entryIds))
-                    if (handoff != null) playQueueOnTarget(target, handoff.first, handoff.second, start = PodcastStart.HANDOFF)
+                    if (handoff != null) {
+                        playQueueOnTarget(
+                            target = target,
+                            queue = handoff.queue,
+                            positionMs = handoff.positionMs,
+                            start = PodcastStart.HANDOFF,
+                            fallbackKnown = handoff.positionKnown,
+                        )
+                    }
                 }
             }
             return
@@ -922,9 +1014,13 @@ class CastCoordinator(
                             ?: current.remoteTrack?.takeIf { it.isPodcast && it.id == paused.trackId }?.let { CastQueue(listOf(it), 0) }
                         val id = podcastEpisodeId(paused.trackId)
                         var prepared: PreparedPodcastSession? = null
+                        val pausedKnown = paused.positionMs > 0L ||
+                            current.explicitSeekMs == 0L ||
+                            current.confirmedZeroTrackId == paused.trackId ||
+                            pausedSeekMs == 0L
                         val position = if (id == null) paused.positionMs else {
                             val track = resumeQueue?.let { it.tracks[it.index] } ?: return@withLock
-                            when (val prep = prepareDeferred(track, paused.positionMs, PodcastStart.RESUME, pausedSeekMs)) {
+                            when (val prep = prepareDeferred(track, paused.positionMs, PodcastStart.RESUME, pausedSeekMs, fallbackKnown = pausedKnown)) {
                                 CoordinatorPrepareResult.Aborted -> return@withLock
                                 CoordinatorPrepareResult.Completed -> {
                                     podcastProgress?.completed()
@@ -952,12 +1048,13 @@ class CastCoordinator(
                                                 activeQueue = resumeQueue,
                                                 podcastSessionId = sessionId ?: it.podcastSessionId,
                                                 explicitSeekMs = null,
+                                                explicitStop = false,
                                                 lastTransitionAutomatic = false,
                                                 busy = false,
                                             )
                                         }
                                     } else {
-                                        mutable.update { it.copy(busy = false) }
+                                        mutable.update { it.copy(explicitStop = false, busy = false) }
                                     }
                                     return@withLock
                                 }
@@ -978,8 +1075,12 @@ class CastCoordinator(
                 val resume = initial.recoveryState?.takeIf {
                     initial.activeState?.state == "stopped" && it.trackId == queueTracks[activeIndex]?.id
                 }
+                val resumeKnown = resume != null && (
+                    resume.positionMs > 0L ||
+                        initial.confirmedZeroTrackId == resume.trackId
+                    )
                 selectQueueItem(queueTracks, activeIndex, resume?.positionMs ?: positionMs, entryIds, onStarting?.invoke(),
-                    start = PodcastStart.RESUME)
+                    start = PodcastStart.RESUME, positionKnown = resumeKnown)
             }
         }
     }
@@ -998,8 +1099,60 @@ class CastCoordinator(
 
     internal fun stopFromMediaSession(): Boolean {
         val target = mutable.value.activeTarget ?: return false
-        queueRevision++
-        scope.launch { sendTransportAction(target, "stop", allowUnavailable = true) }
+        val revision = ++queueRevision
+        scope.launch {
+            outputMutex.withLock {
+                val initial = mutable.value
+                if (queueRevision != revision || initial.activeTarget?.targetKey != target.targetKey) return@withLock
+                val confirmable = !initial.isUnavailable(target)
+                if (confirmable) pendingExplicitStopTargetKey = target.targetKey
+                var confirmed = false
+                try {
+                    confirmed = when (target) {
+                        is ActiveCastTarget.Bridge -> sendTransportActionResult(
+                            target,
+                            "stop",
+                            allowUnavailable = true,
+                        ) == BridgeCommandResult.APPLIED
+                        is ActiveCastTarget.LocalDlna -> runDirectAction {
+                            val current = mutable.value
+                            val discovered = current.allLocalDevices.firstOrNull { it.normalizedId == target.device.normalizedId }
+                            when {
+                                current.isUnavailable(target) -> {
+                                    pendingExplicitStopTargetKey = null
+                                    dlnaController.stop(target.device, offline = true)
+                                }
+                                discovered == null -> try {
+                                    dlnaController.stop(target.device, timeoutMs = 2_000L)
+                                } catch (_: DlnaConnectionException) {
+                                    pendingExplicitStopTargetKey = null
+                                    dlnaController.stop(target.device, offline = true)
+                                }
+                                else -> dlnaController.stop(discovered)
+                            }
+                        } && confirmable && pendingExplicitStopTargetKey == null
+                    }
+                } finally {
+                    val unconsumed = pendingExplicitStopTargetKey == target.targetKey
+                    if (unconsumed) pendingExplicitStopTargetKey = null
+                    if (confirmed && unconsumed && target is ActiveCastTarget.Bridge) {
+                        mutable.update { cur ->
+                            if (cur.activeTarget?.targetKey != target.targetKey) cur
+                            else {
+                                val prev = cur.activeState
+                                if (prev != null && prev.state != "stopped") {
+                                    val stopped = prev.copy(state = "stopped", queueIndex = null, stopReason = null)
+                                    latestTargetStates[target.targetKey] = TargetStateRecord(++stateRevision, stopped, awaitingConfirmation = false)
+                                    cur.copy(states = cur.states + (target.targetKey to stopped))
+                                        .withActivePlayback(stopped, explicitStop = true)
+                                        .copy(busy = false)
+                                } else cur.copy(busy = false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         return true
     }
 
@@ -1060,13 +1213,20 @@ class CastCoordinator(
                                 recoveryState = updatedState,
                                 states = cur.states + (target.targetKey to updatedState),
                                 explicitSeekMs = clamped,
+                                confirmedZeroTrackId = if (clamped == 0L) latestState.trackId else null,
+                                explicitStop = false,
                                 busy = false,
                             )
                         }
                     } else {
                         mutable.update { cur ->
                             if (cur.activeTarget?.targetKey != target.targetKey) cur
-                            else cur.copy(explicitSeekMs = clamped, busy = false)
+                            else cur.copy(
+                                explicitSeekMs = clamped,
+                                confirmedZeroTrackId = if (clamped == 0L && sameEpisode) latestState.trackId else null,
+                                explicitStop = false,
+                                busy = false,
+                            )
                         }
                     }
                     if (episodeId != null) {
@@ -1090,33 +1250,68 @@ class CastCoordinator(
         val revision = ++queueRevision
         scope.launch {
             outputMutex.withLock {
-                var candidateIndex = startIndex
-                while (candidateIndex in queue.tracks.indices) {
+                var currentQueue = queue
+                var firstStart = startIndex
+                val skippedCompletedEntries = HashSet<String>()
+                val skippedCompletedTrackIds = HashSet<String>()
+                var skippedCompleted = false
+                while (true) {
                     if (queueRevision != revision || mutable.value.activeTarget?.targetKey != target.targetKey ||
                         mutable.value.queueCleared) return@withLock
-                    val candidate = queue.tracks[candidateIndex]
+                    val latestBefore = effectiveActiveQueue(mutable.value)
+                    if (latestBefore != null && latestBefore.index >= 0) {
+                        currentQueue = latestBefore
+                        firstStart = latestBefore.index + 1
+                    }
+                    val searchFrom = maxOf(currentQueue.index + 1, firstStart)
+                    val candidateIndex = (searchFrom until currentQueue.tracks.size).firstOrNull { i ->
+                        val track = currentQueue.tracks[i]
+                        val entryId = currentQueue.entryIds.getOrNull(i)
+                        if (entryId != null) entryId !in skippedCompletedEntries
+                        else track.id !in skippedCompletedTrackIds
+                    } ?: break
+                    val candidate = currentQueue.tracks[candidateIndex]
+                    val candidateEntryId = currentQueue.entryIds.getOrNull(candidateIndex)
                     if (!candidate.isPodcast) {
                         sendPreparedQueue(
                             target = target,
-                            queue = queue.copy(index = candidateIndex),
+                            queue = currentQueue.copy(index = candidateIndex),
                             initialPosition = 0L,
                             prepared = null,
                             automatic = true,
                         )
                         return@withLock
                     }
-                    when (val prep = prepareDeferred(candidate, candidate.podcast?.resumePositionMs ?: 0L, PodcastStart.AUTOMATIC, null)) {
+                    when (val prep = prepareDeferred(candidate, 0L, PodcastStart.AUTOMATIC, null)) {
                         CoordinatorPrepareResult.Aborted -> return@withLock
                         CoordinatorPrepareResult.Completed -> {
-                            candidateIndex++
+                            skippedCompleted = true
+                            if (candidateEntryId != null) skippedCompletedEntries.add(candidateEntryId)
+                            else skippedCompletedTrackIds.add(candidate.id)
                         }
                         is CoordinatorPrepareResult.Ready -> {
                             if (queueRevision != revision || mutable.value.activeTarget?.targetKey != target.targetKey ||
                                 mutable.value.queueCleared) return@withLock
+                            val latestAfter = effectiveActiveQueue(mutable.value)
+                            val dispatchQueue: CastQueue
+                            val dispatchIndex: Int
+                            if (latestAfter != null && latestAfter.index >= 0) {
+                                val verifiedIndex = latestAfter.findCandidateIndex(candidate.id, candidateEntryId, latestAfter.index)
+                                if (verifiedIndex < 0) {
+                                    currentQueue = latestAfter
+                                    firstStart = latestAfter.index + 1
+                                    continue
+                                }
+                                dispatchQueue = latestAfter
+                                dispatchIndex = verifiedIndex
+                            } else {
+                                dispatchQueue = currentQueue
+                                dispatchIndex = candidateIndex
+                            }
                             val initialPosition = prep.session?.positionMs ?: 0L
                             sendPreparedQueue(
                                 target = target,
-                                queue = queue.copy(index = candidateIndex),
+                                queue = dispatchQueue.copy(index = dispatchIndex),
                                 initialPosition = initialPosition,
                                 prepared = prep.session,
                                 automatic = true,
@@ -1125,7 +1320,7 @@ class CastCoordinator(
                         }
                     }
                 }
-                podcastProgress?.completed()
+                if (skippedCompleted) podcastProgress?.completed()
             }
         }
     }
@@ -1134,9 +1329,8 @@ class CastCoordinator(
         val current = mutable.value
         val target = current.activeTarget ?: return
         if (current.queueCleared || delta == 0) return
-        val sent = current.activeQueue
-        val active = effectiveActiveQueue(current)
         if (automatic) {
+            val active = effectiveActiveQueue(current)
             if (active != null && active.index >= 0 && delta > 0) {
                 val startIndex = active.index + delta
                 if (startIndex in active.tracks.indices) {
@@ -1145,32 +1339,50 @@ class CastCoordinator(
             }
             return
         }
-        if (active != null && active.index >= 0) {
-            val index = active.index + delta
-            val track = active.tracks.getOrNull(index)
-            if (track?.isPodcast == true) {
-                selectQueueItem(active.tracks, index, track.podcast?.resumePositionMs ?: 0L, active.entryIds,
-                    start = PodcastStart.SELECT)
-                return
-            }
-            if (track == null && active.tracks[active.index].isPodcast) return
-            val windowEnd = (sent?.windowOffset ?: 0) + (sent?.windowSize ?: 0)
-            val diverged = sent == null ||
-                index !in (sent.windowOffset until windowEnd) ||
-                sent.tracks.getOrNull(sent.index + delta)?.id != track?.id ||
-                sent.tracks.size != active.tracks.size ||
-                active.tracks.indices.any { sent.tracks.getOrNull(it)?.id != active.tracks[it].id }
-            if (track != null && (active.tracks[active.index].isPodcast || diverged)) {
-                selectQueueItem(active.tracks, index, 0L, active.entryIds, start = PodcastStart.SELECT)
-                return
-            }
-        }
-        val action = if (delta > 0) "next" else "previous"
-        val targetTrack = active?.tracks?.getOrNull(active.index + delta)
-        val targetEntryId = active?.entryIds?.getOrNull(active.index + delta)
+        val revision = ++queueRevision
         scope.launch {
             outputMutex.withLock {
-                if (mutable.value.queueCleared || mutable.value.activeTarget?.targetKey != target.targetKey) return@withLock
+                val latest = mutable.value
+                if (queueRevision != revision || latest.queueCleared || latest.activeTarget?.targetKey != target.targetKey) return@withLock
+                val sent = latest.activeQueue
+                val active = effectiveActiveQueue(latest)
+                if (active != null && active.index >= 0) {
+                    val index = active.index + delta
+                    val track = active.tracks.getOrNull(index) ?: return@withLock
+                    if (track.isPodcast) {
+                        onPauseLocalPlayback()
+                        playQueueOnTarget(
+                            target = target,
+                            queue = active.copy(index = index),
+                            positionMs = 0L,
+                            start = PodcastStart.SELECT,
+                            stillValid = { queueRevision == revision && mutable.value.activeTarget?.targetKey == target.targetKey },
+                        )
+                        return@withLock
+                    }
+                    val windowEnd = (sent?.windowOffset ?: 0) + (sent?.windowSize ?: 0)
+                    val sentTarget = sent?.tracks?.getOrNull(sent.index + delta)
+                    val diverged = sent == null ||
+                        index !in (sent.windowOffset until windowEnd) ||
+                        sentTarget?.id != track.id ||
+                        sentTarget.isPodcast ||
+                        sent.tracks.size != active.tracks.size ||
+                        active.tracks.indices.any { sent.tracks.getOrNull(it)?.id != active.tracks[it].id }
+                    if (active.tracks[active.index].isPodcast || diverged) {
+                        onPauseLocalPlayback()
+                        playQueueOnTarget(
+                            target = target,
+                            queue = active.copy(index = index),
+                            positionMs = 0L,
+                            start = PodcastStart.SELECT,
+                            stillValid = { queueRevision == revision && mutable.value.activeTarget?.targetKey == target.targetKey },
+                        )
+                        return@withLock
+                    }
+                }
+                val action = if (delta > 0) "next" else "previous"
+                val targetTrack = active?.tracks?.getOrNull(active.index + delta)
+                val targetEntryId = active?.entryIds?.getOrNull(active.index + delta)
                 val pending = PendingManualTransition(targetTrack?.id, targetEntryId)
                 pendingManualTransition = pending
                 try {
@@ -1260,36 +1472,42 @@ class CastCoordinator(
         action: String,
         allowUnavailable: Boolean = false,
         clearBusy: Boolean = true,
-    ): Boolean =
-        when (target) {
-            is ActiveCastTarget.Bridge -> {
-                if (allowUnavailable && mutable.value.isUnavailable(target)) true
-                else dispatchBridgeCommand(
-                    CastCommandRequest(target.device.nodeId, target.device.id, action),
-                    allowUnavailable = allowUnavailable,
-                    clearBusy = clearBusy,
-                ) != BridgeCommandResult.FAILED
-            }
-            is ActiveCastTarget.LocalDlna -> runDirectAction(clearBusy = clearBusy) {
-                when (action) {
-                    "pause" -> dlnaController.pause(target.device)
-                    "resume" -> dlnaController.resume(target.device)
-                    else -> {
-                        val current = mutable.value
-                        val discovered = current.allLocalDevices.firstOrNull { it.normalizedId == target.device.normalizedId }
-                        when {
-                            allowUnavailable && current.isUnavailable(target) -> dlnaController.stop(target.device, offline = true)
-                            allowUnavailable && discovered == null -> try {
-                                dlnaController.stop(target.device, timeoutMs = 2_000L)
-                            } catch (_: DlnaConnectionException) {
-                                dlnaController.stop(target.device, offline = true)
-                            }
-                            else -> dlnaController.stop(discovered ?: target.device)
+    ): Boolean = when (target) {
+        is ActiveCastTarget.Bridge ->
+            sendTransportActionResult(target, action, allowUnavailable, clearBusy) != BridgeCommandResult.FAILED
+        is ActiveCastTarget.LocalDlna -> runDirectAction(clearBusy = clearBusy) {
+            when (action) {
+                "pause" -> dlnaController.pause(target.device)
+                "resume" -> dlnaController.resume(target.device)
+                else -> {
+                    val current = mutable.value
+                    val discovered = current.allLocalDevices.firstOrNull { it.normalizedId == target.device.normalizedId }
+                    when {
+                        allowUnavailable && current.isUnavailable(target) -> dlnaController.stop(target.device, offline = true)
+                        allowUnavailable && discovered == null -> try {
+                            dlnaController.stop(target.device, timeoutMs = 2_000L)
+                        } catch (_: DlnaConnectionException) {
+                            dlnaController.stop(target.device, offline = true)
                         }
+                        else -> dlnaController.stop(discovered ?: target.device)
                     }
                 }
             }
         }
+    }
+
+    private suspend fun sendTransportActionResult(
+        target: ActiveCastTarget.Bridge,
+        action: String,
+        allowUnavailable: Boolean = false,
+        clearBusy: Boolean = true,
+    ): BridgeCommandResult =
+        if (allowUnavailable && mutable.value.isUnavailable(target)) BridgeCommandResult.UNAVAILABLE
+        else dispatchBridgeCommand(
+            CastCommandRequest(target.device.nodeId, target.device.id, action),
+            allowUnavailable = allowUnavailable,
+            clearBusy = clearBusy,
+        )
 
     private suspend fun dispatchBridgeCommand(
         req: CastCommandRequest,
@@ -1316,7 +1534,7 @@ class CastCoordinator(
                 INITIAL_SEEK_WARNINGS.keys.firstOrNull { detail?.contains("\"$it\"") == true }
             } else null
             when {
-                unavailable -> BridgeCommandResult.APPLIED
+                unavailable -> BridgeCommandResult.UNAVAILABLE
                 seekWarning != null -> {
                     val message = AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(seekWarning))
                     if (req.action == "resume") mutable.value.activeTarget?.let { target ->
@@ -1398,6 +1616,7 @@ class CastCoordinator(
         }
         // A device event can supersede the list without confirming playback.
         val keepLiveDevices = startDeviceListEpoch != null && startDeviceListEpoch != deviceListEpoch
+        var consumedExplicitStopKey: String? = null
         mutable.update { cur ->
             val effectiveNodes = if (keepLiveDevices) cur.nodes else snapshot.nodes
             val effectiveDevices = if (keepLiveDevices) cur.bridgeDevices else snapshot.devices
@@ -1421,12 +1640,21 @@ class CastCoordinator(
             val postClearSnapshot = startStateRevision != null && activeKey !in latestTargetStates
             val online = if (cur.errorCode == "device_offline") updated.copy(error = null, errorCode = null) else updated
             val playback = effectiveStates[activeKey]
+            val explicitStopMatched = pendingExplicitStopTargetKey == activeKey &&
+                playback?.state == "stopped" &&
+                playback.stopReason != "ended" &&
+                cur.activeState?.state != "stopped"
+            consumedExplicitStopKey = activeKey.takeIf { explicitStopMatched }
             online.copy(activeTarget = ActiveCastTarget.Bridge(available))
                 .withActivePlayback(
                     playback,
                     postClearSnapshot = postClearSnapshot,
                     manualTransitionMatched = resolveManualTransition(cur, playback),
+                    explicitStop = explicitStopMatched,
                 )
+        }
+        if (consumedExplicitStopKey != null && pendingExplicitStopTargetKey == consumedExplicitStopKey) {
+            pendingExplicitStopTargetKey = null
         }
         maybeAdvanceMixedMusicEnd()
     }
@@ -1437,15 +1665,23 @@ class CastCoordinator(
 
     private fun applyDeviceState(state: CastPlaybackState, errorCode: String) {
         latestTargetStates[state.targetId] = TargetStateRecord(++stateRevision, state, awaitingConfirmation = false)
+        var consumedExplicitStop = false
         mutable.update { cur ->
             val updated = cur.copy(states = cur.states + (state.targetId to state))
             if (cur.activeTarget?.targetKey == state.targetId) {
+                consumedExplicitStop = pendingExplicitStopTargetKey == state.targetId &&
+                    state.state == "stopped" &&
+                    state.stopReason != "ended"
                 updated.withActivePlayback(
                     state,
                     errorCode,
                     manualTransitionMatched = resolveManualTransition(cur, state),
+                    explicitStop = consumedExplicitStop,
                 )
             } else updated
+        }
+        if (consumedExplicitStop && pendingExplicitStopTargetKey == state.targetId) {
+            pendingExplicitStopTargetKey = null
         }
         maybeAdvanceMixedMusicEnd()
     }
