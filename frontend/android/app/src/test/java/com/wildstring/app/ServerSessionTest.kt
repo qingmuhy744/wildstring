@@ -62,7 +62,7 @@ class ServerSessionTest {
             assertFalse(prefs.contains("session_ciphertext")); assertFalse(prefs.contains("server"))
             assertEquals(owner, SessionStore(context).storageScope())
             assertTrue(SessionStore(context).read()!!.contains("legacy-private"))
-        } finally { migrated.invalidate(); cache.clear(); context.cacheDir.deleteRecursively(); context.filesDir.deleteRecursively() }
+        } finally { migrated.invalidate(); cache.clear(); context.cacheDir.deleteCacheTree(); context.filesDir.deleteCacheTree() }
     }
     @Test fun stableStorageTransactionAndSelectionAreAtomic() {
         val context = isolated(); val session = SessionStore(context)
@@ -82,7 +82,7 @@ class ServerSessionTest {
             assertFalse("A file transaction must finish before B can be selected", selected.await(100, java.util.concurrent.TimeUnit.MILLISECONDS))
             release.countDown(); assertEquals(first, transaction.get(3, java.util.concurrent.TimeUnit.SECONDS)); selection.get(3, java.util.concurrent.TimeUnit.SECONDS)
             assertNull(session.withStorageScope(token) { error("A cannot select B's storage") })
-        } finally { release.countDown(); workers.shutdownNow(); session.invalidate(); context.cacheDir.deleteRecursively(); context.filesDir.deleteRecursively() }
+        } finally { release.countDown(); workers.shutdownNow(); session.invalidate(); context.cacheDir.deleteCacheTree(); context.filesDir.deleteCacheTree() }
     }
     @Test fun serverSwitchRetainsIndependentAccountsMetadataAndCompleteOfflineFiles() = runBlocking {
         val context = isolated(); val session = SessionStore(context); val settings = AppSettings(context)
@@ -123,7 +123,7 @@ class ServerSessionTest {
                 assertEquals("卧室", session.servers.value.first { it.id == second }.label); assertTrue(session.hasSession(second))
                 session.removeServer(first); assertTrue(session.hasSession(second)); assertEquals(1, session.servers.value.size)
                 session.removeServer(second); assertNull(session.cacheScope()); assertNull(downloads.file(track.id))
-            } finally { session.invalidate(); client.dispatcher.cancelAll(); client.connectionPool.evictAll(); context.cacheDir.deleteRecursively(); context.filesDir.deleteRecursively() }
+            } finally { session.invalidate(); client.dispatcher.cancelAll(); client.connectionPool.evictAll(); context.cacheDir.deleteCacheTree(); context.filesDir.deleteCacheTree() }
         } }
     }
 
@@ -154,7 +154,7 @@ class ServerSessionTest {
                 assertEquals(listOf(tracks.first().id), OfflineDownloads(context, session, OkHttpClient()).entries.value.map { it.track.id })
             } finally {
                 session.invalidate()
-                context.filesDir.deleteRecursively()
+                context.filesDir.deleteCacheTree()
             }
         }
     }
@@ -184,7 +184,7 @@ class ServerSessionTest {
                 assertEquals("queued", downloads.entries.value.single().state)
             } finally {
                 session.invalidate()
-                context.filesDir.deleteRecursively()
+                context.filesDir.deleteCacheTree()
             }
         }
     }
@@ -215,7 +215,7 @@ class ServerSessionTest {
                 assertEquals(3, server.requestCount)
             } finally {
                 session.invalidate()
-                context.filesDir.deleteRecursively()
+                context.filesDir.deleteCacheTree()
             }
         }
     }

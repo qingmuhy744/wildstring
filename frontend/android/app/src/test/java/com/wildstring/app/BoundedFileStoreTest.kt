@@ -1,8 +1,10 @@
 package com.wildstring.app
 
 import com.wildstring.app.data.BoundedFileStore
+import com.wildstring.app.data.deleteCacheTree
 import com.wildstring.app.data.pruneCacheScopes
 import java.io.File
+import java.nio.file.Files
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -11,6 +13,19 @@ import org.junit.rules.TemporaryFolder
 class BoundedFileStoreTest {
     @get:Rule val temporary = TemporaryFolder()
     private var time = 1_000L
+    @Test fun deleteCacheTreeDoesNotTraverseDirectorySymlinks() {
+        val targetDir = temporary.newFolder()
+        val preserved = File(targetDir, "keep.txt").apply { writeText("keep") }
+        val root = temporary.newFolder()
+        val link = File(root, "linked").toPath()
+        Files.createSymbolicLink(link, targetDir.toPath())
+
+        root.deleteCacheTree()
+
+        assertFalse(root.exists())
+        assertTrue(preserved.exists())
+    }
+
     @Test fun pruningContinuesWhenAnotherCacheRemovesAScopeDuringTraversal() {
         val vanishing = object : File(temporary.newFolder().path) {
             // A second cache removes the directory just after the first directory check.

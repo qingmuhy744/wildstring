@@ -72,7 +72,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     suspend fun clearBookshelfStorage() {
         withContext(Dispatchers.IO) {
             database.books().clearEverything()
-            java.io.File(context.filesDir, "book_cache").deleteRecursively()
+            java.io.File(context.filesDir, "book_cache").deleteCacheTree()
         }
         bookSyncConflict.value = null
     }
@@ -481,7 +481,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
                     database.queue().clear()
                     cache.clear(owner)
                     database.books().clearEverything()
-                    java.io.File(context.filesDir, "book_cache").deleteRecursively()
+                    java.io.File(context.filesDir, "book_cache").deleteCacheTree()
                     bookSyncConflict.value = null
                 }
             }
@@ -731,7 +731,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         settings.bindAccount(session.activeServerId, session.account?.id)
         withContext(Dispatchers.IO) {
             database.books().clearEverything()
-            java.io.File(context.filesDir, "book_cache").deleteRecursively()
+            java.io.File(context.filesDir, "book_cache").deleteCacheTree()
             bookSyncConflict.value = null
             val isolated = client.newBuilder().apply { interceptors().clear(); networkInterceptors().clear() }
                 .cookieJar(CookieJar.NO_COOKIES).retryOnConnectionFailure(false).build()
