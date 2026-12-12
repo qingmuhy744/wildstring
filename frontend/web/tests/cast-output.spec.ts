@@ -6014,4 +6014,384 @@ test.describe('播客投放书签', () => {
       releaseCFail();
     }
   });
+
+  test('R9 P1-01a 自动续播跳过已完播 X 后删除 B 且顺延 C 读进度 403 仍补发唯一 stop', async ({
+    page,
+  }) => {
+    const { trigger, speaker, compact, state } = await openCastFixture(page);
+    const commands: CastCommandPayload[] = [];
+    const reads: string[] = [];
+    const writes: { id: string; event: string; intent: string; position_seconds: number }[] = [];
+    let items = ['radio-6', 'radio-5', 'radio-4', 'radio-3'].map((episode_id) => ({
+      episode_id,
+      origin: 'manual',
+    }));
+    let queueVersion = 1;
+    await page.route('**/api/v1/podcasts/queue', (route) => {
+      if (route.request().method() === 'PUT') {
+        items = route.request().postDataJSON().items;
+        queueVersion += 1;
+      }
+      return route.fulfill({ json: { version: queueVersion, items } });
+    });
+
+    let releaseBAck!: () => void;
+    const gateBAck = new Promise<void>((resolve) => {
+      releaseBAck = resolve;
+    });
+    let bPlayCommands = 0;
+    await page.route('**/api/v1/cast/commands', async (route) => {
+      const command: CastCommandPayload = route.request().postDataJSON();
+      commands.push(command);
+      if (
+        command.action === 'play_queue' &&
+        command.track_ids?.[command.start_index ?? 0] === 'podcast_ep_radio-4' &&
+        ++bPlayCommands === 1
+      ) {
+        await gateBAck;
+      }
+      await route.fulfill({ json: { ok: true, command_id: commands.length } }).catch(() => {});
+    });
+
+    await login(page);
+    await podcastCatalog(page);
+    await page.getByRole('button', { name: '▶ 播放待播 (4)', exact: true }).click();
+    await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
+    await compact.getByRole('button', { name: '暂停', exact: true }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const key = Object.keys(localStorage).find(
+            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
+          );
+          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
+          return !!rec && !rec.permission_pending && !rec.dirty;
+        }),
+      )
+      .toBe(true);
+
+    const bookmark = (id: string, position: number, completed = false) => ({
+      episode_id: id,
+      version: 12,
+      session_id: 'other-session',
+      device_id: 'other',
+      sequence: 1,
+      position_seconds: position,
+      duration_seconds: 1800,
+      completed,
+    });
+    const remote = new Map([
+      ['radio-6', bookmark('radio-6', 1200)],
+      ['radio-5', bookmark('radio-5', 1800, true)],
+      ['radio-4', bookmark('radio-4', 900)],
+      ['radio-3', bookmark('radio-3', 300)],
+    ]);
+    await page.route('**/api/v1/podcasts/episodes/*/progress', (route) => {
+      const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+      const current = remote.get(id) ?? bookmark(id, 0);
+      if (route.request().method() === 'GET') {
+        reads.push(id);
+        if (id === 'radio-3') {
+          return route.fulfill({ status: 403, json: { detail: 'forbidden' } });
+        }
+        return route.fulfill({ json: current });
+      }
+      const body = route.request().postDataJSON();
+      writes.push({ id, ...body });
+      const saved = {
+        ...current,
+        ...body,
+        version: current.version + 1,
+        completed: body.event === 'ended',
+      };
+      remote.set(id, saved);
+      return route.fulfill({ json: saved });
+    });
+
+    try {
+      await trigger.click();
+      await speaker.click();
+      await page.keyboard.press('Escape');
+      await expect
+        .poll(() => commands[0])
+        .toMatchObject({ action: 'play_queue', start_index: 0, position_ms: 1200000 });
+      await sendCastState(page, {
+        ...state,
+        state: 'playing',
+        track_id: 'podcast_ep_radio-6',
+        queue_index: 0,
+        duration_ms: 1800000,
+        position_ms: 1200000,
+      });
+      await expect
+        .poll(() => writes.at(-1))
+        .toMatchObject({ id: 'radio-6', event: 'play', position_seconds: 1200 });
+
+      await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+      const row4 = page.locator('.podcast-episode-row').filter({ hasText: '第 4 集' });
+      await expect(row4.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+
+      await sendCastState(page, {
+        ...state,
+        state: 'stopped',
+        stop_reason: 'ended',
+        track_id: 'podcast_ep_radio-6',
+        queue_index: null,
+        duration_ms: 1800000,
+        position_ms: 1800000,
+      });
+      await expect
+        .poll(() => writes.at(-1))
+        .toMatchObject({ id: 'radio-6', event: 'ended', position_seconds: 1800 });
+      await expect.poll(() => bPlayCommands).toBe(1);
+      expect(reads.includes('radio-5')).toBe(true);
+      expect(commands[1]?.action).toBe('play_queue');
+      expect(commands[1]?.track_ids?.[commands[1].start_index ?? 0]).toBe('podcast_ep_radio-4');
+      expect(commands[1]?.position_ms).toBe(900000);
+      expect(
+        commands.some(
+          (c) =>
+            c.action === 'play_queue' && c.track_ids?.[c.start_index ?? 0] === 'podcast_ep_radio-5',
+        ),
+      ).toBe(false);
+
+      await row4.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+      await expect(row4.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
+
+      releaseBAck();
+      await expect.poll(() => reads.includes('radio-3')).toBe(true);
+      await expect(compact.getByRole('alert')).toBeVisible();
+      await expect.poll(() => commands.filter((c) => c.action === 'stop').length).toBe(1);
+      expect(commands).toHaveLength(3);
+      expect(
+        commands.some(
+          (c) =>
+            c.action === 'play_queue' && c.track_ids?.[c.start_index ?? 0] === 'podcast_ep_radio-3',
+        ),
+      ).toBe(false);
+
+      await sendCastState(page, {
+        ...state,
+        state: 'playing',
+        track_id: 'podcast_ep_radio-4',
+        queue_index: 0,
+        duration_ms: 1800000,
+        position_ms: 910000,
+      });
+      await sendCastState(page, {
+        ...state,
+        state: 'playing',
+        track_id: 'podcast_ep_radio-3',
+        queue_index: 0,
+        duration_ms: 1800000,
+        position_ms: 310000,
+      });
+      await page.waitForTimeout(80);
+      expect(
+        writes.some((w) => w.id === 'radio-5' || w.id === 'radio-4' || w.id === 'radio-3'),
+      ).toBe(false);
+      const hasSessionKey = await page.evaluate(() =>
+        Object.keys(localStorage).some(
+          (k) =>
+            k.startsWith('wildstring:podcast-progress:') &&
+            (k.endsWith(':radio-5') || k.endsWith(':radio-4') || k.endsWith(':radio-3')),
+        ),
+      );
+      expect(hasSessionKey).toBe(false);
+      expect(commands.filter((c) => c.action === 'stop')).toHaveLength(1);
+    } finally {
+      releaseBAck();
+    }
+  });
+
+  test('R9 P1-01b 自动续播跳过已完播 X 后删除 B 且顺延 C 发令 404 track_not_found 仍补发唯一 stop', async ({
+    page,
+  }) => {
+    const { trigger, speaker, compact, state } = await openCastFixture(page);
+    const commands: CastCommandPayload[] = [];
+    const reads: string[] = [];
+    const writes: { id: string; event: string; intent: string; position_seconds: number }[] = [];
+    let items = ['radio-6', 'radio-5', 'radio-4', 'radio-3'].map((episode_id) => ({
+      episode_id,
+      origin: 'manual',
+    }));
+    let queueVersion = 1;
+    await page.route('**/api/v1/podcasts/queue', (route) => {
+      if (route.request().method() === 'PUT') {
+        items = route.request().postDataJSON().items;
+        queueVersion += 1;
+      }
+      return route.fulfill({ json: { version: queueVersion, items } });
+    });
+
+    let releaseBAck!: () => void;
+    const gateBAck = new Promise<void>((resolve) => {
+      releaseBAck = resolve;
+    });
+    let bPlayCommands = 0;
+    let cPlayCommands = 0;
+    await page.route('**/api/v1/cast/commands', async (route) => {
+      const command: CastCommandPayload = route.request().postDataJSON();
+      commands.push(command);
+      if (
+        command.action === 'play_queue' &&
+        command.track_ids?.[command.start_index ?? 0] === 'podcast_ep_radio-4' &&
+        ++bPlayCommands === 1
+      ) {
+        await gateBAck;
+      }
+      if (
+        command.action === 'play_queue' &&
+        command.track_ids?.[command.start_index ?? 0] === 'podcast_ep_radio-3' &&
+        ++cPlayCommands === 1
+      ) {
+        await route.fulfill({ status: 404, json: { detail: 'track_not_found' } }).catch(() => {});
+        return;
+      }
+      await route.fulfill({ json: { ok: true, command_id: commands.length } }).catch(() => {});
+    });
+
+    await login(page);
+    await podcastCatalog(page);
+    await page.getByRole('button', { name: '▶ 播放待播 (4)', exact: true }).click();
+    await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
+    await compact.getByRole('button', { name: '暂停', exact: true }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const key = Object.keys(localStorage).find(
+            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
+          );
+          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
+          return !!rec && !rec.permission_pending && !rec.dirty;
+        }),
+      )
+      .toBe(true);
+
+    const bookmark = (id: string, position: number, completed = false) => ({
+      episode_id: id,
+      version: 12,
+      session_id: 'other-session',
+      device_id: 'other',
+      sequence: 1,
+      position_seconds: position,
+      duration_seconds: 1800,
+      completed,
+    });
+    const remote = new Map([
+      ['radio-6', bookmark('radio-6', 1200)],
+      ['radio-5', bookmark('radio-5', 1800, true)],
+      ['radio-4', bookmark('radio-4', 900)],
+      ['radio-3', bookmark('radio-3', 300)],
+    ]);
+    await page.route('**/api/v1/podcasts/episodes/*/progress', (route) => {
+      const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+      const current = remote.get(id) ?? bookmark(id, 0);
+      if (route.request().method() === 'GET') {
+        reads.push(id);
+        return route.fulfill({ json: current });
+      }
+      const body = route.request().postDataJSON();
+      writes.push({ id, ...body });
+      const saved = {
+        ...current,
+        ...body,
+        version: current.version + 1,
+        completed: body.event === 'ended',
+      };
+      remote.set(id, saved);
+      return route.fulfill({ json: saved });
+    });
+
+    try {
+      await trigger.click();
+      await speaker.click();
+      await page.keyboard.press('Escape');
+      await expect
+        .poll(() => commands[0])
+        .toMatchObject({ action: 'play_queue', start_index: 0, position_ms: 1200000 });
+      await sendCastState(page, {
+        ...state,
+        state: 'playing',
+        track_id: 'podcast_ep_radio-6',
+        queue_index: 0,
+        duration_ms: 1800000,
+        position_ms: 1200000,
+      });
+      await expect
+        .poll(() => writes.at(-1))
+        .toMatchObject({ id: 'radio-6', event: 'play', position_seconds: 1200 });
+
+      await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+      const row4 = page.locator('.podcast-episode-row').filter({ hasText: '第 4 集' });
+      await expect(row4.getByRole('button', { name: '✓ 已待播', exact: true })).toBeVisible();
+
+      await sendCastState(page, {
+        ...state,
+        state: 'stopped',
+        stop_reason: 'ended',
+        track_id: 'podcast_ep_radio-6',
+        queue_index: null,
+        duration_ms: 1800000,
+        position_ms: 1800000,
+      });
+      await expect
+        .poll(() => writes.at(-1))
+        .toMatchObject({ id: 'radio-6', event: 'ended', position_seconds: 1800 });
+      await expect.poll(() => bPlayCommands).toBe(1);
+      expect(reads.includes('radio-5')).toBe(true);
+      expect(commands[1]?.action).toBe('play_queue');
+      expect(commands[1]?.track_ids?.[commands[1].start_index ?? 0]).toBe('podcast_ep_radio-4');
+      expect(commands[1]?.position_ms).toBe(900000);
+      expect(
+        commands.some(
+          (c) =>
+            c.action === 'play_queue' && c.track_ids?.[c.start_index ?? 0] === 'podcast_ep_radio-5',
+        ),
+      ).toBe(false);
+
+      await row4.getByRole('button', { name: '✓ 已待播', exact: true }).click();
+      await expect(row4.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
+
+      releaseBAck();
+      await expect.poll(() => cPlayCommands).toBe(1);
+      expect(commands[2]?.action).toBe('play_queue');
+      expect(commands[2]?.track_ids?.[commands[2].start_index ?? 0]).toBe('podcast_ep_radio-3');
+      expect(commands[2]?.position_ms).toBe(300000);
+      await expect.poll(() => commands.filter((c) => c.action === 'stop').length).toBe(1);
+      expect(commands).toHaveLength(4);
+
+      await sendCastState(page, {
+        ...state,
+        state: 'playing',
+        track_id: 'podcast_ep_radio-4',
+        queue_index: 0,
+        duration_ms: 1800000,
+        position_ms: 910000,
+      });
+      await sendCastState(page, {
+        ...state,
+        state: 'playing',
+        track_id: 'podcast_ep_radio-3',
+        queue_index: 0,
+        duration_ms: 1800000,
+        position_ms: 310000,
+      });
+      await page.waitForTimeout(80);
+      expect(
+        writes.some((w) => w.id === 'radio-5' || w.id === 'radio-4' || w.id === 'radio-3'),
+      ).toBe(false);
+      const hasSessionKey = await page.evaluate(() =>
+        Object.keys(localStorage).some(
+          (k) =>
+            k.startsWith('wildstring:podcast-progress:') &&
+            (k.endsWith(':radio-5') || k.endsWith(':radio-4') || k.endsWith(':radio-3')),
+        ),
+      );
+      expect(hasSessionKey).toBe(false);
+      expect(commands.filter((c) => c.action === 'stop')).toHaveLength(1);
+    } finally {
+      releaseBAck();
+    }
+  });
 });
