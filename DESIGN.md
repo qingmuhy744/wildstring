@@ -179,6 +179,13 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 - **Safe areas**: native bottom bars, mini players and sheets respect system insets; content never sits under the status bar, home indicator or gesture area.
 - **Native tokens** use the same names and values as §3 (the Android `Appearance` colours mirror them); a value changes in `DESIGN.md` first, then in each client.
 
+#### 专辑详情、目录与阅读
+
+- Web 专辑头部桌面封面 120×120px、Serif 标题 28px，窄窗为 80×80px、24px，取消 34px 标题。曲数并入副标题，删除重复的 `.collection-stat`。下方按「年份 · 厂牌 · 流派」排一行，缺项连分隔符省略，`tags` 不铺第二排胶囊。简介最大宽 760px，默认两行，仅溢出时提供可访问的展开与收起，无简介零留白。
+- Android Phone 复用顶栏标题配 88dp 封面。Pad 用 120dp 封面与 26sp Serif 标题，顶栏只留导航和操作。元信息与简介沿用相同层级。
+- 音乐目录 `ALPHABET_RAIL_WIDTH = 28dp`、`gap = 4dp`，去掉左竖线，与 16dp 网格左缘协调。索引从排序区下方开始，拖动热区按 §5.2 向空白处扩展，不盖住卡片或排序按钮。
+- 书架搜索与上传等高 56dp，Phone 上传用 56×56dp 图标按钮。紧凑筛选单行横滚。阅读器安全区内 `contentTopInset = 56dp + 16dp`，章节底栏等宽三栏，中栏保持居中，长标题截断。
+
 ### 5.4 Boundary State Patterns
 
 | State | Pattern |
@@ -190,6 +197,14 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 | Offline / AI unavailable | Basic browsing and playback continue; only the affected feature shows the Error pattern. |
 
 ### 5.5 Motion Continuity
+
+#### 微交互与动效心法（Motion & Interaction Craft）
+
+- 先判断能否被手势打断。可打断用 spring，从当前速度和位置接续。其余入场与退场用 ease-out，退场比入场快约 20%，同屏位移用 ease-in-out。常规动效 150–250ms，以上沿为限。高频操作优先即时反馈，保留已有明确指定的播放器时序。
+- 按钮 `:active` 微按压，不移位或缩小命中区。浮层由触发点附近以 `scale(0.95–0.96)` 配合透明度展开。Web 遵守 §7，减少动态效果时直接到终态。React 进度条局部订阅，歌词仅更新高亮变化行，逐帧值不驱动页面或列表重渲染。
+- Android 启用 Material 3 `MotionScheme.expressive()`，Spatial 物理弹簧控制几何，Effects 控制透明度等有界属性。同组几何共用进度，弹簧收敛即静止。用 `SharedTransitionLayout` 在 MiniPlayer 与全屏播放器间连续展开封面与标题，保持 `WildStringApp` 的 `catalogContent` 组合槽固定，返回时保留列表位置。
+- 仅 Cover 皮肤在 Android 13+ 用 AGSL `RuntimeShader` 从封面采样低饱和暖调慢流背景。暂停、后台或减少动态效果立即停止帧驱动，Android 12 及以下回退静态模糊。Vinyl 与 Cassette 禁用此效果。逐帧验收转场时冻结背景，另验停止条件。
+
 
 A transition reads as one movement only if every element that takes part in it, and the layout around them, changes continuously from the first frame to the last. A screenshot or a before/after comparison cannot show a second jump, so this is verified frame by frame.
 
