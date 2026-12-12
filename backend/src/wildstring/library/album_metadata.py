@@ -66,18 +66,22 @@ def check(connection, library_id, album_id, expected_version):
     return current
 
 
-def save(connection, library_id, album_id, description, expected_version=None):
-    if not connection.in_transaction:
-        connection.execute("BEGIN IMMEDIATE")
-    current = check(connection, library_id, album_id, expected_version)
-    description = normalize_description(description)
-    version = current["version"] + 1
+def _upsert(connection, library_id, album_id, description, version):
     connection.execute(
         """INSERT INTO album_metadata(library_id,album_id,description,version,updated_at)
            VALUES (?,?,?,?,?) ON CONFLICT(library_id,album_id) DO UPDATE SET
            description=excluded.description,version=excluded.version,updated_at=excluded.updated_at""",
         (library_id, album_id, description, version, datetime.now(UTC).isoformat()),
     )
+
+
+def save(connection, library_id, album_id, description, expected_version=None):
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    current = check(connection, library_id, album_id, expected_version)
+    description = normalize_description(description)
+    version = current["version"] + 1
+    _upsert(connection, library_id, album_id, description, version)
     return {"description": description, "version": version}
 
 
@@ -90,22 +94,15 @@ def transfer(connection, library_id, old_album_id, new_album_id):
     target = read(connection, library_id, new_album_id)
     if target["description"]:
         return False
-    if target["version"]:
-        connection.execute(
-            "DELETE FROM album_metadata WHERE library_id=? AND album_id=?",
-            (library_id, new_album_id),
-        )
-    connection.execute(
-        """UPDATE album_metadata SET album_id=?,version=?,updated_at=?
-           WHERE library_id=? AND album_id=?""",
-        (
-            new_album_id,
-            max(source["version"], target["version"] + 1),
-            datetime.now(UTC).isoformat(),
-            library_id,
-            old_album_id,
-        ),
+    _upsert(
+        connection,
+        library_id,
+        new_album_id,
+        source["description"],
+        max(source["version"], target["version"] + 1),
     )
+    # Old drafts must stay stale even if a later scan recreates this album ID.
+    _upsert(connection, library_id, old_album_id, "", source["version"] + 1)
     return True
 
 
