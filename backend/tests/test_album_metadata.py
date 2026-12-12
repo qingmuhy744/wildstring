@@ -400,3 +400,168 @@ def test_renamed_album_recreated_with_old_drafts(settings, authenticated_client,
         assert (managed["description"], managed["album_metadata_version"]) == ("", 2)
         final = detail(api, aid)
         assert (final["description"], final["metadata_version"]) == ("human edit", 3)
+
+
+@pytest.mark.parametrize("rename_via", ["album_edit", "track_edit", "rescan"])
+def test_version_zero_album_rename_watermarks_old_id_and_blocks_stale_draft(
+    settings, authenticated_client, rename_via
+):
+    from test_mcp_music import BASE, create_token, result
+
+    original = music(settings, "first/song.flac", ["Singer"], ["Band"])
+    scan_library(settings)
+    with authenticated_client(settings) as api:
+        aid = albums(api)["共同专辑"]["id"]
+        library_id = detail(api, aid)["library_id"]
+        token = create_token(api, ["drafts:write", "drafts:apply"])
+        draft = result(
+            api,
+            token,
+            "create_draft",
+            {
+                "kind": "album_metadata",
+                "title": "Add note to v0 album",
+                "payload": {
+                    "album_id": aid,
+                    "metadata_version": 0,
+                    "description": "stale v0 note",
+                },
+            },
+        )
+        with Database(settings.data_dir).connect() as db:
+            assert (
+                db.execute(
+                    "SELECT 1 FROM album_metadata WHERE library_id=? AND album_id=?",
+                    (library_id, aid),
+                ).fetchone()
+                is None
+            )
+
+        if rename_via == "album_edit":
+            renamed = edit(api, aid, overrides={"album": "Renamed"}).json()["album_id"]
+        elif rename_via == "track_edit":
+            track = api.get("/api/v1/tracks").json()["items"][0]
+            res = api.put(
+                f"/api/v1/manage/tracks/{track['id']}/metadata",
+                headers=HEADERS,
+                json={"version": 1, "overrides": {"album": "Renamed"}},
+            )
+            assert res.is_success, res.text
+            renamed = albums(api)["Renamed"]["id"]
+        else:
+            tags = FLAC(original)
+            tags["album"] = "Renamed"
+            tags.save()
+            scan_library(settings, full=True)
+            renamed = albums(api)["Renamed"]["id"]
+
+        assert renamed != aid
+        assert (detail(api, renamed)["description"], detail(api, renamed)["metadata_version"]) == (
+            "",
+            0,
+        )
+        with Database(settings.data_dir).connect() as db:
+            assert (
+                db.execute(
+                    "SELECT 1 FROM album_metadata WHERE library_id=? AND album_id=?",
+                    (library_id, renamed),
+                ).fetchone()
+                is None
+            )
+            assert album_metadata.read(db, library_id, aid) == {"description": "", "version": 1}
+
+        recreated_dir = settings.library_dir / "recreated"
+        recreated_dir.mkdir()
+        music(settings, "recreated/song.flac", ["Singer"], ["Band"])
+        scan_library(settings)
+
+        recreated = detail(api, aid)
+        assert (recreated["description"], recreated["metadata_version"]) == ("", 1)
+
+        stale = api.post(
+            BASE + f"/drafts/{draft['id']}/accept",
+            headers=HEADERS,
+            json={
+                "version": draft["version"],
+                "preview_digest": draft["preview_digest"],
+                "idempotency_key": draft["id"],
+            },
+        )
+        assert (
+            stale.status_code == 409 and stale.json()["detail"] == "album_metadata_version_conflict"
+        )
+        with Database(settings.data_dir).connect() as db:
+            assert album_metadata.read(db, library_id, aid) == {"description": "", "version": 1}
+
+
+def test_version_zero_album_merge_and_clear_on_rename_watermarks(settings, authenticated_client):
+    music(settings, "target/song.flac", ["Singer"], ["Band"], album="Keep")
+    music(settings, "source/song.flac", ["Singer"], ["Band"], album="Empty")
+    scan_library(settings)
+    with authenticated_client(settings) as api:
+        items = albums(api)
+        target_id = items["Keep"]["id"]
+        source_id = items["Empty"]["id"]
+        library_id = detail(api, target_id)["library_id"]
+        assert edit(api, target_id, album_description="kept target").is_success
+
+        # Merging a v0 album into a non-empty target watermarks source without touching target.
+        merged = edit(api, source_id, overrides={"album": "Keep"})
+        assert merged.is_success, merged.text
+        assert detail(api, target_id)["description"] == "kept target"
+        assert detail(api, target_id)["metadata_version"] == 1
+        with Database(settings.data_dir).connect() as db:
+            assert album_metadata.read(db, library_id, source_id) == {
+                "description": "",
+                "version": 1,
+            }
+
+        # Clearing description during a whole-album rename into a fresh album succeeds cleanly.
+        music(settings, "clearable/song.flac", ["Singer"], ["Band"], album="ClearMe")
+        scan_library(settings)
+        clear_id = albums(api)["ClearMe"]["id"]
+        assert edit(api, clear_id, album_description="old note").is_success
+        cleared = edit(
+            api,
+            clear_id,
+            album_description="",
+            album_metadata_version=1,
+            overrides={"album": "FreshBlank"},
+        )
+        assert cleared.is_success, cleared.text
+        fresh_id = cleared.json()["album_id"]
+        assert (
+            detail(api, fresh_id)["description"],
+            detail(api, fresh_id)["metadata_version"],
+        ) == (
+            "",
+            0,
+        )
+        with Database(settings.data_dir).connect() as db:
+            assert (
+                db.execute(
+                    "SELECT 1 FROM album_metadata WHERE library_id=? AND album_id=?",
+                    (library_id, fresh_id),
+                ).fetchone()
+                is None
+            )
+            assert album_metadata.read(db, library_id, clear_id) == {
+                "description": "",
+                "version": 3,
+            }
+
+        # Clearing description while merging into a non-empty target still conflicts cleanly.
+        music(settings, "conflict/song.flac", ["Singer"], ["Band"], album="ConflictSrc")
+        scan_library(settings)
+        conflict_id = albums(api)["ConflictSrc"]["id"]
+        assert edit(api, conflict_id, album_description="will conflict").is_success
+        res = edit(
+            api,
+            conflict_id,
+            album_description="",
+            album_metadata_version=1,
+            overrides={"album": "Keep"},
+        )
+        assert res.status_code == 409 and res.json()["detail"] == "album_metadata_version_conflict"
+        assert detail(api, conflict_id)["description"] == "will conflict"
+        assert detail(api, target_id)["description"] == "kept target"

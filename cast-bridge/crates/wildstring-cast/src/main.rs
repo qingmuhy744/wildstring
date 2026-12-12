@@ -1145,10 +1145,10 @@ async fn cmd_play_url_airplay(
             _ = tokio::time::sleep(Duration::from_secs(1)) => {
                 if let Some(st) = sender.status(&target_dev.id).await {
                     println!(
-                        "  state={:?} pos_ms={} duration_ms={:?} eof={}",
-                        st.state, st.position_ms, st.duration_ms, st.eof_reached
+                        "  state={:?} pos_ms={} duration_ms={:?} eof={} error={:?}",
+                        st.state, st.position_ms, st.duration_ms, st.eof_reached, st.error
                     );
-                    if st.eof_reached {
+                    if st.eof_reached || st.error.is_some() {
                         break;
                     }
                 }

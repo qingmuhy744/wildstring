@@ -893,14 +893,15 @@ class Management:
             if set(requested) - set(available):
                 raise HTTPException(409, "album_membership_changed")
             library_id = self.repository.library_id()
+            saved_description = None
             if body.album_description is not None:
-                album_metadata.save(
+                saved_description = album_metadata.save(
                     connection,
                     library_id,
                     body.album_id,
                     body.album_description,
                     body.album_metadata_version,
-                )
+                )["description"]
             origins = {}
             updates = requested if body.overrides.model_fields_set else {}
             for track_id, version_number in updates.items():
@@ -914,8 +915,6 @@ class Management:
                     origins=origins,
                 )
             moved = album_metadata.finish_moves(connection, library_id, origins)
-            if body.album_description is not None and origins and not moved:
-                raise HTTPException(409, "album_metadata_version_conflict")
             album_ids = [
                 row["album_id"]
                 for row in connection.execute(
@@ -925,6 +924,16 @@ class Management:
                     (json.dumps(list(requested)),),
                 )
             ]
+            if body.album_description is not None and origins and not moved:
+                safe_clear = (
+                    saved_description == ""
+                    and len(album_ids) == 1
+                    and album_ids[0] != body.album_id
+                    and not album_metadata.available(connection, library_id, body.album_id)
+                    and not album_metadata.read(connection, library_id, album_ids[0])["description"]
+                )
+                if not safe_clear:
+                    raise HTTPException(409, "album_metadata_version_conflict")
             destination_track_count = None
             destination_membership = None
             if len(album_ids) == 1:

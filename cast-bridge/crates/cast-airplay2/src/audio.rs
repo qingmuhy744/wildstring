@@ -4,7 +4,7 @@ use std::io::Cursor;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -31,6 +31,13 @@ pub const RTP_PAYLOAD_RETRANSMIT_REQUEST: u8 = 85;
 pub const RTP_PAYLOAD_RETRANSMIT_RESPONSE: u8 = 86;
 pub const RTP_PAYLOAD_PTP_SYNC: u8 = 87;
 const PACKET_HISTORY_SIZE: usize = 512;
+const MAX_CONSECUTIVE_DECODE_ERRORS: usize = 32;
+
+enum DecodeMessage {
+    Frames(Vec<i16>),
+    Eof,
+    Error(String),
+}
 
 #[derive(Debug, Clone)]
 pub enum AudioSource {
@@ -176,10 +183,28 @@ pub fn decode_and_resample_to_alac_frames(
         Arc::new(AtomicBool::new(false)),
     )?;
     let mut packets = Vec::new();
-    while let Ok(samples) = frame_rx.recv() {
-        packets.push(encode_alac_packet(&mut encoder, &samples));
+    let mut saw_eof = false;
+    while let Ok(msg) = frame_rx.recv() {
+        match msg {
+            DecodeMessage::Frames(samples) => {
+                packets.push(encode_alac_packet(&mut encoder, &samples));
+            }
+            DecodeMessage::Eof => {
+                saw_eof = true;
+                break;
+            }
+            DecodeMessage::Error(err) => {
+                let _ = handle.join();
+                return Err(AirPlayError::Audio(err));
+            }
+        }
     }
     let _ = handle.join();
+    if !saw_eof {
+        return Err(AirPlayError::Audio(
+            "audio decoder terminated unexpectedly".into(),
+        ));
+    }
     Ok((duration_ms, packets))
 }
 
@@ -187,6 +212,7 @@ pub struct DecoupledAudioPipeline {
     stop_flag: Arc<AtomicBool>,
     pause_flag: Arc<AtomicBool>,
     eof_flag: Arc<AtomicBool>,
+    error: Arc<Mutex<Option<String>>>,
     position_ms: Arc<AtomicU64>,
     duration_ms: Option<u64>,
     packets_sent: Arc<AtomicU64>,
@@ -209,15 +235,44 @@ impl DecoupledAudioPipeline {
         offset_rx: watch::Receiver<i64>,
         ptp_clock_id: [u8; 8],
     ) -> Result<Self, AirPlayError> {
+        let (mss, hint) = open_media_source(&source, mime_type.as_deref())?;
+        Self::start_from_stream(
+            mss,
+            hint,
+            start_position_ms,
+            data_dest,
+            control_dest,
+            control_socket,
+            stream_key,
+            latency_min,
+            offset_rx,
+            ptp_clock_id,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_from_stream(
+        mss: MediaSourceStream,
+        hint: Hint,
+        start_position_ms: u64,
+        data_dest: SocketAddr,
+        control_dest: SocketAddr,
+        control_socket: UdpSocket,
+        stream_key: [u8; 32],
+        latency_min: u32,
+        offset_rx: watch::Receiver<i64>,
+        ptp_clock_id: [u8; 8],
+    ) -> Result<Self, AirPlayError> {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let pause_flag = Arc::new(AtomicBool::new(false));
         let eof_flag = Arc::new(AtomicBool::new(false));
+        let error = Arc::new(Mutex::new(None));
         let position_ms = Arc::new(AtomicU64::new(start_position_ms));
         let packets_sent = Arc::new(AtomicU64::new(0));
         let max_encode_us = Arc::new(AtomicU64::new(0));
 
         let (duration_ms, frame_rx, decode_handle) =
-            spawn_decode_worker(source, mime_type, start_position_ms, Arc::clone(&stop_flag))?;
+            spawn_decode_worker_from_stream(mss, hint, start_position_ms, Arc::clone(&stop_flag))?;
 
         let data_socket = UdpSocket::bind(("0.0.0.0", 0))?;
         let _ = control_socket.set_read_timeout(Some(Duration::from_millis(2)));
@@ -225,6 +280,7 @@ impl DecoupledAudioPipeline {
         let p_stop = Arc::clone(&stop_flag);
         let p_pause = Arc::clone(&pause_flag);
         let p_eof = Arc::clone(&eof_flag);
+        let p_error = Arc::clone(&error);
         let p_pos = Arc::clone(&position_ms);
         let p_sent = Arc::clone(&packets_sent);
         let p_max_enc = Arc::clone(&max_encode_us);
@@ -246,6 +302,7 @@ impl DecoupledAudioPipeline {
                     p_stop,
                     p_pause,
                     p_eof,
+                    p_error,
                     p_pos,
                     p_sent,
                     p_max_enc,
@@ -256,6 +313,7 @@ impl DecoupledAudioPipeline {
             stop_flag,
             pause_flag,
             eof_flag,
+            error,
             position_ms,
             duration_ms,
             packets_sent,
@@ -275,6 +333,10 @@ impl DecoupledAudioPipeline {
 
     pub fn eof_reached(&self) -> bool {
         self.eof_flag.load(Ordering::Acquire)
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.error.lock().ok().and_then(|slot| slot.clone())
     }
 
     pub fn position_ms(&self) -> u64 {
@@ -335,7 +397,7 @@ fn encode_alac_packet(encoder: &mut AlacEncoder, stereo_samples: &[i16]) -> Vec<
 
 #[allow(clippy::too_many_arguments)]
 fn run_rtp_pacing_loop(
-    frame_rx: mpsc::Receiver<Vec<i16>>,
+    frame_rx: mpsc::Receiver<DecodeMessage>,
     data_socket: UdpSocket,
     data_dest: SocketAddr,
     control_socket: UdpSocket,
@@ -348,6 +410,7 @@ fn run_rtp_pacing_loop(
     stop_flag: Arc<AtomicBool>,
     pause_flag: Arc<AtomicBool>,
     eof_flag: Arc<AtomicBool>,
+    error_slot: Arc<Mutex<Option<String>>>,
     position_ms: Arc<AtomicU64>,
     packets_sent: Arc<AtomicU64>,
     max_encode_us: Arc<AtomicU64>,
@@ -389,9 +452,25 @@ fn run_rtp_pacing_loop(
         );
 
         let samples = match frame_rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(s) => s,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Ok(DecodeMessage::Frames(s)) => s,
+            Ok(DecodeMessage::Eof) => {
                 eof_flag.store(true, Ordering::Release);
+                break;
+            }
+            Ok(DecodeMessage::Error(err)) => {
+                if let Ok(mut slot) = error_slot.lock() {
+                    *slot = Some(err);
+                }
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if !stop_flag.load(Ordering::Acquire) {
+                    if let Ok(mut slot) = error_slot.lock() {
+                        if slot.is_none() {
+                            *slot = Some("audio decoder terminated unexpectedly".into());
+                        }
+                    }
+                }
                 break;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -506,7 +585,7 @@ fn poll_retransmit(
     }
 }
 
-type FrameChannelResult = (Option<u64>, mpsc::Receiver<Vec<i16>>, JoinHandle<()>);
+type FrameChannelResult = (Option<u64>, mpsc::Receiver<DecodeMessage>, JoinHandle<()>);
 
 fn spawn_decode_worker(
     source: AudioSource,
@@ -515,6 +594,15 @@ fn spawn_decode_worker(
     stop_flag: Arc<AtomicBool>,
 ) -> Result<FrameChannelResult, AirPlayError> {
     let (mss, hint) = open_media_source(&source, mime_type.as_deref())?;
+    spawn_decode_worker_from_stream(mss, hint, start_position_ms, stop_flag)
+}
+
+fn spawn_decode_worker_from_stream(
+    mss: MediaSourceStream,
+    hint: Hint,
+    start_position_ms: u64,
+    stop_flag: Arc<AtomicBool>,
+) -> Result<FrameChannelResult, AirPlayError> {
     let mut probed = symphonia::default::get_probe()
         .format(
             &hint,
@@ -556,12 +644,15 @@ fn spawn_decode_worker(
         0usize
     };
 
-    let (tx, rx) = mpsc::sync_channel::<Vec<i16>>(256);
+    let (tx, rx) = mpsc::sync_channel::<DecodeMessage>(256);
     let handle = thread::Builder::new()
         .name("airplay2-decode".into())
         .spawn(move || {
             let mut resampler = CubicStereoResampler::new(src_rate, TARGET_SAMPLE_RATE);
             let mut out_chunk = Vec::with_capacity(FRAMES_PER_PACKET as usize * 2);
+            let mut decode_error: Option<String> = None;
+            let mut consecutive_decode_errors: usize = 0;
+            let mut channel_closed = false;
 
             loop {
                 if stop_flag.load(Ordering::Acquire) {
@@ -570,7 +661,8 @@ fn spawn_decode_worker(
                 let packet = match probed.format.next_packet() {
                     Ok(pkt) => pkt,
                     Err(SymphoniaError::IoError(err))
-                        if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+                        if err.kind() == std::io::ErrorKind::UnexpectedEof
+                            && err.to_string() == "end of stream" =>
                     {
                         break;
                     }
@@ -578,15 +670,31 @@ fn spawn_decode_worker(
                         decoder.reset();
                         continue;
                     }
-                    Err(_) => break,
+                    Err(err) => {
+                        decode_error = Some(format!("audio container read failed: {err}"));
+                        break;
+                    }
                 };
                 if packet.track_id() != track_id {
                     continue;
                 }
                 let decoded = match decoder.decode(&packet) {
-                    Ok(buf) => buf,
-                    Err(SymphoniaError::DecodeError(_)) => continue,
-                    Err(_) => break,
+                    Ok(buf) => {
+                        consecutive_decode_errors = 0;
+                        buf
+                    }
+                    Err(SymphoniaError::DecodeError(err)) => {
+                        consecutive_decode_errors += 1;
+                        if consecutive_decode_errors >= MAX_CONSECUTIVE_DECODE_ERRORS {
+                            decode_error = Some(format!("audio decode failed: {err}"));
+                            break;
+                        }
+                        continue;
+                    }
+                    Err(err) => {
+                        decode_error = Some(format!("audio decode failed: {err}"));
+                        break;
+                    }
                 };
 
                 let stereo_frames = audio_buf_to_stereo_f32(decoded);
@@ -603,37 +711,56 @@ fn spawn_decode_worker(
                             &mut out_chunk,
                             Vec::with_capacity(FRAMES_PER_PACKET as usize * 2),
                         );
-                        if tx.send(pkt).is_err() {
+                        if tx.send(DecodeMessage::Frames(pkt)).is_err() {
+                            channel_closed = true;
                             return false;
                         }
                     }
                     !stop_flag.load(Ordering::Acquire)
                 });
+                if channel_closed {
+                    return;
+                }
             }
 
-            if !stop_flag.load(Ordering::Acquire) {
-                resampler.flush_tail(|left, right| {
-                    if skip_target_samples > 0 {
-                        skip_target_samples -= 1;
-                        return true;
-                    }
-                    out_chunk.push(f32_to_i16(left));
-                    out_chunk.push(f32_to_i16(right));
-                    if out_chunk.len() == FRAMES_PER_PACKET as usize * 2 {
-                        let pkt = std::mem::replace(
-                            &mut out_chunk,
-                            Vec::with_capacity(FRAMES_PER_PACKET as usize * 2),
-                        );
-                        if tx.send(pkt).is_err() {
-                            return false;
-                        }
-                    }
-                    true
-                });
-                if !out_chunk.is_empty() {
-                    out_chunk.resize(FRAMES_PER_PACKET as usize * 2, 0);
-                    let _ = tx.send(out_chunk);
+            if stop_flag.load(Ordering::Acquire) {
+                return;
+            }
+            if let Some(err) = decode_error {
+                let _ = tx.send(DecodeMessage::Error(err));
+                return;
+            }
+
+            resampler.flush_tail(|left, right| {
+                if skip_target_samples > 0 {
+                    skip_target_samples -= 1;
+                    return true;
                 }
+                out_chunk.push(f32_to_i16(left));
+                out_chunk.push(f32_to_i16(right));
+                if out_chunk.len() == FRAMES_PER_PACKET as usize * 2 {
+                    let pkt = std::mem::replace(
+                        &mut out_chunk,
+                        Vec::with_capacity(FRAMES_PER_PACKET as usize * 2),
+                    );
+                    if tx.send(DecodeMessage::Frames(pkt)).is_err() {
+                        channel_closed = true;
+                        return false;
+                    }
+                }
+                !stop_flag.load(Ordering::Acquire)
+            });
+            if channel_closed || stop_flag.load(Ordering::Acquire) {
+                return;
+            }
+            if !out_chunk.is_empty() {
+                out_chunk.resize(FRAMES_PER_PACKET as usize * 2, 0);
+                if tx.send(DecodeMessage::Frames(out_chunk)).is_err() {
+                    return;
+                }
+            }
+            if !stop_flag.load(Ordering::Acquire) {
+                let _ = tx.send(DecodeMessage::Eof);
             }
         })?;
 
@@ -868,5 +995,200 @@ mod tests {
             sequence = sequence.wrapping_add(1);
             timestamp = timestamp.wrapping_add(FRAMES_PER_PACKET);
         }
+    }
+
+    fn build_pcm_wav_bytes(sample_rate: u32, channels: u16, duration_ms: u32) -> Vec<u8> {
+        let total_frames = (sample_rate * duration_ms) / 1000;
+        let data_bytes = total_frames * (channels as u32) * 2;
+        let byte_rate = sample_rate * (channels as u32) * 2;
+        let block_align = channels * 2;
+
+        let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&channels.to_le_bytes());
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&byte_rate.to_le_bytes());
+        bytes.extend_from_slice(&block_align.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_bytes.to_le_bytes());
+        for i in 0..total_frames {
+            let phase = 2.0 * std::f32::consts::PI * 440.0 * (i as f32) / (sample_rate as f32);
+            let sample = (phase.sin() * 12000.0) as i16;
+            for _ in 0..channels {
+                bytes.extend_from_slice(&sample.to_le_bytes());
+            }
+        }
+        bytes
+    }
+
+    struct FailingMediaSource {
+        data: Cursor<Vec<u8>>,
+        fail_after_byte: u64,
+    }
+
+    impl std::io::Read for FailingMediaSource {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let pos = self.data.position();
+            if pos >= self.fail_after_byte {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "simulated mid-stream IO error",
+                ));
+            }
+            let remaining = (self.fail_after_byte - pos) as usize;
+            let limit = buf.len().min(remaining);
+            self.data.read(&mut buf[..limit])
+        }
+    }
+
+    impl std::io::Seek for FailingMediaSource {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.data.seek(pos)
+        }
+    }
+
+    impl symphonia::core::io::MediaSource for FailingMediaSource {
+        fn is_seekable(&self) -> bool {
+            false
+        }
+
+        fn byte_len(&self) -> Option<u64> {
+            Some(self.data.get_ref().len() as u64)
+        }
+    }
+
+    #[test]
+    fn mid_stream_io_error_sets_pipeline_error_without_eof_or_full_duration() {
+        let wav = build_pcm_wav_bytes(TARGET_SAMPLE_RATE, TARGET_CHANNELS, 4_000);
+        let source = FailingMediaSource {
+            data: Cursor::new(wav),
+            fail_after_byte: 44 + 70_560, // ~400ms into a 4000ms WAV
+        };
+        let mut hint = Hint::new();
+        hint.with_extension("wav");
+        let mss = MediaSourceStream::new(Box::new(source), Default::default());
+
+        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dest = sink.local_addr().unwrap();
+        let ctrl = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_offset_tx, offset_rx) = watch::channel(0);
+
+        let mut pipeline = DecoupledAudioPipeline::start_from_stream(
+            mss, hint, 0, dest, dest, ctrl, [0x11; 32], 22_050, offset_rx, [0x22; 8],
+        )
+        .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if pipeline.error().is_some() || pipeline.eof_reached() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let err = pipeline
+            .error()
+            .expect("mid-stream IO error must populate pipeline error");
+        assert!(
+            err.contains("simulated mid-stream IO error"),
+            "unexpected error: {err}"
+        );
+        assert!(!pipeline.eof_reached());
+        assert!(pipeline.packets_sent() > 0);
+        let dur = pipeline.duration_ms().unwrap();
+        assert!(
+            pipeline.position_ms() > 0 && pipeline.position_ms() < dur,
+            "position {} must remain partial (< {dur})",
+            pipeline.position_ms()
+        );
+        pipeline.stop();
+    }
+
+    #[test]
+    fn normal_stream_completion_reaches_eof_without_error() {
+        let wav = build_pcm_wav_bytes(TARGET_SAMPLE_RATE, TARGET_CHANNELS, 200);
+        let mut hint = Hint::new();
+        hint.with_extension("wav");
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(wav)), Default::default());
+
+        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dest = sink.local_addr().unwrap();
+        let ctrl = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (_offset_tx, offset_rx) = watch::channel(0);
+
+        let mut pipeline = DecoupledAudioPipeline::start_from_stream(
+            mss, hint, 0, dest, dest, ctrl, [0x11; 32], 22_050, offset_rx, [0x22; 8],
+        )
+        .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if pipeline.eof_reached() || pipeline.error().is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(pipeline.eof_reached());
+        assert!(pipeline.error().is_none());
+        pipeline.stop();
+    }
+
+    #[test]
+    fn channel_disconnect_without_eof_sentinel_reports_error() {
+        let (tx, rx) = mpsc::sync_channel::<DecodeMessage>(4);
+        tx.send(DecodeMessage::Frames(vec![
+            0;
+            FRAMES_PER_PACKET as usize * 2
+        ]))
+        .unwrap();
+        drop(tx);
+
+        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dest = sink.local_addr().unwrap();
+        let data_socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let ctrl = UdpSocket::bind("127.0.0.1:0").unwrap();
+        ctrl.set_read_timeout(Some(Duration::from_millis(2)))
+            .unwrap();
+        let (_offset_tx, offset_rx) = watch::channel(0);
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let pause_flag = Arc::new(AtomicBool::new(false));
+        let eof_flag = Arc::new(AtomicBool::new(false));
+        let error_slot = Arc::new(Mutex::new(None));
+        let position_ms = Arc::new(AtomicU64::new(0));
+        let packets_sent = Arc::new(AtomicU64::new(0));
+        let max_encode_us = Arc::new(AtomicU64::new(0));
+
+        run_rtp_pacing_loop(
+            rx,
+            data_socket,
+            dest,
+            ctrl,
+            dest,
+            [0x33; 32],
+            22_050,
+            offset_rx,
+            [0x44; 8],
+            0,
+            stop_flag,
+            pause_flag,
+            Arc::clone(&eof_flag),
+            Arc::clone(&error_slot),
+            position_ms,
+            packets_sent,
+            max_encode_us,
+        );
+
+        assert!(!eof_flag.load(Ordering::Acquire));
+        assert_eq!(
+            error_slot.lock().unwrap().as_deref(),
+            Some("audio decoder terminated unexpectedly")
+        );
     }
 }

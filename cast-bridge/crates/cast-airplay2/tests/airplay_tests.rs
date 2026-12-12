@@ -1192,3 +1192,269 @@ async fn airplay_discards_startup_at_deadline_or_on_stop() {
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn decode_error_does_not_report_ended_or_pad_full_duration() {
+    let app = Router::new()
+        .route(
+            "/api/v1/podcasts/episodes/{id}/stream",
+            get(|| async { Bytes::from_static(b"podcast-audio") }),
+        )
+        .route(
+            "/api/v1/tracks/{id}/stream",
+            get(|| async { Bytes::from_static(b"music-audio") }),
+        );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let upstream = WildStringClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "cast_node_secret",
+    )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+    let sender = Arc::new(MockAirPlaySender {
+        state: Arc::default(),
+    });
+    let controller = AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+    let id = controller
+        .update_devices(vec![AirPlayDevice::direct("127.0.0.1", 7000, None)])
+        .await
+        .remove(0)
+        .id;
+
+    // 1) Podcast hits an unrecoverable decode error mid-stream: must NOT report ended or pad to 1800s.
+    controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![QueueTrack {
+                    track_id: "podcast_ep_corrupt".into(),
+                    title: "Corrupt Episode".into(),
+                    artist: String::new(),
+                    album: String::new(),
+                    duration_ms: Some(1_800_000),
+                    mime_type: Some("audio/mpeg".into()),
+                    cover_url: None,
+                }],
+                start_index: 0,
+                position_ms: Some(120_000),
+            },
+        })
+        .await
+        .unwrap();
+    {
+        let mut g = sender.state.lock().unwrap();
+        let st = g.statuses.get_mut(&id).unwrap();
+        st.state = PlaybackState::Error;
+        st.position_ms = 600_000;
+        st.eof_reached = false;
+        st.error = Some("audio container read failed: broken pipe".into());
+    }
+    let updates = controller.poll_states().await;
+    assert_eq!(updates.len(), 1);
+    match &updates[0] {
+        NodeMessage::PlaybackStateUpdate {
+            state,
+            stop_reason,
+            queue_index,
+            track_id,
+            position_ms,
+            error,
+            ..
+        } => {
+            assert_eq!(*state, PlaybackState::Error);
+            assert_eq!(*stop_reason, None);
+            assert_eq!(*queue_index, None);
+            assert_eq!(track_id.as_deref(), Some("podcast_ep_corrupt"));
+            assert_eq!(*position_ms, 600_000);
+            assert_eq!(
+                error.as_deref(),
+                Some("audio container read failed: broken pipe")
+            );
+        }
+        other => panic!("unexpected update {other:?}"),
+    }
+    assert_eq!(cache.current_bytes(), 0);
+    assert!(controller.poll_states().await.is_empty());
+
+    // 2) Music track hitting decode error must NOT auto-advance to next music track or report ended.
+    controller
+        .execute_command(ServerCommand {
+            command_id: 2,
+            device_id: id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![
+                    QueueTrack {
+                        track_id: "m1".into(),
+                        title: "Music 1".into(),
+                        artist: String::new(),
+                        album: String::new(),
+                        duration_ms: Some(240_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                    QueueTrack {
+                        track_id: "m2".into(),
+                        title: "Music 2".into(),
+                        artist: String::new(),
+                        album: String::new(),
+                        duration_ms: Some(240_000),
+                        mime_type: Some("audio/mpeg".into()),
+                        cover_url: None,
+                    },
+                ],
+                start_index: 0,
+                position_ms: None,
+            },
+        })
+        .await
+        .unwrap();
+    {
+        let mut g = sender.state.lock().unwrap();
+        let st = g.statuses.get_mut(&id).unwrap();
+        st.state = PlaybackState::Error;
+        st.position_ms = 42_000;
+        st.eof_reached = false;
+        st.error = Some("audio decode failed: invalid frame".into());
+    }
+    let updates = controller.poll_states().await;
+    assert_eq!(updates.len(), 1);
+    match &updates[0] {
+        NodeMessage::PlaybackStateUpdate {
+            state,
+            stop_reason,
+            queue_index,
+            track_id,
+            position_ms,
+            error,
+            ..
+        } => {
+            assert_eq!(*state, PlaybackState::Error);
+            assert_eq!(*stop_reason, None);
+            assert_eq!(*queue_index, None);
+            assert_eq!(track_id.as_deref(), Some("m1"));
+            assert_eq!(*position_ms, 42_000);
+            assert_eq!(error.as_deref(), Some("audio decode failed: invalid frame"));
+        }
+        other => panic!("unexpected update {other:?}"),
+    }
+    assert_eq!(sender.state.lock().unwrap().started.len(), 2);
+    assert_eq!(cache.current_bytes(), 0);
+    server.abort();
+}
+
+#[tokio::test]
+async fn mixed_music_to_podcast_queue_stops_for_client_while_music_to_music_advances() {
+    let app = Router::new()
+        .route(
+            "/api/v1/tracks/{id}/stream",
+            get(|| async { Bytes::from_static(b"music-audio") }),
+        )
+        .route(
+            "/api/v1/podcasts/episodes/{id}/stream",
+            get(|| async { Bytes::from_static(b"podcast-audio") }),
+        );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let upstream = WildStringClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "cast_node_secret",
+    )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+    let sender = Arc::new(MockAirPlaySender {
+        state: Arc::default(),
+    });
+    let controller = AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+    let id = controller
+        .update_devices(vec![AirPlayDevice::direct("127.0.0.1", 7000, None)])
+        .await
+        .remove(0)
+        .id;
+
+    let item = |track_id: &str, duration_ms: Option<u64>| QueueTrack {
+        track_id: track_id.into(),
+        title: track_id.into(),
+        artist: String::new(),
+        album: String::new(),
+        duration_ms,
+        mime_type: None,
+        cover_url: None,
+    };
+
+    // [Music, Podcast] -> Music ends with stop_reason="ended", does NOT auto-advance into Podcast.
+    controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![
+                    item("m1", Some(180_000)),
+                    item("podcast_ep_1", Some(1_800_000)),
+                ],
+                start_index: 0,
+                position_ms: None,
+            },
+        })
+        .await
+        .unwrap();
+    sender
+        .state
+        .lock()
+        .unwrap()
+        .statuses
+        .get_mut(&id)
+        .unwrap()
+        .eof_reached = true;
+    let updates = controller.poll_states().await;
+    assert!(matches!(
+        updates.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Stopped,
+            track_id: Some(ref track),
+            queue_index: None,
+            stop_reason: Some(ref reason),
+            position_ms: 180_000,
+            ..
+        }] if track == "m1" && reason == "ended"
+    ));
+    assert_eq!(cache.current_bytes(), 0);
+    assert_eq!(sender.state.lock().unwrap().started.len(), 1);
+    assert!(controller.poll_states().await.is_empty());
+
+    // [Music, Music] -> still auto-advances normally on EOF.
+    controller
+        .execute_command(ServerCommand {
+            command_id: 2,
+            device_id: id.clone(),
+            action: CommandAction::PlayQueue {
+                tracks: vec![item("m1", Some(180_000)), item("m2", Some(200_000))],
+                start_index: 0,
+                position_ms: None,
+            },
+        })
+        .await
+        .unwrap();
+    sender
+        .state
+        .lock()
+        .unwrap()
+        .statuses
+        .get_mut(&id)
+        .unwrap()
+        .eof_reached = true;
+    let updates = controller.poll_states().await;
+    assert!(matches!(
+        updates.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Playing,
+            track_id: Some(ref track),
+            queue_index: Some(1),
+            stop_reason: None,
+            ..
+        }] if track == "m2"
+    ));
+    assert_eq!(sender.state.lock().unwrap().started.len(), 3);
+    server.abort();
+}
