@@ -20,16 +20,17 @@ from wildstring.agent_models import Evidence
 from wildstring.library import sidecar
 
 FIXTURE = Path(__file__).parents[2] / "tests/fixtures/audio/playback.mp3"
-CATALOG_URL = "https://catalog.example.com/authors/O'Brien/books/123"
+CATALOG_URL = "https://example.com/O'Brien/books/123"
 PUBLISHER_URL = "https://catalog.example.com/books/456"
 ARCHIVE_ROOT = "/Volumes/Book Archive"
 ARCHIVE_PATH = f"{ARCHIVE_ROOT}/作者/未发布.txt"
 DRAFT_TITLE = (
-    """"/作者 书库/作品/note.txt" file:///Users/作者/Downloads/info.txt """
-    f"位于 {ARCHIVE_PATH}，见 {PUBLISHER_URL} 和 '{CATALOG_URL}');"
+    f"请整理{ARCHIVE_ROOT}下的书目。位于{ARCHIVE_ROOT}（原始资料）和"
+    f"{ARCHIVE_PATH}（原始资料）。简体/繁体见 '{CATALOG_URL}'（官方）"
 )
 REDACTED_DRAFT_TITLE = (
-    f"[redacted] [redacted] 位于 [redacted]，见 {PUBLISHER_URL} 和 '{CATALOG_URL}');"
+    "请整理[redacted]下的书目。位于[redacted]（原始资料）和"
+    f"[redacted]（原始资料）。简体/繁体见 '{CATALOG_URL}'（官方）"
 )
 IMPORTED_DESCRIPTION = (
     r"科幻/悬疑 · 2026/12/12 · 3/4 · A / B. /书库/有声书/foo.txt "
@@ -155,6 +156,33 @@ def test_curation_redaction_distinguishes_quoted_urls_and_adjacent_local_paths()
     assert sanitize(evidence) == {
         "evidence": [{"url": evidence_url, "summary": "From: [redacted]"}]
     }
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (f"请整理{ARCHIVE_ROOT}下的书目", "请整理[redacted]下的书目"),
+        (f"位于{ARCHIVE_ROOT}（原始资料）", "位于[redacted]（原始资料）"),
+        (f"位于{ARCHIVE_PATH}（原始资料）", "位于[redacted]（原始资料）"),
+        (f"路径 {ARCHIVE_PATH}", "路径 [redacted]"),
+        (f"file://{ARCHIVE_PATH}", "[redacted]"),
+        (f"位于file://{ARCHIVE_ROOT}/a.txt", "位于[redacted]"),
+        ("位于file:///tmp/a.txt", "位于[redacted]"),
+        ("profile:/tmp/a.txt", "profile:/tmp/a.txt"),
+        (CATALOG_URL, CATALOG_URL),
+        ("http://example.com/O'Brien/books/123", "http://example.com/O'Brien/books/123"),
+        (f"'{CATALOG_URL}'（官方）", f"'{CATALOG_URL}'（官方）"),
+        (f"'{CATALOG_URL}'（见{ARCHIVE_PATH}）", f"'{CATALOG_URL}'（见[redacted]）"),
+        ("简体/繁体 · 作词/作曲 · 华语流行/中国风", "简体/繁体 · 作词/作曲 · 华语流行/中国风"),
+        (r"位于C:\Book Archive\作者\未发布.txt（原始资料）", "位于[redacted]（原始资料）"),
+        ("位于C:/Book Archive/作者/未发布.txt（原始资料）", "位于[redacted]（原始资料）"),
+    ],
+)
+def test_curation_redaction_in_cjk_prose(value, expected):
+    sanitize = agent_book_curation.path_sanitizer(
+        [f" {ARCHIVE_ROOT}/ ", "/books", " C:\\Book Archive\\ "]
+    )
+    assert sanitize(value) == expected
 
 
 def test_curation_redaction_prefers_longest_configured_root():
@@ -467,7 +495,7 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
     add_redaction_roots(service, library)
     seeded = api.patch(
         f"/api/v1/books/{book['id']}/metadata",
-        json={"description": f"{IMPORTED_DESCRIPTION} {CATALOG_URL}"},
+        json={"description": f"{IMPORTED_DESCRIPTION} {PUBLISHER_URL} {DRAFT_TITLE}"},
         headers=HEADERS,
     )
     assert seeded.status_code == 200, seeded.text
@@ -518,6 +546,9 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
         elif last["tool_call_id"] == "get_book_detail":
             no_paths(last, shelf)
             detail = json.loads(last["content"])
+            assert detail["book"]["description"] == (
+                f"{REDACTED_DESCRIPTION} {PUBLISHER_URL} {REDACTED_DRAFT_TITLE}"
+            )
             message = model_call(
                 "create_draft",
                 {
@@ -552,7 +583,7 @@ def test_model_tool_loop_is_single_book_session_and_manual(shelf, summary):
                     assert feedback["payload"]["book_id"] == book["id"]
                     assert feedback["payload"]["metadata"]["description"].startswith("AI reviewed ")
                     assert feedback["before"]["metadata"]["description"] == (
-                        f"{REDACTED_DESCRIPTION} {CATALOG_URL}"
+                        f"{REDACTED_DESCRIPTION} {PUBLISHER_URL} {REDACTED_DRAFT_TITLE}"
                     )
                     assert feedback["evidence"][0]["summary"] == "From [redacted]"
                     assert feedback["evidence"][0]["url"] == CATALOG_URL
@@ -1138,6 +1169,9 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
             call, arguments = "get_book_detail", {"book_id": candidates[0]["book_id"]}
         elif last["tool_call_id"] == "get_book_detail":
             detail = json.loads(last["content"])
+            assert detail["book"]["description"] == (
+                f"{REDACTED_DESCRIPTION} {PUBLISHER_URL} {REDACTED_DRAFT_TITLE} 科幻 / 悬疑"
+            )
             call, arguments = (
                 "create_draft",
                 {
@@ -1174,7 +1208,9 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
                         == "Reviewed by AI"
                     )
                     description = feedback["before"]["items"][0]["metadata"]["description"]
-                    assert description.startswith(f"{REDACTED_DESCRIPTION} {CATALOG_URL}")
+                    assert description == (
+                        f"{REDACTED_DESCRIPTION} {PUBLISHER_URL} {REDACTED_DRAFT_TITLE} 科幻 / 悬疑"
+                    )
                     assert feedback["evidence"][0]["summary"] == "From [redacted]"
                     assert feedback["evidence"][0]["url"] == CATALOG_URL
                 content = "Review prepared"
@@ -1236,7 +1272,9 @@ def test_batch_jobs_scan_selection_and_model_privacy(shelf, summary):
         api.patch(
             f"/api/v1/books/{book['id']}/metadata",
             headers=HEADERS,
-            json={"description": f"{IMPORTED_DESCRIPTION} {CATALOG_URL} 科幻 / 悬疑"},
+            json={
+                "description": f"{IMPORTED_DESCRIPTION} {PUBLISHER_URL} {DRAFT_TITLE} 科幻 / 悬疑"
+            },
         ).status_code
         == 200
     )
