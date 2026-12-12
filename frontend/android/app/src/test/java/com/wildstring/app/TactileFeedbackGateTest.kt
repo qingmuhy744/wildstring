@@ -36,6 +36,30 @@ class TactileFeedbackGateTest {
         assertEquals(listOf(TactileKind.Tap, TactileKind.DragStart, TactileKind.DragEnd), effects)
     }
 
+    @Test fun scrollTicksHaveAnIndependent22msIntervalAndRespectPreferences() {
+        var enabled = true
+        var now = 0L
+        val effects = mutableListOf<TactileKind>()
+        val feedback = TactileFeedbackGate({ enabled }, { now }, effects::add)
+        feedback.emit(TactileKind.Tap)
+        feedback.emit(TactileKind.ScrollTick)
+        now = 21
+        feedback.emit(TactileKind.ScrollTick)
+        now = 22
+        feedback.emit(TactileKind.ScrollTick)
+        now = 44
+        enabled = false
+        feedback.emit(TactileKind.ScrollTick)
+        feedback.emit(TactileKind.TextHandleMove)
+        enabled = true
+        feedback.emit(TactileKind.ScrollTick)
+        feedback.emit(TactileKind.Tap)
+        now = 60
+        feedback.emit(TactileKind.TextHandleMove)
+        assertEquals(listOf(TactileKind.Tap, TactileKind.ScrollTick, TactileKind.ScrollTick,
+            TactileKind.ScrollTick, TactileKind.TextHandleMove), effects)
+    }
+
     @Test fun unavailableVendorFeedbackDoesNotPreventTheControlAction() {
         val feedback = TactileFeedbackGate({ true }, { 0L }) { throw IllegalStateException("Unavailable device feedback") }
         var actions = 0

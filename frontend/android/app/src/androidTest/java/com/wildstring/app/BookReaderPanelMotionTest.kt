@@ -28,7 +28,7 @@ import org.junit.Test
 class BookReaderPanelMotionTest {
     @get:Rule val compose = createComposeRule()
 
-    private data class Frame(val time: Int, val stage: Rect, val button: Rect, val panel: Rect?, val changedPixels: Int)
+    private data class Frame(val time: Int, val stage: Rect, val button: Rect, val panel: Rect?, val changedPixels: Int, val chromeButton: Rect? = null)
 
     @Test fun overlaysMoveWithoutReflowAndReducedMotionSnaps() {
         val visible = mutableStateOf(false)
@@ -178,7 +178,7 @@ class BookReaderPanelMotionTest {
                         TextButton(onClick = { showBottom.value = !showBottom.value }, modifier = Modifier.testTag("toggle-audio-bar")) {
                             Text("Audio")
                         }
-                        Text("Body height never changes when reader chrome or companion audio enters or leaves.")
+                        Text("Body height never changes when reader chrome or companion audio enters or leaves.", Modifier.testTag("reader-body"))
                     }
                     Box(Modifier.matchParentSize().padding(top = 96.dp, bottom = 40.dp).offset { IntOffset(0, injectedOffset.value) }) {
                         BookReaderChrome(
@@ -187,7 +187,7 @@ class BookReaderPanelMotionTest {
                             showBottomBar = showBottom.value,
                             topBar = {
                                 Row(Modifier.fillMaxWidth().padding(8.dp)) {
-                                    Text("Chapter 1")
+                                    TextButton(onClick = {}, modifier = Modifier.testTag("chrome-contents")) { Text("Contents") }
                                 }
                             },
                             bottomBar = {
@@ -204,6 +204,7 @@ class BookReaderPanelMotionTest {
         val topTag = "book-reader-top-bar"
         val bottomTag = "book-reader-bottom-bar"
         fun bounds(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()?.boundsInRoot
+        val bodyBounds = checkNotNull(bounds("reader-body"))
         fun frames(count: Int, capture: Boolean = false): List<Pair<Frame, Rect?>> = buildList {
             var previous: Bitmap? = null
             repeat(count) { index ->
@@ -212,13 +213,15 @@ class BookReaderPanelMotionTest {
                 }
                 compose.mainClock.advanceTimeByFrame()
                 val top = bounds(topTag)
+                val text = checkNotNull(bounds("reader-body"))
+                assertEquals("Reader body must stay fixed while chrome moves", bodyBounds, text)
                 val bottom = bounds(bottomTag)
                 val bitmap = if (top != null && capture) compose.onNodeWithTag(topTag)
                     .captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false) else null
                 val before = previous
                 val changed = if (before == null || bitmap == null || before.width != bitmap.width || before.height != bitmap.height) -1
                     else if (before.sameAs(bitmap)) 0 else 1
-                add(Frame((index + 1) * 16, checkNotNull(bounds("stage")), checkNotNull(bounds("toggle-chrome")), top, changed) to bottom)
+                add(Frame((index + 1) * 16, checkNotNull(bounds("stage")), checkNotNull(bounds("toggle-chrome")), top, changed, bounds("chrome-contents")) to bottom)
                 before?.recycle()
                 previous = bitmap
             }
@@ -239,6 +242,7 @@ class BookReaderPanelMotionTest {
             assertTrue("Bottom bar must travel across multiple frames", bottomEdges.size > 10 && abs(bottomEdges.last() - bottomEdges.first()) >= MotionAssertions.MIN_TRAVEL_PX)
             val problems = MotionAssertions.continuousCurve("chrome top on entry", topEdges) +
                 MotionAssertions.continuousCurve("chrome bottom on entry", bottomEdges) +
+                MotionAssertions.movesTogether("chrome and contents button", topEdges, visibleTop.map { checkNotNull(it.chromeButton).top }) +
                 MotionAssertions.landsAndStays("chrome top", visibleTop.map { it.time }, topEdges,
                     visibleTop.map { it.changedPixels }, settleMs = 300)
             assertTrue(problems.joinToString("\n"), problems.isEmpty())
@@ -280,6 +284,7 @@ class BookReaderPanelMotionTest {
             val landedTop = checkNotNull(snappedIn.first().first.panel)
             val landedBottom = checkNotNull(snappedIn.first().second)
             assertEquals(visibleTop.last().panel, landedTop)
+            assertTrue(snappedIn.all { it.first.chromeButton == visibleTop.last().chromeButton })
             assertTrue(snappedIn.all { it.first.panel == landedTop && it.second == landedBottom && it.first.stage == stage && it.first.button == button })
             compose.onNodeWithTag("toggle-audio-bar").performClick()
             val snappedAudioOut = frames(1).single()
