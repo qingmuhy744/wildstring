@@ -2103,6 +2103,8 @@
     <string name="agent_ws_book_rule_future_only">应用范围：仅用于后续扫描</string>
     <string name="agent_ws_notice_title_book_rule_pending">系列识别规则草案待确认</string>
     <string name="agent_ws_notice_title_book_curation_pending">书目整理草案待确认</string>
+    <string name="cast_podcast_rate">正在投放到 %1$s，投放时仅支持原速播放。</string>
+    <string name="cast_volume_unknown">暂未获取音量</string>
     <string name="cast_output_title">播放输出</string>
     <string name="cast_output_aria">切换播放输出</string>
     <string name="cast_remote_playback">远程播放</string>
@@ -2119,7 +2121,7 @@
     <string name="cast_refresh">刷新</string>
     <string name="cast_no_speakers">暂未发现音箱</string>
     <string name="cast_searching_local">正在搜索局域网音箱…</string>
-    <string name="cast_wifi_required">连接局域网 Wi-Fi 后可发现附近 DLNA 音箱。</string>
+    <string name="cast_wifi_required">连接局域网 Wi-Fi 或以太网后可发现附近 DLNA 音箱。</string>
     <string name="cast_nearby_covered_by_bridge">附近音箱已通过投放节点提供。</string>
     <string name="cast_nearby_empty">暂未发现附近 DLNA 音箱。</string>
     <string name="cast_back_to_local">切回本机</string>

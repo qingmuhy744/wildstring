@@ -1,5 +1,6 @@
 package com.wildstring.app
 
+import android.net.NetworkCapabilities
 import com.wildstring.app.cast.DidlMetadata
 import com.wildstring.app.cast.DirectDlnaController
 import com.wildstring.app.cast.DirectDlnaDiscovery
@@ -52,6 +53,8 @@ class CastEngineTest {
 
     @Test
     fun ssdpPacketAndResponseParsing() {
+        assertEquals(listOf(ST_MEDIA_RENDERER, ST_AV_TRANSPORT, "upnp:rootdevice", "ssdp:all"),
+            DirectDlnaDiscovery.searchTargets)
         val msearch = DirectDlnaDiscovery.buildMsearchPacket(ST_MEDIA_RENDERER, mxSecs = 3)
         assertTrue(msearch.startsWith("M-SEARCH * HTTP/1.1\r\n"))
         assertTrue(msearch.contains("HOST: 239.255.255.250:1900\r\n"))
@@ -85,6 +88,18 @@ class CastEngineTest {
 
         val invalidScheme = "HTTP/1.1 200 OK\r\nLOCATION: file:///etc/passwd\r\n\r\n"
         assertNull(DirectDlnaDiscovery.parseSsdpResponse(invalidScheme, "127.0.0.1"))
+    }
+
+    @Test
+    fun discoveryExcludesVpnEvenWhenItAdvertisesWifi() {
+        fun eligible(vararg transports: Int) = DirectDlnaDiscovery.isLanTransport(notVpn = true) { it in transports }
+        assertFalse(DirectDlnaDiscovery.isLanTransport(notVpn = false) { it == NetworkCapabilities.TRANSPORT_WIFI })
+        assertFalse(DirectDlnaDiscovery.isLanTransport(notVpn = false) { it == NetworkCapabilities.TRANSPORT_ETHERNET })
+        assertTrue(eligible(NetworkCapabilities.TRANSPORT_WIFI))
+        assertTrue(eligible(NetworkCapabilities.TRANSPORT_ETHERNET))
+        assertFalse(eligible(NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_WIFI))
+        assertFalse(eligible(NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_ETHERNET))
+        assertFalse(eligible(NetworkCapabilities.TRANSPORT_CELLULAR))
     }
 
     @Test
@@ -137,6 +152,12 @@ class CastEngineTest {
         assertEquals("http://192.168.21.138:9999/ConnectionManager/control", dev.connectionManagerUrl)
         assertTrue(dev.canSetVolume)
         assertTrue(dev.canMute)
+        val newer = xml.replace("AVTransport:1", "AVTransport:3")
+            .replace("RenderingControl:1", "RenderingControl:2").replace("ConnectionManager:1", "ConnectionManager:4")
+        assertEquals(dev, DirectDlnaDiscovery.parseDeviceDescription(dev.location, newer))
+        for (invalid in listOf(newer.replace("AVTransport/control", " "), newer.replace("AVTransport:3", "Other:3"))) {
+            assertTrue(runCatching { DirectDlnaDiscovery.parseDeviceDescription(dev.location, invalid) }.exceptionOrNull() is java.io.IOException)
+        }
 
         val codecs = parseProtocolInfoCodecs(
             "http-get:*:audio/mpeg:*,http-get:*:audio/flac:DLNA.ORG_OP=01,http-get:*:audio/mp4:*,http-get:*:audio/L16:*",
@@ -390,6 +411,8 @@ class CastEngineTest {
             val started = controller.playQueue(device, tracks, startIndex = 0, sourceFactory = factory)
             assertEquals("playing", started.state)
             assertEquals("t1", started.trackId)
+            assertEquals(20, started.volume)
+            assertEquals(false, started.muted)
             assertEquals(0, started.queueIndex)
             assertTrue(controller.isNextUriUnsupported(device.normalizedId))
             assertEquals(1, nextUriRequests.get())
@@ -402,8 +425,23 @@ class CastEngineTest {
             assertEquals("paused", polledPaused!!.state)
             assertEquals("t1", polledPaused.trackId)
 
+            val initialUri = actions.first { it.first == "SetAVTransportURI" }.second
+            for (reported in listOf("STOPPED", "NO_MEDIA_PRESENT")) {
+                transportState.set(reported)
+                relTime.set("0:00:00")
+                val pausedAgain = checkNotNull(controller.pollOnce(device))
+                assertEquals("paused", pausedAgain.state)
+                assertEquals(5_000L, pausedAgain.positionMs)
+                actions.clear()
+                val resumed = controller.resume(device)
+                assertEquals("playing", resumed.state)
+                assertEquals(listOf("SetAVTransportURI", "Play", "Seek"), actions.map { it.first })
+                assertEquals(initialUri, actions.first().second)
+                assertTrue(actions.last().second.contains("<Target>0:00:05</Target>"))
+                if (reported == "STOPPED") controller.pause(device)
+            }
+
             // Resume -> simulate playback near end then loop wraparound back to 0:00:01 -> must advance to t2.
-            controller.resume(device)
             relTime.set("0:02:58")
             val nearEnd = controller.pollOnce(device, factory)
             assertEquals("playing", nearEnd!!.state)
@@ -437,6 +475,91 @@ class CastEngineTest {
             server.shutdown()
             client.dispatcher.executorService.shutdown()
             client.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun initialRenderingReadsRunTogetherAndOneTimeoutDoesNotFailPlayback() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.device = renderer.device.copy(renderingControlUrl = renderer.device.avTransportControlUrl)
+            renderer.renderingBarrier = java.util.concurrent.CountDownLatch(2)
+            renderer.delayAction = "GetMute"
+            val start = async { renderer.play("podcast_ep_a") }
+            renderer.awaitRequest()
+            try {
+                val started = withTimeout(2_000) { start.await() }
+                assertEquals("playing", started.state)
+                assertEquals(42, started.volume)
+                assertNull(started.muted)
+                assertTrue(renderer.actions.indexOf("GetMute") > renderer.actions.indexOf("Play"))
+                assertTrue(renderer.actions.indexOf("GetVolume") > renderer.actions.indexOf("Play"))
+            } finally {
+                renderer.release.release()
+            }
+            renderer.volume = ""
+            val next = renderer.play("podcast_ep_b")
+            assertNull(next.volume)
+            assertEquals(true, next.muted)
+        }
+    }
+
+    @Test
+    fun bareResumeFailureAndTimeoutReloadSameLeaseAndStopRevokesIt() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            val controller = renderer.controller
+            val device = renderer.device
+            renderer.play("podcast_ep_a")
+            val url = renderer.currentUrls.single()
+            controller.pause(device)
+            renderer.failPlay = true
+            renderer.actions.clear()
+            controller.resume(device)
+            assertEquals(listOf("Play", "SetAVTransportURI", "Play"), renderer.actions.toList())
+            assertEquals(url, renderer.currentUrls.last())
+            controller.pause(device)
+            renderer.transportState = "PAUSED_PLAYBACK"
+            assertEquals(2_000L, controller.pollOnce(device)?.positionMs)
+            renderer.actions.clear()
+            renderer.seekSucceeds = true
+            renderer.delayAction = "Play"
+            val resume = async { controller.resume(device) }
+            renderer.awaitRequest()
+            try {
+                val result = withTimeout(4_500) { resume.await() }
+                assertEquals(2_000L, result.positionMs)
+                assertEquals(listOf("Play", "SetAVTransportURI", "Play", "Seek"), renderer.actions.toList())
+                assertEquals(url, renderer.currentUrls.last())
+                assertEquals(200, renderer.streamStatus(url))
+            } finally {
+                renderer.release.release()
+            }
+            controller.pause(device)
+            renderer.play("podcast_ep_b")
+            assertEquals(404, renderer.streamStatus(url))
+            val replacement = renderer.currentUrls.last()
+            controller.pause(device)
+            controller.stop(device)
+            assertEquals(404, renderer.streamStatus(replacement))
+        }
+    }
+
+    @Test
+    fun rejectedInitialAndRecoverySeekKeepPlayingWithoutInventingPosition() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            val controller = renderer.controller
+            val device = renderer.device
+            val started = renderer.play("podcast_ep_a", positionMs = 8_000L)
+            assertEquals("playing", started.state)
+            assertEquals("dlna_initial_seek_failed", started.error)
+            assertEquals(0L, started.positionMs)
+            val url = renderer.currentUrls.single()
+            controller.pause(device)
+            assertEquals(2_000L, controller.pollOnce(device)?.positionMs)
+            val resumed = controller.resume(device)
+            assertEquals("playing", resumed.state)
+            assertEquals("dlna_initial_seek_failed", resumed.error)
+            assertEquals(0L, resumed.positionMs)
+            assertEquals(200, renderer.streamStatus(url))
         }
     }
 
@@ -560,7 +683,11 @@ class CastEngineTest {
         @Volatile var transportState = "STOPPED"
         @Volatile var trackUri = ""
         val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
-        val device = DlnaDevice(
+        @Volatile var failPlay = false
+        @Volatile var seekSucceeds = false
+        @Volatile var volume = "42"
+        @Volatile var renderingBarrier: java.util.concurrent.CountDownLatch? = null
+        var device = DlnaDevice(
             udn = "uuid:poll",
             normalizedId = "dlna:poll",
             friendlyName = "Delayed renderer",
@@ -575,8 +702,8 @@ class CastEngineTest {
             connectionManagerUrl = null,
         )
 
-        suspend fun play(vararg ids: String) = controller.playQueue(
-            device, ids.map { Track(it, it, emptyList(), null, 30_000L) }, startIndex = 0,
+        suspend fun play(vararg ids: String, positionMs: Long = 0L) = controller.playQueue(
+            device, ids.map { Track(it, it, emptyList(), null, 30_000L) }, startIndex = 0, positionMs = positionMs,
         ) { track, _ ->
             staged.add(track.id)
             ProxySource.LocalFile(file, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
@@ -590,6 +717,12 @@ class CastEngineTest {
         override fun dispatch(request: RecordedRequest): MockResponse {
             val action = request.getHeader("SOAPACTION").orEmpty().substringAfter('#').trimEnd('"')
             actions.add(action)
+            if (action == "GetVolume" || action == "GetMute") {
+                renderingBarrier?.let {
+                    it.countDown()
+                    if (!it.await(1, TimeUnit.SECONDS)) return MockResponse().setResponseCode(500)
+                }
+            }
             if (action == delayAction) {
                 delayAction = null
                 started.trySend(Unit)
@@ -601,9 +734,15 @@ class CastEngineTest {
                     currentUrls.add(trackUri)
                 }
                 "SetNextAVTransportURI" -> nextUrls.add(request.body.readUtf8().substringAfter("<NextURI>").substringBefore("</NextURI>"))
-                "Seek" -> return MockResponse().setResponseCode(500)
+                "Seek" -> if (!seekSucceeds) return MockResponse().setResponseCode(500)
+                "Play" -> if (failPlay) {
+                    failPlay = false
+                    return MockResponse().setResponseCode(500)
+                }
             }
             val payload = when (action) {
+                "GetVolume" -> "<CurrentVolume>$volume</CurrentVolume>"
+                "GetMute" -> "<CurrentMute>1</CurrentMute>"
                 "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState>"
                 "GetPositionInfo" -> "<Track>1</Track><RelTime>0:00:02</RelTime><TrackURI>$trackUri</TrackURI>"
                 else -> ""

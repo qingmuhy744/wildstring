@@ -2095,6 +2095,8 @@
     <string name="agent_ws_book_rule_future_only">Scope: apply to future scans only</string>
     <string name="agent_ws_notice_title_book_rule_pending">Series rule draft pending review</string>
     <string name="agent_ws_notice_title_book_curation_pending">Book curation draft pending review</string>
+    <string name="cast_podcast_rate">Casting to %1$s at normal speed. Switch to this device to change speed.</string>
+    <string name="cast_volume_unknown">Volume unavailable</string>
     <string name="cast_output_title">Playback output</string>
     <string name="cast_output_aria">Switch playback output</string>
     <string name="cast_remote_playback">Remote playback</string>
@@ -2111,7 +2113,7 @@
     <string name="cast_refresh">Refresh</string>
     <string name="cast_no_speakers">No speakers found</string>
     <string name="cast_searching_local">Searching local network…</string>
-    <string name="cast_wifi_required">Connect to LAN Wi-Fi to discover nearby DLNA speakers.</string>
+    <string name="cast_wifi_required">Connect to Wi-Fi or Ethernet to discover nearby DLNA speakers.</string>
     <string name="cast_nearby_covered_by_bridge">Nearby speakers are already available via your cast node.</string>
     <string name="cast_nearby_empty">No nearby DLNA speakers found.</string>
     <string name="cast_back_to_local">Switch to local</string>

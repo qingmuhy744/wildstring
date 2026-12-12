@@ -15,7 +15,6 @@ import com.wildstring.app.cast.CastCoordinator
 import com.wildstring.app.cast.CastUiState
 import com.wildstring.app.cast.ActiveCastTarget
 import com.wildstring.app.data.Track
-import com.wildstring.app.data.podcastEpisodeId
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,12 +46,8 @@ internal class CastSessionPlayer(
 
     private fun trackId(index: Int) = local.getMediaItemAt(index).mediaMetadata.extras?.getString("track_id")
 
-    private fun castingMusic() = local.mediaItemCount == 0 ||
-        podcastEpisodeId(trackId(local.currentMediaItemIndex)) == null
-
     fun remoteCommands(): Player.Commands? {
         val target = castState.activeTarget ?: return null
-        if (!castingMusic()) return null
         val commands = Player.Commands.Builder()
             .addAllReadOnlyCommands()
             .addIf(Player.COMMAND_PLAY_PAUSE, target !is ActiveCastTarget.Bridge || target.device.capabilities.canPause)
@@ -75,6 +70,7 @@ internal class CastSessionPlayer(
         val commands = state.availableCommands.buildUpon().addAll(remoteCommands)
         if (castState.queueCleared) commands.removeAll(*QUEUE_STEP_COMMANDS)
         val projected = state.buildUpon().setAvailableCommands(commands.build())
+            .setPlaybackParameters(androidx.media3.common.PlaybackParameters.DEFAULT)
         val remote = castState.activeState
         if (remote == null ||
             (state.timeline.isEmpty && remote.trackId == null && remote.state != "error")) return projected.build()
@@ -145,7 +141,7 @@ internal class CastSessionPlayer(
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         val cast = binding.coordinator.value
-        if (isSystemRequest() && castingMusic() && cast?.state?.value?.isCasting == true) {
+        if (isSystemRequest() && cast?.state?.value?.isCasting == true) {
             val tracks = (0 until local.mediaItemCount).map { trackId(it)?.let(trackById) }
             cast.setPlaying(
                 playWhenReady, tracks, local.currentMediaItemIndex, local.currentPosition,
@@ -158,7 +154,7 @@ internal class CastSessionPlayer(
     }
 
     override fun handleStop(): ListenableFuture<*> {
-        if (isSystemRequest() && castingMusic() && binding.coordinator.value?.stopFromMediaSession() == true) {
+        if (isSystemRequest() && binding.coordinator.value?.stopFromMediaSession() == true) {
             return Futures.immediateVoidFuture()
         }
         return super.handleStop()
@@ -166,7 +162,7 @@ internal class CastSessionPlayer(
 
     public override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         val cast = binding.coordinator.value
-        if (isSystemRequest() && castingMusic() && cast?.state?.value?.isCasting == true) {
+        if (isSystemRequest() && cast?.state?.value?.isCasting == true) {
             if (seekCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM) {
                 if (castState.activeState?.trackId != null && localIndexForRemote() == null) {
                     cast.seekFromMediaSession(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, positionMs)

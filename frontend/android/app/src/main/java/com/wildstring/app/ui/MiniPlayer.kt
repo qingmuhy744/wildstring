@@ -54,20 +54,20 @@ import androidx.compose.ui.unit.sp
 ) {
     val castState by vm.cast.state.collectAsStateWithLifecycle()
     val track = castState.displayedTrack(state.current)
-    if (track == null && castState.musicTrackId(state.current) == null) return
-    val castingMusic = castState.isCasting && track?.isPodcast != true
+    if (track == null && castState.remoteTrackId == null) return
+    val casting = castState.isCasting
     val castTarget = castState.activeTarget
-    val effectivePlaying = if (castingMusic) {
+    val effectivePlaying = if (casting) {
         castState.activeState?.state in setOf("playing", "buffering")
     } else {
         state.playing
     }
-    val effectiveDuration = if (castingMusic) {
+    val effectiveDuration = if (casting) {
         castState.activeState?.durationMs?.takeIf { it > 0L } ?: track?.durationMs ?: 0L
     } else {
         state.duration
     }
-    val remotePosition = if (castingMusic) castState.activeState?.positionMs else null
+    val remotePosition = if (casting) castState.activeState?.positionMs else null
     val feedback = LocalTactileFeedback.current
     val art = track?.let { artworkAtmosphere(vm, it) }
     val colors = MaterialTheme.colorScheme
@@ -144,7 +144,7 @@ import androidx.compose.ui.unit.sp
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = tactile(expand)),
                         transitionSpec = {
                             val dir = slideDirection
-                            if (castingMusic) {
+                            if (casting) {
                                 return@AnimatedContent androidx.compose.animation.EnterTransition.None
                                     .togetherWith(androidx.compose.animation.ExitTransition.None)
                             }
@@ -169,7 +169,7 @@ import androidx.compose.ui.unit.sp
                             }
                             Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
                                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val castingLabel = if (castingMusic) {
+                                val castingLabel = if (casting) {
                                     stringResource(R.string.cast_casting_to, checkNotNull(castTarget).displayName)
                                 } else {
                                     null
@@ -200,12 +200,12 @@ import androidx.compose.ui.unit.sp
                             Modifier.size(22.dp).offset(x = if (effectivePlaying) 0.dp else 1.dp),
                         )
                     }
-                    if (onCast != null && track?.isPodcast != true) {
+                    if (onCast != null) {
                         IconButton(tactile(onCast), Modifier.testTag("mini-player-cast")) {
                             Icon(
-                                if (castingMusic) Icons.Default.CastConnected else Icons.Default.Cast,
+                                if (casting) Icons.Default.CastConnected else Icons.Default.Cast,
                                 stringResource(R.string.cast_output_aria),
-                                tint = if (castingMusic) colors.primary else colors.onSurfaceVariant,
+                                tint = if (casting) colors.primary else colors.onSurfaceVariant,
                             )
                         }
                     }

@@ -74,7 +74,7 @@ private enum class PodcastTransportIcon { Buffering, Pause, Play }
 internal fun PodcastPlayerScreen(
     vm: MusicViewModel, state: MusicState, wide: Boolean, dragEnabled: Boolean,
     onBack: () -> Unit, onDismiss: () -> Unit, onDragOffset: (Float, Boolean) -> Unit,
-    onQueue: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {},
+    onQueue: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}, onCast: (() -> Unit)? = null,
 ) {
     val track = state.current ?: return
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
@@ -120,10 +120,11 @@ internal fun PodcastPlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Equal-weight slots on both sides centre the pill exactly, whatever their contents.
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(tactile(onBack), Modifier.testTag("podcast-back")) {
                         Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.pod_player_back_to_episodes))
                     }
+                    if (onCast != null) CastHeaderButton(vm, onCast)
                 }
                 // Wide screens keep the pill hidden; the left and right weight(1f) slots centre nothing there.
                 if (!wide) Surface(
@@ -584,17 +585,19 @@ private fun PodcastPlayerControls(
     motionAllowed: Boolean,
     modifier: Modifier,
 ) {
-    val position by vm.position.collectAsStateWithLifecycle()
+    val cast by vm.cast.state.collectAsStateWithLifecycle()
+    val localPosition by vm.position.collectAsStateWithLifecycle()
     val buffered by vm.buffered.collectAsStateWithLifecycle()
+    val position = cast.activeState?.positionMs ?: localPosition
     val progressConflict by vm.podcastProgress.conflict.collectAsStateWithLifecycle()
     val progressMessage by vm.podcastProgress.message.collectAsStateWithLifecycle()
     // The inline line repeats the page notice, so opening the player takes it off the page behind.
     LaunchedEffect(progressMessage) { if (progressMessage != null) vm.podcastProgress.clearPageNotice() }
     val feedback = LocalTactileFeedback.current
     var scrub by remember { mutableStateOf<Float?>(null) }
-    var speedMenu by remember { mutableStateOf(false) }
+    var speedMenu by remember(cast.isCasting) { mutableStateOf(false) }
     var speed by remember(vm.controller) { mutableFloatStateOf(vm.controller?.playbackParameters?.speed ?: 1f) }
-    val playActionLabel = stringResource(if (state.playing || vm.controller?.playWhenReady == true) R.string.pod_player_pause else R.string.pod_player_play)
+    val playActionLabel = stringResource(if (state.playing || (cast.isCasting && state.buffering) || vm.controller?.playWhenReady == true) R.string.pod_player_pause else R.string.pod_player_play)
     val playbackStateLabel = stringResource(when {
         state.buffering -> R.string.playback_buffering
         state.playing -> R.string.playback_playing
@@ -619,7 +622,7 @@ private fun PodcastPlayerControls(
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.podcast_gain_title)) },
                     trailingIcon = { Text(gainText, fontFamily = FontFamily.Monospace) },
-                    enabled = podcastId != null,
+                    enabled = podcastId != null && !cast.isCasting,
                     onClick = tactile { moreMenu = false; gainDialog = true },
                 )
                 if (compact) {
@@ -627,7 +630,7 @@ private fun PodcastPlayerControls(
                     DropdownMenuItem(text = { Text(stringResource(R.string.podcast_previous_episode)) }, onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(-1) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.podcast_next_episode)) }, onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(1) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.pod_player_queue_label)) }, onClick = tactile { moreMenu = false; onQueue() })
-                    listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                    if (!cast.isCasting) listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                         DropdownMenuItem(
                             text = { Text("${rate}×", color = if (rate == speed) MaterialTheme.colorScheme.tertiary else Color.Unspecified) },
                             onClick = tactile { vm.controller?.setPlaybackSpeed(rate); speed = rate; moreMenu = false },
@@ -670,7 +673,7 @@ private fun PodcastPlayerControls(
         Column(modifier.fillMaxWidth().testTag(if (compact) "podcast-controls-compact" else "podcast-controls-full")) {
             PlaybackSlider(
                 value = scrub ?: position.coerceAtMost(duration).toFloat(),
-                bufferedValue = buffered.toFloat(),
+                bufferedValue = if (cast.isCasting) 0f else buffered.toFloat(),
                 onValueChange = { scrub = it },
                 onValueChangeFinished = {
                     scrub?.let {
@@ -710,14 +713,15 @@ private fun PodcastPlayerControls(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = tactile { speedMenu = true }),
+                                .testTag("podcast-speed")
+                                .clickable(enabled = !cast.isCasting, onClick = tactile { speedMenu = true }),
                         ) {
                             Text(
-                                text = "${speed}×",
+                                text = if (cast.isCasting) "1×" else "${speed}×",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = if (speed != 1f) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (!cast.isCasting && speed != 1f) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
@@ -841,6 +845,17 @@ private fun PodcastPlayerControls(
                 if (moreShown > 0f) Box(Modifier.presence(moreShown)) { moreButton() }
             }
             Column(Modifier.fillMaxWidth()) {
+            cast.activeTarget?.let { target ->
+                val problem = if (cast.errorCode == "device_offline") stringResource(R.string.cast_device_offline) else cast.error
+                Text(
+                    problem ?: stringResource(R.string.cast_podcast_rate, target.displayName),
+                    modifier = Modifier.fillMaxWidth().testTag("podcast-cast-status"),
+                    color = if (problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (progressConflict || progressMessage != null) {
                 Surface(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("podcast-progress-notice"), shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant) {

@@ -12,9 +12,12 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -92,6 +95,63 @@ class CastUiTest {
                 image.compress(Bitmap.CompressFormat.PNG, 100, stream)
             }
             image.recycle()
+        }
+    }
+
+    @Test
+    fun podcastCastPreservesEpisodeAndPosition() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        PodcastCastFixture().use { fixture ->
+            try {
+                val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
+                compose.waitUntil(20_000) {
+                    login.isCompleted && vm.state.value.connected && vm.cast.state.value.bridgeDevices.isNotEmpty() &&
+                        compose.runOnIdle { vm.controller != null }
+                }
+                compose.runOnIdle {
+                    InstrumentationRegistry.getArguments().getString("auditTheme")?.let { vm.settings.appearance(it) }
+                    vm.play(fixture.tracks, index = 1, autoplay = false)
+                }
+                compose.waitUntil(15_000) { vm.state.value.current?.id == "podcast_ep_episode-1" && vm.position.value == 3_000L }
+                compose.onNodeWithTag("mini-player-cast").assertIsDisplayed()
+                compose.onNodeWithTag("mini-player-open").performClick()
+                compose.waitForIdle()
+                compose.onNodeWithTag("player-cast-button").assertIsDisplayed()
+                auditShot("podcast-local")
+                compose.onNodeWithTag("player-cast-button").performClick()
+                compose.onNodeWithTag("cast-bridge-device-speaker").performScrollTo().performClick()
+                compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "playing" }
+                val command = fixture.commands.first { it.action == "play_queue" }
+                assertTrue(command.trackIds == fixture.tracks.map { it.id } && command.startIndex == 1 && command.positionMs == 3_000L)
+                compose.onNodeWithTag("cast-sheet-close").performClick()
+                compose.onNodeWithTag("podcast-speed").assertIsNotEnabled()
+                compose.onNodeWithTag("podcast-cast-status").assertIsDisplayed().assertTextContains(fixture.speaker.name, substring = true)
+                compose.waitForIdle()
+                auditShot("podcast-cast")
+                fixture.playback = fixture.playback.copy(positionMs = 7_000)
+                compose.runOnIdle { vm.viewModelScope.launch { vm.cast.refreshBridge() } }
+                compose.waitUntil(10_000) { vm.cast.state.value.activeState?.positionMs == 7_000L }
+                compose.onNodeWithTag("podcast-play-pause").performClick()
+                compose.waitUntil(10_000) { fixture.writes.any { (id, write) ->
+                    id == "episode-1" && write.event == "pause" && write.positionSeconds == 7L
+                } }
+                compose.onNodeWithTag("player-cast-button").performClick()
+                compose.onNodeWithTag("cast-option-local").performScrollTo().performClick()
+                compose.waitUntil(10_000) { !vm.cast.state.value.isCasting && vm.position.value == 7_000L }
+                compose.onNodeWithTag("cast-sheet-close").performClick()
+                compose.runOnIdle {
+                    assertTrue(vm.controller?.currentMediaItemIndex == 1)
+                    assertTrue(vm.state.value.queue.map { it.trackId } == fixture.tracks.map { it.id })
+                    assertFalse(vm.controller!!.playWhenReady)
+                }
+            } finally {
+                compose.runOnIdle {
+                    vm.cast.reset()
+                    vm.settings.appearance("system")
+                    vm.controller?.clearMediaItems()
+                    vm.repository.session.invalidate()
+                }
+            }
         }
     }
 
@@ -306,6 +366,7 @@ class CastUiTest {
             server.start()
 
             val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val animations = vm.settings.state.value.interfaceAnimations
             var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
             try {
                 // 1. Login and start playback of fixture track.
@@ -329,27 +390,33 @@ class CastUiTest {
                 compose.onNodeWithText(uiString(R.string.connect_sign_in))
                     .performSemanticsAction(SemanticsActions.OnClick) { it() }
 
-                compose.waitUntil(30_000) {
-                    compose.onAllNodesWithText("接口测试专辑").fetchSemanticsNodes().isNotEmpty()
+                val album = hasText("接口测试专辑") and hasAnyAncestor(hasTestTag("discovery-albums"))
+                compose.waitUntil(30_000) { compose.onAllNodes(album).fetchSemanticsNodes().isNotEmpty() }
+                compose.runOnIdle {
+                    // Keep the cover still while synchronizing Compose with a finite real-time audio fixture.
+                    vm.settings.interfaceAnimations(false)
+                    vm.settings.appearance(InstrumentationRegistry.getArguments().getString("auditTheme") ?: "dark")
                 }
-                compose.runOnIdle { vm.settings.appearance("dark") }
-                compose.onNodeWithText("接口测试专辑").performClick()
-                compose.waitUntil(15_000) {
-                    compose.onAllNodesWithText("接口测试歌曲").fetchSemanticsNodes().isNotEmpty()
-                }
-                compose.onNodeWithText("接口测试歌曲").performClick()
+                compose.onNode(album).performClick()
+                val song = hasTestTag("catalog-item-0") and hasText("接口测试歌曲")
+                compose.waitUntil(15_000) { compose.onAllNodes(song).fetchSemanticsNodes().isNotEmpty() }
+                // The center of the wide row can be an artist or album link on Pad.
+                compose.onNode(song).performSemanticsAction(SemanticsActions.OnClick) { it() }
                 compose.waitUntil(20_000) { requests.any { it.contains("/stream") } }
                 compose.waitUntil(15_000) { vm.state.value.queue.size == 2 }
 
-                controllerFuture = compose.runOnIdle {
+                controllerFuture = compose.runOnUiThread {
                     MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java)))
                         .buildAsync()
                 }
                 val player = controllerFuture.get(15, TimeUnit.SECONDS)
                 compose.waitUntil(20_000) {
-                    compose.runOnIdle { player.playbackState == Player.STATE_READY && player.currentPosition > 250 }
+                    compose.runOnUiThread {
+                        check(player.playerError == null) { "Fixture playback failed: ${player.playerError?.errorCodeName}" }
+                        player.playbackState == Player.STATE_READY && player.currentPosition > 250
+                    }
                 }
-                compose.runOnIdle { player.pause() }
+                compose.runOnUiThread { player.pause() }
 
                 // Wait for Bridge nodes/devices snapshot to populate.
                 compose.waitUntil(15_000) { vm.cast.state.value.hasAvailableTargets }
@@ -379,6 +446,7 @@ class CastUiTest {
                     vm.cast.state.value.errorCode == "dlna_initial_seek_failed" && vm.cast.state.value.activeState?.state == "playing"
                 }
                 compose.onNodeWithText(uiString(R.string.cast_initial_seek_failed)).performScrollTo().assertIsDisplayed()
+                compose.runOnIdle { vm.settings.appearance("dark") }
                 captureScreenshot("cast-phone-dark-output-sheet.png")
                 compose.runOnIdle { vm.settings.appearance("light") }
                 captureScreenshot("cast-phone-light-output-sheet.png")
@@ -551,6 +619,7 @@ class CastUiTest {
             } finally {
                 compose.runOnIdle {
                     vm.cast.selectLocal()
+                    vm.settings.interfaceAnimations(animations)
                     vm.settings.appearance("system")
                     vm.repository.session.invalidate()
                     vm.controller?.stop()

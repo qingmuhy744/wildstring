@@ -13,9 +13,11 @@ import com.wildstring.app.cast.CastCoordinator
 import com.wildstring.app.cast.CastQueue
 import com.wildstring.app.cast.CastUiState
 import com.wildstring.app.cast.DlnaDevice
+import com.wildstring.app.cast.ProxySource
 import com.wildstring.app.data.*
 import com.wildstring.app.playback.CastSessionBinding
 import com.wildstring.app.playback.CastSessionPlayer
+import com.wildstring.app.playback.castPodcastCheckpoints
 import com.wildstring.app.ui.MusicState
 import com.wildstring.app.ui.refreshRevertedTrackAssets
 import com.wildstring.app.ui.showBookMiniPlayer
@@ -30,6 +32,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -54,6 +58,99 @@ import org.robolectric.annotation.LooperMode
     shadows = [PodcastProgressNetworkTest.MemorySessionKey::class])
 @LooperMode(LooperMode.Mode.INSTRUMENTATION_TEST)
 class ClientAuditNetworkTest {
+    @Test fun onlyDevices404IsAnEmptySnapshotAndKeepsDirectOutput() = Fixture().use { fixture ->
+        runBlocking {
+            val status = AtomicInteger(404)
+            fixture.respond { request ->
+                MockResponse().setResponseCode(if (request.path == "/api/v1/cast/devices") status.get() else 404)
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.applyLocalDiscovery(listOf(lanSpeaker))
+                cast.refreshBridge()
+                val state = cast.state.value
+                assertTrue(state.loaded)
+                assertTrue(state.bridgeDevices.isEmpty())
+                assertEquals(listOf(lanSpeaker), state.directDevices)
+                assertNull(state.error)
+                val command = CastCommandRequest("unknown", "unknown", "stop")
+                val failure = runCatching { fixture.repository.sendCastCommand(command) }.exceptionOrNull()
+                assertEquals(404, (failure as? retrofit2.HttpException)?.code())
+                val missingNodes = runCatching { fixture.repository.castNodes() }.exceptionOrNull()
+                assertEquals(404, (missingNodes as? retrofit2.HttpException)?.code())
+                status.set(500)
+                cast.refreshBridge()
+                assertEquals("bridge_failed", cast.state.value.errorCode)
+                status.set(404)
+                cast.refreshBridge()
+                assertNull(cast.state.value.errorCode)
+            } finally {
+                cast.close()
+            }
+        }
+    }
+
+    @Test fun podcastCheckpointsFollowOnlyOurQueueAndRequireAnEndPositionForCompletion() = runBlocking {
+        val episode = Track("podcast_ep_short", "Short", listOf("Show"), null, 12_000)
+        val playing = remote.copy(state = "playing", trackId = episode.id, positionMs = 4_000)
+        val active = CastUiState(activeTarget = ActiveCastTarget.Bridge(device), activeState = playing,
+            activeQueue = CastQueue(listOf(episode), 0))
+        fun report(state: String, position: Long = 0L) =
+            active.copy(activeState = playing.copy(state = state, positionMs = position))
+        val checkpoints = flowOf(
+            active.copy(activeQueue = null), active, report("buffering"), active.copy(activeState = null),
+            active.copy(activeState = playing.copy(volume = 75)), report("paused", 5_000), report("paused", 7_000),
+            report("stopped"), report("playing", 9_000), report("stopped", 12_000), CastUiState(),
+        ).castPodcastCheckpoints().toList()
+        assertEquals(listOf("progress", "pause", "seek", "stop", "progress", "ended"), checkpoints.map { it.event })
+        assertEquals(listOf(4_000L, 5_000L, 7_000L, 7_000L, 9_000L, 12_000L), checkpoints.map { it.positionMs })
+        assertTrue(checkpoints.all { it.episodeId == "short" && it.durationMs == 12_000L })
+    }
+
+    @Test fun podcastHandoffRetainsDuplicateEntryAndUsesAuthenticatedEpisodeStream() = Fixture().use { fixture ->
+        runBlocking {
+            val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            fixture.respond { request ->
+                commands.trySend(fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java))
+                json("""{"ok":true}""")
+            }
+            val song = Track("song", "Song", listOf("Artist"), null, 10_000)
+            val episode = PodcastEpisode("episode", "show", "guid", "Episode", audioUrl = "https://example.invalid/episode",
+                durationSeconds = 90, positionSeconds = 6).toTrack(PodcastSummary("show", "Show", feedUrl = "https://example.invalid"))
+                .copy(hasCover = true, format = "opus")
+            val queue = listOf(episode, song, episode)
+            val entries = listOf("a", "b", "c")
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                val source = cast.proxySourceFor(episode, lanSpeaker) as ProxySource.UpstreamTrack
+                assertTrue(source.streamUrl.startsWith(fixture.server.url("/api/v1/podcasts/episodes/episode/stream").toString() + "?proxy=1&cache=1"))
+                assertFalse(source.streamUrl.contains("format="))
+                assertFalse(source.streamUrl.contains("bitrate_kbps"))
+                assertEquals(fixture.server.url("/api/v1/podcasts/show/cover").toString(), source.coverUrl)
+                assertEquals(fixture.repository.session.cacheScope(), source.requestOwner)
+                cast.selectBridgeDevice(device, queue, 2, 6_000L, entries).join()
+                val command = withTimeout(5_000) { commands.receive() }
+                assertEquals(listOf("podcast_ep_episode", "song", "podcast_ep_episode"), command.trackIds)
+                assertEquals(2, command.startIndex)
+                assertEquals(6_000L, command.positionMs)
+                val playback = remote.copy(state = "playing", trackId = episode.id, queueIndex = 2, positionMs = 18_000)
+                cast.applyBridgeSnapshot(CastSnapshot(listOf(node), listOf(device), mapOf(device.targetId to playback)))
+                assertEquals(episode, cast.state.value.displayedTrack(song))
+                val stopped = playback.copy(state = "stopped", positionMs = 0, queueIndex = null)
+                cast.applyBridgeSnapshot(CastSnapshot(listOf(node), listOf(device), mapOf(device.targetId to stopped)))
+                assertEquals("stopped", cast.state.value.activeState?.state)
+                var restored: Pair<CastQueue, Long>? = null
+                cast.selectLocalWithQueue({ CastQueue.fromLocal(queue, 0, entries) }) { selected, position ->
+                    restored = selected to position
+                }.join()
+                assertEquals(CastQueue(queue, 2, entries) to 18_000L, restored)
+                assertEquals("stop", withTimeout(5_000) { commands.receive() }.action)
+            } finally {
+                cast.close()
+            }
+        }
+    }
+
     @Test fun sseFirstOpenAndReconnectReloadDevicesAndSessionsWithoutAnEvent() = Fixture().use { fixture ->
         runBlocking {
             val snapshots = AtomicInteger()
@@ -1637,6 +1734,8 @@ class ClientAuditNetworkTest {
     }
 
     private companion object {
+        val lanSpeaker = DlnaDevice("uuid:speaker", "dlna:speaker", "Speaker", "", "", "", "http://127.0.0.1/description",
+            "127.0.0.1", 80, "http://127.0.0.1/control", null, null)
         val node = CastNode(id = "node", name = "Node", online = true)
         val device = CastDevice(targetId = "node:speaker", nodeId = "node", id = "speaker", name = "Speaker",
             capabilities = CastCapabilities(canSeek = true, canPause = true))

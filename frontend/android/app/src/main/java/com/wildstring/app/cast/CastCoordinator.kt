@@ -15,6 +15,7 @@ import com.wildstring.app.data.Repository
 import com.wildstring.app.data.Track
 import com.wildstring.app.data.extractHttpErrorDetail
 import com.wildstring.app.data.friendlyError
+import com.wildstring.app.data.podcastEpisodeId
 import com.wildstring.app.playback.MUSIC_QUEUE_LIMIT
 import java.time.Instant
 import java.util.Locale
@@ -95,7 +96,7 @@ data class CastQueue(
 
     companion object {
         internal fun fromLocal(tracks: List<Track?>, index: Int, entryIds: List<String> = emptyList()): CastQueue? {
-            val eligible = tracks.withIndex().filter { it.value?.let { track -> !track.isPodcast && track.isAvailable } == true }
+            val eligible = tracks.withIndex().filter { it.value?.isAvailable == true }
             val start = eligible.indexOfFirst { it.index == index }
             return if (start < 0) null else CastQueue(eligible.mapNotNull { it.value }, start, eligible.mapNotNull { entryIds.getOrNull(it.index) })
         }
@@ -127,12 +128,13 @@ data class CastUiState(
     val isCasting: Boolean get() = activeTarget != null
     val hasAvailableTargets: Boolean get() = hasOnlineNodes || directDevices.isNotEmpty() || isCasting
 
-    internal fun musicTrackId(local: Track?): String? =
-        activeState?.trackId?.takeIf { isCasting && !queueCleared && local?.isPodcast != true }
+    internal val remoteTrackId: String?
+        get() = activeState?.trackId?.takeIf { isCasting && !queueCleared }
 
     internal fun displayedTrack(local: Track?): Track? {
-        val id = musicTrackId(local) ?: return local
+        val id = remoteTrackId ?: return local
         return remoteTrack?.takeIf { it.id == id } ?: local?.takeIf { it.id == id }
+            ?: activeQueue?.let { it.tracks.getOrNull(it.index)?.takeIf { track -> track.id == id } }
     }
 }
 
@@ -184,7 +186,13 @@ private fun CastUiState.withActivePlayback(
         activeState = playback,
         activeQueue = activeQueue?.reported(playback),
         remoteTrack = remoteTrack?.takeIf { it.id == playback?.trackId },
-        recoveryState = playback?.takeIf { it.trackId != null } ?: recoveryState,
+        // A stopped renderer may reset RelTime to zero. Keep the episode bookmark for handoff.
+        recoveryState = when {
+            playback?.trackId == null -> recoveryState
+            playback.state == "stopped" && playback.positionMs == 0L &&
+                playback.trackId == recoveryState?.trackId && podcastEpisodeId(playback.trackId) != null -> recoveryState
+            else -> playback
+        },
         queueCleared = false,
         clearedPlayback = null,
         error = warning?.let { AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(it)) } ?: reportedError ?: error,
@@ -263,7 +271,7 @@ class CastCoordinator(
     private var discoveryJob: Job? = null
     private var dlnaPollJob: Job? = null
     private val remoteTrackJob = scope.launch {
-        state.map { it.activeTarget?.targetKey to it.musicTrackId(null) }.distinctUntilChanged()
+        state.map { it.activeTarget?.targetKey to it.remoteTrackId }.distinctUntilChanged()
             .collectLatest { (target, id) ->
                 if (target == null || id == null) return@collectLatest
                 val track = repository.knownTracks[id]
@@ -280,7 +288,7 @@ class CastCoordinator(
     }
 
     internal fun updateRemoteTrack(track: Track) {
-        mutable.update { if (it.musicTrackId(null) == track.id) it.copy(remoteTrack = track) else it }
+        mutable.update { if (it.remoteTrackId == track.id) it.copy(remoteTrack = track) else it }
     }
 
     fun onSessionActive(connected: Boolean) {
@@ -375,7 +383,7 @@ class CastCoordinator(
     }
 
     fun refreshLocalDiscovery() {
-        val onWifi = DirectDlnaDiscovery.isOnLanWifi(context)
+        val onWifi = DirectDlnaDiscovery.findLanIpv4(context) != null
         mutable.update { it.copy(wifiConnected = onWifi) }
         if (!onWifi) {
             mutable.update {
@@ -431,7 +439,7 @@ class CastCoordinator(
                 val liveOccurrence = liveQueue?.reported(remote)?.takeIf { it.index >= 0 }
                 if (liveOccurrence != null) return liveOccurrence to remote.positionMs.coerceAtLeast(0L)
                 val track = repository.knownTracks[id] ?: repository.track(id)
-                require(track.id == id && track.isAvailable && !track.isPodcast) {
+                require(track.id == id && track.isAvailable) {
                     AppLanguage.string(R.string.cast_err_command_failed)
                 }
                 CastQueue(listOf(track), 0)
@@ -553,7 +561,6 @@ class CastCoordinator(
         entryStillPresent: (() -> Boolean)? = null,
     ): Boolean {
         val target = mutable.value.activeTarget ?: return false
-        if (queue.getOrNull(index)?.isPodcast == true) return false
         val eligible = CastQueue.fromLocal(queue, index, entryIds) ?: return true
         val revision = ++queueRevision
         scope.launch {
@@ -672,7 +679,8 @@ class CastCoordinator(
                         val current = mutable.value
                         if (queueRevision != revision || current.activeTarget?.targetKey != target.targetKey || current.queueCleared) return@withLock
                         when (current.activeState?.state) {
-                            "paused" -> if (sendTransportAction(target, "resume")) return@withLock
+                            // Direct DLNA already retried Play with its current URI under one command budget.
+                            "paused" -> if (sendTransportAction(target, "resume") || target is ActiveCastTarget.LocalDlna) return@withLock
                             "stopped" -> Unit
                             else -> return@withLock
                         }
@@ -686,7 +694,10 @@ class CastCoordinator(
             }
             initial.activeState?.state in listOf("playing", "buffering") -> Unit
             else -> if (queueTracks.getOrNull(activeIndex) != null) {
-                selectQueueItem(queueTracks, activeIndex, positionMs, entryIds, onStarting?.invoke())
+                val resume = initial.recoveryState?.takeIf {
+                    initial.activeState?.state == "stopped" && it.trackId == queueTracks[activeIndex]?.id
+                }
+                selectQueueItem(queueTracks, activeIndex, resume?.positionMs ?: positionMs, entryIds, onStarting?.invoke())
             }
         }
     }
@@ -979,8 +990,6 @@ class CastCoordinator(
                     is ActiveCastTarget.LocalDlna -> target.device.normalizedId
                 },
                 targetId = key,
-                volume = 25,
-                muted = false,
             )
             val updated = transform(existing)
             cur.copy(
@@ -990,7 +999,7 @@ class CastCoordinator(
         }
     }
 
-    private fun proxySourceFor(track: Track, device: DlnaDevice): ProxySource {
+    internal fun proxySourceFor(track: Track, device: DlnaDevice): ProxySource {
         val offlineFile = repository.downloads.file(track.id)
         if (offlineFile != null) {
             val offlineFormat = repository.downloads.entries.value
@@ -1006,10 +1015,14 @@ class CastCoordinator(
         }
 
         val original = repository.originalStream(track.id)
-        val useAacTranscode = track.format.equals("opus", ignoreCase = true) && "opus" !in device.supportedCodecs
+        val useAacTranscode = !track.isPodcast && track.format.equals("opus", ignoreCase = true) && "opus" !in device.supportedCodecs
         val streamUrl = if (useAacTranscode) PlaybackRequest.url(original, 320) else original
         val mime = if (useAacTranscode) "audio/mp4" else mimeTypeForTrackFormat(track.format)
-        val coverUrl = if (track.mayHaveCover) repository.cover(track.id) else null
+        val coverUrl = when {
+            track.isPodcast -> track.podcast?.takeIf { track.hasCover }?.let { repository.podcastArtwork(it.podcastId) }
+            track.mayHaveCover -> repository.cover(track.id)
+            else -> null
+        }
         return ProxySource.UpstreamTrack(
             streamUrl = streamUrl,
             coverUrl = coverUrl,
