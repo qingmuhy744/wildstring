@@ -87,6 +87,10 @@ function createQueueEntries(tracks: Track[]) {
 export type PodcastStartIntent =
   'user_select' | 'device_handoff' | 'active_resume' | 'auto_advance';
 
+export type AutoAdvanceResolution =
+  | { valid: true; entries: { id: number; track: Track }[]; index: number }
+  | { valid: false; hasNext: boolean; retry: () => Promise<boolean> };
+
 export interface StartOptions {
   intent?: PodcastStartIntent;
   fallbackSeconds?: number;
@@ -94,6 +98,7 @@ export interface StartOptions {
   queueEntries?: { id: number; track: Track }[];
   skipCompleted?: boolean;
   onAutoAdvanceCompleted?: () => Promise<boolean>;
+  resolveAutoAdvance?: () => AutoAdvanceResolution;
 }
 
 export function usePlayer(userId: string) {
@@ -124,11 +129,28 @@ export function usePlayer(userId: string) {
   const audio = useRef<HTMLAudioElement>(null);
   const visualPhase = useRef(0);
   const tracker = useRef(new ListeningTracker(userId));
-  const [queueEntries, setQueueEntries] = useState(() => createQueueEntries(saved?.tracks ?? []));
+  const [queueEntries, setQueueEntriesState] = useState(() =>
+    createQueueEntries(saved?.tracks ?? []),
+  );
   const queue = useMemo(() => queueEntries.map((entry) => entry.track), [queueEntries]);
-  const [index, setIndex] = useState(saved?.index ?? -1);
+  const [index, setIndexState] = useState(saved?.index ?? -1);
   const accessQueue = useRef({ queue, index, queueEntries });
   accessQueue.current = { queue, index, queueEntries };
+  const setQueueEntries = (
+    next: typeof queueEntries | ((items: typeof queueEntries) => typeof queueEntries),
+  ) => {
+    const resolved = typeof next === 'function' ? next(accessQueue.current.queueEntries) : next;
+    accessQueue.current = {
+      ...accessQueue.current,
+      queueEntries: resolved,
+      queue: resolved.map((entry) => entry.track),
+    };
+    setQueueEntriesState(resolved);
+  };
+  const setIndex = (next: number) => {
+    accessQueue.current = { ...accessQueue.current, index: next };
+    setIndexState(next);
+  };
   const replaceQueue = (tracks: Track[]) => setQueueEntries(createQueueEntries(tracks));
   const refreshTrack = (track: Track) => {
     setQueueEntries((items) =>
@@ -190,14 +212,17 @@ export function usePlayer(userId: string) {
       entries: typeof queueEntries,
       index: number,
       seconds: number,
-      commit: () => string | undefined,
+      commit: (override?: { entries: typeof queueEntries; index: number }) => string | undefined,
       isCurrent?: () => boolean,
+      canCommit?: () => boolean,
+      reconcileAutoAdvance?: () => AutoAdvanceResolution,
     ) => Promise<boolean>;
     pause: () => void;
     takeOver: (session: string) => void;
   } | null>(null);
   const podcastTrack = useRef<Track | null>(null);
   const podcastIntent = useRef(0);
+  const mediaSelection = useRef(0);
   const podcastRead = useRef<AbortController | null>(null);
   const podcastStartRead = useRef<AbortController | null>(null);
   const resumeSeek = useRef<number | null>(null);
@@ -286,6 +311,7 @@ export function usePlayer(userId: string) {
       background();
       store.dispose();
       cancelPodcastIntent();
+      mediaSelection.current += 1;
       clearInterval(timer);
       window.removeEventListener('pagehide', background);
       window.removeEventListener('online', online);
@@ -707,20 +733,26 @@ export function usePlayer(userId: string) {
     heartRequest.current?.abort();
     const intent = cancelPodcastIntent();
     const nextEntries = entries ?? createQueueEntries(tracks);
-    const applyQueueState = (casting: boolean) => {
+    const applyQueueState = (
+      casting: boolean,
+      commitEntries = nextEntries,
+      commitTarget = target,
+    ) => {
+      const commitTrack = commitEntries[commitTarget]?.track ?? track;
       castingEpisode.current = casting;
       if (casting) localAudioOwned.current = false;
-      podcastTrack.current = track;
+      podcastTrack.current = commitTrack;
       if (options?.podcastLine) podcastLine.current = options.podcastLine;
-      if (!casting) tracker.current.start(track, element);
+      if (!casting) tracker.current.start(commitTrack, element);
       if (!automatic && tracks !== queue) dismissedEpisodes.current.clear();
-      setHeart(track.podcast_id ? null : batch);
+      setHeart(commitTrack.podcast_id ? null : batch);
       if (batch && tracks !== queue) setMode('sequential');
-      setQueueEntries(nextEntries);
-      setIndex(target);
+      setQueueEntries(commitEntries);
+      setIndex(commitTarget);
     };
     const id = episodeId(track.id);
     if (!id || !autoplay) {
+      mediaSelection.current += 1;
       const preserveActivePodcast = !!id && !!podcastProgress.current?.isActive(id);
       if (!preserveActivePodcast) {
         checkpointPodcast(audio.current?.ended ? 'ended' : 'stop', true);
@@ -738,9 +770,12 @@ export function usePlayer(userId: string) {
       const store = podcastProgress.current;
       if (!store || !id) return false;
       const startOutput = castOutput.current;
+      const startSelection = mediaSelection.current;
       const isCast = !!startOutput;
       const isCurrent = () =>
         intent === podcastIntent.current && castOutput.current === startOutput;
+      const canCommit = () =>
+        startSelection === mediaSelection.current && castOutput.current === startOutput;
       if (!isCast && (!audio.current?.paused || audio.current?.ended)) {
         checkpointPodcast(audio.current?.ended ? 'ended' : 'pause', true);
       }
@@ -755,6 +790,14 @@ export function usePlayer(userId: string) {
           controller.signal,
         );
         if (!isCurrent()) return false;
+        let activeEntries = nextEntries;
+        let activeTarget = target;
+        if (options?.resolveAutoAdvance) {
+          const live = options.resolveAutoAdvance();
+          if (!live.valid) return await live.retry();
+          activeEntries = live.entries;
+          activeTarget = live.index;
+        }
         const sameSession = !!local && remote.session_id === local.session_id;
         const completed =
           remote.completed ||
@@ -830,14 +873,20 @@ export function usePlayer(userId: string) {
           (startIntent === 'device_handoff' || startIntent === 'active_resume') &&
           (sameSession || !online);
         if (!isCurrent()) return false;
+        if (options?.resolveAutoAdvance) {
+          const live = options.resolveAutoAdvance();
+          if (!live.valid) return await live.retry();
+          activeEntries = live.entries;
+          activeTarget = live.index;
+        }
         const output = castOutput.current;
         if (output) {
           return await output.playEpisode(
-            nextEntries,
-            target,
+            activeEntries,
+            activeTarget,
             position,
-            () => {
-              if (!isCurrent()) return undefined;
+            (override) => {
+              if (!canCommit()) return undefined;
               setError('');
               setPodcastProgressMessage('');
               const session = store.begin(
@@ -850,18 +899,25 @@ export function usePlayer(userId: string) {
                 reuse,
               );
               if (!session) return undefined;
-              applyQueueState(true);
+              applyQueueState(
+                true,
+                override?.entries ?? activeEntries,
+                override?.index ?? activeTarget,
+              );
               if (store.conflicted(id)) {
                 setPodcastProgressMessage(i18n.t('podcastProgress.conflictNotice'));
               }
               return session;
             },
             isCurrent,
+            canCommit,
+            options?.resolveAutoAdvance,
           );
         }
         if (!isCurrent()) return false;
         setError('');
         setPodcastProgressMessage('');
+        mediaSelection.current += 1;
         const session = store.begin(
           id,
           remote,
@@ -872,7 +928,7 @@ export function usePlayer(userId: string) {
           reuse,
         );
         if (session) {
-          applyQueueState(false);
+          applyQueueState(false, activeEntries, activeTarget);
           void loadSource(track, position, autoplay);
         }
         if (store.conflicted(id))
@@ -909,8 +965,10 @@ export function usePlayer(userId: string) {
     explicit: number | null,
     fallback: () => number,
   ) {
+    const startOutput = castOutput.current;
+    const startSelection = mediaSelection.current;
     const { remote, local, online } = await store.inspect(id, true, signal);
-    if (intent !== podcastIntent.current) return;
+    if (intent !== podcastIntent.current || castOutput.current !== startOutput) return;
     const same = !!local && remote.session_id === local.session_id;
     if (
       explicit === null &&
@@ -928,10 +986,15 @@ export function usePlayer(userId: string) {
       (same && (store.isActive(id) || local.sequence >= remote.sequence))
         ? fallback()
         : remote.position_seconds);
+    const canCommit = () =>
+      startOutput
+        ? startSelection === mediaSelection.current && castOutput.current === startOutput
+        : intent === podcastIntent.current;
     return {
       target,
+      canCommit,
       commit: () => {
-        if (intent !== podcastIntent.current) return undefined;
+        if (!canCommit()) return undefined;
         setPodcastProgressMessage('');
         const session = store.begin(
           id,
@@ -947,9 +1010,18 @@ export function usePlayer(userId: string) {
           castingEpisode.current = true;
           localAudioOwned.current = false;
           podcastTrack.current = track;
-          if (!accessQueue.current.queue.length) {
+          const { queue: liveTracks, index: liveIndex } = accessQueue.current;
+          if (!liveTracks.length) {
             setQueueEntries(createQueueEntries([track]));
             setIndex(0);
+          } else if (liveTracks[liveIndex]?.id !== track.id) {
+            const found = liveTracks.findIndex((item) => item.id === track.id);
+            if (found >= 0) {
+              setIndex(found);
+            } else if (liveTracks[liveIndex]?.podcast_id) {
+              setQueueEntries(createQueueEntries([track]));
+              setIndex(0);
+            }
           }
         }
         if (store.conflicted(id)) {
@@ -1201,9 +1273,76 @@ export function usePlayer(userId: string) {
     return () => window.removeEventListener('wildstring:podcast-queue-updated', synced);
   }, []);
 
+  function isRemotePodcastEntryAlive(track: Track) {
+    const id = episodeId(track.id);
+    if (!id || track.podcast_queue_origin === 'auto' || !remoteQueue.current.loaded) return true;
+    return remoteQueue.current.items.some((item) => item.episode_id === id);
+  }
+
+  function findQueueEntryIndex(
+    list: { id: number; track: Track }[],
+    candidate: { id: number; track: Track },
+  ) {
+    const byId = list.findIndex((entry) => entry.id === candidate.id);
+    return byId >= 0 ? byId : list.findIndex((entry) => entry.track.id === candidate.track.id);
+  }
+
+  function runAutoAdvanceContinuation(
+    compute: (skipped: Set<string>) => {
+      entries: { id: number; track: Track }[];
+      eligibleAfter: { id: number; track: Track }[];
+    },
+    onEmpty: () => void,
+  ): Promise<boolean> {
+    const skipped = new Set<string>();
+    const advance = async (): Promise<boolean> => {
+      const { entries, eligibleAfter } = compute(skipped);
+      const candidate = eligibleAfter[0];
+      if (!candidate) {
+        desiredPlay.current = false;
+        onEmpty();
+        return false;
+      }
+      const candidateIdx = findQueueEntryIndex(entries, candidate);
+      const tracks = entries.map((entry) => entry.track);
+      if (!episodeId(candidate.track.id)) {
+        return !!(await start(tracks, candidateIdx, undefined, true, true, false, null, {
+          queueEntries: entries,
+        }));
+      }
+      return !!(await start(tracks, candidateIdx, undefined, true, true, false, null, {
+        intent: 'auto_advance',
+        queueEntries: entries,
+        onAutoAdvanceCompleted: async () => {
+          skipped.add(candidate.track.id);
+          return advance();
+        },
+        resolveAutoAdvance: (): AutoAdvanceResolution => {
+          const latest = compute(skipped);
+          if (findQueueEntryIndex(latest.eligibleAfter, candidate) < 0) {
+            return {
+              valid: false,
+              hasNext: latest.eligibleAfter.length > 0,
+              retry: () => advance(),
+            };
+          }
+          const resolvedIdx = findQueueEntryIndex(latest.entries, candidate);
+          return {
+            valid: true,
+            entries: latest.entries,
+            index: resolvedIdx < 0 ? 0 : resolvedIdx,
+          };
+        },
+      }));
+    };
+    return advance();
+  }
+
   function step(direction: number, automatic = false) {
-    if (!queue.length) return;
-    let target = index + direction;
+    const { queue: liveQueue, index: liveIndex, queueEntries: liveEntries } = accessQueue.current;
+    if (!liveQueue.length) return;
+    const liveCurrent = liveQueue[liveIndex];
+    let target = liveIndex + direction;
     if (!automatic) heartRequest.current?.abort();
     if (automatic && (sleep === 'track' || (typeof sleep === 'number' && sleep <= Date.now()))) {
       setSleep(null);
@@ -1211,32 +1350,74 @@ export function usePlayer(userId: string) {
       audio.current?.pause();
       return;
     }
-    if (current?.podcast_id) {
-      const finished = episodeId(current.id);
+    if (liveCurrent?.podcast_id) {
+      const finished = episodeId(liveCurrent.id);
       const dropFinished = () => {
         if (!finished) return;
-        if (castOutput.current ? !automatic : current.podcast_queue_origin === 'auto') return;
+        if (castOutput.current ? !automatic : liveCurrent.podcast_queue_origin === 'auto') return;
         const items = remoteQueue.current.items.filter((item) => item.episode_id !== finished);
         if (items.length !== remoteQueue.current.items.length) void commitQueue(items);
       };
       if (podcastLine.current === 'queue') {
         if (direction < 0) {
-          if (index > 0) start(queue, index - 1, undefined, true, automatic);
+          if (liveIndex > 0) {
+            start(liveQueue, liveIndex - 1, undefined, true, automatic, false, null, {
+              queueEntries: liveEntries,
+            });
+          }
           return;
         }
         if (castOutput.current && !automatic) {
-          if (index + 1 < queue.length) start(queue, index + 1);
+          if (liveIndex + 1 < liveQueue.length) {
+            start(liveQueue, liveIndex + 1, undefined, true, false, false, null, {
+              queueEntries: liveEntries,
+            });
+          }
           return;
         }
-        const later = queue.slice(index + 1);
+        const later = liveQueue.slice(liveIndex + 1);
         dropFinished();
         if (!later.length) return;
-        const without = queue.filter((_, position) => position !== index);
+        if (automatic) {
+          const finishedTrackId = liveCurrent.id;
+          const finishedEntryId = liveEntries[liveIndex]?.id;
+          void runAutoAdvanceContinuation(
+            (skipped) => {
+              const { queueEntries: latestEntries, index: latestIndex } = accessQueue.current;
+              let finishedPos =
+                finishedEntryId !== undefined
+                  ? latestEntries.findIndex((item) => item.id === finishedEntryId)
+                  : -1;
+              if (finishedPos < 0) {
+                finishedPos =
+                  latestEntries[latestIndex]?.track.id === finishedTrackId
+                    ? latestIndex
+                    : latestEntries.findIndex((item) => item.track.id === finishedTrackId);
+              }
+              const beforeRaw = finishedPos >= 0 ? latestEntries.slice(0, finishedPos) : [];
+              const afterRaw =
+                finishedPos >= 0 ? latestEntries.slice(finishedPos + 1) : latestEntries;
+              const before = beforeRaw.filter((entry) => isRemotePodcastEntryAlive(entry.track));
+              const after = afterRaw.filter((entry) => isRemotePodcastEntryAlive(entry.track));
+              const entries = [...before, ...after];
+              const eligibleAfter = after.filter((entry) => !skipped.has(entry.track.id));
+              return { entries, eligibleAfter };
+            },
+            () => {
+              if (!castOutput.current) podcastProgress.current?.leave();
+            },
+          );
+          return;
+        }
+        const withoutEntries = liveEntries.filter((_, position) => position !== liveIndex);
+        const without = withoutEntries.map((entry) => entry.track);
         const at = without.findIndex((track) => track.id === later[0].id);
-        start(without, at < 0 ? 0 : at, undefined, true, automatic);
+        start(without, at < 0 ? 0 : at, undefined, true, false, false, null, {
+          queueEntries: withoutEntries,
+        });
         return;
       }
-      const activeTrack = current;
+      const activeTrack = liveCurrent;
       const activeShow = activeTrack.podcast_id!;
       const manualCast = !!castOutput.current && !automatic;
       const stepShow = (detail: PodcastDetail, preference: typeof podcastPreference) => {
@@ -1277,14 +1458,37 @@ export function usePlayer(userId: string) {
               ? { podcast_list_order: activeTrack.podcast_list_order }
               : {}),
           };
+          const candidateEntries = createQueueEntries([candidate]);
           return !!(await start([candidate], 0, undefined, true, automatic, false, null, {
             intent: automatic ? 'auto_advance' : 'user_select',
+            queueEntries: candidateEntries,
             skipCompleted: effectivePreference.skipCompleted !== false,
             onAutoAdvanceCompleted:
               automatic && direction > 0
                 ? async () => {
                     skipped.add(upcoming.id);
                     return advanceFrom(upcoming.id);
+                  }
+                : undefined,
+            resolveAutoAdvance:
+              automatic && direction > 0
+                ? (): AutoAdvanceResolution => {
+                    if (dismissedEpisodes.current.has(upcoming.id)) {
+                      skipped.add(upcoming.id);
+                      return {
+                        valid: false,
+                        hasNext: !!adjacentPodcastEpisode(
+                          upcoming.id,
+                          detail,
+                          effectivePreference,
+                          skipped,
+                          1,
+                          { listOrder: activeTrack.podcast_list_order },
+                        ),
+                        retry: () => advanceFrom(upcoming.id),
+                      };
+                    }
+                    return { valid: true, entries: candidateEntries, index: 0 };
                   }
                 : undefined,
           }));
@@ -1324,29 +1528,40 @@ export function usePlayer(userId: string) {
       })();
       return;
     }
-    if (automatic && mode === 'repeat_one' && !current?.podcast_id) target = index;
-    else if (mode === 'shuffle' && !current?.podcast_id) {
-      if (direction < 0) target = shuffleHistory.current.pop() ?? index;
+    if (automatic && mode === 'repeat_one' && !liveCurrent?.podcast_id) target = liveIndex;
+    else if (mode === 'shuffle' && !liveCurrent?.podcast_id) {
+      if (direction < 0) target = shuffleHistory.current.pop() ?? liveIndex;
       else {
         if (!shuffleBag.current.length)
-          shuffleBag.current = queue.map((_, i) => i).filter((i) => i !== index);
-        if (!shuffleBag.current.length) target = index;
+          shuffleBag.current = liveQueue.map((_, i) => i).filter((i) => i !== liveIndex);
+        if (!shuffleBag.current.length) target = liveIndex;
         else {
           target = shuffleBag.current.splice(
             Math.floor(Math.random() * shuffleBag.current.length),
             1,
           )[0];
-          shuffleHistory.current.push(index);
+          shuffleHistory.current.push(liveIndex);
         }
       }
-    } else if (mode === 'repeat_all' && !current?.podcast_id)
-      target = (target + queue.length) % queue.length;
-    if (target >= 0 && target < queue.length) {
+    } else if (mode === 'repeat_all' && !liveCurrent?.podcast_id)
+      target = (target + liveQueue.length) % liveQueue.length;
+    if (target >= 0 && target < liveQueue.length) {
       if (!automatic && direction > 0) feedback('skip');
-      start(queue, target, undefined, true, automatic);
+      start(
+        liveQueue,
+        target,
+        undefined,
+        true,
+        automatic,
+        false,
+        liveQueue === queue ? heart : null,
+        {
+          queueEntries: liveEntries,
+        },
+      );
     } else if (
       automatic &&
-      target === queue.length &&
+      target === liveQueue.length &&
       heart &&
       heart.library === selectedLibrary() &&
       desiredPlay.current
@@ -1460,7 +1675,7 @@ export function usePlayer(userId: string) {
     const inserted = createQueueEntries(tracks);
     setQueueEntries((items) => {
       if (items.length + inserted.length > MUSIC_QUEUE_LIMIT) return items;
-      const at = next ? index + 1 : items.length;
+      const at = next ? accessQueue.current.index + 1 : items.length;
       return [...items.slice(0, at), ...inserted, ...items.slice(at)];
     });
     return true;
@@ -1677,11 +1892,14 @@ export function usePlayer(userId: string) {
     castOutput,
     cancelPodcastIntent,
     isPodcastIntentCurrent: (intent: number) => intent === podcastIntent.current,
+    currentMediaSelection: () => mediaSelection.current,
+    isMediaSelectionCurrent: (selection: number) => selection === mediaSelection.current,
     isPreparingCastResume: () => !!podcastRead.current,
     async prepareCastResume(track: Track, seconds: number, explicit: number | null) {
       const store = podcastProgress.current;
       const id = episodeId(track.id);
       if (!store || !id || podcastRead.current) return;
+      const startOutput = castOutput.current;
       const intent = cancelPodcastIntent();
       const controller = new AbortController();
       podcastRead.current = controller;
@@ -1696,10 +1914,11 @@ export function usePlayer(userId: string) {
           explicit,
           () => seconds,
         );
-        if (!prepared || intent !== podcastIntent.current) return;
+        if (!prepared || intent !== podcastIntent.current || castOutput.current !== startOutput)
+          return;
         return {
           ...prepared,
-          isCurrent: () => intent === podcastIntent.current,
+          isCurrent: () => intent === podcastIntent.current && castOutput.current === startOutput,
         };
       } catch (reason) {
         if (
@@ -1712,6 +1931,7 @@ export function usePlayer(userId: string) {
       }
     },
     leaveCastPodcast() {
+      mediaSelection.current += 1;
       castingEpisode.current = false;
       podcastProgress.current?.leave();
     },
@@ -1721,10 +1941,35 @@ export function usePlayer(userId: string) {
         desiredPlay.current = false;
         return;
       }
-      return start(tracks, target, undefined, true, true, false, null, {
-        intent: 'auto_advance',
-        queueEntries: entries,
-      });
+      const initialEntries = entries && entries.length ? entries : createQueueEntries(tracks);
+      const anchorIndex = Math.max(0, target - 1);
+      const anchorEntry = initialEntries[anchorIndex];
+      return runAutoAdvanceContinuation(
+        (skipped) => {
+          const liveEntries = accessQueue.current.queueEntries.length
+            ? accessQueue.current.queueEntries
+            : initialEntries;
+          let anchorPos = -1;
+          if (target > 0 && anchorEntry) {
+            anchorPos = liveEntries.findIndex((item) => item.id === anchorEntry.id);
+            if (anchorPos < 0) {
+              anchorPos =
+                liveEntries[anchorIndex]?.track.id === anchorEntry.track.id
+                  ? anchorIndex
+                  : liveEntries.findIndex((item) => item.track.id === anchorEntry.track.id);
+            }
+          }
+          const filtered = liveEntries.filter(
+            (entry, idx) => idx <= anchorPos || isRemotePodcastEntryAlive(entry.track),
+          );
+          const startPos = anchorPos >= 0 ? Math.min(anchorPos + 1, filtered.length) : 0;
+          const eligibleAfter = filtered
+            .slice(startPos)
+            .filter((entry) => !skipped.has(entry.track.id));
+          return { entries: filtered, eligibleAfter };
+        },
+        () => {},
+      );
     },
     async syncCastEpisode(
       track: Track,
@@ -1921,15 +2166,16 @@ export function usePlayer(userId: string) {
       const nextItems = remoteQueue.current.items.filter((item) => item.episode_id !== cleanId);
       void commitQueue(nextItems);
       const trackId = `podcast_ep_${cleanId}`;
-      const target = queue.findIndex((item) => item.id === trackId);
+      const { queue: liveQueue, index: liveIndex } = accessQueue.current;
+      const target = liveQueue.findIndex((item) => item.id === trackId);
       if (target < 0) return;
-      if (target !== index) {
+      if (target !== liveIndex) {
         setQueueEntries((items) => items.filter((_, i) => i !== target));
-        if (target < index) setIndex(index - 1);
+        if (target < liveIndex) setIndex(liveIndex - 1);
         return;
       }
       if (!playing && !castOutput.current) {
-        const remaining = queue.filter((_, i) => i !== target);
+        const remaining = liveQueue.filter((_, i) => i !== target);
         if (remaining.length) {
           start(remaining, 0, undefined, false);
         } else {
@@ -1951,16 +2197,19 @@ export function usePlayer(userId: string) {
     playNext: (track: Track) => addToQueue([track], true),
     move: (from: number, to: number) => {
       heartRequest.current?.abort();
-      if (from < 0 || to < 0 || from >= queue.length || to >= queue.length || from === to) return;
-      const next = [...queueEntries];
+      const { queue: liveQueue, index: liveIndex, queueEntries: liveEntries } = accessQueue.current;
+      if (from < 0 || to < 0 || from >= liveQueue.length || to >= liveQueue.length || from === to) {
+        return;
+      }
+      const next = [...liveEntries];
       next.splice(to, 0, next.splice(from, 1)[0]);
       const moved = next[to];
       if (moved.track.podcast_queue_origin === 'rule')
         next[to] = { ...moved, track: { ...moved.track, podcast_queue_origin: 'manual' } };
       setQueueEntries(next);
-      if (from === index) setIndex(to);
-      else if (from < index && to >= index) setIndex(index - 1);
-      else if (from > index && to <= index) setIndex(index + 1);
+      if (from === liveIndex) setIndex(to);
+      else if (from < liveIndex && to >= liveIndex) setIndex(liveIndex - 1);
+      else if (from > liveIndex && to <= liveIndex) setIndex(liveIndex + 1);
       if (next.some(({ track }) => track.podcast_id)) {
         const items: RemoteQueueItem[] = [];
         for (const { track } of next) {
@@ -1977,8 +2226,9 @@ export function usePlayer(userId: string) {
     enqueue: (track: Track) => addToQueue([track]),
     remove: (target: number) => {
       heartRequest.current?.abort();
-      if (target === index) return;
-      const track = queue[target];
+      const { queue: liveQueue, index: liveIndex } = accessQueue.current;
+      if (target === liveIndex) return;
+      const track = liveQueue[target];
       if (track?.podcast_queue_origin === 'auto') {
         dismissedEpisodes.current.add(track.id);
         setDismissedTick((value) => value + 1);
@@ -1988,7 +2238,7 @@ export function usePlayer(userId: string) {
           void commitQueue(remoteQueue.current.items.filter((item) => item.episode_id !== id));
       }
       setQueueEntries((items) => items.filter((_, i) => i !== target));
-      if (target < index) setIndex(index - 1);
+      if (target < liveIndex) setIndex(liveIndex - 1);
     },
     audioEvents: {
       onLoadedMetadata: () => {
