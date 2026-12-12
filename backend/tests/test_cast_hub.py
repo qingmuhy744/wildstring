@@ -7,6 +7,8 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -22,7 +24,7 @@ from starlette.websockets import WebSocketDisconnect
 from test_assets import image
 from test_podcast_publishers import seed as seed_podcasts
 
-from wildstring.cast_hub import CastHub
+from wildstring.cast_hub import CastCommandBody, CastHub, _NodeConnection
 from wildstring.cast_schema import migrate as migrate_cast_nodes
 from wildstring.library.scanner import scan_library
 
@@ -919,3 +921,496 @@ def test_events_sse_ends_after_session_revocation(settings, authenticated_client
             assert hub.events._subscribers == {}
 
         asyncio.run(exercise_sse())
+
+
+class _FakeNodeWebSocket:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, object]] = []
+        self.on_command: Callable[[dict[str, object]], None] | None = None
+
+    async def send_text(self, text: str) -> None:
+        frame = json.loads(text)
+        self.sent.append(frame)
+        if frame.get("type") == "command" and self.on_command is not None:
+            self.on_command(frame)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        return None
+
+
+def _seed_two_tracks(settings, authenticated_client):
+    seed_test_music_library(settings, default_access=True, with_source=True)
+    _seed_flac_with_cover(settings.library_dir / "track_a.flac", "Track A")
+    _seed_flac_with_cover(settings.library_dir / "track_b.flac", "Track B")
+    scan_library(settings)
+    return authenticated_client(settings)
+
+
+def _attach_memory_node(
+    hub: CastHub,
+    loop: asyncio.AbstractEventLoop,
+    device_ids: tuple[str, ...] = ("dlna:a", "dlna:b"),
+) -> tuple[str, _NodeConnection, _FakeNodeWebSocket]:
+    node, _token = hub.create_node("admin", "Memory Bridge")
+    ws = _FakeNodeWebSocket()
+    conn = _NodeConnection(
+        node_id=node["id"],
+        owner_user_id="admin",
+        node_name=node["name"],
+        websocket=ws,  # type: ignore[arg-type]
+        loop=loop,
+        devices=[
+            {"id": dev_id, "name": dev_id, "protocol": dev_id.split(":", 1)[0]}
+            for dev_id in device_ids
+        ],
+    )
+    hub._connections[node["id"]] = conn
+    return node["id"], conn, ws
+
+
+def test_cast_hub_stop_preempts_blocked_play_queue_and_queued_controls(
+    settings, authenticated_client, monkeypatch
+):
+    with _seed_two_tracks(settings, authenticated_client) as admin:
+        hub = admin.app.state.cast_hub
+        tracks = admin.get("/api/v1/tracks").json()["items"]
+        track_fast = next(t for t in tracks if t["title"] == "Track A")
+        track_slow = next(t for t in tracks if t["title"] == "Track B")
+        real_resolve = hub._resolve_queue_tracks
+
+        async def exercise() -> None:
+            loop = asyncio.get_running_loop()
+            node_id, conn, ws = _attach_memory_node(hub, loop, ("dlna:a",))
+            resolve_entered = asyncio.Event()
+            resolve_release = threading.Event()
+            bg_tasks: list[asyncio.Task[None]] = []
+
+            def gated_resolve(user_id: str, track_ids: list[str]):
+                if track_slow["id"] in track_ids:
+                    loop.call_soon_threadsafe(resolve_entered.set)
+                    assert resolve_release.wait(timeout=5)
+                return real_resolve(user_id, track_ids)
+
+            monkeypatch.setattr(hub, "_resolve_queue_tracks", gated_resolve)
+
+            def auto_ack(frame: dict[str, object]) -> None:
+                ack_payload = json.dumps(
+                    {"type": "command_ack", "command_id": frame["command_id"], "ok": True}
+                )
+                bg_tasks.append(loop.create_task(hub._handle_node_message(conn, ack_payload)))
+
+            ws.on_command = auto_ack
+
+            try:
+                play_task = asyncio.create_task(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(
+                            node_id=node_id,
+                            device_id="dlna:a",
+                            action="play_queue",
+                            track_ids=[track_slow["id"]],
+                        ),
+                    )
+                )
+                await asyncio.wait_for(resolve_entered.wait(), timeout=2)
+
+                # A pause queued before stop must stay behind play_queue and also be dropped.
+                queued_pause_task = asyncio.create_task(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(node_id=node_id, device_id="dlna:a", action="pause"),
+                    )
+                )
+                for _ in range(3):
+                    await asyncio.sleep(0)
+                assert ws.sent == []
+
+                stop_res = await asyncio.wait_for(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(node_id=node_id, device_id="dlna:a", action="stop"),
+                    ),
+                    timeout=2,
+                )
+                assert stop_res["ok"] is True
+                assert [(f["device_id"], f["action"]) for f in ws.sent] == [("dlna:a", "stop")]
+
+                resolve_release.set()
+                play_res = await asyncio.wait_for(play_task, timeout=2)
+                pause_res = await asyncio.wait_for(queued_pause_task, timeout=2)
+                assert play_res["ok"] is False
+                assert play_res["error"] == "superseded"
+                assert pause_res["ok"] is False
+                assert pause_res["error"] == "superseded"
+                assert [(f["device_id"], f["action"]) for f in ws.sent] == [("dlna:a", "stop")]
+
+                # A fresh play_queue issued after stop must still be forwarded normally.
+                next_play_res = await asyncio.wait_for(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(
+                            node_id=node_id,
+                            device_id="dlna:a",
+                            action="play_queue",
+                            track_ids=[track_fast["id"]],
+                        ),
+                    ),
+                    timeout=2,
+                )
+                assert next_play_res["ok"] is True
+                assert [(f["device_id"], f["action"]) for f in ws.sent] == [
+                    ("dlna:a", "stop"),
+                    ("dlna:a", "play_queue"),
+                ]
+                assert conn.pending_acks == {}
+            finally:
+                resolve_release.set()
+                await asyncio.gather(*bg_tasks, return_exceptions=True)
+                hub._fail_pending(conn, "test_cleanup")
+                hub._connections.pop(node_id, None)
+
+        asyncio.run(exercise())
+
+
+def test_cast_hub_pause_preserves_causal_order_behind_play_queue_without_waiting_for_ack(
+    settings, authenticated_client, monkeypatch
+):
+    with _seed_two_tracks(settings, authenticated_client) as admin:
+        hub = admin.app.state.cast_hub
+        tracks = admin.get("/api/v1/tracks").json()["items"]
+        track_slow = next(t for t in tracks if t["title"] == "Track B")
+        real_resolve = hub._resolve_queue_tracks
+
+        async def exercise() -> None:
+            loop = asyncio.get_running_loop()
+            node_id, conn, ws = _attach_memory_node(hub, loop, ("dlna:a",))
+            resolve_entered = asyncio.Event()
+            resolve_release = threading.Event()
+            two_sent = asyncio.Event()
+
+            def gated_resolve(user_id: str, track_ids: list[str]):
+                loop.call_soon_threadsafe(resolve_entered.set)
+                assert resolve_release.wait(timeout=5)
+                return real_resolve(user_id, track_ids)
+
+            monkeypatch.setattr(hub, "_resolve_queue_tracks", gated_resolve)
+
+            def on_command(_frame: dict[str, object]) -> None:
+                if len(ws.sent) >= 2:
+                    two_sent.set()
+
+            ws.on_command = on_command
+
+            try:
+                play_task = asyncio.create_task(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(
+                            node_id=node_id,
+                            device_id="dlna:a",
+                            action="play_queue",
+                            track_ids=[track_slow["id"]],
+                        ),
+                    )
+                )
+                await asyncio.wait_for(resolve_entered.wait(), timeout=2)
+
+                pause_task = asyncio.create_task(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(node_id=node_id, device_id="dlna:a", action="pause"),
+                    )
+                )
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                assert ws.sent == []
+
+                # Release DB resolution while holding back Bridge ACKs: both commands must arrive
+                # at the node in causal order [play_queue, pause] without waiting for play_queue's ACK.
+                resolve_release.set()
+                await asyncio.wait_for(two_sent.wait(), timeout=2)
+                assert [(f["device_id"], f["action"]) for f in ws.sent] == [
+                    ("dlna:a", "play_queue"),
+                    ("dlna:a", "pause"),
+                ]
+                assert not play_task.done()
+                assert not pause_task.done()
+
+                for frame in ws.sent:
+                    await hub._handle_node_message(
+                        conn,
+                        json.dumps(
+                            {
+                                "type": "command_ack",
+                                "command_id": frame["command_id"],
+                                "ok": True,
+                            }
+                        ),
+                    )
+
+                play_res = await asyncio.wait_for(play_task, timeout=2)
+                pause_res = await asyncio.wait_for(pause_task, timeout=2)
+                assert play_res["ok"] is True
+                assert pause_res["ok"] is True
+                assert conn.pending_acks == {}
+            finally:
+                resolve_release.set()
+                hub._fail_pending(conn, "test_cleanup")
+                hub._connections.pop(node_id, None)
+
+        asyncio.run(exercise())
+
+
+def test_cast_hub_devices_do_not_block_each_other(settings, authenticated_client, monkeypatch):
+    with _seed_two_tracks(settings, authenticated_client) as admin:
+        hub = admin.app.state.cast_hub
+        tracks = admin.get("/api/v1/tracks").json()["items"]
+        track_fast = next(t for t in tracks if t["title"] == "Track A")
+        track_slow = next(t for t in tracks if t["title"] == "Track B")
+        real_resolve = hub._resolve_queue_tracks
+
+        async def exercise() -> None:
+            loop = asyncio.get_running_loop()
+            node_id, conn, ws = _attach_memory_node(hub, loop, ("dlna:a", "dlna:b"))
+            resolve_entered = asyncio.Event()
+            resolve_release = threading.Event()
+            bg_tasks: list[asyncio.Task[None]] = []
+
+            def gated_resolve(user_id: str, track_ids: list[str]):
+                if track_slow["id"] in track_ids:
+                    loop.call_soon_threadsafe(resolve_entered.set)
+                    assert resolve_release.wait(timeout=5)
+                return real_resolve(user_id, track_ids)
+
+            monkeypatch.setattr(hub, "_resolve_queue_tracks", gated_resolve)
+
+            def auto_ack(frame: dict[str, object]) -> None:
+                ack_payload = json.dumps(
+                    {"type": "command_ack", "command_id": frame["command_id"], "ok": True}
+                )
+                bg_tasks.append(loop.create_task(hub._handle_node_message(conn, ack_payload)))
+
+            ws.on_command = auto_ack
+
+            try:
+                play_a = asyncio.create_task(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(
+                            node_id=node_id,
+                            device_id="dlna:a",
+                            action="play_queue",
+                            track_ids=[track_slow["id"]],
+                        ),
+                    )
+                )
+                await asyncio.wait_for(resolve_entered.wait(), timeout=2)
+
+                pause_b = await asyncio.wait_for(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(node_id=node_id, device_id="dlna:b", action="pause"),
+                    ),
+                    timeout=2,
+                )
+                play_b = await asyncio.wait_for(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(
+                            node_id=node_id,
+                            device_id="dlna:b",
+                            action="play_queue",
+                            track_ids=[track_fast["id"]],
+                        ),
+                    ),
+                    timeout=2,
+                )
+                assert pause_b["ok"] is True
+                assert play_b["ok"] is True
+                assert not play_a.done()
+                assert [(f["device_id"], f["action"]) for f in ws.sent] == [
+                    ("dlna:b", "pause"),
+                    ("dlna:b", "play_queue"),
+                ]
+
+                resolve_release.set()
+                play_a_res = await asyncio.wait_for(play_a, timeout=2)
+                assert play_a_res["ok"] is True
+                assert [(f["device_id"], f["action"]) for f in ws.sent] == [
+                    ("dlna:b", "pause"),
+                    ("dlna:b", "play_queue"),
+                    ("dlna:a", "play_queue"),
+                ]
+                assert conn.pending_acks == {}
+            finally:
+                resolve_release.set()
+                await asyncio.gather(*bg_tasks, return_exceptions=True)
+                hub._fail_pending(conn, "test_cleanup")
+                hub._connections.pop(node_id, None)
+
+        asyncio.run(exercise())
+
+
+def test_cast_hub_stop_preempts_in_flight_play_queue_waiting_for_ack(
+    settings, authenticated_client
+):
+    with _seed_two_tracks(settings, authenticated_client) as admin:
+        hub = admin.app.state.cast_hub
+        tracks = admin.get("/api/v1/tracks").json()["items"]
+        track_fast = next(t for t in tracks if t["title"] == "Track A")
+
+        async def exercise() -> None:
+            loop = asyncio.get_running_loop()
+            node_id, conn, ws = _attach_memory_node(hub, loop, ("airplay2:a",))
+            play_sent = asyncio.Event()
+            stop_sent = asyncio.Event()
+
+            def on_command(frame: dict[str, object]) -> None:
+                if frame["action"] == "play_queue":
+                    play_sent.set()
+                elif frame["action"] == "stop":
+                    stop_sent.set()
+
+            ws.on_command = on_command
+
+            try:
+                play_task = asyncio.create_task(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(
+                            node_id=node_id,
+                            device_id="airplay2:a",
+                            action="play_queue",
+                            track_ids=[track_fast["id"]],
+                        ),
+                    )
+                )
+                await asyncio.wait_for(play_sent.wait(), timeout=2)
+                assert not play_task.done()
+
+                stop_task = asyncio.create_task(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(node_id=node_id, device_id="airplay2:a", action="stop"),
+                    )
+                )
+                await asyncio.wait_for(stop_sent.wait(), timeout=2)
+                assert [(f["device_id"], f["action"]) for f in ws.sent] == [
+                    ("airplay2:a", "play_queue"),
+                    ("airplay2:a", "stop"),
+                ]
+
+                play_cmd_id = ws.sent[0]["command_id"]
+                stop_cmd_id = ws.sent[1]["command_id"]
+                await hub._handle_node_message(
+                    conn,
+                    json.dumps(
+                        {
+                            "type": "command_ack",
+                            "command_id": play_cmd_id,
+                            "ok": False,
+                            "error": "airplay_start_cancelled",
+                        }
+                    ),
+                )
+                await hub._handle_node_message(
+                    conn,
+                    json.dumps({"type": "command_ack", "command_id": stop_cmd_id, "ok": True}),
+                )
+
+                stop_res = await asyncio.wait_for(stop_task, timeout=2)
+                assert stop_res["ok"] is True
+                with pytest.raises(HTTPException) as exc:
+                    await asyncio.wait_for(play_task, timeout=2)
+                assert (exc.value.status_code, exc.value.detail) == (
+                    502,
+                    "airplay_start_cancelled",
+                )
+                assert conn.pending_acks == {}
+            finally:
+                hub._fail_pending(conn, "test_cleanup")
+                hub._connections.pop(node_id, None)
+
+        asyncio.run(exercise())
+
+
+def test_cast_hub_cleans_up_per_device_command_state(settings, authenticated_client, monkeypatch):
+    with _seed_two_tracks(settings, authenticated_client) as admin:
+        hub = admin.app.state.cast_hub
+        tracks = admin.get("/api/v1/tracks").json()["items"]
+        track_slow = next(t for t in tracks if t["title"] == "Track B")
+        real_resolve = hub._resolve_queue_tracks
+
+        async def exercise() -> None:
+            loop = asyncio.get_running_loop()
+            node_id, conn, ws = _attach_memory_node(hub, loop, ("dlna:a", "dlna:b", "dlna:c"))
+            resolve_entered = asyncio.Event()
+            resolve_release = threading.Event()
+            bg_tasks: list[asyncio.Task[None]] = []
+
+            def gated_resolve(user_id: str, track_ids: list[str]):
+                loop.call_soon_threadsafe(resolve_entered.set)
+                assert resolve_release.wait(timeout=5)
+                return real_resolve(user_id, track_ids)
+
+            monkeypatch.setattr(hub, "_resolve_queue_tracks", gated_resolve)
+
+            def auto_ack(frame: dict[str, object]) -> None:
+                ack_payload = json.dumps(
+                    {"type": "command_ack", "command_id": frame["command_id"], "ok": True}
+                )
+                bg_tasks.append(loop.create_task(hub._handle_node_message(conn, ack_payload)))
+
+            ws.on_command = auto_ack
+
+            try:
+                await hub.dispatch_command(
+                    "admin",
+                    CastCommandBody(node_id=node_id, device_id="dlna:a", action="pause"),
+                )
+                await hub.dispatch_command(
+                    "admin",
+                    CastCommandBody(node_id=node_id, device_id="dlna:c", action="pause"),
+                )
+                play_b = asyncio.create_task(
+                    hub.dispatch_command(
+                        "admin",
+                        CastCommandBody(
+                            node_id=node_id,
+                            device_id="dlna:b",
+                            action="play_queue",
+                            track_ids=[track_slow["id"]],
+                        ),
+                    )
+                )
+                await asyncio.wait_for(resolve_entered.wait(), timeout=2)
+                assert set(conn.device_commands) == {"dlna:a", "dlna:b", "dlna:c"}
+
+                # Snapshot drops idle dlna:c immediately, while retaining in-flight dlna:b until exit.
+                await hub._handle_node_message(
+                    conn,
+                    json.dumps(
+                        {
+                            "type": "device_snapshot",
+                            "devices": [{"id": "dlna:a", "name": "dlna:a", "protocol": "dlna"}],
+                        }
+                    ),
+                )
+                assert set(conn.device_commands) == {"dlna:a", "dlna:b"}
+
+                resolve_release.set()
+                with pytest.raises(HTTPException) as exc:
+                    await asyncio.wait_for(play_b, timeout=2)
+                assert (exc.value.status_code, exc.value.detail) == (404, "cast_device_not_found")
+                assert set(conn.device_commands) == {"dlna:a"}
+
+                hub._fail_pending(conn, "cast_node_disconnected")
+                assert conn.device_commands == {}
+            finally:
+                resolve_release.set()
+                await asyncio.gather(*bg_tasks, return_exceptions=True)
+                hub._fail_pending(conn, "test_cleanup")
+                hub._connections.pop(node_id, None)
+
+        asyncio.run(exercise())
