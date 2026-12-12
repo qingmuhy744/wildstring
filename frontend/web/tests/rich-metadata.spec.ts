@@ -1,4 +1,5 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import type { Track } from '../src/api';
 import { captureExperience, audio, login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -650,6 +651,36 @@ test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ pa
   }
 });
 
+test('全不可用专辑的详情与曲目列表都保留不可用范围', async ({ page }) => {
+  await login(page);
+  const album = (await (await page.request.get('/api/v1/albums')).json()).items[0];
+  const path = '/api/v1/albums/' + album.id;
+  const tracks = await (await page.request.get(path + '/tracks')).json();
+  await page.route('**' + path + '**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('include_unavailable') !== 'true')
+      return route.fulfill({ status: 404 });
+    if (url.pathname === path)
+      return route.fulfill({ json: { ...album, description: '保留的独立简介' } });
+    if (url.pathname === path + '/tracks')
+      return route.fulfill({
+        json: {
+          ...tracks,
+          items: tracks.items.map((track: Track, i: number) => ({
+            ...track,
+            title: '不可用曲目' + i,
+            status: i ? 'unreadable' : 'missing',
+          })),
+        },
+      });
+    return route.fallback();
+  });
+  await section(page, '专辑');
+  await page.getByRole('button', { name: '打开专辑 ' + album.title, exact: true }).click();
+  await expect(page.locator('.album-description')).toContainText('保留的独立简介');
+  await expect(page.getByText('不可用曲目0', { exact: true }).first()).toBeVisible();
+});
+
 test('专辑详情合并曲数，简介按实际溢出折叠', async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
@@ -657,7 +688,7 @@ test('专辑详情合并曲数，简介按实际溢出折叠', async ({ page, is
   let description = '录音始于一个雨夜。窗外的市声与人声一起被收进磁带，成为这张专辑的开场。'.repeat(
     7,
   );
-  await page.route('**/api/v1/albums/' + album.id, (route) =>
+  await page.route('**/api/v1/albums/' + album.id + '?include_unavailable=true', (route) =>
     route.fulfill({
       json: {
         ...album,
@@ -718,7 +749,7 @@ test('专辑简介草案比较原文、携带摘要应用并撤销', async ({ pa
   }
   const before = '录制于春天。';
   const description = '春日现场录音。\n收录两首原声作品。';
-  const title = '补充《合成测试专辑》简介';
+  const title = '补充《另一张唱片》简介';
   await setDescription(before, original.metadata_version);
   try {
     const created = await page.request.post('/api/v1/agent/drafts', {
@@ -746,6 +777,11 @@ test('专辑简介草案比较原文、携带摘要应用并撤销', async ({ pa
       .getByRole('button', { name: '查看草案' })
       .click();
     const detail = page.getByRole('article', { name: '草案详情' });
+    const target = detail.locator('.draft-album-target');
+    await expect(target).toContainText(album.title);
+    await expect(target).toContainText(album.artists.join(' / '));
+    await expect(target).toContainText(album.id);
+    await expect(detail).toContainText('专辑简介草案');
     await expect(detail).toContainText(before);
     await expect(detail).toContainText('收录两首原声作品。');
     await captureExperience(page, 'draft', [1360, 900]);

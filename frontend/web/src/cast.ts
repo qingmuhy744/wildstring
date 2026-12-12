@@ -55,6 +55,7 @@ export interface CastPlaybackState {
   target_id: string;
   state: 'playing' | 'paused' | 'buffering' | 'stopped' | 'error';
   track_id: string | null;
+  stop_reason?: 'ended' | null;
   queue_index?: number | null;
   position_ms: number;
   duration_ms: number | null;
@@ -153,7 +154,8 @@ function getCastTrack(trackId: string, signal?: AbortSignal) {
   });
 }
 
-type QueueCursor = { tracks: Track[]; index: number; entryIds?: number[] };
+const CAST_QUEUE_LIMIT = 500;
+type QueueCursor = { tracks: Track[]; index: number; entryIds?: number[]; windowStart?: number };
 type Handoff = QueueCursor & { positionMs: number };
 
 function castQueue(queueEntries: Player['queueEntries'], index: number): QueueCursor {
@@ -166,8 +168,10 @@ function castQueue(queueEntries: Player['queueEntries'], index: number): QueueCu
 
 function remoteQueueIndex(queue: QueueCursor, state: CastPlaybackState) {
   const id = state.track_id;
-  if (state.queue_index != null && queue.tracks[state.queue_index]?.id === id)
-    return state.queue_index;
+  if (state.queue_index != null) {
+    const index = (queue.windowStart ?? 0) + state.queue_index;
+    if (queue.tracks[index]?.id === id) return index;
+  }
   if (queue.tracks[queue.index]?.id === id) return queue.index;
   const next = queue.tracks.findIndex((track, index) => index > queue.index && track.id === id);
   return next >= 0 ? next : queue.tracks.map((track) => track.id).lastIndexOf(id ?? '');
@@ -226,6 +230,13 @@ export function useCast(userId: string, player: Player) {
   const recoveryPlayback = useRef<CastPlaybackState | null>(null);
   const queueRef = useRef<QueueCursor | null>(null);
   const [remoteQueue, setRemoteQueue] = useState<QueueCursor | null>(null);
+  const episode = useRef<{
+    track: Track;
+    session: string;
+    startMs: number;
+    pausedSeek: number | null;
+    stopped: boolean;
+  } | null>(null);
   const pendingHandoff = useRef<Handoff | null>(null);
   const snapshotEpoch = useRef(0);
   const deviceListEpoch = useRef(0);
@@ -328,6 +339,8 @@ export function useCast(userId: string, player: Player) {
 
   useEffect(() => {
     activeDeviceRef.current = null;
+    playerRef.current.castOutput.current = null;
+    episode.current = null;
     recoveryPlayback.current = null;
     stateDeltas.current.clear();
     publishQueue(null);
@@ -438,27 +451,39 @@ export function useCast(userId: string, player: Player) {
     return () => window.clearInterval(timer);
   }, [activeState, playing, position]);
 
-  // Only confirmed reports from the queue we sent can update an episode bookmark.
+  // A speaker report can confirm an existing session, never create one.
   useEffect(() => {
-    const track = remoteQueue?.tracks[remoteQueue.index];
+    const current = episode.current;
     if (
-      !track?.podcast_id ||
-      activeState?.track_id !== track.id ||
-      stateDeltas.current.get(activeState.target_id)?.awaitingConfirmation ||
+      !current ||
+      current.stopped ||
       !activeDevice ||
+      !activeState ||
+      activeState.track_id !== current.track.id ||
+      remoteQueue?.tracks[remoteQueue.index]?.id !== current.track.id ||
+      stateDeltas.current.get(activeState.target_id)?.awaitingConfirmation ||
       activeState.state === 'error' ||
       activeState.state === 'buffering'
     )
       return;
-    const controller = new AbortController();
+    const seconds = activeState.position_ms / 1000;
+    const stopped = activeState.state === 'stopped';
+    const ended = stopped && activeState.stop_reason === 'ended';
+    if (stopped) current.stopped = true;
+    // Older bridges may zero their clock at EOF. A stop near the end also
+    // implies completion on the server, so only save a non-terminal checkpoint.
+    if (stopped && !ended && !seconds) return;
+    if (!stopped && current.startMs > 0 && activeState.position_ms === 0) return;
+    current.startMs = 0;
+    if (activeState.state === 'paused' && current.pausedSeek !== null) return;
     void playerRef.current.syncCastEpisode(
-      track,
-      activeState.position_ms / 1000,
+      current.track,
+      current.session,
+      seconds,
       duration,
-      activeState.state,
-      controller.signal,
+      ended ? 'ended' : activeState.state === 'paused' ? 'pause' : 'progress',
+      stopped,
     );
-    return () => controller.abort();
   }, [remoteQueue, activeState, activeDevice, duration]);
 
   const hasOnlineNodes = useMemo(
@@ -495,27 +520,45 @@ export function useCast(userId: string, player: Player) {
   }, []);
 
   const playQueueOnDevice = useCallback(
-    async (device: CastDevice, queue: QueueCursor, positionMs: number) => {
+    async (device: CastDevice, queue: QueueCursor, positionMs: number, session?: string) => {
       const { tracks, index } = queue;
       const track = tracks[index];
       if (!track) return;
+      if (track.podcast_id && !session) {
+        // Selection (including a handoff) returns here through playEpisode
+        // only after the player has resolved the bookmark and session intent.
+        await playerRef.current.start(tracks, index);
+        return;
+      }
+      const windowStart = Math.max(
+        0,
+        Math.min(index - Math.floor(CAST_QUEUE_LIMIT / 2), tracks.length - CAST_QUEUE_LIMIT),
+      );
+      const startIndex = index - windowStart;
       const before = snapshotRef.current.states[device.target_id] ?? null;
       const revision = stateRevision.current;
       const result = await dispatchFor({
         node_id: device.node_id,
         device_id: device.id,
         action: 'play_queue',
-        track_ids: tracks.map((item) => item.id),
-        start_index: index,
+        track_ids: tracks.slice(windowStart, windowStart + CAST_QUEUE_LIMIT).map((item) => item.id),
+        start_index: startIndex,
         position_ms: Math.max(0, Math.round(positionMs)),
       });
-      if (result) {
+      if (result && activeTargetRef.current === device.target_id) {
+        episode.current = session
+          ? { track, session, startMs: positionMs, pausedSeek: null, stopped: false }
+          : null;
         pendingHandoff.current = null;
         const snapshot = snapshotRef.current;
         const reported = snapshot.states[device.target_id];
         const started = result !== true;
         const delta = stateDeltas.current.get(device.target_id);
-        const expected = { track_id: track.id, queue_index: index, error: started ? result : null };
+        const expected = {
+          track_id: track.id,
+          queue_index: startIndex,
+          error: started ? result : null,
+        };
         const matches =
           matchesCommitted(reported, expected, started) &&
           ((delta && delta.revision > revision && delta.state === reported) ||
@@ -548,7 +591,7 @@ export function useCast(userId: string, player: Player) {
           snapshotRef.current = next;
           setSnapshot(next);
         }
-        publishQueue(queue);
+        publishQueue({ ...queue, windowStart });
       }
     },
     [dispatchFor, publishQueue],
@@ -630,6 +673,25 @@ export function useCast(userId: string, player: Player) {
             };
           }
         }
+        episode.current = null;
+        curPlayer.castOutput.current = device
+          ? {
+              playEpisode: (entries, index, seconds, session) =>
+                playQueueOnDevice(device, castQueue(entries, index), seconds * 1000, session),
+              takeOver: (session) => {
+                if (episode.current) episode.current.session = session;
+              },
+              pause: () => {
+                const state = snapshotRef.current.states[device.target_id]?.state;
+                if (state === 'playing' || state === 'buffering')
+                  void dispatchFor({
+                    node_id: device.node_id,
+                    device_id: device.id,
+                    action: 'pause',
+                  });
+              },
+            }
+          : null;
         activeDeviceRef.current = device;
         const nextPlayback = device && snapshotRef.current.states[device.target_id];
         recoveryPlayback.current = nextPlayback?.track_id && !handoff ? nextPlayback : null;
@@ -696,6 +758,26 @@ export function useCast(userId: string, player: Player) {
       return;
     }
     const state = activeState?.state;
+    const current = episode.current;
+    if (activeState?.state === 'paused' && activeState.track_id?.startsWith('podcast_ep_')) {
+      if (!current || current.track.id !== activeState.track_id || current.stopped) return;
+      const prepared = await playerRef.current.prepareCastResume(
+        current.track,
+        (activeState.position_ms || current.startMs) / 1000,
+        current.pausedSeek,
+      );
+      if (!prepared || episode.current !== current || current.stopped) return;
+      const queue = queueRef.current;
+      if (!queue || queue.tracks[queue.index]?.id !== current.track.id) return;
+      const positionMs = prepared.target * 1000;
+      if (Math.abs(positionMs - activeState.position_ms) > 1000 && current.pausedSeek === null) {
+        await playQueueOnDevice(activeDevice, queue, positionMs, prepared.session);
+        return;
+      }
+      current.session = prepared.session;
+      current.startMs = positionMs;
+      current.pausedSeek = null;
+    }
     if (state === 'playing' || state === 'buffering' || state === 'paused') {
       await dispatchFor({
         node_id: activeDevice.node_id,
@@ -712,25 +794,44 @@ export function useCast(userId: string, player: Player) {
         curPlayer.position.read() * 1000,
       );
     }
-  }, [activeDevice, activeState?.state, dispatchFor, playQueueOnDevice]);
+  }, [activeDevice, activeState, dispatchFor, playQueueOnDevice]);
 
   const seekRemote = useCallback(
     async (seconds: number) => {
       if (!activeDevice?.capabilities.can_seek) return;
-      await dispatchFor({
+      const current = episode.current;
+      const reported = snapshotRef.current.states[activeDevice.target_id];
+      const paused = reported?.state === 'paused' && current?.track.id === reported.track_id;
+      if (current && paused) current.pausedSeek = seconds;
+      const ok = await dispatchFor({
         node_id: activeDevice.node_id,
         device_id: activeDevice.id,
         action: 'seek',
         position_ms: Math.max(0, Math.round(seconds * 1000)),
       });
+      if (!current || episode.current !== current || !paused || current.pausedSeek !== seconds)
+        return;
+      if (ok)
+        void playerRef.current.syncCastEpisode(
+          current.track,
+          current.session,
+          seconds,
+          duration,
+          'seek',
+        );
+      else current.pausedSeek = null;
     },
-    [activeDevice, dispatchFor],
+    [activeDevice, duration, dispatchFor],
   );
 
   const stepRemote = useCallback(
     async (delta: -1 | 1) => {
       if (!activeDevice) return;
       const queue = queueRef.current;
+      if (queue?.tracks[queue.index]?.podcast_id) {
+        playerRef.current.step(delta);
+        return;
+      }
       const ok = await dispatchFor({
         node_id: activeDevice.node_id,
         device_id: activeDevice.id,

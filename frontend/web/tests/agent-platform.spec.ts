@@ -1299,7 +1299,7 @@ test('整理方式由用户选择、按类型授权并保存，重新打开仍�
     mode: 'manual',
     kinds: ['playlist', 'metadata', 'cover'],
     version: 1,
-    allowed_kinds: ['playlist', 'metadata', 'cover'],
+    allowed_kinds: ['playlist', 'metadata', 'album_metadata', 'cover'],
   };
   await page.route('**/api/v1/agent/application-policy', (route) => {
     if (route.request().method() === 'PUT') {
@@ -1314,6 +1314,7 @@ test('整理方式由用户选择、按类型授权并保存，重新打开仍�
   await page.getByRole('button', { name: '整理方式', exact: true }).click();
   const panel = page.getByRole('region', { name: '自动整理设置' });
   await panel.getByLabel('应用方式', { exact: true }).selectOption('automatic');
+  await expect(panel.getByRole('checkbox', { name: '专辑简介', exact: true })).toBeVisible();
   await panel.getByRole('checkbox', { name: '封面', exact: true }).uncheck();
   await panel.getByRole('button', { name: '保存整理方式', exact: true }).click();
   await expect(panel.getByRole('status')).toContainText('整理方式已保存');
@@ -1328,6 +1329,20 @@ test('整理方式由用户选择、按类型授权并保存，重新打开仍�
     path: `../../artifacts/application-policy-${info.project.name}.png`,
     fullPage: true,
   });
+  await captureThemes(page, panel, info, 'album-policy');
+  await page.route('**/api/v1/auth/status', async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    status.user.language = 'en';
+    await route.fulfill({ response, json: status });
+  });
+  await page.reload();
+  await page.locator('.sidebar .account-entry').click();
+  await page.getByRole('button', { name: /^Assistant & notifications/ }).click();
+  await page.getByRole('button', { name: 'Organization Policy', exact: true }).click();
+  await expect(
+    page.getByRole('checkbox', { name: 'Album description', exact: true }),
+  ).toBeVisible();
 });
 
 test('检查任务只在成功返回空列表后显示空态，隐藏与离线后可继续读取', async ({

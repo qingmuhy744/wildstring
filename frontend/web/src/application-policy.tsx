@@ -13,6 +13,7 @@ type Policy = {
 const labelKeys: Record<string, string> = {
   playlist: 'applicationPolicy.typePlaylist',
   metadata: 'applicationPolicy.typeMetadata',
+  album_metadata: 'albumEditor.fieldDescription',
   metadata_batch: 'applicationPolicy.typeMetadataBatch',
   cover: 'applicationPolicy.typeCover',
   lyrics: 'applicationPolicy.typeLyrics',

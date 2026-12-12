@@ -1034,6 +1034,15 @@
   width: 86px;
   min-height: 44px;
 }
+.draft-album-target {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.draft-album-target code {
+  color: var(--muted);
+}
 .workspace-diff {
   width: 100%;
   margin-bottom: 20px;
