@@ -559,11 +559,26 @@ fn random_mac_string() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cast_core::{BoundedAudioCache, CacheMode, CommandAction, ServerCommand};
+    use std::collections::VecDeque;
+    use std::io::ErrorKind;
+    use std::sync::atomic::Ordering;
+    use std::sync::Mutex as StdMutex;
+
+    use axum::body::Bytes;
+    use axum::routing::get;
+    use axum::Router;
+    use cast_core::{
+        BoundedAudioCache, CacheMode, CommandAction, NodeMessage, QueueTrack, ServerCommand,
+        WildStringClient,
+    };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, UdpSocket};
     use tokio::time::Instant;
 
+    use crate::audio::tests::{
+        build_pcm_wav_bytes, RtpSendBehavior, ScriptedRtpSender, ScriptedRtpStats,
+    };
+    use crate::audio::{FRAMES_PER_PACKET, TARGET_CHANNELS, TARGET_SAMPLE_RATE};
     use crate::AirPlayPlaybackController;
 
     #[tokio::test]
@@ -700,5 +715,461 @@ mod tests {
             .expect("PTP worker must exit during clock wait");
         assert!(ended.is_err());
         UdpSocket::bind(addr).await.expect("PTP socket released");
+    }
+
+    struct PipelineTestSender {
+        inner: Arc<NativeAirPlaySender>,
+        rtsp_addr: SocketAddr,
+        behaviors: StdMutex<VecDeque<RtpSendBehavior>>,
+        stats: StdMutex<Vec<Arc<ScriptedRtpStats>>>,
+    }
+
+    impl PipelineTestSender {
+        fn new(
+            rtsp_addr: SocketAddr,
+            behaviors: impl IntoIterator<Item = RtpSendBehavior>,
+        ) -> Self {
+            Self {
+                inner: Arc::new(NativeAirPlaySender::new()),
+                rtsp_addr,
+                behaviors: StdMutex::new(behaviors.into_iter().collect()),
+                stats: StdMutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl AirPlaySender for PipelineTestSender {
+        fn start_track(
+            &self,
+            request: StartTrackRequest,
+        ) -> BoxFuture<'_, Result<(), AirPlayError>> {
+            Box::pin(async move {
+                self.inner.stop(&request.device.id).await?;
+                let rtsp = RtspClient::connect(self.rtsp_addr, "test").await?;
+                let behavior = self
+                    .behaviors
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(RtpSendBehavior::AlwaysOk);
+                let (rtp_sender, stats) = ScriptedRtpSender::new(behavior);
+                self.stats.lock().unwrap().push(stats);
+                let ctrl = StdUdpSocket::bind("127.0.0.1:0")?;
+                let (_offset_tx, offset_rx) = watch::channel(0);
+                let pipeline = DecoupledAudioPipeline::start_with_sender(
+                    request.source.clone(),
+                    request.mime_type.clone(),
+                    request.start_position_ms,
+                    self.rtsp_addr,
+                    self.rtsp_addr,
+                    ctrl,
+                    [0x11; 32],
+                    22_050,
+                    offset_rx,
+                    [0x22; 8],
+                    rtp_sender,
+                )?;
+                let session = ActiveAirPlaySession {
+                    device: request.device.clone(),
+                    source: request.source,
+                    mime_type: request.mime_type,
+                    metadata: request.metadata,
+                    request_uri: "rtsp://127.0.0.1/session".into(),
+                    rtsp: Arc::new(Mutex::new(rtsp)),
+                    _events_stream: None,
+                    ptp: PtpWorker(tokio::spawn(std::future::pending())),
+                    feedback_task: None,
+                    pipeline,
+                    state: PlaybackState::Playing,
+                    volume: request.volume.clamp(0.0, 1.0),
+                    muted: request.muted,
+                };
+                self.inner
+                    .sessions
+                    .lock()
+                    .await
+                    .insert(request.device.id, session);
+                Ok(())
+            })
+        }
+
+        fn pause(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+            self.inner.pause(device_id)
+        }
+
+        fn resume(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+            self.inner.resume(device_id)
+        }
+
+        fn seek(
+            &self,
+            device_id: &str,
+            position_ms: u64,
+        ) -> BoxFuture<'_, Result<(), AirPlayError>> {
+            self.inner.seek(device_id, position_ms)
+        }
+
+        fn set_volume(
+            &self,
+            device_id: &str,
+            volume: f32,
+        ) -> BoxFuture<'_, Result<(), AirPlayError>> {
+            self.inner.set_volume(device_id, volume)
+        }
+
+        fn set_mute(
+            &self,
+            device_id: &str,
+            muted: bool,
+        ) -> BoxFuture<'_, Result<(), AirPlayError>> {
+            self.inner.set_mute(device_id, muted)
+        }
+
+        fn stop(&self, device_id: &str) -> BoxFuture<'_, Result<(), AirPlayError>> {
+            self.inner.stop(device_id)
+        }
+
+        fn status(&self, device_id: &str) -> BoxFuture<'_, Option<AirPlayPlaybackStatus>> {
+            self.inner.status(device_id)
+        }
+    }
+
+    async fn spawn_closing_rtsp_listener() -> (SocketAddr, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                drop(stream);
+            }
+        });
+        (addr, handle)
+    }
+
+    async fn poll_until_terminal(
+        controller: &AirPlayPlaybackController,
+        timeout_dur: Duration,
+    ) -> Vec<NodeMessage> {
+        let mut updates = Vec::new();
+        let deadline = tokio::time::Instant::now() + timeout_dur;
+        while tokio::time::Instant::now() < deadline {
+            let batch = controller.poll_states().await;
+            let reached_terminal = batch.iter().any(|msg| {
+                matches!(
+                    msg,
+                    NodeMessage::PlaybackStateUpdate {
+                        state: PlaybackState::Error | PlaybackState::Stopped,
+                        ..
+                    }
+                )
+            });
+            updates.extend(batch);
+            if reached_terminal {
+                return updates;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        panic!("controller did not reach terminal playback state; updates={updates:?}");
+    }
+
+    #[tokio::test]
+    async fn sustained_rtp_send_failure_reports_controller_error_without_ended_or_padded_duration()
+    {
+        let wav_bytes = Bytes::from(build_pcm_wav_bytes(
+            TARGET_SAMPLE_RATE,
+            TARGET_CHANNELS,
+            4_000,
+        ));
+        let podcast_audio = wav_bytes.clone();
+        let music_audio = wav_bytes;
+        let app = Router::new()
+            .route(
+                "/api/v1/podcasts/episodes/{id}/stream",
+                get(move || {
+                    let body = podcast_audio.clone();
+                    async move { ([("content-type", "audio/wav")], body) }
+                }),
+            )
+            .route(
+                "/api/v1/tracks/{id}/stream",
+                get(move || {
+                    let body = music_audio.clone();
+                    async move { ([("content-type", "audio/wav")], body) }
+                }),
+            );
+        let http_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = WildStringClient::new(
+            &format!("http://{}", http_listener.local_addr().unwrap()),
+            "cast_node_secret",
+        )
+        .unwrap();
+        let server = tokio::spawn(async move { axum::serve(http_listener, app).await.unwrap() });
+        let (rtsp_addr, rtsp_task) = spawn_closing_rtsp_listener().await;
+
+        let sender = Arc::new(PipelineTestSender::new(
+            rtsp_addr,
+            [
+                RtpSendBehavior::FailFrom {
+                    start_attempt: 5,
+                    kind: ErrorKind::HostUnreachable,
+                    message: "host unreachable",
+                },
+                RtpSendBehavior::FailFrom {
+                    start_attempt: 0,
+                    kind: ErrorKind::NetworkUnreachable,
+                    message: "network unreachable",
+                },
+            ],
+        ));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024 * 1024, false).unwrap();
+        let controller =
+            AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+        let device_id = controller
+            .update_devices(vec![AirPlayDevice::direct("127.0.0.1", 7000, None)])
+            .await
+            .remove(0)
+            .id;
+
+        // 1) Podcast episode fails mid-stream on RTP sends: must enter Error, keep real partial
+        //    position, never report stop_reason = "ended", and never pad to full 4000ms.
+        controller
+            .execute_command(ServerCommand {
+                command_id: 1,
+                device_id: device_id.clone(),
+                action: CommandAction::PlayQueue {
+                    tracks: vec![QueueTrack {
+                        track_id: "podcast_ep_rtp_fail".into(),
+                        title: "Podcast RTP Fail".into(),
+                        artist: String::new(),
+                        album: String::new(),
+                        duration_ms: Some(4_000),
+                        mime_type: Some("audio/wav".into()),
+                        cover_url: None,
+                    }],
+                    start_index: 0,
+                    position_ms: Some(1_000),
+                },
+            })
+            .await
+            .unwrap();
+
+        let updates = poll_until_terminal(&controller, Duration::from_secs(5)).await;
+        for msg in &updates {
+            if let NodeMessage::PlaybackStateUpdate {
+                stop_reason,
+                position_ms,
+                ..
+            } = msg
+            {
+                assert_ne!(stop_reason.as_deref(), Some("ended"));
+                assert!(*position_ms < 4_000, "position must not pad to duration");
+            }
+        }
+        let expected_partial_pos =
+            1_000 + (5 * FRAMES_PER_PACKET as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
+        match updates.last().unwrap() {
+            NodeMessage::PlaybackStateUpdate {
+                state,
+                stop_reason,
+                queue_index,
+                track_id,
+                position_ms,
+                error,
+                ..
+            } => {
+                assert_eq!(*state, PlaybackState::Error);
+                assert_eq!(*stop_reason, None);
+                assert_eq!(*queue_index, None);
+                assert_eq!(track_id.as_deref(), Some("podcast_ep_rtp_fail"));
+                assert_eq!(*position_ms, expected_partial_pos);
+                assert!(
+                    error.as_deref().unwrap_or("").contains("host unreachable"),
+                    "unexpected error: {error:?}"
+                );
+            }
+            other => panic!("unexpected update: {other:?}"),
+        }
+        assert_eq!(
+            sender.stats.lock().unwrap()[0]
+                .succeeded
+                .load(Ordering::Acquire),
+            5
+        );
+        assert!(sender.status(&device_id).await.is_none());
+        assert_eq!(cache.current_bytes(), 0);
+        assert!(controller.poll_states().await.is_empty());
+
+        // 2) Music queue fails from packet 0: must enter Error with position 0, never auto-advance
+        //    to m2, and never emit stop_reason = "ended".
+        controller
+            .execute_command(ServerCommand {
+                command_id: 2,
+                device_id: device_id.clone(),
+                action: CommandAction::PlayQueue {
+                    tracks: vec![
+                        QueueTrack {
+                            track_id: "m1".into(),
+                            title: "Music 1".into(),
+                            artist: String::new(),
+                            album: String::new(),
+                            duration_ms: Some(4_000),
+                            mime_type: Some("audio/wav".into()),
+                            cover_url: None,
+                        },
+                        QueueTrack {
+                            track_id: "m2".into(),
+                            title: "Music 2".into(),
+                            artist: String::new(),
+                            album: String::new(),
+                            duration_ms: Some(4_000),
+                            mime_type: Some("audio/wav".into()),
+                            cover_url: None,
+                        },
+                    ],
+                    start_index: 0,
+                    position_ms: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let updates = poll_until_terminal(&controller, Duration::from_secs(5)).await;
+        for msg in &updates {
+            if let NodeMessage::PlaybackStateUpdate {
+                stop_reason,
+                position_ms,
+                ..
+            } = msg
+            {
+                assert_ne!(stop_reason.as_deref(), Some("ended"));
+                assert_eq!(*position_ms, 0);
+            }
+        }
+        match updates.last().unwrap() {
+            NodeMessage::PlaybackStateUpdate {
+                state,
+                stop_reason,
+                queue_index,
+                track_id,
+                position_ms,
+                error,
+                ..
+            } => {
+                assert_eq!(*state, PlaybackState::Error);
+                assert_eq!(*stop_reason, None);
+                assert_eq!(*queue_index, None);
+                assert_eq!(track_id.as_deref(), Some("m1"));
+                assert_eq!(*position_ms, 0);
+                assert!(
+                    error
+                        .as_deref()
+                        .unwrap_or("")
+                        .contains("network unreachable"),
+                    "unexpected error: {error:?}"
+                );
+            }
+            other => panic!("unexpected update: {other:?}"),
+        }
+        {
+            let stats = sender.stats.lock().unwrap();
+            assert_eq!(stats.len(), 2, "must not auto-advance to m2");
+            assert_eq!(stats[1].succeeded.load(Ordering::Acquire), 0);
+        }
+        assert!(sender.status(&device_id).await.is_none());
+        assert_eq!(cache.current_bytes(), 0);
+        assert!(controller.poll_states().await.is_empty());
+
+        server.abort();
+        rtsp_task.abort();
+    }
+
+    #[tokio::test]
+    async fn transient_rtp_send_error_recovers_to_ended_in_controller() {
+        let wav_bytes = Bytes::from(build_pcm_wav_bytes(
+            TARGET_SAMPLE_RATE,
+            TARGET_CHANNELS,
+            200,
+        ));
+        let app = Router::new().route(
+            "/api/v1/tracks/{id}/stream",
+            get(move || {
+                let body = wav_bytes.clone();
+                async move { ([("content-type", "audio/wav")], body) }
+            }),
+        );
+        let http_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = WildStringClient::new(
+            &format!("http://{}", http_listener.local_addr().unwrap()),
+            "cast_node_secret",
+        )
+        .unwrap();
+        let server = tokio::spawn(async move { axum::serve(http_listener, app).await.unwrap() });
+        let (rtsp_addr, rtsp_task) = spawn_closing_rtsp_listener().await;
+
+        let sender = Arc::new(PipelineTestSender::new(
+            rtsp_addr,
+            [RtpSendBehavior::FailOnly {
+                attempt: 5,
+                kind: ErrorKind::WouldBlock,
+                message: "transient wouldblock",
+            }],
+        ));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024 * 1024, false).unwrap();
+        let controller =
+            AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+        let device_id = controller
+            .update_devices(vec![AirPlayDevice::direct("127.0.0.1", 7000, None)])
+            .await
+            .remove(0)
+            .id;
+
+        controller
+            .execute_command(ServerCommand {
+                command_id: 1,
+                device_id: device_id.clone(),
+                action: CommandAction::PlayQueue {
+                    tracks: vec![QueueTrack {
+                        track_id: "m-transient".into(),
+                        title: "Transient Recover".into(),
+                        artist: String::new(),
+                        album: String::new(),
+                        duration_ms: Some(200),
+                        mime_type: Some("audio/wav".into()),
+                        cover_url: None,
+                    }],
+                    start_index: 0,
+                    position_ms: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let updates = poll_until_terminal(&controller, Duration::from_secs(5)).await;
+        match updates.last().unwrap() {
+            NodeMessage::PlaybackStateUpdate {
+                state,
+                stop_reason,
+                queue_index,
+                track_id,
+                error,
+                ..
+            } => {
+                assert_eq!(*state, PlaybackState::Stopped);
+                assert_eq!(stop_reason.as_deref(), Some("ended"));
+                assert_eq!(*queue_index, None);
+                assert_eq!(track_id.as_deref(), Some("m-transient"));
+                assert_eq!(*error, None);
+            }
+            other => panic!("unexpected update: {other:?}"),
+        }
+        let stats = sender.stats.lock().unwrap();
+        assert_eq!(stats[0].failed.load(Ordering::Acquire), 1);
+        assert_eq!(
+            stats[0].succeeded.load(Ordering::Acquire),
+            stats[0].attempts.load(Ordering::Acquire) - 1
+        );
+        assert_eq!(cache.current_bytes(), 0);
+
+        server.abort();
+        rtsp_task.abort();
     }
 }

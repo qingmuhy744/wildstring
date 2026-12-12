@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{Cursor, ErrorKind};
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,6 +32,36 @@ pub const RTP_PAYLOAD_RETRANSMIT_RESPONSE: u8 = 86;
 pub const RTP_PAYLOAD_PTP_SYNC: u8 = 87;
 const PACKET_HISTORY_SIZE: usize = 512;
 const MAX_CONSECUTIVE_DECODE_ERRORS: usize = 32;
+const MAX_CONSECUTIVE_RTP_SEND_ERRORS: usize = 8;
+
+pub(crate) trait RtpPacketSender: Send {
+    fn send_rtp_packet(&mut self, buf: &[u8], dest: SocketAddr) -> std::io::Result<usize>;
+}
+
+impl RtpPacketSender for UdpSocket {
+    fn send_rtp_packet(&mut self, buf: &[u8], dest: SocketAddr) -> std::io::Result<usize> {
+        self.send_to(buf, dest)
+    }
+}
+
+fn is_unrecoverable_rtp_send_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::InvalidInput
+            | ErrorKind::PermissionDenied
+            | ErrorKind::AddrNotAvailable
+            | ErrorKind::Unsupported
+            | ErrorKind::NotConnected
+    )
+}
+
+fn record_pipeline_error(error_slot: &Arc<Mutex<Option<String>>>, message: String) {
+    if let Ok(mut slot) = error_slot.lock() {
+        if slot.is_none() {
+            *slot = Some(message);
+        }
+    }
+}
 
 enum DecodeMessage {
     Frames(Vec<i16>),
@@ -250,6 +280,37 @@ impl DecoupledAudioPipeline {
         )
     }
 
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_with_sender<S: RtpPacketSender + 'static>(
+        source: AudioSource,
+        mime_type: Option<String>,
+        start_position_ms: u64,
+        data_dest: SocketAddr,
+        control_dest: SocketAddr,
+        control_socket: UdpSocket,
+        stream_key: [u8; 32],
+        latency_min: u32,
+        offset_rx: watch::Receiver<i64>,
+        ptp_clock_id: [u8; 8],
+        data_sender: S,
+    ) -> Result<Self, AirPlayError> {
+        let (mss, hint) = open_media_source(&source, mime_type.as_deref())?;
+        Self::start_from_stream_with_sender(
+            mss,
+            hint,
+            start_position_ms,
+            data_dest,
+            control_dest,
+            control_socket,
+            stream_key,
+            latency_min,
+            offset_rx,
+            ptp_clock_id,
+            data_sender,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn start_from_stream(
         mss: MediaSourceStream,
@@ -263,6 +324,36 @@ impl DecoupledAudioPipeline {
         offset_rx: watch::Receiver<i64>,
         ptp_clock_id: [u8; 8],
     ) -> Result<Self, AirPlayError> {
+        let data_socket = UdpSocket::bind(("0.0.0.0", 0))?;
+        Self::start_from_stream_with_sender(
+            mss,
+            hint,
+            start_position_ms,
+            data_dest,
+            control_dest,
+            control_socket,
+            stream_key,
+            latency_min,
+            offset_rx,
+            ptp_clock_id,
+            data_socket,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_from_stream_with_sender<S: RtpPacketSender + 'static>(
+        mss: MediaSourceStream,
+        hint: Hint,
+        start_position_ms: u64,
+        data_dest: SocketAddr,
+        control_dest: SocketAddr,
+        control_socket: UdpSocket,
+        stream_key: [u8; 32],
+        latency_min: u32,
+        offset_rx: watch::Receiver<i64>,
+        ptp_clock_id: [u8; 8],
+        data_sender: S,
+    ) -> Result<Self, AirPlayError> {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let pause_flag = Arc::new(AtomicBool::new(false));
         let eof_flag = Arc::new(AtomicBool::new(false));
@@ -274,7 +365,6 @@ impl DecoupledAudioPipeline {
         let (duration_ms, frame_rx, decode_handle) =
             spawn_decode_worker_from_stream(mss, hint, start_position_ms, Arc::clone(&stop_flag))?;
 
-        let data_socket = UdpSocket::bind(("0.0.0.0", 0))?;
         let _ = control_socket.set_read_timeout(Some(Duration::from_millis(2)));
 
         let p_stop = Arc::clone(&stop_flag);
@@ -290,7 +380,7 @@ impl DecoupledAudioPipeline {
             .spawn(move || {
                 run_rtp_pacing_loop(
                     frame_rx,
-                    data_socket,
+                    data_sender,
                     data_dest,
                     control_socket,
                     control_dest,
@@ -396,9 +486,9 @@ fn encode_alac_packet(encoder: &mut AlacEncoder, stereo_samples: &[i16]) -> Vec<
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_rtp_pacing_loop(
+fn run_rtp_pacing_loop<S: RtpPacketSender>(
     frame_rx: mpsc::Receiver<DecodeMessage>,
-    data_socket: UdpSocket,
+    mut data_sender: S,
     data_dest: SocketAddr,
     control_socket: UdpSocket,
     control_dest: SocketAddr,
@@ -424,6 +514,8 @@ fn run_rtp_pacing_loop(
     let mut sequence: u16 = 0;
     let mut rtp_ts: u32 = 0;
     let mut sent_total: u64 = 0;
+    let mut consecutive_send_errors: usize = 0;
+    let mut last_send_error: Option<String> = None;
     let mut last_sync_rtp: u32 = 0;
     let mut first_sync = true;
     let mut first_audio = true;
@@ -442,34 +534,36 @@ fn run_rtp_pacing_loop(
             continue;
         }
 
-        poll_retransmit(
-            &control_socket,
-            control_dest,
-            &data_socket,
-            data_dest,
-            &history,
-            &mut ctrl_buf,
-        );
+        poll_retransmit(&control_socket, control_dest, &history, &mut ctrl_buf);
 
         let samples = match frame_rx.recv_timeout(Duration::from_millis(50)) {
             Ok(DecodeMessage::Frames(s)) => s,
             Ok(DecodeMessage::Eof) => {
-                eof_flag.store(true, Ordering::Release);
+                if consecutive_send_errors > 0 {
+                    let detail = last_send_error
+                        .take()
+                        .unwrap_or_else(|| "unknown socket error".into());
+                    record_pipeline_error(
+                        &error_slot,
+                        format!(
+                            "RTP audio send failed before stream end ({consecutive_send_errors} consecutive error(s)): {detail}"
+                        ),
+                    );
+                } else {
+                    eof_flag.store(true, Ordering::Release);
+                }
                 break;
             }
             Ok(DecodeMessage::Error(err)) => {
-                if let Ok(mut slot) = error_slot.lock() {
-                    *slot = Some(err);
-                }
+                record_pipeline_error(&error_slot, err);
                 break;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 if !stop_flag.load(Ordering::Acquire) {
-                    if let Ok(mut slot) = error_slot.lock() {
-                        if slot.is_none() {
-                            *slot = Some("audio decoder terminated unexpectedly".into());
-                        }
-                    }
+                    record_pipeline_error(
+                        &error_slot,
+                        "audio decoder terminated unexpectedly".into(),
+                    );
                 }
                 break;
             }
@@ -498,7 +592,7 @@ fn run_rtp_pacing_loop(
         let enc_us = enc_start.elapsed().as_micros() as u64;
         p_fetch_max(&max_encode_us, enc_us);
 
-        let need_sync = first_audio || rtp_ts.wrapping_sub(last_sync_rtp) >= TARGET_SAMPLE_RATE;
+        let need_sync = first_sync || rtp_ts.wrapping_sub(last_sync_rtp) >= TARGET_SAMPLE_RATE;
         if need_sync {
             let offset_ns = *offset_rx.borrow();
             let ptp_ns = apply_ptp_offset(now_wall_ns(), offset_ns);
@@ -507,26 +601,78 @@ fn run_rtp_pacing_loop(
             let earliest_rtp = rtp_ts.wrapping_sub(11025);
             let sync_pkt =
                 build_ptp_sync_packet(first_sync, cur_rtp, ptp_ns, earliest_rtp, &ptp_clock_id);
-            let _ = control_socket.send_to(&sync_pkt, control_dest);
+            if let Err(err) = control_socket.send_to(&sync_pkt, control_dest) {
+                tracing::debug!(dest = %control_dest, "RTP PTP sync send failed: {err}");
+            }
             first_sync = false;
             last_sync_rtp = rtp_ts;
         }
 
-        if let Ok(wire) =
-            build_rtp_audio_packet(&mut cipher, &encoded, sequence, rtp_ts, first_audio)
-        {
-            let _ = data_socket.send_to(&wire, data_dest);
-            history[sequence as usize % PACKET_HISTORY_SIZE] = Some(wire);
-        }
+        let wire =
+            match build_rtp_audio_packet(&mut cipher, &encoded, sequence, rtp_ts, first_audio) {
+                Ok(wire) => wire,
+                Err(err) => {
+                    record_pipeline_error(
+                        &error_slot,
+                        format!("RTP audio packet build failed: {err}"),
+                    );
+                    stop_flag.store(true, Ordering::Release);
+                    break;
+                }
+            };
 
-        first_audio = false;
+        let send_result = match data_sender.send_rtp_packet(&wire, data_dest) {
+            Ok(written) if written == wire.len() => Ok(()),
+            Ok(written) => Err(std::io::Error::new(
+                ErrorKind::WriteZero,
+                format!("short RTP packet send ({written}/{} bytes)", wire.len()),
+            )),
+            Err(err) => Err(err),
+        };
+
+        let pkt_seq = sequence;
         sequence = sequence.wrapping_add(1);
         rtp_ts = rtp_ts.wrapping_add(FRAMES_PER_PACKET);
-        sent_total += 1;
-        packets_sent.store(sent_total, Ordering::Release);
-        let played_ms = start_position_ms
-            + (sent_total * FRAMES_PER_PACKET as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
-        position_ms.store(played_ms, Ordering::Release);
+
+        match send_result {
+            Ok(()) => {
+                consecutive_send_errors = 0;
+                last_send_error = None;
+                first_audio = false;
+                history[pkt_seq as usize % PACKET_HISTORY_SIZE] = Some(wire);
+                sent_total += 1;
+                packets_sent.store(sent_total, Ordering::Release);
+                let played_ms = start_position_ms
+                    + (sent_total * FRAMES_PER_PACKET as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
+                position_ms.store(played_ms, Ordering::Release);
+            }
+            Err(err) => {
+                history[pkt_seq as usize % PACKET_HISTORY_SIZE] = Some(wire);
+                consecutive_send_errors += 1;
+                let unrecoverable = is_unrecoverable_rtp_send_error(&err);
+                let err_text = err.to_string();
+                tracing::debug!(
+                    dest = %data_dest,
+                    seq = pkt_seq,
+                    consecutive = consecutive_send_errors,
+                    unrecoverable,
+                    "RTP audio packet send failed: {err_text}"
+                );
+                if unrecoverable || consecutive_send_errors >= MAX_CONSECUTIVE_RTP_SEND_ERRORS {
+                    let message = if unrecoverable {
+                        format!("unrecoverable RTP audio send error: {err_text}")
+                    } else {
+                        format!(
+                            "RTP audio send failed after {consecutive_send_errors} consecutive errors: {err_text}"
+                        )
+                    };
+                    record_pipeline_error(&error_slot, message);
+                    stop_flag.store(true, Ordering::Release);
+                    break;
+                }
+                last_send_error = Some(err_text);
+            }
+        }
     }
 }
 
@@ -564,12 +710,9 @@ fn p_fetch_max(target: &AtomicU64, value: u64) {
 fn poll_retransmit(
     control_socket: &UdpSocket,
     control_dest: SocketAddr,
-    data_socket: &UdpSocket,
-    _data_dest: SocketAddr,
     history: &[Option<Vec<u8>>],
     buf: &mut [u8],
 ) {
-    let _ = data_socket;
     while let Ok((len, _)) = control_socket.recv_from(buf) {
         if let Some((start_seq, count)) = parse_retransmit_request(&buf[..len]) {
             for idx in 0..count {
@@ -950,7 +1093,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use chacha20poly1305::{
         aead::{Aead, KeyInit, Payload},
         ChaCha20Poly1305,
@@ -997,7 +1140,11 @@ mod tests {
         }
     }
 
-    fn build_pcm_wav_bytes(sample_rate: u32, channels: u16, duration_ms: u32) -> Vec<u8> {
+    pub(crate) fn build_pcm_wav_bytes(
+        sample_rate: u32,
+        channels: u16,
+        duration_ms: u32,
+    ) -> Vec<u8> {
         let total_frames = (sample_rate * duration_ms) / 1000;
         let data_bytes = total_frames * (channels as u32) * 2;
         let byte_rate = sample_rate * (channels as u32) * 2;
@@ -1190,5 +1337,315 @@ mod tests {
             error_slot.lock().unwrap().as_deref(),
             Some("audio decoder terminated unexpectedly")
         );
+    }
+
+    #[derive(Clone)]
+    pub(crate) enum RtpSendBehavior {
+        AlwaysOk,
+        FailFrom {
+            start_attempt: u64,
+            kind: ErrorKind,
+            message: &'static str,
+        },
+        FailOnly {
+            attempt: u64,
+            kind: ErrorKind,
+            message: &'static str,
+        },
+        ShortWriteFrom {
+            start_attempt: u64,
+            bytes: usize,
+        },
+    }
+
+    #[derive(Default)]
+    pub(crate) struct ScriptedRtpStats {
+        pub(crate) attempts: AtomicU64,
+        pub(crate) succeeded: AtomicU64,
+        pub(crate) failed: AtomicU64,
+    }
+
+    pub(crate) struct ScriptedRtpSender {
+        behavior: RtpSendBehavior,
+        stats: Arc<ScriptedRtpStats>,
+    }
+
+    impl ScriptedRtpSender {
+        pub(crate) fn new(behavior: RtpSendBehavior) -> (Self, Arc<ScriptedRtpStats>) {
+            let stats = Arc::new(ScriptedRtpStats::default());
+            (
+                Self {
+                    behavior,
+                    stats: Arc::clone(&stats),
+                },
+                stats,
+            )
+        }
+    }
+
+    impl RtpPacketSender for ScriptedRtpSender {
+        fn send_rtp_packet(&mut self, buf: &[u8], _dest: SocketAddr) -> std::io::Result<usize> {
+            let idx = self.stats.attempts.fetch_add(1, Ordering::AcqRel);
+            match self.behavior {
+                RtpSendBehavior::AlwaysOk => {
+                    self.stats.succeeded.fetch_add(1, Ordering::AcqRel);
+                    Ok(buf.len())
+                }
+                RtpSendBehavior::FailFrom {
+                    start_attempt,
+                    kind,
+                    message,
+                } if idx >= start_attempt => {
+                    self.stats.failed.fetch_add(1, Ordering::AcqRel);
+                    Err(std::io::Error::new(kind, message))
+                }
+                RtpSendBehavior::FailOnly {
+                    attempt,
+                    kind,
+                    message,
+                } if idx == attempt => {
+                    self.stats.failed.fetch_add(1, Ordering::AcqRel);
+                    Err(std::io::Error::new(kind, message))
+                }
+                RtpSendBehavior::ShortWriteFrom {
+                    start_attempt,
+                    bytes,
+                } if idx >= start_attempt => {
+                    self.stats.failed.fetch_add(1, Ordering::AcqRel);
+                    Ok(bytes)
+                }
+                _ => {
+                    self.stats.succeeded.fetch_add(1, Ordering::AcqRel);
+                    Ok(buf.len())
+                }
+            }
+        }
+    }
+
+    fn start_pipeline_with_wav(
+        duration_ms: u32,
+        start_position_ms: u64,
+        behavior: RtpSendBehavior,
+    ) -> (DecoupledAudioPipeline, Arc<ScriptedRtpStats>) {
+        let wav = build_pcm_wav_bytes(TARGET_SAMPLE_RATE, TARGET_CHANNELS, duration_ms);
+        let mut hint = Hint::new();
+        hint.with_extension("wav");
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(wav)), Default::default());
+        let ctrl = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let dest = ctrl.local_addr().unwrap();
+        let (_offset_tx, offset_rx) = watch::channel(0);
+        let (sender, stats) = ScriptedRtpSender::new(behavior);
+        let pipeline = DecoupledAudioPipeline::start_from_stream_with_sender(
+            mss,
+            hint,
+            start_position_ms,
+            dest,
+            dest,
+            ctrl,
+            [0x11; 32],
+            22_050,
+            offset_rx,
+            [0x22; 8],
+            sender,
+        )
+        .unwrap();
+        (pipeline, stats)
+    }
+
+    fn wait_for_pipeline_terminal(pipeline: &DecoupledAudioPipeline) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if pipeline.error().is_some() || pipeline.eof_reached() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("pipeline did not reach terminal state within timeout");
+    }
+
+    #[test]
+    fn sustained_rtp_send_errors_fail_pipeline_without_eof_or_counting_failed_packets() {
+        let (mut pipeline, stats) = start_pipeline_with_wav(
+            4_000,
+            0,
+            RtpSendBehavior::FailFrom {
+                start_attempt: 5,
+                kind: ErrorKind::HostUnreachable,
+                message: "host unreachable",
+            },
+        );
+
+        wait_for_pipeline_terminal(&pipeline);
+        pipeline.stop();
+
+        let err = pipeline
+            .error()
+            .expect("sustained RTP send errors must populate pipeline error");
+        assert!(
+            err.contains("8 consecutive errors") && err.contains("host unreachable"),
+            "unexpected error: {err}"
+        );
+        assert!(!pipeline.eof_reached());
+        assert_eq!(pipeline.packets_sent(), 5);
+        assert_eq!(stats.succeeded.load(Ordering::Acquire), 5);
+        assert_eq!(
+            stats.failed.load(Ordering::Acquire),
+            MAX_CONSECUTIVE_RTP_SEND_ERRORS as u64
+        );
+        assert_eq!(
+            stats.attempts.load(Ordering::Acquire),
+            5 + MAX_CONSECUTIVE_RTP_SEND_ERRORS as u64
+        );
+        let expected_pos = (5 * FRAMES_PER_PACKET as u64 * 1000) / TARGET_SAMPLE_RATE as u64;
+        let dur = pipeline.duration_ms().unwrap();
+        assert_eq!(pipeline.position_ms(), expected_pos);
+        assert!(pipeline.position_ms() < dur);
+    }
+
+    #[test]
+    fn sustained_rtp_send_errors_from_first_packet_keep_zero_packets_and_start_position() {
+        let (mut pipeline, stats) = start_pipeline_with_wav(
+            4_000,
+            500,
+            RtpSendBehavior::FailFrom {
+                start_attempt: 0,
+                kind: ErrorKind::NetworkUnreachable,
+                message: "network unreachable",
+            },
+        );
+
+        wait_for_pipeline_terminal(&pipeline);
+        pipeline.stop();
+
+        let err = pipeline
+            .error()
+            .expect("sustained RTP send errors from first packet must fail");
+        assert!(
+            err.contains("network unreachable"),
+            "unexpected error: {err}"
+        );
+        assert!(!pipeline.eof_reached());
+        assert_eq!(pipeline.packets_sent(), 0);
+        assert_eq!(pipeline.position_ms(), 500);
+        assert_eq!(stats.succeeded.load(Ordering::Acquire), 0);
+        assert_eq!(
+            stats.failed.load(Ordering::Acquire),
+            MAX_CONSECUTIVE_RTP_SEND_ERRORS as u64
+        );
+    }
+
+    #[test]
+    fn unrecoverable_rtp_send_error_fails_immediately() {
+        let (mut pipeline, stats) = start_pipeline_with_wav(
+            4_000,
+            0,
+            RtpSendBehavior::FailFrom {
+                start_attempt: 3,
+                kind: ErrorKind::InvalidInput,
+                message: "invalid socket argument",
+            },
+        );
+
+        wait_for_pipeline_terminal(&pipeline);
+        pipeline.stop();
+
+        let err = pipeline
+            .error()
+            .expect("unrecoverable RTP send error must fail immediately");
+        assert!(
+            err.contains("unrecoverable RTP audio send error")
+                && err.contains("invalid socket argument"),
+            "unexpected error: {err}"
+        );
+        assert!(!pipeline.eof_reached());
+        assert_eq!(pipeline.packets_sent(), 3);
+        assert_eq!(stats.attempts.load(Ordering::Acquire), 4);
+        assert_eq!(stats.succeeded.load(Ordering::Acquire), 3);
+        assert_eq!(stats.failed.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn sustained_short_rtp_writes_fail_without_eof_or_counting_packets() {
+        let (mut pipeline, stats) = start_pipeline_with_wav(
+            4_000,
+            0,
+            RtpSendBehavior::ShortWriteFrom {
+                start_attempt: 0,
+                bytes: 4,
+            },
+        );
+
+        wait_for_pipeline_terminal(&pipeline);
+        pipeline.stop();
+
+        let err = pipeline
+            .error()
+            .expect("sustained short RTP writes must fail");
+        assert!(
+            err.contains("short RTP packet send"),
+            "unexpected error: {err}"
+        );
+        assert!(!pipeline.eof_reached());
+        assert_eq!(pipeline.packets_sent(), 0);
+        assert_eq!(pipeline.position_ms(), 0);
+        assert_eq!(
+            stats.failed.load(Ordering::Acquire),
+            MAX_CONSECUTIVE_RTP_SEND_ERRORS as u64
+        );
+    }
+
+    #[test]
+    fn trailing_rtp_send_errors_before_eof_fail_instead_of_reporting_eof() {
+        let (mut pipeline, stats) = start_pipeline_with_wav(
+            200,
+            0,
+            RtpSendBehavior::FailFrom {
+                start_attempt: 23,
+                kind: ErrorKind::ConnectionRefused,
+                message: "trailing failure",
+            },
+        );
+
+        wait_for_pipeline_terminal(&pipeline);
+        pipeline.stop();
+
+        let err = pipeline
+            .error()
+            .expect("trailing RTP send errors before EOF must fail");
+        assert!(
+            err.contains("before stream end") && err.contains("trailing failure"),
+            "unexpected error: {err}"
+        );
+        assert!(!pipeline.eof_reached());
+        assert_eq!(pipeline.packets_sent(), 23);
+        assert_eq!(stats.succeeded.load(Ordering::Acquire), 23);
+        assert!(stats.failed.load(Ordering::Acquire) > 0);
+        assert!(stats.failed.load(Ordering::Acquire) < MAX_CONSECUTIVE_RTP_SEND_ERRORS as u64);
+        let dur = pipeline.duration_ms().unwrap();
+        assert!(pipeline.position_ms() < dur);
+    }
+
+    #[test]
+    fn transient_single_rtp_send_error_recovers_without_counting_failed_packet() {
+        let (mut pipeline, stats) = start_pipeline_with_wav(
+            200,
+            0,
+            RtpSendBehavior::FailOnly {
+                attempt: 5,
+                kind: ErrorKind::WouldBlock,
+                message: "transient wouldblock",
+            },
+        );
+
+        wait_for_pipeline_terminal(&pipeline);
+        pipeline.stop();
+
+        assert!(pipeline.eof_reached());
+        assert!(pipeline.error().is_none());
+        assert_eq!(stats.failed.load(Ordering::Acquire), 1);
+        let attempts = stats.attempts.load(Ordering::Acquire);
+        let succeeded = stats.succeeded.load(Ordering::Acquire);
+        assert_eq!(succeeded, attempts - 1);
+        assert_eq!(pipeline.packets_sent(), succeeded);
     }
 }

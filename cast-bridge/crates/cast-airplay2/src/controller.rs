@@ -496,6 +496,7 @@ impl AirPlayPlaybackController {
                 let mut sessions = self.sessions.lock().await;
                 if let Some(session) = sessions.get_mut(&device_id).filter(|s| s.is_active()) {
                     session.state = PlaybackState::Stopped;
+                    session.ended = false;
                     session.position_ms = 0;
                     updates.push(session.state_message(&device_id, None));
                 }
@@ -569,6 +570,7 @@ impl AirPlayPlaybackController {
                         let mut guard = self.sessions.lock().await;
                         if let Some(sess) = guard.get_mut(&device_id) {
                             sess.state = PlaybackState::Error;
+                            sess.ended = false;
                             updates.push(sess.state_message(&device_id, Some(err)));
                         }
                     }
