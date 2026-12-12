@@ -336,14 +336,19 @@ class PodcastProgress @Inject constructor(
         )
     }
 
-    internal suspend fun commitPrepared(prepared: PreparedPodcastSession): String? {
+    internal suspend fun commitPrepared(
+        prepared: PreparedPodcastSession,
+        stillValid: () -> Boolean = { true },
+    ): String? {
         val owner = prepared.owner
         val id = prepared.episodeId
         ownerValid(owner)
+        if (!stillValid()) return null
         if (prepared.requireSameActive && active != prepared.expectedPreviousActive) return null
         mutableMessage.value = null
         val sessionId = stateLock.withLock {
             ownerValid(owner)
+            if (!stillValid()) return@withLock null
             if (prepared.requireSameActive && active != prepared.expectedPreviousActive) return@withLock null
             val latest = read(owner, id)
             // GET may have taken its snapshot before our previous PUT was acknowledged. This is
@@ -356,6 +361,7 @@ class PodcastProgress @Inject constructor(
                 else EpisodeCheckpoint(base, PodcastProgressUpdate(UUID.randomUUID().toString(), device, base.version, 1,
                     (prepared.positionMs / 1000).coerceAtLeast(0), (prepared.durationMs / 1000).coerceAtLeast(0), "play", prepared.intent),
                     supersededSessionId = predecessor?.update?.sessionId)
+            if (!stillValid()) return@withLock null
             save(owner, id, value)
             cancelTakeover()
             active = Triple(owner, id, value.update.sessionId)
@@ -363,6 +369,7 @@ class PodcastProgress @Inject constructor(
             mutableConflict.value = false
             value.update.sessionId
         } ?: return null
+        if (!stillValid()) return null
         if (prepared.online) scope.launch {
             try { flush(owner, id) }
             catch (error: CancellationException) { throw error }

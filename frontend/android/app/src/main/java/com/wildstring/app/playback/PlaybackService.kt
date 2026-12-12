@@ -115,6 +115,19 @@ internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckp
                 )
             }
         } else null
+        if (current == null && cast.stopPending && last != null && last.event != "ended" &&
+            report?.state == "stopped" && report.stopReason != "ended" &&
+            (report.trackId == null || podcastEpisodeId(report.trackId) == last.episodeId) &&
+            cast.podcastSessionId == last.sessionId
+        ) {
+            val stopped = report.takeIf { podcastEpisodeId(it.trackId) == last.episodeId }
+            val updatedPosition = stopped?.positionMs?.takeIf { it > 0L } ?: last.positionMs
+            val updatedDuration = stopped?.durationMs?.takeIf { it > 0L } ?: last.durationMs
+            if (updatedPosition != last.positionMs || updatedDuration != last.durationMs) {
+                previous = last.copy(positionMs = updatedPosition, durationMs = updatedDuration)
+            }
+            return@collect
+        }
         if (last == current) return@collect
         previous = current
         if (last != null && last.event != "ended" && last.episodeId != current?.episodeId) {
@@ -123,7 +136,8 @@ internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckp
             }
             val position = stopped?.positionMs?.takeIf { it > 0L } ?: last.positionMs
             val duration = stopped?.durationMs?.takeIf { it > 0L } ?: last.durationMs
-            val explicitStop = cast.explicitStop && report?.state == "stopped" && report.stopReason != "ended" &&
+            val explicitStop = !cast.stopPending && cast.explicitStop &&
+                report?.state == "stopped" && report.stopReason != "ended" &&
                 (report.trackId == null || podcastEpisodeId(report.trackId) == last.episodeId)
             emit(last.copy(
                 positionMs = position,
