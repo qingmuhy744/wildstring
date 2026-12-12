@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.Util
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.wildstring.app.cast.CastCoordinator
@@ -102,7 +103,7 @@ internal class CastSessionPlayer(
                 MediaItemData.Builder(item.mediaId)
                     .setMediaItem(item)
                     .setMediaMetadata(metadata)
-                    .setDurationUs(C.msToUs(metadata.durationMs ?: C.TIME_UNSET))
+                    .setDurationUs(Util.msToUs(metadata.durationMs ?: C.TIME_UNSET))
                     .build(),
             )).setCurrentMediaItemIndex(0)
         }
