@@ -503,17 +503,32 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
 
     const openAndPlayBook = async (bookTitle: string) => {
       await section(page, '书架');
-      await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+      const librarySelect = page.getByLabel('书库', { exact: true });
+      await expect(librarySelect).toBeVisible();
+      if ((await librarySelect.inputValue()) !== libraryId) {
+        await Promise.all([
+          page.waitForResponse(
+            (res) =>
+              res.url().includes('/api/v1/books') &&
+              new URL(res.url()).searchParams.get('library_id') === libraryId &&
+              res.ok(),
+          ),
+          librarySelect.selectOption(libraryId),
+        ]);
+      }
       const seriesCard = page.getByRole('button', {
         name: `${autoplaySeries} · 共 4 册`,
         exact: true,
       });
       const bookCard = page.getByRole('button', { name: bookTitle, exact: false });
       await expect(seriesCard.or(bookCard).first()).toBeVisible();
-      if (await seriesCard.isVisible().catch(() => false)) {
-        await seriesCard.click();
-      }
-      await bookCard.first().click();
+      await expect(async () => {
+        if (await seriesCard.isVisible().catch(() => false)) {
+          await seriesCard.click({ timeout: 2000 });
+        }
+        await expect(bookCard.first()).toBeVisible({ timeout: 1000 });
+        await bookCard.first().click({ timeout: 2000 });
+      }).toPass({ timeout: 15000 });
       await page.getByRole('button', { name: /^(?:收听|继续收听|重新收听)$/ }).click();
     };
 
