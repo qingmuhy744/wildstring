@@ -52,6 +52,7 @@ class TrackInfoNavigationTest {
                 waitForPlayback(vm, fixture.rich)
                 openTrackInfo(uiString(R.string.current_track_actions))
                 compose.onNodeWithText(fixture.rich.description).assertIsDisplayed()
+                compose.onNodeWithTag("metadata-${uiString(R.string.artists)}").assertDoesNotExist()
                 captureBothThemes(vm, "track-info")
 
                 compose.onNodeWithText("伤感").performScrollTo().performClick()
@@ -118,6 +119,7 @@ class TrackInfoNavigationTest {
 
                 openTrackInfo(uiString(R.string.track_actions_named, fixture.lyricistWork.title))
                 compose.onNodeWithText(uiString(R.string.track_info_empty)).assertIsDisplayed()
+                compose.onNodeWithTag("header-album").assertHasNoClickAction()
                 compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
                 compose.runOnIdle { vm.openTagFilter("无匹配") }
                 compose.waitUntil(10_000) { !vm.state.value.loading && vm.state.value.total == 0 }
@@ -208,6 +210,105 @@ class TrackInfoNavigationTest {
             } finally {
                 compose.runOnIdle {
                     vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
+    @Test fun musicSheetsKeepOriginAndPlaybackAcrossArtistAndSkinChanges() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        Fixture(console = true).use { fixture ->
+            val prior = vm.settings.state.value
+            try {
+                val address = fixture.server.url("/").toString()
+                val login = compose.runOnIdle {
+                    vm.connect(address, "editor", "synthetic-password", true)
+                }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.runOnIdle {
+                    vm.settings.interfaceAnimations(true)
+                    vm.settings.playbackStyle("cover")
+                    vm.navigate("library")
+                    vm.kind("albums")
+                }
+                compose.waitUntil(15_000) { vm.state.value.albums.firstOrNull()?.id == "album-one" && !vm.state.value.loading }
+                compose.onNodeWithTag("album-cover-0", true).performTouchInput { longClick() }
+                fun header() {
+                    val cover = compose.onNodeWithTag("music-sheet-cover", true).getBoundsInRoot()
+                    assertEquals(64f, (cover.right - cover.left).value, 1f)
+                    assertEquals(64f, (cover.bottom - cover.top).value, 1f)
+                    val title = compose.onNodeWithTag("music-sheet-title").getBoundsInRoot()
+                    assertEquals(78f, (title.left - cover.left).value, 1f)
+                }
+                header()
+                captureBothThemes(vm, "album-actions")
+                compose.onNodeWithContentDescription(uiString(R.string.album_actions_close)).performClick()
+                compose.runOnIdle { vm.openPlaylist(fixture.playlist) }
+                compose.waitUntil(15_000) { !vm.state.value.loading && vm.state.value.tracks.firstOrNull()?.id == fixture.duet.id }
+                openTrackInfo(uiString(R.string.track_actions_named, fixture.minimal.title))
+                header()
+                compose.onNodeWithTag("metadata-${uiString(R.string.artists)}").assertDoesNotExist()
+                compose.onNodeWithTag("header-artist").assertHasClickAction()
+                compose.onNodeWithTag("header-album").assertHasClickAction()
+                captureBothThemes(vm, "track-info-minimal")
+                compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
+                val menu = uiString(R.string.track_actions_named, fixture.duet.title)
+                openTrackInfo(menu)
+                fixture.duet.artists.forEach { contributor(R.string.artists, it).assertIsDisplayed() }
+                contributor(R.string.vocalists, "许嵩").assertHasClickAction()
+                contributor(R.string.arrangers, "林川").assertHasClickAction()
+                compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
+                compose.onNodeWithContentDescription(menu).performClick()
+                header()
+                fun action(label: Int) = compose.onNodeWithTag("song-action-${uiString(label)}")
+                action(R.string.track_select_multiple).assertIsDisplayed()
+                compose.onNodeWithTag("sheet-playback-style").assertDoesNotExist()
+                captureBothThemes(vm, "song-catalog")
+                action(R.string.playlist_remove_track).performScrollTo().performClick()
+                compose.onNodeWithText(uiString(R.string.song_remove_confirm, fixture.duet.title, fixture.playlist.name))
+                    .assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.cancel)).performClick()
+                assertFalse(fixture.removed())
+                compose.onNodeWithContentDescription(uiString(R.string.track_actions_close)).performClick()
+                compose.waitUntil(10_000) { vm.controller != null }
+                compose.runOnIdle { vm.play(listOf(fixture.duet), autoplay = false) }
+                compose.waitUntil(15_000) { vm.state.value.current?.id == fixture.duet.id }
+                compose.onNodeWithTag("mini-player-open").performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).performClick()
+                header()
+                action(R.string.track_select_multiple).assertDoesNotExist()
+                action(R.string.playlist_remove_track).assertDoesNotExist()
+                action(R.string.lyrics_refresh).assertIsDisplayed()
+                action(R.string.song_like).performClick()
+                compose.waitUntil(10_000) { vm.state.value.current?.loved == true && vm.state.value.pendingFavorites.isEmpty() }
+                action(R.string.song_unlike).assertIsSelected()
+                listOf("vinyl", "cassette", "cover").forEach { style ->
+                    compose.onNodeWithTag("skin-$style").performClick().assertIsSelected()
+                    assertEquals(style, vm.settings.state.value.playbackStyle)
+                }
+                captureBothThemes(vm, "song-player")
+                val top = compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen
+                action(R.string.open_artist).performClick()
+                compose.onNodeWithTag("artist-back").assertIsDisplayed()
+                assertEquals(top, compose.onNodeWithTag("music-sheet-title").fetchSemanticsNode().positionOnScreen)
+                fixture.duet.artists.forEach { compose.onNode(hasText(it) and hasClickAction() and hasAnyAncestor(hasTestTag("artist-picker"))).assertIsDisplayed() }
+                captureBothThemes(vm, "song-artists")
+                androidx.test.espresso.Espresso.pressBack()
+                compose.onNodeWithTag("artist-picker").assertDoesNotExist()
+                compose.onNodeWithTag("sheet-playback-style").assertIsDisplayed()
+                compose.onNodeWithContentDescription(uiString(R.string.track_actions_close)).performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
+                compose.onNodeWithContentDescription(menu).performClick()
+                action(R.string.playlist_remove_track).performScrollTo().performClick()
+                compose.onNodeWithText(uiString(R.string.queue_remove)).performClick()
+                compose.waitUntil(10_000) { fixture.removed() }
+            } finally {
+                compose.runOnIdle {
+                    vm.controller?.stop()
+                    vm.settings.interfaceAnimations(prior.interfaceAnimations)
+                    vm.settings.playbackStyle(prior.playbackStyle)
+                    vm.settings.appearance(prior.appearance)
                     vm.repository.session.invalidate()
                 }
             }
@@ -324,6 +425,7 @@ class TrackInfoNavigationTest {
         private val supported: Boolean = true,
         longValues: Boolean = false,
         private val otherLibrary: Boolean = false,
+        private val console: Boolean = false,
     ) : AutoCloseable {
         val server = MockWebServer()
         private val requests = ConcurrentLinkedQueue<RecordedRequest>()
@@ -339,7 +441,13 @@ class TrackInfoNavigationTest {
         val match = Track("match", "一场旧梦", listOf("陈舟"), "记忆中的夏天", 12000, format = "mp3",
             libraryId = LIBRARY, tags = listOf("伤感"))
         val lyricistWork = Track("work", "山水之间", listOf("合成艺人"), "雨后", 12000, format = "mp3", libraryId = LIBRARY)
-        private val tracks = listOf(rich, match, lyricistWork)
+        val playlist = Playlist("evening", "夜间公路", "manual", 3, 2, "duet")
+        val duet = rich.copy(id = "duet", title = "落日之后", artists = listOf("许嵩", "林川", "叶青"),
+            artistCredit = "许嵩与朋友们", vocalists = listOf("许嵩"), arrangers = listOf("林川"))
+        val minimal = Track("minimal", "公路之歌", listOf("痛仰乐队"), "不要停止我的音乐", 12000,
+            albumId = "album-one", releaseDate = "2008")
+        private val tracks = if (console) listOf(duet, minimal) else listOf(rich, match, lyricistWork)
+        fun removed() = requests.any { it.method == "DELETE" && it.requestUrl!!.encodedPath == "/api/v1/playlists/evening/tracks/duet" }
 
         init {
             server.dispatcher = object : Dispatcher() {
@@ -372,7 +480,7 @@ class TrackInfoNavigationTest {
                             .setHeader("Set-Cookie", "wildstring_session=rich-fixture; Path=/; HttpOnly")
                         "/api/v1/auth/status" -> {
                             val authenticated = request.getHeader("Cookie") != null
-                            val body = gson.toJsonTree(AuthStatus(true, authenticated, Account("rich-listener", "listener"),
+                            val body = gson.toJsonTree(AuthStatus(true, authenticated, Account("rich-listener", "listener", if (console) "editor" else "listener"),
                                 capabilities = listOf("rich_metadata_filters"))).asJsonObject
                             if (!supported || !authenticated) body.remove("capabilities")
                             json(body)
@@ -397,7 +505,11 @@ class TrackInfoNavigationTest {
                             if (role == "lyricist") listOf(Album("lyricist-album", "雨后", listOf("合成艺人"), 1, null))
                             else emptyList(),
                         )
-                        "/api/v1/albums", "/api/v1/playlists" -> page(emptyList())
+                        "/api/v1/albums" -> page(if (console) listOf(Album("album-one", "不要停止我的音乐", listOf("痛仰乐队"), 10, "minimal")) else emptyList())
+                        "/api/v1/playlists" -> page(emptyList())
+                        "/api/v1/playlists/evening" -> json(playlist)
+                        "/api/v1/playlists/evening/tracks" -> page(tracks)
+                        "/api/v1/playlists/evening/tracks/duet", "/api/v1/tracks/duet/favorite" -> MockResponse().setResponseCode(200)
                         else -> when {
                             path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"rich-fixture\"")
                             path.endsWith("/lyrics") -> json(Lyrics())

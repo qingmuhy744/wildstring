@@ -316,18 +316,18 @@
     <string name="playlist_delete_title">删除歌单？</string>
     <string name="track_actions">歌曲操作</string>
     <string name="track_actions_close">关闭歌曲操作</string>
-    <string name="open_album">查看所属专辑</string>
+    <string name="open_album">打开专辑</string>
     <string name="open_artist">查看艺人</string>
     <string name="playback_gain">响度均衡与手动调整</string>
     <string name="lyrics_refresh">刷新歌词</string>
     <string name="play_next">下一首播放</string>
-    <string name="queue_add">加入播放队列</string>
+    <string name="queue_add">加入队列</string>
     <string name="favorite_remove">取消收藏</string>
     <string name="favorite_add">收藏</string>
     <string name="playlist_add">加入歌单</string>
     <string name="playlist_remove_track">从当前歌单移除</string>
-    <string name="track_edit">编辑歌曲信息</string>
-    <string name="lyrics_edit_timing">编辑歌词与打点</string>
+    <string name="track_edit">编辑曲目信息</string>
+    <string name="lyrics_edit_timing">歌词时间编辑</string>
     <string name="playlist_empty_hint">暂无普通歌单，可直接新建歌单并加入。</string>
     <string name="playlist_create_add">新建歌单并加入</string>
     <string name="album_actions_close">关闭专辑操作</string>
@@ -1882,7 +1882,7 @@
     <string name="pod_dl_err_upstream_http">源站 HTTP 请求失败 (%1$d)</string>
     <string name="pod_dl_err_network_reason">网络连接失败 (%1$s)</string>
     <string name="pod_dl_err_exception_reason">下载遇到异常: %1$s</string>
-    <string name="player_landscape_enter">横屏播放</string>
+    <string name="player_landscape_enter">横屏模式</string>
     <string name="player_landscape_exit">退出横屏</string>
     <string-array name="freedom_verses">
         <item>生命诚可贵，爱情价更高。\n若为自由故，两者皆可抛。\n——裴多菲，殷夫 译</item>
@@ -1942,7 +1942,7 @@
     <string name="podcast_use_local_progress">用本机进度</string>
     <string name="podcast_resume_question">从保存的位置继续收听？</string>
     <string name="podcast_already_completed">已听完</string>
-    <string name="track_select_multiple">选择多首</string>
+    <string name="track_select_multiple">多选</string>
     <string name="offline_confirm_title">下载 %1$,d 首歌曲？</string>
     <string name="offline_confirm_body">所选歌曲将保存到此设备。</string>
     <string name="offline_download_count">下载 %1$,d 首</string>
@@ -2185,4 +2185,12 @@
     <string name="offline_any_network">不限网络</string>
     <string name="offline_playlist_count">自动歌单 %1$d 个</string>
     <string name="offline_empty_title">还没有离线歌曲</string>
+    <string name="song_like">喜欢</string>
+    <string name="song_unlike">取消喜欢</string>
+    <string name="song_gain">播放增益</string>
+    <string name="song_saved">已离线保存</string>
+    <string name="song_downloading">下载中</string>
+    <string name="song_choose_artist">选择艺人</string>
+    <string name="song_artists">查看艺人 · %1$d 位</string>
+    <string name="song_remove_confirm">从歌单「%2$s」移除「%1$s」？</string>
 </resources>
