@@ -370,6 +370,8 @@
     "kindLyricsBatch": "批量歌词草案",
     "kindLyricsBatchShort": "批量歌词",
     "kindLyricsShort": "歌词选用",
+    "kindAlbumMetadata": "专辑简介草案",
+    "targetAlbum": "目标专辑",
     "kindMetadata": "歌曲信息草案",
     "kindMetadataBatch": "专辑批量修改草案",
     "kindMetadataBatchShort": "专辑批量修改",

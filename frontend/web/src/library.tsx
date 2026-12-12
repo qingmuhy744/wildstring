@@ -503,7 +503,9 @@ export function Library({
   useEffect(() => {
     if (!album || albumLoading || album.description !== undefined) return;
     const controller = new AbortController();
-    void api<Album>(`/albums/${encodeURIComponent(album.id)}`, { signal: controller.signal })
+    void api<Album>(`/albums/${encodeURIComponent(album.id)}?include_unavailable=true`, {
+      signal: controller.signal,
+    })
       .then((detail) => {
         if (!controller.signal.aborted)
           setAlbum({ ...detail, description: detail.description ?? '' });
@@ -2619,7 +2621,9 @@ export function Library({
             const targetId = savedAlbumId || editingAlbum.id;
             if (album && (album.id === editingAlbum.id || album.id === targetId)) {
               try {
-                const updated = await api<Album>(`/albums/${encodeURIComponent(targetId)}`);
+                const updated = await api<Album>(
+                  `/albums/${encodeURIComponent(targetId)}?include_unavailable=true`,
+                );
                 setAlbum(updated);
               } catch {
                 // ignore

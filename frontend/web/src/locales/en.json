@@ -370,6 +370,8 @@
     "kindLyricsBatch": "Batch Lyrics Draft",
     "kindLyricsBatchShort": "Batch Lyrics",
     "kindLyricsShort": "Lyrics Selection",
+    "kindAlbumMetadata": "Album Description Draft",
+    "targetAlbum": "Target album",
     "kindMetadata": "Track Metadata Draft",
     "kindMetadataBatch": "Album Batch Edit Draft",
     "kindMetadataBatchShort": "Album Batch Edit",

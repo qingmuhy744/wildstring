@@ -971,7 +971,9 @@ for (const scenario of ['upload', 'delete', 'merge-upload', 'merge-delete'] as c
       await expect(status).toBeInViewport();
       expect(coverWrites).toEqual([]);
       const refreshed = page.waitForResponse(
-        (res) => res.url().endsWith(`/api/v1/albums/${result.album_id}`) && res.ok(),
+        (res) =>
+          res.url().endsWith(`/api/v1/albums/${result.album_id}?include_unavailable=true`) &&
+          res.ok(),
       );
       if (merging) {
         expect(result.album_ids).toEqual([result.album_id]);
@@ -1111,7 +1113,9 @@ test('封面失败后放弃封面，专辑详情刷新到已保存的新名称',
     ).json();
     expect(current.album_id).not.toBe(album.id);
     const refreshed = page.waitForResponse(
-      (res) => res.url().endsWith(`/api/v1/albums/${current.album_id}`) && res.ok(),
+      (res) =>
+        res.url().endsWith(`/api/v1/albums/${current.album_id}?include_unavailable=true`) &&
+        res.ok(),
     );
     page.once('dialog', (confirm) => confirm.accept());
     await dialog.getByRole('button', { name: '取消', exact: true }).click();

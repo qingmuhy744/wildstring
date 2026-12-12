@@ -309,7 +309,7 @@ function DraftDetail({
                 lyrics: t('agentWorkbench.kindLyrics'),
                 lyrics_batch: t('agentWorkbench.kindLyricsBatch'),
                 cover: t('agentWorkbench.kindCover'),
-                album_metadata: t('albumEditor.fieldDescription'),
+                album_metadata: t('agentWorkbench.kindAlbumMetadata'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
                 book_rule: t('agentWorkbench.kindBookRule'),
                 book_curation: t('agentWorkbench.kindBookCuration'),
@@ -324,6 +324,15 @@ function DraftDetail({
         </div>
         <StateBadge state={draft.status} />
       </div>
+      {draft.kind === 'album_metadata' && (
+        <div className="draft-album-target">
+          <strong>
+            {t('agentWorkbench.targetAlbum')} {format(draft.before?.album_title)}
+          </strong>
+          {format(draft.before?.artists) && <div>{format(draft.before?.artists)}</div>}
+          <code>{format(draft.before?.album_id || draft.payload.album_id)}</code>
+        </div>
+      )}
       <WorkspaceNotice error={error} />
       {(!bookCuration || draft.status !== 'pending') && (
         <p className="muted">

@@ -84,7 +84,7 @@ export class PodcastProgressStore {
   private prefix: string;
   private device: string;
   private active: { id: string; session: string } | null = null;
-  private sending = new Map<string, { promise: Promise<void> }>();
+  private sending = new Map<string, { record: EpisodeCheckpoint | null; promise: Promise<void> }>();
   private controller = new AbortController();
   private lastSent = new Map<string, number>();
   private volatile = new Map<string, EpisodeCheckpoint>();
@@ -182,7 +182,7 @@ export class PodcastProgressStore {
       return { remote: local?.remote || emptyProgress(id), local, online: false };
     }
   }
-  async begin(
+  begin(
     id: string,
     remote: EpisodeProgress,
     position: number,
@@ -227,6 +227,7 @@ export class PodcastProgressStore {
     });
     this.active = { id, session };
     this.lastSent.set(id, Date.now());
+    return session;
   }
   waitingForPermission(id: string) {
     return this.isActive(id) && this.read(id)?.permission_pending === true;
@@ -239,10 +240,14 @@ export class PodcastProgressStore {
   }
   async finish(id: string) {
     const session = this.active?.id === id ? this.active.session : null;
-    if (!session || this.conflicted(id)) return false;
+    const ending = this.read(id);
+    if (!session || ending?.event !== 'ended' || ending.conflict) return false;
     let timer: ReturnType<typeof setTimeout>;
+    // A forced ending checkpoint may already be in flight. Wait for its
+    // result instead of immediately repeating a rejected completion.
+    const sending = this.sending.get(id);
     await Promise.race([
-      this.flush(id),
+      sending?.record === ending ? sending.promise : this.flush(id),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, 1500);
       }),
@@ -254,11 +259,12 @@ export class PodcastProgressStore {
       record?.session_id === session &&
       !record.conflict &&
       record.remote.session_id === session &&
-      record.remote.sequence >= record.sequence &&
+      record.sequence === ending.sequence &&
+      record.remote.sequence === ending.sequence &&
       record.remote.completed
     );
   }
-  async takeOver(id: string) {
+  takeOver(id: string) {
     const record = this.read(id);
     if (!record || !this.conflicted(id)) return;
     const session = eventId();
@@ -273,7 +279,8 @@ export class PodcastProgressStore {
       dirty: true,
       conflict: false,
     });
-    await this.flush(id);
+    void this.flush(id);
+    return session;
   }
   checkpoint(
     id: string,
@@ -321,7 +328,7 @@ export class PodcastProgressStore {
       await previous.promise;
       return this.flush(id);
     }
-    const entry = { promise: this.send(id) };
+    const entry = { record: this.read(id), promise: this.send(id) };
     this.sending.set(id, entry);
     try {
       await entry.promise;
