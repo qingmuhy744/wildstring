@@ -887,22 +887,26 @@ def path_sanitizer(roots):
     # containing whitespace so they still pass through ordinary text redaction.
     evidence_url = re.compile(r"""https?://[^\s<>"\\]+""", re.IGNORECASE)
     # A closing prose quote ends the span. Apostrophes inside the URL are data.
-    quoted_url = rf"""'{url_origin}(?:[/?#]{url_char}*?)?'(?=$|[\s.,;:!?<>")\]}}，。；：！？])"""
+    quoted_url = rf"""'{url_origin}(?:[/?#]{url_char}*?)?'(?=$|[\s.,;:!?<>")\]}}。，；：！？（）【】「」『』《》“”‘’])"""
     local_prefix = r"(?:file:|/|~/|[A-Za-z]:[/\\]|\\\\)"
-    component = r"""[^/\\\s"'<>|,;:!?()[\]{}。，；：！？]+"""
-    normalized_roots = {root.strip().rstrip("/") for root in roots if root}
+    component = r"""[^/\\\s"'<>|,;:!?()[\]{}。，；：！？（）【】「」『』《》“”‘’]+"""
+    normalized_roots = {root.strip().rstrip("/\\") for root in roots if root} - {""}
+    normalized_roots.update({root.replace("\\", "/") for root in normalized_roots if "\\" in root})
     root_literals = "|".join(
-        re.escape(root) for root in sorted(normalized_roots - {""}, key=len, reverse=True)
+        re.escape(root) for root in sorted(normalized_roots, key=len, reverse=True)
     )
+    # Keep matching a path like /bookshelf in full when /books is configured.
+    # Adjacent CJK prose can start immediately after a configured root.
     configured_path = (
-        rf"(?:(?<!\w)file:(?://)?)?(?:{root_literals})(?:[/\\]{component})*[/\\]?(?!{component})|"
+        rf"(?:(?<![A-Za-z0-9_])file:(?://)?)?(?:{root_literals})(?:[A-Za-z0-9_](?:{component})?)?"
+        rf"(?:[/\\]{component})*[/\\]?|"
         if root_literals
         else ""
     )
     tokens = re.compile(
         rf"""(?P<url>{quoted_url}|{url})|"""
         rf"""(?P<quote>["']){local_prefix}(?:(?!(?P=quote))[^\r\n])*(?P=quote)"""
-        rf"""|{configured_path}(?<!\w)file:(?://)?[^\s<>"'，。；]+"""
+        rf"""|{configured_path}(?<![A-Za-z0-9_])file:(?://)?[^\s<>"'，。；]+"""
         rf"""|(?<![\w:/\\])(?:[A-Za-z]:[/\\]{component}(?:[/\\]{component})*"""
         rf"""|\\\\{component}\\{component}(?:\\{component})*"""
         rf"""|(?:~/|/){component}(?:/{component})*/?)""",
