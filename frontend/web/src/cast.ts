@@ -297,7 +297,6 @@ export function useCast(userId: string, player: Player) {
   const snapshotEpoch = useRef(0);
   const deviceListEpoch = useRef(0);
   const stateRevision = useRef(0);
-  const castTargetEpoch = useRef(0);
   const pauseEpoch = useRef(0);
   const stateDeltas = useRef(
     new Map<
@@ -432,7 +431,7 @@ export function useCast(userId: string, player: Player) {
     episode.current = null;
     pendingSeek.current = null;
     playerRef.current.cancelPodcastIntent();
-    castTargetEpoch.current += 1;
+    playerRef.current.claimDeviceDispatch();
     pauseEpoch.current += 1;
     musicEndHandled.current = false;
     recoveryPlayback.current = null;
@@ -699,14 +698,18 @@ export function useCast(userId: string, player: Player) {
       device: CastDevice,
       queue: QueueCursor,
       positionMs: number | undefined,
-      commit?: (override?: {
-        entries: Player['queueEntries'];
-        index: number;
-      }) => string | undefined,
+      commit?: (
+        dispatchEpoch: number,
+        override?: {
+          entries: Player['queueEntries'];
+          index: number;
+        },
+      ) => string | undefined,
       intent: PodcastStartIntent = 'user_select',
       isCurrent?: () => boolean,
-      canCommit?: () => boolean,
+      canCommit?: (dispatchEpoch: number) => boolean,
       reconcileAutoAdvance?: () => AutoAdvanceResolution,
+      onDispatchClaimed?: (dispatchEpoch: number) => void,
     ): Promise<boolean> => {
       const { tracks, index } = queue;
       const track = tracks[index];
@@ -738,15 +741,12 @@ export function useCast(userId: string, player: Player) {
         ));
       }
       let musicIntent: number | null = null;
-      let musicSelection: number | null = null;
       if (!commit) {
         musicIntent = playerRef.current.cancelPodcastIntent();
-        musicSelection = playerRef.current.advanceMediaSelection();
       }
       const isPhase1Valid = () =>
         activeTargetRef.current === device.target_id &&
         (isCurrent ? isCurrent() : true) &&
-        (canCommit ? canCommit() : true) &&
         (musicIntent === null || playerRef.current.isPodcastIntentCurrent(musicIntent));
       if (!isPhase1Valid()) return false;
       let activeQueue = queue;
@@ -770,13 +770,13 @@ export function useCast(userId: string, player: Player) {
       const before = snapshotRef.current.states[device.target_id] ?? null;
       const revision = stateRevision.current;
       const targetMs = Math.max(0, Math.round(positionMs ?? 0));
-      const targetEpoch = ++castTargetEpoch.current;
+      const dispatchEpoch = playerRef.current.claimDeviceDispatch();
+      onDispatchClaimed?.(dispatchEpoch);
       const pauseBefore = pauseEpoch.current;
       const canCommitAfterDispatch = () =>
         activeTargetRef.current === device.target_id &&
-        castTargetEpoch.current === targetEpoch &&
-        (canCommit ? canCommit() : true) &&
-        (musicSelection === null || playerRef.current.isMediaSelectionCurrent(musicSelection));
+        playerRef.current.isDeviceDispatchCurrent(dispatchEpoch) &&
+        (canCommit ? canCommit(dispatchEpoch) : true);
       const result = await dispatchFor({
         node_id: device.node_id,
         device_id: device.id,
@@ -802,13 +802,16 @@ export function useCast(userId: string, player: Player) {
             if (live.hasNext) {
               const recovered = await live.retry();
               if (recovered) return true;
-              const stillOwned = !live.isOwned || live.isOwned();
+              const stillOwned = live.isOwned
+                ? live.isOwned()
+                : playerRef.current.isDeviceDispatchCurrent(dispatchEpoch);
               if (
                 stillOwned &&
                 activeTargetRef.current === device.target_id &&
-                castTargetEpoch.current === targetEpoch &&
                 pauseEpoch.current === pauseBefore
               ) {
+                live.markCompensated?.();
+                playerRef.current.claimDeviceDispatch();
                 playerRef.current.leaveCastPodcast();
                 episode.current = null;
                 await dispatchFor({
@@ -823,8 +826,10 @@ export function useCast(userId: string, player: Player) {
             episode.current = null;
             if (
               activeTargetRef.current === device.target_id &&
-              castTargetEpoch.current === targetEpoch
+              playerRef.current.isDeviceDispatchCurrent(dispatchEpoch)
             ) {
+              live.markCompensated?.();
+              playerRef.current.claimDeviceDispatch();
               await dispatchFor({
                 node_id: device.node_id,
                 device_id: device.id,
@@ -839,7 +844,7 @@ export function useCast(userId: string, player: Player) {
         const commitTrack = commitQueue.tracks[commitQueue.index] ?? sendTrack;
         let session: string | undefined;
         if (commit) {
-          session = commit(commitOverride);
+          session = commit(dispatchEpoch, commitOverride);
           if (!session) return false;
         } else {
           playerRef.current.leaveCastPodcast();
@@ -919,7 +924,7 @@ export function useCast(userId: string, player: Player) {
       const previous = activeDeviceRef.current;
       if (handingOff.current || previous?.target_id === device?.target_id) return;
       playerRef.current.cancelPodcastIntent();
-      castTargetEpoch.current += 1;
+      playerRef.current.claimDeviceDispatch();
       pendingSeek.current = null;
       handingOff.current = true;
       try {
@@ -1008,7 +1013,7 @@ export function useCast(userId: string, player: Player) {
           }
         }
         episode.current = null;
-        castTargetEpoch.current += 1;
+        playerRef.current.claimDeviceDispatch();
         musicEndHandled.current = false;
         curPlayer.castOutput.current = device
           ? {
@@ -1020,6 +1025,7 @@ export function useCast(userId: string, player: Player) {
                 isCurrent,
                 canCommit,
                 reconcileAutoAdvance,
+                onDispatchClaimed,
               ) =>
                 playQueueOnDevice(
                   device,
@@ -1030,6 +1036,7 @@ export function useCast(userId: string, player: Player) {
                   isCurrent,
                   canCommit,
                   reconcileAutoAdvance,
+                  onDispatchClaimed,
                 ),
               takeOver: (session) => {
                 if (episode.current) episode.current.session = session;
@@ -1131,7 +1138,7 @@ export function useCast(userId: string, player: Player) {
       const pausedTrackId = activeState.track_id;
       const matchedCurrent =
         current && current.track.id === pausedTrackId && !current.stopped ? current : null;
-      const resumeEpoch = castTargetEpoch.current;
+      const resumeEpoch = playerRef.current.currentDeviceDispatch();
       let track = matchedCurrent?.track ?? activeTrack;
       if (!track) {
         const lookupIntent = playerRef.current.cancelPodcastIntent();
@@ -1139,7 +1146,7 @@ export function useCast(userId: string, player: Player) {
         if (
           !track ||
           !playerRef.current.isPodcastIntentCurrent(lookupIntent) ||
-          castTargetEpoch.current !== resumeEpoch
+          !playerRef.current.isDeviceDispatchCurrent(resumeEpoch)
         ) {
           return;
         }
@@ -1162,7 +1169,7 @@ export function useCast(userId: string, player: Player) {
         !prepared ||
         !prepared.isCurrent() ||
         activeTargetRef.current !== targetId ||
-        castTargetEpoch.current !== resumeEpoch ||
+        !playerRef.current.isDeviceDispatchCurrent(resumeEpoch) ||
         (matchedCurrent && (episode.current !== matchedCurrent || matchedCurrent.stopped))
       ) {
         return;
@@ -1192,11 +1199,10 @@ export function useCast(userId: string, player: Player) {
         );
         return;
       }
-      if (!prepared.isCurrent() || !prepared.canCommit() || activeTargetRef.current !== targetId)
-        return;
+      if (!prepared.isCurrent() || activeTargetRef.current !== targetId) return;
       const before = snapshotRef.current.states[targetId] ?? null;
       const revision = stateRevision.current;
-      const targetEpoch = ++castTargetEpoch.current;
+      const dispatchEpoch = playerRef.current.claimDeviceDispatch();
       const pauseBefore = pauseEpoch.current;
       const result = await dispatchFor({
         node_id: activeDevice.node_id,
@@ -1206,13 +1212,13 @@ export function useCast(userId: string, player: Player) {
       if (
         !result ||
         activeTargetRef.current !== targetId ||
-        castTargetEpoch.current !== targetEpoch ||
-        !prepared.canCommit()
+        !playerRef.current.isDeviceDispatchCurrent(dispatchEpoch) ||
+        !prepared.canCommit(dispatchEpoch)
       ) {
         return;
       }
       const pausedInFlight = pauseEpoch.current !== pauseBefore;
-      const session = prepared.commit();
+      const session = prepared.commit(dispatchEpoch);
       if (!session) return;
       const preservedSeek = pausedInFlight ? getPendingSeek(targetId, track.id) : null;
       if (preservedSeek === null) pendingSeek.current = null;
@@ -1396,8 +1402,7 @@ export function useCast(userId: string, player: Player) {
         return;
       }
       playerRef.current.cancelPodcastIntent();
-      playerRef.current.advanceMediaSelection();
-      castTargetEpoch.current += 1;
+      playerRef.current.claimDeviceDispatch();
       const ok = await dispatchFor({
         node_id: activeDevice.node_id,
         device_id: activeDevice.id,

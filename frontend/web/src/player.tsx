@@ -89,7 +89,13 @@ export type PodcastStartIntent =
 
 export type AutoAdvanceResolution =
   | { valid: true; entries: { id: number; track: Track }[]; index: number }
-  | { valid: false; hasNext: boolean; retry: () => Promise<boolean>; isOwned?: () => boolean };
+  | {
+      valid: false;
+      hasNext: boolean;
+      retry: () => Promise<boolean>;
+      isOwned?: () => boolean;
+      markCompensated?: () => void;
+    };
 
 export interface StartOptions {
   intent?: PodcastStartIntent;
@@ -100,7 +106,8 @@ export interface StartOptions {
   onAutoAdvanceCompleted?: () => Promise<boolean>;
   resolveAutoAdvance?: () => AutoAdvanceResolution;
   requireLiveQueueEntry?: boolean;
-  onStartTokens?: (intent: number, selection: number) => void;
+  onStartIntent?: (intent: number) => void;
+  onDispatchClaimed?: (dispatchEpoch: number) => void;
 }
 
 export function usePlayer(userId: string) {
@@ -214,17 +221,24 @@ export function usePlayer(userId: string) {
       entries: typeof queueEntries,
       index: number,
       seconds: number,
-      commit: (override?: { entries: typeof queueEntries; index: number }) => string | undefined,
+      commit: (
+        dispatchEpoch: number,
+        override?: { entries: typeof queueEntries; index: number },
+      ) => string | undefined,
       isCurrent?: () => boolean,
-      canCommit?: () => boolean,
+      canCommit?: (dispatchEpoch: number) => boolean,
       reconcileAutoAdvance?: () => AutoAdvanceResolution,
+      onDispatchClaimed?: (dispatchEpoch: number) => void,
     ) => Promise<boolean>;
     pause: () => void;
     takeOver: (session: string) => void;
   } | null>(null);
   const podcastTrack = useRef<Track | null>(null);
   const podcastIntent = useRef(0);
-  const mediaSelection = useRef(0);
+  const deviceDispatchEpoch = useRef(0);
+  function claimDeviceDispatch() {
+    return ++deviceDispatchEpoch.current;
+  }
   const podcastRead = useRef<AbortController | null>(null);
   const podcastStartRead = useRef<AbortController | null>(null);
   const resumeSeek = useRef<number | null>(null);
@@ -313,7 +327,7 @@ export function usePlayer(userId: string) {
       background();
       store.dispose();
       cancelPodcastIntent();
-      mediaSelection.current += 1;
+      claimDeviceDispatch();
       clearInterval(timer);
       window.removeEventListener('pagehide', background);
       window.removeEventListener('online', online);
@@ -734,8 +748,7 @@ export function usePlayer(userId: string) {
     permissionBlocked.current = false;
     heartRequest.current?.abort();
     const intent = cancelPodcastIntent();
-    const startSelection = ++mediaSelection.current;
-    options?.onStartTokens?.(intent, startSelection);
+    options?.onStartIntent?.(intent);
     const nextEntries = entries ?? createQueueEntries(tracks);
     const applyQueueState = (
       casting: boolean,
@@ -756,6 +769,7 @@ export function usePlayer(userId: string) {
     };
     const id = episodeId(track.id);
     if (!id || !autoplay) {
+      claimDeviceDispatch();
       const preserveActivePodcast = !!id && !!podcastProgress.current?.isActive(id);
       if (!preserveActivePodcast) {
         checkpointPodcast(audio.current?.ended ? 'ended' : 'stop', true);
@@ -782,12 +796,13 @@ export function usePlayer(userId: string) {
       if (!store || !id) return false;
       const startOutput = castOutput.current;
       const isCast = !!startOutput;
+      const prepareDispatch = deviceDispatchEpoch.current;
       const isCurrent = () =>
         intent === podcastIntent.current &&
-        startSelection === mediaSelection.current &&
+        prepareDispatch === deviceDispatchEpoch.current &&
         castOutput.current === startOutput;
-      const canCommit = () =>
-        startSelection === mediaSelection.current && castOutput.current === startOutput;
+      const canCommit = (dispatchEpoch: number) =>
+        dispatchEpoch === deviceDispatchEpoch.current && castOutput.current === startOutput;
       if (!isCast && (!audio.current?.paused || audio.current?.ended)) {
         checkpointPodcast(audio.current?.ended ? 'ended' : 'pause', true);
       }
@@ -897,8 +912,8 @@ export function usePlayer(userId: string) {
             activeEntries,
             activeTarget,
             position,
-            (override) => {
-              if (!canCommit()) return undefined;
+            (dispatchEpoch, override) => {
+              if (!canCommit(dispatchEpoch)) return undefined;
               setError('');
               setPodcastProgressMessage('');
               const session = store.begin(
@@ -924,11 +939,14 @@ export function usePlayer(userId: string) {
             isCurrent,
             canCommit,
             liveResolver,
+            options?.onDispatchClaimed,
           );
         }
         if (!isCurrent()) return false;
         setError('');
         setPodcastProgressMessage('');
+        const dispatchEpoch = claimDeviceDispatch();
+        options?.onDispatchClaimed?.(dispatchEpoch);
         const session = store.begin(
           id,
           remote,
@@ -977,11 +995,11 @@ export function usePlayer(userId: string) {
     fallback: () => number,
   ) {
     const startOutput = castOutput.current;
-    const startSelection = ++mediaSelection.current;
+    const prepareDispatch = deviceDispatchEpoch.current;
     const { remote, local, online } = await store.inspect(id, true, signal);
     if (
       intent !== podcastIntent.current ||
-      startSelection !== mediaSelection.current ||
+      prepareDispatch !== deviceDispatchEpoch.current ||
       castOutput.current !== startOutput
     )
       return;
@@ -1002,16 +1020,26 @@ export function usePlayer(userId: string) {
       (same && (store.isActive(id) || local.sequence >= remote.sequence))
         ? fallback()
         : remote.position_seconds);
-    const canCommit = () =>
+    const isCurrent = () =>
+      intent === podcastIntent.current &&
+      prepareDispatch === deviceDispatchEpoch.current &&
+      castOutput.current === startOutput;
+    const canCommit = (dispatchEpoch?: number) =>
       startOutput
-        ? startSelection === mediaSelection.current && castOutput.current === startOutput
-        : intent === podcastIntent.current && startSelection === mediaSelection.current;
+        ? dispatchEpoch !== undefined &&
+          dispatchEpoch === deviceDispatchEpoch.current &&
+          castOutput.current === startOutput
+        : intent === podcastIntent.current &&
+          prepareDispatch === deviceDispatchEpoch.current &&
+          castOutput.current === startOutput;
     return {
       target,
+      isCurrent,
       canCommit,
-      commit: () => {
-        if (!canCommit()) return undefined;
+      commit: (dispatchEpoch?: number) => {
+        if (!canCommit(dispatchEpoch)) return undefined;
         setPodcastProgressMessage('');
+        if (!castOutput.current) claimDeviceDispatch();
         const session = store.begin(
           id,
           remote,
@@ -1352,12 +1380,20 @@ export function usePlayer(userId: string) {
   ): Promise<boolean> {
     const skipped = new Set<string>();
     let chainIntent = podcastIntent.current;
-    let chainSelection = mediaSelection.current;
+    let chainDispatch = deviceDispatchEpoch.current;
+    let compensated = false;
     const isChainOwned = () =>
-      podcastIntent.current === chainIntent && mediaSelection.current === chainSelection;
-    const recordChain = (intent: number, selection: number) => {
+      !compensated &&
+      podcastIntent.current === chainIntent &&
+      deviceDispatchEpoch.current === chainDispatch;
+    const recordChainIntent = (intent: number) => {
       chainIntent = intent;
-      chainSelection = selection;
+    };
+    const recordChainDispatch = (dispatchEpoch: number) => {
+      chainDispatch = dispatchEpoch;
+    };
+    const markChainCompensated = () => {
+      compensated = true;
     };
     const advance = async (): Promise<boolean> => {
       const { entries, eligibleAfter } = compute(skipped);
@@ -1377,7 +1413,8 @@ export function usePlayer(userId: string) {
       return !!(await start(tracks, candidateIdx, undefined, true, true, false, null, {
         intent: 'auto_advance',
         queueEntries: entries,
-        onStartTokens: recordChain,
+        onStartIntent: recordChainIntent,
+        onDispatchClaimed: recordChainDispatch,
         onAutoAdvanceCompleted: async () => {
           skipped.add(candidate.track.id);
           return advance();
@@ -1397,6 +1434,7 @@ export function usePlayer(userId: string) {
               hasNext: latest.eligibleAfter.length > 0,
               retry: () => advance(),
               isOwned: isChainOwned,
+              markCompensated: markChainCompensated,
             };
           }
           const resolvedIdx = findQueueEntryIndex(latest.entries, first);
@@ -1511,12 +1549,20 @@ export function usePlayer(userId: string) {
         const skipped = new Set(dismissedEpisodes.current);
         let dropped = false;
         let chainIntent = podcastIntent.current;
-        let chainSelection = mediaSelection.current;
+        let chainDispatch = deviceDispatchEpoch.current;
+        let compensated = false;
         const isChainOwned = () =>
-          podcastIntent.current === chainIntent && mediaSelection.current === chainSelection;
-        const recordChain = (intent: number, selection: number) => {
+          !compensated &&
+          podcastIntent.current === chainIntent &&
+          deviceDispatchEpoch.current === chainDispatch;
+        const recordChainIntent = (intent: number) => {
           chainIntent = intent;
-          chainSelection = selection;
+        };
+        const recordChainDispatch = (dispatchEpoch: number) => {
+          chainDispatch = dispatchEpoch;
+        };
+        const markChainCompensated = () => {
+          compensated = true;
         };
         const advanceFrom = async (fromTrackId: string): Promise<boolean> => {
           const upcoming = adjacentPodcastEpisode(
@@ -1554,7 +1600,8 @@ export function usePlayer(userId: string) {
             intent: automatic ? 'auto_advance' : 'user_select',
             queueEntries: candidateEntries,
             skipCompleted: effectivePreference.skipCompleted !== false,
-            onStartTokens: automatic && direction > 0 ? recordChain : undefined,
+            onStartIntent: automatic && direction > 0 ? recordChainIntent : undefined,
+            onDispatchClaimed: automatic && direction > 0 ? recordChainDispatch : undefined,
             onAutoAdvanceCompleted:
               automatic && direction > 0
                 ? async () => {
@@ -1579,6 +1626,7 @@ export function usePlayer(userId: string) {
                         ),
                         retry: () => advanceFrom(upcoming.id),
                         isOwned: isChainOwned,
+                        markCompensated: markChainCompensated,
                       };
                     }
                     return { valid: true, entries: candidateEntries, index: 0 };
@@ -1986,15 +2034,14 @@ export function usePlayer(userId: string) {
     castOutput,
     cancelPodcastIntent,
     isPodcastIntentCurrent: (intent: number) => intent === podcastIntent.current,
-    currentMediaSelection: () => mediaSelection.current,
-    advanceMediaSelection: () => ++mediaSelection.current,
-    isMediaSelectionCurrent: (selection: number) => selection === mediaSelection.current,
+    currentDeviceDispatch: () => deviceDispatchEpoch.current,
+    claimDeviceDispatch,
+    isDeviceDispatchCurrent: (epoch: number) => epoch === deviceDispatchEpoch.current,
     isPreparingCastResume: () => !!podcastRead.current,
     async prepareCastResume(track: Track, seconds: number, explicit: number | null) {
       const store = podcastProgress.current;
       const id = episodeId(track.id);
       if (!store || !id || podcastRead.current) return;
-      const startOutput = castOutput.current;
       const intent = cancelPodcastIntent();
       const controller = new AbortController();
       podcastRead.current = controller;
@@ -2009,15 +2056,8 @@ export function usePlayer(userId: string) {
           explicit,
           () => seconds,
         );
-        if (!prepared || intent !== podcastIntent.current || castOutput.current !== startOutput)
-          return;
-        return {
-          ...prepared,
-          isCurrent: () =>
-            intent === podcastIntent.current &&
-            castOutput.current === startOutput &&
-            prepared.canCommit(),
-        };
+        if (!prepared || !prepared.isCurrent()) return;
+        return prepared;
       } catch (reason) {
         if (
           intent === podcastIntent.current &&
@@ -2229,13 +2269,14 @@ export function usePlayer(userId: string) {
     playPodcastQueue: async (episodeId?: string) => {
       if (remoteQueue.current.loaded && !remoteQueue.current.items.length) return;
       const intent = cancelPodcastIntent();
-      const selection = ++mediaSelection.current;
+      const prepareDispatch = deviceDispatchEpoch.current;
       try {
         await ensureRemoteQueue();
       } catch {
         setPodcastSync('error');
       }
-      if (intent !== podcastIntent.current || selection !== mediaSelection.current) return;
+      if (intent !== podcastIntent.current || prepareDispatch !== deviceDispatchEpoch.current)
+        return;
       const items = remoteQueue.current.items;
       if (!items.length) return;
       const startAt = (tracks: Track[]) => {
@@ -2289,7 +2330,7 @@ export function usePlayer(userId: string) {
         const tracks = await resolveQueuedTracks(items);
         if (
           intent !== podcastIntent.current ||
-          selection !== mediaSelection.current ||
+          prepareDispatch !== deviceDispatchEpoch.current ||
           !tracks.length
         )
           return;
