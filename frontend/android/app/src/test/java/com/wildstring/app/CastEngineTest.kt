@@ -28,6 +28,8 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
@@ -445,66 +447,146 @@ class CastEngineTest {
     fun delayedStoppedPollCannotAdvanceStoppedSession() = delayedPollAfterStop("STOPPED")
 
     private fun delayedPollAfterStop(transportState: String) = runBlocking {
-        val client = createDirectDlnaHttpClient()
-        val proxy = LocalMediaProxy()
-        val file = File.createTempFile("wildstring-poll", ".mp3")
-        val pollStarted = Channel<Unit>(1)
-        val releasePoll = Semaphore(0)
-        val actions = CopyOnWriteArrayList<String>()
-        try {
-            MockWebServer().use { server ->
-                server.dispatcher = object : Dispatcher() {
-                    override fun dispatch(request: RecordedRequest): MockResponse {
-                        val action = request.getHeader("SOAPACTION").orEmpty().substringAfter('#').trimEnd('"')
-                        actions.add(action)
-                        val payload = when (action) {
-                            "GetTransportInfo" -> {
-                                pollStarted.trySend(Unit)
-                                releasePoll.tryAcquire(5, TimeUnit.SECONDS)
-                                "<CurrentTransportState>$transportState</CurrentTransportState>"
-                            }
-                            "GetPositionInfo" -> "<Track>1</Track><RelTime>0:00:02</RelTime>"
-                            else -> ""
-                        }
-                        return MockResponse().setBody(
-                            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:${action}Response xmlns:u=\"$ST_AV_TRANSPORT\">$payload</u:${action}Response></s:Body></s:Envelope>",
-                        )
-                    }
-                }
-                val device = DlnaDevice(
-                    udn = "uuid:poll",
-                    normalizedId = "dlna:poll",
-                    friendlyName = "Delayed renderer",
-                    manufacturer = "",
-                    modelName = "",
-                    modelDescription = "",
-                    location = server.url("/desc.xml").toString(),
-                    host = "127.0.0.1",
-                    port = server.port,
-                    avTransportControlUrl = server.url("/control").toString(),
-                    renderingControlUrl = null,
-                    connectionManagerUrl = null,
-                )
-                val first = Track("first", "First", emptyList(), null, 30_000L)
-                val next = first.copy(id = "next", title = "Second")
-                val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
-                controller.playQueue(device, listOf(first, next), startIndex = 0) { _, _ ->
-                    ProxySource.LocalFile(file, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
-                }
-                val delayed = async { controller.pollOnce(device) }
-                try {
-                    withTimeout(5_000) { pollStarted.receive() }
-                    assertEquals("stopped", controller.stop(device).state)
-                } finally {
-                    releasePoll.release()
-                }
-                assertNull(withTimeout(5_000) { delayed.await() })
-                assertNull(controller.pollOnce(device))
-                assertEquals(1, actions.count { it == "GetTransportInfo" })
-                assertEquals(1, actions.count { it == "SetAVTransportURI" })
-                assertEquals(1, actions.count { it == "Play" })
+        DelayedRenderer().use { renderer ->
+            renderer.play("first", "next")
+            renderer.transportState = transportState
+            renderer.delayAction = "GetTransportInfo"
+            val delayed = async { renderer.controller.pollOnce(renderer.device) }
+            try {
+                renderer.awaitRequest()
+                assertEquals("stopped", renderer.controller.stop(renderer.device).state)
+            } finally {
+                renderer.release.release()
             }
-        } finally {
+            assertNull(withTimeout(5_000) { delayed.await() })
+            assertNull(renderer.controller.pollOnce(renderer.device))
+            assertEquals(1, renderer.actions.count { it == "GetTransportInfo" })
+            assertEquals(1, renderer.actions.count { it == "SetAVTransportURI" })
+            assertEquals(1, renderer.actions.count { it == "Play" })
+        }
+    }
+
+    @Test
+    fun failedSeekDuringStopCannotDiscardStoppedSession() = runBlocking(Dispatchers.IO) {
+        DelayedRenderer().use { renderer ->
+            renderer.play("first", "next")
+            renderer.delayAction = "Stop"
+            val stop = async { renderer.controller.stop(renderer.device) }
+            renderer.awaitRequest()
+            // Already on IO, so the second command runs up to its first suspension before we unblock SOAP.
+            val seek = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { renderer.controller.seek(renderer.device, 8_000L) }.exceptionOrNull()
+            }
+            assertFalse(seek.isCompleted)
+            assertFalse("Seek" in renderer.actions)
+            renderer.release.release()
+            val stopped = stop.await()
+            assertEquals("stopped", stopped.state)
+            assertNull(stopped.trackId)
+            assertNull(stopped.queueIndex)
+            assertTrue(seek.await() is DlnaSoapFaultException)
+            assertNull(renderer.controller.pollOnce(renderer.device))
+            assertEquals(1, renderer.actions.count { it == "Play" })
+            assertEquals(404, renderer.streamStatus(renderer.currentUrls.single()))
+            assertEquals(404, renderer.streamStatus(renderer.nextUrls.single()))
+        }
+    }
+
+    @Test
+    fun replacementQueueSupersedesAutoAdvanceBeforePreload() = runBlocking(Dispatchers.IO) {
+        DelayedRenderer().use { renderer ->
+            renderer.play("first", "second", "obsolete")
+            renderer.delayAction = "Play"
+            val advance = async { renderer.controller.pollOnce(renderer.device) }
+            renderer.awaitRequest()
+            val replacement = async(start = CoroutineStart.UNDISPATCHED) { renderer.play("new", "new-next") }
+            assertFalse(replacement.isCompleted)
+            renderer.release.release()
+            assertNull(advance.await())
+            assertEquals("new", replacement.await().trackId)
+            assertEquals(2, renderer.nextUrls.size)
+            assertEquals(listOf("first", "second", "second", "new", "new-next"), renderer.staged)
+            assertEquals(404, renderer.streamStatus(renderer.currentUrls[1]))
+            assertEquals(200, renderer.streamStatus(renderer.currentUrls.last()))
+            assertEquals(200, renderer.streamStatus(renderer.nextUrls.last()))
+            renderer.transportState = "PLAYING"
+            assertEquals("new", renderer.controller.pollOnce(renderer.device)?.trackId)
+            renderer.trackUri = renderer.nextUrls.last()
+            assertEquals("new-next", renderer.controller.pollOnce(renderer.device)?.trackId)
+        }
+    }
+
+    private class DelayedRenderer : Dispatcher(), AutoCloseable {
+        private val server = MockWebServer().also { it.dispatcher = this }
+        private val client = createDirectDlnaHttpClient()
+        private val proxy = LocalMediaProxy()
+        private val file = File.createTempFile("wildstring-poll", ".mp3")
+        private val started = Channel<Unit>(1)
+        val release = Semaphore(0)
+        val actions = CopyOnWriteArrayList<String>()
+        val currentUrls = CopyOnWriteArrayList<String>()
+        val nextUrls = CopyOnWriteArrayList<String>()
+        val staged = CopyOnWriteArrayList<String>()
+        @Volatile var delayAction: String? = null
+        @Volatile var transportState = "STOPPED"
+        @Volatile var trackUri = ""
+        val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
+        val device = DlnaDevice(
+            udn = "uuid:poll",
+            normalizedId = "dlna:poll",
+            friendlyName = "Delayed renderer",
+            manufacturer = "",
+            modelName = "",
+            modelDescription = "",
+            location = server.url("/desc.xml").toString(),
+            host = "127.0.0.1",
+            port = server.port,
+            avTransportControlUrl = server.url("/control").toString(),
+            renderingControlUrl = null,
+            connectionManagerUrl = null,
+        )
+
+        suspend fun play(vararg ids: String) = controller.playQueue(
+            device, ids.map { Track(it, it, emptyList(), null, 30_000L) }, startIndex = 0,
+        ) { track, _ ->
+            staged.add(track.id)
+            ProxySource.LocalFile(file, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
+        }
+
+        suspend fun awaitRequest() = withTimeout(5_000) { started.receive() }
+
+        fun streamStatus(url: String) =
+            client.newCall(Request.Builder().url(url).head().build()).execute().use { it.code }
+
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            val action = request.getHeader("SOAPACTION").orEmpty().substringAfter('#').trimEnd('"')
+            actions.add(action)
+            if (action == delayAction) {
+                delayAction = null
+                started.trySend(Unit)
+                check(release.tryAcquire(5, TimeUnit.SECONDS))
+            }
+            when (action) {
+                "SetAVTransportURI" -> {
+                    trackUri = request.body.readUtf8().substringAfter("<CurrentURI>").substringBefore("</CurrentURI>")
+                    currentUrls.add(trackUri)
+                }
+                "SetNextAVTransportURI" -> nextUrls.add(request.body.readUtf8().substringAfter("<NextURI>").substringBefore("</NextURI>"))
+                "Seek" -> return MockResponse().setResponseCode(500)
+            }
+            val payload = when (action) {
+                "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState>"
+                "GetPositionInfo" -> "<Track>1</Track><RelTime>0:00:02</RelTime><TrackURI>$trackUri</TrackURI>"
+                else -> ""
+            }
+            return MockResponse().setBody(
+                "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:${action}Response xmlns:u=\"$ST_AV_TRANSPORT\">$payload</u:${action}Response></s:Body></s:Envelope>",
+            )
+        }
+
+        override fun close() {
+            release.release()
+            server.shutdown()
             proxy.stop()
             file.delete()
             client.dispatcher.executorService.shutdown()

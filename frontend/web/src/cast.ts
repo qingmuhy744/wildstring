@@ -170,6 +170,17 @@ function remoteQueueIndex(queue: QueueCursor, state: CastPlaybackState) {
   return next >= 0 ? next : queue.tracks.map((track) => track.id).lastIndexOf(id ?? '');
 }
 
+function matchesCommitted(
+  reported: CastPlaybackState | undefined,
+  expected: Pick<CastPlaybackState, 'track_id' | 'queue_index' | 'error'>,
+) {
+  return (
+    reported?.track_id === expected.track_id &&
+    (reported.queue_index == null || reported.queue_index === expected.queue_index) &&
+    (!expected.error || reported.state === 'playing' || reported.state === 'buffering')
+  );
+}
+
 export function useCast(userId: string, player: Player) {
   const [snapshot, setSnapshot] = useState<CastSnapshot>(EMPTY_SNAPSHOT);
   const [activeTargetId, setActiveTargetId] = useState<string | null>(null);
@@ -195,7 +206,7 @@ export function useCast(userId: string, player: Player) {
   const stateDeltas = useRef(
     new Map<
       string,
-      { revision: number; state: CastPlaybackState; beforeCommandAt?: string | null }
+      { revision: number; state: CastPlaybackState; awaitingConfirmation: boolean }
     >(),
   );
 
@@ -243,7 +254,7 @@ export function useCast(userId: string, player: Player) {
   const refresh = useCallback(
     async (silent = false, signal?: AbortSignal) => {
       const epoch = ++snapshotEpoch.current;
-      const revision = stateRevision.current;
+      const startRev = stateRevision.current;
       try {
         const next = await getCastSnapshot(signal);
         if (signal?.aborted || epoch !== snapshotEpoch.current) return;
@@ -258,7 +269,16 @@ export function useCast(userId: string, player: Player) {
         const targets = new Set([...Object.keys(states), ...next.devices.map((d) => d.target_id)]);
         for (const targetId of targets) {
           const delta = stateDeltas.current.get(targetId);
-          if (delta && delta.revision > revision) states[targetId] = delta.state;
+          if (!delta) continue;
+          // A read already in flight may confirm a pending ACK, but can't replace a newer report.
+          if (
+            delta.revision > startRev &&
+            !(delta.awaitingConfirmation && matchesCommitted(states[targetId], delta.state))
+          ) {
+            states[targetId] = delta.state;
+          } else {
+            stateDeltas.current.delete(targetId);
+          }
         }
         applySnapshot({ ...next, states });
       } catch (reason) {
@@ -305,33 +325,23 @@ export function useCast(userId: string, player: Player) {
         stateDeltas.current.clear();
         if (
           activeId &&
-          delta &&
-          delta.beforeCommandAt !== undefined &&
-          availableDevice(next, activeId)
+          delta?.awaitingConfirmation &&
+          availableDevice(next, activeId) &&
+          !matchesCommitted(next.states[activeId], delta.state)
         ) {
-          // A device-list event can still contain playback from before the command ACK.
-          const reported = next.states[activeId];
-          const previous = delta.state.updated_at ?? delta.beforeCommandAt;
-          const fresh =
-            reported &&
-            (previous && reported.updated_at
-              ? Date.parse(reported.updated_at) > Date.parse(previous)
-              : reported.track_id === delta.state.track_id &&
-                (reported.queue_index == null ||
-                  reported.queue_index === delta.state.queue_index) &&
-                (!delta.state.error ||
-                  reported.state === 'playing' ||
-                  reported.state === 'buffering'));
-          if (!fresh) {
-            stateDeltas.current.set(activeId, delta);
-            next = { ...next, states: { ...next.states, [activeId]: delta.state } };
-          }
+          // Even a newer device-list timestamp can come from a poll before the command.
+          stateDeltas.current.set(activeId, delta);
+          next = { ...next, states: { ...next.states, [activeId]: delta.state } };
         }
         applySnapshot(next);
       },
       onCastState: (state) => {
         if (cancelled) return;
-        stateDeltas.current.set(state.target_id, { revision: ++stateRevision.current, state });
+        stateDeltas.current.set(state.target_id, {
+          revision: ++stateRevision.current,
+          state,
+          awaitingConfirmation: false,
+        });
         const previous = snapshotRef.current;
         const next = { ...previous, states: { ...previous.states, [state.target_id]: state } };
         snapshotRef.current = next;
@@ -443,10 +453,9 @@ export function useCast(userId: string, player: Player) {
         const reported = snapshot.states[device.target_id];
         const started = result !== true;
         const delta = stateDeltas.current.get(device.target_id);
+        const expected = { track_id: track.id, queue_index: index, error: started ? result : null };
         const matches =
-          reported?.track_id === track.id &&
-          (reported.queue_index == null || reported.queue_index === index) &&
-          (!started || reported.state === 'playing' || reported.state === 'buffering') &&
+          matchesCommitted(reported, expected) &&
           ((delta && delta.revision > revision && delta.state === reported) ||
             reported.track_id !== before?.track_id ||
             reported.queue_index !== before.queue_index ||
@@ -459,18 +468,16 @@ export function useCast(userId: string, player: Player) {
               node_id: device.node_id,
               device_id: device.id,
               state: started ? 'playing' : 'paused',
-              track_id: track.id,
-              queue_index: index,
+              ...expected,
               position_ms: started ? 0 : positionMs,
               duration_ms: track.duration_ms,
               volume: reported?.volume ?? null,
               muted: reported?.muted ?? null,
-              error: started ? result : null,
             };
         stateDeltas.current.set(device.target_id, {
           revision: ++stateRevision.current,
           state: committed,
-          beforeCommandAt: reported?.updated_at ?? before?.updated_at ?? null,
+          awaitingConfirmation: !matches,
         });
         recoveryPlayback.current = committed;
         if (started && !matches) {

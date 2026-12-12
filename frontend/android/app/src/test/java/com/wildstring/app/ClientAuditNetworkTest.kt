@@ -499,6 +499,68 @@ class ClientAuditNetworkTest {
         }
     }
 
+    @Test fun delayedDeviceEventCannotRestoreThePreviousDuplicateAfterSeekTimeout() =
+        duplicateHandoffAfterSeekTimeout(refreshAfterAck = false)
+
+    @Test fun postAckRestPlaybackSupersedesSeekFallbackForFollowingDeviceEvents() =
+        duplicateHandoffAfterSeekTimeout(refreshAfterAck = true)
+
+    private fun duplicateHandoffAfterSeekTimeout(refreshAfterAck: Boolean) = Fixture().use { fixture ->
+        runBlocking {
+            val b = device.copy(targetId = "node:b", id = "b")
+            val track = Track("a", "A", emptyList(), null, 200_000)
+            val tracks = listOf(track.copy(id = "intro"), track, track)
+            val previous = remote.copy(targetId = b.targetId, deviceId = b.id, trackId = track.id,
+                queueIndex = 1, positionMs = 3_000, updatedAt = "2026-12-12T01:00:00Z")
+            fun snapshot(state: CastPlaybackState) =
+                CastSnapshot(listOf(node), listOf(device, b), mapOf(b.targetId to state))
+            val rest = AtomicReference(previous)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(snapshot(rest.get())))
+                    "/api/v1/cast/commands" -> {
+                        val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        if (command.deviceId == b.id && command.action == "play_queue") {
+                            json("""{"detail":"dlna_initial_seek_timeout"}""").setResponseCode(502)
+                        } else json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.refreshBridge()
+                cast.selectBridgeDevice(device, tracks, 2, 97_000).join()
+                cast.selectBridgeDevice(b, tracks, 0, 0).join()
+                val fallback = requireNotNull(cast.state.value.activeState)
+                assertEquals("dlna_initial_seek_timeout", fallback.error)
+                assertEquals(2, fallback.queueIndex)
+                assertEquals(0L, fallback.positionMs)
+                val expected = if (refreshAfterAck) {
+                    val fresh = previous.copy(state = "playing", positionMs = 2_000, updatedAt = null)
+                    rest.set(fresh)
+                    cast.refreshBridge()
+                    assertEquals(fresh, cast.state.value.activeState)
+                    cast.applyBridgeSnapshot(snapshot(fresh))
+                    fresh
+                } else {
+                    cast.applyBridgeSnapshot(snapshot(previous.copy(updatedAt = "2026-12-12T01:00:01Z")))
+                    fallback
+                }
+                val result = cast.state.value
+                assertEquals(expected, result.states[b.targetId])
+                assertEquals(expected, result.activeState)
+                assertEquals(expected, result.recoveryState)
+                assertEquals(expected.queueIndex, result.activeQueue?.index)
+                var restored: Pair<CastQueue, Long>? = null
+                cast.selectLocal { queue, position -> restored = queue to position }.join()
+                assertEquals(CastQueue(tracks, requireNotNull(expected.queueIndex)) to expected.positionMs, restored)
+            } finally {
+                cast.close()
+            }
+        }
+    }
+
     private fun initialDlnaSeekWarning(warning: String, message: Int, stateBeforeAck: Boolean) = Fixture().use { fixture ->
         runBlocking {
             val track = Track("a", "A", emptyList(), null, 200_000)
@@ -960,14 +1022,19 @@ class ClientAuditNetworkTest {
     @Test fun mediaSessionPausedPlaySupersedesClearAndReplaysAfterResumeFails() =
         mediaSessionPausedPlayAndClear(clearLast = false)
 
+    @Test fun mediaSessionPausedPlayRestoresRemoteDuplicateWhenStopArrivesBeforeClearAck() =
+        mediaSessionPausedPlayAndClear(clearLast = false, reportStopped = true)
+
     @Test fun mediaSessionClearSupersedesQueuedPausedPlay() =
         mediaSessionPausedPlayAndClear(clearLast = true)
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun mediaSessionPausedPlayAndClear(clearLast: Boolean) = Fixture().use { fixture ->
+    private fun mediaSessionPausedPlayAndClear(clearLast: Boolean, reportStopped: Boolean = false) = Fixture().use { fixture ->
         runBlocking {
             val track = Track("a", "A", emptyList(), null, 200_000)
-            val playback = AtomicReference(remote.copy(state = "paused", trackId = track.id, queueIndex = 0))
+            val tracks = if (reportStopped) listOf(track, track) else listOf(track)
+            val paused = remote.copy(state = "paused", trackId = track.id, queueIndex = tracks.lastIndex, positionMs = 97_000L)
+            val playback = AtomicReference(paused)
             val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)
             val releaseStop = Semaphore(0)
             fixture.respond { request ->
@@ -984,7 +1051,7 @@ class ClientAuditNetworkTest {
                                 playback.set(remote.copy(state = "stopped"))
                             }
                             "resume" -> return@respond json("""{"detail":"cast_command_failed"}""").setResponseCode(502)
-                            "play_queue" -> playback.set(remote.copy(state = "playing", trackId = track.id, queueIndex = 0))
+                            "play_queue" -> playback.set(paused.copy(state = "playing"))
                         }
                         json("""{"ok":true}""")
                     }
@@ -1001,16 +1068,28 @@ class ClientAuditNetworkTest {
                         .setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply {
                             putString("track_id", track.id)
                         }).build()).build())
-                    cast.refreshBridge()
-                    cast.selectBridgeDevice(device, emptyList(), 0, 0L).join()
-                    player.updateCastState(cast.state.value)
                     suspend fun command() = withTimeout(5_000) { commands.receive() }
+                    if (reportStopped) {
+                        cast.selectBridgeDevice(device, tracks, tracks.lastIndex, 0L).join()
+                        assertEquals("play_queue", command().action)
+                        playback.set(paused)
+                    } else {
+                        cast.selectBridgeDevice(device, emptyList(), 0, 0L).join()
+                    }
+                    cast.refreshBridge()
+                    player.updateCastState(cast.state.value)
 
                     val pendingClear = cast.clearQueue(local::clearMediaItems)
                     assertEquals("stop", command().action)
+                    assertEquals(0L, local.currentPosition)
                     val beforePlay = cast.queueRevision
                     player.play()
                     assertEquals(beforePlay + 1, cast.queueRevision)
+                    if (reportStopped) {
+                        playback.set(remote.copy(state = "stopped"))
+                        cast.refreshBridge()
+                        assertEquals("stopped", cast.state.value.activeState?.state)
+                    }
                     val lastClear = if (clearLast) cast.clearQueue(local::clearMediaItems) else null
                     releaseStop.release(if (clearLast) 2 else 1)
                     pendingClear.join()
@@ -1021,11 +1100,13 @@ class ClientAuditNetworkTest {
                         assertEquals(0, local.mediaItemCount)
                         assertTrue(cast.state.value.queueCleared)
                     } else {
-                        assertEquals("resume", command().action)
+                        if (!reportStopped) assertEquals("resume", command().action)
                         val replay = command()
                         assertEquals("play_queue", replay.action)
-                        assertEquals(listOf(track.id), replay.trackIds)
-                        withTimeout(5_000) { cast.state.first { it.activeQueue != null } }
+                        assertEquals(tracks.map { it.id }, replay.trackIds)
+                        assertEquals(tracks.lastIndex, replay.startIndex)
+                        assertEquals(97_000L, replay.positionMs)
+                        withTimeout(5_000) { cast.state.first { !it.busy && it.activeQueue != null } }
                         cast.refreshBridge()
                         assertEquals("playing", cast.state.value.activeState?.state)
                         assertEquals(1, local.mediaItemCount)
