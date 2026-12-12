@@ -200,10 +200,7 @@ function confirmsCommitted(
   return (
     reported != null &&
     matchesCommitted(reported, expected, true) &&
-    (hasPlaybackChangeFrom(reported, before) ||
-      (before?.updated_at != null &&
-        reported.updated_at != null &&
-        reported.updated_at !== before.updated_at))
+    hasPlaybackChangeFrom(reported, before)
   );
 }
 
@@ -228,6 +225,7 @@ export function useCast(userId: string, player: Player) {
   const [remoteQueue, setRemoteQueue] = useState<QueueCursor | null>(null);
   const pendingHandoff = useRef<Handoff | null>(null);
   const snapshotEpoch = useRef(0);
+  const deviceListEpoch = useRef(0);
   const stateRevision = useRef(0);
   const stateDeltas = useRef(
     new Map<
@@ -285,6 +283,7 @@ export function useCast(userId: string, player: Player) {
   const refresh = useCallback(
     async (silent = false, signal?: AbortSignal) => {
       const epoch = ++snapshotEpoch.current;
+      const startDeviceListEpoch = deviceListEpoch.current;
       const startRev = stateRevision.current;
       try {
         const next = await getCastSnapshot(signal);
@@ -305,7 +304,16 @@ export function useCast(userId: string, player: Player) {
             stateDeltas.current.delete(targetId);
           }
         }
-        applySnapshot({ ...next, states });
+        // A device event can supersede the list without confirming playback.
+        const keepLiveDevices = deviceListEpoch.current !== startDeviceListEpoch;
+        const { nodes, devices } = keepLiveDevices ? snapshotRef.current : next;
+        if (keepLiveDevices) {
+          const liveTargets = new Set(devices.map((device) => device.target_id));
+          for (const targetId of Object.keys(states)) {
+            if (!liveTargets.has(targetId)) delete states[targetId];
+          }
+        }
+        applySnapshot({ nodes, devices, states });
       } catch (reason) {
         if (!silent && !signal?.aborted && epoch === snapshotEpoch.current) {
           setError(reason instanceof Error ? reason.message : i18n.t('cast.commandFailed'));
@@ -344,6 +352,7 @@ export function useCast(userId: string, player: Player) {
     const unsubscribe = subscribeAccountEvents(userId, {
       onCastDevices: (next) => {
         if (cancelled) return;
+        ++deviceListEpoch.current;
         const activeId = activeTargetRef.current;
         const delta = activeId ? stateDeltas.current.get(activeId) : undefined;
         if (
@@ -386,6 +395,7 @@ export function useCast(userId: string, player: Player) {
     return () => {
       cancelled = true;
       ++snapshotEpoch.current;
+      ++deviceListEpoch.current;
       request?.abort();
       unsubscribe();
     };

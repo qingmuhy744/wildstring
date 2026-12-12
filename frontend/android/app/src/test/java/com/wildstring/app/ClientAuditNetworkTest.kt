@@ -500,19 +500,28 @@ class ClientAuditNetworkTest {
     }
 
     @Test fun preAckRestCannotRestoreSameTrackAfterFailedSeek() =
-        sameTrackHandoff(seekFailed = true, refreshBeforeAck = true)
+        sameTrackHandoff(HandoffSnapshot.BEFORE_ACK, seekFailed = true)
 
     @Test fun preAckRestCannotRestoreStoppedTrackAfterSuccessfulHandoff() =
-        sameTrackHandoff(seekFailed = false, refreshBeforeAck = true)
+        sameTrackHandoff(HandoffSnapshot.BEFORE_ACK, seekFailed = false)
 
     @Test fun stalePlayingEventKeepsFailedSeekAndAllowsPostAckRest() =
-        sameTrackHandoff(seekFailed = true, refreshBeforeAck = false)
+        sameTrackHandoff(HandoffSnapshot.AFTER_ACK, seekFailed = true)
 
     @Test fun staleStoppedEventKeepsSuccessfulHandoffAndAllowsPostAckRest() =
-        sameTrackHandoff(seekFailed = false, refreshBeforeAck = false)
+        sameTrackHandoff(HandoffSnapshot.AFTER_ACK, seekFailed = false)
 
-    private fun sameTrackHandoff(seekFailed: Boolean, refreshBeforeAck: Boolean) = Fixture().use { fixture ->
+    @Test fun timestampOnlyDeviceEventKeepsFailedSeekAndAllowsPostAckRest() =
+        sameTrackHandoff(HandoffSnapshot.TIMESTAMP_ONLY, seekFailed = true)
+
+    @Test fun postAckRestUpdatesPlaybackWithoutRestoringRemovedSpeaker() =
+        sameTrackHandoff(HandoffSnapshot.SPEAKER_REMOVED, seekFailed = true)
+
+    private enum class HandoffSnapshot { BEFORE_ACK, AFTER_ACK, TIMESTAMP_ONLY, SPEAKER_REMOVED }
+
+    private fun sameTrackHandoff(scenario: HandoffSnapshot, seekFailed: Boolean) = Fixture().use { fixture ->
         runBlocking {
+            val refreshBeforeAck = scenario == HandoffSnapshot.BEFORE_ACK
             val b = device.copy(targetId = "node:b", id = "b")
             val track = Track("a", "A", emptyList(), null, 200_000)
             val before = remote.copy(
@@ -521,8 +530,12 @@ class ClientAuditNetworkTest {
                 updatedAt = "2026-12-12T01:00:00Z",
             )
             fun snapshot(state: CastPlaybackState) =
-                CastSnapshot(listOf(node), listOf(device, b), mapOf(b.targetId to state))
+                CastSnapshot(listOf(node), listOf(device, b), mapOf(device.targetId to remote, b.targetId to state))
             val fresh = before.copy(state = "paused", positionMs = 12_000)
+            val captured = snapshot(if (refreshBeforeAck) before else fresh)
+            val live = CastSnapshot(
+                listOf(node.copy(name = "Live")), listOf(b.copy(name = "B")), mapOf(b.targetId to before),
+            )
             val requested = Channel<Unit>(1)
             val release = Semaphore(0)
             fixture.respond { request ->
@@ -530,7 +543,7 @@ class ClientAuditNetworkTest {
                     "/api/v1/cast/devices" -> {
                         requested.trySend(Unit)
                         check(release.tryAcquire(5, TimeUnit.SECONDS))
-                        json(fixture.gson.toJson(snapshot(if (refreshBeforeAck) before else fresh)))
+                        json(fixture.gson.toJson(captured))
                     }
                     "/api/v1/cast/commands" -> {
                         val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
@@ -553,11 +566,23 @@ class ClientAuditNetworkTest {
                 val committed = requireNotNull(cast.state.value.recoveryState)
                 assertEquals(b.targetId, committed.targetId)
                 assertEquals(if (seekFailed) 0L else 97_000L, committed.positionMs)
+                if (seekFailed) assertEquals(committed, cast.state.value.activeState)
+                when (scenario) {
+                    HandoffSnapshot.BEFORE_ACK -> Unit
+                    HandoffSnapshot.AFTER_ACK -> {
+                        cast.applyBridgeSnapshot(snapshot(before))
+                        assertEquals(committed, cast.state.value.activeState)
+                        // A paused report cannot confirm play_queue, but the post-ACK read is authoritative.
+                        cast.applyBridgeSnapshot(snapshot(fresh))
+                    }
+                    HandoffSnapshot.TIMESTAMP_ONLY ->
+                        cast.applyBridgeSnapshot(snapshot(before.copy(updatedAt = "2026-12-12T01:00:01Z")))
+                    HandoffSnapshot.SPEAKER_REMOVED -> {
+                        cast.applyBridgeSnapshot(live)
+                        assertEquals(live.devices, cast.state.value.bridgeDevices)
+                    }
+                }
                 if (!refreshBeforeAck) {
-                    cast.applyBridgeSnapshot(snapshot(before))
-                    assertEquals(committed, cast.state.value.activeState)
-                    // A changed paused report cannot confirm play_queue, but the post-ACK read is authoritative.
-                    cast.applyBridgeSnapshot(snapshot(fresh))
                     assertEquals(committed, cast.state.value.activeState)
                     assertEquals(committed, cast.state.value.recoveryState)
                 }
@@ -567,6 +592,12 @@ class ClientAuditNetworkTest {
                 assertEquals(expected, cast.state.value.states[b.targetId])
                 assertEquals(expected, cast.state.value.activeState)
                 assertEquals(expected, cast.state.value.recoveryState)
+                if (scenario == HandoffSnapshot.SPEAKER_REMOVED) {
+                    assertEquals(live.devices, cast.state.value.bridgeDevices)
+                    assertEquals(live.nodes, cast.state.value.nodes)
+                    assertEquals("B", cast.state.value.activeTarget?.displayName)
+                    assertEquals(mapOf(b.targetId to fresh), cast.state.value.states)
+                }
                 var restored: Long? = null
                 cast.selectLocal { _, position -> restored = position }.join()
                 assertEquals(expected.positionMs, restored)
