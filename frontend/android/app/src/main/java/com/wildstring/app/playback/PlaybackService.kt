@@ -84,7 +84,25 @@ internal data class CastPodcastCheckpoint(
 /** A device snapshot is passive unless this client sent the queue. Ignore buffering and missing reports. */
 internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckpoint> {
     var previous: CastPodcastCheckpoint? = null
+    var lastFlushedStopId = 0L
     collect { cast ->
+        val flush = cast.pendingStopProgressFlush
+        if (flush != null && flush.id != lastFlushedStopId) {
+            lastFlushedStopId = flush.id
+            emit(
+                CastPodcastCheckpoint(
+                    episodeId = flush.episodeId,
+                    positionMs = flush.positionMs,
+                    durationMs = flush.durationMs,
+                    event = "progress",
+                    sessionId = flush.sessionId,
+                    force = true,
+                ),
+            )
+            if (previous?.episodeId == flush.episodeId && previous?.sessionId == flush.sessionId) {
+                previous = null
+            }
+        }
         val queue = cast.activeQueue
         val report = cast.activeState
         if (queue != null && report?.state !in listOf("playing", "paused", "stopped", "error")) return@collect

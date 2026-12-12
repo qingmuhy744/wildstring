@@ -506,6 +506,7 @@ class PodcastQueueController(
             "saved" -> {
                 val items = mutex.withLock {
                     queueMutationVersion++
+                    notifyQueueMutated()
                     snapshot.items
                 }
                 if (followsQueue()) syncQueuePlayer(items)

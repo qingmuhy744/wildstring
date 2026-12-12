@@ -219,7 +219,7 @@ class MusicViewModel @Inject constructor(
     private val optimisticFavorites = mutableMapOf<String, Boolean>()
     val pendingPodcastFavorites = MutableStateFlow<Set<String>>(emptySet())
     val podcastFavoriteOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    private var queueSnapshot: List<QueueRow> = emptyList()
+    @Volatile private var queueSnapshot: List<QueueRow> = emptyList()
     private val pages = object : LinkedHashMap<String, CatalogPage>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CatalogPage>?) = size > 24
     }
@@ -1720,8 +1720,13 @@ class MusicViewModel @Inject constructor(
     fun playQueue(index: Int) {
         bumpLocalPlaybackEpoch()
         if (cast.state.value.isCasting) {
-            val tracks = currentQueueTracks()
-            if (cast.selectQueueItem(tracks, index, castStartPosition(tracks.getOrNull(index)), queueSnapshot.map { it.entryId })) return
+            val snapshot = queueSnapshot
+            val tracks = snapshot.map { repository.knownTracks[it.trackId] ?: mutable.value.current?.takeIf { track -> track.id == it.trackId } }
+            val entryId = snapshot.getOrNull(index)?.entryId
+            val entryStillPresent: (() -> Boolean)? = entryId?.let { id ->
+                { queueSnapshot.any { it.entryId == id } }
+            }
+            if (cast.selectQueueItem(tracks, index, castStartPosition(tracks.getOrNull(index)), snapshot.map { it.entryId }, entryStillPresent = entryStillPresent)) return
         }
         controller?.let { it.seekToDefaultPosition(index); it.prepare(); it.play() }
     }
