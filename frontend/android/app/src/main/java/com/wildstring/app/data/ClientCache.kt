@@ -15,6 +15,10 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 
+internal fun File.pruneCacheScopes(keep: Set<String>) {
+    listFiles()?.forEach { if (it.name !in keep) it.deleteCacheTree() }
+}
+
 @Singleton
 class ClientCache @Inject constructor(@ApplicationContext context: Context, private val session: SessionStore, private val settings: AppSettings) {
     private val metadataRoot = File(context.cacheDir, "private-metadata-v2")
@@ -39,7 +43,7 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
                     old.listFiles()?.forEach { it.renameTo(File(target, it.name)) }
                     prefs.edit().putLong("revision:$previous", prefs.getLong("catalog_revision", 0)).apply()
                 }
-                old.deleteRecursively()
+                old.deleteCacheTree()
             }
         }
         scope.launch { session.profiles.collectLatest { synchronized(this@ClientCache) { ensureOwner() } } }
@@ -48,7 +52,8 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
     }
     private fun prune() {
         val keep = session.retainedStorageScopes()
-        listOf(metadataRoot, artworkRoot).forEach { root -> root.listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() } }
+        metadataRoot.pruneCacheScopes(keep)
+        artworkRoot.pruneCacheScopes(keep)
     }
     @Synchronized private fun ensureOwner(): String? {
         val current = session.storageScope()

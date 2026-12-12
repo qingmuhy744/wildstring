@@ -24,6 +24,8 @@ import com.wildstring.app.data.*
 import com.wildstring.app.ui.*
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
@@ -84,7 +86,7 @@ class PodcastPresentationTest {
         val action = mutableIntStateOf(0)
         val completed = mutableStateOf(false)
         @Volatile var articleStatus = 200
-        @Volatile var articleDelay = 0L
+        val articleGates = ConcurrentHashMap<String, CountDownLatch>()
         @Volatile var description = episode.description
         val server = MockWebServer()
         init {
@@ -98,9 +100,13 @@ class PodcastPresentationTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when {
                     request.path?.contains("/cover") == true -> MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
-                    request.path?.contains("/episodes/") == true -> MockResponse().setResponseCode(articleStatus)
-                        .setHeader("Content-Type", "application/json").setHeadersDelay(articleDelay, TimeUnit.MILLISECONDS)
-                        .setBody(if (articleStatus == 200) Gson().toJson(episode.copy(id = request.requestUrl!!.pathSegments.last(), description = description)) else """{"detail":"synthetic article failure"}""")
+                    request.path?.contains("/episodes/") == true -> {
+                        val id = request.requestUrl!!.pathSegments.last()
+                        val status = if (articleGates[id]?.await(15, TimeUnit.SECONDS) == false) 504 else articleStatus
+                        MockResponse().setResponseCode(status)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody(if (status == 200) Gson().toJson(episode.copy(id = id, description = description)) else """{"detail":"synthetic article failure"}""")
+                    }
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -138,6 +144,7 @@ class PodcastPresentationTest {
             }
         }
         override fun close() {
+            articleGates.values.forEach { it.countDown() }
             compose.mainClock.autoAdvance = true
             compose.runOnIdle { vm.settings.interfaceAnimations(true); vm.repository.session.invalidate() }
             server.close()
@@ -278,14 +285,19 @@ class PodcastPresentationTest {
         for (dark in listOf(false, true)) {
             compose.runOnIdle { f.dark.value = dark }
             for (status in listOf(200, 500, 403)) {
-                f.articleStatus = status; f.description = ""; f.articleDelay = if (status == 200) 2000 else 0
+                f.articleStatus = status; f.description = ""
                 val id = "article-$dark-$status"
+                if (status == 200) f.articleGates[id] = CountDownLatch(1)
                 compose.runOnIdle { f.state.value = f.state.value.copy(current = f.episode.copy(id = id).toTrack(f.show)) }
                 val tabs = compose.onAllNodesWithTag("podcast-article-tab").fetchSemanticsNodes()
                 if (tabs.isNotEmpty()) compose.onNodeWithTag("podcast-article-tab").performClick()
                 if (status == 200) {
-                    compose.onNodeWithText(label(R.string.pod_player_loading_article)).assertIsDisplayed()
-                    capture("presentation-article-loading-$dark")
+                    try {
+                        compose.onNodeWithText(label(R.string.pod_player_loading_article)).assertIsDisplayed()
+                        capture("presentation-article-loading-$dark")
+                    } finally {
+                        f.articleGates.getValue(id).countDown()
+                    }
                     compose.waitUntil(10_000) { compose.onAllNodesWithText(label(R.string.pod_player_no_article)).fetchSemanticsNodes().isNotEmpty() }
                 } else compose.waitUntil(10_000) { compose.onAllNodesWithText(label(R.string.pod_player_reload)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("podcast-play-pause").assertIsDisplayed()
