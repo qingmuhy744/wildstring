@@ -4,7 +4,7 @@ const baseURL = `http://127.0.0.1:${process.env.WILDSTRING_WEB_TEST_PORT || '187
 
 export default defineConfig({
   testDir: './tests',
-  outputDir: '../../artifacts/browser-tests',
+  outputDir: process.env.WILDSTRING_WEB_TEST_OUTPUT || '../../artifacts/browser-tests',
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,

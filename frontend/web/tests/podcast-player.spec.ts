@@ -138,7 +138,7 @@ test('播放缓存设置可保存并在重新打开后保留', async ({ page }) 
   await login(page);
   await podcastCatalog(page);
   await page.locator('.podcasts-more-trigger').click();
-  await page.getByRole('button', { name: '播放缓存', exact: true }).click();
+  await page.getByRole('menuitem', { name: '播放缓存', exact: true }).click();
   await page.getByRole('radio', { name: '允许所有网络', exact: true }).check();
   const saved = page.waitForResponse(
     (response) =>
@@ -150,7 +150,7 @@ test('播放缓存设置可保存并在重新打开后保留', async ({ page }) 
   expect(await response.json()).toMatchObject({ network_policy: 'any' });
   expect(response.status()).toBe(200);
   await page.locator('.podcasts-more-trigger').click();
-  await page.getByRole('button', { name: '播放缓存', exact: true }).click();
+  await page.getByRole('menuitem', { name: '播放缓存', exact: true }).click();
   await expect(page.getByRole('radio', { name: '允许所有网络', exact: true })).toBeChecked();
   await page.getByRole('button', { name: '取消', exact: true }).click();
 });

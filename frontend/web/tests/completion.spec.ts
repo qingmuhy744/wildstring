@@ -86,13 +86,15 @@ test('短列表收齐跨页歌曲，读取失败或列表变化保留已有播�
   const before = await audio(page);
   fail = true;
   await page.getByRole('button', { name: '播放 跨页曲目 2', exact: true }).click();
-  await expect(page.locator('.toast')).toContainText('请求未完成');
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText('请求未完成');
   expect((await persisted(page)).tracks.length).toBe(57);
   expect((await audio(page)).source).toBe(before.source);
   fail = false;
   huge = true;
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
-  await expect(page.locator('.toast')).toContainText('曲库内容已变化');
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
+    '曲库内容已变化',
+  );
   expect((await audio(page)).source).toBe(before.source);
 });
 

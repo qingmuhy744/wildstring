@@ -42,7 +42,7 @@
 }
 .podcast-transport > .icon-button:active:not(:disabled),
 .podcast-transport > .play-button:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: none;
 }
 .podcast-transport > .icon-button:disabled,
 .podcast-transport > .play-button:disabled {
@@ -98,12 +98,6 @@
 }
 .retro-keys .retro-skip:hover:not(:disabled) {
   color: #fff0c6;
-}
-.fullscreen-player[data-player-kind='podcast'] .fullscreen-notice {
-  max-width: min(620px, calc(100vw - 32px));
-  white-space: normal;
-  text-align: center;
-  line-height: 1.5;
 }
 .fullscreen-player[data-player-kind='podcast'] {
   --desk: #26221f;
@@ -573,7 +567,7 @@
   filter: brightness(1.08);
 }
 .fullscreen-player[data-player-kind='podcast'] .retro-keys button:active:not(:disabled) {
-  transform: translateY(2px);
+  transform: none;
   box-shadow:
     inset 0 1px 0 rgb(255 226 170 / 18%),
     inset 0 2px 4px rgb(0 0 0 / 35%),
@@ -593,7 +587,7 @@
 }
 .fullscreen-player[data-player-kind='podcast'] .retro-keys .retro-power[aria-pressed='true'],
 .fullscreen-player[data-player-kind='podcast'] .retro-keys .retro-power:active {
-  transform: translateY(1px);
+  transform: none;
   background: linear-gradient(180deg, #c9a46b, #a98150);
   box-shadow:
     inset 0 2px 4px rgb(70 38 16 / 45%),
@@ -1396,6 +1390,10 @@
     padding: 12px 18px 10px;
     grid-template-columns: 1fr auto;
   }
+  .fullscreen-player[data-player-kind='podcast'] .fullscreen-header:has(.cast-speed-note) {
+    grid-template-columns: auto 1fr auto;
+    gap: 6px;
+  }
   .fullscreen-player[data-player-kind='podcast'] .fullscreen-header .eyebrow {
     display: none;
   }
@@ -1526,6 +1524,19 @@
 }
 
 .stage-show-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.cast-speed-note {
+  color: var(--paper-muted);
+  font-size: 13px;
+  text-align: center;
+  max-width: 48vw;
+  text-wrap: balance;
+}
+.programme-track[aria-current='true'] strong {
+  color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

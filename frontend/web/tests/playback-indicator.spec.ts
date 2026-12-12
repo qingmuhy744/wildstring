@@ -71,7 +71,7 @@ test('播放标识在歌单和我喜欢中随真实播放、暂停、切歌变�
     await paused(page);
     await expect(current.getByRole('img', { name: '已暂停', exact: true })).toBeVisible();
     await expect(current.locator('.playback-indicator')).toHaveAttribute('data-animate', 'false');
-    await expect(page.locator('.toast')).toBeHidden();
+    await expect(page.locator('[data-sonner-toast][data-front=true]')).toBeHidden();
     await current.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: `../../artifacts/now-playing-playlist-${info.project.name}-light.png`,
@@ -96,7 +96,7 @@ test('播放标识在歌单和我喜欢中随真实播放、暂停、切歌变�
       )
       .toBe('none');
     await paused(page);
-    await expect(page.locator('.toast')).toBeHidden();
+    await expect(page.locator('[data-sonner-toast][data-front=true]')).toBeHidden();
     await current.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: `../../artifacts/now-playing-favorites-${info.project.name}-dark.png`,
@@ -168,7 +168,7 @@ test('播放标识在每日推荐中跟随切歌并在缓冲、后台和暂停�
   // A delayed waiting event must not turn a paused track back into buffering.
   await page.evaluate(() => document.querySelector('audio')!.dispatchEvent(new Event('waiting')));
   await expect(current.getByRole('img', { name: '已暂停', exact: true })).toBeVisible();
-  await expect(page.locator('.toast')).toBeHidden();
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toBeHidden();
   await current.scrollIntoViewIfNeeded();
   await page.screenshot({
     path: `../../artifacts/now-playing-daily-${info.project.name}-light.png`,

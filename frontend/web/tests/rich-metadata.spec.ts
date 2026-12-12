@@ -1,5 +1,5 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
-import { audio, login, manageTab, section, test } from './helpers';
+import { captureExperience, audio, login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 const title = '夜晚测试曲';
@@ -340,7 +340,7 @@ test('参与者查找拒绝部分匹配，并按服务能力使用 Unicode 字�
   };
 
   await login(page);
-  const notice = page.getByText(/没有找到艺人/);
+  const notice = page.locator('[data-sonner-toast][data-front=true]').getByText(/没有找到艺人/);
   await clickContributor(short);
   await expect(notice).toBeVisible();
   expect(new URL(page.url()).searchParams.has('artist')).toBe(false);
@@ -647,5 +647,118 @@ test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ pa
     await expect(role).toHaveCSS('background-image', /data:image\/svg\+xml/);
     await expect(role).toHaveCSS('padding-right', '32px');
     await screenshot(page, `account-role-${theme}`);
+  }
+});
+
+test('专辑详情合并曲数，简介按实际溢出折叠', async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  const album = (await (await page.request.get('/api/v1/albums')).json()).items[0];
+  let description = '录音始于一个雨夜。窗外的市声与人声一起被收进磁带，成为这张专辑的开场。'.repeat(
+    7,
+  );
+  await page.route('**/api/v1/albums/' + album.id, (route) =>
+    route.fulfill({
+      json: {
+        ...album,
+        description,
+        metadata_version: 3,
+        genres: ['民谣', '原声'],
+        tags: ['不展示的标签'],
+        label: description ? '北窗唱片' : '',
+        release_date: '2024-02-01',
+      },
+    }),
+  );
+  const open = async () => {
+    await section(page, '专辑');
+    await page.getByRole('button', { name: '打开专辑 ' + album.title, exact: true }).click();
+    await expect(page.locator('.album-meta')).toHaveText(
+      description ? '2024 · 北窗唱片 · 民谣 / 原声' : '2024 · 民谣 / 原声',
+    );
+  };
+  await open();
+  const header = page.locator('.album-detail');
+  const cover = header.locator('.album-heading-cover');
+  await expect(cover).toHaveCSS('width', isMobile ? '80px' : '120px');
+  await expect(cover).toHaveCSS('height', isMobile ? '80px' : '120px');
+  await expect(header.getByRole('heading')).toHaveCSS('font-size', isMobile ? '24px' : '28px');
+  await expect(header.locator('.collection-stat')).toHaveCount(0);
+  await expect(header).not.toContainText('不展示的标签');
+  const toggle = header.getByRole('button', { name: '展开', exact: true });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  if (!isMobile) await captureExperience(page, 'album');
+  await toggle.click();
+  await expect(header.getByRole('button', { name: '收起' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await header.getByRole('button', { name: '收起' }).click();
+  for (description of ['短简介', '']) {
+    await header.locator('.back-button').click();
+    await open();
+    await expect(toggle).toHaveCount(0);
+    await expect(header.locator('.album-description')).toHaveCount(description ? 1 : 0);
+  }
+});
+
+test('专辑简介草案比较原文、携带摘要应用并撤销', async ({ page, isMobile }) => {
+  test.skip(isMobile, '管理工作台使用桌面布局');
+  await login(page);
+  const album = (await (await page.request.get('/api/v1/albums')).json()).items[0];
+  const path = '/api/v1/albums/' + album.id;
+  const read = async () => (await page.request.get(path)).json();
+  const original = await read();
+  async function setDescription(description: string, version: number) {
+    const saved = await page.request.put('/api/v1/manage/metadata/albums', {
+      headers,
+      data: { album_id: album.id, album_description: description, album_metadata_version: version },
+    });
+    expect(saved.ok()).toBeTruthy();
+  }
+  const before = '录制于春天。';
+  const description = '春日现场录音。\n收录两首原声作品。';
+  const title = '补充《合成测试专辑》简介';
+  await setDescription(before, original.metadata_version);
+  try {
+    const created = await page.request.post('/api/v1/agent/drafts', {
+      headers,
+      data: {
+        kind: 'album_metadata',
+        title,
+        payload: {
+          album_id: album.id,
+          metadata_version: (await read()).metadata_version,
+          description,
+        },
+        evidence: [{ source: '合成曲库', summary: '测试录音说明' }],
+      },
+    });
+    expect(created.ok()).toBeTruthy();
+    const draft = await created.json();
+    expect(draft.preview_digest).toBeTruthy();
+    await section(page, '通知中心');
+    const inbox = page.getByRole('region', { name: '通知中心', exact: true });
+    await inbox.getByRole('button', { name: '刷新', exact: true }).click();
+    await inbox
+      .getByRole('article')
+      .filter({ hasText: title })
+      .getByRole('button', { name: '查看草案' })
+      .click();
+    const detail = page.getByRole('article', { name: '草案详情' });
+    await expect(detail).toContainText(before);
+    await expect(detail).toContainText('收录两首原声作品。');
+    await captureExperience(page, 'draft', [1360, 900]);
+    const accepting = page.waitForRequest('**/agent/drafts/' + draft.id + '/accept');
+    await detail.getByRole('button', { name: '接受并应用' }).click();
+    expect((await accepting).postDataJSON()).toMatchObject({
+      version: draft.version,
+      preview_digest: draft.preview_digest,
+    });
+    await expect.poll(read).toMatchObject({ description });
+    await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
+    await expect.poll(read).toMatchObject({ description: before });
+  } finally {
+    await setDescription(original.description, (await read()).metadata_version);
   }
 });

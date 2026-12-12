@@ -1,3 +1,5 @@
+import { Menu } from '@base-ui/react/menu';
+import { motion } from 'motion/react';
 import {
   pushWorkspaceDetail,
   resetWorkspaceDetail,
@@ -307,11 +309,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const headerMenuRef = useRef<HTMLDetailsElement | null>(null);
   const settingsDialog = useRef<HTMLDialogElement | null>(null);
-  const closeHeaderMenu = () => {
-    headerMenuRef.current?.removeAttribute('open');
-  };
   const previousCompleted = useRef<string | null>(null);
   const completedRevision =
     queueInfo?.recent_completed
@@ -977,15 +975,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setContextMenu(null);
       }
-      if (headerMenuRef.current && !headerMenuRef.current.contains(e.target as Node)) {
-        headerMenuRef.current.removeAttribute('open');
-      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setContextMenu(null);
         setSettingsPodcast(null);
-        headerMenuRef.current?.removeAttribute('open');
       }
     };
     window.addEventListener('click', handleGlobalClick);
@@ -1174,53 +1168,55 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           >
             {t('podcasts.inbox')}
           </button>
-          <details className="podcasts-more-menu" ref={headerMenuRef}>
-            <summary
-              className={`podcasts-action-btn podcasts-more-trigger`}
+          <Menu.Root modal={false}>
+            <Menu.Trigger
+              className="podcasts-action-btn podcasts-more-trigger"
               aria-label={t('podcasts.moreActions')}
               title={t('podcasts.moreMenuTitle')}
             >
               <Icon name="more" />
-            </summary>
-            <div className="podcasts-more-popover">
-              <button
-                type="button"
-                className="podcasts-more-item"
-                onClick={() => {
-                  closeHeaderMenu();
-                  setPlaybackSettingsError(null);
-                  setShowPlaybackSettings(true);
-                }}
-                title={t('podcasts.autoCacheTitle')}
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner
+                align="end"
+                sideOffset={6}
+                className="menu-positioner"
+                collisionPadding={8}
               >
-                {t('podcasts.playbackCache')}
-              </button>
-              {!showingDetail && canAddPodcast && (
-                <button
-                  type="button"
-                  className="podcasts-more-item"
-                  onClick={() => {
-                    closeHeaderMenu();
-                    setShowOpmlImport(true);
-                  }}
-                  title={t('podcasts.opmlImportTitle')}
-                >
-                  {t('podcasts.importOpml')}
-                </button>
-              )}
-              {!showingDetail && (
-                <a
-                  className="podcasts-more-item"
-                  href={OPML_EXPORT_URL}
-                  download="wildstring-podcasts.opml"
-                  onClick={() => closeHeaderMenu()}
-                  title={t('podcasts.opmlExportTitle')}
-                >
-                  {t('podcasts.exportOpml')}
-                </a>
-              )}
-            </div>
-          </details>
+                <Menu.Popup className="row-action-menu" aria-label={t('podcasts.moreActions')}>
+                  <Menu.Item
+                    nativeButton
+                    render={<button type="button" />}
+                    title={t('podcasts.autoCacheTitle')}
+                    onClick={() => {
+                      setPlaybackSettingsError(null);
+                      setShowPlaybackSettings(true);
+                    }}
+                  >
+                    {t('podcasts.playbackCache')}
+                  </Menu.Item>
+                  {!showingDetail && canAddPodcast && (
+                    <Menu.Item
+                      nativeButton
+                      render={<button type="button" />}
+                      title={t('podcasts.opmlImportTitle')}
+                      onClick={() => setShowOpmlImport(true)}
+                    >
+                      {t('podcasts.importOpml')}
+                    </Menu.Item>
+                  )}
+                  {!showingDetail && (
+                    <Menu.Item
+                      render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
+                      title={t('podcasts.opmlExportTitle')}
+                    >
+                      {t('podcasts.exportOpml')}
+                    </Menu.Item>
+                  )}
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
         </div>
       </div>
 
@@ -1237,6 +1233,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               closeSubscribe();
             }}
           >
+            {!showSearch && (
+              <motion.span
+                aria-hidden="true"
+                layoutId="podcast-catalog-tab"
+                transition={{ duration: 0.2, ease: 'easeInOut' }}
+              />
+            )}
             {t('podcasts.myFollows')}
           </button>
           <button
@@ -1247,6 +1250,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               setShowSearch(true);
             }}
           >
+            {showSearch && (
+              <motion.span
+                aria-hidden="true"
+                layoutId="podcast-catalog-tab"
+                transition={{ duration: 0.2, ease: 'easeInOut' }}
+              />
+            )}
             {t('podcasts.discoverPodcasts')}
           </button>
         </div>

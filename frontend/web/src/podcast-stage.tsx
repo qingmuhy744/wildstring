@@ -1,3 +1,4 @@
+import type { CastController } from './cast';
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
@@ -24,18 +25,24 @@ function date(value?: string | null) {
 
 function Radio({
   player,
+  cast,
   active,
   onPreview,
 }: {
   player: Player;
+  cast?: CastController;
   active: boolean;
   onPreview: () => void;
 }) {
   const { t } = useTranslation();
-  const track = player.current!;
-  const live = player.playing && !player.buffering && !player.error;
-  const position = usePlaybackPosition(player.position, active);
-  const progress = player.duration > 0 ? position / player.duration : 0;
+  const track = cast?.activeTrack ?? player.current!;
+  const buffering = cast ? cast.activeState?.state === 'buffering' : player.buffering;
+  const live = cast ? cast.playing : player.playing && !buffering && !player.error;
+  const wantsPlayback = cast ? live || buffering : player.wantsPlayback;
+  const volume = cast ? (cast.activeState?.volume ?? 25) / 100 : player.volume;
+  const duration = cast?.duration ?? player.duration;
+  const position = usePlaybackPosition(cast?.position ?? player.position, active);
+  const progress = duration > 0 ? position / duration : 0;
   const vu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = vu.current;
@@ -101,7 +108,7 @@ function Radio({
       style={
         {
           '--tuning': `${Math.min(100, Math.max(0, progress * 100))}%`,
-          '--volume-angle': `${-130 + player.volume * 260}deg`,
+          '--volume-angle': `${-130 + volume * 260}deg`,
         } as CSSProperties
       }
     >
@@ -124,7 +131,7 @@ function Radio({
           <span className="retro-screen-copy">
             <span className="retro-on-air">
               <i aria-hidden="true" />
-              {player.buffering
+              {buffering
                 ? t('podcastStage.tuning')
                 : live
                   ? t('podcastStage.onAir')
@@ -133,7 +140,7 @@ function Radio({
             <strong>{track.album || t('podcastStage.podcastShowDefault')}</strong>
             <span className="retro-time">
               {time(position)}
-              <small> / {time(player.duration)}</small>
+              <small> / {time(duration)}</small>
             </span>
           </span>
         </button>
@@ -159,33 +166,48 @@ function Radio({
             type="range"
             aria-label={t('podcastStage.radioTunerAria')}
             min="0"
-            max={player.duration || 1}
+            max={duration || 1}
             step="1"
-            disabled={!player.duration}
-            value={Math.min(position, player.duration || 0)}
-            aria-valuetext={`${time(position)} / ${time(player.duration)}`}
-            onChange={(event) => player.seek(Number(event.target.value))}
+            disabled={!duration || (!!cast && !cast.activeDevice?.capabilities.can_seek)}
+            value={Math.min(position, duration || 0)}
+            aria-valuetext={`${time(position)} / ${time(duration)}`}
+            onChange={(event) =>
+              cast
+                ? void cast.seekRemote(Number(event.target.value))
+                : player.seek(Number(event.target.value))
+            }
           />
         </div>
       </div>
       <div className="retro-deck">
         <div className="retro-keys">
-          <PodcastSkipButton player={player} seconds={15} direction="backward" variant="retro" />
+          <PodcastSkipButton
+            cast={cast}
+            player={player}
+            seconds={15}
+            direction="backward"
+            variant="retro"
+          />
           <button
             className="retro-power"
             onClick={() => {
               maybePlayRadioClick();
-              player.toggle();
+              if (cast) void cast.toggleRemote();
+              else player.toggle();
             }}
-            aria-label={
-              player.wantsPlayback ? t('podcastStage.radioPause') : t('podcastStage.radioPlay')
-            }
-            aria-pressed={player.wantsPlayback}
-            aria-busy={player.buffering}
+            aria-label={wantsPlayback ? t('podcastStage.radioPause') : t('podcastStage.radioPlay')}
+            aria-pressed={wantsPlayback}
+            aria-busy={buffering}
           >
-            <PlaybackGlyph playing={player.wantsPlayback} buffering={player.buffering} />
+            <PlaybackGlyph playing={wantsPlayback} buffering={buffering} />
           </button>
-          <PodcastSkipButton player={player} seconds={30} direction="forward" variant="retro" />
+          <PodcastSkipButton
+            cast={cast}
+            player={player}
+            seconds={30}
+            direction="forward"
+            variant="retro"
+          />
         </div>
         <div className="retro-vu" aria-hidden="true">
           <div className="retro-vu-window" ref={vu}>
@@ -225,12 +247,17 @@ function Radio({
               min="0"
               max="1"
               step="0.01"
-              value={player.volume}
+              value={volume}
+              disabled={!!cast && !cast.activeDevice?.capabilities.can_set_volume}
               aria-label={t('podcastStage.radioVolume')}
-              onChange={(event) => player.setVolume(Number(event.target.value))}
+              onChange={(event) =>
+                cast
+                  ? void cast.setRemoteVolume(Number(event.target.value) * 100)
+                  : player.setVolume(Number(event.target.value))
+              }
             />
           </span>
-          <span className="retro-caption">{Math.round(player.volume * 100)}%</span>
+          <span className="retro-caption">{Math.round(volume * 100)}%</span>
         </label>
       </div>
       <div className="retro-footnote" aria-hidden="true">
@@ -453,29 +480,57 @@ function Upcoming({ player }: { player: Player }) {
 
 export function PodcastStage({
   player,
+  cast,
   active,
   showQueue,
   onOpenPodcast,
   onPreview,
 }: {
   player: Player;
+  cast?: CastController;
   active: boolean;
   showQueue: boolean;
   onOpenPodcast?: (id: string) => void;
   onPreview: () => void;
 }) {
   const { t } = useTranslation();
-  const track = player.current!;
-  const listeningStatus = player.buffering
+  const track = cast?.activeTrack ?? player.current!;
+  const listeningStatus = (cast ? cast.activeState?.state === 'buffering' : player.buffering)
     ? t('podcastStage.tuning')
-    : player.playing
+    : (cast ? cast.playing : player.playing)
       ? t('podcastStage.onAir')
       : t('podcastStage.paused');
   return (
     <div className="podcast-stage">
       <div className="podcast-device-column">
-        <Radio player={player} active={active} onPreview={onPreview} />
-        {showQueue && <Upcoming player={player} />}
+        <Radio cast={cast} player={player} active={active} onPreview={onPreview} />
+        {showQueue &&
+          (cast ? (
+            <aside className="radio-programme" aria-label={t('queuePanel.ariaLabel')}>
+              <header className="programme-heading">
+                <h2>{cast.activeDevice?.name ?? t('cast.deviceOfflineShort')}</h2>
+              </header>
+              <div className="programme-list">
+                <ol>
+                  {cast.remoteQueue?.tracks.map((item, index) => (
+                    <li key={index}>
+                      <span className="programme-number">{String(index + 1).padStart(2, '0')}</span>
+                      <button
+                        className="programme-track"
+                        aria-current={cast.remoteQueue?.index === index ? 'true' : undefined}
+                        onClick={() => cast.selectRemoteQueueItem(index)}
+                      >
+                        <strong>{item.title}</strong>
+                        <span>{time(item.duration_ms / 1000)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </aside>
+          ) : (
+            <Upcoming player={player} />
+          ))}
       </div>
       <article className="radio-newspaper" aria-label={t('podcastStage.newspaperAria')}>
         <div className="newspaper-masthead">
@@ -529,7 +584,8 @@ export function PodcastStage({
           <div className="newspaper-body">
             {track.description ? (
               renderPodcastDescription(track.description, {
-                onTimecode: (seconds) => player.seek(seconds),
+                onTimecode: (seconds) =>
+                  cast ? void cast.seekRemote(seconds) : player.seek(seconds),
               })
             ) : (
               <p>{t('podcastStage.noDescriptionText')}</p>

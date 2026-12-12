@@ -1,3 +1,5 @@
+import { AnimatePresence } from 'motion/react';
+import { Toaster, toast } from 'sonner';
 import { trackUnavailableReason } from './api';
 import { useTranslation } from 'react-i18next';
 import { readPreference, writePreference } from './user-preferences';
@@ -243,6 +245,45 @@ function normalizeArtistName(name: string) {
   );
 }
 
+function AlbumDescription({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflow, setOverflow] = useState(false);
+  useLayoutEffect(() => {
+    const node = paragraph.current!;
+    function measure() {
+      node.classList.add('clamped');
+      const clipped = node.scrollHeight > node.clientHeight + 1;
+      node.classList.toggle('clamped', !expanded);
+      setOverflow(clipped);
+      if (!clipped) setExpanded(false);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+  return (
+    <div className="album-description">
+      <p id="album-description" ref={paragraph} className={expanded ? '' : 'clamped'}>
+        {text}
+      </p>
+      {overflow && (
+        <button
+          type="button"
+          className="text-button"
+          aria-controls="album-description"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {t(expanded ? 'albumEditor.collapse' : 'albumEditor.expand')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Library({
   onLogout,
   user,
@@ -459,6 +500,19 @@ export function Library({
   }, [refreshLibrary, view, manageOpen, profile]);
   const [album, setAlbum] = useState<Album | null>(null);
   const [albumLoading, setAlbumLoading] = useState(false);
+  useEffect(() => {
+    if (!album || albumLoading || album.description !== undefined) return;
+    const controller = new AbortController();
+    void api<Album>(`/albums/${encodeURIComponent(album.id)}`, { signal: controller.signal })
+      .then((detail) => {
+        if (!controller.signal.aborted)
+          setAlbum({ ...detail, description: detail.description ?? '' });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNotice(t('library.albumGone'));
+      });
+    return () => controller.abort();
+  }, [album, albumLoading, t]);
   const [lyricScanAlbum, setLyricScanAlbum] = useState<string | null>(null);
   const [lyricScanBatch, setLyricScanBatch] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState<Artist | null>(null);
@@ -482,7 +536,9 @@ export function Library({
   useEffect(() => {
     if (lyricsOpen) setNotificationsOpen(false);
   }, [lyricsOpen]);
-  const [notice, setNotice] = useState('');
+  const setNotice = useCallback((message: string) => {
+    if (message) toast(<span role="status">{message}</span>);
+  }, []);
   const [navigation, setNavigation] = useState<CatalogLocation[]>([]);
   const [editor, setEditor] = useState<{ initial: Playlist | null; track: Track | null } | null>(
     null,
@@ -793,11 +849,6 @@ export function Library({
     return () => observer.disconnect();
   }, [browseIdentity, visible, browse.busy, browse.error]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(''), 2500);
-    return () => clearTimeout(timer);
-  }, [notice]);
   function catalogLocation(): CatalogLocation {
     return {
       entryId: catalogEntry.current?.id,
@@ -1039,7 +1090,6 @@ export function Library({
     switchView('tracks', false);
     setTrackFilters({ [filter]: value });
     setRevision((value) => value + 1);
-    setNotice('');
     setLyricsOpen(false);
     setQueueOpen(false);
   }
@@ -1082,7 +1132,6 @@ export function Library({
       setArtistRole(role);
       setLyricsOpen(false);
       setQueueOpen(false);
-      setNotice('');
     } catch (error) {
       if (!controller.signal.aborted) {
         setNotice(error instanceof ApiError ? error.message : t('library.artistOpenFailed'));
@@ -1388,6 +1437,7 @@ export function Library({
       setBulkBusy(false);
     }
   }
+  const playingTrack = cast.activeTargetId ? cast.activeTrack : player.current;
   const isMusicOverview = !specialView && !album && !selectedArtist && !playlist;
   const collectionCount = t(`collection.count.${kind}`, {
     count: visible?.total ?? 0,
@@ -1402,8 +1452,11 @@ export function Library({
       : view === 'tracks'
         ? t('collection.tracks')
         : t(`views.${view}`));
+  const albumMeta = [album?.release_date?.slice(0, 4), album?.label, album?.genres?.join(' / ')]
+    .filter(Boolean)
+    .join(' · ');
   const subtitle = album
-    ? `${selectedArtist?.name || album.artists.join(' / ') || t('library.unknownArtist')} · ${time(album.duration_ms / 1000)}`
+    ? `${selectedArtist?.name || album.artists.join(' / ') || t('library.unknownArtist')} · ${collectionCount} · ${time(album.duration_ms / 1000)}`
     : selectedArtist
       ? t('library.artistSubtitle', {
           albums: selectedArtist.album_count,
@@ -1743,9 +1796,11 @@ export function Library({
                 canManageSources={canImport}
                 canManageResources={currentUser.profile === 'owner'}
                 currentEpisodeId={
-                  player.current?.podcast_id ? player.current.id.replace(/^podcast_ep_/, '') : null
+                  playingTrack?.podcast_id ? playingTrack.id.replace(/^podcast_ep_/, '') : null
                 }
-                isPlayingPodcast={Boolean(player.current?.podcast_id && player.playing)}
+                isPlayingPodcast={Boolean(
+                  playingTrack?.podcast_id && (cast.activeTargetId ? cast.playing : player.playing),
+                )}
                 queuedEpisodeIds={player.podcastQueueItems.map((item) => item.episode_id)}
                 focusPodcastId={focusPodcastId}
                 onFocusHandled={() => {
@@ -1836,7 +1891,7 @@ export function Library({
           <div hidden={specialView}>
             {!specialView && !isMusicOverview && (
               <section
-                className={`collection-heading ${album || selectedArtist ? 'album-heading' : ''}`}
+                className={`collection-heading ${album ? 'album-detail' : ''} ${album || selectedArtist ? 'album-heading' : ''}`}
               >
                 <div className="collection-heading-main">
                   <div>
@@ -1860,6 +1915,7 @@ export function Library({
                     )}
                     <h1>{title}</h1>
                     {subtitle && <p className="muted">{subtitle}</p>}
+                    {albumMeta && <p className="muted album-meta">{albumMeta}</p>}
                   </div>
                   {headingCover && (
                     <Cover
@@ -1871,7 +1927,8 @@ export function Library({
                     />
                   )}
                 </div>
-                <div className="collection-stat">{collectionCount}</div>
+                {!album && <div className="collection-stat">{collectionCount}</div>}
+                {album?.description && <AlbumDescription key={album.id} text={album.description} />}
               </section>
             )}
             {view === 'listening' && (
@@ -2404,14 +2461,16 @@ export function Library({
             onClick={() => setQueueOpen(false)}
           />
         )}
-        {queueOpen && (
-          <QueuePanel
-            player={player}
-            cast={cast}
-            onClose={() => setQueueOpen(false)}
-            onNotice={setNotice}
-          />
-        )}
+        <AnimatePresence>
+          {queueOpen && (
+            <QueuePanel
+              player={player}
+              cast={cast}
+              onClose={() => setQueueOpen(false)}
+              onNotice={setNotice}
+            />
+          )}
+        </AnimatePresence>
         <PlayerBar
           onOpenPodcast={openPodcastShow}
           player={player}
@@ -2436,26 +2495,29 @@ export function Library({
             switchView('books');
           }}
         />
-        {notice && !lyricsOpen && (
-          <p className="toast" role="status">
-            {notice}
-          </p>
-        )}
       </div>
-      {(lyricsOpen || navigation.some((location) => location.playerOpen)) && (
-        <NowPlaying
-          onOpenPodcast={openPodcastShow}
-          active={lyricsOpen}
-          player={player}
-          cast={cast}
-          onClose={closePlayer}
-          favorites={favorites}
-          onOpenAlbum={(track) => void openTrackAlbum(track)}
-          onOpenArtist={(name, track) => void openArtistName(name, '', track.library_id)}
-          onTrackInfo={openPlayerTrackInfo}
-          statusMessage={notice}
-        />
-      )}
+      <Toaster
+        position={cast.activeTargetId || lyricsOpen ? 'top-right' : 'bottom-center'}
+        duration={2600}
+        offset={{ top: 94, bottom: 132 }}
+        mobileOffset={{ top: 100, bottom: 192 }}
+        toastOptions={{ className: 'feedback-toast' }}
+      />
+      <AnimatePresence>
+        {(lyricsOpen || navigation.some((location) => location.playerOpen)) && (
+          <NowPlaying
+            onOpenPodcast={openPodcastShow}
+            active={lyricsOpen}
+            player={player}
+            cast={cast}
+            onClose={closePlayer}
+            favorites={favorites}
+            onOpenAlbum={(track) => void openTrackAlbum(track)}
+            onOpenArtist={(name, track) => void openArtistName(name, '', track.library_id)}
+            onTrackInfo={openPlayerTrackInfo}
+          />
+        )}
+      </AnimatePresence>
       {lyricScanAlbum && (
         <LyricScanDialog
           albumId={lyricScanAlbum}

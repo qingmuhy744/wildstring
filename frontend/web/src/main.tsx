@@ -1,3 +1,4 @@
+import { MotionConfig } from 'motion/react';
 import { StrictMode, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useTranslation } from 'react-i18next';
@@ -332,9 +333,11 @@ function App() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <DesktopHelpProvider>
-      <App />
-    </DesktopHelpProvider>
+    <MotionConfig reducedMotion="user">
+      <DesktopHelpProvider>
+        <App />
+      </DesktopHelpProvider>
+    </MotionConfig>
   </StrictMode>,
 );
 

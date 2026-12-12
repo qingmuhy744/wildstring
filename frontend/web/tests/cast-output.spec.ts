@@ -8,7 +8,15 @@ import type {
   CastPlaybackState,
   CastSnapshot,
 } from '../src/cast';
-import { audio, leaveSettings, login, personalSettings, test } from './helpers';
+import {
+  captureExperience,
+  audio,
+  leaveSettings,
+  login,
+  podcastCatalog,
+  personalSettings,
+  test,
+} from './helpers';
 
 const SHOTS_DIR = process.env.WILDSTRING_CAST_SHOTS;
 const nodeName = "Living Room's $Speaker";
@@ -456,7 +464,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await expect(fullscreen.getByRole('button', { name: '播放', exact: true })).toBeVisible();
 
     if (SHOTS_DIR) {
-      await expect(fullscreen.locator('.fullscreen-notice')).toHaveCount(0);
+      await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
       for (const [kind, width, height] of [
         ['desktop', 1360, 900],
         ['narrow-desktop', 980, 800],
@@ -1557,4 +1565,119 @@ for (const edit of ['play-next', 'append'] as const) {
     await expect(rows.nth(edit === 'play-next' ? 3 : 1)).toHaveAttribute('aria-current', 'true');
     await expect.poll(async () => (await audio(page)).time).toBeCloseTo(6);
   });
+}
+
+test('旧服务端没有投放接口时仍可在本机播放', async ({ page }) => {
+  await page.route('**/api/v1/cast/devices', (route) =>
+    route.fulfill({ status: 404, json: { detail: 'Not Found' } }),
+  );
+  await login(page);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+  await expect(page.getByTestId('cast-output-trigger')).toHaveCount(0);
+  await expect(page.locator('.player').getByRole('alert')).toHaveCount(0);
+});
+
+for (const queued of [false, true]) {
+  test(
+    '播客投放、定位、暂停、续播与切回本机 ' + (queued ? '待播队列' : '单集'),
+    async ({ page }) => {
+      test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', '需要隔离播客夹具');
+      const { trigger, speaker, local, compact, state } = await openCastFixture(page);
+      const commands: CastCommandPayload[] = [];
+      await page.route('**/api/v1/cast/commands', (route) => {
+        commands.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true, command_id: commands.length } });
+      });
+      await login(page);
+      const episodes = queued ? [5, 4] : [6];
+      if (queued) {
+        const path = '/api/v1/podcasts/queue';
+        const { version } = await (await page.request.get(path)).json();
+        expect(
+          (
+            await page.request.put(path, {
+              headers: { 'X-Wildstring-Client': 'web' },
+              data: {
+                version,
+                device_id: 'cast-test',
+                items: episodes.map((n) => ({ episode_id: 'radio-' + n, origin: 'manual' })),
+              },
+            })
+          ).ok(),
+        ).toBeTruthy();
+        await page.reload();
+      }
+      await podcastCatalog(page);
+      if (queued) await page.getByRole('button', { name: /播放待播 \(2\)/ }).click();
+      else {
+        await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+        await page.locator('.episode-play-btn').first().click();
+      }
+      await expect.poll(async () => (await audio(page)).paused).toBe(false);
+      await trigger.click();
+      await speaker.click();
+      const ids = episodes.map((n) => 'podcast_ep_radio-' + n);
+      await expect
+        .poll(() => commands[0])
+        .toMatchObject({ action: 'play_queue', track_ids: ids, start_index: 0 });
+      const report = (index: number, playing: boolean) =>
+        sendCastState(page, {
+          ...state,
+          state: playing ? 'playing' : 'paused',
+          track_id: ids[index],
+          queue_index: index,
+          duration_ms: 25000,
+          position_ms: playing ? 4000 : 7000,
+        });
+      await report(0, true);
+      await page.keyboard.press('Escape');
+      await compact.getByRole('button', { name: '暂停', exact: true }).click();
+      await report(0, false);
+      await compact.getByRole('slider', { name: '播放进度', exact: true }).fill('9');
+      await compact.getByRole('button', { name: '播放', exact: true }).click();
+      await expect
+        .poll(() => commands.map((c) => c.action))
+        .toEqual(['play_queue', 'pause', 'seek', 'resume']);
+      expect(commands[2].position_ms).toBe(9000);
+      const index = queued ? 1 : 0;
+      if (queued) await compact.getByRole('button', { name: '下一集', exact: true }).click();
+      await report(index, false);
+      await expect
+        .poll(
+          async () =>
+            (
+              await (
+                await page.request.get(
+                  '/api/v1/podcasts/episodes/radio-' + episodes[index] + '/progress',
+                )
+              ).json()
+            ).position_seconds,
+        )
+        .toBe(7);
+      if (queued) {
+        await trigger.click();
+        await captureExperience(page, 'cast-menu');
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+        const full = page.getByRole('dialog', { name: '播客全屏播放' });
+        await expect(full.locator('.playback-rate-control select')).toBeDisabled();
+        await expect(full.getByText(/投放时仅支持/)).toBeVisible();
+        await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+        await captureExperience(page, 'cast-stage');
+        await full.getByRole('button', { name: '收起全屏播放' }).click();
+      }
+      await trigger.click();
+      await local.click();
+      await expect
+        .poll(async () => (await audio(page)).source)
+        .toContain('/radio-' + episodes[index] + '/stream');
+      await expect.poll(async () => (await audio(page)).time).toBeCloseTo(7, 0);
+      expect(commands.at(-1)?.action).toBe('stop');
+      await expect(compact.locator('.playback-rate-control select')).toBeEnabled();
+      await expect(compact.getByRole('button', { name: '播放队列', exact: true })).toContainText(
+        String(ids.length),
+      );
+    },
+  );
 }

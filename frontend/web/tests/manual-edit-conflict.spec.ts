@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AlbumMetadataRecord } from '../src/api';
-import { login, manageTab, section, test } from './helpers';
+import { captureExperience, login, manageTab, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 
@@ -1530,5 +1530,68 @@ test('目录明确成员冲突时保留草稿，即使移出的曲目已有同�
         data: { version: current.version, overrides: item.overrides },
       });
     }
+  }
+});
+
+test('专辑简介独立保存，版本冲突重读后由用户确认', async ({ page }) => {
+  const path = '/api/v1/manage/metadata/albums';
+  const album = (await (await page.request.get('/api/v1/albums')).json()).items[0];
+  const read = async (): Promise<AlbumMetadataRecord> =>
+    (await page.request.get(path + '?album_id=' + album.id)).json();
+  const base = await read();
+  const dialog = await albumEditor(page, album.title);
+  const field = dialog.getByRole('textbox', { name: '专辑简介' });
+  const mine = '我的专辑简介，保留现场录音的背景。';
+  const other = '另一位管理员补充了发行信息。';
+  await field.fill(mine);
+  const writes: Record<string, unknown>[] = [];
+  await page.route('**' + path, (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.continue();
+  });
+  try {
+    expect(
+      (
+        await page.request.put(path, {
+          headers,
+          data: {
+            album_id: album.id,
+            album_description: other,
+            album_metadata_version: base.album_metadata_version,
+          },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    await dialog.getByRole('button', { name: '保存专辑' }).click();
+    const compare = dialog.locator('.edit-recovery');
+    await expect(compare).toContainText(other);
+    await expect(compare).toContainText(mine);
+    await expect(field).toHaveValue(mine);
+    const latest = await read();
+    expect(latest.description).toBe(other);
+    expect(writes).toHaveLength(1);
+    await compare.scrollIntoViewIfNeeded();
+    await captureExperience(page, 'album-conflict', [1360, 900]);
+    await dialog.getByRole('button', { name: '保存我的简介' }).click();
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual(
+      [base, latest].map((record) => ({
+        album_id: album.id,
+        album_description: mine,
+        album_metadata_version: record.album_metadata_version,
+      })),
+    );
+    const saved = await read();
+    expect(saved.description).toBe(mine);
+    expect(saved.tracks).toEqual(base.tracks);
+  } finally {
+    await page.request.put(path, {
+      headers,
+      data: {
+        album_id: album.id,
+        album_description: base.description,
+        album_metadata_version: (await read()).album_metadata_version,
+      },
+    });
   }
 });

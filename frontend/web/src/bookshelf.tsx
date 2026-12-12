@@ -2330,9 +2330,16 @@ export function Bookshelf({
                         type="button"
                         className="book-detail-chapter-play"
                         data-level={chapter.level}
-                        onClick={() => enterReading(selected, chapter.spine_index)}
+                        onClick={() =>
+                          enterReading(selected, chapter.target_spine_index ?? chapter.spine_index)
+                        }
                       >
                         <span className="book-detail-chapter-title">{chapter.title}</span>
+                        {chapter.is_group && (
+                          <span aria-hidden="true" className="muted">
+                            ↳
+                          </span>
+                        )}
                       </button>
                     </li>
                   ))}

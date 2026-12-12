@@ -1,3 +1,5 @@
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { useOverlayMotion } from './overlay-motion';
 import {
   useCallback,
   useEffect,
@@ -234,6 +236,8 @@ interface Block {
   image_key?: string | null;
 }
 export interface EbookChapter {
+  is_group?: boolean;
+  target_spine_index?: number | null;
   level?: number;
   spine_index: number;
   title: string;
@@ -572,6 +576,32 @@ function renderBlockContent(block: Block, highlights: Annotation[]): ReactNode {
   });
 }
 
+function ReaderDrawer({
+  ref,
+  children,
+  label,
+}: {
+  ref: React.Ref<HTMLDivElement>;
+  children: React.ReactNode;
+  label: string;
+}) {
+  const present = useIsPresent();
+  const overlay = useOverlayMotion({ y: -10 });
+  return (
+    <motion.div
+      {...overlay}
+      ref={ref}
+      className="book-reader-drawer"
+      role="group"
+      aria-label={label}
+      inert={!present}
+      aria-hidden={!present || undefined}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 export function BookReader({
   book,
   initialSpine = null,
@@ -593,6 +623,8 @@ export function BookReader({
   const { t } = useTranslation();
   const prefix = `/books/${book.id}`;
   const [chapters, setChapters] = useState<EbookChapter[]>([]);
+  const [lastReadable, setLastReadable] = useState<number | null>(null);
+  const lastSpine = lastReadable ?? chapters.at(-1)?.spine_index;
   const [totalChars, setTotalChars] = useState(0);
   const [alignmentDismissed, dismissAlignment] = useState(false);
   const alignmentRequest = useRef<AbortController | null>(null);
@@ -731,13 +763,18 @@ export function BookReader({
   useEffect(() => {
     setManifestFailed(false);
     const request = new AbortController();
-    void api<{ chapters: EbookChapter[]; total_chars: number }>(prefix + '/ebook/manifest', {
+    void api<{
+      chapters: EbookChapter[];
+      total_chars: number;
+      last_readable_spine_index?: number | null;
+    }>(prefix + '/ebook/manifest', {
       signal: request.signal,
     })
       .then((value) => {
         if (request.signal.aborted) return;
         setChapters(value.chapters);
         setTotalChars(value.total_chars);
+        setLastReadable(value.last_readable_spine_index ?? null);
       })
       .catch(() => {
         if (!request.signal.aborted) setManifestFailed(true);
@@ -899,7 +936,7 @@ export function BookReader({
     }
     const atBottom =
       mode === 'scroll' &&
-      spine === chapters.length - 1 &&
+      spine === lastSpine &&
       blocks.length > 0 &&
       viewport.scrollHeight > viewport.clientHeight + 4 &&
       viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 4;
@@ -988,10 +1025,9 @@ export function BookReader({
         return;
       }
     }
-    const next = spine + direction;
-    if (next >= 0 && next < chapters.length)
-      jump({ spine_index: next, block_index: 0, char_offset: 0 });
-    else if (direction > 0 && loadedSpine === spine && blocks.length) {
+    const next = direction > 0 ? nextSpine : previousSpine;
+    if (next !== undefined) jump({ spine_index: next, block_index: 0, char_offset: 0 });
+    else if (direction > 0 && spine === lastSpine && loadedSpine === spine && blocks.length) {
       completedSent.current = true;
       checkpoint.save(
         {
@@ -1180,6 +1216,15 @@ export function BookReader({
   const spineAnnotations = annotations.filter((ann) => ann.spine_index === spine);
   const noteCount = marks.length + annotations.length;
   const contents = ebookContents(chapters);
+  const previousSpine = chapters
+    .filter((chapter) => chapter.spine_index < spine && !chapter.is_group)
+    .at(-1)?.spine_index;
+  const nextSpine = chapters.find(
+    (chapter) =>
+      chapter.spine_index > spine &&
+      chapter.spine_index <= (lastSpine ?? Infinity) &&
+      !chapter.is_group,
+  )?.spine_index;
   const contentsPosition = contents.filter((chapter) => chapter.spine_index <= spine).length - 1;
   const activeChapter =
     chapters.find((chapter) => chapter.spine_index === spine) || chapters[spine];
@@ -1246,12 +1291,24 @@ export function BookReader({
             <strong className="book-reader-title">{book.title}</strong>
           </div>
           <div className="book-reader-top-end" role="toolbar" aria-label={t('bookshelf.read')}>
-            <div className="book-segmented" role="group" aria-label={t('bookshelf.read')}>
+            <div
+              className="book-segmented reader-mode"
+              role="group"
+              aria-label={t('bookshelf.read')}
+            >
               <button
                 type="button"
                 aria-pressed={mode === 'scroll'}
                 onClick={() => selectMode('scroll')}
               >
+                {mode === 'scroll' && (
+                  <motion.span
+                    className="mode-slider"
+                    layoutId="reader-mode"
+                    aria-hidden="true"
+                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                  />
+                )}
                 {t('bookshelf.scroll')}
               </button>
               <button
@@ -1259,6 +1316,14 @@ export function BookReader({
                 aria-pressed={mode === 'paginated'}
                 onClick={() => selectMode('paginated')}
               >
+                {mode === 'paginated' && (
+                  <motion.span
+                    className="mode-slider"
+                    layoutId="reader-mode"
+                    aria-hidden="true"
+                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                  />
+                )}
                 {t('bookshelf.pages')}
               </button>
             </div>
@@ -1351,303 +1416,307 @@ export function BookReader({
           t('bookshelf.reloadReadingProgress'),
         )}
       <div ref={stageRef} className="book-reader-stage">
-        {panel !== null && (
-          <div
-            ref={drawerRef}
-            className="book-reader-drawer"
-            role="group"
-            aria-label={t(`bookshelf.${panel}`)}
-          >
-            <button
-              type="button"
-              className="book-reader-drawer-close icon-button"
-              aria-label={t('common.close')}
-              onClick={dismissPanel}
-            >
-              <Icon name="close" />
-            </button>
-            {panel === 'contents' &&
-              (chapters.length ? (
-                <ul className="book-chapter-list">
-                  {contents.map((chapter) => (
-                    <li key={chapter.spine_index}>
-                      <button
-                        type="button"
-                        data-level={chapter.level}
-                        aria-current={
-                          chapter.spine_index === contents[contentsPosition]?.spine_index
-                            ? 'true'
-                            : undefined
-                        }
-                        onClick={() => {
-                          jump({
-                            spine_index: chapter.spine_index,
-                            block_index: 0,
-                            char_offset: 0,
-                          });
-                          dismissPanel();
-                        }}
-                      >
-                        <span className="book-chapter-name">{chapter.title}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p role="status" className="muted book-sheet-status">
-                  {t('bookshelf.empty')}
-                </p>
-              ))}
-            {panel === 'notes' && (
-              <div className="book-notes-panel">
-                <div className="book-notes-header">
-                  <strong>{t('bookshelf.notes')}</strong>
-                  <button type="button" onClick={() => void addMark()}>
-                    {t('bookshelf.bookmark')}
-                  </button>
-                </div>
-                {!marks.length && !annotations.length && (
-                  <p role="status" className="muted book-sheet-status">
-                    {t('bookshelf.empty')}
-                  </p>
-                )}
-                {!!marks.length && (
-                  <div className="book-notes-group">
-                    <div className="book-notes-heading">
-                      <span>{t('bookshelf.bookmarks')}</span>{' '}
-                      <span className="muted tnum">({marks.length})</span>
-                    </div>
-                    <ul className="bookshelf-note-list">
-                      {marks.map((mark) => (
-                        <li key={mark.id} className="book-bookmark-card">
-                          <button
-                            type="button"
-                            className="book-bookmark-quote"
-                            onClick={() => {
-                              jump(mark);
-                              dismissPanel();
-                            }}
-                          >
-                            {mark.excerpt || t('bookshelf.bookmark')}
-                          </button>
-                          <button
-                            type="button"
-                            className="bookshelf-note-delete"
-                            aria-label={`${t('bookshelf.delete')} ${mark.excerpt || t('bookshelf.bookmark')}`}
-                            onClick={() => void removeMark(mark.id)}
-                          >
-                            {t('bookshelf.delete')}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {!!annotations.length && (
-                  <div className="book-notes-group">
-                    <div className="book-notes-heading">
-                      <span>{t('bookshelf.annotations')}</span>{' '}
-                      <span className="muted tnum">({annotations.length})</span>
-                    </div>
-                    <ul className="bookshelf-note-list">
-                      {annotations.map((annotation) => (
-                        <li
-                          key={annotation.id}
-                          className="book-annotation-card"
-                          data-color={annotation.color}
-                        >
-                          <div className="book-annotation-card-head">
-                            <button
-                              type="button"
-                              className="book-annotation-quote"
-                              onClick={() => {
-                                jump({
-                                  spine_index: annotation.spine_index,
-                                  block_index: annotation.start_block_index,
-                                  char_offset: annotation.start_char_offset,
-                                });
-                                dismissPanel();
-                              }}
-                            >
-                              {annotation.selected_text}
-                            </button>
-                            <div className="book-annotation-card-actions">
-                              <button
-                                type="button"
-                                className="bookshelf-note-edit"
-                                aria-label={`${annotation.note ? t('bookshelf.editNote') : t('bookshelf.addNote')} ${annotation.selected_text}`}
-                                onClick={() => {
-                                  setEditingAnnId(annotation.id);
-                                  setEditingAnnColor(annotation.color);
-                                  setEditingAnnNote(annotation.note || '');
-                                }}
-                              >
-                                {annotation.note ? t('bookshelf.editNote') : t('bookshelf.addNote')}
-                              </button>
-                              <button
-                                type="button"
-                                className="bookshelf-note-delete"
-                                aria-label={`${t('bookshelf.delete')} ${annotation.selected_text}`}
-                                onClick={() => void removeAnnotation(annotation.id)}
-                              >
-                                {t('bookshelf.delete')}
-                              </button>
-                            </div>
-                          </div>
-                          {editingAnnId === annotation.id ? (
-                            <form
-                              className="book-annotation-editor"
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                void updateAnnotation(
-                                  annotation,
-                                  editingAnnColor,
-                                  editingAnnNote,
-                                ).then((saved) => {
-                                  if (saved) setEditingAnnId(null);
-                                });
-                              }}
-                            >
-                              <div
-                                className="book-color-dots"
-                                role="radiogroup"
-                                aria-label={t('bookshelf.annotations')}
-                              >
-                                {colors.map((color) => (
-                                  <button
-                                    type="button"
-                                    key={color}
-                                    className="book-color-dot"
-                                    data-color={color}
-                                    role="radio"
-                                    aria-checked={editingAnnColor === color}
-                                    aria-label={t(`bookshelf.colors.${color}`)}
-                                    title={t(`bookshelf.colors.${color}`)}
-                                    onClick={() => setEditingAnnColor(color)}
-                                  />
-                                ))}
-                                {customColorPicker(editingAnnColor, setEditingAnnColor)}
-                              </div>
-                              <textarea
-                                aria-label={t('bookshelf.note')}
-                                placeholder={t('bookshelf.notePlaceholder')}
-                                rows={2}
-                                maxLength={4096}
-                                value={editingAnnNote}
-                                onChange={(event) => setEditingAnnNote(event.target.value)}
-                              />
-                              <div className="book-annotation-editor-actions">
-                                <button type="button" onClick={() => setEditingAnnId(null)}>
-                                  {t('bookshelf.cancel')}
-                                </button>
-                                <button type="submit" className="primary">
-                                  {t('bookshelf.save')}
-                                </button>
-                              </div>
-                            </form>
-                          ) : annotation.note ? (
-                            <p className="book-annotation-note">{annotation.note}</p>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-            {panel === 'search' && (
-              <div className="book-search-panel">
-                <form
-                  className="book-search-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const submitted = query;
-                    void api<{ items: Match[] }>(
-                      prefix + `/ebook/search?q=${encodeURIComponent(submitted)}`,
-                    )
-                      .then((value) => {
-                        setMatches(value.items);
-                        setSearchedQuery(submitted);
-                      })
-                      .catch((cause: Error) => setError(cause.message));
-                  }}
-                >
-                  <input
-                    type="search"
-                    aria-label={t('bookshelf.searchText')}
-                    placeholder={t('bookshelf.searchText')}
-                    value={query}
-                    required
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                  <button type="submit">{t('bookshelf.search')}</button>
-                </form>
-                {!!matches.length ? (
-                  <ul className="bookshelf-note-list">
-                    {matches.map((match, index) => (
-                      <li key={index} className="book-bookmark-card">
+        <AnimatePresence>
+          {panel !== null && (
+            <ReaderDrawer ref={drawerRef} label={t(`bookshelf.${panel}`)}>
+              <button
+                type="button"
+                className="book-reader-drawer-close icon-button"
+                aria-label={t('common.close')}
+                onClick={dismissPanel}
+              >
+                <Icon name="close" />
+              </button>
+              {panel === 'contents' &&
+                (chapters.length ? (
+                  <ul className="book-chapter-list">
+                    {contents.map((chapter) => (
+                      <li key={chapter.spine_index}>
                         <button
                           type="button"
-                          className="book-bookmark-quote"
+                          data-level={chapter.level}
+                          aria-current={
+                            chapter.spine_index === contents[contentsPosition]?.spine_index
+                              ? 'true'
+                              : undefined
+                          }
                           onClick={() => {
-                            jump(match);
+                            jump({
+                              spine_index: chapter.target_spine_index ?? chapter.spine_index,
+                              block_index: 0,
+                              char_offset: 0,
+                            });
                             dismissPanel();
                           }}
                         >
-                          {match.excerpt}
+                          <span className="book-chapter-name">{chapter.title}</span>
+                          {chapter.is_group && (
+                            <span aria-hidden="true" className="muted">
+                              ↳
+                            </span>
+                          )}
                         </button>
                       </li>
                     ))}
                   </ul>
-                ) : searchedQuery !== null ? (
+                ) : (
                   <p role="status" className="muted book-sheet-status">
                     {t('bookshelf.empty')}
                   </p>
-                ) : null}
-              </div>
-            )}
-            {panel === 'appearance' && (
-              <div className="book-appearance-panel">
-                <button type="button" aria-pressed={dark} onClick={() => setDark(!dark)}>
-                  {t('bookshelf.dark')}
-                </button>
-                <select
-                  aria-label={t('bookshelf.font')}
-                  value={font}
-                  onChange={(event) => setFont(event.target.value)}
-                >
-                  <option value="serif">{t('bookshelf.serif')}</option>
-                  <option value="sans-serif">{t('bookshelf.sans')}</option>
-                </select>
-                <label className="bookshelf-range">
-                  <span>{t('bookshelf.fontSize')}</span>
-                  <input
-                    aria-label={t('bookshelf.fontSize')}
-                    type="range"
-                    value={size}
-                    min={14}
-                    max={24}
-                    onChange={(event) => setSize(Number(event.target.value))}
-                  />
-                  <output className="tnum">{size}px</output>
-                </label>
-                <label className="bookshelf-range">
-                  <span>{t('bookshelf.lineHeight')}</span>
-                  <input
-                    aria-label={t('bookshelf.lineHeight')}
-                    type="range"
-                    value={lineHeight}
-                    min={1.2}
-                    max={2.2}
-                    step={0.1}
-                    onChange={(event) => setLineHeight(Number(event.target.value))}
-                  />
-                  <output className="tnum">{lineHeight.toFixed(1)}</output>
-                </label>
-              </div>
-            )}
-          </div>
-        )}
+                ))}
+              {panel === 'notes' && (
+                <div className="book-notes-panel">
+                  <div className="book-notes-header">
+                    <strong>{t('bookshelf.notes')}</strong>
+                    <button type="button" onClick={() => void addMark()}>
+                      {t('bookshelf.bookmark')}
+                    </button>
+                  </div>
+                  {!marks.length && !annotations.length && (
+                    <p role="status" className="muted book-sheet-status">
+                      {t('bookshelf.empty')}
+                    </p>
+                  )}
+                  {!!marks.length && (
+                    <div className="book-notes-group">
+                      <div className="book-notes-heading">
+                        <span>{t('bookshelf.bookmarks')}</span>{' '}
+                        <span className="muted tnum">({marks.length})</span>
+                      </div>
+                      <ul className="bookshelf-note-list">
+                        {marks.map((mark) => (
+                          <li key={mark.id} className="book-bookmark-card">
+                            <button
+                              type="button"
+                              className="book-bookmark-quote"
+                              onClick={() => {
+                                jump(mark);
+                                dismissPanel();
+                              }}
+                            >
+                              {mark.excerpt || t('bookshelf.bookmark')}
+                            </button>
+                            <button
+                              type="button"
+                              className="bookshelf-note-delete"
+                              aria-label={`${t('bookshelf.delete')} ${mark.excerpt || t('bookshelf.bookmark')}`}
+                              onClick={() => void removeMark(mark.id)}
+                            >
+                              {t('bookshelf.delete')}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {!!annotations.length && (
+                    <div className="book-notes-group">
+                      <div className="book-notes-heading">
+                        <span>{t('bookshelf.annotations')}</span>{' '}
+                        <span className="muted tnum">({annotations.length})</span>
+                      </div>
+                      <ul className="bookshelf-note-list">
+                        {annotations.map((annotation) => (
+                          <li
+                            key={annotation.id}
+                            className="book-annotation-card"
+                            data-color={annotation.color}
+                          >
+                            <div className="book-annotation-card-head">
+                              <button
+                                type="button"
+                                className="book-annotation-quote"
+                                onClick={() => {
+                                  jump({
+                                    spine_index: annotation.spine_index,
+                                    block_index: annotation.start_block_index,
+                                    char_offset: annotation.start_char_offset,
+                                  });
+                                  dismissPanel();
+                                }}
+                              >
+                                {annotation.selected_text}
+                              </button>
+                              <div className="book-annotation-card-actions">
+                                <button
+                                  type="button"
+                                  className="bookshelf-note-edit"
+                                  aria-label={`${annotation.note ? t('bookshelf.editNote') : t('bookshelf.addNote')} ${annotation.selected_text}`}
+                                  onClick={() => {
+                                    setEditingAnnId(annotation.id);
+                                    setEditingAnnColor(annotation.color);
+                                    setEditingAnnNote(annotation.note || '');
+                                  }}
+                                >
+                                  {annotation.note
+                                    ? t('bookshelf.editNote')
+                                    : t('bookshelf.addNote')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bookshelf-note-delete"
+                                  aria-label={`${t('bookshelf.delete')} ${annotation.selected_text}`}
+                                  onClick={() => void removeAnnotation(annotation.id)}
+                                >
+                                  {t('bookshelf.delete')}
+                                </button>
+                              </div>
+                            </div>
+                            {editingAnnId === annotation.id ? (
+                              <form
+                                className="book-annotation-editor"
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  void updateAnnotation(
+                                    annotation,
+                                    editingAnnColor,
+                                    editingAnnNote,
+                                  ).then((saved) => {
+                                    if (saved) setEditingAnnId(null);
+                                  });
+                                }}
+                              >
+                                <div
+                                  className="book-color-dots"
+                                  role="radiogroup"
+                                  aria-label={t('bookshelf.annotations')}
+                                >
+                                  {colors.map((color) => (
+                                    <button
+                                      type="button"
+                                      key={color}
+                                      className="book-color-dot"
+                                      data-color={color}
+                                      role="radio"
+                                      aria-checked={editingAnnColor === color}
+                                      aria-label={t(`bookshelf.colors.${color}`)}
+                                      title={t(`bookshelf.colors.${color}`)}
+                                      onClick={() => setEditingAnnColor(color)}
+                                    />
+                                  ))}
+                                  {customColorPicker(editingAnnColor, setEditingAnnColor)}
+                                </div>
+                                <textarea
+                                  aria-label={t('bookshelf.note')}
+                                  placeholder={t('bookshelf.notePlaceholder')}
+                                  rows={2}
+                                  maxLength={4096}
+                                  value={editingAnnNote}
+                                  onChange={(event) => setEditingAnnNote(event.target.value)}
+                                />
+                                <div className="book-annotation-editor-actions">
+                                  <button type="button" onClick={() => setEditingAnnId(null)}>
+                                    {t('bookshelf.cancel')}
+                                  </button>
+                                  <button type="submit" className="primary">
+                                    {t('bookshelf.save')}
+                                  </button>
+                                </div>
+                              </form>
+                            ) : annotation.note ? (
+                              <p className="book-annotation-note">{annotation.note}</p>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+              {panel === 'search' && (
+                <div className="book-search-panel">
+                  <form
+                    className="book-search-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const submitted = query;
+                      void api<{ items: Match[] }>(
+                        prefix + `/ebook/search?q=${encodeURIComponent(submitted)}`,
+                      )
+                        .then((value) => {
+                          setMatches(value.items);
+                          setSearchedQuery(submitted);
+                        })
+                        .catch((cause: Error) => setError(cause.message));
+                    }}
+                  >
+                    <input
+                      type="search"
+                      aria-label={t('bookshelf.searchText')}
+                      placeholder={t('bookshelf.searchText')}
+                      value={query}
+                      required
+                      onChange={(event) => setQuery(event.target.value)}
+                    />
+                    <button type="submit">{t('bookshelf.search')}</button>
+                  </form>
+                  {!!matches.length ? (
+                    <ul className="bookshelf-note-list">
+                      {matches.map((match, index) => (
+                        <li key={index} className="book-bookmark-card">
+                          <button
+                            type="button"
+                            className="book-bookmark-quote"
+                            onClick={() => {
+                              jump(match);
+                              dismissPanel();
+                            }}
+                          >
+                            {match.excerpt}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : searchedQuery !== null ? (
+                    <p role="status" className="muted book-sheet-status">
+                      {t('bookshelf.empty')}
+                    </p>
+                  ) : null}
+                </div>
+              )}
+              {panel === 'appearance' && (
+                <div className="book-appearance-panel">
+                  <button type="button" aria-pressed={dark} onClick={() => setDark(!dark)}>
+                    {t('bookshelf.dark')}
+                  </button>
+                  <select
+                    aria-label={t('bookshelf.font')}
+                    value={font}
+                    onChange={(event) => setFont(event.target.value)}
+                  >
+                    <option value="serif">{t('bookshelf.serif')}</option>
+                    <option value="sans-serif">{t('bookshelf.sans')}</option>
+                  </select>
+                  <label className="bookshelf-range">
+                    <span>{t('bookshelf.fontSize')}</span>
+                    <input
+                      aria-label={t('bookshelf.fontSize')}
+                      type="range"
+                      value={size}
+                      min={14}
+                      max={24}
+                      onChange={(event) => setSize(Number(event.target.value))}
+                    />
+                    <output className="tnum">{size}px</output>
+                  </label>
+                  <label className="bookshelf-range">
+                    <span>{t('bookshelf.lineHeight')}</span>
+                    <input
+                      aria-label={t('bookshelf.lineHeight')}
+                      type="range"
+                      value={lineHeight}
+                      min={1.2}
+                      max={2.2}
+                      step={0.1}
+                      onChange={(event) => setLineHeight(Number(event.target.value))}
+                    />
+                    <output className="tnum">{lineHeight.toFixed(1)}</output>
+                  </label>
+                </div>
+              )}
+            </ReaderDrawer>
+          )}
+        </AnimatePresence>
         {selection && (
           <div
             className={`book-highlight-bar is-${selection.anchor.placement}${draftNoteMode ? ' is-composing' : ''}`}
@@ -1916,7 +1985,7 @@ export function BookReader({
             <button
               type="button"
               onClick={() => page(-1)}
-              disabled={mode === 'scroll' && spine === 0}
+              disabled={mode === 'scroll' && previousSpine === undefined}
             >
               {t(mode === 'scroll' ? 'bookshelf.prevChapter' : 'bookshelf.previous')}
             </button>
@@ -1926,7 +1995,7 @@ export function BookReader({
               disabled={
                 !chapters.length ||
                 (mode === 'scroll' &&
-                  spine === chapters.length - 1 &&
+                  spine === lastSpine &&
                   (loadedSpine !== spine ||
                     !blocks.length ||
                     !checkpoint.ready ||
@@ -1937,7 +2006,7 @@ export function BookReader({
               {t(
                 mode === 'paginated'
                   ? 'bookshelf.next'
-                  : spine === chapters.length - 1
+                  : spine === lastSpine
                     ? 'bookshelf.finishReading'
                     : 'bookshelf.nextChapter',
               )}
