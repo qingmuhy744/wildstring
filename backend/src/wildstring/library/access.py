@@ -66,15 +66,11 @@ BROWSING_PREFIXES = (
 
 
 def _is_cast_media_path(path: str, method: str) -> bool:
-    if not path.startswith("/api/v1/tracks/"):
-        return False
-    parts = path.split("/")
-    if len(parts) != 6 or not parts[4]:
-        return False
-    if parts[5] == "stream":
-        return method in {"GET", "HEAD"}
-    if parts[5] == "cover":
-        return method == "GET"
+    match path.removeprefix("/api/v1/").split("/"):
+        case ["tracks", identity, "stream"] | ["podcasts", "episodes", identity, "stream"]:
+            return bool(identity) and method in {"GET", "HEAD"}
+        case ["tracks" | "podcasts", identity, "cover"]:
+            return bool(identity) and method == "GET"
     return False
 
 
@@ -350,14 +346,16 @@ class LibraryAccess:
         if scope["type"] != "http" or not scope["path"].startswith("/api/v1/"):
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
-        token_value = self.auth.session_token(request)
-        bearer = ""
-        if not token_value or len(token_value) > 128:
-            if _is_cast_media_path(scope["path"], scope["method"]):
-                bearer = self.auth.cast_node_bearer_token(request)
-            if not bearer or len(bearer) > 128:
-                return await self.app(scope, receive, send)
         path = scope["path"]
+        bearer = (
+            self.auth.cast_node_bearer_token(request)
+            if _is_cast_media_path(path, scope["method"])
+            else ""
+        )
+        if not bearer:
+            token_value = self.auth.session_token(request)
+            if not token_value or len(token_value) > 128:
+                return await self.app(scope, receive, send)
         exempt = _outside_music_scope(path)
         replay = None
         needs_body_buffer = (
@@ -402,7 +400,7 @@ class LibraryAccess:
                 user, context, fingerprint, error = await anyio.to_thread.run_sync(
                     self._authenticate_and_resolve, scope, request
                 )
-            if user is None:
+            if user is None and not bearer:
                 return await self.app(scope, receive, send)
         if error is not None:
             return await JSONResponse(

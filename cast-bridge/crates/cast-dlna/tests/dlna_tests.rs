@@ -32,6 +32,7 @@ struct MockRendererState {
     next_uri_fails: bool,
     next_uri_fault_code: Option<String>,
     pause_reports_stopped: bool,
+    reject_play_once: bool,
     transport_state: String,
     track_duration: Option<String>,
     current_uri: String,
@@ -161,6 +162,9 @@ async fn mock_soap(
             guard.next_uri = xml_tag_text(&body, "NextURI").unwrap_or_default();
             ("urn:schemas-upnp-org:service:AVTransport:1", String::new())
         }
+        "Play" if std::mem::take(&mut guard.reject_play_once) => {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
         "Play" => {
             guard.transport_state = "PLAYING".to_string();
             ("urn:schemas-upnp-org:service:AVTransport:1", String::new())
@@ -255,6 +259,24 @@ fn ssdp_packet_and_response_parser_handle_dlna_headers() {
     );
     assert_eq!(ann.st, ST_MEDIA_RENDERER);
     assert!(ann.usn.starts_with("uuid:edifier-s260"));
+}
+
+#[test]
+fn version_two_services_are_discovered_and_non_renderers_are_ignored() {
+    let base = Url::parse("http://192.168.8.66/description.xml").unwrap();
+    let xml = r#"<root><device><serviceList>
+      <service><serviceType>urn:schemas-upnp-org:service:AVTransport:2</serviceType><controlURL>/av</controlURL></service>
+      <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:2</serviceType><controlURL>/rc</controlURL></service>
+      <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:2</serviceType><controlURL>/cm</controlURL></service>
+    </serviceList></device></root>"#;
+    let dev = parse_device_description(&base, xml).unwrap();
+    assert_eq!(dev.av_transport_control_url.path(), "/av");
+    assert_eq!(dev.rendering_control_url.unwrap().path(), "/rc");
+    assert_eq!(dev.connection_manager_url.unwrap().path(), "/cm");
+    assert!(matches!(
+        parse_device_description(&base, &xml.replace("AVTransport", "AVTransportOther")),
+        Err(DlnaError::InvalidDevice(_))
+    ));
 }
 
 #[test]
@@ -683,6 +705,17 @@ async fn fixture_controller(
     }
     let upstream_app = Router::new()
         .route("/api/v1/tracks/{track}/stream", get(fixture_stream))
+        .route(
+            "/api/v1/podcasts/episodes/{track}/stream",
+            get(fixture_stream),
+        )
+        .route(
+            "/api/v1/podcasts/show/cover",
+            get(|headers: HeaderMap| async move {
+                assert_eq!(headers[header::AUTHORIZATION], "Bearer cast_node_secret");
+                ([(header::CONTENT_TYPE, "image/jpeg")], "artwork")
+            }),
+        )
         .with_state(tracks);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -869,6 +902,53 @@ async fn cache_pressure_preserves_playing_track_and_promotes_preloaded_url() {
 }
 
 #[tokio::test]
+async fn podcast_uses_node_auth_and_only_advertises_proxy_urls() {
+    let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1, false).unwrap();
+    let (controller, _proxy, ids) = fixture_controller(
+        &cache,
+        std::slice::from_ref(&speaker),
+        HashMap::from([("episode", Bytes::from_static(b"0123456789"))]),
+    )
+    .await;
+    let mut action = play_fixture_tracks(&["podcast_ep_episode"]);
+    if let CommandAction::PlayQueue { tracks, .. } = &mut action {
+        tracks[0].cover_url = Some("/api/v1/podcasts/show/cover".into());
+    }
+    fixture_command(&controller, &ids[0], action).await;
+    let (url, cover) = {
+        let state = speaker.lock().unwrap();
+        let (_, body) = state
+            .calls
+            .iter()
+            .find(|(name, _)| name == "SetAVTransportURI")
+            .unwrap();
+        assert!(!body.contains("cast_node_secret") && !body.contains("/api/v1/"));
+        let didl = xml_tag_text(body, "CurrentURIMetaData").unwrap();
+        (
+            state.current_uri.clone(),
+            xml_tag_text(&didl, "albumArtURI").unwrap(),
+        )
+    };
+    let http = reqwest::Client::new();
+    assert_fixture_audio(&http, &cover, b"artwork").await;
+    for method in [Method::HEAD, Method::GET] {
+        let response = http
+            .request(method.clone(), &url)
+            .header(header::RANGE, "bytes=2-5")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
+        assert_eq!(
+            response.bytes().await.unwrap(),
+            if method == Method::HEAD { "" } else { "2345" }
+        );
+    }
+}
+
+#[tokio::test]
 async fn track_over_64_mib_streams_with_ranges_and_preserves_cached_playback() {
     const CACHE_LIMIT: usize = 64 * 1024 * 1024;
     let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", CACHE_LIMIT, false).unwrap();
@@ -964,12 +1044,13 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
         track_duration: Some("0:00:15".into()),
         rel_time: "0:00:00".into(),
         volume: 25,
+        muted: true,
         ..Default::default()
     }));
     let (controller, _proxy, dev_id, mock_task, up_task) =
         setup_mock_controller(renderer_state.clone()).await;
 
-    controller
+    let initial = controller
         .execute_command(ServerCommand {
             command_id: 1,
             device_id: dev_id.clone(),
@@ -1003,6 +1084,17 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
 
     {
         let mut g = renderer_state.lock().unwrap();
+        assert!(matches!(
+            initial.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                volume: Some(25),
+                muted: Some(true),
+                ..
+            }]
+        ));
+        for action in ["GetVolume", "GetMute"] {
+            assert_eq!(g.calls.iter().filter(|(name, _)| name == action).count(), 1);
+        }
         g.rel_time = "0:00:06".into();
     }
     let _ = controller.poll_states().await;
@@ -1060,7 +1152,7 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
     assert_eq!(
         DlnaClient::new()
             .http()
-            .get(current_uri)
+            .get(&current_uri)
             .send()
             .await
             .unwrap()
@@ -1068,7 +1160,7 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
         StatusCode::OK
     );
 
-    // Resume transitions cleanly back to Playing
+    renderer_state.lock().unwrap().calls.clear();
     let resumed = controller
         .execute_command(ServerCommand {
             command_id: 3,
@@ -1081,10 +1173,111 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
         resumed[0],
         cast_core::NodeMessage::PlaybackStateUpdate {
             state: PlaybackState::Playing,
+            position_ms: 6_000,
+            queue_index: Some(0),
             ..
         }
     ));
 
+    let speaker = renderer_state.lock().unwrap();
+    assert_eq!(
+        speaker
+            .calls
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["SetAVTransportURI", "Play", "Seek"]
+    );
+    assert_eq!(speaker.rel_time, "0:00:06");
+    assert_eq!(speaker.current_uri, current_uri);
+    mock_task.abort();
+    up_task.abort();
+}
+
+#[tokio::test]
+async fn resume_handles_play_rejection_timeout_and_lost_media() {
+    for scenario in ["paused", "rejected", "timeout", "no_media", "stopped"] {
+        let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+        let (controller, _proxy, id, mock_task, up_task) =
+            setup_mock_controller(speaker.clone()).await;
+        fixture_command(&controller, &id, play_fixture_tracks(&["a", "b"])).await;
+        fixture_command(&controller, &id, CommandAction::Next).await;
+        fixture_command(&controller, &id, CommandAction::Seek { position_ms: 4000 }).await;
+        let pause = if scenario == "stopped" {
+            CommandAction::Stop
+        } else {
+            CommandAction::Pause
+        };
+        fixture_command(&controller, &id, pause).await;
+        if scenario == "no_media" {
+            let mut state = speaker.lock().unwrap();
+            state.transport_state = "NO_MEDIA_PRESENT".into();
+            state.rel_time = "0:00:00".into();
+        }
+        controller.poll_states().await;
+        let release = Arc::new(tokio::sync::Notify::new());
+        {
+            let mut state = speaker.lock().unwrap();
+            state.calls.clear();
+            state.reject_play_once = scenario == "rejected";
+            if scenario == "timeout" {
+                state.stall = Some(("Play", Arc::default(), release.clone()));
+            }
+        }
+        let report = controller
+            .execute_command(ServerCommand {
+                device_id: id,
+                action: CommandAction::Resume,
+                command_id: 2,
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(report.as_slice(), [NodeMessage::PlaybackStateUpdate {
+            position_ms, queue_index: Some(1), state: PlaybackState::Playing, ..
+        }] if *position_ms == if scenario == "stopped" { 0 } else { 4000 })
+        );
+        let state = speaker.lock().unwrap();
+        let actions: Vec<_> = state.calls.iter().map(|(name, _)| name.as_str()).collect();
+        match scenario {
+            "stopped" => assert_eq!(actions, ["SetAVTransportURI", "Play"]),
+            "paused" => assert_eq!(actions, ["Play"]),
+            "rejected" => assert_eq!(actions, ["Play", "SetAVTransportURI", "Play", "Seek"]),
+            _ => assert_eq!(actions, ["SetAVTransportURI", "Play", "Seek"]),
+        }
+        release.notify_one();
+        mock_task.abort();
+        up_task.abort();
+    }
+}
+
+#[tokio::test]
+async fn stalled_volume_does_not_block_play_or_discard_mute() {
+    let release = Arc::new(tokio::sync::Notify::new());
+    let speaker = Arc::new(Mutex::new(MockRendererState {
+        muted: true,
+        ..Default::default()
+    }));
+    let (controller, _proxy, id, mock_task, up_task) = setup_mock_controller(speaker.clone()).await;
+    speaker.lock().unwrap().stall = Some(("GetVolume", Arc::default(), release.clone()));
+    let result = controller
+        .execute_command(ServerCommand {
+            command_id: 1,
+            device_id: id,
+            action: play_fixture_tracks(&["t"]),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        result.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Playing,
+            volume: None,
+            muted: Some(true),
+            ..
+        }]
+    ));
+    release.notify_one();
     mock_task.abort();
     up_task.abort();
 }

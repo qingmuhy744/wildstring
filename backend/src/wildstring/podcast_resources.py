@@ -21,6 +21,19 @@ class ResourceSettings(BaseModel):
     retention_days: int = Field(ge=0, le=3650, strict=True)
 
 
+# Minimal container images may have no system MIME database.
+AUDIO_MIME_TYPES = {
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/opus",
+    ".flac": "audio/flac",
+    ".wav": "audio/wav",
+    ".webm": "audio/webm",
+}
+
+
 class ProtectionUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1, strict=True)
@@ -198,17 +211,9 @@ class PodcastResources:
             self.release_lease(lease)
             return None
         suffix = Path(filename or path.name).suffix.lower()
-        # Minimal container images may have no system MIME database.
-        media_type = {
-            ".mp3": "audio/mpeg",
-            ".m4a": "audio/mp4",
-            ".aac": "audio/aac",
-            ".ogg": "audio/ogg",
-            ".opus": "audio/opus",
-            ".flac": "audio/flac",
-            ".wav": "audio/wav",
-            ".webm": "audio/webm",
-        }.get(suffix, "application/octet-stream" if filename else "audio/mpeg")
+        media_type = AUDIO_MIME_TYPES.get(
+            suffix, "application/octet-stream" if filename else "audio/mpeg"
+        )
         try:
             return FileResponse(
                 path,

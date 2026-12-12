@@ -8,7 +8,9 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import anyio
@@ -20,6 +22,8 @@ from wildstring.auth import Auth, token_hash
 from wildstring.database import Database
 from wildstring.library.repository import LibraryRepository
 from wildstring.library.scope import library_context
+from wildstring.podcast_resources import AUDIO_MIME_TYPES
+from wildstring.podcasts import PodcastManager
 
 _FORMAT_TO_MIME = {
     "mp3": "audio/mpeg",
@@ -209,11 +213,13 @@ class CastHub:
         auth: Auth,
         repository: LibraryRepository,
         *,
+        podcast_manager: PodcastManager | None = None,
         events: AccountEventBroker | None = None,
     ):
         self.database = database
         self.auth = auth
         self.repository = repository
+        self.podcast_manager = podcast_manager
         self.events = events or AccountEventBroker()
         self._connections: dict[str, _NodeConnection] = {}
         # Start each hub in a random part of the JSON safe-integer range. Leaving
@@ -395,11 +401,40 @@ class CastHub:
         snap = await anyio.to_thread.run_sync(self.snapshot_for_user, user_id)
         self.events.publish(user_id, "cast.devices", snap)
 
+    def _resolve_episode(self, user_id: str, track_id: str) -> dict[str, Any]:
+        if self.podcast_manager is None:
+            raise HTTPException(404, "track_not_found")
+        try:
+            episode = self.podcast_manager.get_episode(
+                track_id.removeprefix("podcast_ep_"), user_id, include_local_path=True
+            )
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            raise HTTPException(404, "track_not_found") from exc
+        if not episode or not episode["audio_url"]:
+            raise HTTPException(404, "track_not_found")
+        path = episode["local_path"] or urlsplit(episode["audio_url"]).path
+        return {
+            "track_id": track_id,
+            "title": episode["title"],
+            "artist": episode["author"] or episode["podcast_title"],
+            "album": episode["podcast_title"],
+            "duration_ms": episode["duration_seconds"] * 1000,
+            "mime_type": AUDIO_MIME_TYPES.get(Path(path).suffix.lower(), "audio/mpeg"),
+            "cover_url": f"/api/v1/podcasts/{episode['podcast_id']}/cover"
+            if episode["cover_url"]
+            else None,
+        }
+
     def _resolve_queue_tracks(self, user_id: str, track_ids: list[str]) -> list[dict[str, Any]]:
         scoped_repo = self.repository.for_user(user_id)
         resolved: list[dict[str, Any]] = []
         with library_context(user_id, None):
             for track_id in track_ids:
+                if track_id.startswith("podcast_ep_"):
+                    resolved.append(self._resolve_episode(user_id, track_id))
+                    continue
                 track = scoped_repo.track(track_id)
                 if track is None:
                     raise HTTPException(404, "track_not_found")

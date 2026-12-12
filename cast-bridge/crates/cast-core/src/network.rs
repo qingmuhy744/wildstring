@@ -85,6 +85,8 @@ fn is_virtual_interface_name(name: &str) -> bool {
         "tailscale",
         "wg",
         "tun",
+        "utun",
+        "vpn",
         "tap",
         "zt",
         "cni",

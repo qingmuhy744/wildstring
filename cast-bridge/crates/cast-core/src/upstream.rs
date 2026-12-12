@@ -6,7 +6,7 @@ use reqwest::{header, Client, Method, Response, StatusCode};
 use url::Url;
 
 use crate::cache::{BoundedAudioCache, CacheLease};
-use crate::CastError;
+use crate::{CastError, QueueTrack};
 
 static RUSTLS_INIT: Once = Once::new();
 
@@ -50,6 +50,7 @@ impl WildStringClient {
             parsed.set_path(&format!("{trimmed}/"));
         }
         let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .user_agent(concat!("wildstring-cast/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -91,6 +92,15 @@ impl WildStringClient {
         format: Option<&str>,
         bitrate_kbps: Option<u32>,
     ) -> Result<Url, CastError> {
+        if let Some(episode_id) = track_id.strip_prefix("podcast_ep_") {
+            validate_path_id(episode_id)?;
+            return self
+                .base_url
+                .join(&format!(
+                    "api/v1/podcasts/episodes/{episode_id}/stream?proxy=1&cache=1"
+                ))
+                .map_err(|err| CastError::Config(format!("failed to build episode URL: {err}")));
+        }
         validate_path_id(track_id)?;
         let mut url = self
             .base_url
@@ -120,6 +130,31 @@ impl WildStringClient {
         url.query_pairs_mut()
             .append_pair("size", &size.clamp(64, 768).to_string());
         Ok(url)
+    }
+
+    pub fn queue_cover_url(&self, track: &QueueTrack, size: u16) -> Result<Option<Url>, CastError> {
+        let podcast = track.track_id.starts_with("podcast_ep_");
+        let Some(path) = track.cover_url.as_deref() else {
+            return if podcast {
+                Ok(None)
+            } else {
+                self.cover_url(&track.track_id, size).map(Some)
+            };
+        };
+        // Check raw segments before URL joining can normalize dot segments or backslashes.
+        let parts: Vec<_> = path.split('/').collect();
+        match parts.as_slice() {
+            ["", "api", "v1", "tracks", id, "cover"] if !podcast && *id == track.track_id => {
+                self.cover_url(id, size).map(Some)
+            }
+            ["", "api", "v1", "podcasts", id, "cover"] if podcast => {
+                validate_path_id(id)?;
+                self.base_url.join(&path[1..]).map(Some).map_err(|err| {
+                    CastError::Config(format!("failed to build podcast cover URL: {err}"))
+                })
+            }
+            _ => Err(CastError::Config("invalid queue cover path".into())),
+        }
     }
 
     pub async fn health_ready(&self) -> Result<(), CastError> {
@@ -200,11 +235,13 @@ impl WildStringClient {
 
     pub async fn fetch_cover(
         &self,
-        track_id: &str,
+        track: &QueueTrack,
         size: u16,
     ) -> Result<Option<(String, Bytes)>, CastError> {
         const MAX_COVER_BYTES: usize = 2 * 1024 * 1024;
-        let url = self.cover_url(track_id, size)?;
+        let Some(url) = self.queue_cover_url(track, size)? else {
+            return Ok(None);
+        };
         let resp = self
             .http
             .get(url)
@@ -251,11 +288,9 @@ pub(crate) fn stream_content_type(resp: &Response) -> String {
 
 fn validate_path_id(id: &str) -> Result<(), CastError> {
     if id.is_empty()
-        || id.contains('/')
-        || id.contains('\\')
-        || id.contains("..")
-        || id.contains('?')
-        || id.contains('#')
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
         return Err(CastError::Config(format!("invalid track id '{id}'")));
     }

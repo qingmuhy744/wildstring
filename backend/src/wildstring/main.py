@@ -119,7 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     podcast_identity_backfill = IdentityBackfill(podcasts, podcast_search)
     mcp = HTTPMCP(platform)
     mcp_oauth = MCPOAuth(database, auth, platform, server_settings)
-    cast_hub = CastHub(database, auth, repository)
+    cast_hub = CastHub(database, auth, repository, podcast_manager=podcasts)
     auth.on_sessions_changed = cast_hub.events.sessions_changed
 
     @asynccontextmanager
