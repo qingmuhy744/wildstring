@@ -4,13 +4,18 @@
 
 ## [未发布]
 
-## [0.9.0-alpha.12]
+## [0.9.0-alpha.13]
 
 - **音乐投放（PR #275 / #278）** · 在 Web 或 Android 设置中配对个人 Cast Bridge，即可从「播放输出」切换本机与 DLNA／AirPlay 2 音箱，控制播放、进度和远程音量。Android 还可直连局域网 DLNA 音箱。纯 Rust 投放核随源码提供，含 OpenWrt 启动脚本和说明，静态安装包与独立 Docker 镜像仍待 [Phase 5](docs/plans/cast-bridge.md)。
 - **富元数据第一阶段（PR #279 / #280 及后续修复）** · Web 与 Android 的「曲目资料」展示目录编号、简介和分角色署名。可按标签、流派、厂牌筛选播放，或从署名查看对应角色的作品。关键词搜索覆盖已有标签，HTTP 与 MCP 检索及智能歌单规则同步扩展。修复跨库同名人物跳转、Web 清空搜索时丢失筛选条件和 Android 切换歌单编辑模式时丢失规则的问题。
 - **MCP 与书目整理（PR #276 / #282–#293 / #295）** · 改善并发调用，精简草案返回，新增 [MCP 工具准入规范](docs/architecture/mcp-design.md)，支持 `list_metadata_values`、批量共享字段 `shared_overrides` 和 `create_draft` 幂等重试。单书及批量整理隐藏本地路径，审批时复核当前书库权限。
 - **Android 草案通知（PR #277 / #283 / #285）** · 可在通知中心查看已处理变更摘要，确认后撤销单条可撤销草案。撤销后刷新受影响的曲库、歌单、歌词和封面。复杂编辑与批量撤回仍在 Web 操作。
 - **播放稳定性与代码扫描（PR #281–#293 / #295）** · 修复投放交接时重复曲目错位、过期快照恢复离线音箱、清空队列后旧状态重新出现等问题。加固 AirPlay 2 起播与 DLNA 缓存、直连控制，隔离 Android 系统媒体控制与本地有声书播放。恢复 Web 浅色侧栏对比度和下拉箭头，清理 Python、Kotlin 的 CodeQL 告警。
+- **Android 投放、播客测试与缓存清理（PR #297）** · 修复 `CastSessionPlayer` 在 Media3 进入 `STATE_IDLE` 时仍报告 `isLoading` 导致的崩溃。`PodcastPresentationTest` 改用 `CountDownLatch` 控制文章响应时机。`ClientCache`、`OfflineDownloads`、`Repository` 与测试夹具统一使用 `deleteCacheTree()`，容忍并发清理时目录消失，且不跟随目录符号链接。
+
+## [0.9.0-alpha.12]
+
+- 已创建标签 `v0.9.0-alpha.12`。[Release #48925953147](https://github.com/qingmuhy744/wildstring/actions/runs/48925953147) 暴露了 `CastSessionPlayer` 崩溃、`PodcastPresentationTest` 时序竞态、`ClientCache.prune()` 并发清理异常及 `emulator (0)` 关机超时，未发布安装包或镜像。本批变更由 [0.9.0-alpha.13](docs/releases/v0.9.0-alpha.13.md) 承接。
 
 ## [0.9.0-alpha.11]
 
