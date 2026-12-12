@@ -89,7 +89,7 @@ export type PodcastStartIntent =
 
 export type AutoAdvanceResolution =
   | { valid: true; entries: { id: number; track: Track }[]; index: number }
-  | { valid: false; hasNext: boolean; retry: () => Promise<boolean> };
+  | { valid: false; hasNext: boolean; retry: () => Promise<boolean>; isOwned?: () => boolean };
 
 export interface StartOptions {
   intent?: PodcastStartIntent;
@@ -99,6 +99,8 @@ export interface StartOptions {
   skipCompleted?: boolean;
   onAutoAdvanceCompleted?: () => Promise<boolean>;
   resolveAutoAdvance?: () => AutoAdvanceResolution;
+  requireLiveQueueEntry?: boolean;
+  onStartTokens?: (intent: number, selection: number) => void;
 }
 
 export function usePlayer(userId: string) {
@@ -732,6 +734,8 @@ export function usePlayer(userId: string) {
     permissionBlocked.current = false;
     heartRequest.current?.abort();
     const intent = cancelPodcastIntent();
+    const startSelection = ++mediaSelection.current;
+    options?.onStartTokens?.(intent, startSelection);
     const nextEntries = entries ?? createQueueEntries(tracks);
     const applyQueueState = (
       casting: boolean,
@@ -752,7 +756,6 @@ export function usePlayer(userId: string) {
     };
     const id = episodeId(track.id);
     if (!id || !autoplay) {
-      mediaSelection.current += 1;
       const preserveActivePodcast = !!id && !!podcastProgress.current?.isActive(id);
       if (!preserveActivePodcast) {
         checkpointPodcast(audio.current?.ended ? 'ended' : 'stop', true);
@@ -766,14 +769,23 @@ export function usePlayer(userId: string) {
     }
     const startIntent: PodcastStartIntent =
       options?.intent ?? (automatic ? 'auto_advance' : 'user_select');
+    const targetEntry = nextEntries[target];
+    const liveResolver =
+      options?.resolveAutoAdvance ??
+      ((options?.requireLiveQueueEntry ||
+        (tracks === queue && !automatic && startIntent === 'user_select')) &&
+      targetEntry
+        ? createLiveQueueTargetResolver(targetEntry)
+        : undefined);
     return (async (): Promise<boolean> => {
       const store = podcastProgress.current;
       if (!store || !id) return false;
       const startOutput = castOutput.current;
-      const startSelection = mediaSelection.current;
       const isCast = !!startOutput;
       const isCurrent = () =>
-        intent === podcastIntent.current && castOutput.current === startOutput;
+        intent === podcastIntent.current &&
+        startSelection === mediaSelection.current &&
+        castOutput.current === startOutput;
       const canCommit = () =>
         startSelection === mediaSelection.current && castOutput.current === startOutput;
       if (!isCast && (!audio.current?.paused || audio.current?.ended)) {
@@ -792,8 +804,8 @@ export function usePlayer(userId: string) {
         if (!isCurrent()) return false;
         let activeEntries = nextEntries;
         let activeTarget = target;
-        if (options?.resolveAutoAdvance) {
-          const live = options.resolveAutoAdvance();
+        if (liveResolver) {
+          const live = liveResolver();
           if (!live.valid) return await live.retry();
           activeEntries = live.entries;
           activeTarget = live.index;
@@ -873,8 +885,8 @@ export function usePlayer(userId: string) {
           (startIntent === 'device_handoff' || startIntent === 'active_resume') &&
           (sameSession || !online);
         if (!isCurrent()) return false;
-        if (options?.resolveAutoAdvance) {
-          const live = options.resolveAutoAdvance();
+        if (liveResolver) {
+          const live = liveResolver();
           if (!live.valid) return await live.retry();
           activeEntries = live.entries;
           activeTarget = live.index;
@@ -911,13 +923,12 @@ export function usePlayer(userId: string) {
             },
             isCurrent,
             canCommit,
-            options?.resolveAutoAdvance,
+            liveResolver,
           );
         }
         if (!isCurrent()) return false;
         setError('');
         setPodcastProgressMessage('');
-        mediaSelection.current += 1;
         const session = store.begin(
           id,
           remote,
@@ -966,9 +977,14 @@ export function usePlayer(userId: string) {
     fallback: () => number,
   ) {
     const startOutput = castOutput.current;
-    const startSelection = mediaSelection.current;
+    const startSelection = ++mediaSelection.current;
     const { remote, local, online } = await store.inspect(id, true, signal);
-    if (intent !== podcastIntent.current || castOutput.current !== startOutput) return;
+    if (
+      intent !== podcastIntent.current ||
+      startSelection !== mediaSelection.current ||
+      castOutput.current !== startOutput
+    )
+      return;
     const same = !!local && remote.session_id === local.session_id;
     if (
       explicit === null &&
@@ -989,7 +1005,7 @@ export function usePlayer(userId: string) {
     const canCommit = () =>
       startOutput
         ? startSelection === mediaSelection.current && castOutput.current === startOutput
-        : intent === podcastIntent.current;
+        : intent === podcastIntent.current && startSelection === mediaSelection.current;
     return {
       target,
       canCommit,
@@ -1287,6 +1303,46 @@ export function usePlayer(userId: string) {
     return byId >= 0 ? byId : list.findIndex((entry) => entry.track.id === candidate.track.id);
   }
 
+  function createLiveQueueTargetResolver(
+    candidate: { id: number; track: Track },
+    exclude?: { entryId?: number; trackId?: string },
+  ): () => AutoAdvanceResolution {
+    const wasRemoteAlive = isRemotePodcastEntryAlive(candidate.track);
+    return (): AutoAdvanceResolution => {
+      const { queueEntries: latestEntries } = accessQueue.current;
+      const excludeStillById =
+        exclude?.entryId !== undefined &&
+        latestEntries.some((entry) => entry.id === exclude.entryId);
+      const candidateStillById = latestEntries.some((entry) => entry.id === candidate.id);
+      const isCandidate = (entry: { id: number; track: Track }) =>
+        candidateStillById ? entry.id === candidate.id : entry.track.id === candidate.track.id;
+      const filtered = latestEntries.filter((entry) => {
+        if (exclude) {
+          if (
+            excludeStillById ? entry.id === exclude.entryId : entry.track.id === exclude.trackId
+          ) {
+            return false;
+          }
+        }
+        if (isCandidate(entry) && !wasRemoteAlive) return true;
+        return isRemotePodcastEntryAlive(entry.track);
+      });
+      const resolvedIdx = filtered.findIndex(isCandidate);
+      if (resolvedIdx < 0) {
+        return {
+          valid: false,
+          hasNext: false,
+          retry: async () => false,
+        };
+      }
+      return {
+        valid: true,
+        entries: filtered,
+        index: resolvedIdx,
+      };
+    };
+  }
+
   function runAutoAdvanceContinuation(
     compute: (skipped: Set<string>) => {
       entries: { id: number; track: Track }[];
@@ -1295,6 +1351,14 @@ export function usePlayer(userId: string) {
     onEmpty: () => void,
   ): Promise<boolean> {
     const skipped = new Set<string>();
+    let chainIntent = podcastIntent.current;
+    let chainSelection = mediaSelection.current;
+    const isChainOwned = () =>
+      podcastIntent.current === chainIntent && mediaSelection.current === chainSelection;
+    const recordChain = (intent: number, selection: number) => {
+      chainIntent = intent;
+      chainSelection = selection;
+    };
     const advance = async (): Promise<boolean> => {
       const { entries, eligibleAfter } = compute(skipped);
       const candidate = eligibleAfter[0];
@@ -1313,20 +1377,29 @@ export function usePlayer(userId: string) {
       return !!(await start(tracks, candidateIdx, undefined, true, true, false, null, {
         intent: 'auto_advance',
         queueEntries: entries,
+        onStartTokens: recordChain,
         onAutoAdvanceCompleted: async () => {
           skipped.add(candidate.track.id);
           return advance();
         },
         resolveAutoAdvance: (): AutoAdvanceResolution => {
           const latest = compute(skipped);
-          if (findQueueEntryIndex(latest.eligibleAfter, candidate) < 0) {
+          const first = latest.eligibleAfter[0];
+          const candidateStillById = latest.entries.some((entry) => entry.id === candidate.id);
+          const isFirstCandidate =
+            !!first &&
+            (candidateStillById
+              ? first.id === candidate.id
+              : first.track.id === candidate.track.id);
+          if (!isFirstCandidate) {
             return {
               valid: false,
               hasNext: latest.eligibleAfter.length > 0,
               retry: () => advance(),
+              isOwned: isChainOwned,
             };
           }
-          const resolvedIdx = findQueueEntryIndex(latest.entries, candidate);
+          const resolvedIdx = findQueueEntryIndex(latest.entries, first);
           return {
             valid: true,
             entries: latest.entries,
@@ -1363,6 +1436,7 @@ export function usePlayer(userId: string) {
           if (liveIndex > 0) {
             start(liveQueue, liveIndex - 1, undefined, true, automatic, false, null, {
               queueEntries: liveEntries,
+              requireLiveQueueEntry: !automatic,
             });
           }
           return;
@@ -1371,6 +1445,7 @@ export function usePlayer(userId: string) {
           if (liveIndex + 1 < liveQueue.length) {
             start(liveQueue, liveIndex + 1, undefined, true, false, false, null, {
               queueEntries: liveEntries,
+              requireLiveQueueEntry: true,
             });
           }
           return;
@@ -1412,8 +1487,16 @@ export function usePlayer(userId: string) {
         const withoutEntries = liveEntries.filter((_, position) => position !== liveIndex);
         const without = withoutEntries.map((entry) => entry.track);
         const at = without.findIndex((track) => track.id === later[0].id);
-        start(without, at < 0 ? 0 : at, undefined, true, false, false, null, {
+        const targetPos = at < 0 ? 0 : at;
+        const targetEntry = withoutEntries[targetPos];
+        start(without, targetPos, undefined, true, false, false, null, {
           queueEntries: withoutEntries,
+          resolveAutoAdvance: targetEntry
+            ? createLiveQueueTargetResolver(targetEntry, {
+                entryId: liveEntries[liveIndex]?.id,
+                trackId: liveCurrent.id,
+              })
+            : undefined,
         });
         return;
       }
@@ -1427,6 +1510,14 @@ export function usePlayer(userId: string) {
             : preference;
         const skipped = new Set(dismissedEpisodes.current);
         let dropped = false;
+        let chainIntent = podcastIntent.current;
+        let chainSelection = mediaSelection.current;
+        const isChainOwned = () =>
+          podcastIntent.current === chainIntent && mediaSelection.current === chainSelection;
+        const recordChain = (intent: number, selection: number) => {
+          chainIntent = intent;
+          chainSelection = selection;
+        };
         const advanceFrom = async (fromTrackId: string): Promise<boolean> => {
           const upcoming = adjacentPodcastEpisode(
             fromTrackId,
@@ -1463,6 +1554,7 @@ export function usePlayer(userId: string) {
             intent: automatic ? 'auto_advance' : 'user_select',
             queueEntries: candidateEntries,
             skipCompleted: effectivePreference.skipCompleted !== false,
+            onStartTokens: automatic && direction > 0 ? recordChain : undefined,
             onAutoAdvanceCompleted:
               automatic && direction > 0
                 ? async () => {
@@ -1486,6 +1578,7 @@ export function usePlayer(userId: string) {
                           { listOrder: activeTrack.podcast_list_order },
                         ),
                         retry: () => advanceFrom(upcoming.id),
+                        isOwned: isChainOwned,
                       };
                     }
                     return { valid: true, entries: candidateEntries, index: 0 };
@@ -1557,6 +1650,7 @@ export function usePlayer(userId: string) {
         liveQueue === queue ? heart : null,
         {
           queueEntries: liveEntries,
+          requireLiveQueueEntry: !automatic && !!liveEntries[target]?.track.podcast_id,
         },
       );
     } else if (
@@ -1893,6 +1987,7 @@ export function usePlayer(userId: string) {
     cancelPodcastIntent,
     isPodcastIntentCurrent: (intent: number) => intent === podcastIntent.current,
     currentMediaSelection: () => mediaSelection.current,
+    advanceMediaSelection: () => ++mediaSelection.current,
     isMediaSelectionCurrent: (selection: number) => selection === mediaSelection.current,
     isPreparingCastResume: () => !!podcastRead.current,
     async prepareCastResume(track: Track, seconds: number, explicit: number | null) {
@@ -1918,7 +2013,10 @@ export function usePlayer(userId: string) {
           return;
         return {
           ...prepared,
-          isCurrent: () => intent === podcastIntent.current && castOutput.current === startOutput,
+          isCurrent: () =>
+            intent === podcastIntent.current &&
+            castOutput.current === startOutput &&
+            prepared.canCommit(),
         };
       } catch (reason) {
         if (
@@ -1931,7 +2029,6 @@ export function usePlayer(userId: string) {
       }
     },
     leaveCastPodcast() {
-      mediaSelection.current += 1;
       castingEpisode.current = false;
       podcastProgress.current?.leave();
     },
@@ -2130,11 +2227,15 @@ export function usePlayer(userId: string) {
       ),
     playPodcastEpisode,
     playPodcastQueue: async (episodeId?: string) => {
+      if (remoteQueue.current.loaded && !remoteQueue.current.items.length) return;
+      const intent = cancelPodcastIntent();
+      const selection = ++mediaSelection.current;
       try {
         await ensureRemoteQueue();
       } catch {
         setPodcastSync('error');
       }
+      if (intent !== podcastIntent.current || selection !== mediaSelection.current) return;
       const items = remoteQueue.current.items;
       if (!items.length) return;
       const startAt = (tracks: Track[]) => {
@@ -2142,21 +2243,57 @@ export function usePlayer(userId: string) {
         const found = tracks.findIndex((track) => track.id === `podcast_ep_${episodeId}`);
         return found < 0 ? 0 : found;
       };
-      const known = audibleFromItems(items, []);
-      if (known.length === items.length) {
-        void start(known, startAt(known), undefined, true, false, false, null, {
+      const startLiveQueue = (tracks: Track[]) => {
+        const target = startAt(tracks);
+        const initialEntries = createQueueEntries(tracks);
+        const targetEntry = initialEntries[target];
+        void start(tracks, target, undefined, true, false, false, null, {
           podcastLine: 'queue',
           intent: 'user_select',
+          queueEntries: initialEntries,
+          resolveAutoAdvance: targetEntry
+            ? (): AutoAdvanceResolution => {
+                if (!isRemotePodcastEntryAlive(targetEntry.track)) {
+                  return {
+                    valid: false,
+                    hasNext: false,
+                    retry: async () => false,
+                  };
+                }
+                const liveEntries = initialEntries.filter((entry) =>
+                  isRemotePodcastEntryAlive(entry.track),
+                );
+                const liveIdx = findQueueEntryIndex(liveEntries, targetEntry);
+                if (liveIdx < 0) {
+                  return {
+                    valid: false,
+                    hasNext: false,
+                    retry: async () => false,
+                  };
+                }
+                return {
+                  valid: true,
+                  entries: liveEntries,
+                  index: liveIdx,
+                };
+              }
+            : undefined,
         });
+      };
+      const known = audibleFromItems(items, []);
+      if (known.length === items.length) {
+        startLiveQueue(known);
         return;
       }
       try {
         const tracks = await resolveQueuedTracks(items);
-        if (!tracks.length) return;
-        void start(tracks, startAt(tracks), undefined, true, false, false, null, {
-          podcastLine: 'queue',
-          intent: 'user_select',
-        });
+        if (
+          intent !== podcastIntent.current ||
+          selection !== mediaSelection.current ||
+          !tracks.length
+        )
+          return;
+        startLiveQueue(tracks);
       } catch {
         setPodcastSync('error');
       }
