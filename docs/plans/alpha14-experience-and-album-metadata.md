@@ -16,6 +16,12 @@
 - [书架](../../contracts/bookshelf.md)按语义块识别标题分组，逆序求首个可读目标和末个正文完读点，保留原始 spine 与块索引、图片封面、卷首语和续段。
 - 阶段 2。Web 与 Android 按 [DESIGN](../../DESIGN.md) §5.3、§5.5 实现紧凑专辑头部、折叠简介、目录跳转及前后章导航，恢复历史进度仍认原锚点。Web 专辑编辑单独比对简介版本与保存结果，冲突保留草稿，隔离进度和歌词更新。Android 收紧索引与书架工具栏，调整阅读区和章节底栏，引入可打断的共享播放器转场、Cover 氛围与静态回退。
 
+### 补充确认的投放与 Android 体验
+
+- 阶段 1B 按[投放桥契约](../../contracts/cast-bridge.md)让 CastHub 与 Rust Bridge 识别 `podcast_ep_<episode_id>`，按节点所属账号读取单集流和节目封面。覆盖已保存音频、代理缓存和 Range。阶段 2 由 Web 和 Android 接入播客投屏，保留队列位置和续播进度。
+- Rust Bridge 与 Android 直连 DLNA 在原有探针外增加 `upnp:rootdevice` 和 `ssdp:all`，按服务类型前缀兼容 AVTransport、RenderingControl 的不同版本，忽略无传输服务的设备。起播读回真实音量与静音状态。小爱 S12 暂停后报告 STOPPED 时保留位置，恢复时快速重装当前流并定位，直接 Play 失败或超时也走此路径。阶段 2 Android 直连发现与拉流地址选择避开 VPN 网卡，旧服务端 `GET /api/v1/cast/devices` 返回 404 时仍可直连和本机播放。
+- 阶段 2 Android 统一音乐「专辑 / 歌曲 / 艺人」顶部工具栏与左缘，专辑排序左对齐。去掉曲目行右侧静态 `GraphicEq` 和错位左竖条，保留左侧动态波形和底色。字母条取消水波纹，增加棘轮触感与高斯波浪微浮，参数见 [DESIGN §5.3](../../DESIGN.md#53-narrow-screens--native-clients)。在 390dp 宽度检查 AI 助手顶栏，避免操作挤压。离线保存页重排为三个卡片区域。
+
 ### MCP 准入评审
 
 按 [§4](../architecture/mcp-design.md) 和[平台契约](../../contracts/agent-platform.md)评审。原流程读取一张专辑再创建、应用 metadata_batch 共三次，需提交每曲版本，仍只能写出多份歌曲说明，无法单独撤销简介。新流程 get_album_tracks → create_draft(album_metadata) → apply_draft 同为三次，自动应用时两次。独立版本、差异、撤销快照决定单独 kind，沿用工具、幂等键与授权策略，不扩 Prompt 或 Resource。单个简介一次索引读取，默认摘要与成员数无关，详情按需展开，曲目沿用分页。
@@ -43,6 +49,7 @@
 | 范围 | 断言与入口 |
 | --- | --- |
 | 阶段 1 | make check 与 pytest -n 6。backend/tests 下 test_combined_feature_migrations 更新版本断言，test_album_management、test_library、test_rich_metadata、test_music_sidecar 检查隔离、聚合、迁移与往返，test_agent_application、test_mcp_music、test_mcp_bridge、test_mcp_http 覆盖授权与草案，test_bookshelf 覆盖分组、锚点与完读。 |
+| 阶段 1B | make check、pytest -n 6（test_cast_hub、test_podcasts、test_storage_resources 等）、cargo test --manifest-path cast-bridge/Cargo.toml --workspace。覆盖节点权限与媒体请求、同源路径、发现与服务版本、初始音量及暂停恢复。阶段 2 再验 cast-output.spec.ts、Android 投放与网络测试、S12 实机。 |
 | Web | frontend/web/tests/bookshelf.spec.ts:1425-1426 将点击第一卷后仍见卷标题改为实际正文目标，manual-edit-conflict.spec.ts 更新专辑冲突核对。make test-affected，桌面与窄窗浅深主题、手机兜底、长文本及全部边界状态，播放、切页、返回和逐帧采样。 |
 | Android | JVM BookshelfCatalogTest、AndroidLayoutTest、CatalogWindowTest 核对分组、排版与窗口。设备 CatalogBrowseLayoutTest、CatalogToolbarLayoutTest、CatalogInputGestureTest、ContinuousCatalogTest、PadLayoutTest、BookshelfRealBackendTest、BookReaderPanelMotionTest 核对滚动、对齐、阅读与返回。Phone 和 Pad 逐图检查，MotionAssertions 先证旧实现失败，再验连续、落位静止与减少动态效果。 |
 | 集成 | 两端完成后 make ci、make android-ci，按范围 make test-native-plugin 与隔离容器 make docker-up docker-smoke。设备与发布门禁另记。 |
