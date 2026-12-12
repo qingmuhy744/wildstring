@@ -122,17 +122,19 @@ class DirectDlnaController(
     }
 
     suspend fun next(device: DlnaDevice, sourceFactory: TrackSourceFactory? = null): CastPlaybackState =
-        userCommand(device, replacesPlayback = true) { generation ->
+        userCommand(device, replacesPlayback = false) {
             val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
             val nextIndex = currentIndex + 1
             if (nextIndex >= queue.size) throw IOException("Already at end of queue")
+            val generation = mutex.withLock { ++supersededGeneration }
             loadAndPlay(device, queue, nextIndex, 0L, factory, generation)
         }
 
     suspend fun previous(device: DlnaDevice, sourceFactory: TrackSourceFactory? = null): CastPlaybackState =
-        userCommand(device, replacesPlayback = true) { generation ->
+        userCommand(device, replacesPlayback = false) {
             val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
             if (currentIndex <= 0) throw IOException("Already at start of queue")
+            val generation = mutex.withLock { ++supersededGeneration }
             loadAndPlay(device, queue, currentIndex - 1, 0L, factory, generation)
         }
 

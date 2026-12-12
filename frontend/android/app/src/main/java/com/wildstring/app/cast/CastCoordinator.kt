@@ -47,6 +47,7 @@ private data class TargetStateRecord(
     val revision: Long,
     val state: CastPlaybackState,
     val awaitingConfirmation: Boolean,
+    val before: CastPlaybackState? = null,
 )
 
 private fun CastPlaybackState.matchesCommitted(id: String?, index: Int?, requirePlaying: Boolean) =
@@ -148,6 +149,11 @@ private fun String?.playbackInstant(): Instant? = this?.let { runCatching { Inst
 private fun CastPlaybackState.hasPlaybackChangeFrom(before: CastPlaybackState?) =
     before == null || trackId != before.trackId || queueIndex != before.queueIndex ||
         state != before.state || positionMs != before.positionMs
+
+private fun CastPlaybackState?.confirmsCommitted(expected: CastPlaybackState, before: CastPlaybackState?) =
+    this != null && matchesCommitted(expected.trackId, expected.queueIndex, requirePlaying = true) &&
+        (hasPlaybackChangeFrom(before) ||
+            (before?.updatedAt != null && updatedAt != null && updatedAt != before.updatedAt))
 
 private fun CastUiState.withActivePlayback(
     playback: CastPlaybackState?,
@@ -610,7 +616,9 @@ class CastCoordinator(
             muted = lastState?.muted,
             error = mutable.value.errorCode.takeIf { seekFailed },
         )
-        latestTargetStates[target.targetKey] = TargetStateRecord(++stateRevision, committed, awaitingConfirmation = reported == null)
+        latestTargetStates[target.targetKey] = TargetStateRecord(
+            ++stateRevision, committed, awaitingConfirmation = reported == null, before = before,
+        )
         mutable.update { current ->
             current.copy(
                 activeState = reported ?: if (seekFailed) committed else current.activeState,
@@ -885,27 +893,29 @@ class CastCoordinator(
     }
 
     internal fun applyBridgeSnapshot(snapshot: CastSnapshot, startStateRevision: Long? = null) {
-        // A device-list event supersedes outstanding REST reads, but can predate a play_queue ACK.
-        if (startStateRevision == null) snapshotEpoch++
-        val activeKey = mutable.value.activeTarget?.targetKey
+        val activeKey = (mutable.value.activeTarget as? ActiveCastTarget.Bridge)?.targetKey
+        val available = snapshot.devices.firstOrNull { it.targetId == activeKey }?.takeIf { device ->
+            snapshot.nodes.any { it.id == device.nodeId && it.online }
+        }
         val states = snapshot.states.toMutableMap()
-        var postClearSnapshot = startStateRevision != null
-        for (key in snapshot.states.keys + snapshot.devices.map { it.targetId }) {
-            val record = latestTargetStates[key] ?: continue
-            val mayPrecedeCommand = if (startStateRevision == null) {
-                key == activeKey && record.awaitingConfirmation
-            } else record.revision > startStateRevision
-            val expected = record.state
-            val confirms = record.awaitingConfirmation &&
-                states[key]?.matchesCommitted(expected.trackId, expected.queueIndex, expected.error != null) == true
-            if (mayPrecedeCommand && !confirms) {
-                states[key] = expected
-                // An overlaid report still follows SSE freshness rules after Clear.
-                if (key == activeKey) postClearSnapshot = false
+        if (startStateRevision != null) {
+            // Only reports and commands committed after this REST read started take precedence.
+            latestTargetStates.entries.removeAll { it.value.revision <= startStateRevision }
+            for ((key, record) in latestTargetStates) {
+                if (record.state.nodeId != DirectDlnaController.LOCAL_NODE_ID) states[key] = record.state
+            }
+        } else {
+            val record = latestTargetStates[activeKey]
+            if (available != null && record?.awaitingConfirmation == true &&
+                !states[activeKey].confirmsCommitted(record.state, record.before)) {
+                // An unconfirmed device event must leave a post-ACK REST read in flight.
+                states[available.targetId] = record.state
             } else {
-                latestTargetStates.remove(key)
+                snapshotEpoch++
+                latestTargetStates.clear()
             }
         }
+        val postClearSnapshot = startStateRevision != null && activeKey !in latestTargetStates
         mutable.update { cur ->
             val updated = cur.copy(
                 nodes = snapshot.nodes,
@@ -914,14 +924,13 @@ class CastCoordinator(
                 states = cur.states.filterValues { it.nodeId == DirectDlnaController.LOCAL_NODE_ID } + states,
                 loaded = true,
             )
-            val active = cur.activeTarget as? ActiveCastTarget.Bridge ?: return@update updated
-            val stillListed = snapshot.devices.firstOrNull { it.targetId == active.targetKey }
-            if (stillListed == null || snapshot.nodes.none { it.id == active.device.nodeId && it.online }) {
+            if (cur.activeTarget !is ActiveCastTarget.Bridge) return@update updated
+            if (available == null) {
                 return@update updated.copy(activeState = null, error = null, errorCode = "device_offline")
             }
             val online = if (cur.errorCode == "device_offline") updated.copy(error = null, errorCode = null) else updated
-            online.copy(activeTarget = ActiveCastTarget.Bridge(stillListed))
-                .withActivePlayback(states[active.targetKey], postClearSnapshot = postClearSnapshot)
+            online.copy(activeTarget = ActiveCastTarget.Bridge(available))
+                .withActivePlayback(states[available.targetId], postClearSnapshot = postClearSnapshot)
         }
     }
 

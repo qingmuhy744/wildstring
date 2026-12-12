@@ -499,6 +499,84 @@ class ClientAuditNetworkTest {
         }
     }
 
+    @Test fun preAckRestCannotRestoreSameTrackAfterFailedSeek() =
+        sameTrackHandoff(seekFailed = true, refreshBeforeAck = true)
+
+    @Test fun preAckRestCannotRestoreStoppedTrackAfterSuccessfulHandoff() =
+        sameTrackHandoff(seekFailed = false, refreshBeforeAck = true)
+
+    @Test fun stalePlayingEventKeepsFailedSeekAndAllowsPostAckRest() =
+        sameTrackHandoff(seekFailed = true, refreshBeforeAck = false)
+
+    @Test fun staleStoppedEventKeepsSuccessfulHandoffAndAllowsPostAckRest() =
+        sameTrackHandoff(seekFailed = false, refreshBeforeAck = false)
+
+    private fun sameTrackHandoff(seekFailed: Boolean, refreshBeforeAck: Boolean) = Fixture().use { fixture ->
+        runBlocking {
+            val b = device.copy(targetId = "node:b", id = "b")
+            val track = Track("a", "A", emptyList(), null, 200_000)
+            val before = remote.copy(
+                targetId = b.targetId, deviceId = b.id, trackId = track.id, queueIndex = 0,
+                state = if (seekFailed) "playing" else "stopped", positionMs = if (seekFailed) 63_000 else 0,
+                updatedAt = "2026-12-12T01:00:00Z",
+            )
+            fun snapshot(state: CastPlaybackState) =
+                CastSnapshot(listOf(node), listOf(device, b), mapOf(b.targetId to state))
+            val fresh = before.copy(state = "paused", positionMs = 12_000)
+            val requested = Channel<Unit>(1)
+            val release = Semaphore(0)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> {
+                        requested.trySend(Unit)
+                        check(release.tryAcquire(5, TimeUnit.SECONDS))
+                        json(fixture.gson.toJson(snapshot(if (refreshBeforeAck) before else fresh)))
+                    }
+                    "/api/v1/cast/commands" -> {
+                        val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        if (seekFailed && command.deviceId == b.id && command.action == "play_queue") {
+                            json("""{"detail":"dlna_initial_seek_failed"}""").setResponseCode(502)
+                        } else json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.applyBridgeSnapshot(snapshot(before))
+                cast.selectBridgeDevice(device, listOf(track), 0, 97_000).join()
+                suspend fun handoff() = cast.selectBridgeDevice(b, listOf(track), 0, 0).join()
+                if (!refreshBeforeAck) handoff()
+                val refresh = launch { cast.refreshBridge() }
+                withTimeout(5_000) { requested.receive() }
+                if (refreshBeforeAck) handoff()
+                val committed = requireNotNull(cast.state.value.recoveryState)
+                assertEquals(b.targetId, committed.targetId)
+                assertEquals(if (seekFailed) 0L else 97_000L, committed.positionMs)
+                if (!refreshBeforeAck) {
+                    cast.applyBridgeSnapshot(snapshot(before))
+                    assertEquals(committed, cast.state.value.activeState)
+                    // A changed paused report cannot confirm play_queue, but the post-ACK read is authoritative.
+                    cast.applyBridgeSnapshot(snapshot(fresh))
+                    assertEquals(committed, cast.state.value.activeState)
+                    assertEquals(committed, cast.state.value.recoveryState)
+                }
+                release.release()
+                refresh.join()
+                val expected = if (refreshBeforeAck) committed else fresh
+                assertEquals(expected, cast.state.value.states[b.targetId])
+                assertEquals(expected, cast.state.value.activeState)
+                assertEquals(expected, cast.state.value.recoveryState)
+                var restored: Long? = null
+                cast.selectLocal { _, position -> restored = position }.join()
+                assertEquals(expected.positionMs, restored)
+            } finally {
+                release.release()
+                cast.close()
+            }
+        }
+    }
+
     @Test fun delayedDeviceEventCannotRestoreThePreviousDuplicateAfterSeekTimeout() =
         duplicateHandoffAfterSeekTimeout(refreshAfterAck = false)
 
