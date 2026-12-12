@@ -170,7 +170,8 @@ class PodcastProgress @Inject constructor(
         }
     }
     fun leave() { active = null; activeConflicted = false; mutableConflict.value = false }
-    fun owns(id: String) = active?.let { it.first == repository.session.cacheScope() && it.second == id } == true
+    internal fun sessionId(id: String) = active?.takeIf { it.first == repository.session.cacheScope() && it.second == id }?.third
+    fun owns(id: String) = sessionId(id) != null
     fun deviceId() = device
     suspend fun recordManualProgress(id: String, progress: EpisodeProgress, completed: Boolean) {
         mutablePositions.value = mutablePositions.value + (id to progress)

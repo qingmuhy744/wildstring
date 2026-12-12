@@ -1,6 +1,9 @@
 package com.wildstring.app
 
+import android.os.Build
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.*
+import com.wildstring.app.ui.CoverPhase
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -19,10 +22,12 @@ class RecommendationExperienceTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private class Fixture(val canAddPodcasts: Boolean = true, val profile: String = "owner", val directoryCount: Int = 1) : java.io.Closeable {
         val server = MockWebServer(); val requests = ConcurrentLinkedQueue<Pair<String, String>>()
-        val track = """{"id":"local-a","title":"真实本库歌曲","artists":["合成艺人"],"album":"合成专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
+        val track = """{"id":"local-a","library_id":"mountain","title":"真实本库歌曲","artists":["合成艺人"],"album":"合成专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
         val concert = """{"id":"local-b","title":"真实本库歌曲","artists":["合成艺人"],"album":"现场专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
         @Volatile var dailyBusy = false
-        private var album = Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a", "2024-06", "山野唱片",
+        @Volatile var libraries: String? = null
+        @Volatile var dailyOffline = false
+        @Volatile var album = Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a", "2024-06", "山野唱片",
             listOf("民谣"), "黄昏时分，乐手们在山脚的木屋里架起话筒。窗外松林起伏，远处的列车从山谷经过。".repeat(4), 2)
         @Volatile var summaryStatus = 200
         @Volatile var noListening = false
@@ -77,6 +82,7 @@ class RecommendationExperienceTest {
                         if (request.method == "PUT") preferences = JsonParser.parseString(body).asJsonObject.apply { addProperty("version", 2) }.toString()
                         return@synchronized json(preferences)
                     }
+                    if (path.endsWith("/libraries")) libraries?.let { return@synchronized json(it) }
                     if (path.endsWith("/albums/a")) return@synchronized json(com.google.gson.Gson().toJson(album))
                     if (path.endsWith("/manage/metadata/albums")) {
                         val edit = JsonParser.parseString(body).asJsonObject
@@ -91,7 +97,10 @@ class RecommendationExperienceTest {
                         return@synchronized json("""{"detail":"recommendation_generation_in_progress"}""")
                             .setResponseCode(409).setBodyDelay(800, java.util.concurrent.TimeUnit.MILLISECONDS)
                     }
-                    if (path.contains("/recommendations/daily")) return@synchronized json(daily())
+                    if (path.contains("/recommendations/daily")) {
+                        if (dailyOffline) return@synchronized json("{}").setResponseCode(503)
+                        return@synchronized json(daily())
+                    }
                     if (path.endsWith("/listening/summary")) {
                         if (summaryStatus != 200) {
                             return@synchronized json("""{"detail":"unavailable"}""").setResponseCode(summaryStatus)
@@ -181,6 +190,57 @@ class RecommendationExperienceTest {
         }
     }
 
+    @Test fun revokedDailyCannotReturnFromCacheOrLateRefresh() {
+        Fixture().use { fixture ->
+            fixture.libraries = """[{"id":"mountain","name":"Mountain"}]"""
+            val vm = connect(fixture)
+            try {
+                compose.waitUntil(10_000) { vm.state.value.libraries.isNotEmpty() }
+                open(uiString(R.string.daily_recommendations))
+                compose.waitUntil(10_000) { vm.daily.value.batch?.items?.size == 1 && !vm.daily.value.busy }
+                fixture.dailyBusy = true
+                compose.onNodeWithTag("daily-refresh").performClick()
+                compose.waitUntil(5_000) { fixture.requests.any { it.first.contains("/daily/refresh") } }
+                fixture.libraries = "[]"
+                fixture.dailyOffline = true
+                compose.runOnIdle { vm.refreshLibraries(recheck = true) }
+                compose.waitUntil(10_000) { vm.state.value.libraries.isEmpty() && vm.daily.value.error != null && !vm.daily.value.busy }
+                assertNull(vm.daily.value.batch)
+                assertNull(runBlocking { vm.repository.cachedDaily() })
+                compose.onNodeWithTag("daily-track-local-a").assertDoesNotExist()
+                compose.onNodeWithTag("daily-play").assertIsNotEnabled()
+                auditShot("daily-revoked")
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun albumEditRecreationRequiresReviewOfNewVersion() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle { vm.openAlbum(fixture.album) }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-edit").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("album-edit").performClick()
+                compose.onNodeWithTag("album-draft").performTextReplacement("保留我的草稿")
+                fixture.album = fixture.album.copy(metadataVersion = 3, description = "版本三")
+                compose.activityRule.scenario.recreate()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.album_conflict)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("album-draft").assertTextContains("保留我的草稿")
+                compose.onNode(hasText("版本三") and hasAnyAncestor(isDialog())).assertExists()
+                assertTrue(fixture.requests.none { it.first.startsWith("PUT /api/v1/manage/metadata/albums") })
+                auditShot("album-recreated")
+                compose.onNodeWithTag("album-save").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-draft").fetchSemanticsNodes().isEmpty() }
+                val body = fixture.requests.single { it.first.startsWith("PUT /api/v1/manage/metadata/albums") }.second
+                assertEquals(3L, JsonParser.parseString(body).asJsonObject.number("album_metadata_version"))
+                fixture.album = fixture.album.copy(metadataVersion = 5, description = "刷新后的简介")
+                compose.onNodeWithTag("catalog-refresh-area").performTouchInput { swipeDown() }
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("刷新后的简介").fetchSemanticsNodes().isNotEmpty() }
+                assertTrue(fixture.requests.any { it.first.contains("albums/a?include_unavailable=true") })
+            } finally { cleanup(vm) }
+        }
+    }
+
     @Test fun albumDescriptionConflictPreservesDraftAndPlayerReturnsToCatalog() {
         Fixture().use { fixture ->
             val vm = connect(fixture)
@@ -222,7 +282,41 @@ class RecommendationExperienceTest {
                 compose.waitForIdle()
                 auditShot("player-transition")
                 compose.mainClock.autoAdvance = true
-                compose.waitUntil(10_000) { compose.onAllNodesWithTag("cover-fluid").fetchSemanticsNodes().isNotEmpty() }
+                if (Build.VERSION.SDK_INT < 33) {
+                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("artwork-atmosphere").fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithTag("artwork-atmosphere").assertIsDisplayed()
+                    compose.onNodeWithTag("cover-fluid").assertDoesNotExist()
+                } else {
+                    compose.waitUntil(10_000) { compose.onAllNodesWithTag("cover-fluid").fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithTag("cover-fluid").assertIsDisplayed()
+                    val phase = compose.onNodeWithTag("cover-fluid").fetchSemanticsNode().config[CoverPhase]
+                    compose.runOnIdle { vm.settings.interfaceAnimations(false) }
+                    compose.waitForIdle()
+                    compose.mainClock.autoAdvance = false
+                    fun sample(moving: Boolean) {
+                        compose.mainClock.advanceTimeBy(128)
+                        val before = phase.value
+                        compose.mainClock.advanceTimeBy(240)
+                        if (moving) assertTrue("cover clock must tick", phase.value > before)
+                        else assertEquals(before, phase.value, 0f)
+                    }
+                    compose.runOnUiThread { vm.settings.interfaceAnimations(true) }
+                    sample(true)
+                    compose.runOnUiThread { vm.pausePlayback() }
+                    compose.waitUntil(5_000) { !vm.state.value.playing }
+                    sample(false)
+                    compose.runOnUiThread { vm.toggle() }
+                    compose.waitUntil(5_000) { vm.state.value.playing && !vm.state.value.buffering }
+                    sample(true)
+                    compose.runOnUiThread { vm.settings.interfaceAnimations(false) }
+                    sample(false)
+                    compose.runOnUiThread { vm.settings.interfaceAnimations(true) }
+                    sample(true)
+                    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                    sample(false)
+                    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+                    compose.mainClock.autoAdvance = true
+                }
                 compose.waitForIdle()
                 auditShot("player-cover")
                 compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()

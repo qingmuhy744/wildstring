@@ -150,7 +150,13 @@ internal fun recommendationIssue(code: String): String = when {
     }
     BackHandler(enabled = selecting) { endSelection() }
     Column(Modifier.fillMaxSize()) {
-    LaunchedEffect(batch?.generation) { rejected = emptySet(); endSelection() }
+    LaunchedEffect(batch?.generation, current.libraries) {
+        rejected = emptySet()
+        endSelection()
+        trackMenu = null
+        playlistTracks = null
+        lyricTrack = null
+    }
     val pull = rememberPullToRefreshState()
     val refreshing = loading && daily != null
     PullToRefreshBox(refreshing, { vm.loadDaily() }, Modifier.weight(1f).fillMaxWidth(), state = pull,

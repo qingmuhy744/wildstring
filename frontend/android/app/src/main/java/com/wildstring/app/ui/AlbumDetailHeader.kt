@@ -22,13 +22,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
+internal fun MusicState.albumCount(album: Album?): Int =
+    if (albumFilter != null) total else album?.trackCount ?: total
+
 @Composable
-internal fun AlbumDetailHeader(vm: MusicViewModel, id: String, state: MusicState, pad: Boolean) {
+internal fun AlbumDetailHeader(vm: MusicViewModel, id: String, state: MusicState, pad: Boolean, refresh: Int) {
     var detail by remember { mutableStateOf<Album?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var editing by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(id, retry) {
+    LaunchedEffect(id, retry, refresh) {
         error = null
         try {
             detail = vm.repository.albumDetail(id)
@@ -41,7 +44,7 @@ internal fun AlbumDetailHeader(vm: MusicViewModel, id: String, state: MusicState
     val album = detail
     val title = album?.title ?: state.title
     val subtitle = listOfNotNull(album?.artists?.joinToString(" / ")?.takeIf { it.isNotBlank() },
-        stringResource(R.string.pl_tools_track_count, album?.trackCount ?: state.total)).joinToString(" · ")
+        stringResource(R.string.pl_tools_track_count, state.albumCount(album))).joinToString(" · ")
     Column(Modifier.fillMaxWidth().testTag("album-detail").padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -84,8 +87,17 @@ internal fun AlbumDetailHeader(vm: MusicViewModel, id: String, state: MusicState
 @Composable
 private fun AlbumDescriptionEditor(repository: Repository, album: Album, close: () -> Unit, saved: (Album) -> Unit) {
     var draft by rememberSaveable { mutableStateOf(album.description.orEmpty()) }
-    var baseline by remember { mutableStateOf(album) }
-    var conflict by remember { mutableStateOf(false) }
+    var original by rememberSaveable { mutableStateOf(album.description.orEmpty()) }
+    var version by rememberSaveable { mutableLongStateOf(album.metadataVersion) }
+    var conflict by rememberSaveable { mutableStateOf(false) }
+    // A restored editor can see newer metadata before the first save attempt.
+    if (album.metadataVersion > version) {
+        SideEffect {
+            original = album.description.orEmpty()
+            version = album.metadataVersion
+            conflict = true
+        }
+    }
     val action = remember { FeatureAction() }
     val scope = rememberCoroutineScope()
     AlertDialog(onDismissRequest = { if (!action.busy) close() },
@@ -95,7 +107,7 @@ private fun AlbumDescriptionEditor(repository: Repository, album: Album, close: 
                 if (conflict) {
                     Text(stringResource(R.string.album_conflict))
                     Text(stringResource(R.string.album_latest), style = MaterialTheme.typography.labelLarge)
-                    Text(baseline.description.orEmpty().ifBlank { stringResource(R.string.album_none) })
+                    Text(original.ifBlank { stringResource(R.string.album_none) })
                 }
                 OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth().testTag("album-draft"),
                     label = { Text(stringResource(R.string.album_description)) }, minLines = 3, maxLines = 8, enabled = !action.busy)
@@ -107,16 +119,18 @@ private fun AlbumDescriptionEditor(repository: Repository, album: Album, close: 
                 scope.launch {
                     action.run {
                         try {
-                            saved(repository.saveAlbumDescription(baseline, draft))
+                            saved(repository.saveAlbumDescription(album.copy(metadataVersion = version), draft))
                         } catch (failure: HttpException) {
-                            if (failure.code() != 409) throw failure
-                            baseline = repository.albumDetail(album.id)
+                            if (!failure.isAlbumMetadataConflict()) throw failure
+                            val latest = repository.albumDetail(album.id)
+                            original = latest.description.orEmpty()
+                            version = latest.metadataVersion
                             conflict = true
                             action.message = null
                         }
                     }
                 }
-            }, Modifier.testTag("album-save"), enabled = !action.busy && draft != baseline.description.orEmpty()) {
+            }, Modifier.testTag("album-save"), enabled = !action.busy && draft != original) {
                 Text(stringResource(R.string.save))
             }
         },

@@ -292,14 +292,15 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     suspend fun daily(refresh: Boolean = false): DailyRecommendations {
         val owner = session.cacheScope(); requireProfile(owner)
         val library = selectedLibraryId
-        val key = "recommendations:daily:$library"
+        val key = "catalog:recommendations:daily:$library"
+        val revision = cache.catalogRevision
         return agentApi().run { if (refresh) refreshDaily() else daily() }.also { daily ->
             requireProfile(owner)
             if (selectedLibraryId != library) throw CancellationException(AppLanguage.string(R.string.repo_library_or_permission_changed))
-            save(key, daily, owner)
+            save(key, daily, owner, revision)
         }
     }
-    suspend fun cachedDaily(): DailyRecommendations? = saved("recommendations:daily:$selectedLibraryId", DailyRecommendations::class.java)
+    suspend fun cachedDaily(): DailyRecommendations? = saved("catalog:recommendations:daily:$selectedLibraryId", DailyRecommendations::class.java)
     suspend fun podcastEpisode(id: String): PodcastEpisode {
         val owner = session.cacheScope(); requireProfile(owner)
         return api().podcastEpisode(id).also { episode ->
@@ -799,6 +800,13 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
 internal fun extractHttpErrorDetail(error: HttpException): String? {
     val source = error.response()?.errorBody()?.source() ?: return null
     return runCatching { source.peek().readUtf8() }.getOrNull()
+}
+
+internal fun HttpException.isAlbumMetadataConflict(): Boolean {
+    if (code() != 409) return false
+    val body = extractHttpErrorDetail(this) ?: return false
+    val detail = runCatching { com.google.gson.JsonParser.parseString(body).asJsonObject["detail"] }.getOrNull()
+    return detail?.isJsonPrimitive == true && detail.asString == "album_metadata_version_conflict"
 }
 
 internal fun HttpException.isBookMetadataConflict(): Boolean =

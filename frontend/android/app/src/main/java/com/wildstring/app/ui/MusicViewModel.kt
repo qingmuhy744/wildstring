@@ -65,6 +65,12 @@ data class MusicState(
     val libraries: List<MusicLibrary> = emptyList(), val selectedLibraryId: String = "all", val librariesSupported: Boolean = false,
 )
 
+internal fun DailyRecommendations.authorizedFor(state: MusicState): DailyRecommendations {
+    if (!state.librariesSupported) return this
+    val allowed = state.libraries.map { it.id }.toSet()
+    return copy(items = items.filter { it.track.libraryId in allowed })
+}
+
 @HiltViewModel
 class MusicViewModel @Inject constructor(
     val repository: Repository, val imageLoader: ImageLoader, val settings: AppSettings, private val castSession: CastSessionBinding,
@@ -85,6 +91,7 @@ class MusicViewModel @Inject constructor(
         context = context,
         repository = repository,
         scope = viewModelScope,
+        podcastProgress = podcastProgress,
         onPauseLocalPlayback = { pausePlayback() },
     ).also { castSession.coordinator.value = it }
     internal lateinit var bookPlayback: BookPlaybackController
@@ -105,16 +112,24 @@ class MusicViewModel @Inject constructor(
     private val dailyState = MutableStateFlow(DailyState())
     internal val daily = dailyState.asStateFlow()
 
+    private var dailyJob: Job? = null
+    private fun clearDaily() {
+        dailyJob?.cancel()
+        dailyState.value = DailyState()
+    }
+
     internal fun loadDaily(refresh: Boolean = false) {
         val owner = repository.session.cacheScope() ?: return
         val library = repository.selectedLibraryId
         val previous = daily.value.takeIf { it.owner == owner && it.library == library }
         if (previous?.busy == true) return
         val loading = (previous ?: DailyState(owner, library)).copy(busy = true, error = null)
+        dailyJob?.cancel()
         dailyState.value = loading
-        viewModelScope.launch {
+        dailyJob = viewModelScope.launch {
             fun publish(next: DailyState) {
-                if (daily.value.owner == owner && daily.value.library == library) dailyState.value = next
+                if (isActive && repository.session.cacheScope() == owner && repository.selectedLibraryId == library)
+                    dailyState.value = next.copy(batch = next.batch?.authorizedFor(state.value))
             }
             try {
                 if (!refresh && loading.batch == null) publish(loading.copy(batch = repository.cachedDaily()))
@@ -263,6 +278,7 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch { podcastProgress.queueChanges.collect { podcastQueues.refresh() } }
         viewModelScope.launch { repository.libraryAccessChanges.collect { refreshLibraries(recheck = true) } }
         viewModelScope.launch { repository.session.profiles.collect { owner ->
+            clearDaily()
             mutableOfflineConfirmation.update { it?.takeIf { request -> request.owner == owner } }
             settings.bindAccount(repository.session.activeServerId, repository.session.account?.id)
             agent.reset(); cast.reset(); podcastBrowser.reset(); podcastQueues.reset()
@@ -281,6 +297,10 @@ class MusicViewModel @Inject constructor(
                     live.entryIds.getOrNull(index)?.let { id -> queueSnapshot.indexOfFirst { it.entryId == id } }?.takeIf { it >= 0 }
                 } else queueSnapshot.indexOfFirst { it.trackId == remoteTrackId }.takeIf { it >= 0 }
                 if (idx != null && idx != c.currentMediaItemIndex) {
+                    if (sleep.state.value.endsOnTransition(c.currentMediaItem?.mediaId, c.getMediaItemAt(idx).mediaId, true)) {
+                        cast.pauseRemote()
+                        sleep.cancel()
+                    }
                     c.seekToDefaultPosition(idx)
                     refreshPlayer()
                 }
@@ -542,11 +562,17 @@ class MusicViewModel @Inject constructor(
 
     fun refreshLibraries(recheck: Boolean = false) = viewModelScope.launch {
         val owner = repository.session.cacheScope()
+        var hadDaily = daily.value.owner != null
+        if (recheck) clearDaily()
         try {
+            if (recheck) withContext(Dispatchers.IO) { repository.cache.invalidateCatalog(owner) }
             val libraries = repository.libraries()
             requireOwner(owner)
+            hadDaily = hadDaily || daily.value.owner != null
             val allowed = libraries.map { it.id }.toSet()
             val old = mutable.value
+            val accessChanged = recheck || !old.librariesSupported || old.libraries.map { it.id }.toSet() != allowed
+            if (accessChanged) clearDaily()
             val revoked = old.libraries.any { it.id !in allowed }
             val changed = repository.selectedLibraryId != "all" && repository.selectedLibraryId !in allowed
             if (changed) repository.selectLibrary("all")
@@ -576,7 +602,7 @@ class MusicViewModel @Inject constructor(
             withContext(Dispatchers.IO) { repository.downloads.removeMatching(owner) { !permitted(it) } }
             requireOwner(owner)
             mutable.update { it.copy(libraries = libraries, librariesSupported = true, selectedLibraryId = repository.selectedLibraryId) }
-            if (revoked || changed || recheck || !old.librariesSupported) {
+            if (accessChanged || changed) {
                 loadGeneration++; loadJob?.cancel(); albumNavigationJob?.cancel()
                 invalidateCatalog(owner)
                 if (revoked || forbidden.isNotEmpty()) {
@@ -584,13 +610,19 @@ class MusicViewModel @Inject constructor(
                     requireOwner(owner)
                     imageLoader.memoryCache?.clear()
                 }
+                if (hadDaily) loadDaily()
                 tabs.clear(); history.clear()
                 mutable.update { it.copy(tracks = emptyList(), albums = emptyList(), artists = emptyList(), total = 0, hasContent = false,
                     collection = null, collectionId = null, albumFilter = null, artistLibraryId = null) }
                 load()
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* Older servers retain their single-library UI. */ }
+        catch (error: Exception) {
+            // Older servers retain their single-library UI. A failed permission recheck must not restore old picks.
+            if (recheck && hadDaily && owner == repository.session.cacheScope()) {
+                dailyState.value = DailyState(owner, repository.selectedLibraryId, error = friendlyError(error))
+            }
+        }
     }
 
     fun togglePodcastFollow(podcast: PodcastSummary) = viewModelScope.launch {
@@ -607,6 +639,7 @@ class MusicViewModel @Inject constructor(
     fun selectLibrary(id: String) = viewModelScope.launch {
         if (id != "all" && mutable.value.libraries.none { it.id == id }) return@launch
         if (repository.selectedLibraryId == id) return@launch
+        clearDaily()
         repository.selectLibrary(id)
         loadGeneration++; loadJob?.cancel(); albumNavigationJob?.cancel()
         invalidateCatalog()
@@ -1183,7 +1216,7 @@ class MusicViewModel @Inject constructor(
                 c.addMediaItems(0, items)
                 c.seekTo(0, startPos)
                 c.prepare(); c.playWhenReady = if (casting) false else autoplay; refreshPlayer()
-                if (casting) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId })
+                if (casting) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId }, requestedMs = positionMs)
                 return true
             }
             catalogPlayback = null
@@ -1197,7 +1230,7 @@ class MusicViewModel @Inject constructor(
                 c.repeatMode = Player.REPEAT_MODE_OFF
             }
             c.prepare(); c.playWhenReady = if (casting) false else autoplay; refreshPlayer()
-            if (casting) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId })
+            if (casting) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId }, requestedMs = positionMs)
             return true
         } catch (e: Exception) {
             if (previous.isNotEmpty()) { c.setMediaItems(previous.take(100), 0, 0); previous.drop(100).chunked(100).forEach { c.addMediaItems(it) }; c.seekTo(previousIndex, position); c.prepare(); c.playWhenReady = previousAutoplay }

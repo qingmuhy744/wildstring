@@ -195,7 +195,8 @@ fun parseProtocolInfoCodecs(sinkCsv: String): List<String> {
 fun mimeTypeForTrackFormat(format: String?): String =
     when (format.orEmpty().trim().lowercase(Locale.US)) {
         "flac" -> "audio/flac"
-        "m4a", "mp4", "aac" -> "audio/mp4"
+        "m4a", "mp4" -> "audio/mp4"
+        "aac" -> "audio/aac"
         "alac" -> "audio/mp4"
         "wav", "wave" -> "audio/wav"
         "ogg", "oga" -> "audio/ogg"

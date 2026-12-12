@@ -57,6 +57,7 @@ data class CastPlaybackState(
     val error: String? = null,
     @SerializedName("updated_at") val updatedAt: String? = null,
     @SerializedName("queue_index") val queueIndex: Int? = null,
+    @SerializedName("stop_reason") val stopReason: String? = null,
 )
 
 data class CastSnapshot(
