@@ -1,11 +1,23 @@
+import { toast } from 'sonner';
+import { motion, useIsPresent } from 'motion/react';
+import { useOverlayMotion } from './overlay-motion';
 import { useLyricPreferences } from './lyric-preferences';
-import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time, type Lyrics, type Track } from './api';
 import type { CastController } from './cast';
 import { Icon } from './icons';
 import { Cover, coverUrl } from './cover';
-import { usePlaybackPosition, type PlaybackPosition } from './playback-state';
+import { playbackPosition, usePlaybackPosition, type PlaybackPosition } from './playback-state';
 import { PlaybackVisual, usePlaybackStyle } from './playback-style';
 import { FavoriteButton, type Favorites } from './favorites';
 import {
@@ -71,7 +83,6 @@ export function NowPlaying({
   onOpenArtist,
   onOpenPodcast,
   onTrackInfo,
-  statusMessage,
 }: {
   active?: boolean;
   player: Player;
@@ -82,7 +93,6 @@ export function NowPlaying({
   onOpenArtist: (name: string, track: Track) => void;
   onOpenPodcast?: (id: string) => void;
   onTrackInfo: (track: Track) => void;
-  statusMessage: string;
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLElement>(null);
@@ -119,12 +129,13 @@ export function NowPlaying({
   const [panel, setPanel] = useState<'lyrics' | 'queue' | null>(() =>
     landscape ? null : 'lyrics',
   );
-  const [notice, setNotice] = useState('');
+  const present = useIsPresent();
+  const overlay = useOverlayMotion({ y: 24 });
   // Music queue is a floating popover over the stage (like Apple Music); podcasts keep the docked list.
   const [queueOpen, setQueueOpen] = useState(false);
   const queueOpenRef = useRef(false);
   queueOpenRef.current = queueOpen;
-  const casting = !!cast.activeTargetId && !player.current?.podcast_id;
+  const casting = !!cast.activeTargetId;
   const current = (casting ? cast.activeTrack : null) ?? player.current;
   const queueIndex = casting ? (cast.remoteQueue?.index ?? -1) : player.index;
   const queueLength = casting ? (cast.remoteQueue?.tracks.length ?? 0) : player.queue.length;
@@ -154,12 +165,7 @@ export function NowPlaying({
     return () => query.removeEventListener('change', changed);
   }, []);
   useEffect(() => {
-    const timer = setTimeout(() => setNotice(''), 2500);
-    return () => clearTimeout(timer);
-  }, [notice]);
-
-  useEffect(() => {
-    if (!active) {
+    if (!active || !present) {
       setArtwork(false);
       setQueueOpen(false);
       return;
@@ -205,7 +211,7 @@ export function NowPlaying({
       document.body.style.overflow = overflow;
       previous?.focus({ preventScroll: true });
     };
-  }, [onClose, active]);
+  }, [onClose, active, present]);
 
   useEffect(() => {
     if (!active) return;
@@ -236,7 +242,10 @@ export function NowPlaying({
 
   return (
     <>
-      <section
+      <motion.section
+        {...overlay}
+        inert={!present}
+        aria-hidden={!present || undefined}
         className="fullscreen-player"
         hidden={!active}
         ref={dialog}
@@ -335,9 +344,13 @@ export function NowPlaying({
             </svg>
             <span>{t('nowPlaying.collapse')}</span>
           </button>
-          <span className="eyebrow">
-            撒野 <span aria-hidden="true">/</span> WILDSTRING
-          </span>
+          {isPodcast && casting ? (
+            <span className="cast-speed-note">{t('cast.fixedSpeed')}</span>
+          ) : (
+            <span className="eyebrow">
+              撒野 <span aria-hidden="true">/</span> WILDSTRING
+            </span>
+          )}
           {isPodcast ? (
             <ThemeToggleCompact />
           ) : (
@@ -368,6 +381,7 @@ export function NowPlaying({
         {current ? (
           isPodcast ? (
             <PodcastStage
+              cast={casting ? cast : undefined}
               onOpenPodcast={onOpenPodcast}
               player={player}
               active={active}
@@ -467,7 +481,7 @@ export function NowPlaying({
                   player={player}
                   cast={cast}
                   embedded
-                  onNotice={setNotice}
+                  onNotice={toast}
                   onClose={() => {
                     setPanel(null);
                     queueToggle.current?.focus({ preventScroll: true });
@@ -493,7 +507,7 @@ export function NowPlaying({
                 player={player}
                 cast={cast}
                 embedded
-                onNotice={setNotice}
+                onNotice={toast}
                 onClose={() => {
                   setQueueOpen(false);
                   queueToggle.current?.focus({ preventScroll: true });
@@ -522,7 +536,7 @@ export function NowPlaying({
           </div>
           <PlaybackControls player={player} cast={cast} active={active} />
           <div className="fullscreen-options">
-            {isPodcast && <PlaybackRateControl player={player} />}
+            {isPodcast && <PlaybackRateControl player={player} casting={casting} />}
             {!casting && <SleepControl player={player} />}
             {!isPodcast && !casting && <QualityControl player={player} />}
             <VolumeControl player={player} cast={cast} />
@@ -567,12 +581,7 @@ export function NowPlaying({
           </div>
           <PlaybackError player={player} cast={cast} />
         </footer>
-        {(statusMessage || notice) && (
-          <p className="fullscreen-notice" role="status">
-            {statusMessage || notice}
-          </p>
-        )}
-      </section>
+      </motion.section>
       {artwork && current && (
         <dialog
           ref={artworkDialog}
@@ -624,6 +633,112 @@ export function NowPlaying({
 
 type LyricSize = 'small' | 'medium' | 'large';
 
+type Lyric = Lyrics['lines'][number];
+function LyricWords({
+  words,
+  clock,
+}: {
+  words: NonNullable<Lyric['words']>;
+  clock: PlaybackPosition;
+}) {
+  const displayPosition = usePlaybackPosition(clock);
+  return words.map((word, wordIndex) => {
+    const progress =
+      Math.max(
+        0,
+        Math.min(
+          1,
+          (displayPosition * 1000 - word.start_ms) / Math.max(1, word.end_ms - word.start_ms),
+        ),
+      ) * 100;
+    return (
+      <span
+        key={wordIndex}
+        className="lyric-word"
+        style={{
+          backgroundImage: `linear-gradient(90deg, var(--lyric-active-color, var(--accent)) ${progress}%, var(--lyric-muted, var(--muted)) ${progress}%)`,
+        }}
+      >
+        {word.text}
+      </span>
+    );
+  });
+}
+
+const LyricRow = memo(function LyricRow({
+  line,
+  index,
+  lines,
+  active,
+  clock,
+  coarse,
+  canSeek,
+  showTranslation,
+  showRomanization,
+  selectLine,
+}: {
+  line: Lyric;
+  index: number;
+  lines: React.RefObject<(HTMLButtonElement | null)[]>;
+  active: boolean;
+  clock: PlaybackPosition;
+  coarse: boolean;
+  canSeek: boolean;
+  showTranslation: boolean;
+  showRomanization: boolean;
+  selectLine: (line: Lyric) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <li>
+      {line.time_ms === null ? (
+        <p className="lyric-line">
+          {line.text}
+          {showTranslation && line.translation && (
+            <span className="lyric-translation">{line.translation}</span>
+          )}
+          {showRomanization && line.romanization && (
+            <span className="lyric-romanization">{line.romanization}</span>
+          )}
+        </p>
+      ) : (
+        <button
+          ref={(node) => {
+            lines.current[index] = node;
+          }}
+          className={`lyric-line ${active ? 'active-line' : ''}`}
+          aria-current={active ? 'true' : undefined}
+          aria-label={
+            coarse
+              ? t('nowPlaying.switchToCoverAt', {
+                  time: time(line.time_ms / 1000),
+                  text: line.text || t('nowPlaying.interlude'),
+                })
+              : t('nowPlaying.jumpToAt', {
+                  time: time(line.time_ms / 1000),
+                  text: line.text || t('nowPlaying.interlude'),
+                })
+          }
+          disabled={!canSeek && !coarse}
+          onClick={() => selectLine(line)}
+        >
+          {active && line.words?.length ? (
+            <LyricWords words={line.words} clock={clock} />
+          ) : (
+            line.text || '♪'
+          )}
+          {showTranslation && line.translation && (
+            <span className="lyric-translation">{line.translation}</span>
+          )}
+          {showRomanization && line.romanization && (
+            <span className="lyric-romanization">{line.romanization}</span>
+          )}
+        </button>
+      )}
+    </li>
+  );
+});
+
 function LyricsPanel({
   trackId,
   libraryId,
@@ -661,25 +776,60 @@ function LyricsPanel({
   const drag = useRef<{ pointer: number; y: number; scrollTop: number; moved: boolean } | null>(
     null,
   );
-  const position = usePlaybackPosition(positionSource, visible);
-  const [displayPosition, setDisplayPosition] = useState(position);
+  const [clock] = useState(() => playbackPosition(0));
+  const [active, setActive] = useState(-1);
+  const selectLine = useCallback(
+    (line: Lyric) => {
+      if (coarse) onTogglePanel();
+      else if (line.time_ms !== null) {
+        onSeek(line.time_ms / 1000);
+        setFollow(true);
+        setPreview(null);
+      }
+    },
+    [coarse, onTogglePanel, onSeek],
+  );
   useEffect(() => {
-    if (!visible) return;
-    if (!playing) {
-      setDisplayPosition(position);
+    if (!visible || lyrics?.kind !== 'synced') {
+      setActive(-1);
       return;
     }
-    const anchor = position;
-    const started = performance.now();
-    let frame = 0;
-    const tick = () => {
-      setDisplayPosition(anchor + (performance.now() - started) / 1000);
-      frame = requestAnimationFrame(tick);
+    let frame = 0,
+      previous = -1;
+    setActive(-1);
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      const anchor = positionSource.read(),
+        started = performance.now();
+      const tick = () => {
+        const seconds = anchor + (performance.now() - started) / 1000;
+        let active = -1;
+        let low = 0,
+          high = lyrics.lines.length - 1;
+        while (low <= high) {
+          const middle = Math.floor((low + high) / 2);
+          if ((lyrics.lines[middle].time_ms ?? Infinity) <= seconds * 1000) {
+            active = middle;
+            low = middle + 1;
+          } else high = middle - 1;
+        }
+
+        if (active !== previous) {
+          previous = active;
+          setActive(active);
+        }
+        if (lyrics.lines[active]?.words?.length) clock.set(seconds);
+        if (playing) frame = requestAnimationFrame(tick);
+      };
+      tick();
     };
-    setDisplayPosition(anchor);
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [visible, playing, position]);
+    sync();
+    const unsubscribe = positionSource.subscribe(sync);
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(frame);
+    };
+  }, [lyrics, visible, playing, positionSource, clock]);
   useEffect(() => {
     const query = matchMedia('(pointer: coarse)');
     const changed = () => setCoarse(query.matches);
@@ -780,18 +930,6 @@ function LyricsPanel({
     return () => clearTimeout(timer);
   }, [follow, playing, lyrics?.kind, interaction]);
 
-  let active = -1;
-  if (lyrics?.kind === 'synced') {
-    let low = 0,
-      high = lyrics.lines.length - 1;
-    while (low <= high) {
-      const middle = Math.floor((low + high) / 2);
-      if ((lyrics.lines[middle].time_ms ?? Infinity) <= displayPosition * 1000) {
-        active = middle;
-        low = middle + 1;
-      } else high = middle - 1;
-    }
-  }
   useEffect(() => {
     const container = scroll.current,
       line = lines.current[active];
@@ -954,79 +1092,19 @@ function LyricsPanel({
               className={lyrics.kind === 'plain' ? 'plain-lyrics' : ''}
             >
               {lyrics.lines.map((line, index) => (
-                <li key={index}>
-                  {line.time_ms === null ? (
-                    <p className="lyric-line">
-                      {line.text}
-                      {showTranslation && line.translation && (
-                        <span className="lyric-translation">{line.translation}</span>
-                      )}
-                      {showRomanization && line.romanization && (
-                        <span className="lyric-romanization">{line.romanization}</span>
-                      )}
-                    </p>
-                  ) : (
-                    <button
-                      ref={(node) => {
-                        lines.current[index] = node;
-                      }}
-                      className={`lyric-line ${active === index ? 'active-line' : ''}`}
-                      aria-current={active === index ? 'true' : undefined}
-                      aria-label={
-                        coarse
-                          ? t('nowPlaying.switchToCoverAt', {
-                              time: time(line.time_ms / 1000),
-                              text: line.text || t('nowPlaying.interlude'),
-                            })
-                          : t('nowPlaying.jumpToAt', {
-                              time: time(line.time_ms / 1000),
-                              text: line.text || t('nowPlaying.interlude'),
-                            })
-                      }
-                      disabled={!canSeek && !coarse}
-                      onClick={() => {
-                        if (coarse) {
-                          onTogglePanel();
-                        } else if (line.time_ms !== null) {
-                          onSeek(line.time_ms / 1000);
-                          setFollow(true);
-                          setPreview(null);
-                        }
-                      }}
-                    >
-                      {active === index && line.words?.length
-                        ? line.words.map((word, wordIndex) => {
-                            const progress =
-                              Math.max(
-                                0,
-                                Math.min(
-                                  1,
-                                  (displayPosition * 1000 - word.start_ms) /
-                                    Math.max(1, word.end_ms - word.start_ms),
-                                ),
-                              ) * 100;
-                            return (
-                              <span
-                                key={wordIndex}
-                                className="lyric-word"
-                                style={{
-                                  backgroundImage: `linear-gradient(90deg, var(--lyric-active-color, var(--accent)) ${progress}%, var(--lyric-muted, var(--muted)) ${progress}%)`,
-                                }}
-                              >
-                                {word.text}
-                              </span>
-                            );
-                          })
-                        : line.text || '♪'}
-                      {showTranslation && line.translation && (
-                        <span className="lyric-translation">{line.translation}</span>
-                      )}
-                      {showRomanization && line.romanization && (
-                        <span className="lyric-romanization">{line.romanization}</span>
-                      )}
-                    </button>
-                  )}
-                </li>
+                <LyricRow
+                  key={index}
+                  line={line}
+                  index={index}
+                  lines={lines}
+                  active={active === index}
+                  clock={clock}
+                  coarse={coarse}
+                  canSeek={canSeek}
+                  showTranslation={showTranslation}
+                  showRomanization={showRomanization}
+                  selectLine={selectLine}
+                />
               ))}
             </ol>
           )}

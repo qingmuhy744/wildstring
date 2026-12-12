@@ -782,17 +782,20 @@ test('库卡片菜单支持焦点、互斥、边界夹紧和短视口内部滚�
   await expect(cardB).toBeFocused();
 
   await triggerA.click();
+  await expect(menuA.getByRole('menuitem', { name: '管理详情' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(menuA).toHaveCount(0);
   await expect(cardA).toBeFocused();
 
   await triggerA.click();
-  await triggerA.dispatchEvent('click');
+  await expect(menuA).toBeVisible();
+  await triggerA.click();
   await expect(menuA).toHaveCount(0);
   await expect(triggerA).toBeFocused();
 
   await triggerA.click();
-  await triggerB.dispatchEvent('click');
+  await expect(menuA).toBeVisible();
+  await triggerB.click();
   await expect(menuA).toHaveCount(0);
   await expect(menuB.getByRole('menuitem', { name: '管理详情' })).toBeFocused();
   await panel.getByRole('heading', { name: '书库与存储配置' }).click();

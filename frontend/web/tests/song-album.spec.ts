@@ -184,7 +184,9 @@ test('专辑不可用时保留当前页面，可重试打开', async ({ page }, 
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
     await page.getByRole('button', { name: '查看所属专辑', exact: true }).click();
   }
-  await expect(page.locator('.toast')).toContainText('所属专辑已变化或不可用');
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
+    '所属专辑已变化或不可用',
+  );
   await expect(page.getByRole('heading', { name: '歌曲', exact: true })).toBeVisible();
   await page.unroute(route);
   await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
@@ -197,6 +199,8 @@ test('专辑不可用时保留当前页面，可重试打开', async ({ page }, 
   );
   const dialog = page.getByRole('dialog', { name: '全屏播放', exact: true });
   await dialog.getByRole('button', { name: '查看所属专辑 合成测试专辑', exact: true }).click();
-  await expect(dialog.getByRole('status')).toContainText('所属专辑已变化或不可用');
+  await expect(
+    page.getByRole('status').filter({ hasText: '所属专辑已变化或不可用' }).first(),
+  ).toBeVisible();
   await expect(dialog).toBeVisible();
 });

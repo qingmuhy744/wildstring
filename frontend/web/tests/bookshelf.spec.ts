@@ -3,7 +3,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { login, manageTab, section, test } from './helpers';
+import { captureExperience, login, manageTab, section, test } from './helpers';
 
 const bookClientHeaders = { 'X-Wildstring-Client': 'web' };
 
@@ -1387,7 +1387,7 @@ test('详情编辑保留署名和系列，目录只显示语义标题', async ({
   await page.locator('.book-detail-information summary').filter({ hasText: series }).click();
   const seriesButtons = page.locator('.book-series-list button');
   await expect(seriesButtons).toHaveText([`${titles[1]} · 第 1 卷`, `${titles[0]} · 第 2 卷`]);
-  await expect(page.locator('.book-detail-chapter-play')).toHaveText([
+  await expect(page.locator('.book-detail-chapter-play .book-detail-chapter-title')).toHaveText([
     '第一季',
     '第一卷',
     '第一章',
@@ -1423,7 +1423,12 @@ test('详情编辑保留署名和系列，目录只显示语义标题', async ({
   await seriesButtons.first().click();
   await expect(page.getByRole('heading', { name: titles[1], exact: true })).toBeVisible();
   await page.getByRole('button', { name: '第一卷', exact: true }).click();
-  await expect(page.getByRole('dialog').getByText('第一卷', { exact: true }).first()).toBeVisible();
+  const reader = page.getByRole('dialog');
+  await expect(reader.getByText(/第五个故事，重新回到西沙/).first()).toBeVisible();
+  await reader.getByRole('button', { name: '上一章' }).click();
+  await expect(reader.getByText('卷首文字', { exact: true }).first()).toBeVisible();
+  await reader.getByRole('button', { name: '下一章' }).click();
+  await expect(reader.getByText(/第五个故事，重新回到西沙/).first()).toBeVisible();
 });
 
 test('书目快捷操作与书库删除走独立确认和个人进度', async ({ page, isMobile }, info) => {
@@ -2177,4 +2182,60 @@ test('混合返回历史依次恢复书架、设置、节目和出版方', async
   await expect(page).toHaveURL(/\/\?view=podcasts$/);
   await expect(showCard).toBeVisible();
   await expect(page.locator('.app-shell')).toBeVisible();
+});
+
+test('分组目录直达正文，保留续读锚点并在最后正文完成', async ({ page }) => {
+  await login(page);
+  const title = '夏日来信';
+  const uploaded = await page.request.post('/api/v1/books/upload', {
+    headers: bookClientHeaders,
+    multipart: {
+      file: {
+        name: title + '.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(
+          '卷首寄语\n第一季\n第一卷\n第一章 风起\n邮差穿过开满槐花的小巷。\n第二卷\n第二章 回信\n这封信终于寄到了海边。\n第三卷',
+        ),
+      },
+    },
+  });
+  const { id } = await uploaded.json();
+  const path = '/api/v1/books/' + id;
+  const manifest = await (await page.request.get(path + '/ebook/manifest')).json();
+  const target = manifest.chapters.find(
+    (chapter: { title: string }) => chapter.title === '第一卷',
+  ).target_spine_index;
+  expect(target).toBeGreaterThan(1);
+  expect(manifest.last_readable_spine_index).toBeLessThan(manifest.chapters.length - 1);
+  await section(page, '书架');
+  await page
+    .locator('.bookshelf-grid')
+    .getByRole('button', { name: new RegExp(title) })
+    .first()
+    .click();
+  await page.getByRole('button', { name: '第一卷', exact: true }).click();
+  const reader = page.getByRole('dialog', { name: title });
+  const body = reader.getByRole('article');
+  await expect(body).toContainText('邮差穿过');
+  await reader.getByRole('button', { name: '目录', exact: true }).click();
+  const toc = reader.locator('.book-chapter-list');
+  await expect(toc.getByRole('button', { name: '第一卷' })).toContainText('↳');
+  await captureExperience(page, 'toc');
+  await toc.getByRole('button', { name: '第一季' }).click();
+  await expect(body).toContainText('邮差穿过');
+  await captureExperience(page, 'chapter');
+  const read = async () => (await page.request.get(path + '/reading-progress')).json();
+  await expect.poll(read).toMatchObject({ spine_index: target, block_index: 0, char_offset: 0 });
+  await reader.getByRole('button', { name: '返回书籍' }).click();
+  await page.getByRole('button', { name: '继续阅读', exact: true }).click();
+  await expect(body).toContainText('邮差穿过');
+  await reader.getByRole('button', { name: '下一章' }).click();
+  await expect(body).toContainText('终于寄到了海边');
+  await reader.getByRole('button', { name: '上一章' }).click();
+  await expect(body).toContainText('邮差穿过');
+  await reader.getByRole('button', { name: '下一章' }).click();
+  await reader.getByRole('button', { name: '完成阅读' }).click();
+  await expect
+    .poll(read)
+    .toMatchObject({ completed: true, spine_index: manifest.last_readable_spine_index });
 });

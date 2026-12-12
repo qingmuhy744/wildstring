@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import './recommendations.css';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { TFunction } from 'i18next';
@@ -422,14 +423,25 @@ export function Discover({
           return;
         }
         const daily = await api<Daily>('/recommendations/daily', { signal: controller.signal });
-        if (!controller.signal.aborted) setDaily(daily);
+        if (!controller.signal.aborted) {
+          toast.dismiss('daily-generating');
+          setDaily(daily);
+        }
       })
       .catch((reason) => {
-        if (!controller.signal.aborted)
-          setError(reason instanceof Error ? reason.message : t('discover.messages.loadError'));
+        if (!controller.signal.aborted) showFailure(reason, t('discover.messages.loadError'));
       });
     return () => controller.abort();
   }, [refresh, libraryState]);
+  function showFailure(reason: unknown, fallback: string) {
+    if (
+      reason instanceof ApiError &&
+      reason.status === 409 &&
+      reason.code === 'recommendation_generation_in_progress'
+    ) {
+      toast(t('discover.daily.generating'), { id: 'daily-generating' });
+    } else setError(reason instanceof Error ? reason.message : fallback);
+  }
   async function action(labelKey: string, fn: () => Promise<void>) {
     if (pending.current) return;
     pending.current = true;
@@ -439,7 +451,7 @@ export function Discover({
     try {
       await fn();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('discover.messages.actionError'));
+      showFailure(reason, t('discover.messages.actionError'));
     } finally {
       pending.current = false;
       setBusy('');
@@ -736,8 +748,6 @@ export function Discover({
               disabled={!!busy}
               onClick={() =>
                 void action('discover.daily.refreshBusy', async () => {
-                  setSelected(new Set());
-                  setSelecting(false);
                   if (!Array.isArray(preferences?.sources)) {
                     const page = await api<{ items: Track[] }>(
                       `/tracks?limit=${draftPreferences?.count || 20}`,
@@ -751,22 +761,21 @@ export function Discover({
                         reason: t('discoverPage.reasons.localCandidate'),
                       })),
                     });
-                    return;
+                  } else {
+                    setDaily(
+                      await api<Daily>('/recommendations/daily/refresh', {
+                        method: 'POST',
+                        timeoutMs: 0,
+                        body: JSON.stringify({
+                          connection_id: draftPreferences?.connection_id || 'local',
+                          sources: draftPreferences?.sources || preferences.sources,
+                        }),
+                      }),
+                    );
                   }
-                  setDaily(
-                    await api<Daily>('/recommendations/daily/refresh', {
-                      method: 'POST',
-                      timeoutMs: 0,
-                      body: JSON.stringify(
-                        Array.isArray(preferences?.sources)
-                          ? {
-                              connection_id: draftPreferences?.connection_id || 'local',
-                              sources: draftPreferences?.sources || preferences.sources,
-                            }
-                          : {},
-                      ),
-                    }),
-                  );
+                  toast.dismiss('daily-generating');
+                  setSelected(new Set());
+                  setSelecting(false);
                 })
               }
             >

@@ -457,10 +457,6 @@
     padding-bottom: calc(var(--player-bar-height, 152px) + 16px);
   }
 
-  :root:has(.cast-output-wrap) .toast {
-    bottom: calc(var(--player-bar-height, 152px) + 14px);
-  }
-
   :root:has(.cast-output-wrap) .queue-panel {
     bottom: calc(var(--player-bar-height, 152px) + 8px);
   }

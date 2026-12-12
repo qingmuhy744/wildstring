@@ -18,6 +18,7 @@ export interface AgentDraft {
     | 'lyrics'
     | 'lyrics_batch'
     | 'cover'
+    | 'album_metadata'
     | 'metadata_batch'
     | 'book_curation'
     | 'book_curation_batch'

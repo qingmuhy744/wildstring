@@ -265,6 +265,11 @@ export const time = (seconds: number) => {
 };
 
 export interface Album {
+  label?: string;
+  release_date?: string | null;
+  genres?: string[];
+  description?: string;
+  metadata_version?: number;
   id: string;
   title: string;
   artists: string[];
@@ -289,6 +294,7 @@ export interface AlbumMetadataTrack {
 }
 
 export interface AlbumMetadataRecord {
+  album_metadata_version?: number;
   album_id: string;
   membership: string;
   primary_title: string;

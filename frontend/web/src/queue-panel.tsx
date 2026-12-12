@@ -1,3 +1,5 @@
+import { motion, useIsPresent } from 'motion/react';
+import { useOverlayMotion } from './overlay-motion';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist } from './api';
@@ -19,10 +21,12 @@ export function QueuePanel({
   onNotice: (message: string) => void;
   embedded?: boolean;
 }) {
+  const present = useIsPresent();
+  const overlay = useOverlayMotion({ x: 18 });
   const { t } = useTranslation();
   const instruction = useId();
-  const isPodcast = Boolean(player.current?.podcast_id) && !embedded;
-  const casting = !!cast?.activeTargetId && !player.current?.podcast_id;
+  const isPodcast = Boolean(player.current?.podcast_id) && !embedded && !cast?.activeTargetId;
+  const casting = !!cast?.activeTargetId;
   const queue = casting ? (cast.remoteQueue?.tracks ?? player.queue) : player.queue;
   const index = casting ? (cast.remoteQueue?.index ?? -1) : player.index;
   const preview = isPodcast ? player.podcastPreview : [];
@@ -38,7 +42,10 @@ export function QueuePanel({
     onNotice(t('queuePanel.orderAdjusted'));
   }
   return (
-    <aside
+    <motion.aside
+      {...overlay}
+      inert={!present}
+      aria-hidden={!present || undefined}
       className={`queue-panel ${embedded ? 'embedded-queue' : ''}`}
       aria-label={t('queuePanel.ariaLabel')}
     >
@@ -219,6 +226,6 @@ export function QueuePanel({
           )}
         </div>
       )}
-    </aside>
+    </motion.aside>
   );
 }

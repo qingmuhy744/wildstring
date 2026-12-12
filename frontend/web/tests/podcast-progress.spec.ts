@@ -941,13 +941,13 @@ test('续听界面桌面与手机浅深主题视觉证据', async ({ page }, inf
   await otherDevice(page, 8);
   await page.getByRole('slider', { name: '播放进度', exact: true }).fill('2');
   await expect(page.getByRole('button', { name: '用本机进度' })).toBeVisible();
-  await expect(page.locator('.toast')).toHaveCount(0);
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toHaveCount(0);
   await shot('conflict');
   await page.getByRole('button', { name: '用本机进度' }).click();
   await expect(page.getByRole('button', { name: '用本机进度' })).toHaveCount(0);
   await personalSettings(page, 'downloads');
   await expect(page.getByLabel('播客单集接续')).toHaveValue('ask');
-  await expect(page.locator('.toast')).toHaveCount(0);
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toHaveCount(0);
   await shot('settings');
   await page.route('**/podcasts/resume-mode', (route) =>
     route.request().method() === 'PUT' ? route.fulfill({ status: 500 }) : route.continue(),

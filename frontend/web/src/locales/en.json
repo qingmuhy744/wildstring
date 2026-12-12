@@ -518,7 +518,7 @@
     "fieldAlbum": "Album name (ALBUM)",
     "fieldAlbumArtist": "Album artist (ALBUMARTIST)",
     "fieldCatalogNumber": "Catalog number (CATALOGNUMBER)",
-    "fieldDescription": "Description / notes (DESCRIPTION / COMMENT)",
+    "fieldDescription": "Album description",
     "fieldDiscTotal": "Total discs (DISCTOTAL)",
     "fieldGenre": "Genre (GENRE)",
     "fieldLabel": "Record label (LABEL / ORGANIZATION)",
@@ -544,7 +544,11 @@
     "tracksSummary": "{{count}} tracks in this album",
     "earlierTracksSummary": "Previously shown tracks ({{count}})",
     "tracksSummaryMulti": "{{count}} tracks in this album ({{discs}} discs)",
-    "uploadCover": "Upload local cover"
+    "uploadCover": "Upload local cover",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "descriptionConflict": "The album changed. Compare both descriptions before saving again.",
+    "retryDescription": "Save my description"
   },
   "albumLink": {
     "unknownAlbum": "Unknown album",
@@ -921,7 +925,8 @@
       "selected": "Selected: {{count}}",
       "count": "{{count}} in this batch",
       "queued": "Added {{count}} to the queue.",
-      "queuedNext": "Queued {{count}} to play next."
+      "queuedNext": "Queued {{count}} to play next.",
+      "generating": "Recommendations are already being generated. Refresh again shortly."
     },
     "dialog": {
       "playlist": {
@@ -1119,7 +1124,8 @@
     "nodeOffline": "Offline",
     "revokeNode": "Revoke",
     "confirmRevoke": "Confirm revoke",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "fixedSpeed": "Casting at 1×. Switch to this device to change speed."
   },
   "errors": {
     "cast_node_offline": "Cast node is offline. Check the LAN node connection.",
@@ -1304,6 +1310,7 @@
     "lyric_scan_not_found": "The referenced lyric scan was not found.",
     "memory_limit_reached": "Long-term memory is full (50 items). Tidy up or delete old items first.",
     "memory_version_conflict": "This memory changed. Refresh before editing it.",
+    "album_metadata_version_conflict": "The album description changed. Reload the album and review the latest text.",
     "metadata_version_conflict": "This track's details changed. Reload before editing.",
     "music_library_required": "Create a music library in Storage & Libraries first.",
     "native_search_not_supported": "Native search isn't configured for this protocol and provider. Use a separate search service.",

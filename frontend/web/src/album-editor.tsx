@@ -247,23 +247,20 @@ export function AlbumEditor({
     label,
     catalog_number: catalogNumber,
     disc_total: discTotal,
-    description,
   };
+  const albumDescription = description.trim();
+  const descriptionChanged = !!record && albumDescription !== originalValues?.description;
   const overrides = Object.fromEntries(
     Object.entries(draft).flatMap<[string, unknown]>(([key, value]) => {
       if (!originalValues || sameValue((originalValues as Values)[key], value)) return [];
       if (typeof value === 'number') return [[key, value > 0 ? value : null]];
       const text = String(value).trim();
       return [
-        [
-          key,
-          key === 'album_artists' || key === 'genres'
-            ? splitMultiValue(text)
-            : text || (key === 'description' ? '' : null),
-        ],
+        [key, key === 'album_artists' || key === 'genres' ? splitMultiValue(text) : text || null],
       ];
     }),
   ) as Values;
+  const tracksChangedInDraft = Object.keys(overrides).length > 0;
   const latest = recovery?.kind === 'conflict' ? recovery.latest : undefined;
   const changes =
     record && latest !== undefined ? trackChanges(record.tracks, latest?.tracks ?? []) : undefined;
@@ -377,6 +374,7 @@ export function AlbumEditor({
           if (
             uncertain &&
             destination &&
+            (!descriptionChanged || destination.description === albumDescription) &&
             retained &&
             coverScopeConfirmed &&
             checked.every((track) => track && matchesOverrides(track.overrides, overrides))
@@ -401,7 +399,13 @@ export function AlbumEditor({
         return;
       }
       const delta = trackChanges(base.tracks, current?.tracks ?? []);
-      if (uncertain && !delta.changed.length && !delta.added.length && !delta.removed.length) {
+      if (
+        uncertain &&
+        current?.album_metadata_version === base.album_metadata_version &&
+        !delta.changed.length &&
+        !delta.added.length &&
+        !delta.removed.length
+      ) {
         setRecovery(base === record ? undefined : { kind: 'conflict', latest: current });
         setError(t('editRecovery.retry'));
         return;
@@ -416,7 +420,12 @@ export function AlbumEditor({
         await checkCoverScope(coverScope.target);
         return;
       }
-      if (coverScope?.kind === 'confirm' || savedAlbumId || !Object.keys(overrides).length) {
+
+      if (
+        coverScope?.kind === 'confirm' ||
+        savedAlbumId ||
+        (!tracksChangedInDraft && !descriptionChanged)
+      ) {
         setCoverScope(undefined);
         await saveCover(savedAlbumId ?? base.album_id, coverTarget ?? base, !!savedAlbumId);
         return;
@@ -432,11 +441,17 @@ export function AlbumEditor({
           method: 'PUT',
           body: JSON.stringify({
             album_id: base.album_id,
-            tracks: tracks.map(({ track_id, metadata_version }) => ({
-              track_id,
-              version: metadata_version,
-            })),
-            overrides,
+            ...(descriptionChanged && {
+              album_description: albumDescription,
+              album_metadata_version: base.album_metadata_version ?? 0,
+            }),
+            ...(tracksChangedInDraft && {
+              tracks: tracks.map(({ track_id, metadata_version }) => ({
+                track_id,
+                version: metadata_version,
+              })),
+              overrides,
+            }),
           }),
         });
       } catch (reason) {
@@ -444,6 +459,7 @@ export function AlbumEditor({
           !needsRecovery(
             reason,
             'metadata_version_conflict',
+            'album_metadata_version_conflict',
             'album_membership_changed',
             'album_not_found',
           )
@@ -679,7 +695,18 @@ export function AlbumEditor({
                     />
                   </label>
 
-                  {/* 高级字段折叠区 */}
+                  <label className="metadata-field">
+                    <span className="metadata-field-label">
+                      {t('albumEditor.fieldDescription')}
+                    </span>
+                    <textarea
+                      rows={3}
+                      value={description}
+                      placeholder={t('albumEditor.descriptionPlaceholder')}
+                      disabled={saving}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </label>
                   <div className="advanced-fields-toggle">
                     <button
                       type="button"
@@ -740,19 +767,6 @@ export function AlbumEditor({
                           />
                         </label>
                       </div>
-
-                      <label className="metadata-field">
-                        <span className="metadata-field-label">
-                          {t('albumEditor.fieldDescription')}
-                        </span>
-                        <textarea
-                          rows={3}
-                          value={description}
-                          placeholder={t('albumEditor.descriptionPlaceholder')}
-                          disabled={saving}
-                          onChange={(e) => setDescription(e.target.value)}
-                        />
-                      </label>
                     </div>
                   )}
                 </div>
@@ -804,13 +818,27 @@ export function AlbumEditor({
             onCheck={checkAgain}
             message={
               changes
-                ? t(latest ? 'editRecovery.tracksChanged' : 'editRecovery.noTracks')
+                ? t(
+                    !latest
+                      ? 'editRecovery.noTracks'
+                      : latest.album_metadata_version !== record?.album_metadata_version ||
+                          !tracksChangedInDraft
+                        ? 'albumEditor.descriptionConflict'
+                        : 'editRecovery.tracksChanged',
+                  )
                 : undefined
             }
           >
             {changes && (
               <>
-                <TrackChanges changes={changes} />
+                {latest && (descriptionChanged || record?.description !== latest.description) && (
+                  <FieldComparison
+                    label={t(labels.description)}
+                    mine={description}
+                    server={latest.description}
+                  />
+                )}
+                {tracksChangedInDraft && <TrackChanges changes={changes} />}
                 {conflictFields.map(({ key, tracks }) => (
                   <FieldComparison
                     key={key}
@@ -826,20 +854,26 @@ export function AlbumEditor({
                 <div className="edit-recovery-actions">
                   {latest && (
                     <>
-                      <button
-                        type="button"
-                        disabled={saving || !changes.retained.length}
-                        onClick={() => void save(latest, changes.retained)}
-                      >
-                        {t('editRecovery.keepTracks')}
-                      </button>
+                      {tracksChangedInDraft && (
+                        <button
+                          type="button"
+                          disabled={saving || !changes.retained.length}
+                          onClick={() => void save(latest, changes.retained)}
+                        >
+                          {t('editRecovery.keepTracks')}
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="primary"
                         disabled={saving}
                         onClick={() => void save(latest)}
                       >
-                        {t('editRecovery.includeTracks')}
+                        {t(
+                          tracksChangedInDraft
+                            ? 'editRecovery.includeTracks'
+                            : 'albumEditor.retryDescription',
+                        )}
                       </button>
                     </>
                   )}

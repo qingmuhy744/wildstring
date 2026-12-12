@@ -1636,3 +1636,21 @@
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
+
+.reader-mode button {
+  position: relative;
+  isolation: isolate;
+}
+.reader-mode button[aria-pressed='true'] {
+  background: transparent !important;
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+.mode-slider {
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border: 1px solid var(--border);
+  border-radius: inherit;
+  background: var(--surface-input);
+}

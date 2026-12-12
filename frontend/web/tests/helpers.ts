@@ -212,3 +212,40 @@ export async function simulateClipboardFallback(page: Page) {
   });
   return errors;
 }
+
+export async function captureExperience(page: Page, name: string, widths = [1360, 900, 390]) {
+  const dir = process.env.WILDSTRING_EXPERIENCE_SHOTS;
+  if (!dir) return;
+  const initial = page.viewportSize()!;
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      if (name === 'toc' || name === 'chapter') {
+        const reader = page.locator('.book-reader');
+        if (
+          (await reader.evaluate((el) => el.classList.contains('book-reader-dark'))) !==
+          (theme === 'dark')
+        ) {
+          await reader.getByRole('button', { name: '排版', exact: true }).click();
+          await reader.getByRole('button', { name: '深色纸张' }).click();
+          await reader
+            .getByRole('button', { name: name === 'toc' ? '目录' : '排版', exact: true })
+            .click();
+        }
+      }
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({
+        path: `${dir}/${name}-${width}-${theme}.png`,
+        scale: 'css',
+        animations: 'disabled',
+      });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      ).toBeTruthy();
+    }
+  }
+  await page.setViewportSize(initial);
+  await page.emulateMedia({ colorScheme: null });
+}

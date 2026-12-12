@@ -518,7 +518,7 @@
     "fieldAlbum": "专辑名称 (ALBUM)",
     "fieldAlbumArtist": "专辑艺人 (ALBUMARTIST)",
     "fieldCatalogNumber": "唱片编号 (CATALOGNUMBER)",
-    "fieldDescription": "专辑介绍 / 注释 (DESCRIPTION / COMMENT)",
+    "fieldDescription": "专辑简介",
     "fieldDiscTotal": "总碟数 (DISCTOTAL)",
     "fieldGenre": "流派风格 (GENRE)",
     "fieldLabel": "唱片厂牌 (LABEL / ORGANIZATION)",
@@ -544,7 +544,11 @@
     "tracksSummary": "本专辑包含曲目 ({{count}} 首)",
     "earlierTracksSummary": "此前的曲目 ({{count}} 首)",
     "tracksSummaryMulti": "本专辑包含曲目 ({{count}} 首，共 {{discs}} 碟)",
-    "uploadCover": "上传本地封面"
+    "uploadCover": "上传本地封面",
+    "expand": "展开",
+    "collapse": "收起",
+    "descriptionConflict": "专辑已变更，请核对简介后重新保存。",
+    "retryDescription": "保存我的简介"
   },
   "albumLink": {
     "unknownAlbum": "未知专辑",
@@ -921,7 +925,8 @@
       "queuedNext": "已将 {{count}} 首安排为接下来播放。",
       "queueFull": "播放队列已满，请先移除一些歌曲。",
       "playlistName": "每日推荐 {{date}}",
-      "playlistSaved": "已加入「{{name}}」"
+      "playlistSaved": "已加入「{{name}}」",
+      "generating": "每日推荐正在生成，请稍后刷新。"
     },
     "dialog": {
       "playlist": {
@@ -1119,7 +1124,8 @@
     "nodeOffline": "离线",
     "revokeNode": "撤销",
     "confirmRevoke": "确认撤销",
-    "cancel": "取消"
+    "cancel": "取消",
+    "fixedSpeed": "投放时仅支持 1×，切回本机可调速。"
   },
   "errors": {
     "cast_node_offline": "投放节点已离线，请检查局域网节点连接。",
@@ -1304,6 +1310,7 @@
     "lyric_scan_not_found": "未找到对应的歌词扫描任务。",
     "memory_limit_reached": "长期记忆已达 50 条，请先整理或删除旧条目。",
     "memory_version_conflict": "这条记忆已变化，请刷新后再修改。",
+    "album_metadata_version_conflict": "专辑简介已变更，请重新读取专辑并核对最新内容。",
     "metadata_version_conflict": "这首歌的信息已变化，请重新读取后再编辑。",
     "music_library_required": "请先在「存储与曲库」中新建音乐库。",
     "native_search_not_supported": "当前协议和供应商组合未配置原生搜索，请使用独立搜索服务。",

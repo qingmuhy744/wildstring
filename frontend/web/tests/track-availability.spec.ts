@@ -26,13 +26,13 @@ test('失效歌曲保留提示、手动点击不换歌、播放全部跳过并�
   await page.reload();
   await expect(page.locator('.track-unavailable')).toContainText('文件缺失');
   await page.getByRole('button', { name: `播放 ${missing.title}`, exact: true }).click();
-  await expect(page.locator('.toast')).toContainText('文件缺失');
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText('文件缺失');
   expect((await audio(page)).paused).toBe(true);
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain(playable.id);
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
   await page.getByRole('button', { name: `播放 ${missing.title}`, exact: true }).click();
-  await expect(page.locator('.toast')).toContainText('文件缺失');
+  await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText('文件缺失');
   expect((await audio(page)).source).toContain(playable.id);
   await page.screenshot({ path: `../../artifacts/track-unavailable-${info.project.name}.png` });
   restored = true;

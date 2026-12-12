@@ -314,7 +314,7 @@ test('节目详情支持返回时取消、失败重试、底栏及全屏跳回�
   const showLink = page.getByRole('button', { name: '打开节目：午后广播测试' });
   await expect(showLink).toBeVisible();
   await back.click();
-  await expect(page.locator('.app-shell .toast')).toBeHidden();
+  await expect(page.locator('[data-sonner-toast]')).toBeHidden();
   await evidence(page, info, 'podcast-player-link', showLink);
   await showLink.click();
   await expect(page.locator('.episode-play-btn').first()).toBeVisible();

@@ -171,6 +171,7 @@ export function usePlayer(userId: string) {
     return () => window.removeEventListener('wildstring:library-access-changed', recheck);
   }, [queue, index]);
   const podcastProgress = useRef<PodcastProgressStore | null>(null);
+  const castingEpisode = useRef(false);
   const podcastTrack = useRef<Track | null>(null);
   const podcastIntent = useRef(0);
   const podcastRead = useRef<AbortController | null>(null);
@@ -194,6 +195,7 @@ export function usePlayer(userId: string) {
     });
   }
   function checkpointPodcast(event: PodcastProgressEvent, force = false) {
+    if (castingEpisode.current) return;
     const element = audio.current;
     const id = episodeId(podcastTrack.current?.id);
     if (
@@ -669,6 +671,7 @@ export function usePlayer(userId: string) {
     const intent = ++podcastIntent.current;
     answerProgress.current(null);
     const begin = (position: number) => {
+      castingEpisode.current = false;
       podcastTrack.current = track;
       tracker.current.start(track, element);
       if (!automatic && tracks !== queue) dismissedEpisodes.current.clear();
@@ -1428,6 +1431,40 @@ export function usePlayer(userId: string) {
   return {
     audio,
     visualPhase,
+    async syncCastEpisode(
+      track: Track,
+      seconds: number,
+      duration: number,
+      state: 'paused' | 'playing' | 'stopped',
+      signal: AbortSignal,
+    ) {
+      const store = podcastProgress.current;
+      const id = episodeId(track.id);
+      if (!store || !id) return;
+      castingEpisode.current = true;
+      if (!store.isActive(id)) {
+        const intent = podcastIntent.current;
+        try {
+          const { remote, online } = await store.inspect(id, false, signal);
+          if (signal.aborted || intent !== podcastIntent.current) return;
+          await store.begin(id, remote, seconds, duration, 'resume', online);
+        } catch {
+          if (!signal.aborted)
+            setPodcastProgressMessage(i18n.t('playerPage.cannotReadPodcastProgress'));
+          return;
+        }
+      }
+      store.activate(id);
+      const event =
+        state === 'playing'
+          ? 'progress'
+          : state === 'paused'
+            ? 'pause'
+            : duration > 0 && seconds >= duration
+              ? 'ended'
+              : 'stop';
+      store.checkpoint(id, seconds, duration, event, state !== 'playing');
+    },
     podcastProgressPrompt,
     podcastProgressMessage,
     answerPodcastProgress: (choice: 'remote' | 'local' | null) => answerProgress.current(choice),
@@ -2066,8 +2103,8 @@ export function PlayerBar({
 }) {
   const { t } = useTranslation();
   const { queue } = player;
-  const casting = !!cast?.activeTargetId && !player.current?.podcast_id;
-  const current = casting ? cast.activeTrack : player.current;
+  const casting = !!cast?.activeTargetId;
+  const current = casting ? (cast.activeTrack ?? player.current) : player.current;
   const canOpenPlayer = !!current || !!player.current;
   const album = current?.album || t('nowPlaying.unknownAlbum');
   const bar = useRef<HTMLElement>(null);
@@ -2203,7 +2240,7 @@ export function PlayerBar({
           <PlaybackControls player={player} cast={cast} />
           <div className="player-options">
             <SleepControl player={player} />
-            {current?.podcast_id && <PlaybackRateControl player={player} />}
+            {current?.podcast_id && <PlaybackRateControl player={player} casting={casting} />}
             {!current?.podcast_id && <QualityControl player={player} />}
             {!current?.podcast_id && <GainControls trackId={current?.id} />}
             {current && !current.podcast_id && (
@@ -2273,7 +2310,9 @@ export function PodcastSkipButton({
   seconds,
   direction,
   variant = 'default',
+  cast,
 }: {
+  cast?: CastController;
   player: Player;
   seconds: 15 | 30;
   direction: 'backward' | 'forward';
@@ -2291,8 +2330,16 @@ export function PodcastSkipButton({
         dir: direction === 'backward' ? t('playerPage.skipBackward') : t('playerPage.skipForward'),
         seconds,
       })}
-      onClick={() => player.seek(player.playbackTime() + amount)}
-      disabled={!player.duration}
+      onClick={() =>
+        cast?.activeTargetId
+          ? void cast.seekRemote(Math.min(cast.duration, cast.position.read() + amount))
+          : player.seek(player.playbackTime() + amount)
+      }
+      disabled={
+        cast?.activeTargetId
+          ? !cast.duration || !cast.activeDevice?.capabilities.can_seek
+          : !player.duration
+      }
     >
       <PodcastSkipGlyph seconds={seconds} direction={direction} />
     </button>
@@ -2309,13 +2356,12 @@ export function PlaybackControls({
   active?: boolean;
 }) {
   const { t } = useTranslation();
-  const { current, index, queue, duration } = player;
+  const { index, queue } = player;
+  const casting = !!cast?.activeTargetId;
+  const current = casting ? (cast.activeTrack ?? player.current) : player.current;
   const podcast = !!current?.podcast_id;
-  const casting = !!cast?.activeTargetId && !podcast;
   const remoteState = casting ? cast.activeState : null;
-  const effectivePosition = usePlaybackPosition(casting ? cast.position : player.position, active);
-  const effectiveDuration = casting ? cast.duration : duration;
-  const canSeek = effectiveDuration > 0 && (!casting || !!cast.activeDevice?.capabilities.can_seek);
+
   const effectivePlaying = casting
     ? cast.playing || (!!cast.activeDevice && remoteState?.state === 'buffering')
     : player.wantsPlayback;
@@ -2331,7 +2377,7 @@ export function PlaybackControls({
     <div className="transport">
       <div className={`transport-buttons ${podcast ? 'podcast-transport' : ''}`}>
         {podcast ? (
-          <PodcastSkipButton player={player} seconds={15} direction="backward" />
+          <PodcastSkipButton cast={cast} player={player} seconds={15} direction="backward" />
         ) : (
           <button
             type="button"
@@ -2416,45 +2462,76 @@ export function PlaybackControls({
             <path d={podcast ? 'M18 5v14M6 5l8 7-8 7' : 'M17 5h2v14h-2zM5 5l11 7-11 7z'} />
           </svg>
         </button>
-        {podcast && <PodcastSkipButton player={player} seconds={30} direction="forward" />}
+        {podcast && (
+          <PodcastSkipButton cast={cast} player={player} seconds={30} direction="forward" />
+        )}
         {effectiveBuffering && (
           <span className="sr-only" role="status">
             {t('playerPage.buffering')}
           </span>
         )}
       </div>
-      <div className="timeline">
-        <time>{time(effectivePosition)}</time>
-        <input
-          type="range"
-          aria-label={t('playerPage.progressAria')}
-          min="0"
-          max={effectiveDuration || 1}
-          step="0.1"
-          value={Math.min(effectivePosition, effectiveDuration || 0)}
-          disabled={!canSeek}
-          title={
-            !current
-              ? t('playerPage.selectMedia')
-              : !effectiveDuration
-                ? t('playerPage.durationUnavailable')
-                : undefined
-          }
-          onChange={(event) =>
-            casting
-              ? void cast.seekRemote(Number(event.target.value))
-              : player.seek(Number(event.target.value))
-          }
-        />
-        <time>{time(effectiveDuration)}</time>
-      </div>
+      <Timeline
+        player={player}
+        cast={casting ? cast : undefined}
+        active={active}
+        hasTrack={!!current}
+      />
+    </div>
+  );
+}
+
+function Timeline({
+  player,
+  cast,
+  active,
+  hasTrack,
+}: {
+  player: Player;
+  cast?: CastController;
+  active: boolean;
+  hasTrack: boolean;
+}) {
+  const { t } = useTranslation();
+  const position = usePlaybackPosition(cast?.position ?? player.position, active);
+  const duration = cast?.duration ?? player.duration;
+  const canSeek = duration > 0 && (!cast || cast.activeDevice?.capabilities.can_seek);
+  return (
+    <div className="timeline">
+      <time>{time(position)}</time>
+      <input
+        type="range"
+        aria-label={t('playerPage.progressAria')}
+        aria-valuetext={t('playerPage.progressTimeAria', {
+          elapsed: time(position),
+          total: time(duration),
+        })}
+        min="0"
+        max={duration || 1}
+        step="0.1"
+        value={Math.min(position, duration || 0)}
+        disabled={!canSeek}
+        title={
+          !hasTrack
+            ? t('playerPage.selectMedia')
+            : !duration
+              ? t('playerPage.durationUnavailable')
+              : undefined
+        }
+        onChange={(event) =>
+          cast
+            ? void cast.seekRemote(Number(event.target.value))
+            : player.seek(Number(event.target.value))
+        }
+      />
+      <time>{time(duration)}</time>
     </div>
   );
 }
 
 export function VolumeControl({ player, cast }: { player: Player; cast?: CastController }) {
   const { t } = useTranslation();
-  const casting = !!cast?.activeTargetId && !player.current?.podcast_id;
+  const casting = !!cast?.activeTargetId;
   const label = t(casting ? 'cast.remoteVolume' : 'playerPage.volume');
   return (
     <label className="volume" data-remote={casting || undefined}>
@@ -2533,14 +2610,16 @@ export function QualityControl({ player }: { player: Player }) {
   );
 }
 
-export function PlaybackRateControl({ player }: { player: Player }) {
+export function PlaybackRateControl({ player, casting }: { player: Player; casting?: boolean }) {
   const { t } = useTranslation();
   return (
-    <label className="playback-rate-control">
+    <label className="playback-rate-control" title={casting ? t('cast.fixedSpeed') : undefined}>
       <span>{t('playerPage.playbackRate')}</span>
       <select
         aria-label={t('playerPage.playbackRateAria')}
-        value={player.playbackRate}
+        disabled={casting}
+        aria-description={casting ? t('cast.fixedSpeed') : undefined}
+        value={casting ? 1 : player.playbackRate}
         onChange={(event) => player.setPlaybackRate(Number(event.target.value))}
       >
         {PLAYBACK_RATES.map((rate) => (

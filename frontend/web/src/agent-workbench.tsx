@@ -309,6 +309,7 @@ function DraftDetail({
                 lyrics: t('agentWorkbench.kindLyrics'),
                 lyrics_batch: t('agentWorkbench.kindLyricsBatch'),
                 cover: t('agentWorkbench.kindCover'),
+                album_metadata: t('albumEditor.fieldDescription'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
                 book_rule: t('agentWorkbench.kindBookRule'),
                 book_curation: t('agentWorkbench.kindBookCuration'),
@@ -543,7 +544,7 @@ function DraftDetail({
           <p className="muted">{t('agentWorkbench.lyricsNote')}</p>
         </div>
       ) : (
-        <table className="workspace-diff">
+        <table className="workspace-diff" data-kind={draft.kind}>
           <thead>
             <tr>
               <th>{t('agentWorkbench.tableField')}</th>
@@ -552,33 +553,39 @@ function DraftDetail({
             </tr>
           </thead>
           <tbody>
-            {Object.entries((draft.payload.overrides || {}) as Record<string, unknown>).map(
-              ([key, value]) => (
-                <tr key={key}>
-                  <th>{fields[key] || key}</th>
-                  <td>
-                    {draft.before
-                      ? format(draft.before[key], t('agentWorkbench.emptyValue'))
-                      : original.value
-                        ? format(original.value.effective[key], t('agentWorkbench.emptyValue'))
-                        : t('agentWorkbench.readingMetadata')}
-                  </td>
-                  <td>
-                    {editing ? (
-                      <textarea
-                        aria-label={t('agentWorkbench.draftFieldAriaLabel', {
-                          field: fields[key] || key,
-                        })}
-                        value={values[key] || ''}
-                        onChange={(e) => setValues({ ...values, [key]: e.target.value })}
-                      />
-                    ) : (
-                      format(value, t('agentWorkbench.emptyValue'))
-                    )}
-                  </td>
-                </tr>
-              ),
-            )}
+            {Object.entries(
+              draft.kind === 'album_metadata'
+                ? { description: draft.payload.description }
+                : ((draft.payload.overrides || {}) as Record<string, unknown>),
+            ).map(([key, value]) => (
+              <tr key={key}>
+                <th>
+                  {draft.kind === 'album_metadata'
+                    ? t('albumEditor.fieldDescription')
+                    : fields[key] || key}
+                </th>
+                <td>
+                  {draft.before
+                    ? format(draft.before[key], t('agentWorkbench.emptyValue'))
+                    : original.value
+                      ? format(original.value.effective[key], t('agentWorkbench.emptyValue'))
+                      : t('agentWorkbench.readingMetadata')}
+                </td>
+                <td>
+                  {editing ? (
+                    <textarea
+                      aria-label={t('agentWorkbench.draftFieldAriaLabel', {
+                        field: fields[key] || key,
+                      })}
+                      value={values[key] || ''}
+                      onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+                    />
+                  ) : (
+                    format(value, t('agentWorkbench.emptyValue'))
+                  )}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       )}
@@ -615,7 +622,7 @@ function DraftDetail({
             </>
           ) : (
             <>
-              {draft.kind !== 'book_rule' && (
+              {draft.kind !== 'book_rule' && draft.kind !== 'album_metadata' && (
                 <button
                   disabled={
                     busy ||
@@ -666,12 +673,14 @@ function DraftDetail({
           {t('agentWorkbench.resultPrefix')}
           {draft.result.playlist_id
             ? t('agentWorkbench.resultPlaylistSaved')
-            : draft.result.book_id || draft.result.book_ids
-              ? t('bookCuration.updated')
-              : draft.result.track_id ||
-                  (Array.isArray(draft.result.track_ids) && draft.result.track_ids.length > 0)
-                ? t('agentWorkbench.resultTrackUpdated')
-                : t('agentWorkbench.resultRecorded')}
+            : draft.kind === 'album_metadata'
+              ? t('library.albumSaved')
+              : draft.result.book_id || draft.result.book_ids
+                ? t('bookCuration.updated')
+                : draft.result.track_id ||
+                    (Array.isArray(draft.result.track_ids) && draft.result.track_ids.length > 0)
+                  ? t('agentWorkbench.resultTrackUpdated')
+                  : t('agentWorkbench.resultRecorded')}
         </p>
       )}
       {draft.status === 'applied' &&
@@ -1059,6 +1068,7 @@ export function Drafts({
                       lyrics: t('agentWorkbench.kindLyricsShort'),
                       lyrics_batch: t('agentWorkbench.kindLyricsBatchShort'),
                       cover: t('agentWorkbench.kindCoverShort'),
+                      album_metadata: t('albumEditor.fieldDescription'),
                       metadata_batch: t('agentWorkbench.kindMetadataBatchShort'),
                       book_rule: t('agentWorkbench.kindBookRuleShort'),
                       book_curation: t('agentWorkbench.kindBookCurationShort'),

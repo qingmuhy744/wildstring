@@ -1224,20 +1224,24 @@ a {
   padding: 5px 9px;
   flex-shrink: 0;
 }
-.toast {
-  position: fixed;
-  bottom: 132px;
-  left: 50%;
-  transform: translateX(-50%);
+/* Passive notices must leave gestures and controls underneath reachable. */
+[data-sonner-toaster] {
+  pointer-events: none;
+}
+[data-sonner-toaster] .feedback-toast[data-sonner-toast] {
   background: var(--surface);
-  color: var(--text);
   border: 1px solid var(--border);
-  z-index: 7;
-  border-radius: 7px;
-  padding: 12px 20px;
-  font-size: 12px;
-  max-width: 90vw;
+  color: var(--text);
+  font-size: 13px;
   overflow-wrap: anywhere;
+}
+button:enabled:active {
+  filter: brightness(0.9);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toast] {
+    transition: none !important;
+  }
 }
 @keyframes spin {
   to {
@@ -1437,9 +1441,7 @@ a {
     left: 0;
     padding: 10px 14px;
   }
-  .toast {
-    bottom: 174px;
-  }
+
   .login-layout {
     grid-template-columns: 1fr;
     padding: 42px 0;
@@ -1777,8 +1779,66 @@ a {
   color: var(--accent-text);
   text-decoration: underline;
 }
+.album-detail {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.album-detail .collection-heading-main {
+  align-items: center;
+  justify-content: space-between;
+}
+.album-detail .collection-heading-main > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.album-detail .album-heading-cover {
+  width: 120px;
+  height: 120px;
+  flex-shrink: 0;
+}
+.album-detail .back-button {
+  margin-bottom: 8px;
+}
+.album-detail .album-meta {
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+.album-description {
+  max-width: 760px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.album-description p {
+  margin: 0;
+  white-space: pre-line;
+}
+.album-description p.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.album-description button {
+  color: var(--accent-text);
+  padding: 0;
+}
+@media (max-width: 760px) {
+  .album-detail .album-heading-cover {
+    width: 80px;
+    height: 80px;
+  }
+  .album-detail .collection-heading-main {
+    gap: 12px;
+  }
+  .collection-heading.album-detail h1 {
+    font-size: 24px;
+  }
+}
 .album-heading h1 {
-  font-size: 34px;
+  font-family: var(--font-display);
+  font-size: 28px;
   line-height: 1.35;
   word-break: break-word;
 }
@@ -3848,19 +3908,6 @@ textarea {
 .embedded-queue .track-title small {
   color: #eee4d77d;
 }
-.fullscreen-notice {
-  pointer-events: none;
-  position: absolute;
-  left: 50%;
-  bottom: 180px;
-  transform: translateX(-50%);
-  padding: 12px 18px;
-  border-radius: 8px;
-  background: #f6ead6;
-  color: #24201b;
-  font-size: 12px;
-  box-shadow: 0 10px 30px #0003;
-}
 @media (max-width: 760px) {
   .fullscreen-controls .fullscreen-options {
     margin-top: 12px;
@@ -3883,10 +3930,6 @@ textarea {
   }
   .is-cover-only .fullscreen-cover.cover {
     width: min(74vw, 44dvh);
-  }
-  .fullscreen-notice {
-    bottom: 210px;
-    white-space: nowrap;
   }
 }
 .intake-settings {
@@ -4971,9 +5014,6 @@ textarea {
     min-height: 0;
     padding: 0 8px 0 0;
     overflow: hidden;
-  }
-  .fullscreen-notice {
-    bottom: 18px;
   }
 }
 
@@ -6614,4 +6654,8 @@ dialog.scroll-dialog[open] {
   .fullscreen-controls
   :is(button, input, select, label, a, [role='slider']) {
   pointer-events: auto;
+}
+
+.album-editor-dialog .edit-recovery {
+  margin-block: 16px;
 }
