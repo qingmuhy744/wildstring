@@ -1217,18 +1217,20 @@ class CastCoordinator(
         }
     }
 
+    private enum class ReconcileOutcome { NONE, COMMITTED, STOPPED }
+
     private suspend fun reconcileUnreconciledPlayback(
         target: ActiveCastTarget,
         stillOwned: () -> Boolean,
-    ) {
-        if (!stillOwned()) return
-        val pending = unreconciledPlayback?.takeIf { it.target.targetKey == target.targetKey } ?: return
+    ): ReconcileOutcome {
+        if (!stillOwned()) return ReconcileOutcome.NONE
+        val pending = unreconciledPlayback?.takeIf { it.target.targetKey == target.targetKey } ?: return ReconcileOutcome.NONE
         unreconciledPlayback = null
         fun stillReconcilable(item: UnreconciledPlayback) =
             stopPreemptEpoch == item.stopEpochAtStart &&
                 mutable.value.activeTarget?.targetKey == target.targetKey &&
                 (!mutable.value.queueCleared || item.allowCleared)
-        if (!stillReconcilable(pending)) return
+        if (!stillReconcilable(pending)) return ReconcileOutcome.NONE
         val busyToken = beginBusy(clearError = false)
         try {
             if (pending.entryStillValid()) {
@@ -1267,17 +1269,18 @@ class CastCoordinator(
                         stillValid = commitStillValid,
                     )
                 }
-                if (committed) return
+                if (committed) return ReconcileOutcome.COMMITTED
                 if (!stillOwned()) {
                     if (stillReconcilable(pending)) unreconciledPlayback = pending
-                    return
+                    return ReconcileOutcome.NONE
                 }
             }
             if (!stillOwned()) {
                 if (stillReconcilable(pending)) unreconciledPlayback = pending
-                return
+                return ReconcileOutcome.NONE
             }
             reconcileDiscardedPlayback(target, busyToken, stillOwned)
+            return ReconcileOutcome.STOPPED
         } finally {
             releaseBusy(busyToken)
         }
@@ -1977,20 +1980,36 @@ class CastCoordinator(
         val target = initial.activeTarget ?: return
         val playback = initial.activeState
         val clamped = positionMs.coerceAtLeast(0L)
-        if (playback?.state == "paused" && podcastEpisodeId(playback.trackId) != null) {
-            queueRevision++
+        val expectedTrackId = playback?.trackId ?: initial.activeQueue?.let { it.tracks.getOrNull(it.index)?.id }
+        val expectedSessionId = initial.podcastSessionId
+        val revision = if (playback?.state == "paused" && podcastEpisodeId(playback.trackId) != null) {
             pausedSeekMs = null
-        }
+            ++queueRevision
+        } else null
         clearPendingStop()
         val startPreemptEpoch = preemptEpoch
-        val stillValid = {
+        val seekOwned = {
             preemptEpoch == startPreemptEpoch &&
+                (revision == null || queueRevision == revision) &&
                 mutable.value.activeTarget?.targetKey == target.targetKey &&
                 !mutable.value.queueCleared
         }
         scope.launch {
             outputMutex.withLock {
-                if (!stillValid()) return@withLock
+                if (!seekOwned()) return@withLock
+                val outcome = reconcileUnreconciledPlayback(target, seekOwned)
+                if (outcome == ReconcileOutcome.STOPPED || !seekOwned()) return@withLock
+                val current = mutable.value
+                val currentQueueTrackId = current.activeQueue?.let { it.tracks.getOrNull(it.index)?.id }
+                val currentTrackId = current.activeState?.trackId
+                    ?: currentQueueTrackId
+                    ?: current.recoveryState?.trackId
+                val switchedTrack = expectedTrackId != null && (
+                    (currentTrackId != null && currentTrackId != expectedTrackId) ||
+                        (currentQueueTrackId != null && currentQueueTrackId != expectedTrackId)
+                    )
+                val switchedSession = expectedSessionId != null && current.podcastSessionId != expectedSessionId
+                if (switchedTrack || switchedSession) return@withLock
                 inFlightSeekTarget = target
                 val busyToken = beginBusy(clearError = true)
                 try {
@@ -2003,20 +2022,24 @@ class CastCoordinator(
                                 positionMs = clamped,
                             ),
                             busyToken = busyToken,
-                            stillValid = stillValid,
+                            stillValid = seekOwned,
                         ) != BridgeCommandResult.FAILED
-                        is ActiveCastTarget.LocalDlna -> runDirectAction(busyToken = busyToken, stillValid = stillValid) {
+                        is ActiveCastTarget.LocalDlna -> runDirectAction(busyToken = busyToken, stillValid = seekOwned) {
                             dlnaController.seek(target.device, clamped)
                         }
                     }
-                    if (!ok || !stillValid()) {
-                        if (stillValid()) pausedSeekMs = null
+                    if (!ok || !seekOwned()) {
+                        if (seekOwned()) pausedSeekMs = null
                         return@withLock
                     }
                     val latest = mutable.value
                     val latestState = latest.activeState
-                    val sameEpisode = latestState?.trackId != null && (playback?.trackId == null || latestState.trackId == playback.trackId)
                     val activeTrack = latest.activeQueue?.let { it.tracks.getOrNull(it.index) }
+                    val matchesExpected = (expectedTrackId == null ||
+                        (latestState?.trackId == expectedTrackId && (activeTrack == null || activeTrack.id == expectedTrackId))) &&
+                        (expectedSessionId == null || latest.podcastSessionId == expectedSessionId)
+                    if (!matchesExpected) return@withLock
+                    val sameEpisode = latestState?.trackId != null && (expectedTrackId == null || latestState.trackId == expectedTrackId)
                     val episodeId = podcastEpisodeId(latestState?.trackId) ?: activeTrack?.podcastEpisodeId
                     if (sameEpisode && latestState.state == "paused" && episodeId != null) {
                         pausedSeekMs = clamped
