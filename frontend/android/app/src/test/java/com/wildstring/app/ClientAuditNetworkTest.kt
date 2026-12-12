@@ -1171,10 +1171,11 @@ class ClientAuditNetworkTest {
 
                 val staleClear = beginClear()
                 handsetQueue = listOf(c)
-                cast.queueRevision++
+                cast.onQueueEdited()
                 finishClear(staleClear)
                 assertEquals(listOf(c), handsetQueue)
                 assertFalse(cast.state.value.queueCleared)
+                assertFalse(cast.state.value.busy)
 
                 holdSnapshot.set(true)
                 val preClear = launch { cast.refreshBridge(silent = true) }
