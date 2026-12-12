@@ -636,6 +636,39 @@ def test_cast_reports_queue_occurrence_in_snapshot(settings, authenticated_clien
                 assert state["queue_index"] is None
 
 
+def test_cast_natural_end_in_snapshot_and_state_event(settings, authenticated_client, monkeypatch):
+    with authenticated_client(settings) as client:
+        paired = client.post("/api/v1/cast/nodes", headers=HEADERS, json={"name": "Bridge"}).json()
+        headers = {"Authorization": f"Bearer {paired['token']}"}
+        events = client.app.state.cast_hub.events
+        publish = Mock(wraps=events.publish)
+        monkeypatch.setattr(events, "publish", publish)
+        device = {"id": "dlna:one", "name": "Speaker", "protocol": "dlna"}
+        with client.websocket_connect("/api/cast/ws", headers=headers) as ws:
+            ws.send_json({"type": "device_snapshot", "devices": [device]})
+            report = {
+                "type": "playback_state_update",
+                "device_id": device["id"],
+                "track_id": "podcast_ep_a",
+                "position_ms": 1_800_000,
+                "state": "stopped",
+            }
+            for extra, expected in (
+                ({"stop_reason": "ended"}, "ended"),
+                ({}, None),
+                ({"stop_reason": "unexpected"}, None),
+                ({"state": "playing", "stop_reason": "ended"}, None),
+            ):
+                ws.send_json(report | extra)
+                ws.send_json({"type": "heartbeat"})
+                assert ws.receive_json() == {"type": "heartbeat_ack"}
+                states = client.get("/api/v1/cast/devices").json()["states"]
+                state = states[f"{paired['node']['id']}:{device['id']}"]
+                assert state["stop_reason"] == expected
+                assert state["position_ms"] == 1_800_000 and state["queue_index"] is None
+                assert publish.call_args.args[1:] == ("cast.state", state)
+
+
 def test_cast_snapshot_restored_on_reconnect(settings, authenticated_client):
     with authenticated_client(settings) as client:
         paired = client.post("/api/v1/cast/nodes", headers=HEADERS, json={"name": "Bridge"}).json()

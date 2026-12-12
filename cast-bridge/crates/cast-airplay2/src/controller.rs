@@ -29,6 +29,7 @@ struct AirPlayPlaybackSession {
     queue: Vec<QueueTrack>,
     current_index: usize,
     state: PlaybackState,
+    ended: bool,
     position_ms: u64,
     duration_ms: Option<u64>,
     volume: Option<u8>,
@@ -41,6 +42,7 @@ impl AirPlayPlaybackSession {
             queue: Vec::new(),
             current_index: 0,
             state: PlaybackState::Stopped,
+            ended: false,
             position_ms: 0,
             duration_ms: None,
             volume: Some(25),
@@ -66,6 +68,8 @@ impl AirPlayPlaybackSession {
             device_id: device_id.to_string(),
             report_seq: ReportSequence::next(),
             state: self.state,
+            stop_reason: (self.state == PlaybackState::Stopped && self.ended)
+                .then(|| "ended".into()),
             track_id: self.current_track_id(),
             queue_index: self.is_active().then_some(self.current_index),
             position_ms: self.position_ms,
@@ -366,6 +370,7 @@ impl AirPlayPlaybackController {
                     .entry(cmd.device_id.clone())
                     .or_insert_with(AirPlayPlaybackSession::new_stopped);
                 sess.state = PlaybackState::Stopped;
+                sess.ended = false;
                 sess.position_ms = 0;
                 Ok(vec![sess.state_message(&cmd.device_id, None)])
             }
@@ -452,6 +457,7 @@ impl AirPlayPlaybackController {
         sess.queue = queue;
         sess.current_index = index;
         sess.state = PlaybackState::Playing;
+        sess.ended = false;
         sess.position_ms = start_pos;
         sess.duration_ms = track.duration_ms;
 
@@ -503,15 +509,19 @@ impl AirPlayPlaybackController {
                 let Some(sess) = guard.get_mut(&device_id) else {
                     continue;
                 };
-                sess.position_ms = status.position_ms;
+                if !status.eof_reached || status.position_ms > 0 {
+                    sess.position_ms = status.position_ms;
+                }
                 if let Some(dur) = status.duration_ms.filter(|&d| d > 0) {
                     sess.duration_ms = Some(dur);
                 }
 
                 if status.eof_reached {
-                    let next_idx = sess.current_index + 1;
-                    match device {
-                        Some(device) if next_idx < sess.queue.len() => {
+                    match (
+                        device,
+                        QueueTrack::automatic_next(&sess.queue, sess.current_index),
+                    ) {
+                        (Some(device), Some(next_idx)) => {
                             advance_queue = Some((device, sess.queue.clone(), next_idx));
                         }
                         _ => stop_last = true,
@@ -527,7 +537,10 @@ impl AirPlayPlaybackController {
                 let mut guard = self.sessions.lock().await;
                 if let Some(sess) = guard.get_mut(&device_id) {
                     sess.state = PlaybackState::Stopped;
-                    sess.position_ms = 0;
+                    sess.ended = true;
+                    if let Some(duration) = sess.duration_ms.filter(|&d| d > 0) {
+                        sess.position_ms = duration;
+                    }
                     updates.push(sess.state_message(&device_id, None));
                 }
             } else if let Some((device, queue, next_idx)) = advance_queue {

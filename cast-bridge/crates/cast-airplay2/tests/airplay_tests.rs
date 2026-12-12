@@ -718,6 +718,100 @@ async fn airplay_controller_queue_controls_opus_transcode_and_eof_advance() {
 }
 
 #[tokio::test]
+async fn podcast_eof_preserves_the_bookmark_until_an_explicit_next() {
+    let app = Router::new().route(
+        "/api/v1/podcasts/episodes/{id}/stream",
+        get(|| async { Bytes::from_static(b"audio") }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let upstream = WildStringClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "cast_node_secret",
+    )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+    let sender = Arc::new(MockAirPlaySender {
+        state: Arc::default(),
+    });
+    let controller = AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+    let devices = controller
+        .update_devices(vec![AirPlayDevice::direct("127.0.0.1", 7000, None)])
+        .await;
+    let id = &devices[0].id;
+    let command = |action| ServerCommand {
+        command_id: 1,
+        device_id: id.clone(),
+        action,
+    };
+
+    for duration_ms in [Some(1_800_000), None] {
+        let tracks = ["podcast_ep_a", "podcast_ep_b"]
+            .into_iter()
+            .map(|track_id| QueueTrack {
+                track_id: track_id.into(),
+                title: track_id.into(),
+                artist: String::new(),
+                album: String::new(),
+                duration_ms,
+                mime_type: None,
+                cover_url: None,
+            })
+            .collect();
+        controller
+            .execute_command(command(CommandAction::PlayQueue {
+                tracks,
+                start_index: 0,
+                position_ms: Some(1_790_000),
+            }))
+            .await
+            .unwrap();
+        {
+            let mut state = sender.state.lock().unwrap();
+            let status = state.statuses.get_mut(id).unwrap();
+            status.position_ms = 0;
+            status.eof_reached = true;
+        }
+        let updates = controller.poll_states().await;
+        assert!(
+            matches!(updates.as_slice(), [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Stopped, queue_index: None, track_id: Some(track),
+            stop_reason: Some(reason), position_ms, ..
+        }] if track == "podcast_ep_a" && reason == "ended" && *position_ms == duration_ms.unwrap_or(1_790_000))
+        );
+        assert_eq!(cache.current_bytes(), 0);
+        assert!(controller.poll_states().await.is_empty());
+        let next = controller
+            .execute_command(command(CommandAction::Next))
+            .await
+            .unwrap();
+        assert!(matches!(
+            next.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                queue_index: Some(1),
+                stop_reason: None,
+                state: PlaybackState::Playing,
+                ..
+            }]
+        ));
+        let stop = controller
+            .execute_command(command(CommandAction::Stop))
+            .await
+            .unwrap();
+        assert!(matches!(
+            stop.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Stopped,
+                stop_reason: None,
+                queue_index: None,
+                ..
+            }]
+        ));
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn shared_cache_streams_dlna_and_keeps_airplay_seekable_under_pressure() {
     use axum::extract::Path;
     use cast_core::proxy::ProxyTrack;

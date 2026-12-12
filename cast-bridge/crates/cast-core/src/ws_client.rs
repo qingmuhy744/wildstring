@@ -71,7 +71,12 @@ impl QueuedCommand {
                 _ = startup.cancelled() => Err("airplay_start_cancelled".into()),
                 result = handler.handle_command(self.command, self.deadline) => result,
             }
-        } else if device_id.starts_with("dlna:") && !starts_track(&self.command.action) {
+        } else if device_id.starts_with("dlna:")
+            && !starts_track(&self.command.action)
+            // Resume can reload the URI. Only the controller knows whether Play
+            // succeeded before the remaining Seek budget expired.
+            && !matches!(self.command.action, CommandAction::Resume)
+        {
             tokio::select! {
                 biased;
                 _ = sleep_until(self.deadline) => Err("dlna_command_timeout".into()),
@@ -438,6 +443,7 @@ mod tests {
             state,
             track_id: None,
             queue_index: None,
+            stop_reason: None,
             position_ms: 0,
             duration_ms: None,
             volume: None,
@@ -461,6 +467,36 @@ mod tests {
         reports.publish(other.clone());
         assert_eq!(reports.take_next(), Some(other));
         assert_eq!(reports.take_next(), None);
+    }
+
+    #[tokio::test]
+    async fn dlna_resume_leaves_initial_seek_deadline_to_the_controller() {
+        struct Reloaded;
+        impl CommandHandler for Reloaded {
+            fn handle_command(
+                &self,
+                _cmd: ServerCommand,
+                deadline: Instant,
+            ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+                Box::pin(async move {
+                    sleep_until(deadline).await;
+                    Err("dlna_initial_seek_timeout".into())
+                })
+            }
+        }
+
+        let outcome = QueuedCommand {
+            command: ServerCommand {
+                command_id: 1,
+                device_id: "dlna:speaker".into(),
+                action: CommandAction::Resume,
+            },
+            deadline: Instant::now() + Duration::from_millis(50),
+            startup: None,
+        }
+        .run(&Reloaded)
+        .await;
+        assert_eq!(outcome.result, Err("dlna_initial_seek_timeout".into()));
     }
 
     struct Renderer;

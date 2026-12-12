@@ -33,6 +33,7 @@ struct MockRendererState {
     next_uri_fault_code: Option<String>,
     pause_reports_stopped: bool,
     reject_play_once: bool,
+    reject_seek_once: bool,
     transport_state: String,
     track_duration: Option<String>,
     current_uri: String,
@@ -181,6 +182,9 @@ async fn mock_soap(
         "Stop" => {
             guard.transport_state = "STOPPED".to_string();
             ("urn:schemas-upnp-org:service:AVTransport:1", String::new())
+        }
+        "Seek" if std::mem::take(&mut guard.reject_seek_once) => {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         "Seek" => {
             guard.rel_time = xml_tag_text(&body, "Target").unwrap_or_default();
@@ -902,6 +906,95 @@ async fn cache_pressure_preserves_playing_track_and_promotes_preloaded_url() {
 }
 
 #[tokio::test]
+async fn podcast_waits_for_explicit_next_on_stop_or_wraparound() {
+    for transport in ["STOPPED", "NO_MEDIA_PRESENT", "PLAYING"] {
+        let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let (controller, proxy, ids) = fixture_controller(
+            &cache,
+            std::slice::from_ref(&speaker),
+            HashMap::from([
+                ("a", Bytes::from_static(b"one")),
+                ("b", Bytes::from_static(b"two")),
+            ]),
+        )
+        .await;
+        fixture_command(
+            &controller,
+            &ids[0],
+            play_fixture_tracks(&["podcast_ep_a", "podcast_ep_b"]),
+        )
+        .await;
+        assert_eq!(proxy.active_sessions(), 1);
+        {
+            let mut state = speaker.lock().unwrap();
+            assert!(state.next_uri.is_empty());
+            state.rel_time = "0:29:59".into();
+            state.track_duration = Some("0:30:00".into());
+        }
+        controller.poll_states().await;
+        {
+            let mut state = speaker.lock().unwrap();
+            state.transport_state = transport.into();
+            state.rel_time = "0:00:00".into();
+            state.track_duration = Some("0:00:00".into());
+        }
+        let updates = controller.poll_states().await;
+        assert!(
+            matches!(updates.as_slice(), [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Stopped, track_id: Some(id), queue_index: None,
+            position_ms: 1_800_000, stop_reason: Some(reason), ..
+        }] if id == "podcast_ep_a" && reason == "ended")
+        );
+        assert_eq!(proxy.active_sessions(), 0);
+        assert!(controller.poll_states().await.is_empty());
+        let next = controller
+            .execute_command(ServerCommand {
+                command_id: 2,
+                device_id: ids[0].clone(),
+                action: CommandAction::Next,
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(next.as_slice(), [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Playing, track_id: Some(id), queue_index: Some(1),
+            stop_reason: None, ..
+        }] if id == "podcast_ep_b")
+        );
+    }
+}
+
+#[tokio::test]
+async fn early_renderer_stop_does_not_complete_a_podcast() {
+    let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+    let (controller, _, ids) = fixture_controller(
+        &cache,
+        std::slice::from_ref(&speaker),
+        HashMap::from([("a", Bytes::from_static(b"one"))]),
+    )
+    .await;
+    fixture_command(&controller, &ids[0], play_fixture_tracks(&["podcast_ep_a"])).await;
+    speaker.lock().unwrap().rel_time = "0:01:00".into();
+    controller.poll_states().await;
+    {
+        let mut state = speaker.lock().unwrap();
+        state.transport_state = "STOPPED".into();
+        state.rel_time = "0:00:00".into();
+    }
+    assert!(matches!(
+        controller.poll_states().await.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Stopped,
+            stop_reason: None,
+            position_ms: 60_000,
+            ..
+        }]
+    ));
+}
+
+#[tokio::test]
 async fn podcast_uses_node_auth_and_only_advertises_proxy_urls() {
     let speaker = Arc::new(Mutex::new(MockRendererState::default()));
     let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1, false).unwrap();
@@ -1252,6 +1345,54 @@ async fn resume_handles_play_rejection_timeout_and_lost_media() {
 }
 
 #[tokio::test]
+async fn resume_seek_errors_report_partial_success_and_keep_the_stream() {
+    use tokio::time::{Duration, Instant};
+
+    let speaker = Arc::new(Mutex::new(MockRendererState {
+        pause_reports_stopped: true,
+        ..Default::default()
+    }));
+    let (controller, proxy, id, mock_task, up_task) = setup_mock_controller(speaker.clone()).await;
+    fixture_command(&controller, &id, play_fixture_tracks(&["a"])).await;
+    for expected in ["dlna_initial_seek_failed", "dlna_initial_seek_timeout"] {
+        fixture_command(&controller, &id, CommandAction::Seek { position_ms: 4_000 }).await;
+        fixture_command(&controller, &id, CommandAction::Pause).await;
+        controller.poll_states().await;
+        let release = Arc::new(tokio::sync::Notify::new());
+        if expected == "dlna_initial_seek_failed" {
+            speaker.lock().unwrap().reject_seek_once = true;
+        } else {
+            speaker.lock().unwrap().stall = Some(("Seek", Arc::default(), release.clone()));
+        }
+        let reports = controller
+            .execute_command_until(
+                ServerCommand {
+                    command_id: 2,
+                    device_id: id.clone(),
+                    action: CommandAction::Resume,
+                },
+                Instant::now() + Duration::from_secs(1),
+            )
+            .await
+            .unwrap();
+        release.notify_one();
+        assert!(matches!(
+            reports.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Playing,
+                error: Some(error),
+                queue_index: Some(0),
+                position_ms: 0,
+                ..
+            }] if error == expected
+        ));
+        assert_eq!(proxy.active_sessions(), 1);
+    }
+    mock_task.abort();
+    up_task.abort();
+}
+
+#[tokio::test]
 async fn stalled_volume_does_not_block_play_or_discard_mute() {
     let release = Arc::new(tokio::sync::Notify::new());
     let speaker = Arc::new(Mutex::new(MockRendererState {
@@ -1436,6 +1577,7 @@ async fn initial_seek_timeout_keeps_playing_proxy_lease() {
         stopped.as_slice(),
         [NodeMessage::PlaybackStateUpdate {
             queue_index: None,
+            stop_reason: None,
             state: PlaybackState::Stopped,
             ..
         }]
@@ -1559,10 +1701,14 @@ async fn xiaoai_loop_wraparound_advances_queue_and_stops_after_last_track() {
     let stopped = controller.poll_states().await;
     match &stopped[0] {
         cast_core::NodeMessage::PlaybackStateUpdate {
-            state, position_ms, ..
+            state,
+            position_ms,
+            stop_reason,
+            ..
         } => {
             assert_eq!(*state, PlaybackState::Stopped);
-            assert_eq!(*position_ms, 0);
+            assert_eq!(*position_ms, 5_000);
+            assert_eq!(stop_reason.as_deref(), Some("ended"));
         }
         other => panic!("unexpected update {other:?}"),
     }
