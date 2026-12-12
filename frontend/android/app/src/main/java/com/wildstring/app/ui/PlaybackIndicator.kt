@@ -20,10 +20,12 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
 
+internal val LocalWaveformMotion = staticCompositionLocalOf { true }
+
 /** Decorative playback status. Frame state is read only while drawing this small canvas. */
 @Composable internal fun PlaybackIndicator(playing: Boolean, buffering: Boolean,
     modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
-    val allowed = playbackMotionAllowed()
+    val allowed = LocalWaveformMotion.current && playbackMotionAllowed()
     val moving = playing && !buffering && allowed
     val resources = androidx.compose.ui.platform.LocalResources.current
     val status = if (buffering) resources.getString(R.string.playback_buffering) else if (playing) resources.getString(R.string.playback_playing) else resources.getString(R.string.playback_paused)

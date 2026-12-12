@@ -109,6 +109,11 @@ class AgentWorkspaceTest {
                 if (path == "/api/v1/agent/conversations" && request.method == "POST") return@synchronized json("""{"id":"conversation-one","title":"新对话","messages":[],"runs":[]}""")
                 if (path.endsWith("/conversation-one/messages")) return@synchronized json("""{"id":"conversation-one","messages":[{"id":"message-user","role":"user","content":"${body.text("content")}"},{"id":"message-ai","role":"assistant","content":"已整理为草案，请查看后确认。"}],"runs":[{"id":"run-one","status":"succeeded","draft_ids":["draft-one"],"trace_id":"$trace"}]}""")
                 if (path == "/api/v1/agent/drafts") return@synchronized json("""{"items":[${draft()}],"total":1,"limit":100,"offset":0}""")
+                if (path.endsWith("/draft-one/approve") || path.endsWith("/draft-one/apply")) {
+                    status = if (path.endsWith("/approve")) "approved" else "applied"
+                    version++
+                    return@synchronized json(draft())
+                }
                 if (path.endsWith("/draft-one/accept")) { assertEquals(version.toLong(), body.number("version")); assertTrue(body.text("idempotency_key").isNotBlank()); status = "applied"; return@synchronized json(draft()).setBodyDelay(draftActionResponseDelayMs, TimeUnit.MILLISECONDS) }
                 if (path.endsWith("/draft-one/revert")) { assertEquals(version.toLong(), body.number("version")); status = "reverted"; version++; read = true; noticeDraftStatus = "reverted"; noticeDraftRevertible = false; return@synchronized json(draft()) }
                 if (path.endsWith("/draft-one")) return@synchronized json(draft())
@@ -242,7 +247,7 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("nav-assistant").performClick()
             val usesHistoryDialog = !compose.onNodeWithTag("agent-two-pane").isDisplayed()
             fun openHistoryDialog() {
-                val button = hasText(uiString(R.string.agent_ws_history)) and hasClickAction() and isEnabled()
+                val button = hasContentDescription(uiString(R.string.agent_ws_history)) and hasClickAction() and isEnabled()
                 compose.waitUntil(15_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(button).performClick()
             }
@@ -437,6 +442,37 @@ class AgentWorkspaceTest {
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
         }
     }
+    @Test fun albumDescriptionReviewApprovesAppliesAndReverts() {
+        val vm = vm()
+        Fixture().use { fixture ->
+            try {
+                val digest = "c".repeat(64)
+                fixture.noticeDraftRevertible = true
+                fixture.replacementDraft = JsonParser.parseString("""{"id":"draft-one","kind":"album_metadata","title":"晚风",
+                    "payload":{"album_id":"a","metadata_version":2,"description":"新录音"},"before":{"description":"旧录音"},
+                    "preview_digest":"$digest","evidence":[]}""").asJsonObject
+                connect(vm, fixture)
+                openNotifications()
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_view_draft)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).performClick()
+                compose.waitUntil(15_000) { compose.onAllNodesWithText("新录音").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText("旧录音").assertExists()
+                compose.onNodeWithTag("draft-confirm").performClick()
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.books_candidate_apply)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("draft-confirm").performClick()
+                compose.waitUntil(15_000) { compose.onAllNodesWithTag("draft-revert").fetchSemanticsNodes().isNotEmpty() }
+                val mutations = fixture.requests.filter { it.first.contains("/draft-one/") }
+                assertEquals(listOf("approve", "apply"), mutations.map { it.first.substringAfterLast('/') })
+                assertEquals(listOf(1L, 2L), mutations.map { it.second.number("version") })
+                assertTrue(mutations.all { it.second.text("preview_digest") == digest })
+                assertTrue(mutations.last().second.text("idempotency_key").isNotBlank())
+                compose.onNodeWithTag("draft-revert").performClick()
+                compose.onNodeWithTag("draft-revert-confirm").performClick()
+                compose.waitUntil(15_000) { fixture.status == "reverted" }
+            } finally { compose.runOnIdle { vm.repository.session.invalidate() } }
+        }
+    }
+
     @Test fun bookCurationAndRuleDraftsShowSummaryOnMobileWithoutMutation() {
         val vm = vm()
         val samples = listOf(

@@ -94,6 +94,42 @@ class MusicViewModel @Inject constructor(
     private fun connectionState(error: String? = null) = MusicState(account = repository.session.account, server = repository.session.endpoint?.toString().orEmpty(), serverSelection = repository.session.requestState()?.selection.orEmpty(), localHttp = repository.session.localHttp, error = error)
     private val mutable = MutableStateFlow(connectionState())
     val state = mutable.asStateFlow()
+    internal data class DailyState(
+        val owner: String? = null,
+        val library: String = "",
+        val batch: DailyRecommendations? = null,
+        val busy: Boolean = false,
+        val error: String? = null,
+        val generation: Int = 0,
+    )
+    private val dailyState = MutableStateFlow(DailyState())
+    internal val daily = dailyState.asStateFlow()
+
+    internal fun loadDaily(refresh: Boolean = false) {
+        val owner = repository.session.cacheScope() ?: return
+        val library = repository.selectedLibraryId
+        val previous = daily.value.takeIf { it.owner == owner && it.library == library }
+        if (previous?.busy == true) return
+        val loading = (previous ?: DailyState(owner, library)).copy(busy = true, error = null)
+        dailyState.value = loading
+        viewModelScope.launch {
+            fun publish(next: DailyState) {
+                if (daily.value.owner == owner && daily.value.library == library) dailyState.value = next
+            }
+            try {
+                if (!refresh && loading.batch == null) publish(loading.copy(batch = repository.cachedDaily()))
+                val result = repository.daily(refresh)
+                publish(loading.copy(batch = result, generation = loading.generation + if (refresh) 1 else 0))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                publish(daily.value.copy(error = friendlyError(error)))
+            } finally {
+                publish(daily.value.copy(busy = false))
+            }
+        }
+    }
+
     val podcastBrowser = PodcastBrowser(viewModelScope, repository.session::cacheScope,
         repository::podcasts, repository::cachedPodcastDetail, repository::podcastDetail,
         repository::refreshPodcast, repository::refreshAllPodcasts)
@@ -739,6 +775,10 @@ class MusicViewModel @Inject constructor(
     /** Previous / next stay in the context where playback started. */
     fun skipPodcastEpisode(offset: Int, automatic: Boolean = false) = viewModelScope.launch {
         if (offset == 0) return@launch
+        if (cast.state.value.isCasting) {
+            cast.step(offset)
+            return@launch
+        }
         val owner = repository.session.cacheScope()
         try {
             val c = controller ?: return@launch
@@ -775,10 +815,6 @@ class MusicViewModel @Inject constructor(
         history.getOrPut(mutable.value.tab) { ArrayDeque() }.apply { if (size >= 20) removeFirst(); addLast(query()) }
         show(target)
     }
-        if (cast.state.value.isCasting) {
-            cast.step(offset)
-            return@launch
-        }
     fun kind(kind: String) {
         val current = query()
         if (kind != current.kind) show(current.withoutMetadataFilters().copy(kind = kind, offset = 0, sort = "title"))
@@ -1370,6 +1406,12 @@ class MusicViewModel @Inject constructor(
         mutable.update { if (it.connected || it.error == null) it else it.copy(error = null) }
     }
 
+    private fun castStartPosition(track: Track?): Long {
+        val id = track?.podcastEpisodeId ?: return 0L
+        val progress = podcastProgress.positions.value[id] ?: return track.podcast?.resumePositionMs ?: 0L
+        return if (progress.completed) 0L else progress.positionSeconds * 1_000L
+    }
+
     private fun currentQueueTracks(): List<Track?> =
         queueSnapshot.map { repository.knownTracks[it.trackId] ?: mutable.value.current?.takeIf { track -> track.id == it.trackId } }
 
@@ -1405,12 +1447,6 @@ class MusicViewModel @Inject constructor(
         positionMs = mutablePosition.value,
         entryIds = queueSnapshot.map { it.entryId },
     )
-
-    private fun castStartPosition(track: Track?): Long {
-        val id = track?.podcastEpisodeId ?: return 0L
-        val progress = podcastProgress.positions.value[id] ?: return track.podcast?.resumePositionMs ?: 0L
-        return if (progress.completed) 0L else progress.positionSeconds * 1_000L
-    }
 
     fun notify(message: String) { mutable.update { it.copy(mutationMessage = message) } }
     fun acknowledgeMessage(message: String) { mutable.update { if (it.mutationMessage == message) it.copy(mutationMessage = null) else it } }

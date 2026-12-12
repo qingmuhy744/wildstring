@@ -277,6 +277,17 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     suspend fun cachedPodcastDetail(id: String): PodcastDetail? = saved("podcast:$id", PodcastDetail::class.java)
     suspend fun cachedPodcastEpisode(id: String): PodcastEpisode? = saved("podcast-episode:$id", PodcastEpisode::class.java)
+    suspend fun albumDetail(id: String): Album = api().albumDetail(url("api", "v1", "albums", id))
+
+    suspend fun saveAlbumDescription(album: Album, description: String): Album {
+        val result = api().objectPut(url("api", "v1", "manage", "metadata", "albums"), jsonBody(
+            "album_id" to album.id,
+            "album_description" to description,
+            "album_metadata_version" to album.metadataVersion,
+        ))
+        return albumDetail(result.text("album_id").ifBlank { album.id })
+    }
+
     /** Daily picks depend on the selected library, so each library keeps its own cached batch. */
     suspend fun daily(refresh: Boolean = false): DailyRecommendations {
         val owner = session.cacheScope(); requireProfile(owner)
@@ -828,6 +839,8 @@ fun friendlyError(error: Throwable): String = (when (error) {
             409 -> {
                 AppLanguage.string(
                     when {
+                        detail?.contains("recommendation_generation_in_progress") == true -> R.string.daily_generating
+                        detail?.contains("album_metadata_version_conflict") == true -> R.string.album_conflict
                         detail?.contains("book_metadata_version_conflict") == true -> R.string.books_metadata_version_conflict
                         detail?.contains("scan_busy") == true -> R.string.books_scan_busy
                         detail?.contains("library_migration_busy") == true -> R.string.books_migration_busy

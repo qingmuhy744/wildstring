@@ -331,8 +331,13 @@ class PadLayoutTest {
             compose.onNodeWithTag("nav-assistant").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("agent-chat-input").fetchSemanticsNodes().isNotEmpty() }
             // The workspace's initial load keeps History disabled; a click before it finishes is ignored.
-            compose.waitUntil(15_000) { compose.onAllNodes(hasText(uiString(R.string.agent_ws_history)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(uiString(R.string.agent_ws_history), substring = false).performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription(uiString(R.string.agent_ws_history)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            val toolbar = compose.onNodeWithTag("assistant-toolbar").getUnclippedBoundsInRoot()
+            val model = compose.onNodeWithTag("assistant-model").getUnclippedBoundsInRoot()
+            assertTrue(model.right - model.left >= 96.dp)
+            assertEquals(48f, (toolbar.bottom - toolbar.top).value, 1f)
+            auditShot("assistant-phone-no-model")
+            compose.onNodeWithContentDescription(uiString(R.string.agent_ws_history)).performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("history-open-history-one").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("history-open-history-one").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("历史消息 0", substring = true).fetchSemanticsNodes().isNotEmpty() }

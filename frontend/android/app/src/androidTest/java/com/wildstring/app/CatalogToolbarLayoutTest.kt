@@ -72,7 +72,8 @@ class CatalogToolbarLayoutTest {
 
     private fun assertControlsInsideToolbar() {
         val parent = compose.onNodeWithTag("catalog-toolbar").getUnclippedBoundsInRoot()
-        val tags = listOf("catalog-play-all", "catalog-count", "catalog-sort") +
+        val tags = listOf("catalog-play-all", "catalog-sort") +
+            listOfNotNull("catalog-count".takeUnless { state.value.collection == "albums" }) +
             listOfNotNull("catalog-more".takeIf { state.value.collection != null })
         for (tag in tags) {
             val node = compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -115,6 +116,17 @@ class CatalogToolbarLayoutTest {
         compose.onNodeWithTag("catalog-more").assertDoesNotExist()
     }
 
+    @Test fun indexedPhoneUsesOne48dpRowWith16dpLeadingInset() {
+        show(390 - 48)
+        assertCountIsComplete()
+        assertControlsInsideToolbar()
+        val preview = compose.onNodeWithTag("toolbar-preview").fetchSemanticsNode().boundsInRoot
+        val toolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
+        val unit = preview.width / (390 - 48)
+        assertEquals(48 * unit, preview.height, 1f)
+        assertEquals(16 * unit, toolbar.left - preview.left, 1f)
+    }
+
     @Test fun veryNarrowViewportUsesSecondRowRatherThanClippingCount() {
         show(240)
         assertCountIsComplete(); assertControlsInsideToolbar()
@@ -143,7 +155,8 @@ class CatalogToolbarLayoutTest {
     @Test fun standardPhoneAlbumPreservesSingleRowAndSongSpace() {
         state.value = state.value.copy(collection = "albums", sort = "track_number")
         show(411)
-        assertCountIsComplete(); assertControlsInsideToolbar()
+        compose.onNodeWithTag("catalog-count").assertDoesNotExist()
+        assertControlsInsideToolbar()
         val play = compose.onNodeWithTag("catalog-play-all").getUnclippedBoundsInRoot()
         val sort = compose.onNodeWithTag("catalog-sort").getUnclippedBoundsInRoot()
         assertTrue(kotlin.math.abs((play.top.value + play.bottom.value - sort.top.value - sort.bottom.value) / 2) <= 1f)

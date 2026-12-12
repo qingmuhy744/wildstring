@@ -98,7 +98,14 @@ data class Track(
 data class PodcastTrackInfo(val podcastId: String, val coverUrl: String = "", val resumePositionMs: Long = 0L)
 data class Album(val id: String, val title: String, val artists: List<String>,
     @SerializedName("track_count") val trackCount: Int,
-    @SerializedName("cover_track_id") val coverTrackId: String?)
+    @SerializedName("cover_track_id") val coverTrackId: String?,
+    @SerializedName("release_date") val releaseDate: String? = null,
+    val label: String? = null, val genres: List<String>? = null,
+    val description: String? = null, @SerializedName("metadata_version") val metadataVersion: Long = 0,
+) {
+    val metadataLine: String get() = listOfNotNull(releaseDate?.take(4), label, genres?.joinToString(" / "))
+        .filter { it.isNotBlank() }.joinToString(" · ")
+}
 data class Artist(val id: String, val name: String, @SerializedName("track_count") val trackCount: Int,
     @SerializedName("cover_track_id") val coverTrackId: String?)
 data class Playlist(val id: String, val name: String, val kind: String, val version: Int,

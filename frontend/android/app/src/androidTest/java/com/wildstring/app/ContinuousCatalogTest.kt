@@ -68,6 +68,7 @@ class ContinuousCatalogTest {
                         val counts = mapOf("0–9" to 10, "A" to 100, "M" to 50, "Z" to 90, "#" to 7)
                         json(BrowseIndex(url.queryParameter("kind")!!, 257, keys.map { BrowseGroup(it, starts[it], counts[it] ?: 0) }))
                     }
+                    path == "/api/v1/albums/album-v" -> json(Album("album-v", "V", listOf("演唱者"), 12, null))
                     path == "/api/v1/albums/album-v/tracks" -> if (failAlbum.get()) MockResponse().setResponseCode(503) else {
                         val order = url.queryParameter("order") ?: "asc"
                         val sort = url.queryParameter("sort") ?: "title"
@@ -290,7 +291,9 @@ class ContinuousCatalogTest {
                 assertTrue(requests.any { it.startsWith("/api/v1/tracks?") && it.contains("sort=added_at") && it.contains("order=desc") })
                 assertTrue(requests.any { it.startsWith("/api/v1/tracks?") && it.contains("played_only=true") && it.contains("sort=last_played_at") })
                 compose.onNodeWithTag("discovery-page").performScrollToNode(hasTestTag("discovery-added-song-256"))
-                compose.onNodeWithTag("discovery-added-song-256").performClick()
+                compose.waitUntil(10_000) { vm.controller != null }
+                // On Pad the row centre is a separate artist link. Tap the song title.
+                compose.onNodeWithTag("discovery-added-song-256").performTouchInput { click(Offset(width * .25f, center.y)) }
                 compose.waitUntil(10_000) { vm.state.value.current?.id == "song-256" }
                 assertEquals((251..256).reversed().map { "song-$it" }, vm.state.value.queue.map { it.trackId })
                 capture("discovery-recently-added.png")
@@ -314,7 +317,9 @@ class ContinuousCatalogTest {
                     compose.onNodeWithTag("catalog-count").assertIsDisplayed()
                         .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
                     assertEquals(1, layouts.single().lineCount)
-                    assertFalse(layouts.single().hasVisualOverflow)
+                    val count = layouts.single()
+                    assertFalse("$name count clipped: ${count.layoutInput.text} in ${count.size}, " +
+                        "width=${count.didOverflowWidth}, height=${count.didOverflowHeight}", count.hasVisualOverflow)
                     val mini = compose.onNodeWithTag("mini-player").fetchSemanticsNode().boundsInRoot
                     val top = compose.onNodeWithTag("catalog-list").fetchSemanticsNode().boundsInRoot.top
                     val density = compose.activity.resources.displayMetrics.density
@@ -391,7 +396,7 @@ class ContinuousCatalogTest {
                 assertEquals("last_played_at", vm.state.value.sort)
                 assertTrue(requests.last { it.startsWith("/api/v1/tracks?") && it.contains("played_only=true") }.contains("sort=last_played_at"))
                 compose.onNodeWithTag("catalog-sort").performClick()
-                compose.onNodeWithText(uiString(R.string.sort_track_name)).performClick()
+                compose.onNode(hasText(uiString(R.string.sort_track_name)) and hasClickAction()).performClick()
                 compose.waitUntil(10_000) { !vm.state.value.loading && vm.state.value.sort == "title" }
                 val recentRequest = requests.last { it.startsWith("/api/v1/tracks?") && it.contains("played_only=true") }
                 assertTrue(recentRequest.contains("sort=title"))
@@ -468,7 +473,15 @@ class ContinuousCatalogTest {
                 val fullyVisible = compose.onAllNodes(hasTestTagPrefix("catalog-item-")).fetchSemanticsNodes().count {
                     it.boundsInRoot.top >= listTop && it.boundsInRoot.bottom <= mini.top && it.boundsInRoot.height >= rowHeight - 1
                 }
-                assertTrue("Compact album should expose at least six full rows; actual=$fullyVisible", fullyVisible >= 6)
+                // Budget the requested cover and toolbar before counting complete rows.
+                val density = compose.activity.resources.displayMetrics.density
+                val pad = compose.onNodeWithTag("bottom-navigation").isDisplayed().not()
+                val header = compose.onNodeWithTag("album-detail").fetchSemanticsNode().boundsInRoot
+                val headerLimit = (if (pad) 136 else 104) * density
+                assertTrue("Unexpected album header height: $header", header.height <= headerLimit + 1)
+                val available = mini.top - listTop - headerLimit - (if (pad) 88 else 48) * density
+                val expected = (available / rowHeight).toInt().coerceAtMost(6)
+                assertTrue("Expected $expected full rows; actual=$fullyVisible", fullyVisible >= expected)
                 capture("compact-album-light.png")
                 compose.onNodeWithTag("catalog-global-more").assertDoesNotExist()
                 compose.onNodeWithTag("catalog-more").performClick()
@@ -482,25 +495,29 @@ class ContinuousCatalogTest {
                 compose.onNodeWithTag("catalog-list").performTouchInput { swipeDown(startY = 40f, endY = 650f, durationMillis = 600) }
                 compose.waitUntil(10_000) { requests.count { it.startsWith("/api/v1/albums/album-v/tracks?") } > beforeRefresh && !vm.state.value.loading }
                 compose.onNodeWithTag("mini-player-open").performClick()
-                compose.onNodeWithTag("player-visual-stage").performClick()
+                // Wide players already show the lyrics beside the artwork.
+                val tablet = compose.onNodeWithTag("player-tablet").isDisplayed()
+                val player = compose.onNodeWithTag(if (tablet) "player-tablet" else "player-phone")
+                if (tablet) compose.onNodeWithTag("player-visual-stage-tablet").assertIsDisplayed()
+                else compose.onNodeWithTag("player-visual-stage").performClick()
                 compose.onNodeWithTag("player-album").assertIsDisplayed()
                 val queue = vm.state.value.queue.map { it.entryId }
                 compose.onNodeWithTag("player-album").performClick()
                 compose.waitUntil(10_000) { vm.state.value.navigationDepth == 2 && !vm.state.value.loading }
-                compose.onNodeWithTag("player-phone").assertDoesNotExist()
+                player.assertDoesNotExist()
                 compose.runOnIdle { vm.openArtist(Artist("artist-0", "艺人", 257, null)) }
                 compose.waitUntil(10_000) { vm.state.value.collection == "artists" && !vm.state.value.loading }
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
-                compose.onNodeWithTag("player-phone").assertDoesNotExist()
+                player.assertDoesNotExist()
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
-                compose.onNodeWithTag("player-phone").assertIsDisplayed()
+                player.assertIsDisplayed()
                 val playerBack = if (compose.onAllNodesWithContentDescription("返回封面").fetchSemanticsNodes().isNotEmpty()) "返回封面" else uiString(R.string.player_collapse)
                 compose.onNodeWithContentDescription(playerBack).assertIsDisplayed()
                 assertEquals(queue, vm.state.value.queue.map { it.entryId })
                 failAlbum.set(true)
                 compose.onNodeWithTag("player-album").performClick()
                 compose.waitUntil(10_000) { vm.state.value.mutationMessage != null }
-                compose.onNodeWithTag("player-phone").assertIsDisplayed()
+                player.assertIsDisplayed()
                 assertEquals(queue, vm.state.value.queue.map { it.entryId })
                 capture("player-album-origin.png")
             } finally { compose.runOnIdle { vm.controller?.stop(); vm.repository.session.invalidate() } }
@@ -521,6 +538,10 @@ class ContinuousCatalogTest {
                 val queue = vm.state.value.queue.map { it.entryId }
                 val route = vm.state.value.contentKey
                 assertSongRowSize(0, SongListSize.MEDIUM)
+                val current = compose.onNodeWithTag("track-title-0", true).fetchSemanticsNode().boundsInRoot
+                val next = compose.onNodeWithTag("track-title-1", true).fetchSemanticsNode().boundsInRoot
+                assertEquals("The waveform must not shift the title", next.left, current.left, 1f)
+                compose.onNode(hasTestTag("playback-indicator") and hasAnyAncestor(hasTestTag("catalog-item-0")), true).assertIsDisplayed()
                 capture("song-list-medium-top.png")
                 compose.onNodeWithTag("catalog-list").performScrollToIndex(61)
                 compose.waitUntil(10_000) { vm.state.value.window.trackAt(60) != null }
@@ -539,8 +560,9 @@ class ContinuousCatalogTest {
                         reopened.bindAccount(vm.repository.session.activeServerId, vm.repository.session.account?.id)
                         reopened.state.value.songListSize == size
                     }
+                    val split = compose.onNodeWithTag("settings-two-pane").isDisplayed()
                     compose.onNodeWithTag("settings-back").performClick()
-                    compose.onNodeWithTag("settings-back").performClick()
+                    if (!split) compose.onNodeWithTag("settings-back").performClick()
                     compose.onNodeWithTag("catalog-item-60").assertIsDisplayed()
                     assertSongRowSize(60, size)
                     assertEquals(compose.onNodeWithTag("catalog-list").fetchSemanticsNode().boundsInRoot.top,
@@ -580,7 +602,10 @@ class ContinuousCatalogTest {
         assertEquals(size.titleSp.toFloat(), layouts.single().layoutInput.style.fontSize.value, .01f)
         assertEquals(1, layouts.single().layoutInput.maxLines)
         assertEquals(androidx.compose.ui.text.style.TextOverflow.Ellipsis, layouts.single().layoutInput.overflow)
-        compose.onNodeWithTag("track-subtitle-$index", useUnmergedTree = true).assertTextEquals("演唱者")
+        if (compose.onNodeWithTag("track-duration-$index", true).isDisplayed()) {
+            compose.onNode(hasText("演唱者") and hasAnyAncestor(hasTestTag("track-artist-$index")), true).assertIsDisplayed()
+            compose.onNodeWithTag("track-subtitle-$index", true).assertDoesNotExist()
+        } else compose.onNodeWithTag("track-subtitle-$index", true).assertTextEquals("演唱者")
         val viewport = compose.onNodeWithTag("catalog-list").fetchSemanticsNode().boundsInRoot
         val fullRows = compose.onAllNodes(hasTestTagPrefix("catalog-item-")).fetchSemanticsNodes().count {
             it.boundsInRoot.top >= viewport.top && it.boundsInRoot.bottom <= viewport.bottom && it.boundsInRoot.height >= size.rowDp * density - 1
@@ -628,10 +653,13 @@ class ContinuousCatalogTest {
                 // The rail must sit outside every item of the visible row, not only the leftmost one.
                 fun assertClear(itemTags: List<String>) {
                     val rail = compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot
+                    val letter = compose.onNodeWithTag("alphabet-visual-A", true).fetchSemanticsNode().boundsInRoot
+                    assertEquals(48 * density, rail.width, 1f)
+                    assertEquals(28 * density, letter.width, 1f)
                     itemTags.forEach { tag ->
                         val item = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
                         assertTrue("$tag ends at ${item.right} but the rail starts at ${rail.left}",
-                            item.right <= rail.left - 8 * density + 1)
+                            item.right <= rail.left + 1 && item.right <= letter.left - 4 * density + 1)
                     }
                 }
                 fun theme(mode: String) {

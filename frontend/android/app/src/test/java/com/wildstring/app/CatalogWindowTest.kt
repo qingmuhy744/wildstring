@@ -8,12 +8,39 @@ class CatalogWindowTest {
     private fun page(offset: Int, total: Int = 1300) = CatalogPage(tracks =
         (offset until minOf(offset + 50, total)).map { Track("song-$it", "歌曲 $it", listOf("艺人"), "专辑", 180000) }, total = total)
 
+    @Test fun albumMetadataIsIndependentAndOmitsMissingSeparators() {
+        val album = com.google.gson.Gson().fromJson(
+            """{"id":"a","title":"月","artists":[],"release_date":"1999-08","genres":["爵士","摇滚"],
+                "tags":["收藏"],"description":"专辑简介","metadata_version":3}""", Album::class.java)
+        assertEquals("1999 · 爵士 / 摇滚", album.metadataLine)
+        assertEquals("1999 · 青山 · 爵士 / 摇滚", album.copy(label = "青山").metadataLine)
+        assertEquals("专辑简介", album.description)
+        assertEquals(3L, album.metadataVersion)
+        assertEquals("", Album("b", "旧版", emptyList(), 0, null).metadataLine)
+    }
+
     @Test fun alphabetJumpAndEarlierPagesKeepAbsolutePositions() {
         val window = CatalogWindow().withPage(0, page(0)).withPage(1000, page(1000)).withPage(950, page(950))
         assertEquals("song-1027", window.trackAt(1027)?.id)
         assertEquals("song-999", window.trackAt(999)?.id)
         assertNull(window.trackAt(500))
         assertEquals(1300, window.total)
+    }
+
+    @Test fun albumAndArtistJumpsUseServerOffsetsAcrossGridColumnChanges() {
+        val album = Album("album-100", "A", listOf("Artist"), 1, null)
+        val artist = Artist("artist-100", "Artist", 1, null)
+        val albums = CatalogWindow().withPage(100, CatalogPage(albums = listOf(album), total = 101))
+        val artists = CatalogWindow().withPage(100, CatalogPage(artists = listOf(artist), total = 101))
+        assertEquals(album, albums.albumAt(100))
+        assertEquals(artist, artists.artistAt(100))
+        assertNull(albums.albumAt(99))
+        assertNull(artists.artistAt(99))
+        for (kind in listOf("albums", "artists", "tracks")) {
+            val query = CatalogQuery(tab = "library", kind = kind)
+            assertTrue(query.indexed)
+            assertFalse(query.copy(order = "desc").indexed)
+        }
     }
 
     @Test fun evictedPagesRemainMissingWithoutRenumberingOtherRows() {

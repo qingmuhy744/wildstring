@@ -21,6 +21,9 @@ class RecommendationExperienceTest {
         val server = MockWebServer(); val requests = ConcurrentLinkedQueue<Pair<String, String>>()
         val track = """{"id":"local-a","title":"真实本库歌曲","artists":["合成艺人"],"album":"合成专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
         val concert = """{"id":"local-b","title":"真实本库歌曲","artists":["合成艺人"],"album":"现场专辑","duration_ms":12000,"format":"mp3","status":"available","has_cover":false,"loved":false}"""
+        @Volatile var dailyBusy = false
+        private var album = Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a", "2024-06", "山野唱片",
+            listOf("民谣"), "黄昏时分，乐手们在山脚的木屋里架起话筒。窗外松林起伏，远处的列车从山谷经过。".repeat(4), 2)
         @Volatile var summaryStatus = 200
         @Volatile var noListening = false
         // Written on the MockWebServer thread after the request is recorded; read by the test.
@@ -73,6 +76,20 @@ class RecommendationExperienceTest {
                     if (path.endsWith("/recommendations/preferences")) {
                         if (request.method == "PUT") preferences = JsonParser.parseString(body).asJsonObject.apply { addProperty("version", 2) }.toString()
                         return@synchronized json(preferences)
+                    }
+                    if (path.endsWith("/albums/a")) return@synchronized json(com.google.gson.Gson().toJson(album))
+                    if (path.endsWith("/manage/metadata/albums")) {
+                        val edit = JsonParser.parseString(body).asJsonObject
+                        if (album.metadataVersion == 2L) {
+                            album = album.copy(description = "来自另一台设备", metadataVersion = 3)
+                            return@synchronized json("""{"detail":"album_metadata_version_conflict"}""").setResponseCode(409)
+                        }
+                        album = album.copy(description = edit.text("album_description"), metadataVersion = 4)
+                        return@synchronized json("""{"album_id":"a","updated":0}""")
+                    }
+                    if (path.endsWith("/daily/refresh") && dailyBusy) {
+                        return@synchronized json("""{"detail":"recommendation_generation_in_progress"}""")
+                            .setResponseCode(409).setBodyDelay(800, java.util.concurrent.TimeUnit.MILLISECONDS)
                     }
                     if (path.contains("/recommendations/daily")) return@synchronized json(daily())
                     if (path.endsWith("/listening/summary")) {
@@ -142,6 +159,82 @@ class RecommendationExperienceTest {
         val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { java.io.File(it) } ?: instrumentation.targetContext.getExternalFilesDir(null)!!
         directory.mkdirs(); java.io.File(directory, name).outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
     }
+    @Test fun dailyRefreshSurvivesLeavingAndPullOnlyReads() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            try {
+                fixture.dailyBusy = true
+                open(uiString(R.string.daily_recommendations))
+                compose.waitUntil(10_000) { vm.daily.value.batch != null && !vm.daily.value.busy }
+                compose.onNodeWithTag("daily-refresh").performClick()
+                androidx.test.espresso.Espresso.pressBack()
+                compose.waitUntil(10_000) { vm.daily.value.error != null }
+                assertEquals(uiString(R.string.daily_generating), vm.daily.value.error)
+                open(uiString(R.string.daily_recommendations))
+                compose.waitUntil(10_000) { !vm.daily.value.busy && vm.daily.value.error == null }
+                val reads = { fixture.requests.count { it.first.startsWith("GET /api/v1/recommendations/daily?") } }
+                val before = reads()
+                compose.onNodeWithTag("daily-recommendations").performTouchInput { swipeDown() }
+                compose.waitUntil(10_000) { reads() > before }
+                assertEquals(1, fixture.requests.count { it.first.startsWith("POST /api/v1/recommendations/daily/refresh") })
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun albumDescriptionConflictPreservesDraftAndPlayerReturnsToCatalog() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+            try {
+                compose.runOnIdle {
+                    vm.settings.appearance(theme)
+                    vm.settings.interfaceAnimations(true)
+                    vm.settings.playbackStyle("cover")
+                    vm.openAlbum(Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a"))
+                }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-expand").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("album-meta").assertTextEquals("2024 · 山野唱片 · 民谣")
+                auditShot("album")
+                compose.onNodeWithTag("album-expand").performClick()
+                compose.waitForIdle()
+                auditShot("album-expanded")
+                compose.onNodeWithTag("album-expand").performScrollTo().performClick()
+                compose.onNodeWithTag("album-edit").performClick()
+                compose.onNodeWithTag("album-draft").performTextReplacement("录于山间")
+                compose.onNodeWithTag("album-save").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText("来自另一台设备").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("album-draft").assertTextContains("录于山间")
+                compose.onNodeWithTag("album-save").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-draft").fetchSemanticsNodes().isEmpty() }
+                compose.onNodeWithTag("album-description").assertTextEquals("录于山间")
+                compose.onNodeWithTag("album-expand").assertDoesNotExist()
+                val edits = fixture.requests.filter { it.first.startsWith("PUT /api/v1/manage/metadata/albums") }
+                    .map { JsonParser.parseString(it.second).asJsonObject }
+                assertEquals(listOf(2L, 3L), edits.map { it.number("album_metadata_version") })
+                assertTrue(edits.all { it.keySet() == setOf("album_id", "album_description", "album_metadata_version") })
+                compose.runOnIdle { vm.play(vm.state.value.tracks) }
+                compose.waitUntil(15_000) { vm.state.value.playing && compose.onAllNodesWithTag("mini-player-open").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitForIdle()
+                auditShot("mini")
+                compose.mainClock.autoAdvance = false
+                compose.onNodeWithTag("mini-player-open").performClick()
+                compose.mainClock.advanceTimeBy(96)
+                compose.waitForIdle()
+                auditShot("player-transition")
+                compose.mainClock.autoAdvance = true
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("cover-fluid").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitForIdle()
+                auditShot("player-cover")
+                compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).performClick()
+                compose.waitForIdle()
+                compose.onNodeWithTag("album-description").assertIsDisplayed()
+            } finally {
+                compose.mainClock.autoAdvance = true
+                cleanup(vm)
+            }
+        }
+    }
+
     @Test fun dailyPreferencesShareConnectionsAndRankingsOnlyExposePlayableAggregate() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {

@@ -33,7 +33,8 @@ import androidx.compose.ui.unit.dp
     assistant: (() -> Unit)? = null,
 ) {
     val title: @Composable () -> Unit = {
-        Text(
+        if (LocalAndroidLayoutMode.current != AndroidLayoutMode.Pad ||
+            (state.collection != "albums" && state.albumFilter == null)) Text(
             catalogTitle(state),
             fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
             fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,

@@ -1,9 +1,16 @@
 package com.wildstring.app.ui
 
+import android.graphics.BitmapShader
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.Canvas
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -51,7 +58,7 @@ internal data class Atmosphere(val image: ImageBitmap, val tint: Color)
     return atmosphere
 }
 
-@Composable internal fun ArtworkBackdrop(vm: MusicViewModel, track: Track, includeTestTag: Boolean = true) {
+@Composable internal fun ArtworkBackdrop(vm: MusicViewModel, track: Track, includeTestTag: Boolean = true, fluidCover: Boolean = false, playing: Boolean = false) {
     val dark = LocalDarkAppearance.current
     val surface = MaterialTheme.colorScheme.background
     val atmosphere = artworkAtmosphere(vm, track)
@@ -59,11 +66,55 @@ internal data class Atmosphere(val image: ImageBitmap, val tint: Color)
         Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(if (dark) Color(0xFF343F31) else Color(0xFFE7EBDD), surface))))
         Crossfade(atmosphere, animationSpec = tween(420), label = "cover-atmosphere") { art ->
             if (art != null) Box(Modifier.fillMaxSize().then(if (includeTestTag) Modifier.testTag("artwork-atmosphere") else Modifier)) {
-                Image(art.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
-                    alpha = if (dark) .40f else .30f, filterQuality = FilterQuality.Medium)
+                val alpha = if (dark) .40f else .30f
+                if (fluidCover && Build.VERSION.SDK_INT >= 33) {
+                    FluidCover(art.image, alpha, playing && playbackMotionAllowed())
+                } else {
+                    Image(art.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                        alpha = alpha, filterQuality = FilterQuality.Medium)
+                }
                 Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(art.tint.copy(alpha = .18f), Color.Transparent))))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(surface.copy(alpha = .16f), surface.copy(alpha = if (dark) .84f else .90f)))))
             }
         }
+    }
+}
+
+@RequiresApi(33)
+@Composable
+private fun FluidCover(image: ImageBitmap, opacity: Float, animate: Boolean) {
+    val shader = remember(image) {
+        RuntimeShader("""
+            uniform shader cover;
+            uniform float2 resolution;
+            uniform float seconds;
+            half4 main(float2 point) {
+                float2 uv = (point - resolution * 0.5) / max(resolution.x, resolution.y);
+                float t = seconds * 0.18;
+                uv += 0.085 * sin(uv.yx * 5.0 + float2(t, -t * 0.8));
+                uv += 0.045 * cos(uv.yx * 7.0 + float2(-t * 0.7, t));
+                half3 rgb = cover.eval((0.5 + uv * 0.78) * 64.0).rgb;
+                half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
+                return half4(mix(half3(luma), rgb, 0.58) * half3(1.0, 0.96, 0.90), 1.0);
+            }
+        """).apply {
+            setInputShader("cover", BitmapShader(image.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
+        }
+    }
+    val brush = remember(shader) { ShaderBrush(shader) }
+    // Keep phase across pauses. Only the draw pass observes time.
+    var seconds by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animate) {
+        if (!animate) return@LaunchedEffect
+        var previous = withInfiniteAnimationFrameNanos { it }
+        while (isActive) withInfiniteAnimationFrameNanos { now ->
+            seconds += (now - previous) / 1_000_000_000f
+            previous = now
+        }
+    }
+    Canvas(Modifier.fillMaxSize().testTag("cover-fluid")) {
+        shader.setFloatUniform("resolution", size.width, size.height)
+        shader.setFloatUniform("seconds", seconds)
+        drawRect(brush, alpha = opacity)
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,8 +20,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -189,41 +193,104 @@ private fun OfflinePanel(vm: MusicViewModel) {
     var notificationsGranted by remember { mutableStateOf(android.os.Build.VERSION.SDK_INT < 33 ||
         androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
     val requestNotifications = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { notificationsGranted = it }
-    val items by vm.repository.downloads.entries.collectAsStateWithLifecycle()
-    var capacity by remember { mutableIntStateOf(vm.repository.downloads.capacityGb) }
+    val downloads = vm.repository.downloads
+    val entries by downloads.entries.collectAsStateWithLifecycle()
+    var capacity by remember { mutableIntStateOf(downloads.capacityGb) }
     var confirm by remember { mutableStateOf<OfflineEntry?>(null) }
-    var downloadOptions by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text(stringResource(R.string.download_summary, items.count { it.state == "complete" }, items.sumOf { it.bytes } / 1024 / 1024), style = MaterialTheme.typography.titleMedium)
-        Row {
-            TextButton({ vm.changeOfflineQueue { pauseAll(it) } }, enabled = items.any { it.state in listOf("queued", "downloading") }) { Text(stringResource(R.string.download_pause_all)) }
-            TextButton({ vm.changeOfflineQueue(restart = true) { resumeAll(it) } }, enabled = items.any { it.state in listOf("paused", "failed") }) { Text(stringResource(R.string.download_resume_all)) }
-        }
-        TextButton({ downloadOptions = !downloadOptions }) { Text(if (downloadOptions) stringResource(R.string.download_settings_collapse) else stringResource(R.string.download_settings_expand)) }
-        if (downloadOptions) Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState())) { OfflineSettings(vm) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.download_capacity, capacity), Modifier.weight(1f))
-            TextButton({ capacity = (capacity / 2).coerceAtLeast(1); vm.repository.downloads.capacityGb = capacity }) { Text(stringResource(R.string.decrease)) }
-            TextButton({ capacity = (capacity * 2).coerceAtMost(64); vm.repository.downloads.capacityGb = capacity }) { Text(stringResource(R.string.increase)) }
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationsGranted) TextButton({ requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text(stringResource(R.string.download_allow_notifications)) }
-        Text(stringResource(R.string.offline_keep_hint), style = MaterialTheme.typography.bodySmall)
-        LazyColumn(Modifier.weight(1f)) { items(items, key = { it.track.id }) { item ->
-            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                Text(item.track.title)
-                Text(if (item.audioFormat == "m4a" && item.bitrate > 0) downloadQualityLabel(item.bitrate) else stringResource(R.string.download_original_format, item.track.format.uppercase()), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
-                Text(when(item.state) { "complete" -> stringResource(R.string.completed); "paused" -> stringResource(R.string.playback_paused); "failed" -> stringResource(R.string.download_failed); "downloading" -> stringResource(R.string.favorite_saving); else -> stringResource(R.string.download_waiting) } + " · ${item.bytes / 1024 / 1024} MiB", style = MaterialTheme.typography.bodySmall)
-                item.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                if (item.state == "downloading" && item.total > 0) LinearProgressIndicator(progress = { (item.bytes.toFloat() / item.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                Row {
-                    if (item.state == "complete") TextButton({ vm.play(listOf(item.track)) }) { Text(stringResource(R.string.play)) }
-                    else if (item.state in listOf("queued", "downloading")) TextButton({ vm.changeOfflineQueue { pause(item.track.id, it) } }) { Text(stringResource(R.string.pause)) }
-                    else TextButton({ vm.changeOfflineQueue(restart = true) { resume(item.track.id, it) } }) { Text(stringResource(R.string.resume_retry)) }
-                    TextButton({ confirm = item }) { Text(stringResource(R.string.delete)) }
+    val panel = MaterialTheme.colorScheme.surfaceContainer
+    val shape = RoundedCornerShape(14.dp)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val numbers = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+    LazyColumn(Modifier.fillMaxSize().testTag("offline-list"), contentPadding = PaddingValues(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        item(key = "summary") {
+            Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(bottom = 12.dp).testTag("offline-summary"), shape = shape, color = panel) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(stringResource(R.string.download_summary, entries.count { it.state == "complete" }, entries.sumOf { it.bytes } / 1024 / 1024),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.download_capacity), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        IconButton({ capacity = (capacity / 2).coerceAtLeast(1); downloads.capacityGb = capacity }, enabled = capacity > 1) {
+                            Icon(Icons.Default.Remove, stringResource(R.string.decrease))
+                        }
+                        Text("$capacity GiB", Modifier.testTag("offline-capacity"), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+                        IconButton({ capacity = (capacity * 2).coerceAtMost(64); downloads.capacityGb = capacity }, enabled = capacity < 64) {
+                            Icon(Icons.Default.Add, stringResource(R.string.increase))
+                        }
+                    }
+                    Text(stringResource(R.string.offline_capacity_hint), style = MaterialTheme.typography.bodySmall, color = muted)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (entries.any { it.state == "queued" || it.state == "downloading" }) {
+                            TextButton({ vm.changeOfflineQueue { pauseAll(it) } }) { Text(stringResource(R.string.download_pause_all)) }
+                        }
+                        if (entries.any { it.state == "paused" || it.state == "failed" }) {
+                            TextButton({ vm.changeOfflineQueue(restart = true) { resumeAll(it) } }) { Text(stringResource(R.string.download_resume_all)) }
+                        }
+                    }
                 }
             }
-        } }
-        if (items.isEmpty()) Text(stringResource(R.string.offline_empty_hint), Modifier.padding(vertical = 24.dp))
+        }
+        item(key = "settings") {
+            Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(bottom = 12.dp), shape = shape, color = panel) {
+                OfflineSettings(vm) {
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && !notificationsGranted) {
+                        TextButton({ requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }) { Text(stringResource(R.string.download_allow_notifications)) }
+                    }
+                }
+            }
+        }
+        if (entries.isEmpty()) item(key = "empty") {
+            val emptyHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() * .44f }
+            Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().heightIn(min = emptyHeight).testTag("offline-empty"), shape = shape, color = panel) {
+                Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                    Icon(Icons.Default.Download, null, Modifier.size(32.dp), tint = muted)
+                    Text(stringResource(R.string.offline_empty_title), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.offline_empty_hint), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = muted)
+                }
+            }
+        }
+        itemsIndexed(entries, key = { _, entry -> "track-${entry.track.id}" }) { index, item ->
+            val top = if (index == 0) 14.dp else 0.dp
+            val bottom = if (index == entries.lastIndex) 14.dp else 0.dp
+            Surface(Modifier.widthIn(max = 760.dp).fillMaxWidth().testTag("offline-track-${item.track.id}"),
+                shape = RoundedCornerShape(top, top, bottom, bottom), color = panel) {
+                Column(Modifier.padding(start = 16.dp, end = 8.dp)) {
+                    if (index > 0) HorizontalDivider()
+                    Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(item.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                            Text(if (item.audioFormat == "m4a" && item.bitrate > 0) downloadQualityLabel(item.bitrate)
+                                else stringResource(R.string.download_original_format, item.track.format.uppercase()), style = numbers, color = muted)
+                            val state = when (item.state) {
+                                "complete" -> R.string.completed
+                                "paused" -> R.string.playback_paused
+                                "failed" -> R.string.download_failed
+                                "downloading" -> R.string.favorite_saving
+                                else -> R.string.download_waiting
+                            }
+                            Text("${stringResource(state)} · ${item.bytes / 1024 / 1024} MiB", style = numbers, color = muted)
+                            item.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                            if (item.state == "downloading" && item.total > 0) LinearProgressIndicator(
+                                progress = { (item.bytes.toFloat() / item.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        }
+                        when (item.state) {
+                            "complete" -> IconButton({ vm.play(listOf(item.track)) }) { Icon(Icons.Default.PlayArrow, stringResource(R.string.play)) }
+                            "queued", "downloading" -> IconButton({ vm.changeOfflineQueue { pause(item.track.id, it) } }) { Icon(Icons.Default.Pause, stringResource(R.string.pause)) }
+                            else -> IconButton({ vm.changeOfflineQueue(restart = true) { resume(item.track.id, it) } }) { Icon(Icons.Default.Refresh, stringResource(R.string.resume_retry)) }
+                        }
+                        Box {
+                            var menu by remember { mutableStateOf(false) }
+                            IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, item.track.title), tint = muted) }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                                    onClick = { menu = false; confirm = item })
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     confirm?.let { item -> AlertDialog(onDismissRequest = { confirm = null }, title = { Text(stringResource(R.string.offline_delete_title)) }, text = { Text(item.track.title) }, confirmButton = { TextButton({ vm.changeOfflineQueue { remove(item.track.id, it) }; confirm = null }, destructive = true) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ confirm = null }) { Text(stringResource(R.string.cancel)) } }) }
 }

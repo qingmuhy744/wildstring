@@ -86,20 +86,31 @@ class CatalogInputGestureTest {
     @Test fun imeSearchCommitsPendingCompositionAndEnglishStillSearches() {
         var query by mutableStateOf("")
         lateinit var inputView: View
+        var keyboard: SoftwareKeyboardController? = null
         compose.setContent { MaterialTheme {
             inputView = LocalView.current
+            keyboard = LocalSoftwareKeyboardController.current
             CatalogSearch(query) { query = it }
         } }
-        compose.onNodeWithTag("catalog-search").performClick()
+        val editor = compose.onNodeWithTag("catalog-search")
+        editor.performClick()
+        // The system IME can replace a synthetic InputConnection while it is still attaching.
         awaitKeyboard(inputView, visible = true)
-        val connection = compose.runOnIdle { requireNotNull(inputView.onCreateInputConnection(EditorInfo())) }
-        compose.runOnIdle { connection.setComposingText("许嵩", 1) }
-        compose.onNodeWithTag("catalog-search").performImeAction()
+        compose.runOnIdle { keyboard?.hide() }
         awaitKeyboard(inputView, visible = false)
+        val connection = compose.runOnIdle { requireNotNull(inputView.onCreateInputConnection(EditorInfo())) }
+        compose.runOnIdle { assertTrue(connection.setComposingText("许嵩", 1)) }
+        editor.assertTextEquals("许嵩").assertIsFocused()
+        compose.runOnIdle { assertEquals("", query) }
+        editor.performImeAction()
         compose.runOnIdle { assertEquals("许嵩", query) }
         compose.onNodeWithContentDescription(uiString(R.string.clear_search)).performClick()
-        compose.onNodeWithTag("catalog-search").performTextInput("Rock")
+        editor.performClick()
+        awaitKeyboard(inputView, visible = true)
+        editor.performTextInput("Rock")
         compose.runOnIdle { assertEquals("Rock", query) }
+        editor.performImeAction()
+        awaitKeyboard(inputView, visible = false)
     }
 
     @Test fun railJumpsBeforeReleaseAndOnlyNewPopulatedLettersProduceFeedback() {
@@ -111,7 +122,7 @@ class CatalogInputGestureTest {
         compose.setContent { MaterialTheme {
             CompositionLocalProvider(LocalTactileFeedback provides { effects += it }) {
                 Box(Modifier.width(360.dp).height(560.dp)) {
-                    AlphabetRail(groups, "A", Modifier.align(Alignment.CenterEnd).width(30.dp).height(560.dp), jump = { jumps += it })
+                    AlphabetRail(groups, "A", Modifier.align(Alignment.CenterEnd).width(48.dp).height(560.dp), jump = { jumps += it })
                 }
             }
         } }
@@ -123,7 +134,7 @@ class CatalogInputGestureTest {
         }
         compose.onNodeWithTag("alphabet-preview").assertIsDisplayed()
         val firstBubble = compose.onNodeWithTag("alphabet-preview").fetchSemanticsNode().boundsInRoot.top
-        compose.runOnIdle { assertEquals(listOf(110), jumps); assertEquals(listOf(TactileKind.Tap), effects) }
+        compose.runOnIdle { assertEquals(listOf(110), jumps); assertEquals(listOf(TactileKind.ScrollTick), effects) }
         compose.onNodeWithTag("alphabet-rail").performTouchInput {
             moveTo(Offset(center.x, height * 13.6f / 28f), delayMillis = 100)
             moveTo(Offset(center.x, height * 14.5f / 28f), delayMillis = 100)
@@ -139,6 +150,47 @@ class CatalogInputGestureTest {
         compose.runOnIdle { assertEquals(listOf(110, 160), jumps); assertEquals(2, effects.size) }
     }
 
+    @Test fun draggingLiftsNearbyLettersWithoutMovingTheTargetsAndReducedMotionIsStill() {
+        val groups = ('A'..'Z').mapIndexed { i, c -> BrowseGroup(c.toString(), i, 1) }
+        var motion by mutableStateOf(true)
+        compose.setContent { MaterialTheme {
+            Box(Modifier.width(360.dp).height(560.dp)) {
+                AlphabetRail(groups, "A", Modifier.align(Alignment.CenterEnd).width(48.dp).fillMaxHeight(),
+                    jump = {}, motionAllowed = motion)
+            }
+        } }
+        fun edge(tag: String) = compose.onNodeWithTag(tag, true).fetchSemanticsNode().boundsInRoot.left
+        val rest = edge("alphabet-visual-N")
+        val rail = compose.onNodeWithTag("alphabet-rail")
+        compose.mainClock.autoAdvance = false
+        rail.performTouchInput {
+            down(Offset(center.x, height * 2.5f / 26))
+            moveTo(Offset(center.x, height * 13.5f / 26), delayMillis = 100)
+        }
+        val positions = mutableListOf(rest)
+        val targets = mutableListOf<Float>()
+        repeat(28) {
+            compose.mainClock.advanceTimeByFrame()
+            positions += edge("alphabet-visual-N")
+            targets += edge("alphabet-N")
+        }
+        val problems = MotionAssertions.continuousCurve("rail letter", positions) +
+            MotionAssertions.staysPut("letter hit area", targets) +
+            MotionAssertions.staysPut("settled letter", positions.takeLast(8), 1f)
+        assertTrue("Letter motion: $problems, $positions", problems.isEmpty())
+        assertTrue("The nearest letter must lift", positions.last() < edge("alphabet-visual-O"))
+        assertTrue(edge("alphabet-visual-O") < edge("alphabet-visual-R"))
+        compose.runOnIdle { motion = false }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals("Reduced motion restores the resting column immediately", rest, edge("alphabet-visual-N"), 1f)
+        rail.performTouchInput { moveTo(Offset(center.x, height * 18.5f / 26), delayMillis = 100) }
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(rest, edge("alphabet-visual-S"), 1f)
+        compose.onNodeWithTag("alphabet-preview").assertIsDisplayed()
+        rail.performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
     @Test fun railStaysOutsideContentStacksItsLettersAndFadesOnlyWhenIdle() {
         val keys = listOf("0–9") + ('A'..'Z').map { it.toString() } + "#"
         val starts = mapOf("A" to 10, "B" to 20, "C" to 30, "M" to 110, "Z" to 160)
@@ -147,19 +199,17 @@ class CatalogInputGestureTest {
         val jumps = mutableListOf<Int>()
         compose.setContent { MaterialTheme {
             Box(Modifier.width(360.dp).height(560.dp)) {
-                // Content keeps the rail plus an 8dp gap of its own, mirroring the catalog's reserved gutter.
-                Box(Modifier.fillMaxHeight().width(360.dp - 44.dp - 8.dp).testTag("rail-content"))
+                // The trailing inset and gap extend the touch area up to the content edge.
+                Box(Modifier.fillMaxHeight().width(360.dp - 48.dp).testTag("rail-content"))
                 // The instrumented host reports animators disabled; this test drives the fade explicitly.
-                AlphabetRail(groups, "A", Modifier.align(Alignment.CenterEnd).width(44.dp).fillMaxHeight(), jump = { jumps += it },
+                AlphabetRail(groups, "A", Modifier.align(Alignment.CenterEnd).width(48.dp).fillMaxHeight(), jump = { jumps += it },
                     motionAllowed = true)
             }
         } }
         val rail = compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot
         val content = compose.onNodeWithTag("rail-content").fetchSemanticsNode().boundsInRoot
-        assertTrue("Rail left ${rail.left} overlaps content ending at ${content.right}", rail.left >= content.right + with(density) { 8.dp.toPx() })
-        // The letter column is inset 6dp inside the 44dp rail so a letter never touches the covers.
-        assertEquals(with(density) { 32.dp.toPx() }, rail.width, 1f)
-        // Every letter shares one column; the tick sits at its edge, out of the glyph flow.
+        assertEquals("Touch area must end where content begins", content.right, rail.left, 1f)
+        assertEquals(with(density) { 48.dp.toPx() }, rail.width, 1f)
         val a = compose.onNodeWithTag("alphabet-A").fetchSemanticsNode().boundsInRoot
         val m = compose.onNodeWithTag("alphabet-M").fetchSemanticsNode().boundsInRoot
         assertEquals("Monospace letters must share one centre", a.center.x, m.center.x, 1f)
@@ -167,7 +217,9 @@ class CatalogInputGestureTest {
         val visual = compose.onNodeWithTag("alphabet-visual-A", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertEquals(with(density) { 14.dp.toPx() }, visual.height, 1f)
         assertEquals("The glyph must stay centred in its slot", a.center.y, visual.center.y, 1f)
-        assertEquals("The visual must stay centred horizontally too", a.center.x, visual.center.x, 1f)
+        assertEquals(with(density) { 28.dp.toPx() }, visual.width, 1f)
+        assertEquals("Keep a 4dp gap off the content", with(density) { 4.dp.toPx() }, visual.left - content.right, 1f)
+        assertEquals("The trailing 16dp remains tappable", with(density) { 16.dp.toPx() }, a.right - visual.right, 1f)
         compose.onNodeWithTag("alphabet-0–9").assertIsNotEnabled()
         compose.onNodeWithTag("alphabet-A").assertIsSelected()
 
@@ -183,7 +235,7 @@ class CatalogInputGestureTest {
         // Tapping the rail between two glyphs at the boundary still hits a letter, not a dead strip.
         val before = jumps.size
         val boundary = (b.bottom + c.top) / 2f - rail.top
-        compose.onNodeWithTag("alphabet-rail").performTouchInput { click(Offset(center.x, boundary)) }
+        compose.onNodeWithTag("alphabet-rail").performTouchInput { click(Offset(1f, boundary)) }
         compose.runOnIdle { assertEquals("A press between letters must still jump", before + 1, jumps.size) }
         compose.onNodeWithTag("alphabet-X").assertIsNotEnabled()
 

@@ -1,0 +1,94 @@
+package com.wildstring.app
+
+import androidx.compose.animation.core.MutableTransitionState
+import com.wildstring.app.ui.PlayerOverlay
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
+import com.wildstring.app.ui.PlayerTransitionLayout
+import com.wildstring.app.ui.playerElement
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class PlayerSharedTransitionMotionTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun bothEdgesTravelAndSettleAndReducedMotionSnaps() {
+        var expanded by mutableStateOf(false)
+        var motion by mutableStateOf(true)
+        compose.setContent {
+            Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("stage")) {
+                PlayerTransitionLayout(expanded, motion) {
+                    @Composable fun Markers(full: Boolean) {
+                        Column(Modifier.offset(x = 12.dp, y = if (full) 20.dp else 285.dp)) {
+                            Box(Modifier.playerElement("cover", full).size(if (full) 180.dp else 44.dp).background(Color.Red))
+                            Box(Modifier.playerElement("title", full).size(if (full) 180.dp else 110.dp, 12.dp).background(Color.Green))
+                        }
+                    }
+                    Box(Modifier.fillMaxSize()) { Markers(false) }
+                    val visible = remember { MutableTransitionState(false) }
+                    visible.targetState = expanded
+                    PlayerOverlay(visible, motion) {
+                        Box(Modifier.fillMaxSize().background(Color.Black)) { Markers(true) }
+                    }
+                }
+            }
+        }
+        val clock = compose.mainClock
+        val stage = compose.onNodeWithTag("stage")
+        compose.waitForIdle()
+        clock.autoAdvance = false
+        try {
+            var previous: android.graphics.Bitmap? = null
+            val changed = mutableListOf<Int>()
+            fun frame(): Pair<Float, Float> {
+                clock.advanceTimeByFrame()
+                val image = stage.captureToImage().asAndroidBitmap()
+                changed += if (previous?.sameAs(image) == true) 0 else 1
+                previous = image
+                val line = IntArray(image.height)
+                image.getPixels(line, 0, 1, image.width / 10, 0, 1, image.height)
+                val cover = line.indexOfFirst { android.graphics.Color.red(it) > 100 }
+                val title = line.indexOfFirst { android.graphics.Color.green(it) > 100 }
+                assertTrue("Missing marker $cover / $title", cover >= 0 && title >= 0)
+                return cover.toFloat() to title.toFloat()
+            }
+            val mini = frame()
+            fun measure(open: Boolean): Pair<Float, Float> {
+                expanded = open
+                val frames = List(38) { frame() }
+                fun verify(name: String, edge: List<Float>) {
+                    assertTrue(edge.max() - edge.min() > MotionAssertions.MIN_TRAVEL_PX)
+                    val problems = MotionAssertions.continuousCurve(name, edge) +
+                        MotionAssertions.landsAndStays(name, edge.indices.map { it * 16 }, edge, changed.takeLast(edge.size), 320)
+                    assertTrue("$problems $edge", problems.isEmpty())
+                }
+                verify("cover", frames.map { it.first })
+                verify("title", frames.map { it.second })
+                return frames.last()
+            }
+            val full = measure(true)
+            assertEquals(mini, measure(false))
+            expanded = true
+            repeat(5) { frame() }
+            expanded = false
+            repeat(30) { frame() }
+            assertEquals(mini, frame())
+            motion = false
+            expanded = true
+            assertEquals(full, frame())
+            expanded = false
+            assertEquals(mini, frame())
+        } finally {
+            clock.autoAdvance = true
+        }
+    }
+}
