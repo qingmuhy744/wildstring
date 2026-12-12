@@ -26,7 +26,12 @@ import com.wildstring.app.data.CastNode
 import com.wildstring.app.data.Track
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.Dispatcher
@@ -428,6 +433,80 @@ class CastEngineTest {
         } finally {
             proxy.stop()
             server.shutdown()
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
+        }
+    }
+
+    @Test
+    fun delayedPlayingPollCannotReviveStoppedSession() = delayedPollAfterStop("PLAYING")
+
+    @Test
+    fun delayedStoppedPollCannotAdvanceStoppedSession() = delayedPollAfterStop("STOPPED")
+
+    private fun delayedPollAfterStop(transportState: String) = runBlocking {
+        val client = createDirectDlnaHttpClient()
+        val proxy = LocalMediaProxy()
+        val file = File.createTempFile("wildstring-poll", ".mp3")
+        val pollStarted = Channel<Unit>(1)
+        val releasePoll = Semaphore(0)
+        val actions = CopyOnWriteArrayList<String>()
+        try {
+            MockWebServer().use { server ->
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val action = request.getHeader("SOAPACTION").orEmpty().substringAfter('#').trimEnd('"')
+                        actions.add(action)
+                        val payload = when (action) {
+                            "GetTransportInfo" -> {
+                                pollStarted.trySend(Unit)
+                                releasePoll.tryAcquire(5, TimeUnit.SECONDS)
+                                "<CurrentTransportState>$transportState</CurrentTransportState>"
+                            }
+                            "GetPositionInfo" -> "<Track>1</Track><RelTime>0:00:02</RelTime>"
+                            else -> ""
+                        }
+                        return MockResponse().setBody(
+                            "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:${action}Response xmlns:u=\"$ST_AV_TRANSPORT\">$payload</u:${action}Response></s:Body></s:Envelope>",
+                        )
+                    }
+                }
+                val device = DlnaDevice(
+                    udn = "uuid:poll",
+                    normalizedId = "dlna:poll",
+                    friendlyName = "Delayed renderer",
+                    manufacturer = "",
+                    modelName = "",
+                    modelDescription = "",
+                    location = server.url("/desc.xml").toString(),
+                    host = "127.0.0.1",
+                    port = server.port,
+                    avTransportControlUrl = server.url("/control").toString(),
+                    renderingControlUrl = null,
+                    connectionManagerUrl = null,
+                )
+                val first = Track("first", "First", emptyList(), null, 30_000L)
+                val next = first.copy(id = "next", title = "Second")
+                val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
+                controller.playQueue(device, listOf(first, next), startIndex = 0) { _, _ ->
+                    ProxySource.LocalFile(file, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
+                }
+                val delayed = async { controller.pollOnce(device) }
+                try {
+                    withTimeout(5_000) { pollStarted.receive() }
+                    assertEquals("stopped", controller.stop(device).state)
+                } finally {
+                    releasePoll.release()
+                }
+                assertNull(withTimeout(5_000) { delayed.await() })
+                assertNull(controller.pollOnce(device))
+                assertEquals(1, actions.count { it == "GetTransportInfo" })
+                assertEquals(1, actions.count { it == "SetAVTransportURI" })
+                assertEquals(1, actions.count { it == "Play" })
+            }
+        } finally {
+            proxy.stop()
+            file.delete()
             client.dispatcher.executorService.shutdown()
             client.connectionPool.evictAll()
         }
