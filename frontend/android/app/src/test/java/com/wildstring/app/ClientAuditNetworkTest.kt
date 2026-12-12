@@ -821,6 +821,126 @@ class ClientAuditNetworkTest {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun stoppedReportAfterClearKeepsMediaSessionStepCommandsDisabledUntilPlaybackRestarts() = Fixture().use { fixture ->
+        runBlocking {
+            val track = Track("a", "A", emptyList(), null, 200_000)
+            val playing = remote.copy(state = "playing", trackId = track.id, queueIndex = 0, positionMs = 15_000L)
+            val snapshotPlayback = AtomicReference<CastPlaybackState?>(playing)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(
+                        listOf(node), listOf(device), listOfNotNull(snapshotPlayback.get()).associateBy { it.targetId },
+                    )))
+                    "/api/v1/cast/commands" -> json("""{"ok":true}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+                val local = ExoPlayer.Builder(fixture.context).build()
+                val player = CastSessionPlayer(local, CastSessionBinding(), { true }) { track }
+                try {
+                    cast.refreshBridge()
+                    cast.selectBridgeDevice(device, emptyList(), 0, 0).join()
+                    cast.clearQueue(local::clearMediaItems).join()
+                    suspend fun report(playback: CastPlaybackState?) {
+                        snapshotPlayback.set(playback)
+                        cast.refreshBridge(silent = true)
+                        player.updateCastState(cast.state.value)
+                    }
+                    val stepCommands = listOf(
+                        Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                        Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    )
+                    for (stale in listOf(
+                        null, playing.copy(volume = 80),
+                        playing.copy(state = "paused", trackId = "other"),
+                        playing.copy(state = "error"),
+                    )) {
+                        report(stale)
+                        assertTrue(cast.state.value.queueCleared)
+                        assertEquals("stopped", cast.state.value.activeState?.state)
+                    }
+                    val restarted = playing.copy(state = "buffering", positionMs = 0L)
+                    report(restarted)
+                    assertFalse(cast.state.value.queueCleared)
+                    assertEquals(restarted, cast.state.value.activeState)
+
+                    cast.clearQueue(local::clearMediaItems).join()
+                    val stopped = playing.copy(state = "stopped", trackId = null, queueIndex = null, positionMs = 0L)
+                    report(stopped)
+                    assertTrue(cast.state.value.queueCleared)
+                    assertNull(cast.state.value.clearedPlayback)
+                    assertEquals(stopped, cast.state.value.activeState)
+                    assertTrue(stepCommands.none { player.getState().availableCommands.contains(it) })
+
+                    report(playing.copy(positionMs = 0L))
+                    assertFalse(cast.state.value.queueCleared)
+                    assertEquals(Player.STATE_READY, player.getState().playbackState)
+                    assertTrue(stepCommands.all { player.getState().availableCommands.contains(it) })
+                } finally {
+                    cast.close()
+                    local.release()
+                }
+            }
+        }
+    }
+
+    @Test fun inAppPlayFromStoppedSupersedesPendingClear() = inAppPlaySupersedesPendingClear(retryHandoff = false)
+
+    @Test fun inAppPlayRetryingHandoffSupersedesPendingClear() = inAppPlaySupersedesPendingClear(retryHandoff = true)
+
+    private fun inAppPlaySupersedesPendingClear(retryHandoff: Boolean) = Fixture().use { fixture ->
+        runBlocking {
+            val track = Track("a", "A", emptyList(), null, 200_000)
+            val stopped = remote.copy(state = "stopped")
+            val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            val releaseStop = Semaphore(0)
+            val failFirstPlay = AtomicBoolean(retryHandoff)
+            fixture.respond { request ->
+                when (request.requestUrl?.encodedPath) {
+                    "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(
+                        listOf(node), listOf(device), mapOf(device.targetId to stopped),
+                    )))
+                    "/api/v1/cast/commands" -> {
+                        val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        commands.trySend(command)
+                        if (command.action == "stop") releaseStop.tryAcquire(5, TimeUnit.SECONDS)
+                        if (command.action == "play_queue" && failFirstPlay.getAndSet(false)) {
+                            json("""{"detail":"cast_command_failed"}""").setResponseCode(502)
+                        } else json("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            try {
+                cast.refreshBridge()
+                val tracks = listOf(track)
+                cast.selectBridgeDevice(device, if (retryHandoff) tracks else emptyList(), 0, 0).join()
+                suspend fun command() = withTimeout(5_000) { commands.receive() }
+                if (retryHandoff) assertEquals("play_queue", command().action)
+                var handsetQueue = tracks
+                val clearing = cast.clearQueue { handsetQueue = emptyList() }
+                assertEquals("stop", command().action)
+                val beforePlay = cast.queueRevision
+                cast.toggle(handsetQueue, 0, 0)
+                assertEquals(beforePlay + 1, cast.queueRevision)
+                releaseStop.release()
+                clearing.join()
+                val play = command()
+                assertEquals("play_queue", play.action)
+                assertEquals(listOf(track.id), play.trackIds)
+                assertEquals(tracks, handsetQueue)
+                assertFalse(cast.state.value.queueCleared)
+            } finally {
+                releaseStop.release()
+                cast.close()
+            }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun mediaSessionSelectionAndClearHonorTheirOrder() = Fixture().use { fixture ->
         runBlocking {
             val a = Track("a", "A", emptyList(), null, 200_000)
