@@ -872,7 +872,10 @@ export function usePlayer(userId: string) {
         let activeTarget = target;
         if (liveResolver) {
           const live = liveResolver();
-          if (!live.valid) return await live.retry();
+          if (!live.valid) {
+            releasePreparation();
+            return await live.retry();
+          }
           activeEntries = live.entries;
           activeTarget = live.index;
         }
@@ -898,9 +901,11 @@ export function usePlayer(userId: string) {
             );
           }
           if (options?.onAutoAdvanceCompleted) {
+            releasePreparation();
             return await options.onAutoAdvanceCompleted();
           }
           if (target + 1 < tracks.length) {
+            releasePreparation();
             return !!(await start(tracks, target + 1, undefined, true, true, false, null, {
               ...options,
               intent: 'auto_advance',
@@ -953,7 +958,10 @@ export function usePlayer(userId: string) {
         if (!isCurrent()) return false;
         if (liveResolver) {
           const live = liveResolver();
-          if (!live.valid) return await live.retry();
+          if (!live.valid) {
+            releasePreparation();
+            return await live.retry();
+          }
           activeEntries = live.entries;
           activeTarget = live.index;
         }
@@ -2406,6 +2414,7 @@ export function usePlayer(userId: string) {
             compensated = true;
           };
           handedToStart = true;
+          activePreparations.current.delete(intent);
           const started = start(tracks, target, undefined, true, false, false, null, {
             podcastLine: 'queue',
             intent: 'user_select',
