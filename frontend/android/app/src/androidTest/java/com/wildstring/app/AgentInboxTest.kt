@@ -40,7 +40,7 @@ class AgentInboxTest {
         fun select(server: MockWebServer, user: String) {
             session.configure(server.url("/").toString(), true); session.write("wildstring_session=$user; Path=/; Max-Age=3600"); session.bindAccount(Account(user, user, "listener")); agent.reset()
         }
-        override fun close() { session.invalidate(); client.dispatcher.cancelAll(); client.connectionPool.evictAll(); database.close(); root.deleteRecursively() }
+        override fun close() { session.invalidate(); client.dispatcher.cancelAll(); client.connectionPool.evictAll(); database.close(); root.deleteCacheTree() }
     }
     @Test fun fullPagesCatchConcurrentInsertExpiredCursorReadUpdatesAndAccountIsolation() = runBlocking {
         Store().use { store -> MockWebServer().use { server -> MockWebServer().use { second ->

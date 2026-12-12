@@ -52,7 +52,7 @@ internal class PodcastRoutingFixture : AutoCloseable {
     }
     override fun close() {
         session.invalidate(); client.dispatcher.cancelAll(); client.connectionPool.evictAll(); database.close()
-        server.close(); origin.close(); root.deleteRecursively()
+        server.close(); origin.close(); root.deleteCacheTree()
     }
 }
 

@@ -3,13 +3,15 @@ package com.wildstring.app.data
 import java.io.File
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 
 data class CachedBlob(val bytes: ByteArray, val writtenAt: Long)
 
 // Another cache instance may remove a directory between FileTreeWalk's two directory checks.
 internal fun File.deleteCacheTree() {
-    if (isDirectory) listFiles()?.forEach { it.deleteCacheTree() }
+    val isSymlink = runCatching { Files.isSymbolicLink(toPath()) }.getOrDefault(false)
+    if (!isSymlink && isDirectory) listFiles()?.forEach { it.deleteCacheTree() }
     delete()
 }
 

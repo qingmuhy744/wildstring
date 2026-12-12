@@ -99,7 +99,7 @@ class OfflineDownloads @Inject constructor(@ApplicationContext private val conte
     private fun directory(profile: String) = File(root, UUID.nameUUIDFromBytes(profile.toByteArray()).toString())
     private fun prune() {
         val keep = session.retainedStorageScopes().map { directory(it).name }.toSet()
-        root.listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() }
+        root.pruneCacheScopes(keep)
     }
     @Synchronized private fun ensureOwner(): String? {
         val snapshot = session.storageState()
