@@ -29,6 +29,9 @@ internal class PodcastCastFixture : Dispatcher(), AutoCloseable {
     val commands = CopyOnWriteArrayList<CastCommandRequest>()
     val writes = CopyOnWriteArrayList<Pair<String, PodcastProgressUpdate>>()
     val address: String
+    @Volatile var denyCompletion = false
+    @Volatile var queueWrites = 0
+    @Volatile var nextBookmark = 0L
 
     init {
         server.dispatcher = this
@@ -49,7 +52,7 @@ internal class PodcastCastFixture : Dispatcher(), AutoCloseable {
                 val command = gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
                 playback = when (command.action) {
                     "play_queue" -> playback.copy(trackId = command.trackIds!![command.startIndex!!], queueIndex = command.startIndex,
-                        positionMs = command.positionMs ?: 0L, state = "playing")
+                        positionMs = command.positionMs ?: 0L, state = "playing", stopReason = null)
                     "seek" -> playback.copy(positionMs = command.positionMs!!)
                     "pause" -> playback.copy(state = "paused")
                     "resume" -> playback.copy(state = "playing")
@@ -63,12 +66,23 @@ internal class PodcastCastFixture : Dispatcher(), AutoCloseable {
             path.endsWith("/podcasts") -> json(listOf(show))
             path.endsWith("/podcasts/${show.id}") -> json(PodcastDetail(show, episodes))
             path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"podcast-cast\"")
+            path.endsWith("/podcasts/queue") -> {
+                if (request.method == "PUT") queueWrites++
+                json(PodcastQueueSnapshot(version = 1 + queueWrites,
+                    items = if (queueWrites == 0) listOf(PodcastQueueItem("episode-0")) else emptyList()))
+            }
             path.endsWith("/progress") -> {
                 val id = path.substringBeforeLast('/').substringAfterLast('/')
                 if (request.method == "PUT") writes.add(id to gson.fromJson(request.body.readUtf8(), PodcastProgressUpdate::class.java))
                 val write = writes.lastOrNull { it.first == id }?.second
-                json(if (write == null) EpisodeProgress(id) else EpisodeProgress(id, writes.size.toLong(), write.sessionId,
-                    write.deviceId, write.sequence, write.positionSeconds, write.durationSeconds))
+                when {
+                    write?.event == "ended" && denyCompletion -> json(mapOf("detail" to mapOf("current" to
+                        EpisodeProgress(id, 20, "other", "tablet", 1, 5, 12)))).setResponseCode(409)
+                    write != null -> json(EpisodeProgress(id, writes.size.toLong(), write.sessionId,
+                        write.deviceId, write.sequence, write.positionSeconds, write.durationSeconds, write.event == "ended"))
+                    id == "episode-1" && nextBookmark > 0L -> json(EpisodeProgress(id, 2, "prior", "tablet", 1, nextBookmark, 12))
+                    else -> json(EpisodeProgress(id))
+                }
             }
             path.contains("/podcasts/episodes/") -> json(episodes.first { path.endsWith("/${it.id}") })
             else -> MockResponse().setResponseCode(404)

@@ -958,11 +958,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             horizontalPadding = if (rail) 20.dp else 16.dp, search = vm::search)
                                     }
                                 }
+                                var albumRefresh by remember { mutableIntStateOf(0) }
                                 val albumId = state.albumFilter ?: state.collectionId?.takeIf { state.collection == "albums" }
                                 val header: @Composable () -> Unit = {
                                 Column(Modifier.fillMaxWidth()) {
                                     if (albumId != null) key(albumId, state.selectedLibraryId) {
-                                        AlbumDetailHeader(vm, albumId, state, rail)
+                                        AlbumDetailHeader(vm, albumId, state, rail, albumRefresh)
                                     }
                                     if (state.tab == "mine" && state.collection == null && state.kind != "recent") {
                                         val openShortcut: (String) -> Unit = { route ->
@@ -1055,15 +1056,22 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 }
                             }
                             var manualRefresh by remember { mutableStateOf(false) }
+                            fun refreshCatalog(): Boolean {
+                                if (state.loading) return false
+                                manualRefresh = true
+                                if (albumId != null) albumRefresh++
+                                vm.load()
+                                return true
+                            }
                             LaunchedEffect(state.loading) {
                                 if (!state.loading) manualRefresh = false
                             }
                             val showRefreshIndicator = if (manualRefresh) state.loading else delayed(state.loading && state.hasContent, 320)
                             Box(Modifier.weight(1f)) {
-                                PullToRefreshBox(isRefreshing = showRefreshIndicator, onRefresh = { if (!state.loading) { manualRefresh = true; vm.load() } },
+                                PullToRefreshBox(isRefreshing = showRefreshIndicator, onRefresh = { refreshCatalog() },
                                     modifier = Modifier.fillMaxSize().testTag("catalog-refresh-area").semantics {
                                         customActions = listOf(CustomAccessibilityAction(resources.getString(R.string.refresh_page)) {
-                                            if (state.loading) false else { manualRefresh = true; vm.load(); true }
+                                            refreshCatalog()
                                         })
                                     }, state = pullRefresh,
                                     indicator = { WildRefreshIndicator(showRefreshIndicator, pullRefresh, Modifier.align(Alignment.TopCenter)) }) {

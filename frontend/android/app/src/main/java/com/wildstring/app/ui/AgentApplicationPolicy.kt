@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
     val labels = mapOf(
         "playlist" to stringResource(R.string.agent_pol_kind_playlist),
         "metadata" to stringResource(R.string.agent_pol_kind_metadata),
+        "album_metadata" to stringResource(R.string.agent_pol_kind_album_metadata),
         "metadata_batch" to stringResource(R.string.agent_pol_kind_metadata_batch),
         "cover" to stringResource(R.string.agent_pol_kind_cover),
         "lyrics" to stringResource(R.string.agent_pol_kind_lyrics),

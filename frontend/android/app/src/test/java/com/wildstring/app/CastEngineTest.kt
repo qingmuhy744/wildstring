@@ -668,6 +668,30 @@ class CastEngineTest {
         }
     }
 
+    @Test fun podcastStopsOnWrapOrTrailingStopWithoutPreloadOrAutoAdvance() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            for (state in listOf("PLAYING", "STOPPED", "NO_MEDIA_PRESENT")) {
+                renderer.play("podcast_ep_one", "podcast_ep_two", positionMs = 27_000L)
+                renderer.transportState = state
+                renderer.elapsed = "0:00:00"
+                val end = checkNotNull(renderer.controller.pollOnce(renderer.device))
+                assertEquals("stopped", end.state)
+                assertEquals("ended", end.stopReason)
+                assertEquals("podcast_ep_one", end.trackId)
+                assertEquals(30_000L, end.positionMs)
+                assertNull(end.queueIndex)
+                assertTrue(renderer.nextUrls.isEmpty())
+                assertFalse(renderer.staged.contains("podcast_ep_two"))
+            }
+            renderer.play("podcast_ep_one", "podcast_ep_two", positionMs = 11_000L)
+            renderer.transportState = "STOPPED"
+            val stopped = checkNotNull(renderer.controller.pollOnce(renderer.device))
+            assertNull(stopped.stopReason)
+            assertEquals(11_000L, stopped.positionMs)
+        }
+    }
+
     private class DelayedRenderer : Dispatcher(), AutoCloseable {
         private val server = MockWebServer().also { it.dispatcher = this }
         private val client = createDirectDlnaHttpClient()
@@ -680,6 +704,7 @@ class CastEngineTest {
         val nextUrls = CopyOnWriteArrayList<String>()
         val staged = CopyOnWriteArrayList<String>()
         @Volatile var delayAction: String? = null
+        @Volatile var elapsed = "0:00:02"
         @Volatile var transportState = "STOPPED"
         @Volatile var trackUri = ""
         val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
@@ -744,7 +769,7 @@ class CastEngineTest {
                 "GetVolume" -> "<CurrentVolume>$volume</CurrentVolume>"
                 "GetMute" -> "<CurrentMute>1</CurrentMute>"
                 "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState>"
-                "GetPositionInfo" -> "<Track>1</Track><RelTime>0:00:02</RelTime><TrackURI>$trackUri</TrackURI>"
+                "GetPositionInfo" -> "<Track>1</Track><RelTime>$elapsed</RelTime><TrackURI>$trackUri</TrackURI>"
                 else -> ""
             }
             return MockResponse().setBody(

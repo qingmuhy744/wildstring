@@ -77,7 +77,7 @@ fun Track.mediaItem(repository: Repository, entryId: String = UUID.randomUUID().
 }
 
 internal data class CastPodcastCheckpoint(
-    val episodeId: String, val title: String, val positionMs: Long, val durationMs: Long, val event: String,
+    val episodeId: String, val positionMs: Long, val durationMs: Long, val event: String, val sessionId: String?,
 )
 
 /** A device snapshot is passive unless this client sent the queue. Ignore buffering and missing reports. */
@@ -89,26 +89,42 @@ internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckp
         if (queue != null && report?.state !in listOf("playing", "paused", "stopped")) return@collect
         val track = queue?.tracks?.getOrNull(queue.index)
         val id = track?.podcastEpisodeId
-        val current = if (id != null && report != null && report.trackId == track.id && report.state != "stopped") {
-            CastPodcastCheckpoint(id, track.title, report.positionMs, report.durationMs?.takeIf { it > 0L } ?: track.durationMs,
-                if (report.state == "paused") "pause" else "progress")
-        } else null
         val last = previous
+        val current = if (id != null && report != null && report.trackId == track.id) {
+            val duration = report.durationMs?.takeIf { it > 0L } ?: track.durationMs
+            val ended = report.state == "stopped" && report.stopReason == "ended"
+            val position = if (ended && duration > 0L) duration else report.positionMs
+            when {
+                ended && position > 0L -> CastPodcastCheckpoint(id, position, duration, "ended", cast.podcastSessionId)
+                report.state == "stopped" -> null
+                // A seek warning or a renderer's initial 0:00 is not a user rewind.
+                position == 0L -> return@collect
+                else -> CastPodcastCheckpoint(id, position, duration, if (report.state == "paused") "pause" else "progress",
+                    cast.podcastSessionId)
+            }
+        } else null
         if (last == current) return@collect
         previous = current
-        if (last != null && last.episodeId != current?.episodeId) {
+        if (last != null && last.event != "ended" && last.episodeId != current?.episodeId) {
             val stopped = report?.takeIf { it.state == "stopped" && podcastEpisodeId(it.trackId) == last.episodeId }
             val position = stopped?.positionMs?.takeIf { it > 0L } ?: last.positionMs
             val duration = stopped?.durationMs?.takeIf { it > 0L } ?: last.durationMs
-            // STOPPED can also mean manual stop. Only a confirmed end of the timeline proves completion.
-            val ended = last.event == "progress" && duration > 0L && position >= duration
-            emit(last.copy(positionMs = position, durationMs = duration, event = if (ended) "ended" else "stop"))
+            emit(last.copy(positionMs = position, durationMs = duration, event = "stop"))
         }
         if (current == null) return@collect
         val pausedSeek = last?.episodeId == current.episodeId && last.event == "pause" && current.event == "pause" &&
             last.positionMs != current.positionMs
         emit(if (pausedSeek) current.copy(event = "seek") else current)
     }
+}
+
+internal fun SleepTimer.pauseIfDue(now: Long, player: Player, cast: CastCoordinator?) {
+    val timer = state.value
+    val localEnd = timer.entryId != null && cast?.state?.value?.isCasting != true && player.playbackState == Player.STATE_ENDED
+    if (!timer.expired(now) && !localEnd) return
+    cast?.pauseRemote()
+    player.pause()
+    cancel()
 }
 
 @OptIn(UnstableApi::class)
@@ -202,20 +218,42 @@ class PlaybackService : MediaSessionService() {
     private suspend fun observeCastPodcast(coordinator: CastCoordinator) {
         coordinator.state.castPodcastCheckpoints().collect { report ->
             val id = report.episodeId
-            if (!podcastProgress.owns(id)) {
-                if (report.event == "stop" || report.event == "ended") return@collect
-                try {
-                    podcastProgress.prepare(id, report.title, report.durationMs, requestedMs = report.positionMs)
-                } catch (error: CancellationException) { throw error }
-                catch (_: Exception) { podcastProgress.syncProblem(); return@collect }
-            }
+            if (report.sessionId == null || podcastProgress.sessionId(id) != report.sessionId) return@collect
             val item = player.currentMediaItem
             if (item != null && podcastEpisodeId(item.mediaMetadata.extras?.getString("track_id")) == id) {
                 // Consume the initial selection once. Returning to the handset must resume the speaker position.
                 consumedPodcastIntents.add(item.mediaId)
                 resumeSeekMs = report.positionMs
             }
-            podcastProgress.checkpoint(id, report.positionMs, report.durationMs, report.event, force = report.event != "progress")
+            if (report.event != "ended") {
+                podcastProgress.checkpoint(id, report.positionMs, report.durationMs, report.event, force = report.event != "progress")
+                return@collect
+            }
+            val revision = coordinator.queueRevision
+            val target = coordinator.state.value.activeTarget?.targetKey
+            fun stillEnded(): Boolean {
+                val state = coordinator.state.value
+                return coordinator.queueRevision == revision && state.activeTarget?.targetKey == target &&
+                    state.activeState?.state == "stopped" && state.activeState.stopReason == "ended" &&
+                    podcastEpisodeId(state.activeState.trackId) == id && podcastProgress.sessionId(id) == report.sessionId
+            }
+            val timer = sleep.state.value
+            val stopAfter = timer.expired(SystemClock.elapsedRealtime()) || (timer.entryId != null && timer.entryId == item?.mediaId)
+            if (stopAfter) sleep.cancel()
+            try {
+                if (!podcastProgress.finish(id, report.positionMs, report.durationMs) || !stillEnded()) return@collect
+                removeFinishedEpisode(id, ::stillEnded)
+                if (!stopAfter && stillEnded()) coordinator.step(1, automatic = true)
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { podcastProgress.syncProblem() }
+        }
+    }
+
+    private suspend fun removeFinishedEpisode(id: String, stillCurrent: () -> Boolean) {
+        val queue = repository.podcastQueue()
+        if (stillCurrent() && queue.items.any { it.episodeId == id }) {
+            repository.replacePodcastQueue(queue.version, podcastProgress.deviceId(), podcastQueueRemoveEpisode(queue.items, id))
+            podcastProgress.queueChanged()
         }
     }
 
@@ -238,10 +276,8 @@ class PlaybackService : MediaSessionService() {
                     if (!podcastProgress.finish(id, player.currentPosition, player.duration)) return@launch
                     if (owner != repository.session.cacheScope() || player.currentMediaItem?.mediaId != item.mediaId) return@launch
                     try {
-                        val queue = repository.podcastQueue()
-                        if (queue.items.any { it.episodeId == id }) {
-                            repository.replacePodcastQueue(queue.version, podcastProgress.deviceId(), podcastQueueRemoveEpisode(queue.items, id))
-                            podcastProgress.queueChanged()
+                        removeFinishedEpisode(id) {
+                            owner == repository.session.cacheScope() && player.currentMediaItem?.mediaId == item.mediaId
                         }
                     } catch (error: CancellationException) { throw error }
                     catch (_: Exception) { podcastProgress.syncProblem() }
@@ -556,10 +592,7 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             while (isActive) {
                 delay(500)
-                val timer = sleep.state.value
-                if (timer.expired(SystemClock.elapsedRealtime()) || (timer.entryId != null && player.playbackState == Player.STATE_ENDED)) {
-                    player.pause(); sleep.cancel()
-                }
+                sleep.pauseIfDue(SystemClock.elapsedRealtime(), player, castSession.coordinator.value)
             }
         }
         scope.launch { resolver.changes.collect { player.refreshResolution() } }

@@ -58,6 +58,10 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+internal fun albumDraftTarget(before: JsonObject, payload: JsonObject): String =
+    listOf(before.text("album_title"), before.getAsJsonArray("artists")?.joinToString(" / ") { it.asString }.orEmpty(),
+        before.text("album_id").ifBlank { payload.text("album_id") }).filter { it.isNotBlank() }.joinToString(" · ")
+
 /** Same authenticated business API as Web and MCP; approval always previews a concrete version. */
 @Composable internal fun AgentWorkspace(vm: MusicViewModel, initialTab: String = "chat", onOpenAction: (String, JsonObject?) -> Unit = { _, _ -> }) {
     val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
@@ -633,6 +637,8 @@ private fun DraftRevertConfirmDialog(
                     }
                     if (draft.text("kind") in listOf("cover", "metadata_batch")) CurationDraftPreview(vm, draft) { coverReady = it }
                     if (kind == "album_metadata") {
+                        Text(stringResource(R.string.agent_album_target, albumDraftTarget(before, payload)),
+                            modifier = Modifier.testTag("album-draft-target"), fontWeight = FontWeight.Medium)
                         Text(stringResource(R.string.album_before), style = MaterialTheme.typography.labelLarge)
                         Text(before.text("description").ifBlank { stringResource(R.string.album_none) })
                         Text(stringResource(R.string.album_after), style = MaterialTheme.typography.labelLarge,

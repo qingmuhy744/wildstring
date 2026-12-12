@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +82,8 @@ internal data class Atmosphere(val image: ImageBitmap, val tint: Color)
     }
 }
 
+internal val CoverPhase = SemanticsPropertyKey<State<Float>>("CoverPhase")
+
 @RequiresApi(33)
 @Composable
 private fun FluidCover(image: ImageBitmap, opacity: Float, animate: Boolean) {
@@ -103,7 +107,8 @@ private fun FluidCover(image: ImageBitmap, opacity: Float, animate: Boolean) {
     }
     val brush = remember(shader) { ShaderBrush(shader) }
     // Keep phase across pauses. Only the draw pass observes time.
-    var seconds by remember { mutableFloatStateOf(0f) }
+    val phase = remember { mutableFloatStateOf(0f) }
+    var seconds by phase
     LaunchedEffect(animate) {
         if (!animate) return@LaunchedEffect
         var previous = withInfiniteAnimationFrameNanos { it }
@@ -112,7 +117,7 @@ private fun FluidCover(image: ImageBitmap, opacity: Float, animate: Boolean) {
             previous = now
         }
     }
-    Canvas(Modifier.fillMaxSize().testTag("cover-fluid")) {
+    Canvas(Modifier.fillMaxSize().testTag("cover-fluid").semantics { this[CoverPhase] = phase }) {
         shader.setFloatUniform("resolution", size.width, size.height)
         shader.setFloatUniform("seconds", seconds)
         drawRect(brush, alpha = opacity)

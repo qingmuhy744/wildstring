@@ -449,7 +449,8 @@ class AgentWorkspaceTest {
                 val digest = "c".repeat(64)
                 fixture.noticeDraftRevertible = true
                 fixture.replacementDraft = JsonParser.parseString("""{"id":"draft-one","kind":"album_metadata","title":"晚风",
-                    "payload":{"album_id":"a","metadata_version":2,"description":"新录音"},"before":{"description":"旧录音"},
+                    "payload":{"album_id":"a","metadata_version":2,"description":"新录音"},
+                    "before":{"album_id":"a","album_title":"山间录音","artists":["青山","河岸"],"description":"旧录音","metadata_version":2},
                     "preview_digest":"$digest","evidence":[]}""").asJsonObject
                 connect(vm, fixture)
                 openNotifications()
@@ -457,16 +458,19 @@ class AgentWorkspaceTest {
                 compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).performClick()
                 compose.waitUntil(15_000) { compose.onAllNodesWithText("新录音").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText("旧录音").assertExists()
+                compose.onNodeWithTag("album-draft-target").assertTextContains("山间录音 · 青山 / 河岸 · a", substring = true)
+                auditShot("album-draft")
                 compose.onNodeWithTag("draft-confirm").performClick()
-                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.books_candidate_apply)).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(15_000) { compose.onAllNodes(hasText(uiString(R.string.books_candidate_apply)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("draft-confirm").performClick()
-                compose.waitUntil(15_000) { compose.onAllNodesWithTag("draft-revert").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("draft-revert") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 val mutations = fixture.requests.filter { it.first.contains("/draft-one/") }
                 assertEquals(listOf("approve", "apply"), mutations.map { it.first.substringAfterLast('/') })
                 assertEquals(listOf(1L, 2L), mutations.map { it.second.number("version") })
                 assertTrue(mutations.all { it.second.text("preview_digest") == digest })
                 assertTrue(mutations.last().second.text("idempotency_key").isNotBlank())
                 compose.onNodeWithTag("draft-revert").performClick()
+                compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("draft-revert-confirm") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("draft-revert-confirm").performClick()
                 compose.waitUntil(15_000) { fixture.status == "reverted" }
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } }

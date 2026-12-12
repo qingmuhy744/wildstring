@@ -291,6 +291,7 @@ data class PodcastEpisode(
     @SerializedName("resource_automatic") val resourceAutomatic: Boolean = false,
     @SerializedName("resource_playback_cached") val resourcePlaybackCached: Boolean = false,
     @SerializedName("download_status") val downloadStatus: String = "none",
+    @SerializedName(value = "mime_type", alternate = ["audio_mime_type", "content_type"]) val mimeType: String? = null,
 ) {
     val isFavorite: Boolean get() = loved || favorite
     val resumePositionMs: Long get() = if (completed) 0L else positionSeconds.coerceAtLeast(0).toLong() * 1000L
@@ -302,7 +303,15 @@ data class PodcastEpisode(
         album = podcast.title,
         durationMs = durationSeconds.toLong() * 1000L,
         hasCover = podcastArtworkUrl(podcast.coverUrl) != null,
-        format = "mp3",
+        format = when (mimeType?.substringBefore(';')?.trim()?.lowercase()) {
+            "audio/mp4", "audio/m4a", "audio/x-m4a" -> "m4a"
+            "audio/aac", "audio/aacp", "audio/vnd.dlna.adts" -> "aac"
+            "audio/ogg", "application/ogg" -> "ogg"
+            "audio/flac", "audio/x-flac" -> "flac"
+            "audio/mpeg", "audio/mp3" -> "mp3"
+            else -> audioUrl.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
+                .takeIf { it in setOf("m4a", "mp4", "aac", "ogg", "oga", "opus", "flac", "wav") } ?: "mp3"
+        },
         status = "available",
         podcast = PodcastTrackInfo(podcast.id, podcastArtworkUrl(podcast.coverUrl).orEmpty(), resumePositionMs),
     )
