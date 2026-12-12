@@ -459,6 +459,7 @@ fn playback_report(device_id: &str, position_ms: u64) -> NodeMessage {
         state: cast_core::PlaybackState::Playing,
         track_id: Some("track".into()),
         queue_index: None,
+        stop_reason: None,
         position_ms,
         duration_ms: None,
         volume: None,
@@ -786,6 +787,15 @@ fn playback_queue_index_is_optional_on_the_wire() {
     let report: NodeMessage = serde_json::from_value(previous.clone()).unwrap();
     let encoded = serde_json::to_value(report).unwrap();
     assert!(encoded.get("queue_index").is_none());
+    assert!(encoded.get("stop_reason").is_none());
+
+    let mut ended = previous.clone();
+    ended["stop_reason"] = "ended".into();
+    let report: NodeMessage = serde_json::from_value(ended).unwrap();
+    assert_eq!(
+        serde_json::to_value(report).unwrap()["stop_reason"],
+        "ended"
+    );
 
     let mut current = previous;
     current["state"] = "playing".into();

@@ -80,6 +80,17 @@ pub struct QueueTrack {
     pub cover_url: Option<String>,
 }
 
+impl QueueTrack {
+    pub fn is_podcast(&self) -> bool {
+        self.track_id.starts_with("podcast_ep_")
+    }
+
+    /// Podcast completion and the next starting position belong to the client.
+    pub fn automatic_next(queue: &[Self], current: usize) -> Option<usize> {
+        (!queue.get(current)?.is_podcast() && current + 1 < queue.len()).then_some(current + 1)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NodeMessage {
@@ -103,6 +114,8 @@ pub enum NodeMessage {
         track_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         queue_index: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<String>,
         #[serde(default)]
         position_ms: u64,
         #[serde(default)]

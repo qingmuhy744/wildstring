@@ -643,6 +643,9 @@ class CastHub:
                 "device_id": device_id,
                 "target_id": f"{conn.node_id}:{device_id}",
                 "state": state,
+                "stop_reason": "ended"
+                if state == "stopped" and payload.get("stop_reason") == "ended"
+                else None,
                 "track_id": payload.get("track_id"),
                 "queue_index": queue_index
                 if type(queue_index) is int and queue_index >= 0

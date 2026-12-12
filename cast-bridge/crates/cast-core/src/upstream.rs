@@ -133,7 +133,7 @@ impl WildStringClient {
     }
 
     pub fn queue_cover_url(&self, track: &QueueTrack, size: u16) -> Result<Option<Url>, CastError> {
-        let podcast = track.track_id.starts_with("podcast_ep_");
+        let podcast = track.is_podcast();
         let Some(path) = track.cover_url.as_deref() else {
             return if podcast {
                 Ok(None)
