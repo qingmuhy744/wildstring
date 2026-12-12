@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from mutagen.flac import FLAC
 from test_music_sidecar import _wipe_database
 from test_personal_library import HEADERS, music
@@ -124,7 +125,23 @@ def test_whole_album_rename_split_and_conflicting_merge(settings, authenticated_
             assert (
                 album_metadata.read(db, target["library_id"], split)["description"] == "solo note"
             )
-            assert album_metadata.read(db, target["library_id"], original)["version"] == 0
+            assert album_metadata.read(db, target["library_id"], original) == {
+                "description": "",
+                "version": 2,
+            }
+
+
+def test_rename_back_advances_the_cleared_target_version(settings, authenticated_client):
+    music(settings, "song.flac", ["Singer"], ["Band"])
+    scan_library(settings)
+    with authenticated_client(settings) as api:
+        aid = albums(api)["共同专辑"]["id"]
+        assert edit(api, aid, album_description="keep").is_success
+        renamed = edit(api, aid, overrides={"album": "New"}).json()["album_id"]
+        assert detail(api, renamed)["metadata_version"] == 1
+        assert edit(api, renamed, overrides={"album": "共同专辑"}).json()["album_id"] == aid
+        restored = detail(api, aid)
+        assert (restored["description"], restored["metadata_version"]) == ("keep", 3)
 
 
 def test_rescan_and_divergent_batch_do_not_follow_last_track(settings, authenticated_client):
@@ -299,3 +316,87 @@ def test_rescan_split_to_two_destinations(settings, authenticated_client):
         items = albums(api)
         assert len(items) == 2
         assert all(detail(api, item["id"])["description"] == "" for item in items.values())
+
+
+@pytest.mark.parametrize("stale_sidecar", [False, True])
+def test_renamed_album_recreated_with_old_drafts(settings, authenticated_client, stale_sidecar):
+    from test_mcp_music import BASE, create_token, result
+
+    original = music(settings, "first/song.flac", ["Singer"], ["Band"])
+    scan_library(settings)
+    with authenticated_client(settings) as api:
+        aid = albums(api)["共同专辑"]["id"]
+        token = create_token(api, ["drafts:write", "drafts:apply"])
+
+        def propose(version):
+            return result(
+                api,
+                token,
+                "create_draft",
+                {
+                    "kind": "album_metadata",
+                    "title": "Wrong album",
+                    "payload": {
+                        "album_id": aid,
+                        "metadata_version": version,
+                        "description": "draft note",
+                    },
+                },
+            )
+
+        def accept(draft):
+            return api.post(
+                BASE + f"/drafts/{draft['id']}/accept",
+                headers=HEADERS,
+                json={
+                    "version": draft["version"],
+                    "preview_digest": draft["preview_digest"],
+                    "idempotency_key": draft["id"],
+                },
+            )
+
+        applied = accept(propose(0)).json()
+        assert applied["result"]["metadata_version"] == 1
+        pending = propose(1)
+        old_manifest = (original.parent / ".wildstring/manifest.json").read_bytes()
+        renamed = edit(api, aid, overrides={"album": "New"}).json()["album_id"]
+        assert detail(api, renamed)["description"] == "draft note"
+        # A stale, hash-matched sidecar must not repopulate the cleared description.
+        copy = settings.library_dir / "second"
+        copy.mkdir()
+        (copy / original.name).write_bytes(original.read_bytes())
+        if stale_sidecar:
+            (copy / ".wildstring").mkdir()
+            (copy / ".wildstring/manifest.json").write_bytes(old_manifest)
+        scan_library(settings)
+        recreated = detail(api, aid)
+        managed = api.get(MANAGE, params={"album_id": aid}).json()
+        fresh = propose(recreated["metadata_version"])
+        before = api.get(BASE + f"/drafts/{fresh['id']}").json()["before"]
+        assert edit(
+            api,
+            aid,
+            album_description="human edit",
+            album_metadata_version=recreated["metadata_version"],
+        ).is_success
+        undo = api.post(
+            BASE + f"/drafts/{applied['id']}/revert",
+            headers=HEADERS,
+            json={"version": applied["version"]},
+        )
+        assert undo.status_code == 409 and undo.json()["detail"]["code"] == "draft_revert_conflict"
+        stale = accept(pending)
+        assert (
+            stale.status_code == 409 and stale.json()["detail"] == "album_metadata_version_conflict"
+        )
+        assert before == {
+            "album_id": aid,
+            "album_title": "共同专辑",
+            "artists": ["Band"],
+            "description": "",
+            "metadata_version": 2,
+        }
+        assert (recreated["description"], recreated["metadata_version"]) == ("", 2)
+        assert (managed["description"], managed["album_metadata_version"]) == ("", 2)
+        final = detail(api, aid)
+        assert (final["description"], final["metadata_version"]) == ("human edit", 3)

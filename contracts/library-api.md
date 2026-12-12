@@ -7,7 +7,7 @@
 | GET | `/api/v1/tracks?q=&limit=50&offset=0` | 分页查询当前曲库中 available 的文件；limit 为 1–200，offset 不小于 0 |
 | GET | `/api/v1/tracks/{id}` | 按内部曲目 ID 查询，含 available、missing、unreadable 状态；不存在返回 404 |
 | GET | `/api/v1/albums?q=&limit=50&offset=0` | 分页查询专辑；limit 为 1–100 |
-| GET | `/api/v1/albums/{album_id}` | 单张专辑详情，按可见库与可用性过滤，不存在返回 404 |
+| GET | `/api/v1/albums/{album_id}` | 单张专辑详情，与专辑曲目列表共用可选参数 `include_unavailable`（默认 `false`）。默认仅聚合可用曲目，全不可用时返回 404。传 `true` 时纳入 `missing` 和 `unreadable`，全不可用仍返回聚合资料和独立简介。无可见成员仍返回 404 |
 | GET | `/api/v1/artists?q=&exact=false&role=&limit=50&offset=0` | 分页查询贡献者；limit 为 1–100，role 可限制贡献角色 |
 | GET | `/api/v1/browse-index?kind=tracks&q=` | 查询整个筛选结果的名称分组数量和首项偏移；kind 为 tracks、albums 或 artists |
 | GET | `/api/v1/scans?limit=20` | 最近扫描记录，limit 为 1–100 |

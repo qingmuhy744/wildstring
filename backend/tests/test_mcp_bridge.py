@@ -424,7 +424,18 @@ def test_album_metadata_draft_transports(settings, authenticated_client, transpo
             assert full["id"] == compact["id"]
             ref = {"draft_id": full["id"]}
             review = await call("get_draft", ref)
-            assert review["payload"] == payload and review["before"]["description"] == ""
+            assert review["payload"] == payload
+            assert (
+                review["before"]
+                == full["before"]
+                == {
+                    "album_id": aid,
+                    "album_title": "共同专辑",
+                    "artists": ["Band"],
+                    "description": "",
+                    "metadata_version": 0,
+                }
+            )
             assert "revert_values" not in review
             url = "/api/v1/agent/drafts/" + full["id"] + "/approve"
             version = {"version": full["version"]}

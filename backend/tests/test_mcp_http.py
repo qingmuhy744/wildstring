@@ -563,3 +563,22 @@ def test_native_http_hot_path_caches_schemas_and_avoids_duplicate_actor_queries(
         finally:
             with service.database.connect(write=True) as db:
                 db.execute("UPDATE users SET enabled=1 WHERE id='admin'")
+
+
+def test_owner_tool_catalog_budget(settings, authenticated_client):
+    import json
+
+    from wildstring.agent_models import SCOPES
+
+    with authenticated_client(settings) as api:
+        token = credential(api, list(SCOPES))["token"]
+        catalog = rpc(api, token, "tools/list").json()["result"]
+        tools = catalog["tools"]
+        schema = next(tool for tool in tools if tool["name"] == "create_draft")["inputSchema"]
+
+        def size(value):
+            return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+        assert len(tools) == 66
+        assert size(catalog) < 62_398 + 1024
+        assert size(schema) < 15_580 + 1024

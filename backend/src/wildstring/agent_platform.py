@@ -680,7 +680,7 @@ class Core:
             return body.model_dump(exclude_none=True), before
         actor.require("drafts:write", admin=True)
         if kind == "album_metadata":
-            return self.review_album_metadata(payload)
+            return self.review_album_metadata(repository, payload)
         expected = {"track_id", "metadata_version", "overrides"}
         if set(payload) != expected:
             issues = [

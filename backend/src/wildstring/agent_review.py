@@ -70,15 +70,22 @@ class ReviewAccept(Input):
 
 
 class Review:
-    def review_album_metadata(self, payload):
+    def review_album_metadata(self, repository, payload):
         body = validate(AlbumMetadataPayload, payload)
-        with self.database.connect() as connection:
-            before = album_metadata.check(
-                connection, self.library_id, body.album_id, body.metadata_version
-            )
+        album = repository.album(body.album_id)
+        if album is None or album["library_id"] != self.library_id:
+            raise HTTPException(404, "album_not_found")
+        if album["metadata_version"] != body.metadata_version:
+            raise HTTPException(409, "album_metadata_version_conflict")
         return body.model_dump() | {
             "description": album_metadata.normalize_description(body.description)
-        }, {"description": before["description"], "metadata_version": before["version"]}
+        }, {
+            "album_id": album["id"],
+            "album_title": album["title"],
+            "artists": album["artists"],
+            "description": album["description"],
+            "metadata_version": album["metadata_version"],
+        }
 
     def review_albums(self, actor, limit=100, offset=0):
         actor.require("library:manage", admin=True)

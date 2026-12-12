@@ -280,3 +280,28 @@ def test_album_update_with_null_and_empty_fields(settings, authenticated_client)
         assert upload_res.json()["album_id"] == new_album_id
         assert upload_res.json()["tracks_updated"] == 1
         assert res.json()["updated"] == 1
+
+
+def test_album_detail_includes_unavailable_members_only_on_request(settings, authenticated_client):
+    for n in (1, 2):
+        music(settings, f"{n}.flac", ["Singer"], ["Band"], number=n)
+    scan_library(settings)
+    with authenticated_client(settings) as client:
+        album_id = client.get("/api/v1/albums").json()["items"][0]["id"]
+        assert client.put(
+            "/api/v1/manage/metadata/albums",
+            headers=HEADERS,
+            json={
+                "album_id": album_id,
+                "album_description": "Album note",
+                "overrides": {"label": "Studio", "genres": ["Rock"]},
+            },
+        ).is_success
+        url = f"/api/v1/albums/{album_id}"
+        expected = client.get(url).json()
+        assert expected["track_count"] == 2 and expected["genres"] == ["Rock"]
+        assert expected["description"] == "Album note" and expected["label"] == "Studio"
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.execute("UPDATE tracks SET status='missing' WHERE album_id=?", (album_id,))
+        assert client.get(url).status_code == 404
+        assert client.get(url, params={"include_unavailable": True}).json() == expected
