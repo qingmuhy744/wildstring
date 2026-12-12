@@ -982,11 +982,14 @@ class CastCoordinator(
         val revision = ++queueRevision
         val startPreemptEpoch = ++preemptEpoch
         clearPendingStop()
-        val stillValid = {
+        val dispatchOwned = {
             queueRevision == revision &&
                 preemptEpoch == startPreemptEpoch &&
-                entryStillPresent?.invoke() != false &&
                 mutable.value.activeTarget?.targetKey == target.targetKey
+        }
+        val stillValid = {
+            dispatchOwned() &&
+                entryStillPresent?.invoke() != false
         }
         scope.launch {
             outputMutex.withLock {
@@ -1000,6 +1003,7 @@ class CastCoordinator(
                     requestedMs = requestedMs,
                     fallbackKnown = positionKnown,
                     stillValid = stillValid,
+                    stillOwned = dispatchOwned,
                     onCommitted = onCommitted,
                 )
             }
@@ -1081,6 +1085,7 @@ class CastCoordinator(
         requestedMs: Long? = null,
         fallbackKnown: Boolean = false,
         stillValid: () -> Boolean = { true },
+        stillOwned: () -> Boolean = stillValid,
         resolveDispatchQueue: (CastQueue) -> CastQueue = { it },
         onCommitted: (() -> Unit)? = null,
     ): Boolean {
@@ -1102,10 +1107,26 @@ class CastCoordinator(
                     prepared = prep.session,
                     automatic = start == PodcastStart.AUTOMATIC,
                     stillValid = stillValid,
+                    stillOwned = stillOwned,
                     onCommitted = onCommitted,
                 )
             }
         }
+    }
+
+    private suspend fun reconcileDiscardedPlayback(
+        target: ActiveCastTarget,
+        busyToken: Long,
+        stillOwned: () -> Boolean,
+    ) {
+        if (!stillOwned()) return
+        sendTransportAction(
+            target = target,
+            action = "stop",
+            allowUnavailable = true,
+            busyToken = busyToken,
+            stillValid = stillOwned,
+        )
     }
 
     private suspend fun sendPreparedQueue(
@@ -1115,6 +1136,7 @@ class CastCoordinator(
         prepared: PreparedPodcastSession? = null,
         automatic: Boolean = false,
         stillValid: () -> Boolean = { true },
+        stillOwned: () -> Boolean = stillValid,
         onCommitted: (() -> Unit)? = null,
     ): Boolean {
         if (!stillValid()) return false
@@ -1130,7 +1152,7 @@ class CastCoordinator(
         inFlightPlayTarget = target
         val busyToken = beginBusy(clearError = true)
         try {
-            when (target) {
+            val deviceStarted = when (target) {
                 is ActiveCastTarget.Bridge -> {
                     windowOffset = castBridgeWindowOffset(queue.tracks.size, queue.index)
                     val windowTracks = queue.tracks.drop(windowOffset).take(MUSIC_QUEUE_LIMIT)
@@ -1148,24 +1170,20 @@ class CastCoordinator(
                         busyToken = busyToken,
                         stillValid = stillValid,
                     )
-                    if (!stillValid() || result == BridgeCommandResult.FAILED) {
-                        if (manualEntry != null && pendingManualTransition == manualEntry) pendingManualTransition = null
-                        return false
-                    }
                     seekFailed = result == BridgeCommandResult.STARTED_WITHOUT_SEEK
+                    result == BridgeCommandResult.APPLIED || result == BridgeCommandResult.STARTED_WITHOUT_SEEK
                 }
-                is ActiveCastTarget.LocalDlna -> {
-                    val ok = runDirectAction(busyToken = busyToken, stillValid = stillValid) {
-                        dlnaController.playQueue(target.device, queue.tracks, queue.index, initialPosition, ::proxySourceFor)
-                    }
-                    if (!stillValid() || !ok) {
-                        if (manualEntry != null && pendingManualTransition == manualEntry) pendingManualTransition = null
-                        return false
-                    }
+                is ActiveCastTarget.LocalDlna -> runDirectAction(busyToken = busyToken, stillValid = stillValid) {
+                    dlnaController.playQueue(target.device, queue.tracks, queue.index, initialPosition, ::proxySourceFor)
                 }
+            }
+            if (!deviceStarted) {
+                if (manualEntry != null && pendingManualTransition == manualEntry) pendingManualTransition = null
+                return false
             }
             if (!stillValid()) {
                 if (manualEntry != null && pendingManualTransition == manualEntry) pendingManualTransition = null
+                reconcileDiscardedPlayback(target, busyToken, stillOwned)
                 return false
             }
             val sessionId = when {
@@ -1178,6 +1196,7 @@ class CastCoordinator(
             }
             if (!stillValid()) {
                 if (manualEntry != null && pendingManualTransition == manualEntry) pendingManualTransition = null
+                reconcileDiscardedPlayback(target, busyToken, stillOwned)
                 return false
             }
             pausedSeekMs = null
@@ -1256,13 +1275,16 @@ class CastCoordinator(
             scope.launch {
                 outputMutex.withLock {
                     val startPreemptEpoch = preemptEpoch
-                    val stillValid = {
+                    val dispatchOwned = {
                         queueRevision == revision &&
                             preemptEpoch == startPreemptEpoch &&
-                            entryStillPresent?.invoke() != false &&
                             pendingHandoff != null &&
                             mutable.value.activeTarget?.targetKey == target.targetKey &&
                             !mutable.value.queueCleared
+                    }
+                    val stillValid = {
+                        dispatchOwned() &&
+                            entryStillPresent?.invoke() != false
                     }
                     if (!stillValid()) return@withLock
                     val handoff = captureRemoteQueue(mutable.value, CastQueue.fromLocal(queueTracks, activeIndex, entryIds))
@@ -1274,6 +1296,7 @@ class CastCoordinator(
                             start = PodcastStart.HANDOFF,
                             fallbackKnown = handoff.positionKnown,
                             stillValid = stillValid,
+                            stillOwned = dispatchOwned,
                         )
                     }
                 }
@@ -1289,12 +1312,15 @@ class CastCoordinator(
                 val revision = ++queueRevision
                 val startPreemptEpoch = ++preemptEpoch
                 clearPendingStop()
-                val stillValid = {
+                val dispatchOwned = {
                     queueRevision == revision &&
                         preemptEpoch == startPreemptEpoch &&
-                        entryStillPresent?.invoke() != false &&
                         mutable.value.activeTarget?.targetKey == target.targetKey &&
                         !mutable.value.queueCleared
+                }
+                val stillValid = {
+                    dispatchOwned() &&
+                        entryStillPresent?.invoke() != false
                 }
                 scope.launch {
                     outputMutex.withLock {
@@ -1333,9 +1359,16 @@ class CastCoordinator(
                             val busyToken = beginBusy(clearError = true)
                             try {
                                 val resumed = sendTransportAction(target, "resume", busyToken = busyToken, stillValid = stillValid)
+                                if (resumed && !stillValid()) {
+                                    reconcileDiscardedPlayback(target, busyToken, dispatchOwned)
+                                    return@withLock
+                                }
                                 if (resumed && stillValid()) {
                                     val sessionId = prepared?.let { podcastProgress?.commitPrepared(it, stillValid) }
-                                    if (!stillValid()) return@withLock
+                                    if (!stillValid()) {
+                                        reconcileDiscardedPlayback(target, busyToken, dispatchOwned)
+                                        return@withLock
+                                    }
                                     pausedSeekMs = null
                                     musicEndHandled = false
                                     clearPendingStop()
@@ -1362,7 +1395,15 @@ class CastCoordinator(
                             if (!stillValid() || target is ActiveCastTarget.LocalDlna) return@withLock
                         }
                         if (resumeQueue != null && stillValid()) {
-                            sendPreparedQueue(target, resumeQueue, position, prepared = prepared, automatic = false, stillValid = stillValid)
+                            sendPreparedQueue(
+                                target,
+                                resumeQueue,
+                                position,
+                                prepared = prepared,
+                                automatic = false,
+                                stillValid = stillValid,
+                                stillOwned = dispatchOwned,
+                            )
                         }
                     }
                 }
@@ -1732,6 +1773,7 @@ class CastCoordinator(
                             prepared = null,
                             automatic = true,
                             stillValid = candidateStillFirst,
+                            stillOwned = autoStillValid,
                         )
                         if (!sent && autoStillValid() && !candidateStillFirst()) continue
                         return@withLock
@@ -1778,6 +1820,7 @@ class CastCoordinator(
                                 prepared = prep.session,
                                 automatic = true,
                                 stillValid = candidateStillFirst,
+                                stillOwned = autoStillValid,
                             )
                             if (!sent && autoStillValid() && !candidateStillFirst()) continue
                             return@withLock
@@ -1848,6 +1891,7 @@ class CastCoordinator(
                             positionMs = 0L,
                             start = PodcastStart.SELECT,
                             stillValid = targetStillValid,
+                            stillOwned = stepStillValid,
                             resolveDispatchQueue = resolveDispatchQueue,
                         )
                         return@withLock
@@ -1868,6 +1912,7 @@ class CastCoordinator(
                             positionMs = 0L,
                             start = PodcastStart.SELECT,
                             stillValid = targetStillValid,
+                            stillOwned = stepStillValid,
                             resolveDispatchQueue = resolveDispatchQueue,
                         )
                         return@withLock
@@ -2016,15 +2061,15 @@ class CastCoordinator(
         val ownedToken = if (busyToken == null) beginBusy(clearError = true) else null
         return try {
             val response = repository.sendCastCommand(req)
-            if (!stillValid()) BridgeCommandResult.FAILED
-            else if (response.ok) BridgeCommandResult.APPLIED else {
-                mutable.update { it.copy(error = AppLanguage.string(R.string.cast_err_command_failed), errorCode = "command_failed") }
+            if (response.ok) BridgeCommandResult.APPLIED else {
+                if (stillValid()) {
+                    mutable.update { it.copy(error = AppLanguage.string(R.string.cast_err_command_failed), errorCode = "command_failed") }
+                }
                 BridgeCommandResult.FAILED
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!stillValid()) return BridgeCommandResult.FAILED
             val detail = (e as? HttpException)?.let(::extractHttpErrorDetail)
             val unavailable = allowUnavailable && e is HttpException && when (e.code()) {
                 404 -> detail?.let { "cast_device_not_found" in it || "cast_node_not_found" in it } == true
@@ -2038,15 +2083,19 @@ class CastCoordinator(
             when {
                 unavailable -> BridgeCommandResult.UNAVAILABLE
                 seekWarning != null -> {
-                    val message = AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(seekWarning))
-                    if (req.action == "resume") mutable.value.activeTarget?.let { target ->
-                        optimisticUpdateState(target) { it.copy(state = "playing", error = seekWarning) }
+                    if (stillValid()) {
+                        val message = AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(seekWarning))
+                        if (req.action == "resume") mutable.value.activeTarget?.let { target ->
+                            optimisticUpdateState(target) { it.copy(state = "playing", error = seekWarning) }
+                        }
+                        mutable.update { it.copy(error = message, errorCode = seekWarning) }
                     }
-                    mutable.update { it.copy(error = message, errorCode = seekWarning) }
                     BridgeCommandResult.STARTED_WITHOUT_SEEK
                 }
                 else -> {
-                    mutable.update { it.copy(error = friendlyError(e), errorCode = "command_failed") }
+                    if (stillValid()) {
+                        mutable.update { it.copy(error = friendlyError(e), errorCode = "command_failed") }
+                    }
                     BridgeCommandResult.FAILED
                 }
             }
@@ -2063,8 +2112,7 @@ class CastCoordinator(
         val ownedToken = if (busyToken == null) beginBusy(clearError = true) else null
         return try {
             val updated = block()
-            if (!stillValid()) return false
-            applyLocalDlnaState(updated)
+            if (stillValid()) applyLocalDlnaState(updated)
             true
         } catch (e: CancellationException) {
             throw e
