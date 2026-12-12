@@ -19,6 +19,8 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,7 +93,11 @@ internal fun recommendationIssue(code: String): String = when {
     val current by vm.state.collectAsStateWithLifecycle()
     val resources = LocalResources.current
     val scope = rememberCoroutineScope(); val action = remember { FeatureAction() }
-    var daily by remember { mutableStateOf<DailyRecommendations?>(null) }
+    val dailyState by vm.daily.collectAsStateWithLifecycle()
+    val owner = vm.repository.session.cacheScope()
+    val batch = dailyState.takeIf { it.owner == owner && it.library == current.selectedLibraryId }
+    val daily = batch?.batch
+    val loading = batch?.busy != false
     var preferences by remember { mutableStateOf<RecommendationPreferences?>(null) }
     var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var connectionsError by remember { mutableStateOf<String?>(null) }
@@ -104,20 +110,16 @@ internal fun recommendationIssue(code: String): String = when {
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var playlistTracks by remember { mutableStateOf<List<Track>?>(null) }
     var lyricTrack by remember { mutableStateOf<Track?>(null) }
-    // Bumped by refresh so a slower background load cannot replace the batch the user just asked for.
-    var batch by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        val cached = vm.repository.cachedDaily()?.also { daily = it }
-        val started = batch
-        suspend fun load() {
-            vm.repository.daily().let { if (batch == started) daily = it }
+    LaunchedEffect(owner, current.selectedLibraryId) {
+        vm.loadDaily()
+        try {
             preferences = vm.repository.api().recommendationPreferences()
-            try { connections = vm.agent.all("connections") } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { connectionsError = friendlyError(error) }
+            connections = vm.agent.all("connections")
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            connectionsError = friendlyError(error)
         }
-        // Reopening shows the last batch at once and refreshes it quietly; only a cold start shows progress.
-        if (cached == null) action.run { load() }
-        else try { load() } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { action.message = friendlyError(error) }
-        if (action.message == DONE_STATUS) action.message = null
     }
     if (rankings) { RankingsPanel(vm) { rankings = false }; return }
     if (external) { ExternalMusicPanel(vm) {
@@ -148,7 +150,12 @@ internal fun recommendationIssue(code: String): String = when {
     }
     BackHandler(enabled = selecting) { endSelection() }
     Column(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("daily-recommendations"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    LaunchedEffect(batch?.generation) { rejected = emptySet(); endSelection() }
+    val pull = rememberPullToRefreshState()
+    val refreshing = loading && daily != null
+    PullToRefreshBox(refreshing, { vm.loadDaily() }, Modifier.weight(1f).fillMaxWidth(), state = pull,
+        indicator = { WildRefreshIndicator(refreshing, pull, Modifier.align(Alignment.TopCenter)) }) {
+    LazyColumn(Modifier.fillMaxSize().testTag("daily-recommendations"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
             Surface(Modifier.fillMaxWidth().padding(bottom = 12.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -180,13 +187,15 @@ internal fun recommendationIssue(code: String): String = when {
                         }, Modifier.weight(1f).testTag("daily-play"), enabled = entries.isNotEmpty()) {
                             Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.play_all))
                         }
-                        FilledTonalIconButton({ scope.launch { action.run { batch++; daily = vm.repository.daily(refresh = true); rejected = emptySet(); endSelection() } } },
-                            Modifier.testTag("daily-refresh"), enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.daily_refresh)) }
+                        FilledTonalIconButton({ action.message = null; vm.loadDaily(refresh = true) },
+                            Modifier.testTag("daily-refresh"), enabled = !loading && !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.daily_refresh)) }
                         FilledTonalIconButton({ scope.launch { action.run {
                             saveRecommendations(vm, resources.getString(R.string.daily_playlist_name, daily?.date.orEmpty()), entries); action.message = resources.getString(R.string.daily_saved)
                         } } }, Modifier.testTag("daily-save"), enabled = !action.busy && entries.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.daily_save)) }
                     }
                     ActionStatus(action)
+                    if (loading && daily == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    batch?.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     if (evidence) daily?.let { RecommendationEvidence(it.sourceStatus, it.warnings, it.degraded, it.engine) }
                 }
             }
@@ -235,7 +244,8 @@ internal fun recommendationIssue(code: String): String = when {
                 }
             }
         }
-        if (entries.isEmpty() && !action.busy) item { Text(stringResource(R.string.daily_empty), Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (entries.isEmpty() && !loading && batch?.error == null && !action.busy) item { Text(stringResource(R.string.daily_empty), Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
     }
     if (selecting) DailySelectionBar(selectedTracks.size, allSelected = selectedTracks.size == entries.size,
         close = ::endSelection, toggleAll = { if (selectedTracks.size == entries.size) endSelection() else selectedIds = entries.map { it.track.id }.toSet() },

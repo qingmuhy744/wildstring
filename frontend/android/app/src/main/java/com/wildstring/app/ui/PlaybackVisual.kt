@@ -138,7 +138,7 @@ internal val playbackStyles: List<Pair<String, String>>
                             drawCircle(Color(0xFFC8BFB2).copy(alpha = .10f), radius - .5.dp.toPx(), style = Stroke(.75.dp.toPx()))
                         }
                         Cover(vm, track.coverId, track.title,
-                            Modifier.align(Alignment.Center).fillMaxSize(.44f).clip(CircleShape))
+                            Modifier.align(Alignment.Center).playerElement("cover", full = true).fillMaxSize(.44f).clip(CircleShape))
                     }
                     // Fixed room light: two point-symmetric soft wedges (DESIGN.md §6.7), never rotated with the platter.
                     Canvas(Modifier.offset(side * .05f, side * .08f).size(side * .88f).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
@@ -194,10 +194,10 @@ internal val playbackStyles: List<Pair<String, String>>
                             }
                         }
                     }
-                    Cover(vm, track.coverId, track.title, Modifier.offset(side * .09f, side * .28f).size(side * .13f), keepPrevious = true)
+                    Cover(vm, track.coverId, track.title, Modifier.offset(side * .09f, side * .28f).playerElement("cover", full = true).size(side * .13f), keepPrevious = true)
                     TapeWindow(vm, phase, duration.takeIf { it > 0 } ?: track.durationMs, track.id, Modifier.offset(side * .15f, side * .488f).width(side * .7f).height(side * .198f))
                 }
-                else -> Cover(vm, track.coverId, track.title, Modifier.size(side), keepPrevious = true)
+                else -> Cover(vm, track.coverId, track.title, Modifier.playerElement("cover", full = true).size(side), keepPrevious = true)
             }
         }
     }

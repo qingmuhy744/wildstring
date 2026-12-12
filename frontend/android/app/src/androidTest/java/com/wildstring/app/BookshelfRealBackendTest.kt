@@ -220,10 +220,14 @@ class BookshelfRealBackendTest {
         first.performTouchInput { longClick(Offset(20f, centerY)) }
         val toolbar = compose.onNodeWithTag("book-selection-toolbar")
         compose.waitUntil(5_000) { toolbar.isDisplayed() }
-        val toolbarBounds = toolbar.fetchSemanticsNode().boundsInWindow
-        val selectionBounds = first.fetchSemanticsNode().boundsInWindow
-        assertTrue("Toolbar stays near the first line", kotlin.math.abs(toolbarBounds.center.y - selectionBounds.center.y) < 2 * toolbarBounds.height)
         capture("reader-selection-toolbar.png")
+        // The non-focusable popup and the reader have different window origins on tablets.
+        val menu = toolbar.fetchSemanticsNode()
+        val line = first.fetchSemanticsNode()
+        val menuY = menu.positionOnScreen.y + menu.boundsInRoot.height / 2
+        val lineY = line.positionOnScreen.y + line.boundsInRoot.height / 2
+        assertTrue("Toolbar stays near the first line ($menuY vs $lineY)",
+            kotlin.math.abs(menuY - lineY) < 2 * menu.boundsInRoot.height)
         compose.onNodeWithContentDescription(uiString(R.string.books_sage)).performClick()
         toolbar.assertDoesNotExist()
         compose.waitUntil(10_000) {

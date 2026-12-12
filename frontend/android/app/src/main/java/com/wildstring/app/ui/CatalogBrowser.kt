@@ -3,6 +3,7 @@ package com.wildstring.app.ui
 
 import com.wildstring.app.R
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
@@ -22,8 +23,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,7 +36,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,15 +45,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
+import kotlin.math.exp
 
 /** The rail and the grid share these so the two columns can never overlap. */
-internal val ALPHABET_RAIL_WIDTH = 44.dp
-internal val ALPHABET_RAIL_GAP = 8.dp
+internal val ALPHABET_RAIL_WIDTH = 28.dp
+internal val ALPHABET_RAIL_GAP = 4.dp
+internal val CATALOG_TOOLBAR_HEIGHT = 48.dp
+// Include the catalog's trailing inset in the hit area. No part of a result is underneath it.
+internal val ALPHABET_RAIL_TOUCH_WIDTH = 16.dp + ALPHABET_RAIL_GAP + ALPHABET_RAIL_WIDTH
 
 /** End padding the grid must reserve when the rail is shown; 0 when it is hidden. */
 internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
-    if (indexed) ALPHABET_RAIL_WIDTH + ALPHABET_RAIL_GAP else 0.dp
+    if (indexed) ALPHABET_RAIL_TOUCH_WIDTH else 0.dp
 
 /** One absolute slot per server result. Placeholders cannot start playback or open an item. */
 @Composable internal fun CatalogBrowser(
@@ -115,13 +116,17 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
             modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize().padding(end = gutter).testTag(if (albumGrid) "album-grid" else "catalog-list"),
             horizontalArrangement = Arrangement.spacedBy(if (albumGrid || cardGrid) 16.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(if (albumGrid) 16.dp else if (cardGrid) 8.dp else 0.dp),
-            contentPadding = if (albumGrid || cardGrid) PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp) else PaddingValues(bottom = 12.dp),
+            contentPadding = when {
+                albumGrid -> PaddingValues(start = 16.dp, end = if (indexed) 0.dp else 16.dp, bottom = 16.dp)
+                cardGrid && state.kind == "playlists" -> PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                else -> PaddingValues(bottom = 12.dp)
+            },
         ) {
             item(key = "catalog-header", span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     header()
                     if (trackColumns && !albumGrid && !cardGrid) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Spacer(Modifier.width(if (state.collection == "albums" || state.albumFilter != null) 30.dp else LocalSongListSize.current.coverDp.dp))
                             Text(stringResource(R.string.sort_track_name), Modifier.weight(2.4f).padding(start = 14.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(stringResource(R.string.artists), Modifier.weight(1.4f).padding(start = 24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -152,7 +157,7 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
                         "artists" -> state.window.artistAt(index)?.let { artist ->
                             ListItem(headlineContent = { Text(artist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 supportingContent = { Text(stringResource(R.string.track_count, artist.trackCount)) },
-                                leadingContent = { Cover(vm, artist.coverTrackId, artist.name, Modifier.size(44.dp)) },
+                                leadingContent = { Cover(vm, artist.coverTrackId, artist.name, Modifier.size(44.dp).testTag("artist-cover-$index")) },
                                 modifier = Modifier.testTag("catalog-item-$index").clickable { vm.openArtist(artist) })
                         } ?: CatalogPlaceholder(vm, state, index)
                         "playlists" -> state.window.playlistAt(index)?.let { cached ->
@@ -174,7 +179,7 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
                                         DiscHeading(disc)
                                     }
                                 }
-                                TrackRow(vm, display, state, index, { play(display, index) }, { actions(display) }, columns = trackColumns, select = { select(display) },
+                                TrackRow(vm, display, state, index, indexed, { play(display, index) }, { actions(display) }, columns = trackColumns, select = { select(display) },
                                     checked = selectedIds?.contains(display.id), selectionEnabled = selectionEnabled, toggle = { toggleSelection(display) })
                             }
                         } ?: CatalogPlaceholder(vm, state, index)
@@ -184,7 +189,7 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
         }
         if (indexed) {
             val motion = preferences.interfaceAnimations && playbackMotionAllowed()
-            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(ALPHABET_RAIL_WIDTH),
+            AlphabetRail(groups, activeKey, Modifier.align(Alignment.CenterEnd).padding(top = CATALOG_TOOLBAR_HEIGHT).fillMaxHeight().width(ALPHABET_RAIL_TOUCH_WIDTH),
                 jump = { offset ->
                     vm.ensureRange(offset, retry = true)
                     jumpJob?.cancel()
@@ -228,6 +233,9 @@ internal const val ALPHABET_RAIL_FADE_MS = 180
 private const val ALPHABET_RAIL_DISABLED_ALPHA = .6f
 private val AlphabetRailLetterHeight = 14.dp
 
+/** Normalized Gaussian with a standard deviation of 1.5 letter slots. */
+internal fun alphabetLift(distance: Int): Float = exp(-distance.toFloat() * distance / 4.5f)
+
 /** Crossing a populated letter jumps immediately; empty/repeated letters never buzz. */
 @Composable internal fun AlphabetRail(
     groups: List<BrowseGroup>, activeKey: String?, modifier: Modifier, jump: (Int) -> Unit,
@@ -235,7 +243,7 @@ private val AlphabetRailLetterHeight = 14.dp
 ) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     var height by remember { mutableIntStateOf(1) }
-    var preview by remember { mutableStateOf<String?>(null) }
+    var preview by remember(groups) { mutableStateOf<Int?>(null) }
     var previewY by remember { mutableFloatStateOf(0f) }
     var lastKey by remember { mutableStateOf<String?>(null) }
     // A new value restarts the idle timer; every gesture and an active-letter change refreshes it.
@@ -245,7 +253,6 @@ private val AlphabetRailLetterHeight = 14.dp
     val feedback = LocalTactileFeedback.current
     val density = LocalDensity.current
     val bubbleSize = with(density) { 72.dp.toPx() }
-    val padding = with(density) { 6.dp.toPx() }
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
     fun touched() { lastTouch = lastTouch + 1 }
@@ -256,21 +263,23 @@ private val AlphabetRailLetterHeight = 14.dp
     }
     // The user's own scrolling, a new active letter and any touch on the rail all show it again.
     LaunchedEffect(scrolling, scrollTick, activeKey) { if (scrolling || activeKey != null) touched() }
-    val alpha by animateFloatAsState(if (idle) ALPHABET_RAIL_IDLE_ALPHA else 1f,
+    val railAlpha by animateFloatAsState(if (idle) ALPHABET_RAIL_IDLE_ALPHA else 1f,
         tween(if (motionAllowed) ALPHABET_RAIL_FADE_MS else 0), label = "alphabet-fade")
     fun select(y: Float) {
         if (groups.isEmpty()) return
-        val group = groups[(y / height * groups.size).toInt().coerceIn(groups.indices)]
-        preview = group.key; previewY = y.coerceIn(0f, height.toFloat())
+        val index = (y / height * groups.size).toInt().coerceIn(groups.indices)
+        val group = groups[index]
+        preview = index
+        previewY = y.coerceIn(0f, height.toFloat())
         if (group.count > 0 && group.offset != null && group.key != lastKey) {
             lastKey = group.key
-            feedback(TactileKind.Tap)
+            feedback(TactileKind.ScrollTick)
             currentJump(group.offset)
         }
     }
     Box(modifier.hoverable(interactions)) {
-        Column(Modifier.fillMaxSize().padding(vertical = 6.dp, horizontal = 6.dp)
-            .onSizeChanged { height = it.height.coerceAtLeast(1) }.graphicsLayer { this.alpha = alpha }
+        Column(Modifier.fillMaxSize()
+            .onSizeChanged { height = it.height.coerceAtLeast(1) }.graphicsLayer { alpha = railAlpha }
             .testTag("alphabet-rail").semantics {
                 stateDescription = resources.getString(if (idle) R.string.alphabet_rail_idle else R.string.alphabet_rail_active)
             }.pointerInput(Unit) {
@@ -286,19 +295,27 @@ private val AlphabetRailLetterHeight = 14.dp
                     lastKey = null; preview = null; touched()
                 }, onDragCancel = { lastKey = null; preview = null; touched() }) { change, _ -> change.consume(); select(change.position.y) }
             }, horizontalAlignment = Alignment.CenterHorizontally) {
-            groups.forEach { group ->
+            groups.forEachIndexed { index, group ->
                 val enabled = group.count > 0 && group.offset != null
                 val active = group.key == activeKey
-                // The hit area is the letter's whole share of the column (a touch target, never smaller than
-                // before); only the 14dp visual inside it is fixed, so the tick and glyph never move.
+                val lift = if (motionAllowed) {
+                    val target = preview?.let { alphabetLift(index - it) } ?: 0f
+                    animateFloatAsState(target, spring(dampingRatio = .9f, stiffness = 700f), label = "alphabet-lift")
+                } else null
                 Box(Modifier.fillMaxWidth().weight(1f).testTag("alphabet-${group.key}")
                     .semantics { contentDescription = resources.getString(R.string.jump_to, group.key); selected = active }
-                    .clickable(enabled = enabled) { touched(); feedback(TactileKind.Tap); group.offset?.let(currentJump) },
-                    contentAlignment = Alignment.Center) {
-                    Box(Modifier.height(AlphabetRailLetterHeight).fillMaxWidth().testTag("alphabet-visual-${group.key}"),
-                        contentAlignment = Alignment.Center) {
-                        Box(Modifier.align(Alignment.CenterStart).offset(x = 3.dp).width(2.dp).height(11.dp)
-                            .clip(RoundedCornerShape(1.dp)).background(if (active) MaterialTheme.colorScheme.tertiary else Color.Transparent))
+                    .clickable(interactionSource = null, indication = null, enabled = enabled) {
+                        touched()
+                        feedback(TactileKind.ScrollTick)
+                        group.offset?.let(currentJump)
+                    }, contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.padding(start = ALPHABET_RAIL_GAP).height(AlphabetRailLetterHeight).width(ALPHABET_RAIL_WIDTH)
+                        .graphicsLayer {
+                            val amount = lift?.value ?: 0f
+                            translationX = -8.dp.toPx() * amount
+                            scaleX = 1f + .18f * amount
+                            scaleY = scaleX
+                        }.testTag("alphabet-visual-${group.key}"), contentAlignment = Alignment.Center) {
                         Text(group.key, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (active) MaterialTheme.colorScheme.tertiary
@@ -307,12 +324,18 @@ private val AlphabetRailLetterHeight = 14.dp
                 }
             }
         }
-        preview?.let { letter -> Surface(Modifier.align(Alignment.TopEnd).offset {
-            IntOffset(with(density) { (-ALPHABET_RAIL_WIDTH.value - 2).dp.roundToPx() }, (previewY + padding - bubbleSize / 2).coerceIn(0f, (height + 2 * padding - bubbleSize).coerceAtLeast(0f)).roundToInt())
-        }.size(72.dp).testTag("alphabet-preview"),
-            shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-            Box(contentAlignment = Alignment.Center) { Text(letter, style = MaterialTheme.typography.headlineLarge) }
-        } }
+        preview?.let { index ->
+            val top = (previewY - bubbleSize / 2).coerceIn(0f, (height - bubbleSize).coerceAtLeast(0f))
+            val animatedTop = if (motionAllowed) animateFloatAsState(
+                top, spring(dampingRatio = 1f, stiffness = 1_600f), label = "alphabet-bubble",
+            ) else null
+            Surface(Modifier.align(Alignment.TopStart).requiredSize(72.dp).graphicsLayer {
+                translationX = -(bubbleSize + 4.dp.toPx())
+                translationY = animatedTop?.value ?: top
+            }.testTag("alphabet-preview"), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                Box(contentAlignment = Alignment.Center) { Text(groups[index].key, style = MaterialTheme.typography.headlineLarge) }
+            }
+        }
     }
 }
 

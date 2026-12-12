@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -60,6 +61,7 @@ class CatalogBrowseLayoutTest {
 
     private fun capture(name: String) {
         compose.waitForIdle()
+        auditShot(name)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.waitForIdle(300, 5_000)
         android.os.SystemClock.sleep(300)
@@ -109,7 +111,14 @@ class CatalogBrowseLayoutTest {
                     if (profile == "phone") assertTrue("Phone must wrap after two albums", third.top > first.bottom)
                     else assertEquals("Pad must use additional columns", first.top, third.top, 1f)
                     val rail = compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot
-                    assertTrue(second.right < rail.left)
+                    val toolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
+                    val grid = compose.onNodeWithTag("album-grid").fetchSemanticsNode().boundsInRoot
+                    assertEquals(48f, toolbar.height, 1f)
+                    assertEquals(grid.left + 16f, first.left, 1f)
+                    assertEquals(first.left, compose.onNodeWithTag("catalog-sort").fetchSemanticsNode().boundsInRoot.left, 1f)
+                    assertEquals(48f, rail.width, 1f)
+                    assertEquals(toolbar.bottom, rail.top, 1f)
+                    assertTrue(second.right <= rail.left + 1f)
                     capture("catalog-$profile-albums-$mode")
                     compose.onNodeWithTag("catalog-sort").performClick()
                     compose.onNodeWithTag("catalog-sort-order-desc").performClick()
@@ -124,6 +133,10 @@ class CatalogBrowseLayoutTest {
                     compose.onNodeWithTag("catalog-artists").performClick()
                     loaded(vm, "artists")
                     compose.onNodeWithTag("catalog-result-count").assertDoesNotExist()
+                    val artistToolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
+                    assertEquals(toolbar.top, artistToolbar.top, 1f)
+                    assertEquals(toolbar.bottom, artistToolbar.bottom, 1f)
+                    assertEquals(first.left, compose.onNodeWithTag("artist-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
                     compose.onNodeWithText(uiString(R.string.lyricists)).performClick()
                     loaded(vm, "artists")
                     assertEquals("lyricist", vm.state.value.role)
@@ -136,7 +149,11 @@ class CatalogBrowseLayoutTest {
                     val nextAction = compose.onNodeWithTag("track-action-1").fetchSemanticsNode().boundsInRoot
                     assertEquals(action.right, nextAction.right, 1f)
                     assertTrue(action.width >= with(compose.density) { 48f * density } - 1f)
-                    assertTrue(action.right < compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot.left)
+                    val trackToolbar = compose.onNodeWithTag("catalog-toolbar").fetchSemanticsNode().boundsInRoot
+                    assertEquals(toolbar.top, trackToolbar.top, 1f)
+                    assertEquals(toolbar.bottom, trackToolbar.bottom, 1f)
+                    assertEquals(first.left, compose.onNodeWithTag("track-cover-0", true).fetchSemanticsNode().boundsInRoot.left, 1f)
+                    assertTrue(action.right <= compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot.left + 1f)
                     capture("catalog-$profile-tracks-$mode")
                     compose.onNodeWithTag("track-action-0").performClick()
                     compose.onNodeWithTag("song-actions-sheet").assertIsDisplayed()
@@ -145,6 +162,142 @@ class CatalogBrowseLayoutTest {
                     compose.onNodeWithTag("song-actions-sheet").assertDoesNotExist()
                 }
             }
+        } finally {
+            compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.interfaceAnimations(true) }
+        } }
+    }
+
+    @Test fun auditMusicAndAssistantLayouts() {
+        val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: return
+        fun offlineShot(name: String) {
+            // System bars and platform ripples run on the device clock outside the Compose clock.
+            android.os.SystemClock.sleep(450)
+            auditShot(name)
+        }
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            compose.runOnIdle { vm.settings.appearance(theme); vm.settings.interfaceAnimations(true); vm.settings.quality(0) }
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("appearance-$theme").fetchSemanticsNodes().isNotEmpty() }
+            for ((profile, size) in listOf("phone" to (390 to 844), "pad" to (1200 to 800))) {
+                window(size.first, size.second)
+                compose.runOnIdle { vm.navigate("library"); vm.kind("albums"); vm.sort("title") }
+                loaded(vm, "albums")
+                compose.waitUntil(15_000) { vm.state.value.browseIndex != null }
+                compose.onNodeWithTag("album-grid").performScrollToIndex(0)
+                compose.onNodeWithTag("catalog-sort").assertIsDisplayed()
+                auditShot("catalog-$profile-albums")
+                compose.onNodeWithTag("catalog-artists").performClick()
+                loaded(vm, "artists")
+                compose.waitUntil(15_000) { vm.state.value.browseIndex != null }
+                compose.onNodeWithTag("catalog-list").performScrollToIndex(0)
+                compose.onNodeWithTag("artist-cover-0", true).assertIsDisplayed()
+                auditShot("catalog-$profile-artists")
+                val rail = compose.onNodeWithTag("alphabet-rail")
+                rail.performTouchInput {
+                    down(Offset(center.x, height * 2.5f / 28))
+                    moveTo(Offset(center.x, height * 8.5f / 28), delayMillis = 120)
+                }
+                compose.onNodeWithTag("alphabet-preview").assertIsDisplayed()
+                auditShot("catalog-$profile-artist-bubble")
+                rail.performTouchInput { up() }
+                compose.onNodeWithTag("catalog-tracks").performClick()
+                loaded(vm, "tracks")
+                compose.waitUntil(15_000) { vm.state.value.browseIndex != null && vm.controller != null }
+                compose.onNodeWithTag("catalog-list").performScrollToIndex(0)
+                compose.runOnIdle { vm.play(vm.state.value.tracks, 0) }
+                compose.waitUntil(15_000) { vm.state.value.playing && vm.state.value.current?.id == "track-0" }
+                compose.onNode(hasTestTag("playback-indicator") and hasAnyAncestor(hasTestTag("catalog-item-0")), true).assertIsDisplayed()
+                val current = compose.onNodeWithTag("track-title-0", true).fetchSemanticsNode().boundsInRoot
+                val next = compose.onNodeWithTag("track-title-1", true).fetchSemanticsNode().boundsInRoot
+                assertEquals(current.left, next.left, 1f)
+                auditShot("catalog-$profile-tracks-playing")
+                compose.runOnIdle { vm.controller!!.pause() }
+                compose.waitUntil(10_000) { !vm.state.value.playing && !vm.state.value.buffering }
+                compose.onNodeWithTag("nav-mine").performClick()
+                loaded(vm, "playlists")
+                compose.onNode(hasText(uiString(R.string.offline_save)) and hasAnyAncestor(hasTestTag("personal-shortcuts"))).performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("offline-empty").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("offline-empty").assertIsDisplayed()
+                offlineShot("offline-$profile-empty")
+                compose.onNodeWithTag("offline-settings").performClick()
+                compose.onNodeWithText(uiString(R.string.download_wifi_only)).assertIsDisplayed()
+                offlineShot("offline-$profile-settings")
+                compose.onNodeWithTag("offline-settings").performClick()
+                val downloads = vm.repository.downloads
+                val songs = fixture.tracks.take(2)
+                downloads.enqueue(songs)
+                downloads.pauseAll()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("offline-track-track-1").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(uiString(R.string.download_resume_all)).assertIsDisplayed()
+                offlineShot("offline-$profile-tracks")
+                songs.forEach { downloads.remove(it.id) }
+                compose.onAllNodesWithContentDescription(uiString(R.string.back)).onLast().performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("feature-offline").fetchSemanticsNodes().isEmpty() }
+                compose.onNodeWithTag("nav-assistant").performClick()
+                compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription(uiString(R.string.agent_ws_new_chat)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("assistant-paused-player").assertIsDisplayed()
+                val model = compose.onNodeWithTag("assistant-model").fetchSemanticsNode().boundsInRoot
+                assertTrue("Model must remain legible with a paused player: $model", model.width >= 140f)
+                auditShot("assistant-$profile")
+                if (profile == "phone") {
+                    compose.onNodeWithContentDescription(uiString(R.string.agent_ws_more)).performClick()
+                    compose.onNodeWithText(uiString(R.string.agent_ws_history)).assertIsDisplayed()
+                    androidx.test.espresso.Espresso.pressBack()
+                }
+                compose.runOnIdle { vm.controller?.stop(); vm.controller?.clearMediaItems() }
+            }
+        } finally {
+            compose.runOnIdle {
+                vm.controller?.stop()
+                vm.controller?.clearMediaItems()
+                vm.repository.session.invalidate()
+                vm.settings.appearance("system")
+            }
+        } }
+    }
+
+    @Test fun offlineAndAssistantRemainUsableAtPhoneWidth() {
+        val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
+        Fixture().use { fixture -> try {
+            window(390, 844)
+            connect(vm, fixture)
+            val downloads = vm.repository.downloads
+            downloads.capacityGb = 4
+            compose.onNodeWithTag("nav-mine").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("personal-shortcuts").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(uiString(R.string.offline_save)) and hasAnyAncestor(hasTestTag("personal-shortcuts"))).performClick()
+            compose.onNodeWithTag("offline-empty").assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.download_pause_all)).assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.download_resume_all)).assertDoesNotExist()
+            compose.onNodeWithContentDescription(uiString(R.string.increase)).performClick()
+            compose.onNodeWithTag("offline-capacity").assertTextEquals("8 GiB")
+            compose.onNodeWithContentDescription(uiString(R.string.decrease)).performClick()
+            assertEquals(4, downloads.capacityGb)
+            auditShot("offline-empty")
+            compose.onNodeWithTag("offline-settings").performClick()
+            compose.onNodeWithText(uiString(R.string.download_wifi_only)).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.download_quality)).assertIsDisplayed()
+            auditShot("offline-settings")
+            compose.onNodeWithTag("offline-settings").performClick()
+            downloads.enqueue(listOf(Track("sample", "示例歌曲", listOf("合成艺人"), "合成专辑", 10000, format = "mp3")))
+            compose.onNodeWithText(uiString(R.string.download_pause_all)).performClick()
+            compose.waitUntil(10_000) { downloads.entries.value.singleOrNull()?.state == "paused" }
+            compose.onNodeWithText(uiString(R.string.download_resume_all)).assertIsDisplayed()
+            compose.onNodeWithTag("offline-track-sample").assertIsDisplayed()
+            auditShot("offline-paused")
+            downloads.remove("sample")
+            compose.onAllNodesWithContentDescription(uiString(R.string.back)).onLast().performClick()
+            compose.onNodeWithTag("nav-assistant").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription(uiString(R.string.agent_ws_history)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            val model = compose.onNodeWithTag("assistant-model").fetchSemanticsNode().boundsInRoot
+            val history = compose.onNodeWithContentDescription(uiString(R.string.agent_ws_history)).fetchSemanticsNode().boundsInRoot
+            assertTrue(model.width >= 96f && model.right <= history.left + 1f)
+            compose.onNodeWithContentDescription(uiString(R.string.agent_ws_new_chat)).assertIsDisplayed()
+            compose.onNodeWithTag("open-notifications").assertIsDisplayed()
+            auditShot("assistant-390")
+            compose.onNodeWithContentDescription(uiString(R.string.agent_ws_more)).performClick()
+            compose.onNodeWithText(uiString(R.string.agent_ws_settings)).assertIsDisplayed()
         } finally {
             compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.interfaceAnimations(true) }
         } }
@@ -196,7 +349,8 @@ class CatalogBrowseLayoutTest {
         val server = MockWebServer()
         @Volatile var loading = CountDownLatch(1)
         private val gson = Gson()
-        private val tracks = (0..11).map { Track("track-$it", if (it == 0) "男二号和一段很长很长的合成歌曲标题用于验证截断" else "合成歌曲 $it", listOf("合成艺人和很长的名字"), "合成专辑", 195000, albumId = "album-0") }
+        private val audio by lazy { InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() } }
+        val tracks = (0..11).map { Track("track-$it", if (it == 0) "男二号和一段很长很长的合成歌曲标题用于验证截断" else "合成歌曲 $it", listOf("合成艺人和很长的名字"), "合成专辑", 195000, format = "mp3", albumId = "album-0") }
         private val albums = (0..11).map { Album("album-$it", if (it == 0) "十一月的肖邦和一段很长的合成专辑标题用于验证两行截断" else "合成专辑 $it", listOf("合成艺人与很长很长的名字"), 12, null) }
         private val artists = (0..11).map { Artist("artist-$it", "合成艺人 $it", 12, null) }
 
@@ -219,6 +373,12 @@ class CatalogBrowseLayoutTest {
                     return when {
                         path.endsWith("/auth/status") -> json(mapOf("configured" to true, "authenticated" to (request.getHeader("Cookie") != null), "user" to mapOf("id" to "catalog-user", "username" to "catalog", "profile" to "listener")))
                         path.endsWith("/auth/login") -> json(emptyMap<String, Any>()).setHeader("Set-Cookie", "wildstring_session=catalog; Path=/; Max-Age=3600")
+                        path.endsWith("/playlists") -> page(emptyList())
+                        path.endsWith("/agent/connections") -> page(listOf(mapOf("id" to "sample", "name" to "合成连接名称很长", "model" to "sample-model-with-a-long-label", "enabled" to true)))
+                        path.startsWith("/api/v1/agent/") -> page(emptyList())
+                        path.endsWith("/stream") -> audioStreamFixture(request, audio, "audio/mpeg", "\"catalog-v1\"")
+                        path.endsWith("/lyrics") -> json(Lyrics())
+                        path.matches(Regex("/api/v1/tracks/track-[0-9]+")) -> json(tracks.first { path.endsWith("/" + it.id) })
                         path.endsWith("/tracks") -> page(tracks)
                         path.endsWith("/albums") -> page(albums)
                         path.endsWith("/artists") -> page(artists)

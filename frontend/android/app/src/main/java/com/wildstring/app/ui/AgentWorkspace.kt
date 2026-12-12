@@ -307,6 +307,7 @@ internal fun draftKindLabel(kind: String): String? = when (kind) {
     "book_rule" -> AppLanguage.string(R.string.agent_ws_draft_kind_book_rule)
     "playlist" -> AppLanguage.string(R.string.agent_ws_draft_kind_playlist)
     "metadata" -> AppLanguage.string(R.string.agent_ws_draft_kind_metadata)
+    "album_metadata" -> AppLanguage.string(R.string.album_description)
     "metadata_batch" -> AppLanguage.string(R.string.agent_ws_draft_kind_metadata_batch)
     "cover" -> AppLanguage.string(R.string.agent_ws_draft_kind_cover)
     "lyrics" -> AppLanguage.string(R.string.agent_ws_draft_kind_lyrics)
@@ -512,7 +513,7 @@ private fun DraftRevertConfirmDialog(
             confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.close)) } })
         return
     }
-    if (processed && kind != "playlist") {
+    if (processed && kind !in setOf("playlist", "album_metadata")) {
         val detailScroll = rememberScrollState()
         if (confirmRevert) {
             DraftRevertConfirmDialog(
@@ -631,7 +632,13 @@ private fun DraftRevertConfirmDialog(
                         before.objects("candidate_lines").forEach { Text(listOf(it.text("text"), it.text("translation")).filter { v -> v.isNotBlank() }.joinToString(" / "), style = MaterialTheme.typography.bodySmall) }
                     }
                     if (draft.text("kind") in listOf("cover", "metadata_batch")) CurationDraftPreview(vm, draft) { coverReady = it }
-                    changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "lyrics_batch", "cover", "metadata_batch") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "operation", "file_version", "candidate_id") }.forEach { (field, value) ->
+                    if (kind == "album_metadata") {
+                        Text(stringResource(R.string.album_before), style = MaterialTheme.typography.labelLarge)
+                        Text(before.text("description").ifBlank { stringResource(R.string.album_none) })
+                        Text(stringResource(R.string.album_after), style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.tertiary)
+                        Text(payload.text("description").ifBlank { stringResource(R.string.album_none) })
+                    } else changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "lyrics_batch", "cover", "metadata_batch") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "operation", "file_version", "candidate_id") }.forEach { (field, value) ->
                         Text(fieldName(field), fontWeight = FontWeight.Medium)
                         if (field in listOf("track_ids", "add_track_ids", "remove_track_ids")) {
                             value.asJsonArray.forEachIndexed { index, id -> Text("${index + 1}. ${tracks[id.asString] ?: id.asString}", style = MaterialTheme.typography.bodySmall) }
@@ -644,7 +651,26 @@ private fun DraftRevertConfirmDialog(
                     AgentTrace(draft); ActionStatus(action)
                 }
             }, confirmButton = {
-                if (draft.text("status") in listOf("pending", "approved") && draft.text("kind") !in listOf("metadata_batch", "lyrics_batch", "intake")) TextButton({ scope.launch { action.run {
+                if (kind == "album_metadata" && !processed) {
+                    val approved = draft.text("status") == "approved"
+                    TextButton({
+                        scope.launch {
+                            action.run {
+                                val id = draft.text("id")
+                                val version = draft.number("version")
+                                val body = jsonBody("version" to version, "preview_digest" to draft.text("preview_digest"))
+                                if (approved) body.addProperty("idempotency_key", "android-$id-$version")
+                                val operation = if (approved) "apply" else "approve"
+                                draft = vm.agent.request("drafts/$id/$operation", "POST", body)
+                                updated(draft)
+                                vm.agent.refreshInbox(force = true)
+                            }
+                        }
+                    }, enabled = !action.busy && draft.text("preview_digest").isNotBlank(),
+                        modifier = Modifier.testTag("draft-confirm")) {
+                        Text(stringResource(if (approved) R.string.books_candidate_apply else R.string.album_approve))
+                    }
+                } else if (draft.text("status") in listOf("pending", "approved") && draft.text("kind") !in listOf("metadata_batch", "lyrics_batch", "intake")) TextButton({ scope.launch { action.run {
                     val body = jsonBody("version" to draft.number("version"), "idempotency_key" to "android-${draft.text("id")}-${draft.number("version")}")
                     if (draft.text("preview_digest").isNotBlank()) body.addProperty("preview_digest", draft.text("preview_digest"))
                     draft = vm.agent.request("drafts/${draft.text("id")}/accept", "POST", body); updated(draft); vm.agent.refreshInbox(force = true)
@@ -834,7 +860,7 @@ internal fun summarizeConversationTitle(userText: String): String {
                 Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
                     val showBack = pageChrome && (playback.canGoBack || onBack != null)
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = if (showBack) 4.dp else 12.dp, end = 2.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("assistant-toolbar").padding(start = if (showBack) 4.dp else 12.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (showBack) {
@@ -845,63 +871,68 @@ internal fun summarizeConversationTitle(userText: String): String {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.agent_ws_back))
                             }
                         }
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.weight(1f).testTag("assistant-model"), contentAlignment = Alignment.CenterStart) {
                             AgentConnectionChoice(connections, connection, !action.busy, compact = true) { connection = it }
                         }
-                        if (!split) TextButton(
-                            { scope.launch { action.run { conversations = loadConversationsWithSummarizedTitles(); history = true; action.message = null } } },
-                            enabled = !action.busy,
-                            modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 1.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        ) { Text(stringResource(R.string.agent_ws_history), style = MaterialTheme.typography.labelLarge) }
-                        TextButton(
-                            { selectConversation(null); input = "" },
-                            enabled = !action.busy,
-                            modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 1.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        ) { Text(stringResource(R.string.agent_ws_new_chat), style = MaterialTheme.typography.labelLarge) }
-                        if (!pageChrome && conversation != null) {
-                            IconButton({ scope.launch { action.run { selectConversation(vm.agent.request("conversations/${conversation!!.text("id")}")); action.message = null } } }, enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_conversation)) }
-                            IconButton({ deleting = conversation; action.message = null }, enabled = !action.busy) { Icon(Icons.Default.DeleteOutline, stringResource(R.string.agent_ws_delete_conversation)) }
+                        val historyInMenu = !split && onPlayer != null && onSettings != null
+                        fun openHistory() {
+                            scope.launch { action.run { conversations = loadConversationsWithSummarizedTitles(); history = true; action.message = null } }
                         }
-                        if (pageChrome) {
-                            onPlayer?.let { open ->
-                                IconButton(open, Modifier.testTag("assistant-paused-player")) {
-                                    Icon(Icons.Default.PlayArrow, stringResource(R.string.agent_ws_open_paused_player))
+                        if (!split && !historyInMenu) IconButton(
+                            ::openHistory,
+                            enabled = !action.busy,
+                        ) { Icon(Icons.Default.History, stringResource(R.string.agent_ws_history)) }
+                        IconButton({ selectConversation(null); input = "" }, enabled = !action.busy) {
+                            Icon(Icons.Default.Add, stringResource(R.string.agent_ws_new_chat))
+                        }
+                        onPlayer?.let { open ->
+                            IconButton(open, Modifier.testTag("assistant-paused-player")) {
+                                Icon(Icons.Default.PlayArrow, stringResource(R.string.agent_ws_open_paused_player))
+                            }
+                        }
+                        onNotifications?.let { open ->
+                            IconButton(open, Modifier.testTag("open-notifications")) {
+                                BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) {
+                                    Icon(Icons.Default.NotificationsNone, stringResource(R.string.agent_ws_notifications))
                                 }
                             }
-                            if (conversation != null) {
-                                Box {
-                                    IconButton({ conversationMenu = true }, enabled = !action.busy) {
-                                        Icon(Icons.Default.MoreVert, stringResource(R.string.agent_ws_more))
-                                    }
-                                    DropdownMenu(conversationMenu, { conversationMenu = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.agent_ws_refresh)) },
-                                            leadingIcon = { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_conversation)) },
-                                            enabled = !action.busy,
-                                            onClick = {
-                                                conversationMenu = false
-                                                scope.launch { action.run { selectConversation(vm.agent.request("conversations/${conversation!!.text("id")}")); action.message = null } }
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.agent_ws_delete)) },
-                                            leadingIcon = { Icon(Icons.Default.DeleteOutline, stringResource(R.string.agent_ws_delete_conversation)) },
-                                            enabled = !action.busy,
-                                            onClick = { conversationMenu = false; deleting = conversation; action.message = null },
-                                        )
-                                    }
+                        }
+                        if (conversation != null || onSettings != null) Box {
+                            IconButton({ conversationMenu = true }) {
+                                Icon(Icons.Default.MoreVert, stringResource(R.string.agent_ws_more))
+                            }
+                            DropdownMenu(conversationMenu, { conversationMenu = false }) {
+                                if (historyInMenu) DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.agent_ws_history)) },
+                                    leadingIcon = { Icon(Icons.Default.History, null) },
+                                    enabled = !action.busy,
+                                    onClick = { conversationMenu = false; openHistory() },
+                                )
+                                onSettings?.let { open ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.agent_ws_settings)) },
+                                        leadingIcon = { Icon(Icons.Default.Settings, null) },
+                                        onClick = { conversationMenu = false; open() },
+                                    )
+                                }
+                                conversation?.let { current ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.agent_ws_refresh)) },
+                                        leadingIcon = { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_conversation)) },
+                                        enabled = !action.busy,
+                                        onClick = {
+                                            conversationMenu = false
+                                            scope.launch { action.run { selectConversation(vm.agent.request("conversations/${current.text("id")}")); action.message = null } }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.agent_ws_delete)) },
+                                        leadingIcon = { Icon(Icons.Default.DeleteOutline, stringResource(R.string.agent_ws_delete_conversation)) },
+                                        enabled = !action.busy,
+                                        onClick = { conversationMenu = false; deleting = current; action.message = null },
+                                    )
                                 }
                             }
-                            onNotifications?.let { open ->
-                                IconButton(open, Modifier.testTag("open-notifications")) {
-                                    BadgedBox(badge = { if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) } }) {
-                                        Icon(Icons.Default.NotificationsNone, stringResource(R.string.agent_ws_notifications))
-                                    }
-                                }
-                            }
-                            onSettings?.let { open -> IconButton(open) { Icon(Icons.Default.Settings, stringResource(R.string.agent_ws_settings)) } }
                         }
                     }
                     val allMessages = conversation?.objects("messages") ?: emptyList()
@@ -1251,7 +1282,7 @@ internal fun summarizeConversationTitle(userText: String): String {
                 TextButton(
                     { open = true },
                     enabled = enabled,
-                    modifier = Modifier.testTag("ai-connection-choice").then(if (compact) Modifier.fillMaxWidth().height(36.dp).defaultMinSize(minWidth = 1.dp, minHeight = 1.dp) else Modifier),
+                    modifier = Modifier.testTag("ai-connection-choice").then(if (compact) Modifier.fillMaxWidth().heightIn(min = 48.dp) else Modifier),
                     contentPadding = if (compact) PaddingValues(horizontal = 8.dp, vertical = 0.dp) else ButtonDefaults.TextButtonContentPadding,
                 ) {
                     Text(

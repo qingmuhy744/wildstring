@@ -161,6 +161,7 @@ import androidx.compose.ui.unit.sp
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Surface(
+                                modifier = Modifier.playerElement("cover", full = false),
                                 shape = RoundedCornerShape(8.dp),
                                 color = colors.surfaceContainerHighest,
                                 border = BorderStroke(1.dp, colors.outlineVariant),
@@ -168,7 +169,7 @@ import androidx.compose.ui.unit.sp
                                 Cover(vm, currentTrack?.coverId, title, Modifier.size(44.dp))
                             }
                             Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
-                                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(title, Modifier.playerElement("title", full = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val castingLabel = if (casting) {
                                     stringResource(R.string.cast_casting_to, checkNotNull(castTarget).displayName)
                                 } else {

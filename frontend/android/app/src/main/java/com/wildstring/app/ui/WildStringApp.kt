@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package com.wildstring.app.ui
 
@@ -244,8 +244,9 @@ fun WildStringApp(model: MusicViewModel) {
     CompositionLocalProvider(LocalDarkAppearance provides dark,
         LocalAndroidLayoutMode provides currentAndroidLayoutMode(),
         LocalSongListSize provides preferences.songListSize,
+        LocalWaveformMotion provides preferences.interfaceAnimations,
         LocalTactileFeedback provides rememberTactileFeedback { model.settings.state.value.haptics }) {
-        MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors) {
+        MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors, motionScheme = MotionScheme.expressive()) {
             Surface(Modifier.fillMaxSize().testTag(if (dark) "appearance-dark" else "appearance-light")) {
                 key(state.serverSelection) { Crossfade(state.connected, animationSpec = tween(220), label = "connection") { connected ->
                     if (!connected) {
@@ -957,8 +958,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             horizontalPadding = if (rail) 20.dp else 16.dp, search = vm::search)
                                     }
                                 }
+                                val albumId = state.albumFilter ?: state.collectionId?.takeIf { state.collection == "albums" }
                                 val header: @Composable () -> Unit = {
                                 Column(Modifier.fillMaxWidth()) {
+                                    if (albumId != null) key(albumId, state.selectedLibraryId) {
+                                        AlbumDetailHeader(vm, albumId, state, rail)
+                                    }
                                     if (state.tab == "mine" && state.collection == null && state.kind != "recent") {
                                         val openShortcut: (String) -> Unit = { route ->
                                             if (route == "recent") vm.recent() else feature = route
@@ -1014,11 +1019,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         }
                                     }
                                     if (state.kind == "artists" && state.collection == null) {
-                                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"), verticalAlignment = Alignment.CenterVertically) {
                                             ArtistRoleChips(state.role, vm::role, Modifier.weight(1f))
                                             if (state.query.isNotBlank() && !state.loading && state.error == null) {
                                                 Spacer(Modifier.width(8.dp))
-                                                Text(stringResource(R.string.artist_count, state.total), Modifier.testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                                Text(stringResource(R.string.artist_count, state.total), Modifier.testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
@@ -1034,9 +1039,10 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     if (state.tab == "search" && state.kind == "discover") MobileShortcuts(discovery = true, compactWidth = rail) { feature = it }
                                     state.error?.let { ErrorMessage(it, vm::load) }
                                     if (state.offline && state.hasContent && state.total > 0) Text(stringResource(R.string.catalog_offline), color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = if (state.kind == "albums") 0.dp else 16.dp, vertical = 6.dp))
-                                    if (state.kind == "albums") Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                                        if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                    if (state.kind == "albums") Row(Modifier.fillMaxWidth().heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar"),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         CatalogSortControls(state, vm::sort, vm::toggleSortOrder)
+                                        if (state.query.isNotBlank() && !state.loading && state.error == null) Text(stringResource(R.string.album_count, state.total), Modifier.weight(1f).testTag("catalog-result-count"), color = Muted, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                                     }
                                     if (state.kind == "tracks" || state.kind == "recent") CatalogToolbar(state,
                                         play = tactile { vm.playCollection { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } }, sort = vm::sort, reverse = vm::toggleSortOrder,
@@ -1095,12 +1101,13 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         val showPlayer = destination == "player"
         playerVisibleState.targetState = showPlayer
         val baseDestination = if (settings || (showPlayer && playerFromSettings)) "settings" else "catalog"
-        Box(Modifier.fillMaxSize()) {
+        val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
+        PlayerTransitionLayout(showPlayer, motionAllowed && playerState.current?.isPodcast == false) {
             Box(
                 Modifier.fillMaxSize()
                     .then(if (showPlayer) Modifier.clearAndSetSemantics {} else Modifier)
                     .drawWithContent {
-                        if (!showPlayer || playerDismissY.floatValue > 0.5f) drawContent()
+                        if (!showPlayer || !playerVisibleState.isIdle || playerDismissY.floatValue > 0.5f) drawContent()
                     },
             ) {
                 AnimatedContent(baseDestination, transitionSpec = {
@@ -1111,7 +1118,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     BaseDestination(currentDestination)
                 }
             }
-            val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
             AnimatedVisibility(
                 visible = destination == "book-player" && bookState.book != null,
                 modifier = Modifier.fillMaxSize(),
@@ -1134,15 +1140,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     },
                 )
             }
-            AnimatedVisibility(
-                visibleState = playerVisibleState,
-                modifier = Modifier.fillMaxSize(),
-                enter = fadeIn(tween(220)) + slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 12 },
-                exit = fadeOut(tween(200, delayMillis = 60)) + slideOutVertically(tween(260, easing = LinearOutSlowInEasing)) { it },
-                label = "player-overlay",
-            ) {
+            PlayerOverlay(playerVisibleState, motionAllowed) {
                 Box(Modifier.fillMaxSize()) {
-                    // The offset outlives the dismiss so the exit slide continues from the finger.
+                    // Keep the drag offset until the overlay has faded out.
                     DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
                     PlayerScreen(vm, playerState, wide, landscape, landscapeWindow, rail, lyrics, queue, rotation,
                         dragOffset = playerDismissY,
@@ -1642,7 +1642,7 @@ internal fun Cover(vm: MusicViewModel, id: String?, title: String, modifier: Mod
         contentScale = contentScale, modifier = modifier.clip(RoundedCornerShape(10.dp)))
 }
 @Composable
-internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index: Int, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
+internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index: Int, indexed: Boolean, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
     val current = state.current?.id == track.id
     val preparing = state.preparingTrackId == track.id
     val album = state.collection == "albums" || state.albumFilter != null
@@ -1662,8 +1662,7 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
     Row(Modifier.fillMaxWidth().heightIn(min = size.rowDp.dp).testTag("catalog-item-$index")
         .background(if (current || checked == true) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
         .then(interaction)
-        .padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (current) Box(Modifier.width(3.dp).height(32.dp).clip(RoundedCornerShape(1.5.dp)).background(MaterialTheme.colorScheme.primary).padding(end = 6.dp))
+        .padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val preparingIndicator: @Composable () -> Unit = {
             val label = stringResource(R.string.preparing)
             Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
@@ -1675,7 +1674,13 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             else Text(track.trackNumber?.toString()?.padStart(2, '0') ?: "—", color = Muted, style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp)
         } else Box(Modifier.size(size.coverDp.dp).clip(RoundedCornerShape(10.dp)).testTag("track-cover-$index"), contentAlignment = Alignment.Center) {
             Cover(vm, track.coverId, track.title, Modifier.fillMaxSize())
-            if (preparing) preparingIndicator() else if (current) PlaybackIndicator(state.playing, state.buffering)
+            if (preparing) preparingIndicator() else if (current) {
+                // Preserve contrast over artwork and the similarly coloured fallback logo.
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .94f)),
+                    contentAlignment = Alignment.Center) {
+                    PlaybackIndicator(state.playing, state.buffering)
+                }
+            }
         }
         Column(Modifier.weight(if (columns) 2.4f else 1f).padding(start = 14.dp, end = 8.dp)) {
             Text(track.title, Modifier.testTag("track-title-$index"), color = if (!track.isAvailable) Muted else MaterialTheme.colorScheme.onSurface, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium, style = MaterialTheme.typography.bodyLarge, fontSize = size.titleSp.sp, lineHeight = size.titleLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1688,7 +1693,6 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             Text(formatTime(track.durationMs), Modifier.width(52.dp).testTag("track-duration-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
         }
-        if (current) Icon(Icons.Default.GraphicEq, null, Modifier.padding(start = 8.dp, end = 4.dp).size(18.dp), tint = MaterialTheme.colorScheme.primary)
         if (checked != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Checkbox(checked, null) }
         else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -1768,7 +1772,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
     }
     var more by remember { mutableStateOf(false) }
     val showMore = state.collection != null || state.albumFilter != null || albumLyrics != null || albumRefresh != null
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).testTag("catalog-toolbar")) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar")) {
         // Measure the current labels with the actual font scale. Use one row
         // whenever all controls and the full count fit, including the rail gutter.
         val measurer = rememberTextMeasurer()
@@ -1781,7 +1785,8 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
             state.total > MUSIC_QUEUE_LIMIT -> R.string.play_from_start
             else -> R.string.play_all
         })
-        val countLabel = stringResource(R.string.track_count, state.total)
+        val countInHeader = state.collection == "albums" || state.albumFilter != null
+        val countLabel = if (countInHeader) "" else stringResource(R.string.track_count, state.total)
         val sortContext = catalogSortContext(state.kind, state.collection, state.albumFilter)
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
         val requiredWidth = maxOf(64.dp, textWidth(playLabel, MaterialTheme.typography.labelLarge) + 50.dp) +
@@ -1793,8 +1798,9 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
                 Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
                 Text(playLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
-            Text(countLabel, Modifier.padding(start = 8.dp).weight(1f).testTag("catalog-count"),
-                style = MaterialTheme.typography.labelMedium, color = Muted, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            if (countInHeader) Spacer(Modifier.weight(1f))
+            else Text(countLabel, Modifier.padding(start = 8.dp).weight(1f).testTag("catalog-count"),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = Muted, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
         val actions: @Composable RowScope.() -> Unit = {
             if (state.collection != "playlists") CatalogSortControls(state, sort, reverse, if (stacked) Modifier.weight(1f) else Modifier)
@@ -1907,7 +1913,8 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     if (preferences.playbackStyle == "vinyl") {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
     } else {
-        ArtworkBackdrop(vm, track)
+        ArtworkBackdrop(vm, track, fluidCover = preferences.playbackStyle == "cover",
+            playing = spinning && preferences.interfaceAnimations)
     }
     // The cassette deck in landscape moves the top actions to a side rail and gives that height to the cassette.
     val deckLayout = landscapeWindow && preferences.playbackStyle == "cassette"
@@ -2083,7 +2090,7 @@ private fun PlaybackHeader(vm: MusicViewModel, state: MusicState, onAlbum: () ->
     }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(track.title, fontFamily = FontFamily.Serif, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.Medium, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
+            Text(track.title, fontFamily = FontFamily.Serif, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.Medium, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp).playerElement("title", full = true))
             if (showFavorite) FavoriteControl(track.loved, track.id in state.pendingFavorites, tactile { vm.favorite(track) })
         }
         Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
@@ -2531,7 +2538,7 @@ private fun LyricsPanel(vm: MusicViewModel, state: MusicState, modifier: Modifie
 }
 
 @Composable
-private fun ErrorMessage(message: String, retry: () -> Unit) {
+internal fun ErrorMessage(message: String, retry: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) { Text(message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }; TextButton(retry) { Text(stringResource(R.string.retry)) } }
 }
 @Composable

@@ -43,13 +43,13 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                     LazyVerticalGrid(
                         columns = if (pad) GridCells.Adaptive(140.dp) else GridCells.Fixed(2),
                         modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         userScrollEnabled = false,
                     ) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterEnd) {
+                            Box(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT), contentAlignment = Alignment.CenterStart) {
                                 SkeletonLine(Modifier.width(100.dp))
                             }
                         }
@@ -65,14 +65,14 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                 cardGrid -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(260.dp),
                     modifier = Modifier.widthIn(max = 1180.dp).fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    contentPadding = if (tab == "mine") PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp) else PaddingValues(bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     userScrollEnabled = false,
                 ) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         if (tab == "mine") PadPersonalSkeletonHeader()
-                        else Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        else Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             repeat(5) {
                                 SkeletonBlock(Modifier.width(72.dp).height(32.dp), RoundedCornerShape(8.dp))
                             }
@@ -99,7 +99,7 @@ internal fun CatalogSkeleton(kind: String, modifier: Modifier = Modifier, tab: S
                     userScrollEnabled = false,
                 ) {
                     item {
-                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().height(CATALOG_TOOLBAR_HEIGHT).padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             SkeletonBlock(Modifier.width(96.dp).height(36.dp), RoundedCornerShape(18.dp))
                             Spacer(Modifier.width(10.dp))
                             SkeletonLine(Modifier.width(68.dp))
