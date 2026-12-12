@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.12](docs/releases/v0.9.0-alpha.12.md)** · Web 和 Android 可通过个人 Cast Bridge 向 DLNA 或 AirPlay 2 音箱投放音乐，也可从「曲目资料」按标签、流派、厂牌和贡献者角色找歌。Android 另支持局域网 DLNA 直连和在通知中撤销单条草案。MCP 支持幂等创建草案。仅通过 Pre-release 渠道分发，不影响稳定版更新。
+- **预发布 [v0.9.0-alpha.13](docs/releases/v0.9.0-alpha.13.md)** · Web 和 Android 可通过个人 Cast Bridge 向 DLNA 或 AirPlay 2 音箱投放音乐，也可从「曲目资料」按标签、流派、厂牌和贡献者角色找歌。Android 另支持局域网 DLNA 直连和在通知中撤销单条草案。MCP 支持幂等创建草案。仅通过 Pre-release 渠道分发，不影响稳定版更新。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 

@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.0-alpha.12](docs/releases/v0.9.0-alpha.12.md)** · Cast music from Web or Android to DLNA or AirPlay 2 speakers through a personal Cast Bridge. Browse by tag, genre, label, or contributor role from Track info. Android also supports direct DLNA on the local network and lets you undo individual drafts from notifications. MCP clients can safely retry draft creation with an idempotency key. Pre-release only, with no change to stable updates.
+- **Pre-release [v0.9.0-alpha.13](docs/releases/v0.9.0-alpha.13.md)** · Cast music from Web or Android to DLNA or AirPlay 2 speakers through a personal Cast Bridge. Browse by tag, genre, label, or contributor role from Track info. Android also supports direct DLNA on the local network and lets you undo individual drafts from notifications. MCP clients can safely retry draft creation with an idempotency key. Pre-release only, with no change to stable updates.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
