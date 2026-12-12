@@ -7,6 +7,12 @@ import java.security.MessageDigest
 
 data class CachedBlob(val bytes: ByteArray, val writtenAt: Long)
 
+// Another cache instance may remove a directory between FileTreeWalk's two directory checks.
+internal fun File.deleteCacheTree() {
+    if (isDirectory) listFiles()?.forEach { it.deleteCacheTree() }
+    delete()
+}
+
 /** App-private, bounded LRU files. One active store owns each directory; network IO stays outside its lock. */
 class BoundedFileStore(private val directory: File, private val clock: () -> Long = System::currentTimeMillis) {
     private data class Entry(val file: File, val bytes: Long, val accessedAt: Long)
@@ -82,7 +88,7 @@ class BoundedFileStore(private val directory: File, private val clock: () -> Lon
         if (path.delete() || !path.exists()) forget(index(), path.name)
     }
     @Synchronized fun clear() {
-        directory.deleteRecursively()
+        directory.deleteCacheTree()
         entries = null
     }
     @Synchronized fun size(): Long { index(); return usedBytes }

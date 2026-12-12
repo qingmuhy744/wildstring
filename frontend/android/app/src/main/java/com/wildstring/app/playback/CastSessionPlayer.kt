@@ -109,6 +109,7 @@ internal class CastSessionPlayer(
         }
         return projected
             .setPlaybackState(playbackState)
+            .setIsLoading(remote.state == "buffering")
             .setPlayerError(if (remote.state == "error") {
                 PlaybackException(remote.error, null, PlaybackException.ERROR_CODE_REMOTE_ERROR)
             } else null)

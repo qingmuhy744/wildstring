@@ -8,8 +8,10 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import com.wildstring.app.cast.ActiveCastTarget
 import com.wildstring.app.cast.CastCoordinator
 import com.wildstring.app.cast.CastQueue
+import com.wildstring.app.cast.CastUiState
 import com.wildstring.app.cast.DlnaDevice
 import com.wildstring.app.data.*
 import com.wildstring.app.playback.CastSessionBinding
@@ -1308,6 +1310,41 @@ class ClientAuditNetworkTest {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun mediaSessionProjectsRemoteLoadingWhileLocalPlayerBuffers() = runBlocking(Dispatchers.Main) {
+        val engine = ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+        try {
+            engine.setMediaItem(MediaItem.fromUri("https://example.test/local"))
+            val local = object : Player by engine {
+                override fun getPlaybackState() = Player.STATE_BUFFERING
+                override fun isLoading() = true
+            }
+            val player = CastSessionPlayer(local, CastSessionBinding(), { true }) { null }
+            val cast = CastUiState(activeTarget = ActiveCastTarget.Bridge(device))
+            player.updateCastState(cast)
+            assertEquals(Player.STATE_BUFFERING, player.playbackState)
+            assertTrue(player.isLoading)
+
+            for ((status, expected) in listOf(
+                "stopped" to Player.STATE_IDLE,
+                "error" to Player.STATE_IDLE,
+                "playing" to Player.STATE_READY,
+                "paused" to Player.STATE_READY,
+                "buffering" to Player.STATE_BUFFERING,
+                "unknown" to Player.STATE_IDLE,
+            )) {
+                player.updateCastState(cast.copy(activeState = remote.copy(state = status)))
+                assertEquals(status, expected, player.playbackState)
+                assertEquals(status, status == "buffering", player.isLoading)
+                assertEquals(status, status == "error", player.playerError != null)
+                assertEquals(status, 0, player.currentMediaItemIndex)
+                assertEquals(status, 1, player.mediaItemCount)
+            }
+        } finally {
+            engine.release()
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun mediaSessionReportsDuplicateOccurrenceAndIdleStatesWithStopAvailable() = Fixture().use { fixture ->
         runBlocking {
             val first = Track("a", "A", listOf("Artist"), null, 200_000)
@@ -1322,8 +1359,8 @@ class ClientAuditNetworkTest {
                             }).build()).build()
                     })
                     val player = CastSessionPlayer(local, CastSessionBinding(), { true }) { null }
-                    val cast = com.wildstring.app.cast.CastUiState(
-                        activeTarget = com.wildstring.app.cast.ActiveCastTarget.Bridge(device),
+                    val cast = CastUiState(
+                        activeTarget = ActiveCastTarget.Bridge(device),
                         activeQueue = CastQueue(tracks, 2),
                         activeState = remote.copy(trackId = first.id, state = "playing"),
                     )
@@ -1352,6 +1389,7 @@ class ClientAuditNetworkTest {
                     assertEquals(9_500L, player.currentPosition)
                     player.updateCastState(cast.copy(activeState = external.copy(state = "buffering")))
                     assertEquals(Player.STATE_BUFFERING, player.playbackState)
+                    assertTrue(player.isLoading)
                     player.updateCastState(cast.copy(activeState = cast.activeState?.copy(state = "stopped")))
                     assertEquals(Player.STATE_IDLE, player.playbackState)
                     assertFalse(player.isPlaying)
