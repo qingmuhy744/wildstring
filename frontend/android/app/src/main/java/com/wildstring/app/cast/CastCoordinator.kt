@@ -103,8 +103,7 @@ data class CastUiState(
     val remoteTrack: Track? = null,
     internal val recoveryState: CastPlaybackState? = null,
     internal val queueCleared: Boolean = false,
-    internal val clearedTrackId: String? = null,
-    internal val clearedUpdatedAt: Instant? = null,
+    internal val clearedPlayback: CastPlaybackState? = null,
     val loaded: Boolean = false,
     val discoveringLocal: Boolean = false,
     val wifiConnected: Boolean = true,
@@ -118,7 +117,7 @@ data class CastUiState(
     val hasAvailableTargets: Boolean get() = hasOnlineNodes || directDevices.isNotEmpty() || isCasting
 
     internal fun musicTrackId(local: Track?): String? =
-        activeState?.trackId?.takeIf { isCasting && local?.isPodcast != true }
+        activeState?.trackId?.takeIf { isCasting && !queueCleared && local?.isPodcast != true }
 
     internal fun displayedTrack(local: Track?): Track? {
         val id = musicTrackId(local) ?: return local
@@ -145,12 +144,17 @@ private fun CastUiState.withActivePlayback(
     playbackErrorCode: String? = null,
     postClearSnapshot: Boolean = false,
 ): CastUiState {
-    if (queueCleared && playback?.state != "stopped") {
-        if (playback?.trackId == null) return this
-        if (playback.trackId == clearedTrackId) {
+    if (queueCleared) {
+        if (playback == null) return this
+        if (playback.state == "stopped") {
+            return copy(activeState = playback, activeQueue = null, remoteTrack = null, clearedPlayback = null)
+        }
+        if (playback.trackId == null || playback.state !in listOf("playing", "buffering")) return this
+        if (clearedPlayback != null && playback.trackId == clearedPlayback.trackId) {
             val reportedAt = playback.updatedAt.playbackInstant()
+            val clearedUpdatedAt = clearedPlayback.updatedAt.playbackInstant()
             val fresh = if (reportedAt != null && clearedUpdatedAt != null) reportedAt > clearedUpdatedAt
-            else postClearSnapshot
+            else postClearSnapshot && playback.hasPlaybackChangeFrom(clearedPlayback)
             if (!fresh) return this
         }
     }
@@ -160,10 +164,9 @@ private fun CastUiState.withActivePlayback(
         activeState = playback,
         activeQueue = activeQueue?.reported(playback),
         remoteTrack = remoteTrack?.takeIf { it.id == playback?.trackId },
-        recoveryState = playback?.takeIf { it.trackId != null && !(queueCleared && it.state == "stopped") } ?: recoveryState,
+        recoveryState = playback?.takeIf { it.trackId != null } ?: recoveryState,
         queueCleared = false,
-        clearedTrackId = null,
-        clearedUpdatedAt = null,
+        clearedPlayback = null,
         error = warning?.let { AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(it)) } ?: reportedError ?: error,
         errorCode = warning ?: playbackErrorCode?.takeIf { reportedError != null } ?: errorCode,
     )
@@ -238,7 +241,7 @@ class CastCoordinator(
     private var discoveryJob: Job? = null
     private var dlnaPollJob: Job? = null
     private val remoteTrackJob = scope.launch {
-        state.map { it.activeTarget?.targetKey to it.activeState?.trackId }.distinctUntilChanged()
+        state.map { it.activeTarget?.targetKey to it.musicTrackId(null) }.distinctUntilChanged()
             .collectLatest { (target, id) ->
                 if (target == null || id == null) return@collectLatest
                 val track = repository.knownTracks[id]
@@ -255,7 +258,7 @@ class CastCoordinator(
     }
 
     internal fun updateRemoteTrack(track: Track) {
-        mutable.update { if (it.activeState?.trackId == track.id) it.copy(remoteTrack = track) else it }
+        mutable.update { if (it.musicTrackId(null) == track.id) it.copy(remoteTrack = track) else it }
     }
 
     fun onSessionActive(connected: Boolean) {
@@ -444,7 +447,7 @@ class CastCoordinator(
                 it.copy(
                     activeTarget = target, activeState = reported, activeQueue = null, remoteTrack = null,
                     recoveryState = reported?.takeIf { state -> state.trackId != null },
-                    queueCleared = false, clearedTrackId = null, clearedUpdatedAt = null,
+                    queueCleared = false, clearedPlayback = null,
                     error = null, errorCode = null,
                 )
             }
@@ -480,7 +483,7 @@ class CastCoordinator(
             mutable.update {
                 it.copy(
                     activeTarget = null, activeState = null, activeQueue = null, recoveryState = null, remoteTrack = null,
-                    queueCleared = false, clearedTrackId = null, clearedUpdatedAt = null, error = null, errorCode = null,
+                    queueCleared = false, clearedPlayback = null, error = null, errorCode = null,
                 )
             }
             if (handoff != null) onRestore(handoff.first, handoff.second)
@@ -505,13 +508,11 @@ class CastCoordinator(
                             activeState = stopped,
                             recoveryState = null,
                             queueCleared = true,
-                            clearedTrackId = when {
-                                current.queueCleared -> current.clearedTrackId
+                            clearedPlayback = when {
+                                current.queueCleared -> current.clearedPlayback
                                 current.activeState?.state == "stopped" -> null
-                                else -> current.activeState?.trackId ?: current.recoveryState?.trackId
+                                else -> current.activeState?.takeIf { it.trackId != null } ?: current.recoveryState
                             },
-                            clearedUpdatedAt = current.states[target.targetKey]?.updatedAt.playbackInstant()
-                                ?: current.clearedUpdatedAt,
                             states = current.states - target.targetKey + listOfNotNull(stopped).associateBy { it.targetId },
                         )
                     }
@@ -528,7 +529,7 @@ class CastCoordinator(
         val target = mutable.value.activeTarget ?: return false
         if (queue.getOrNull(index)?.isPodcast == true) return false
         val eligible = CastQueue.fromLocal(queue, index, entryIds) ?: return true
-        val revision = queueRevision
+        val revision = ++queueRevision
         scope.launch {
             outputMutex.withLock {
                 if (queueRevision != revision || entryStillPresent?.invoke() == false ||
@@ -602,7 +603,7 @@ class CastCoordinator(
                 activeState = reported ?: if (seekFailed) recovery else current.activeState,
                 activeQueue = sent,
                 states = if (seekFailed && reported == null) current.states + (target.targetKey to recovery) else current.states,
-                recoveryState = recovery, queueCleared = false, clearedTrackId = null, clearedUpdatedAt = null,
+                recoveryState = recovery, queueCleared = false, clearedPlayback = null,
             )
         }
     }
@@ -619,7 +620,7 @@ class CastCoordinator(
         val target = mutable.value.activeTarget ?: return
         if (playing && pendingHandoff != null) {
             val entryStillPresent = onStarting?.invoke()
-            val revision = queueRevision
+            val revision = ++queueRevision
             scope.launch {
                 outputMutex.withLock {
                     if (queueRevision != revision || entryStillPresent?.invoke() == false ||

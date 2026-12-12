@@ -130,8 +130,7 @@ internal class CastSessionPlayer(
         return (0 until local.mediaItemCount).filter { trackId(it) == remoteId }.getOrNull(occurrence)
     }
 
-    private fun captureSelection(cast: CastCoordinator, index: Int): () -> Boolean {
-        cast.queueRevision++
+    private fun captureSelection(index: Int): () -> Boolean {
         if (index !in 0 until local.mediaItemCount) return { true }
         val entryId = local.getMediaItemAt(index).mediaId
         val selectedTrack = trackId(index)
@@ -149,7 +148,7 @@ internal class CastSessionPlayer(
             cast.setPlaying(
                 playWhenReady, tracks, local.currentMediaItemIndex, local.currentPosition,
                 (0 until local.mediaItemCount).map { local.getMediaItemAt(it).mediaId },
-                onStarting = { captureSelection(cast, local.currentMediaItemIndex) },
+                onStarting = { captureSelection(local.currentMediaItemIndex) },
             )
             return Futures.immediateVoidFuture()
         }
@@ -173,7 +172,7 @@ internal class CastSessionPlayer(
                     val queue = (0 until local.mediaItemCount).map { trackId(it)?.let(trackById) }
                     cast.selectQueueItem(
                         queue, mediaItemIndex, positionMs, (0 until local.mediaItemCount).map { local.getMediaItemAt(it).mediaId },
-                        entryStillPresent = captureSelection(cast, mediaItemIndex),
+                        entryStillPresent = captureSelection(mediaItemIndex),
                     )
                 }
             } else {
