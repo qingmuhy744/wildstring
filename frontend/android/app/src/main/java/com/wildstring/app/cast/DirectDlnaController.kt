@@ -6,6 +6,8 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,7 +19,17 @@ class DirectDlnaController(
     private val proxy: LocalMediaProxy,
     private val lanIpProvider: () -> String?,
 ) {
-    private data class PreloadedTrack(val index: Int, val streamUrl: String)
+    private data class LeasedTrack(val index: Int, val token: String, val metadata: DidlMetadata)
+
+    // These are blocking OkHttp calls. Bound the calls themselves, including fallback Play.
+    private class Budget(durationMs: Long = 9_000L) {
+        private val deadline = System.nanoTime() + durationMs * 1_000_000L
+        fun remainingMs(): Long {
+            val remaining = (deadline - System.nanoTime()) / 1_000_000L
+            if (remaining <= 0) throw java.net.SocketTimeoutException("DLNA command timed out")
+            return remaining
+        }
+    }
 
     private data class DeviceSession(
         val commandMutex: Mutex = Mutex(),
@@ -27,8 +39,8 @@ class DirectDlnaController(
         var commandPending: Boolean = false,
         var queue: List<Track> = emptyList(),
         var currentIndex: Int = 0,
-        var preloadedNext: PreloadedTrack? = null,
-        val activeTokens: MutableList<String> = mutableListOf(),
+        var current: LeasedTrack? = null,
+        var preloadedNext: LeasedTrack? = null,
         var lastTransport: TransportState? = null,
         var pausedByController: Boolean = false,
         var state: String = "stopped",
@@ -81,8 +93,9 @@ class DirectDlnaController(
         require(tracks.isNotEmpty()) { "Queue must contain at least one track" }
         val index = startIndex.coerceIn(0, tracks.lastIndex)
         val target = positionMs.coerceAtLeast(0L)
+        val budget = Budget()
         return userCommand(device, replacesPlayback = true) { generation ->
-            loadAndPlay(device, tracks, index, target, sourceFactory, generation)
+            loadAndPlay(device, tracks, index, target, sourceFactory, generation, budget = budget)
         }
     }
 
@@ -97,13 +110,42 @@ class DirectDlnaController(
         }
     }
 
-    suspend fun resume(device: DlnaDevice): CastPlaybackState = userCommand(device) {
-        soap.play(device.avTransportControlUrl)
-        mutex.withLock {
-            pausedByController = false
-            state = "playing"
-            lastTransport = TransportState.PLAYING
-            toPlaybackState(device)
+    // Play already succeeded. A rejected Seek must not roll back the stream or publish the requested position.
+    private fun seekAfterPlay(url: String, positionMs: Long, budget: Budget): String? {
+        if (positionMs <= 0L) return null
+        return try {
+            soap.seekRelTime(url, positionMs, budget.remainingMs())
+            null
+        } catch (error: Exception) {
+            if (error is java.io.InterruptedIOException || error.cause is java.io.InterruptedIOException)
+                "dlna_initial_seek_timeout" else "dlna_initial_seek_failed"
+        }
+    }
+
+    suspend fun resume(device: DlnaDevice): CastPlaybackState {
+        val budget = Budget()
+        return userCommand(device) { generation ->
+            val lease = current ?: throw IOException("No active DLNA stream")
+            val url = device.avTransportControlUrl
+            val lostUri = lastTransport == TransportState.STOPPED || lastTransport == TransportState.NO_MEDIA_PRESENT
+            val reload = lostUri || runCatching { soap.play(url, minOf(3_000L, budget.remainingMs())) }.isFailure
+            val warning = if (reload) {
+                if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
+                soap.setAvTransportUri(url, lease.metadata, budget.remainingMs())
+                soap.play(url, budget.remainingMs())
+                seekAfterPlay(url, positionMs, budget)
+            } else null
+            mutex.withLock {
+                if (supersededGeneration != generation) return@withLock null
+                if (warning != null) {
+                    positionMs = 0L
+                    maxPositionMs = 0L
+                }
+                pausedByController = false
+                state = "playing"
+                lastTransport = TransportState.PLAYING
+                toPlaybackState(device, warning)
+            }
         }
     }
 
@@ -183,7 +225,6 @@ class DirectDlnaController(
             queue = emptyList()
             currentIndex = 0
             queueSource = null
-            preloadedNext = null
             pausedByController = false
             state = "stopped"
             lastTransport = TransportState.STOPPED
@@ -264,7 +305,9 @@ class DirectDlnaController(
                     sess.pausedByController = false
                     sess.state = "playing"
                     val preloaded = sess.preloadedNext
-                    if (preloaded != null && pos?.trackUri == preloaded.streamUrl) {
+                    if (preloaded != null && pos?.trackUri == preloaded.metadata.streamUrl) {
+                        sess.current?.let { proxy.revoke(it.token) }
+                        sess.current = preloaded
                         sess.currentIndex = preloaded.index
                         sess.preloadedNext = null
                         sess.durationMs = reportedDur ?: sess.queue[preloaded.index].durationMs.takeIf { it > 0L }
@@ -297,8 +340,7 @@ class DirectDlnaController(
                     }
                 }
                 TransportState.PAUSED_PLAYBACK -> {
-                    sess.pausedByController = false
-                    if (reportedRel != null) sess.positionMs = reportedRel
+                    if (reportedRel != null && (!sess.pausedByController || reportedRel > 0L)) sess.positionMs = reportedRel
                     sess.state = "paused"
                     directUpdate = sess.toPlaybackState(device)
                 }
@@ -309,7 +351,7 @@ class DirectDlnaController(
                 }
                 TransportState.STOPPED, TransportState.NO_MEDIA_PRESENT -> {
                     // Quirks fix: XiaoAi reports STOPPED immediately after Pause.
-                    if (info.state == TransportState.STOPPED && sess.pausedByController) {
+                    if (sess.pausedByController) {
                         if (reportedRel != null && reportedRel > 0L) sess.positionMs = reportedRel
                         sess.state = "paused"
                         directUpdate = sess.toPlaybackState(device)
@@ -321,7 +363,7 @@ class DirectDlnaController(
                             advanceIndex = nextIdx
                         } else {
                             sess.state = "stopped"
-                            sess.preloadedNext = null
+                            revokeSessionTokens(sess)
                             sess.maxPositionMs = 0L
                             directUpdate = sess.toPlaybackState(device)
                         }
@@ -351,6 +393,7 @@ class DirectDlnaController(
         sourceFactory: TrackSourceFactory,
         generation: Long,
         automatic: Boolean = false,
+        budget: Budget = Budget(),
     ): CastPlaybackState? {
         suspend fun superseded() = mutex.withLock { supersededGeneration != generation }
 
@@ -364,15 +407,21 @@ class DirectDlnaController(
             stagedTokens.add(primaryToken)
             if (superseded()) return null
 
-            soap.setAvTransportUri(device.avTransportControlUrl, primaryMeta)
+            soap.setAvTransportUri(device.avTransportControlUrl, primaryMeta, budget.remainingMs())
             if (superseded()) return null
-            soap.play(device.avTransportControlUrl)
-            if (positionMs > 0L) {
-                if (superseded()) return null
-                runCatching { soap.seekRelTime(device.avTransportControlUrl, positionMs) }
-            }
+            soap.play(device.avTransportControlUrl, budget.remainingMs())
+            if (superseded()) return null
+            val warning = seekAfterPlay(device.avTransportControlUrl, positionMs, budget)
 
-            var preloadedNext: PreloadedTrack? = null
+            val rendering = device.renderingControlUrl?.let { url ->
+                val read = Budget(750L)
+                coroutineScope {
+                    val level = async { runCatching { soap.getVolume(url, minOf(read.remainingMs(), budget.remainingMs())) }.getOrNull() }
+                    val mute = async { runCatching { soap.getMute(url, minOf(read.remainingMs(), budget.remainingMs())) }.getOrNull() }
+                    level.await() to mute.await()
+                }
+            }
+            var preloadedNext: LeasedTrack? = null
             val skipNext = isNextUriUnsupported(device.normalizedId)
             val nextTrack = if (!skipNext) queue.getOrNull(index + 1) else null
             if (nextTrack != null) {
@@ -380,16 +429,16 @@ class DirectDlnaController(
                 val (nextToken, nextMeta) = stageTrack(nextTrack, device, lanIp, sourceFactory)
                 stagedTokens.add(nextToken)
                 if (superseded()) return null
-                val nextResult = runCatching { soap.setNextAvTransportUri(device.avTransportControlUrl, nextMeta) }
+                val nextResult = runCatching { soap.setNextAvTransportUri(device.avTransportControlUrl, nextMeta, budget.remainingMs()) }
                 if (nextResult.isSuccess) {
-                    preloadedNext = PreloadedTrack(index + 1, nextMeta.streamUrl)
+                    preloadedNext = LeasedTrack(index + 1, nextToken, nextMeta)
                 } else {
                     if (superseded()) return null
                     // Quirks fix: remember devices rejecting SetNextAVTransportURI so we avoid spurious faults.
                     stagedTokens.remove(nextToken)
                     proxy.revoke(nextToken)
-                    synchronized(nextUriUnsupported) {
-                        nextUriUnsupported.add(device.normalizedId)
+                    if (nextResult.exceptionOrNull() is DlnaSoapFaultException) {
+                        synchronized(nextUriUnsupported) { nextUriUnsupported.add(device.normalizedId) }
                     }
                 }
             }
@@ -397,7 +446,9 @@ class DirectDlnaController(
             return mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
                 revokeSessionTokens(this)
-                activeTokens.addAll(stagedTokens)
+                current = LeasedTrack(index, primaryToken, primaryMeta)
+                volume = rendering?.first
+                muted = rendering?.second
                 stagedTokens.clear()
                 queueSource = sourceFactory
                 this.queue = queue
@@ -406,10 +457,10 @@ class DirectDlnaController(
                 pausedByController = false
                 state = "playing"
                 lastTransport = TransportState.PLAYING
-                this.positionMs = positionMs
-                maxPositionMs = positionMs
+                this.positionMs = if (warning == null) positionMs else 0L
+                maxPositionMs = this.positionMs
                 durationMs = track.durationMs.takeIf { it > 0L }
-                toPlaybackState(device)
+                toPlaybackState(device, warning)
             }
         } catch (err: Exception) {
             if (err is CancellationException || !automatic) throw err
@@ -453,8 +504,10 @@ class DirectDlnaController(
     }
 
     private fun revokeSessionTokens(sess: DeviceSession) {
-        sess.activeTokens.forEach(proxy::revoke)
-        sess.activeTokens.clear()
+        sess.current?.let { proxy.revoke(it.token) }
+        sess.preloadedNext?.let { proxy.revoke(it.token) }
+        sess.current = null
+        sess.preloadedNext = null
     }
 
     companion object {

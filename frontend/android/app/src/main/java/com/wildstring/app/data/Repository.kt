@@ -768,7 +768,15 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
 
     suspend fun castSnapshot(): CastSnapshot {
         val owner = session.cacheScope(); requireProfile(owner)
-        return api().castSnapshot(RequestOwner(owner!!)).also { requireProfile(owner) }
+        val snapshot = try {
+            api().castSnapshot(RequestOwner(owner!!))
+        } catch (error: HttpException) {
+            if (error.code() != 404) throw error
+            // Servers predating Cast Hub still support playback and direct LAN output.
+            CastSnapshot()
+        }
+        requireProfile(owner)
+        return snapshot
     }
 
     suspend fun sendCastCommand(body: CastCommandRequest): CastCommandResponse {

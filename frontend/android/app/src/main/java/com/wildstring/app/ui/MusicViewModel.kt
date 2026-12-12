@@ -239,7 +239,6 @@ class MusicViewModel @Inject constructor(
                 playback.trackId to queue?.reported(playback)
             }.distinctUntilChanged().collect { (remoteTrackId, queue) ->
                 val c = controller ?: return@collect
-                if (mutable.value.current?.isPodcast == true) return@collect
                 val live = currentCastQueue()
                 val idx = if (queue != null && live != null && queue.tracks.getOrNull(queue.index)?.id == remoteTrackId) {
                     val index = queue.indexIn(live)
@@ -252,7 +251,7 @@ class MusicViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            combine(state, cast.state) { local, remote -> remote.musicTrackId(local.current) ?: local.current?.id }
+            combine(state, cast.state) { local, remote -> remote.remoteTrackId ?: local.current?.id }
                 .distinctUntilChanged().collect(::loadPlaybackLyrics)
         }
         controllerFuture.addListener({
@@ -628,7 +627,7 @@ class MusicViewModel @Inject constructor(
         mutable.update { it.copy(readingBook = false, podcastId = id) }
     }
     fun openPlayingPodcast() {
-        val track = mutable.value.current ?: return
+        val track = cast.state.value.displayedTrack(mutable.value.current) ?: return
         track.podcast?.podcastId?.let { openPodcast(it); return }
         val episodeId = track.podcastEpisodeId ?: return
         val owner = repository.session.cacheScope()
@@ -776,6 +775,10 @@ class MusicViewModel @Inject constructor(
         history.getOrPut(mutable.value.tab) { ArrayDeque() }.apply { if (size >= 20) removeFirst(); addLast(query()) }
         show(target)
     }
+        if (cast.state.value.isCasting) {
+            cast.step(offset)
+            return@launch
+        }
     fun kind(kind: String) {
         val current = query()
         if (kind != current.kind) show(current.withoutMetadataFilters().copy(kind = kind, offset = 0, sort = "title"))
@@ -1118,7 +1121,9 @@ class MusicViewModel @Inject constructor(
         }
         // Media3 transports bundle lists with a retriever; smaller additions also bound each transaction.
         tracks.forEach { repository.rememberPlaybackTrack(it) }
-        val startPos = (positionMs ?: target.podcast?.resumePositionMs?.takeIf { it > 0L } ?: 0L).coerceAtLeast(0L)
+        val casting = cast.state.value.isCasting && autoplay
+        val startPos = (positionMs ?: if (casting) castStartPosition(target) else target.podcast?.resumePositionMs ?: 0L)
+            .coerceAtLeast(0L)
         val items = (readyItems ?: tracks.mediaItems(repository)).mapIndexed { itemIndex, original ->
             val track = tracks[itemIndex]
             val item = if (track.podcastEpisodeId == null) original else {
@@ -1136,14 +1141,13 @@ class MusicViewModel @Inject constructor(
         pendingSeekTargetMs = if (startPos > 0L) startPos else null
         pendingSeekAtElapsedMs = if (startPos > 0L) android.os.SystemClock.elapsedRealtime() else 0L
         val previousIndex = c.currentMediaItemIndex; val position = c.currentPosition; val previousAutoplay = c.playWhenReady
-        val castingMusic = cast.state.value.isCasting && autoplay && !target.isPodcast
         try {
             if (preserveQueue) {
                 c.pause()
                 c.addMediaItems(0, items)
                 c.seekTo(0, startPos)
-                c.prepare(); c.playWhenReady = if (castingMusic) false else autoplay; refreshPlayer()
-                if (castingMusic) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId })
+                c.prepare(); c.playWhenReady = if (casting) false else autoplay; refreshPlayer()
+                if (casting) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId })
                 return true
             }
             catalogPlayback = null
@@ -1156,8 +1160,8 @@ class MusicViewModel @Inject constructor(
                 c.shuffleModeEnabled = false
                 c.repeatMode = Player.REPEAT_MODE_OFF
             }
-            c.prepare(); c.playWhenReady = if (castingMusic) false else autoplay; refreshPlayer()
-            if (castingMusic) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId })
+            c.prepare(); c.playWhenReady = if (casting) false else autoplay; refreshPlayer()
+            if (casting) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId })
             return true
         } catch (e: Exception) {
             if (previous.isNotEmpty()) { c.setMediaItems(previous.take(100), 0, 0); previous.drop(100).chunked(100).forEach { c.addMediaItems(it) }; c.seekTo(previousIndex, position); c.prepare(); c.playWhenReady = previousAutoplay }
@@ -1402,11 +1406,17 @@ class MusicViewModel @Inject constructor(
         entryIds = queueSnapshot.map { it.entryId },
     )
 
+    private fun castStartPosition(track: Track?): Long {
+        val id = track?.podcastEpisodeId ?: return 0L
+        val progress = podcastProgress.positions.value[id] ?: return track.podcast?.resumePositionMs ?: 0L
+        return if (progress.completed) 0L else progress.positionSeconds * 1_000L
+    }
+
     fun notify(message: String) { mutable.update { it.copy(mutationMessage = message) } }
     fun acknowledgeMessage(message: String) { mutable.update { if (it.mutationMessage == message) it.copy(mutationMessage = null) else it } }
     fun pausePlayback() { controller?.pause() }
     fun toggle() {
-        if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
+        if (cast.state.value.isCasting) {
             cast.toggle(currentQueueTracks(), controller?.currentMediaItemIndex ?: 0, mutablePosition.value, queueSnapshot.map { it.entryId })
             return
         }
@@ -1422,7 +1432,7 @@ class MusicViewModel @Inject constructor(
         }
     }
     fun seek(ms: Long) {
-        if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
+        if (cast.state.value.isCasting) {
             cast.seek(ms.coerceAtLeast(0L))
             return
         }
@@ -1434,7 +1444,7 @@ class MusicViewModel @Inject constructor(
         controller?.seekTo(target)
     }
     fun next() {
-        if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
+        if (cast.state.value.isCasting) {
             cast.step(1)
             return
         }
@@ -1451,7 +1461,7 @@ class MusicViewModel @Inject constructor(
         c.seekToNextMediaItem()
     }
     fun previous() {
-        if (cast.state.value.isCasting && mutable.value.current?.isPodcast != true) {
+        if (cast.state.value.isCasting) {
             cast.step(-1)
             return
         }
@@ -1541,8 +1551,8 @@ class MusicViewModel @Inject constructor(
     fun playQueue(index: Int) {
         localPlaybackEpoch++
         if (cast.state.value.isCasting) {
-            val tracks = queueSnapshot.map { repository.knownTracks[it.trackId] }
-            if (cast.selectQueueItem(tracks, index, entryIds = queueSnapshot.map { it.entryId })) return
+            val tracks = currentQueueTracks()
+            if (cast.selectQueueItem(tracks, index, castStartPosition(tracks.getOrNull(index)), queueSnapshot.map { it.entryId })) return
         }
         controller?.let { it.seekToDefaultPosition(index); it.prepare(); it.play() }
     }

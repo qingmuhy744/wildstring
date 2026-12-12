@@ -2,6 +2,7 @@ package com.wildstring.app.cast
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import java.io.IOException
@@ -146,51 +147,30 @@ object DirectDlnaDiscovery {
         )
     }
 
-    fun isOnLanWifi(context: Context): Boolean {
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    internal val searchTargets = listOf(ST_MEDIA_RENDERER, ST_AV_TRANSPORT, "upnp:rootdevice", "ssdp:all")
+
+    internal fun isLanTransport(notVpn: Boolean, hasTransport: (Int) -> Boolean): Boolean =
+        notVpn && !hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+            (hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+
+    // The active network may be a VPN that also advertises its underlying Wi-Fi transport.
+    @Suppress("DEPRECATION")
+    private fun lanNetwork(context: Context): Pair<Network, Inet4Address>? {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        val networks = listOfNotNull(cm.activeNetwork) + cm.allNetworks
+        for (network in networks.distinct()) {
+            val caps = cm.getNetworkCapabilities(network) ?: continue
+            if (!isLanTransport(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN), caps::hasTransport)) continue
+            val link = cm.getLinkProperties(network) ?: continue
+            val addresses = link.linkAddresses.mapNotNull { it.address as? Inet4Address }
+                .filterNot { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress }
+            val address = addresses.firstOrNull { it.isSiteLocalAddress } ?: addresses.firstOrNull() ?: continue
+            return network to address
+        }
+        return null
     }
 
-    fun findLanIpv4(context: Context): String? {
-        runCatching {
-            val cm = context.getSystemService(ConnectivityManager::class.java)
-            val active = cm?.activeNetwork
-            val caps = active?.let { cm.getNetworkCapabilities(it) }
-            if (caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
-            ) {
-                val addrs = cm.getLinkProperties(active)?.linkAddresses.orEmpty()
-                    .mapNotNull { it.address as? Inet4Address }
-                    .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
-                addrs.firstOrNull { it.isSiteLocalAddress }?.hostAddress?.let { return it }
-                addrs.firstOrNull()?.hostAddress?.let { return it }
-            }
-        }
-        return runCatching {
-            val candidates = ArrayList<Pair<String, Inet4Address>>()
-            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
-            while (ifaces.hasMoreElements()) {
-                val iface = ifaces.nextElement()
-                if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
-                val addrs = iface.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val addr = addrs.nextElement()
-                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
-                        candidates += iface.name.lowercase(Locale.US) to addr
-                    }
-                }
-            }
-            val preferred = candidates.filterNot { (name, _) ->
-                name.startsWith("tun") || name.startsWith("tap") || name.startsWith("utun") ||
-                    name.startsWith("rmnet") || name.startsWith("pdp") || name.startsWith("ccmni")
-            }
-            val pool = preferred.ifEmpty { candidates }
-            (pool.firstOrNull { it.second.isSiteLocalAddress } ?: pool.firstOrNull())?.second?.hostAddress
-        }.getOrNull()
-    }
+    fun findLanIpv4(context: Context): String? = lanNetwork(context)?.second?.hostAddress
 
     suspend fun discover(
         context: Context,
@@ -236,7 +216,7 @@ object DirectDlnaDiscovery {
 
         var socket: MulticastSocket? = null
         try {
-            val lanIp = findLanIpv4(appCtx)
+            val (network, address) = lanNetwork(appCtx) ?: return emptyList()
             val mcastGroup = InetAddress.getByName(SSDP_MULTICAST_ADDR)
             val sock = MulticastSocket(0).apply {
                 reuseAddress = true
@@ -244,18 +224,11 @@ object DirectDlnaDiscovery {
                 soTimeout = 200
             }
             socket = sock
-            if (lanIp != null) {
-                runCatching {
-                    val addr = InetAddress.getByName(lanIp)
-                    NetworkInterface.getByInetAddress(addr)?.let { sock.networkInterface = it }
-                }
-            }
+            network.bindSocket(sock)
+            sock.networkInterface = NetworkInterface.getByInetAddress(address) ?: return emptyList()
 
             val mx = ((timeoutMs / 1000L).coerceIn(1L, 5L)).toInt()
-            val probes = listOf(
-                buildMsearchPacket(ST_MEDIA_RENDERER, mx).toByteArray(Charsets.UTF_8),
-                buildMsearchPacket(ST_AV_TRANSPORT, mx).toByteArray(Charsets.UTF_8),
-            )
+            val probes = searchTargets.map { buildMsearchPacket(it, mx).toByteArray(Charsets.UTF_8) }
 
             fun sendBurst() {
                 for (payload in probes) {
@@ -344,7 +317,7 @@ object DirectDlnaDiscovery {
             if (node.nodeType != Node.ELEMENT_NODE || node !is Element || elementName(node) != "service") {
                 continue
             }
-            if (directChildText(node, "serviceType") == serviceType) {
+            if (directChildText(node, "serviceType")?.startsWith(serviceType.substringBeforeLast(':') + ":") == true) {
                 val ctrl = directChildText(node, "controlURL")?.takeIf { it.isNotEmpty() }
                 if (ctrl != null) return ctrl
             }

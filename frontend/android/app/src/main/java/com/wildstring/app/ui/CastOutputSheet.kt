@@ -60,6 +60,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -415,6 +417,7 @@ private fun OutputRowCard(
             .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .testTag(tag)
+            .semantics { this.selected = selected }
             .clickable(role = Role.Button, onClick = tactile(onClick)),
     ) {
         Row(
@@ -482,10 +485,10 @@ private fun RemoteVolumePanel(
     castState: CastUiState,
 ) {
     val colors = MaterialTheme.colorScheme
-    val volume = (castState.activeState?.volume ?: 25).coerceIn(0, 100)
-    val muted = castState.activeState?.muted == true
+    val volume = castState.activeState?.volume
+    val muted = castState.activeState?.muted
     var draggingValue by remember(castState.activeTarget?.targetKey) { mutableStateOf<Float?>(null) }
-    val shownVol = (draggingValue?.roundToInt() ?: volume).coerceIn(0, 100)
+    val shownVol = draggingValue?.roundToInt() ?: volume
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -498,7 +501,11 @@ private fun RemoteVolumePanel(
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                text = if (muted) stringResource(R.string.cast_muted) else "$shownVol%",
+                text = when {
+                    muted == true -> stringResource(R.string.cast_muted)
+                    shownVol != null -> "$shownVol%"
+                    else -> stringResource(R.string.cast_volume_unknown)
+                },
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontFamily = FontFamily.Monospace,
                     fontFeatureSettings = "tnum",
@@ -512,9 +519,10 @@ private fun RemoteVolumePanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            OutlinedButton(
+            if (muted != null) OutlinedButton(
                 onClick = tactile { vm.cast.setMute(!muted) },
-                modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("cast-mute-button"),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("cast-mute-button")
+                    .semantics { selected = muted },
             ) {
                 Icon(
                     if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -524,7 +532,7 @@ private fun RemoteVolumePanel(
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(if (muted) R.string.cast_unmute else R.string.cast_mute))
             }
-            Slider(
+            if (volume != null) Slider(
                 value = draggingValue ?: volume.toFloat(),
                 onValueChange = { draggingValue = it },
                 onValueChangeFinished = {

@@ -290,7 +290,7 @@ fun WildStringApp(model: MusicViewModel) {
                             showBookMiniPlayer(state, bookState.playing || bookState.buffering) &&
                             (state.tab != "assistant" || bookState.playing || bookState.buffering)
                         val castState by model.cast.state.collectAsStateWithLifecycle()
-                        val miniVisible = bookBarVisible || (castState.musicTrackId(state.current) != null) ||
+                        val miniVisible = bookBarVisible || (castState.remoteTrackId != null) ||
                             (state.current != null && (state.tab != "assistant" || state.playing || state.buffering))
                         val dockHeight = (if (miniVisible) 62.dp else 0.dp) + (if (!isTablet && state.tab != "assistant") 80.dp else 0.dp)
                         val assistantComposer = if (state.tab == "assistant") 72.dp else 0.dp
@@ -498,7 +498,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var settings by rememberSaveable { mutableStateOf(false) }
     val bookState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     val castState by vm.cast.state.collectAsStateWithLifecycle()
-    val remoteTrackId = castState.musicTrackId(state.current)
+    val remoteTrackId = castState.remoteTrackId
     val shownTrack = castState.displayedTrack(state.current)
     val hasPlayback = shownTrack != null || remoteTrackId != null
     val playerState = if (remoteTrackId == null) state else state.copy(
@@ -1852,7 +1852,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     }
     if (track == null) {
         val castState by vm.cast.state.collectAsStateWithLifecycle()
-        if (castState.musicTrackId(null) == null) return
+        if (castState.remoteTrackId == null) return
         Column(playerModifier.background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 PlayerCollapseButton(onBack)
@@ -1866,7 +1866,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     if (track.isPodcast) {
         Box(playerModifier) {
             PodcastPlayerScreen(vm, state, landscape || wide, !queue,
-                onBack, onDismiss, onUpdateDrag, onQueue, onSleep, onOpenShow)
+                onBack, onDismiss, onUpdateDrag, onQueue, onSleep, onOpenShow, onCast)
         }
         return
     }
@@ -2039,7 +2039,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
 @Composable private fun PlayerMoreButton(onAdd: () -> Unit) = IconButton(onAdd) { Icon(Icons.Default.MoreVert, stringResource(R.string.current_track_actions)) }
 
 @Composable
-private fun CastHeaderButton(vm: MusicViewModel, onCast: () -> Unit) {
+internal fun CastHeaderButton(vm: MusicViewModel, onCast: () -> Unit) {
     val castState by vm.cast.state.collectAsStateWithLifecycle()
     IconButton(tactile(onCast), Modifier.testTag("player-cast-button")) {
         Icon(
@@ -2509,7 +2509,7 @@ private fun LyricsPanel(vm: MusicViewModel, state: MusicState, modifier: Modifie
     val localPosition by vm.position.collectAsStateWithLifecycle()
     val castState by vm.cast.state.collectAsStateWithLifecycle()
     val position = castState.activeState?.takeIf {
-        castState.musicTrackId(state.current) == state.current?.id
+        castState.remoteTrackId == state.current?.id
     }?.positionMs ?: localPosition
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     Box(modifier, contentAlignment = Alignment.Center) {

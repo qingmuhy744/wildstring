@@ -100,24 +100,24 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
     fun getProtocolInfo(controlUrl: String): String =
         call(controlUrl, ST_CONNECTION_MANAGER, "GetProtocolInfo", "")["Sink"].orEmpty()
 
-    fun setAvTransportUri(controlUrl: String, meta: DidlMetadata) {
+    fun setAvTransportUri(controlUrl: String, meta: DidlMetadata, timeoutMs: Long? = null) {
         val didl = buildDidlLite(meta)
         val args = "<InstanceID>0</InstanceID>" +
             "<CurrentURI>${escapeXml(meta.streamUrl)}</CurrentURI>" +
             "<CurrentURIMetaData>${escapeXml(didl)}</CurrentURIMetaData>"
-        call(controlUrl, ST_AV_TRANSPORT, "SetAVTransportURI", args)
+        call(controlUrl, ST_AV_TRANSPORT, "SetAVTransportURI", args, timeoutMs)
     }
 
-    fun setNextAvTransportUri(controlUrl: String, meta: DidlMetadata) {
+    fun setNextAvTransportUri(controlUrl: String, meta: DidlMetadata, timeoutMs: Long? = null) {
         val didl = buildDidlLite(meta)
         val args = "<InstanceID>0</InstanceID>" +
             "<NextURI>${escapeXml(meta.streamUrl)}</NextURI>" +
             "<NextURIMetaData>${escapeXml(didl)}</NextURIMetaData>"
-        call(controlUrl, ST_AV_TRANSPORT, "SetNextAVTransportURI", args)
+        call(controlUrl, ST_AV_TRANSPORT, "SetNextAVTransportURI", args, timeoutMs)
     }
 
-    fun play(controlUrl: String) {
-        call(controlUrl, ST_AV_TRANSPORT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")
+    fun play(controlUrl: String, timeoutMs: Long? = null) {
+        call(controlUrl, ST_AV_TRANSPORT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>", timeoutMs)
     }
 
     fun pause(controlUrl: String) {
@@ -128,13 +128,13 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
         call(controlUrl, ST_AV_TRANSPORT, "Stop", "<InstanceID>0</InstanceID>", timeoutMs)
     }
 
-    fun seekRelTime(controlUrl: String, positionMs: Long) {
+    fun seekRelTime(controlUrl: String, positionMs: Long, timeoutMs: Long? = null) {
         val target = formatUpnpDuration(positionMs)
         call(
             controlUrl,
             ST_AV_TRANSPORT,
             "Seek",
-            "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>",
+            "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>", timeoutMs,
         )
     }
 
@@ -157,14 +157,15 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
         )
     }
 
-    fun getVolume(controlUrl: String): Int {
+    fun getVolume(controlUrl: String, timeoutMs: Long? = null): Int {
         val fields = call(
             controlUrl,
             ST_RENDERING_CONTROL,
             "GetVolume",
-            "<InstanceID>0</InstanceID><Channel>Master</Channel>",
+            "<InstanceID>0</InstanceID><Channel>Master</Channel>", timeoutMs,
         )
-        return (fields["CurrentVolume"]?.toIntOrNull() ?: 0).coerceIn(0, 100)
+        return fields["CurrentVolume"]?.toIntOrNull()?.takeIf { it in 0..100 }
+            ?: throw IOException("Invalid CurrentVolume")
     }
 
     fun setVolume(controlUrl: String, volume: Int) {
@@ -177,15 +178,18 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
         )
     }
 
-    fun getMute(controlUrl: String): Boolean {
+    fun getMute(controlUrl: String, timeoutMs: Long? = null): Boolean {
         val fields = call(
             controlUrl,
             ST_RENDERING_CONTROL,
             "GetMute",
-            "<InstanceID>0</InstanceID><Channel>Master</Channel>",
+            "<InstanceID>0</InstanceID><Channel>Master</Channel>", timeoutMs,
         )
-        val raw = fields["CurrentMute"].orEmpty().trim()
-        return raw == "1" || raw.equals("true", ignoreCase = true) || raw.equals("yes", ignoreCase = true)
+        return when (fields["CurrentMute"]?.lowercase()) {
+            "1", "true", "yes" -> true
+            "0", "false", "no" -> false
+            else -> throw IOException("Invalid CurrentMute")
+        }
     }
 
     fun setMute(controlUrl: String, muted: Boolean) {
