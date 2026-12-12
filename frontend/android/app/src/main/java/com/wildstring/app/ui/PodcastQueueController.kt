@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import com.wildstring.app.R
 import com.wildstring.app.data.*
+import com.wildstring.app.playback.mediaItem
 import com.wildstring.app.playback.mediaItems
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -138,6 +139,25 @@ class PodcastQueueController(
     private var lastFinishedEpisode: String? = null
     private var lastFinishedAt = 0L
     private var playbackContext: PodcastPlaybackContext? = null
+    private var pendingQueueStartToken = 0L
+    private var pendingQueueEpisodeId: String? = null
+    private var queueMutationVersion = 0L
+
+    fun isEpisodeQueued(episodeId: String): Boolean = mutable.value.queue.any { it.episodeId == episodeId }
+
+    private fun notifyQueueMutated() {
+        if (followsQueue() || pendingQueueEpisodeId != null) onQueueMutated()
+    }
+
+    private fun removeQueuedMediaItems(episodeId: String) {
+        val c = player() ?: return
+        for (i in (c.mediaItemCount - 1) downTo 0) {
+            if (i == c.currentMediaItemIndex) continue
+            if (podcastEpisodeId(c.getMediaItemAt(i).mediaMetadata.extras?.getString("track_id")) == episodeId) {
+                c.removeMediaItem(i)
+            }
+        }
+    }
 
     fun refresh() = work.launch { refreshNow() }
 
@@ -185,8 +205,9 @@ class PodcastQueueController(
         val items = rows.map { PodcastQueueItem(episodeId = it.episodeId, origin = "manual", addedAt = it.addedAt) }
         mutable.update { it.copy(queue = items, queueRows = rows.map { row -> row.copy(origin = "manual") }) }
         mutex.withLock {
+            queueMutationVersion++
             snapshot = snapshot.copy(items = items)
-            if (followsQueue()) onQueueMutated()
+            notifyQueueMutated()
             pushOrKeep(items)
         }
         if (followsQueue()) syncQueuePlayer(items)
@@ -195,10 +216,13 @@ class PodcastQueueController(
     fun removeQueued(episodeId: String) = work.launch {
         if (episodeId == playingEpisodeId()) return@launch
         val items = mutex.withLock {
+            queueMutationVersion++
             val next = podcastQueueRemoveEpisode(snapshot.items, episodeId)
             snapshot = snapshot.copy(items = next)
             mutable.update { it.copy(queue = next, queueRows = it.queueRows.filter { row -> row.episodeId != episodeId }) }
-            if (followsQueue()) onQueueMutated()
+            if (followsQueue()) removeQueuedMediaItems(episodeId)
+            notifyQueueMutated()
+            if (pendingQueueEpisodeId == episodeId) pendingQueueEpisodeId = null
             pushOrKeep(next)
             snapshot.items
         }
@@ -214,6 +238,7 @@ class PodcastQueueController(
                     mutable.update { it.copy(notice = context.getString(R.string.podcast_queue_limit)) }
                     snapshot.items
                 } else {
+                    queueMutationVersion++
                     val edited = placed.items.map { item ->
                         if (item.episodeId == row.episodeId) item.copy(origin = if (row.origin == "rule") "rule" else "manual", addedAt = row.addedAt) else item
                     }
@@ -223,7 +248,7 @@ class PodcastQueueController(
                         if (rows.none { it.episodeId == row.episodeId }) rows.add(index.coerceIn(0, rows.size), row)
                         state.copy(queue = edited, queueRows = rows)
                     }
-                    if (followsQueue()) onQueueMutated()
+                    notifyQueueMutated()
                     pushOrKeep(edited)
                     snapshot.items
                 }
@@ -275,13 +300,14 @@ class PodcastQueueController(
             return@launch
         }
         val uploaded = mutex.withLock {
+            queueMutationVersion++
             snapshot = snapshot.copy(version = decision.version, items = decision.items)
             loaded = true
             diverged = false
             pushOrKeep(decision.items)
         }
         if (uploaded && followsQueue()) {
-            onQueueMutated()
+            notifyQueueMutated()
             syncQueuePlayer(decision.items)
         }
     }
@@ -319,6 +345,9 @@ class PodcastQueueController(
         preferenceWrite = 0
         lastFinishedEpisode = null
         lastFinishedAt = 0L
+        pendingQueueStartToken++
+        pendingQueueEpisodeId = null
+        queueMutationVersion++
         mutable.value = PodcastCloudState()
     }
 
@@ -369,12 +398,26 @@ class PodcastQueueController(
     ) {
         work.check()
         val owner = repository.session.cacheScope()
+        val targetEpisodeId = tracks.getOrNull(index)?.podcastEpisodeId
+        val startMutationVersion = queueMutationVersion
+        val token = ++pendingQueueStartToken
+        pendingQueueEpisodeId = if (targetContext == PodcastPlaybackContext.QUEUE) targetEpisodeId else null
         val items = withContext(Dispatchers.Default) { tracks.mediaItems(repository) }
         requireOwner(owner)
+        if (targetContext == PodcastPlaybackContext.QUEUE && targetEpisodeId != null && !isEpisodeQueued(targetEpisodeId)) {
+            if (pendingQueueStartToken == token) pendingQueueEpisodeId = null
+            return
+        }
         startPlaybackWithContext(tracks, index, positionMs, autoplay, items, targetContext == PodcastPlaybackContext.QUEUE) {
             if (repository.session.cacheScope() == owner) {
+                if (targetContext == PodcastPlaybackContext.QUEUE && pendingQueueStartToken == token) {
+                    pendingQueueEpisodeId = null
+                }
                 playbackContext = targetContext
                 prepareAdvance()
+                if (targetContext == PodcastPlaybackContext.QUEUE && queueMutationVersion != startMutationVersion) {
+                    work.launch { syncQueuePlayer(mutex.withLock { snapshot.items }) }
+                }
             }
         }
     }
@@ -427,10 +470,14 @@ class PodcastQueueController(
         val anchor = if (anchorEpisode != null && anchorSummary != null) anchorEpisode to anchorSummary else null
         val tracks = resolveTracks(items, anchor)
         if (tracks.isEmpty()) return
-        val index = tracks.indexOfFirst { podcastEpisodeId(it.id) == anchorItem.episodeId }.coerceAtLeast(0)
+        val liveItems = mutex.withLock { snapshot.items }
+        val liveIds = liveItems.mapTo(HashSet()) { it.episodeId }
+        val liveTracks = tracks.filter { it.podcastEpisodeId in liveIds }
+        val index = liveTracks.indexOfFirst { podcastEpisodeId(it.id) == anchorItem.episodeId }
+        if (index < 0) return
         currentCoroutineContext().ensureActive()
         requireOwner(owner)
-        play(tracks, index, null, true, PodcastPlaybackContext.QUEUE)
+        play(liveTracks, index, null, true, PodcastPlaybackContext.QUEUE)
     }
 
     private suspend fun enqueueNow(episodeId: String, next: Boolean) {
@@ -457,7 +504,10 @@ class PodcastQueueController(
         when (outcome) {
             "limit" -> mutable.update { it.copy(notice = context.getString(R.string.podcast_queue_limit)) }
             "saved" -> {
-                val items = mutex.withLock { snapshot.items }
+                val items = mutex.withLock {
+                    queueMutationVersion++
+                    snapshot.items
+                }
                 if (followsQueue()) syncQueuePlayer(items)
                 mutable.update { it.copy(notice = context.getString(R.string.podcast_added_queue), queueError = null, syncError = null) }
                 publishQueueRows(items)
@@ -730,25 +780,45 @@ class PodcastQueueController(
     private suspend fun syncQueuePlayer(items: List<PodcastQueueItem>) {
         if (!followsQueue()) return
         val current = playingEpisodeId() ?: return
-        if (items.none { it.episodeId == current }) return
-        val tracks = resolveTracks(items, null)
-        val index = tracks.indexOfFirst { podcastEpisodeId(it.id) == current }
         val c = player() ?: return
-        if (index < 0) return
         val currentIndex = c.currentMediaItemIndex
         val currentItem = if (currentIndex in 0 until c.mediaItemCount) c.getMediaItemAt(currentIndex) else null
         val currentLoadedId = podcastEpisodeId(currentItem?.mediaMetadata?.extras?.getString("track_id"))
+        val currentInItems = items.any { it.episodeId == current }
+        if (!currentInItems && (currentItem == null || currentLoadedId != current)) return
+        val tracks = resolveTracks(items, null)
+        val index = tracks.indexOfFirst { podcastEpisodeId(it.id) == current }
         if (currentItem != null && currentLoadedId == current) {
             work.check()
             val owner = repository.session.cacheScope()
-            val beforeTracks = tracks.subList(0, index)
-            val afterTracks = tracks.subList(index + 1, tracks.size)
+            val beforeTracks = if (index >= 0) tracks.subList(0, index) else emptyList()
+            val afterTracks = if (index >= 0) tracks.subList(index + 1, tracks.size) else tracks
+            val existingEntryIds = HashMap<String, ArrayDeque<String>>()
+            for (i in 0 until c.mediaItemCount) {
+                if (i == currentIndex) continue
+                val media = c.getMediaItemAt(i)
+                val tid = media.mediaMetadata.extras?.getString("track_id") ?: continue
+                existingEntryIds.getOrPut(tid) { ArrayDeque() }.addLast(media.mediaId)
+            }
             val (beforeItems, afterItems) = withContext(Dispatchers.Default) {
-                fun tagQueue(list: List<MediaItem>): List<MediaItem> = list.map { item ->
-                    val extras = android.os.Bundle(item.mediaMetadata.extras).apply { putBoolean("podcast_queue_context", true) }
-                    item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
+                fun tagQueue(list: List<Track>): List<MediaItem> {
+                    if (list.isEmpty()) return emptyList()
+                    val endpoint = repository.requireEndpoint()
+                    val network = repository.podcastNetwork()
+                    return list.map { track ->
+                        val entryId = existingEntryIds[track.id]?.removeFirstOrNull()
+                            ?: java.util.UUID.randomUUID().toString()
+                        val item = track.mediaItem(
+                            repository,
+                            entryId = entryId,
+                            podcastNetwork = network,
+                            endpoint = endpoint,
+                        )
+                        val extras = android.os.Bundle(item.mediaMetadata.extras).apply { putBoolean("podcast_queue_context", true) }
+                        item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
+                    }
                 }
-                tagQueue(beforeTracks.mediaItems(repository)) to tagQueue(afterTracks.mediaItems(repository))
+                tagQueue(beforeTracks) to tagQueue(afterTracks)
             }
             val livePlayer = player() ?: return
             work.check()
@@ -776,6 +846,7 @@ class PodcastQueueController(
             onQueueMutated()
             return
         }
+        if (index < 0) return
         play(tracks, index, null, c.playWhenReady, PodcastPlaybackContext.QUEUE)
     }
 

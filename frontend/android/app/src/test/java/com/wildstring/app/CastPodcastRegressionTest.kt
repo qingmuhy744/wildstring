@@ -1426,7 +1426,7 @@ class CastPodcastRegressionTest {
                                 },
                             )
                         },
-                        onQueueMutated = { mainCast.queueRevision++ },
+                        onQueueMutated = { mainCast.onQueueEdited() },
                     )
                 }
                 try {
@@ -1458,10 +1458,12 @@ class CastPodcastRegressionTest {
                     withTimeout(5_000) { mainCast.state.first { !it.busy } }
                     assertTrue(withContext(Dispatchers.Main) { queueController.followsQueue() })
 
-                    // Queue edit still syncs the old QUEUE playback line and bumps cast.queueRevision.
+                    // Queue edit still syncs the old QUEUE playback line and bumps cast.queueEditRevision without bumping queueRevision.
                     val revisionBeforeEdit = mainCast.queueRevision
+                    val editRevisionBefore = mainCast.queueEditRevision
                     withTimeout(5_000) { withContext(Dispatchers.Main) { queueController.removeQueued("ep-b") }.join() }
-                    assertTrue(mainCast.queueRevision > revisionBeforeEdit)
+                    assertTrue(mainCast.queueEditRevision > editRevisionBefore)
+                    assertEquals(revisionBeforeEdit, mainCast.queueRevision)
                     val (countAfterRemove, idsAfterRemove) = withContext(Dispatchers.Main) {
                         player.mediaItemCount to (0 until player.mediaItemCount).map {
                             player.getMediaItemAt(it).mediaMetadata.extras?.getString("track_id")
@@ -1544,9 +1546,18 @@ class CastPodcastRegressionTest {
                     CastSnapshot(
                         listOf(node),
                         listOf(deviceA, deviceB),
+                        mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "playing", epA.id, 45_000L, 1_800_000L, queueIndex = 0)),
+                    ),
+                )
+                assertEquals("playing", cast.state.value.activeState?.state)
+                cast.applyBridgeSnapshot(
+                    CastSnapshot(
+                        listOf(node),
+                        listOf(deviceA, deviceB),
                         mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "paused", epA.id, 45_000L, 1_800_000L, queueIndex = 0)),
                     ),
                 )
+                assertEquals("paused", cast.state.value.activeState?.state)
 
                 // Seek explicitly to 0s while paused and let the server accept 0s.
                 cast.seek(0L)
@@ -1567,9 +1578,18 @@ class CastPodcastRegressionTest {
                     CastSnapshot(
                         listOf(node),
                         listOf(deviceA, deviceB),
+                        mapOf(deviceB.targetId to CastPlaybackState(node.id, deviceB.id, deviceB.targetId, "playing", epA.id, 45_000L, 1_800_000L, queueIndex = 0)),
+                    ),
+                )
+                assertEquals("playing", cast.state.value.activeState?.state)
+                cast.applyBridgeSnapshot(
+                    CastSnapshot(
+                        listOf(node),
+                        listOf(deviceA, deviceB),
                         mapOf(deviceB.targetId to CastPlaybackState(node.id, deviceB.id, deviceB.targetId, "paused", epA.id, 45_000L, 1_800_000L, queueIndex = 0)),
                     ),
                 )
+                assertEquals("paused", cast.state.value.activeState?.state)
                 cast.seek(0L)
                 assertEquals("seek", withTimeout(5_000) { commands.receive() }.action)
                 withTimeout(5_000) { cast.state.first { !it.busy && it.explicitSeekMs == 0L } }
@@ -1721,6 +1741,518 @@ class CastPodcastRegressionTest {
                 collector.cancel()
                 cast.close()
                 withContext(Dispatchers.Main) { local.release() }
+            }
+        }
+    }
+
+    @Test
+    fun mediaSessionStopConfirmationHandlesAllEventOrders() = RegressionFixture().use { fixture ->
+        runBlocking {
+            val epA = episodeTrack("ep-order-a", "Order A", 1_800_000L)
+            val epB502 = episodeTrack("ep-order-b502", "Order B 502", 1_800_000L)
+            val epB504 = episodeTrack("ep-order-b504", "Order B 504", 1_800_000L)
+            val epC = episodeTrack("ep-order-c", "Order C", 1_800_000L)
+            val tracks = listOf(epA, epB502, epB504, epC)
+            val serverStates = ConcurrentHashMap(
+                tracks.associate { t ->
+                    val id = t.podcastEpisodeId!!
+                    id to EpisodeProgress(id, durationSeconds = 1800)
+                },
+            )
+            val writes = CopyOnWriteArrayList<Pair<String, PodcastProgressUpdate>>()
+            val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            val stopStatus = AtomicInteger(200)
+            val stopEntered = AtomicReference<CompletableDeferred<Unit>?>(null)
+            val stopGate = AtomicReference<CompletableDeferred<Unit>?>(null)
+            fixture.respond { request ->
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                when {
+                    path == "/api/v1/podcasts/resume-mode" -> json("""{"resume_mode":"auto"}""")
+                    path == "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(listOf(node), listOf(deviceA))))
+                    path == "/api/v1/cast/commands" -> {
+                        val cmd = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        commands.trySend(cmd)
+                        if (cmd.action == "stop") {
+                            stopEntered.get()?.complete(Unit)
+                            stopGate.get()?.let { runBlocking { it.await() } }
+                        }
+                        if (cmd.action == "stop" && stopStatus.get() != 200) MockResponse().setResponseCode(stopStatus.get())
+                        else json("""{"ok":true}""")
+                    }
+                    path.endsWith("/progress") -> {
+                        val id = path.substringBeforeLast('/').substringAfterLast('/')
+                        if (request.method == "GET") return@respond json(fixture.gson.toJson(serverStates.getValue(id)))
+                        val u = fixture.gson.fromJson(request.body.readUtf8(), PodcastProgressUpdate::class.java)
+                        writes += id to u
+                        val cur = serverStates.getValue(id)
+                        val tailAllowance = ((u.durationSeconds * 5) / 100).coerceIn(30L, 120L)
+                        val completed = cur.completed || (u.event in listOf("pause", "stop", "ended") && u.positionSeconds >= u.durationSeconds - tailAllowance)
+                        val next = EpisodeProgress(id, cur.version + 1, u.sessionId, u.deviceId, u.sequence, u.positionSeconds, u.durationSeconds, completed)
+                        serverStates[id] = next
+                        json(fixture.gson.toJson(next))
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+
+            val progress = PodcastProgress(fixture.context, fixture.repository)
+            val cast = CastCoordinator(fixture.context, fixture.repository, this, progress) {}
+            val binding = CastSessionBinding().apply { coordinator.value = cast }
+            val local = withContext(Dispatchers.Main) {
+                ExoPlayer.Builder(fixture.context).build().apply {
+                    setMediaItems(tracks.map { t ->
+                        MediaItem.Builder().setMediaId(t.id).setUri("https://example.invalid/${t.id}")
+                            .setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply {
+                                putString("track_id", t.id)
+                            }).build()).build()
+                    })
+                }
+            }
+            val sessionPlayer = withContext(Dispatchers.Main) {
+                CastSessionPlayer(local, binding, { true }) { id -> tracks.firstOrNull { it.id == id } }
+            }
+            val collector = launch {
+                cast.state.castPodcastCheckpoints().collect { report ->
+                    if (report.sessionId != null && progress.sessionId(report.episodeId) == report.sessionId) {
+                        progress.checkpoint(report.episodeId, report.positionMs, report.durationMs, report.event, force = report.force)
+                    }
+                }
+            }
+            try {
+                // (a) Stop fails 502 FIRST, then speaker sends unconfirmed stopped drop -> forced progress, NOT completed.
+                cast.selectBridgeDevice(deviceA, tracks, 0, 0L, listOf("id-a", "id-b1", "id-b2", "id-c")).join()
+                assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+                cast.applyBridgeSnapshot(
+                    CastSnapshot(listOf(node), listOf(deviceA), mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "playing", epA.id, 1_750_000L, 1_800_000L, queueIndex = 0))),
+                )
+                withTimeout(5_000) { while (writes.none { it.first == "ep-order-a" && it.second.event == "play" }) delay(20) }
+                stopStatus.set(502)
+                withContext(Dispatchers.Main) { sessionPlayer.stop() }
+                assertEquals("stop", withTimeout(5_000) { commands.receive() }.action)
+                withTimeout(5_000) { cast.state.first { !it.busy && !it.stopPending && it.errorCode == "command_failed" } }
+                cast.applyBridgeSnapshot(
+                    CastSnapshot(listOf(node), listOf(deviceA), mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "stopped", epA.id, 1_750_000L, 1_800_000L, stopReason = null))),
+                )
+                withTimeout(5_000) { while (writes.none { it.first == "ep-order-a" && it.second.event == "progress" && it.second.positionSeconds == 1750L }) delay(20) }
+                assertTrue(writes.none { it.first == "ep-order-a" && it.second.event == "stop" })
+                assertFalse(serverStates.getValue("ep-order-a").completed)
+
+                // (b) Speaker sends stopped drop FIRST before Stop ACK returns 502 or 504 -> deferred, then emits forced progress (never stop).
+                for ((idx, status) in listOf(1 to 502, 2 to 504)) {
+                    val track = tracks[idx]
+                    val epId = track.podcastEpisodeId!!
+                    stopStatus.set(status)
+                    assertTrue(cast.selectQueueItem(tracks, idx, 0L, listOf("id-a", "id-b1", "id-b2", "id-c")))
+                    assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+                    withTimeout(5_000) { cast.state.first { !it.busy && it.activeQueue?.index == idx } }
+                    cast.applyBridgeSnapshot(
+                        CastSnapshot(listOf(node), listOf(deviceA), mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "playing", track.id, 1_750_000L, 1_800_000L, queueIndex = idx))),
+                    )
+                    withTimeout(5_000) { while (writes.none { it.first == epId && it.second.event == "play" }) delay(20) }
+
+                    val entered = CompletableDeferred<Unit>()
+                    val gate = CompletableDeferred<Unit>()
+                    stopEntered.set(entered)
+                    stopGate.set(gate)
+                    withContext(Dispatchers.Main) { sessionPlayer.stop() }
+                    assertEquals("stop", withTimeout(5_000) { commands.receive() }.action)
+                    withTimeout(5_000) { entered.await() }
+
+                    // Unconfirmed stopped arrives BEFORE Stop ACK -> must defer and NOT write stop or progress yet.
+                    cast.applyBridgeSnapshot(
+                        CastSnapshot(listOf(node), listOf(deviceA), mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "stopped", track.id, 1_750_000L, 1_800_000L, stopReason = null))),
+                    )
+                    delay(150)
+                    assertTrue(cast.state.value.stopPending)
+                    assertFalse(cast.state.value.explicitStop)
+                    assertTrue(writes.none { it.first == epId && it.second.event != "play" })
+
+                    // Stop returns 502/504 -> emits forced progress (never event="stop").
+                    gate.complete(Unit)
+                    withTimeout(5_000) { cast.state.first { !it.stopPending && !it.busy } }
+                    withTimeout(5_000) { while (writes.none { it.first == epId && it.second.event == "progress" && it.second.positionSeconds == 1750L }) delay(20) }
+                    assertTrue(writes.none { it.first == epId && it.second.event == "stop" })
+                    assertFalse(serverStates.getValue(epId).completed)
+                }
+
+                // (c) Speaker sends stopped drop FIRST before Stop returns APPLIED ACK -> submits event="stop" and marks completed.
+                stopStatus.set(200)
+                assertTrue(cast.selectQueueItem(tracks, 3, 0L, listOf("id-a", "id-b1", "id-b2", "id-c")))
+                assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+                withTimeout(5_000) { cast.state.first { !it.busy && it.activeQueue?.index == 3 } }
+                cast.applyBridgeSnapshot(
+                    CastSnapshot(listOf(node), listOf(deviceA), mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "playing", epC.id, 1_750_000L, 1_800_000L, queueIndex = 3))),
+                )
+                withTimeout(5_000) { while (writes.none { it.first == "ep-order-c" && it.second.event == "play" }) delay(20) }
+
+                val enteredC = CompletableDeferred<Unit>()
+                val gateC = CompletableDeferred<Unit>()
+                stopEntered.set(enteredC)
+                stopGate.set(gateC)
+                withContext(Dispatchers.Main) { sessionPlayer.stop() }
+                assertEquals("stop", withTimeout(5_000) { commands.receive() }.action)
+                withTimeout(5_000) { enteredC.await() }
+
+                cast.applyBridgeSnapshot(
+                    CastSnapshot(listOf(node), listOf(deviceA), mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "stopped", epC.id, 1_750_000L, 1_800_000L, stopReason = null))),
+                )
+                delay(150)
+                assertTrue(writes.none { it.first == "ep-order-c" && it.second.event != "play" })
+
+                gateC.complete(Unit)
+                withTimeout(5_000) { while (writes.none { it.first == "ep-order-c" && it.second.event == "stop" && it.second.positionSeconds == 1750L }) delay(20) }
+                assertTrue(serverStates.getValue("ep-order-c").completed)
+            } finally {
+                stopGate.get()?.complete(Unit)
+                collector.cancel()
+                cast.close()
+                withContext(Dispatchers.Main) { local.release() }
+            }
+        }
+    }
+
+    @Test
+    fun mediaSessionStopPreemptsInFlightPlayQueueAndDiscardsLateAck() = RegressionFixture().use { fixture ->
+        runBlocking {
+            val airplayDevice = deviceA.copy(targetId = "node:airplay2:speaker-a", id = "airplay2:speaker-a", name = "AirPlay A")
+            val epA = episodeTrack("ep-preempt-a", "Preempt A", 1_800_000L)
+            val epB = episodeTrack("ep-preempt-b", "Preempt B", 1_800_000L)
+            val tracks = listOf(epA, epB)
+            val serverStates = ConcurrentHashMap(
+                mapOf(
+                    "ep-preempt-a" to EpisodeProgress("ep-preempt-a", version = 1, positionSeconds = 120, durationSeconds = 1800),
+                    "ep-preempt-b" to EpisodeProgress("ep-preempt-b", version = 1, positionSeconds = 240, durationSeconds = 1800),
+                ),
+            )
+            val writes = CopyOnWriteArrayList<Pair<String, PodcastProgressUpdate>>()
+            val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            val playEntered = AtomicReference<CompletableDeferred<Unit>?>(null)
+            val playGate = AtomicReference<CompletableDeferred<Unit>?>(null)
+            fixture.respond { request ->
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                when {
+                    path == "/api/v1/podcasts/resume-mode" -> json("""{"resume_mode":"auto"}""")
+                    path == "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(listOf(node), listOf(airplayDevice))))
+                    path == "/api/v1/cast/commands" -> {
+                        val cmd = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
+                        commands.trySend(cmd)
+                        if (cmd.action == "play_queue") {
+                            playEntered.get()?.complete(Unit)
+                            playGate.get()?.let { runBlocking { it.await() } }
+                        }
+                        json("""{"ok":true}""")
+                    }
+                    path.endsWith("/progress") -> {
+                        val id = path.substringBeforeLast('/').substringAfterLast('/')
+                        if (request.method == "GET") return@respond json(fixture.gson.toJson(serverStates.getValue(id)))
+                        val u = fixture.gson.fromJson(request.body.readUtf8(), PodcastProgressUpdate::class.java)
+                        writes += id to u
+                        val next = EpisodeProgress(id, serverStates.getValue(id).version + 1, u.sessionId, u.deviceId, u.sequence, u.positionSeconds, u.durationSeconds)
+                        serverStates[id] = next
+                        json(fixture.gson.toJson(next))
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+
+            val progress = PodcastProgress(fixture.context, fixture.repository)
+            val cast = CastCoordinator(fixture.context, fixture.repository, this, progress) {}
+            val binding = CastSessionBinding().apply { coordinator.value = cast }
+            val local = withContext(Dispatchers.Main) {
+                ExoPlayer.Builder(fixture.context).build().apply {
+                    setMediaItems(tracks.map { t ->
+                        MediaItem.Builder().setMediaId(t.id).setUri("https://example.invalid/${t.id}")
+                            .setMediaMetadata(MediaMetadata.Builder().setExtras(Bundle().apply {
+                                putString("track_id", t.id)
+                            }).build()).build()
+                    })
+                }
+            }
+            val sessionPlayer = withContext(Dispatchers.Main) {
+                CastSessionPlayer(local, binding, { true }) { id -> tracks.firstOrNull { it.id == id } }
+            }
+            try {
+                // 1. Start A on AirPlay device and confirm playing.
+                cast.selectBridgeDevice(airplayDevice, tracks, 0, 0L, listOf("id-a", "id-b")).join()
+                assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+                val sessionA = checkNotNull(progress.sessionId("ep-preempt-a"))
+                cast.applyBridgeSnapshot(
+                    CastSnapshot(listOf(node), listOf(airplayDevice), mapOf(airplayDevice.targetId to CastPlaybackState(node.id, airplayDevice.id, airplayDevice.targetId, "playing", epA.id, 120_000L, 1_800_000L, queueIndex = 0))),
+                )
+
+                // 2. Start B with play_queue ACK held -> Stop via MediaSession must arrive BEFORE play_queue ACK returns!
+                val enteredB = CompletableDeferred<Unit>()
+                val gateB = CompletableDeferred<Unit>()
+                playEntered.set(enteredB)
+                playGate.set(gateB)
+                var committedB = 0
+                assertTrue(cast.selectQueueItem(tracks, 1, 0L, listOf("id-a", "id-b")) { committedB++ })
+                withTimeout(5_000) { enteredB.await() }
+                assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+
+                withContext(Dispatchers.Main) { sessionPlayer.stop() }
+                val stopCmd = withTimeout(1_000) { commands.receive() }
+                assertEquals("stop", stopCmd.action)
+                withTimeout(5_000) { cast.state.first { !it.stopPending && it.activeState?.state == "stopped" } }
+
+                // Release late play_queue ACK -> must be discarded cleanly without commitPrepared / onCommitted / playing.
+                gateB.complete(Unit)
+                playEntered.set(null)
+                playGate.set(null)
+                delay(200)
+                assertEquals(0, committedB)
+                assertFalse(progress.owns("ep-preempt-b"))
+                assertTrue(writes.none { it.first == "ep-preempt-b" })
+                assertEquals(sessionA, cast.state.value.podcastSessionId)
+                assertEquals("stopped", cast.state.value.activeState?.state)
+                assertNotEquals(epB.id, cast.state.value.activeState?.trackId)
+
+                // 3. Local handoff (selectLocal) also preempts an in-flight play_queue and discards its late ACK.
+                assertTrue(cast.selectQueueItem(tracks, 0, 0L, listOf("id-a", "id-b")))
+                assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+                withTimeout(5_000) { cast.state.first { !it.busy && it.activeQueue?.index == 0 } }
+                cast.applyBridgeSnapshot(
+                    CastSnapshot(listOf(node), listOf(airplayDevice), mapOf(airplayDevice.targetId to CastPlaybackState(node.id, airplayDevice.id, airplayDevice.targetId, "playing", epA.id, 130_000L, 1_800_000L, queueIndex = 0))),
+                )
+
+                val enteredB2 = CompletableDeferred<Unit>()
+                val gateB2 = CompletableDeferred<Unit>()
+                playEntered.set(enteredB2)
+                playGate.set(gateB2)
+                var committedB2 = 0
+                assertTrue(cast.selectQueueItem(tracks, 1, 0L, listOf("id-a", "id-b")) { committedB2++ })
+                withTimeout(5_000) { enteredB2.await() }
+                assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+
+                val leaving = cast.selectLocal { _, _ -> }
+                assertEquals("stop", withTimeout(1_000) { commands.receive() }.action)
+                withTimeout(5_000) { leaving.join() }
+                assertFalse(cast.state.value.isCasting)
+
+                gateB2.complete(Unit)
+                delay(200)
+                assertEquals(0, committedB2)
+                assertFalse(progress.owns("ep-preempt-b"))
+                assertTrue(writes.none { it.first == "ep-preempt-b" })
+                assertFalse(cast.state.value.isCasting)
+                assertNull(cast.state.value.activeState)
+            } finally {
+                playGate.get()?.complete(Unit)
+                cast.close()
+                withContext(Dispatchers.Main) { local.release() }
+            }
+        }
+    }
+
+    @Test
+    fun realQueueRemovalCallbackSkipsBInAutoAdvanceAndCancelsShowToQueue() = RegressionFixture().use { fixture ->
+        runBlocking {
+            val show1 = PodcastSummary("show-1", "Show 1", feedUrl = "https://example.invalid/feed1")
+            val show2 = PodcastSummary("show-2", "Show 2", feedUrl = "https://example.invalid/feed2")
+            val epA = PodcastEpisode("ep-a", show1.id, "ga", "Ep A", audioUrl = "https://example.invalid/a.mp3", durationSeconds = 1200)
+            val epB = PodcastEpisode("ep-b", show1.id, "gb", "Ep B", audioUrl = "https://example.invalid/b.mp3", durationSeconds = 1200)
+            val epC = PodcastEpisode("ep-c", show1.id, "gc", "Ep C", audioUrl = "https://example.invalid/c.mp3", durationSeconds = 1200)
+            val epShow = PodcastEpisode("ep-show", show2.id, "gs", "Ep Show", audioUrl = "https://example.invalid/s.mp3", durationSeconds = 1200)
+            val episodes = mapOf("ep-a" to epA, "ep-b" to epB, "ep-c" to epC, "ep-show" to epShow)
+            val serverQueue = AtomicReference(
+                PodcastQueueSnapshot(
+                    version = 1,
+                    items = listOf(PodcastQueueItem("ep-a", "manual"), PodcastQueueItem("ep-b", "manual"), PodcastQueueItem("ep-c", "manual")),
+                ),
+            )
+            val enteredGetB = AtomicReference<CompletableDeferred<Unit>?>(null)
+            val gateGetB = AtomicReference<CompletableDeferred<Unit>?>(null)
+            val commands = Channel<CastCommandRequest>(Channel.UNLIMITED)
+            val writes = CopyOnWriteArrayList<Pair<String, PodcastProgressUpdate>>()
+            fixture.respond { request ->
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                when {
+                    path == "/api/v1/podcasts/resume-mode" -> json("""{"resume_mode":"auto"}""")
+                    path == "/api/v1/cast/devices" -> json(fixture.gson.toJson(CastSnapshot(listOf(node), listOf(deviceA))))
+                    path == "/api/v1/cast/commands" -> {
+                        commands.trySend(fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java))
+                        json("""{"ok":true}""")
+                    }
+                    path == "/api/v1/podcasts/queue" -> {
+                        if (request.method == "PUT") {
+                            val body = com.google.gson.JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                            val items = body.getAsJsonArray("items").map {
+                                PodcastQueueItem(it.asJsonObject.get("episode_id").asString, it.asJsonObject.get("origin").asString)
+                            }
+                            serverQueue.set(PodcastQueueSnapshot(serverQueue.get().version + 1, items = items))
+                        }
+                        json(fixture.gson.toJson(serverQueue.get()))
+                    }
+                    path == "/api/v1/podcasts/queue/preferences" -> json(fixture.gson.toJson(PodcastQueuePreferences()))
+                    path == "/api/v1/podcasts/${show1.id}" -> json(fixture.gson.toJson(PodcastDetail(show1, listOf(epA, epB, epC))))
+                    path == "/api/v1/podcasts/${show2.id}" -> json(fixture.gson.toJson(PodcastDetail(show2, listOf(epShow))))
+                    path.startsWith("/api/v1/podcasts/episodes/") && !path.endsWith("/progress") -> {
+                        val id = path.substringAfterLast('/')
+                        episodes[id]?.let { json(fixture.gson.toJson(it)) } ?: MockResponse().setResponseCode(404)
+                    }
+                    path.endsWith("/progress") -> {
+                        val id = path.substringBeforeLast('/').substringAfterLast('/')
+                        if (request.method == "GET") {
+                            if (id == "ep-b") {
+                                enteredGetB.get()?.complete(Unit)
+                                gateGetB.get()?.let { runBlocking { it.await() } }
+                            }
+                            val pos = if (id == "ep-c") 150L else 0L
+                            return@respond json(fixture.gson.toJson(EpisodeProgress(id, 1, "other", "tablet", 1, pos, 1200)))
+                        }
+                        val u = fixture.gson.fromJson(request.body.readUtf8(), PodcastProgressUpdate::class.java)
+                        writes += id to u
+                        json(fixture.gson.toJson(EpisodeProgress(id, 2, u.sessionId, u.deviceId, u.sequence, u.positionSeconds, u.durationSeconds)))
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+
+            val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            val progress = PodcastProgress(fixture.context, fixture.repository)
+            val player = withContext(Dispatchers.Main) { ExoPlayer.Builder(fixture.context).build() }
+            var queueSnapshotRows = emptyList<Pair<String, String>>()
+            fun rebuildSnapshot() {
+                queueSnapshotRows = (0 until player.mediaItemCount).map { i ->
+                    val item = player.getMediaItemAt(i)
+                    item.mediaId to item.mediaMetadata.extras?.getString("track_id").orEmpty()
+                }
+            }
+            lateinit var cast: CastCoordinator
+            lateinit var queueController: PodcastQueueController
+            cast = CastCoordinator(
+                context = fixture.context,
+                repository = fixture.repository,
+                scope = controllerScope,
+                podcastProgress = progress,
+                liveQueueProvider = {
+                    val tracks = queueSnapshotRows.map { (_, tid) -> fixture.repository.knownTracks[tid] }
+                    CastQueue.fromLocal(tracks, player.currentMediaItemIndex, queueSnapshotRows.map { it.first })
+                },
+            ) {}
+            queueController = withContext(Dispatchers.Main) {
+                PodcastQueueController(
+                    repository = fixture.repository,
+                    settings = AppSettings(fixture.context),
+                    context = fixture.context,
+                    scope = controllerScope,
+                    deviceId = { "dev" },
+                    player = { player },
+                    prepareAdvance = {},
+                    startPlayback = { _, _, _, _, _ -> },
+                    requireOwner = {},
+                    positions = { emptyMap() },
+                    activeEpisodeId = { cast.state.value.displayedTrack(null)?.podcastEpisodeId },
+                    startPlaybackWithContext = { tracks, index, pos, _, items, followsQueue, onCommitted ->
+                        tracks.forEach { fixture.repository.rememberPlaybackTrack(it) }
+                        val targetEpId = tracks.getOrNull(index)?.podcastEpisodeId
+                        val entryStillPresent: (() -> Boolean)? = if (followsQueue && targetEpId != null) {
+                            { queueController.isEpisodeQueued(targetEpId) }
+                        } else null
+                        cast.selectQueueItem(
+                            queue = tracks,
+                            index = index,
+                            positionMs = pos ?: 0L,
+                            entryIds = items.map { it.mediaId },
+                            entryStillPresent = entryStillPresent,
+                            onCommitted = {
+                                onCommitted()
+                                player.setMediaItems(items, index, pos ?: 0L)
+                                player.prepare()
+                                rebuildSnapshot()
+                            },
+                        )
+                    },
+                    onQueueMutated = {
+                        rebuildSnapshot()
+                        cast.onQueueEdited()
+                    },
+                )
+            }
+            try {
+                // Scenario 1: [A, B, C] -> A finishes & removed from server queue -> auto-advance enters GET B ->
+                // real removeQueued("ep-b") fires onQueueMutated() -> skips B and starts C.
+                withTimeout(5_000) { cast.selectBridgeDevice(deviceA, emptyList(), 0, 0L).join() }
+                withTimeout(5_000) { withContext(Dispatchers.Main) { queueController.playFromQueue("ep-a") }.join() }
+                assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+                withTimeout(5_000) { cast.state.first { !it.busy && it.activeQueue?.index == 0 } }
+                assertTrue(withContext(Dispatchers.Main) { queueController.followsQueue() })
+
+                // Simulate A already removed from cloud queue while handset/speaker finishes A and starts auto-advance.
+                serverQueue.set(
+                    PodcastQueueSnapshot(
+                        version = 2,
+                        items = listOf(PodcastQueueItem("ep-b", "manual"), PodcastQueueItem("ep-c", "manual")),
+                    ),
+                )
+                withTimeout(5_000) { withContext(Dispatchers.Main) { queueController.refresh() }.join() }
+
+                val getBStarted = CompletableDeferred<Unit>()
+                val getBGate = CompletableDeferred<Unit>()
+                enteredGetB.set(getBStarted)
+                gateGetB.set(getBGate)
+                withContext(Dispatchers.Main) { cast.step(1, automatic = true) }
+                withTimeout(5_000) { getBStarted.await() }
+
+                withTimeout(5_000) { withContext(Dispatchers.Main) { queueController.removeQueued("ep-b") }.join() }
+                getBGate.complete(Unit)
+
+                val nextCmd = withTimeout(5_000) { commands.receive() }
+                assertEquals(listOf("podcast_ep_ep-a", "podcast_ep_ep-c"), nextCmd.trackIds)
+                assertEquals(1, nextCmd.startIndex)
+                assertEquals(150_000L, nextCmd.positionMs)
+                withTimeout(5_000) { cast.state.first { !it.busy && it.activeQueue?.index == 1 } }
+                assertTrue(writes.none { it.first == "ep-b" })
+                assertTrue(progress.owns("ep-c"))
+                assertEquals(progress.sessionId("ep-c"), cast.state.value.podcastSessionId)
+                val playerIds = withContext(Dispatchers.Main) {
+                    (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaMetadata.extras?.getString("track_id") }
+                }
+                assertFalse("podcast_ep_ep-b" in playerIds)
+                assertTrue("podcast_ep_ep-c" in playerIds)
+
+                // Scenario 2: SHOW -> QUEUE transition -> while GET B is in-flight, real removeQueued("ep-b")
+                // cancels the switch to B even though followsQueue() is still false.
+                enteredGetB.set(null)
+                gateGetB.set(null)
+                writes.clear()
+                withTimeout(5_000) { withContext(Dispatchers.Main) { queueController.playEpisode(epShow, show2, null) }.join() }
+                assertEquals("play_queue", withTimeout(5_000) { commands.receive() }.action)
+                withTimeout(5_000) { cast.state.first { !it.busy && it.activeQueue?.tracks?.firstOrNull()?.id == "podcast_ep_ep-show" } }
+                assertFalse(withContext(Dispatchers.Main) { queueController.followsQueue() })
+                assertTrue(progress.owns("ep-show"))
+
+                serverQueue.set(
+                    PodcastQueueSnapshot(
+                        version = 10,
+                        items = listOf(PodcastQueueItem("ep-b", "manual"), PodcastQueueItem("ep-c", "manual")),
+                    ),
+                )
+                withTimeout(5_000) { withContext(Dispatchers.Main) { queueController.refresh() }.join() }
+
+                val getB2Started = CompletableDeferred<Unit>()
+                val getB2Gate = CompletableDeferred<Unit>()
+                enteredGetB.set(getB2Started)
+                gateGetB.set(getB2Gate)
+                withContext(Dispatchers.Main) { queueController.playFromQueue("ep-b") }
+                withTimeout(5_000) { getB2Started.await() }
+                assertFalse(withContext(Dispatchers.Main) { queueController.followsQueue() })
+
+                withTimeout(5_000) { withContext(Dispatchers.Main) { queueController.removeQueued("ep-b") }.join() }
+                getB2Gate.complete(Unit)
+
+                assertNull(withTimeoutOrNull(300) { commands.receive() })
+                assertFalse(progress.owns("ep-b"))
+                assertTrue(writes.none { it.first == "ep-b" })
+                assertFalse(withContext(Dispatchers.Main) { queueController.followsQueue() })
+                assertTrue(progress.owns("ep-show"))
+            } finally {
+                gateGetB.get()?.complete(Unit)
+                withContext(Dispatchers.Main) {
+                    cast.close()
+                    controllerScope.cancel()
+                    player.release()
+                }
             }
         }
     }
