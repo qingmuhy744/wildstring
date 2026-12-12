@@ -16,7 +16,20 @@ import com.wildstring.app.data.podcastEpisodeId
 /** Exposes a whole-song timeline to both the app and lock-screen controllers. */
 internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolver: PlaybackResolver) : ForwardingSimpleBasePlayer(engine) {
     private var refreshing = false
+    internal var suppressUserSeek = false
+    internal var onProgrammaticRestore: ((String) -> Unit)? = null
     var onPlayWhenReadyRequested: ((Boolean) -> Boolean)? = null
+
+    internal fun seekProgrammatically(index: Int, positionMs: Long, restoreEntryId: String? = null) {
+        suppressUserSeek = true
+        try {
+            if (restoreEntryId != null) onProgrammaticRestore?.invoke(restoreEntryId)
+            seekTo(index, positionMs)
+            if (restoreEntryId != null) onProgrammaticRestore?.invoke(restoreEntryId)
+        } finally {
+            suppressUserSeek = false
+        }
+    }
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         if (onPlayWhenReadyRequested?.invoke(playWhenReady) == true) return Futures.immediateVoidFuture()
         return super.handleSetPlayWhenReady(playWhenReady)
@@ -49,8 +62,14 @@ internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolve
         val wanted = if (requested(item)) PlaybackRequest.offset(uri(item)) else 0
         if (!refreshing && plan?.mode == "original" && wanted > 0 && engine.currentPosition < wanted) {
             refreshing = true
-            engine.seekTo(wanted)
-            refreshing = false
+            val wasSuppressed = suppressUserSeek
+            suppressUserSeek = true
+            try {
+                engine.seekTo(wanted)
+            } finally {
+                suppressUserSeek = wasSuppressed
+                refreshing = false
+            }
         }
         invalidateState()
     }
@@ -104,7 +123,13 @@ internal class AbsolutePlayer(private val engine: ExoPlayer, private val resolve
         val target = duration(item).takeIf { it > 0 }?.let { position.coerceIn(0, it - 1) } ?: position.coerceAtLeast(0)
         val next = item.buildUpon().setUri(PlaybackRequest.url(current, bitrate, target)).build()
         engine.replaceMediaItem(index, next)
-        engine.seekTo(index, 0)
+        val wasSuppressed = suppressUserSeek
+        suppressUserSeek = true
+        try {
+            engine.seekTo(index, 0)
+        } finally {
+            suppressUserSeek = wasSuppressed
+        }
         if (engine.playbackState == Player.STATE_IDLE || engine.playbackState == Player.STATE_ENDED) engine.prepare()
     }
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {

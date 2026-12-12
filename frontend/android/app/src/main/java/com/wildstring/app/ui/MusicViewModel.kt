@@ -92,6 +92,14 @@ class MusicViewModel @Inject constructor(
         repository = repository,
         scope = viewModelScope,
         podcastProgress = podcastProgress,
+        liveQueueProvider = ::currentCastQueue,
+        onShouldStopAfterTrack = { endedEntryId ->
+            val timer = sleep.state.value
+            val stop = timer.expired(android.os.SystemClock.elapsedRealtime()) ||
+                (timer.entryId != null && timer.entryId == endedEntryId)
+            if (stop) sleep.cancel()
+            stop
+        },
         onPauseLocalPlayback = { pausePlayback() },
     ).also { castSession.coordinator.value = it }
     internal lateinit var bookPlayback: BookPlaybackController
@@ -237,6 +245,7 @@ class MusicViewModel @Inject constructor(
         { owner -> requireOwner(owner) },
         { podcastProgress.positions.value },
         { episodeId -> podcastProgress.prepareNextAutomatically(episodeId) },
+        { cast.state.value.displayedTrack(mutable.value.current)?.podcastEpisodeId },
     )
     val podcastCloud = podcastQueues.state
 
@@ -286,10 +295,10 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch {
             cast.state.mapNotNull { st ->
                 val playback = st.activeState?.takeIf { it.trackId != null }
-                if (st.isCasting && playback != null) playback to st.activeQueue else null
-            }.map { (playback, queue) ->
-                playback.trackId to queue?.reported(playback)
-            }.distinctUntilChanged().collect { (remoteTrackId, queue) ->
+                if (st.isCasting && playback != null) Triple(playback, st.activeQueue, st.lastTransitionAutomatic) else null
+            }.map { (playback, queue, automatic) ->
+                Triple(playback.trackId, queue?.reported(playback), automatic)
+            }.distinctUntilChanged().collect { (remoteTrackId, queue, automatic) ->
                 val c = controller ?: return@collect
                 val live = currentCastQueue()
                 val idx = if (queue != null && live != null && queue.tracks.getOrNull(queue.index)?.id == remoteTrackId) {
@@ -297,11 +306,15 @@ class MusicViewModel @Inject constructor(
                     live.entryIds.getOrNull(index)?.let { id -> queueSnapshot.indexOfFirst { it.entryId == id } }?.takeIf { it >= 0 }
                 } else queueSnapshot.indexOfFirst { it.trackId == remoteTrackId }.takeIf { it >= 0 }
                 if (idx != null && idx != c.currentMediaItemIndex) {
-                    if (sleep.state.value.endsOnTransition(c.currentMediaItem?.mediaId, c.getMediaItemAt(idx).mediaId, true)) {
-                        cast.pauseRemote()
-                        sleep.cancel()
-                    }
-                    c.seekToDefaultPosition(idx)
+                    handleCastSleepTransition(
+                        sleep = sleep,
+                        previousEntryId = c.currentMediaItem?.mediaId,
+                        nextEntryId = c.getMediaItemAt(idx).mediaId,
+                        automatic = automatic,
+                        onPauseRemote = cast::pauseRemote,
+                    )
+                    if (c is com.wildstring.app.playback.AbsolutePlayer) c.seekProgrammatically(idx, 0L)
+                    else c.seekToDefaultPosition(idx)
                     refreshPlayer()
                 }
             }
@@ -809,7 +822,7 @@ class MusicViewModel @Inject constructor(
     fun skipPodcastEpisode(offset: Int, automatic: Boolean = false) = viewModelScope.launch {
         if (offset == 0) return@launch
         if (cast.state.value.isCasting) {
-            cast.step(offset)
+            cast.step(offset, automatic = automatic)
             return@launch
         }
         val owner = repository.session.cacheScope()
@@ -1138,7 +1151,7 @@ class MusicViewModel @Inject constructor(
         controller?.shuffleModeEnabled = saved.mode == "shuffle"
         controller?.repeatMode = when(saved.mode) { "repeat_one" -> Player.REPEAT_MODE_ONE; "repeat_all", "shuffle" -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF }
     }
-    fun play(tracks: List<Track>, index: Int? = null, autoplay: Boolean = true, positionMs: Long? = null, preserveQueue: Boolean = false) {
+    fun play(tracks: List<Track>, index: Int? = null, autoplay: Boolean = true, positionMs: Long? = null, preserveQueue: Boolean = false, explicitPosition: Boolean = true) {
         val batch: List<Track>
         val selected: Int?
         val heart: HeartBatch?
@@ -1162,7 +1175,7 @@ class MusicViewModel @Inject constructor(
                 val items = withContext(Dispatchers.IO) { batch.mediaItems(repository, heart) }
                 if (owner == null || owner != repository.session.cacheScope() || library != repository.selectedLibraryId ||
                     epoch != localPlaybackEpoch || c !== controller) return@launch
-                playPrepared(batch, selected, autoplay, positionMs, preserveQueue, items)
+                playPrepared(batch, selected, autoplay, positionMs, preserveQueue, items, explicitPosition = explicitPosition)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 if (epoch == localPlaybackEpoch && owner == repository.session.cacheScope())
@@ -1171,7 +1184,75 @@ class MusicViewModel @Inject constructor(
         }
     }
 
-    private fun playPrepared(tracks: List<Track>, index: Int?, autoplay: Boolean, positionMs: Long?, preserveQueue: Boolean, preparedItems: List<MediaItem>?, incrementEpoch: Boolean = true): Boolean {
+    private fun applyHandsetQueueItems(
+        c: Player,
+        items: List<MediaItem>,
+        index: Int,
+        startPos: Long,
+        preserveQueue: Boolean,
+        autoplay: Boolean,
+        casting: Boolean,
+        incrementEpoch: Boolean,
+    ): Boolean {
+        if (!preserveQueue && incrementEpoch) queueReplacementGeneration++
+        pendingSeekTargetMs = if (startPos > 0L) startPos else null
+        pendingSeekAtElapsedMs = if (startPos > 0L) android.os.SystemClock.elapsedRealtime() else 0L
+        val previous = (0 until c.mediaItemCount).map { c.getMediaItemAt(it) }
+        val previousIndex = c.currentMediaItemIndex
+        val position = c.currentPosition
+        val previousAutoplay = c.playWhenReady
+        try {
+            if (preserveQueue) {
+                c.pause()
+                c.addMediaItems(0, items)
+                if (c is com.wildstring.app.playback.AbsolutePlayer) c.seekProgrammatically(0, startPos)
+                else c.seekTo(0, startPos)
+                c.prepare()
+                c.playWhenReady = if (casting) false else autoplay
+                refreshPlayer()
+                return true
+            }
+            catalogPlayback = null
+            val batches = items.chunked(100)
+            c.pause()
+            c.setMediaItems(batches.first(), index.coerceIn(batches.first().indices), startPos)
+            batches.drop(1).forEach { c.addMediaItems(it) }
+            if (index >= 100) {
+                val targetIdx = index.coerceIn(items.indices)
+                if (c is com.wildstring.app.playback.AbsolutePlayer) c.seekProgrammatically(targetIdx, startPos)
+                else c.seekTo(targetIdx, startPos)
+            }
+            if (items.first().heartBatch() != null) {
+                c.shuffleModeEnabled = false
+                c.repeatMode = Player.REPEAT_MODE_OFF
+            }
+            c.prepare()
+            c.playWhenReady = if (casting) false else autoplay
+            refreshPlayer()
+            return true
+        } catch (e: Exception) {
+            if (previous.isNotEmpty()) {
+                c.setMediaItems(previous.take(100), 0, 0)
+                previous.drop(100).chunked(100).forEach { c.addMediaItems(it) }
+                c.seekTo(previousIndex, position)
+                c.prepare()
+                c.playWhenReady = previousAutoplay
+            } else c.clearMediaItems()
+            notify(AppLanguage.string(R.string.vm_queue_update_failed))
+            return false
+        }
+    }
+
+    private fun playPrepared(
+        tracks: List<Track>,
+        index: Int?,
+        autoplay: Boolean,
+        positionMs: Long?,
+        preserveQueue: Boolean,
+        preparedItems: List<MediaItem>?,
+        incrementEpoch: Boolean = true,
+        explicitPosition: Boolean = true,
+    ): Boolean {
         val c = controller ?: return false
         if (tracks.isEmpty()) return false
         val selected = index ?: tracks.indexOfFirst { it.isAvailable }.takeIf { it >= 0 } ?: 0
@@ -1200,44 +1281,31 @@ class MusicViewModel @Inject constructor(
                 original.buildUpon().setMediaMetadata(original.mediaMetadata.buildUpon().setExtras(extras).build()).build()
             }
             if (itemIndex == index && track.podcastEpisodeId != null && positionMs != null) {
-                val extras = android.os.Bundle(item.mediaMetadata.extras).apply { putLong("podcast_requested_position", positionMs) }
+                val extras = android.os.Bundle(item.mediaMetadata.extras).apply {
+                    if (explicitPosition) {
+                        putLong("podcast_requested_position", positionMs)
+                    } else {
+                        putLong("podcast_fallback_position", positionMs)
+                        putBoolean("podcast_restored_entry", true)
+                    }
+                }
                 item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
             } else item
         }
-        val previous = (0 until c.mediaItemCount).map { c.getMediaItemAt(it) }
-        if (incrementEpoch) localPlaybackEpoch++
-        if (!preserveQueue && incrementEpoch) queueReplacementGeneration++
-        pendingSeekTargetMs = if (startPos > 0L) startPos else null
-        pendingSeekAtElapsedMs = if (startPos > 0L) android.os.SystemClock.elapsedRealtime() else 0L
-        val previousIndex = c.currentMediaItemIndex; val position = c.currentPosition; val previousAutoplay = c.playWhenReady
-        try {
-            if (preserveQueue) {
-                c.pause()
-                c.addMediaItems(0, items)
-                c.seekTo(0, startPos)
-                c.prepare(); c.playWhenReady = if (casting) false else autoplay; refreshPlayer()
-                if (casting) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId }, requestedMs = positionMs)
-                return true
-            }
-            catalogPlayback = null
-            val batches = items.chunked(100)
-            c.pause()
-            c.setMediaItems(batches.first(), index.coerceIn(batches.first().indices), startPos)
-            batches.drop(1).forEach { c.addMediaItems(it) }
-            if (index >= 100) c.seekTo(index.coerceIn(tracks.indices), startPos)
-            if (items.first().heartBatch() != null) {
-                c.shuffleModeEnabled = false
-                c.repeatMode = Player.REPEAT_MODE_OFF
-            }
-            c.prepare(); c.playWhenReady = if (casting) false else autoplay; refreshPlayer()
-            if (casting) cast.selectQueueItem(tracks, index, startPos, items.map { it.mediaId }, requestedMs = positionMs)
-            return true
-        } catch (e: Exception) {
-            if (previous.isNotEmpty()) { c.setMediaItems(previous.take(100), 0, 0); previous.drop(100).chunked(100).forEach { c.addMediaItems(it) }; c.seekTo(previousIndex, position); c.prepare(); c.playWhenReady = previousAutoplay }
-            else c.clearMediaItems()
-            notify(AppLanguage.string(R.string.vm_queue_update_failed))
-            return false
+        if (casting) {
+            return cast.selectQueueItem(
+                tracks,
+                index,
+                startPos,
+                items.map { it.mediaId },
+                requestedMs = if (explicitPosition) positionMs else null,
+                onCommitted = {
+                    applyHandsetQueueItems(c, items, index, startPos, preserveQueue, autoplay, casting = true, incrementEpoch = incrementEpoch)
+                },
+            )
         }
+        if (incrementEpoch) localPlaybackEpoch++
+        return applyHandsetQueueItems(c, items, index, startPos, preserveQueue, autoplay, casting = false, incrementEpoch = incrementEpoch)
     }
     fun cancelCollectionPlayback() {
         if (collectionPlaybackJob?.isActive == true) {
@@ -1461,7 +1529,7 @@ class MusicViewModel @Inject constructor(
             localPlaybackEpoch++
             refreshPlayer()
         } else {
-            play(queue.tracks, queue.index, autoplay = false, positionMs = positionMs)
+            play(queue.tracks, queue.index, autoplay = false, positionMs = positionMs, explicitPosition = false)
         }
     }
 
@@ -1948,11 +2016,30 @@ internal suspend fun refreshRevertedTrackAssets(
     if (owner == repository.session.cacheScope() && loadedLyricsTrack() in affected) reloadLyrics()
 }
 
+internal fun handleCastSleepTransition(
+    sleep: com.wildstring.app.playback.SleepTimer,
+    previousEntryId: String?,
+    nextEntryId: String?,
+    automatic: Boolean,
+    onPauseRemote: () -> Unit,
+) {
+    if (sleep.state.value.endsOnTransition(previousEntryId, nextEntryId, automatic)) {
+        onPauseRemote()
+        sleep.cancel()
+    } else if (sleep.state.value.entryId == previousEntryId && nextEntryId != previousEntryId && !automatic) {
+        sleep.cancel()
+    }
+}
+
 internal fun restorePausedCastPosition(player: Player, entryId: String, positionMs: Long): Boolean {
     val index = (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == entryId }
         ?: return false
     player.pause()
-    player.seekTo(index, positionMs)
+    if (player is com.wildstring.app.playback.AbsolutePlayer) {
+        player.seekProgrammatically(index, positionMs, restoreEntryId = entryId)
+    } else {
+        player.seekTo(index, positionMs)
+    }
     player.prepare()
     return true
 }

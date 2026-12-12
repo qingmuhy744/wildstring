@@ -301,6 +301,7 @@ class DirectDlnaController(
             if (muted != null) sess.muted = muted
 
             val podcast = sess.queue.getOrNull(sess.currentIndex)?.isPodcast == true
+            val nextIsPodcast = sess.queue.getOrNull(sess.currentIndex + 1)?.isPodcast == true
             when (info.state) {
                 TransportState.PLAYING -> {
                     sess.pausedByController = false
@@ -358,12 +359,13 @@ class DirectDlnaController(
                         directUpdate = sess.toPlaybackState(device)
                     } else {
                         sess.pausedByController = false
-                        if (reportedRel != null) sess.positionMs = if (podcast) maxOf(sess.positionMs, reportedRel) else reportedRel
+                        val effectivePos = maxOf(sess.positionMs, sess.maxPositionMs, reportedRel ?: 0L)
+                        if (reportedRel != null) sess.positionMs = if (podcast || nextIsPodcast) maxOf(sess.positionMs, reportedRel) else reportedRel
                         val nextIdx = sess.currentIndex + 1
                         val duration = sess.durationMs
-                        if (podcast && wasPlaying && duration != null && sess.positionMs > 0L && sess.positionMs + 4_000L >= duration) {
+                        if ((podcast || nextIsPodcast) && wasPlaying && duration != null && effectivePos > 0L && effectivePos + 4_000L >= duration) {
                             directUpdate = endPodcast(sess, device)
-                        } else if (!podcast && wasPlaying && nextIdx < sess.queue.size) {
+                        } else if (!podcast && !nextIsPodcast && wasPlaying && nextIdx < sess.queue.size) {
                             advanceIndex = nextIdx
                         } else {
                             sess.state = "stopped"
@@ -379,7 +381,7 @@ class DirectDlnaController(
 
         val index = advanceIndex ?: return@withContext directUpdate
         poll.session.command(poll) {
-            if (queue[currentIndex].isPodcast) {
+            if (queue[currentIndex].isPodcast || queue.getOrNull(index)?.isPodcast == true) {
                 soap.stop(device.avTransportControlUrl)
                 return@command mutex.withLock {
                     if (supersededGeneration != poll.supersededGeneration) null else endPodcast(this, device)
@@ -433,7 +435,7 @@ class DirectDlnaController(
             }
             var preloadedNext: LeasedTrack? = null
             val skipNext = isNextUriUnsupported(device.normalizedId)
-            val nextTrack = if (!track.isPodcast && !skipNext) queue.getOrNull(index + 1) else null
+            val nextTrack = if (!track.isPodcast && !skipNext) queue.getOrNull(index + 1)?.takeUnless { it.isPodcast } else null
             if (nextTrack != null) {
                 if (superseded()) return null
                 val (nextToken, nextMeta) = stageTrack(nextTrack, device, lanIp, sourceFactory)
