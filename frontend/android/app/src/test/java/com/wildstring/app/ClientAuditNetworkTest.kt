@@ -184,7 +184,8 @@ class ClientAuditNetworkTest {
             report("playing", 10_000), active.copy(activeState = playing.copy(state = "stopped", stopReason = "ended")),
             CastUiState(),
         ).castPodcastCheckpoints().toList()
-        assertEquals(listOf("progress", "pause", "seek", "stop", "progress", "stop", "progress", "ended"), checkpoints.map { it.event })
+        assertEquals(listOf("progress", "pause", "seek", "progress", "progress", "progress", "progress", "ended"), checkpoints.map { it.event })
+        assertEquals(listOf(false, true, true, true, false, true, false, true), checkpoints.map { it.force })
         assertEquals(listOf(4_000L, 5_000L, 7_000L, 7_000L, 9_000L, 12_000L, 10_000L, 12_000L), checkpoints.map { it.positionMs })
         assertTrue(checkpoints.all { it.episodeId == "short" && it.durationMs == 12_000L })
     }

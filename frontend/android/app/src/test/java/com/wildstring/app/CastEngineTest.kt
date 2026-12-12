@@ -692,6 +692,29 @@ class CastEngineTest {
         }
     }
 
+    @Test fun musicBeforePodcastStopsAtBoundaryWithoutPreloadOrAutoAdvance() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            for (state in listOf("PLAYING", "STOPPED", "NO_MEDIA_PRESENT")) {
+                renderer.play("music_m", "podcast_ep_two", positionMs = 27_000L)
+                renderer.transportState = state
+                renderer.elapsed = "0:00:00"
+                val end = checkNotNull(renderer.controller.pollOnce(renderer.device))
+                assertEquals("stopped", end.state)
+                assertEquals("ended", end.stopReason)
+                assertEquals("music_m", end.trackId)
+                assertEquals(30_000L, end.positionMs)
+                assertNull(end.queueIndex)
+                assertTrue(renderer.nextUrls.isEmpty())
+                assertFalse(renderer.staged.contains("podcast_ep_two"))
+            }
+            renderer.play("music_m", "podcast_ep_two", positionMs = 11_000L)
+            renderer.transportState = "STOPPED"
+            val stopped = checkNotNull(renderer.controller.pollOnce(renderer.device))
+            assertNull(stopped.stopReason)
+        }
+    }
+
     private class DelayedRenderer : Dispatcher(), AutoCloseable {
         private val server = MockWebServer().also { it.dispatcher = this }
         private val client = createDirectDlnaHttpClient()

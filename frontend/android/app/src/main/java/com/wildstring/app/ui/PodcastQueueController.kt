@@ -108,6 +108,7 @@ class PodcastQueueController(
     private val requireOwner: (String?) -> Unit,
     private val positions: () -> Map<String, EpisodeProgress>,
     private val beforeAutomatic: (episodeId: String) -> Unit = {},
+    private val activeEpisodeId: () -> String? = { null },
 ) {
     private val mutex = Mutex()
     private val work = PodcastQueueWork(scope, repository.session::cacheScope)
@@ -170,8 +171,11 @@ class PodcastQueueController(
     fun reorderPending(rows: List<PodcastQueueRow>) = work.launch {
         val items = rows.map { PodcastQueueItem(episodeId = it.episodeId, origin = "manual", addedAt = it.addedAt) }
         mutable.update { it.copy(queue = items, queueRows = rows.map { row -> row.copy(origin = "manual") }) }
-        val saved = mutex.withLock { pushOrKeep(items) }
-        if (saved && followsQueue()) syncQueuePlayer(items)
+        mutex.withLock {
+            snapshot = snapshot.copy(items = items)
+            pushOrKeep(items)
+        }
+        if (followsQueue()) syncQueuePlayer(items)
     }
 
     fun removeQueued(episodeId: String) = work.launch {
@@ -702,8 +706,48 @@ class PodcastQueueController(
         val index = tracks.indexOfFirst { podcastEpisodeId(it.id) == current }
         val c = player() ?: return
         if (index < 0) return
+        val currentIndex = c.currentMediaItemIndex
+        val currentItem = if (currentIndex in 0 until c.mediaItemCount) c.getMediaItemAt(currentIndex) else null
+        val currentLoadedId = podcastEpisodeId(currentItem?.mediaMetadata?.extras?.getString("track_id"))
+        if (currentItem != null && currentLoadedId == current) {
+            work.check()
+            val owner = repository.session.cacheScope()
+            val beforeTracks = tracks.subList(0, index)
+            val afterTracks = tracks.subList(index + 1, tracks.size)
+            val (beforeItems, afterItems) = withContext(Dispatchers.Default) {
+                fun tagQueue(list: List<MediaItem>): List<MediaItem> = list.map { item ->
+                    val extras = android.os.Bundle(item.mediaMetadata.extras).apply { putBoolean("podcast_queue_context", true) }
+                    item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
+                }
+                tagQueue(beforeTracks.mediaItems(repository)) to tagQueue(afterTracks.mediaItems(repository))
+            }
+            val livePlayer = player() ?: return
+            work.check()
+            requireOwner(owner)
+            val liveIndex = livePlayer.currentMediaItemIndex
+            if (liveIndex !in 0 until livePlayer.mediaItemCount ||
+                livePlayer.getMediaItemAt(liveIndex).mediaId != currentItem.mediaId) return
+            tracks.forEach { repository.rememberPlaybackTrack(it) }
+            prepareAdvance()
+            if (liveIndex + 1 < livePlayer.mediaItemCount) {
+                livePlayer.removeMediaItems(liveIndex + 1, livePlayer.mediaItemCount)
+            }
+            if (liveIndex > 0) {
+                livePlayer.removeMediaItems(0, liveIndex)
+            }
+            if (beforeItems.isNotEmpty()) {
+                beforeItems.chunked(100).fold(0) { offset, chunk ->
+                    livePlayer.addMediaItems(offset, chunk)
+                    offset + chunk.size
+                }
+            }
+            if (afterItems.isNotEmpty()) {
+                afterItems.chunked(100).forEach { chunk -> livePlayer.addMediaItems(chunk) }
+            }
+            return
+        }
         prepareAdvance()
-        play(tracks, index, c.currentPosition.coerceAtLeast(0), c.playWhenReady)
+        play(tracks, index, null, c.playWhenReady)
     }
 
     private fun removePlayedMediaItem(episodeId: String) {
@@ -715,7 +759,8 @@ class PodcastQueueController(
     }
 
     private fun playingEpisodeId(): String? =
-        podcastEpisodeId(player()?.currentMediaItem?.mediaMetadata?.extras?.getString("track_id"))
+        activeEpisodeId()?.takeIf { it.isNotBlank() }
+            ?: podcastEpisodeId(player()?.currentMediaItem?.mediaMetadata?.extras?.getString("track_id"))
 
     private companion object {
         val SHOW_ACTIONS = setOf("queue_last", "queue_next", "ignore")
