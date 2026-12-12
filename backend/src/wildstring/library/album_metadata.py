@@ -86,10 +86,16 @@ def save(connection, library_id, album_id, description, expected_version=None):
 
 
 def transfer(connection, library_id, old_album_id, new_album_id):
-    if old_album_id == new_album_id or available(connection, library_id, old_album_id):
+    if (
+        old_album_id == new_album_id
+        or available(connection, library_id, old_album_id)
+        or not available(connection, library_id, new_album_id)
+    ):
         return False
     source = read(connection, library_id, old_album_id)
-    if not source["version"] or not available(connection, library_id, new_album_id):
+    if not source["description"]:
+        # Advance even an untouched v0 watermark so stale v0 drafts cannot apply after re-creation.
+        _upsert(connection, library_id, old_album_id, "", source["version"] + 1)
         return False
     target = read(connection, library_id, new_album_id)
     if target["description"]:
@@ -123,4 +129,8 @@ def finish_moves(connection, library_id, origins):
             new = next(iter(destinations))
             if transfer(connection, library_id, old, new):
                 moved.add(new)
+        elif not available(connection, library_id, old):
+            source = read(connection, library_id, old)
+            if not source["description"]:
+                _upsert(connection, library_id, old, "", source["version"] + 1)
     return moved

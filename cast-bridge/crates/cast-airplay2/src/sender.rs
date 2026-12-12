@@ -523,18 +523,21 @@ impl AirPlaySender for NativeAirPlaySender {
         Box::pin(async move {
             let guard = self.sessions.lock().await;
             let sess = guard.get(&device_id)?;
+            let error = sess.pipeline.error();
             Some(AirPlayPlaybackStatus {
-                state: if sess.pipeline.is_paused() {
+                state: if error.is_some() {
+                    PlaybackState::Error
+                } else if sess.pipeline.is_paused() {
                     PlaybackState::Paused
                 } else {
                     sess.state
                 },
                 position_ms: sess.pipeline.position_ms(),
                 duration_ms: sess.pipeline.duration_ms().or(sess.metadata.duration_ms),
-                eof_reached: sess.pipeline.eof_reached(),
+                eof_reached: error.is_none() && sess.pipeline.eof_reached(),
                 packets_sent: sess.pipeline.packets_sent(),
                 max_encode_us: sess.pipeline.max_encode_us(),
-                error: None,
+                error,
             })
         })
     }

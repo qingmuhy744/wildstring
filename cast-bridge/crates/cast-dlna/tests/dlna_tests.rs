@@ -2081,3 +2081,289 @@ async fn delayed_auto_advance_cannot_overwrite_or_revoke_manual_playback() {
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn backward_seek_resets_end_watermark_before_stop() {
+    for terminal in ["STOPPED", "NO_MEDIA_PRESENT"] {
+        let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let (controller, _proxy, ids) = fixture_controller(
+            &cache,
+            std::slice::from_ref(&speaker),
+            HashMap::from([("ep", Bytes::from_static(b"episode"))]),
+        )
+        .await;
+        let tracks = vec![QueueTrack {
+            track_id: "podcast_ep_ep".into(),
+            title: "Episode".into(),
+            artist: "Show".into(),
+            album: "Show".into(),
+            duration_ms: Some(1_800_000),
+            mime_type: None,
+            cover_url: None,
+        }];
+        fixture_command(
+            &controller,
+            &ids[0],
+            CommandAction::PlayQueue {
+                tracks,
+                start_index: 0,
+                position_ms: None,
+            },
+        )
+        .await;
+        {
+            let mut state = speaker.lock().unwrap();
+            state.rel_time = "0:29:59".into();
+            state.track_duration = Some("0:30:00".into());
+        }
+        controller.poll_states().await;
+
+        // External seek backward from 1799s to 600s while playing, then speaker stops at 0:00:00.
+        speaker.lock().unwrap().rel_time = "0:10:00".into();
+        let playing = controller.poll_states().await;
+        assert!(matches!(
+            playing.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Playing,
+                position_ms: 600_000,
+                stop_reason: None,
+                ..
+            }]
+        ));
+
+        {
+            let mut state = speaker.lock().unwrap();
+            state.transport_state = terminal.into();
+            state.rel_time = "0:00:00".into();
+        }
+        let stopped = controller.poll_states().await;
+        assert!(matches!(
+            stopped.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Stopped,
+                stop_reason: None,
+                position_ms: 600_000,
+                ..
+            }]
+        ));
+    }
+
+    // Seeking backward from 1799s to 600s and stopping between polls also avoids false ended.
+    {
+        let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let (controller, _proxy, ids) = fixture_controller(
+            &cache,
+            std::slice::from_ref(&speaker),
+            HashMap::from([("ep", Bytes::from_static(b"episode"))]),
+        )
+        .await;
+        fixture_command(
+            &controller,
+            &ids[0],
+            CommandAction::PlayQueue {
+                tracks: vec![QueueTrack {
+                    track_id: "podcast_ep_ep".into(),
+                    title: "Episode".into(),
+                    artist: "Show".into(),
+                    album: "Show".into(),
+                    duration_ms: Some(1_800_000),
+                    mime_type: None,
+                    cover_url: None,
+                }],
+                start_index: 0,
+                position_ms: None,
+            },
+        )
+        .await;
+        {
+            let mut state = speaker.lock().unwrap();
+            state.rel_time = "0:29:59".into();
+            state.track_duration = Some("0:30:00".into());
+        }
+        controller.poll_states().await;
+
+        {
+            let mut state = speaker.lock().unwrap();
+            state.transport_state = "STOPPED".into();
+            state.rel_time = "0:10:00".into();
+        }
+        let stopped = controller.poll_states().await;
+        assert!(matches!(
+            stopped.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Stopped,
+                stop_reason: None,
+                position_ms: 600_000,
+                ..
+            }]
+        ));
+    }
+
+    // Seeking backward to 600s then 1s while playing must not trigger wrapped_eof.
+    {
+        let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let (controller, _proxy, ids) = fixture_controller(
+            &cache,
+            std::slice::from_ref(&speaker),
+            HashMap::from([("ep", Bytes::from_static(b"episode"))]),
+        )
+        .await;
+        fixture_command(
+            &controller,
+            &ids[0],
+            CommandAction::PlayQueue {
+                tracks: vec![QueueTrack {
+                    track_id: "podcast_ep_ep".into(),
+                    title: "Episode".into(),
+                    artist: "Show".into(),
+                    album: "Show".into(),
+                    duration_ms: Some(1_800_000),
+                    mime_type: None,
+                    cover_url: None,
+                }],
+                start_index: 0,
+                position_ms: None,
+            },
+        )
+        .await;
+        {
+            let mut state = speaker.lock().unwrap();
+            state.rel_time = "0:29:59".into();
+            state.track_duration = Some("0:30:00".into());
+        }
+        controller.poll_states().await;
+        speaker.lock().unwrap().rel_time = "0:10:00".into();
+        controller.poll_states().await;
+        speaker.lock().unwrap().rel_time = "0:00:01".into();
+        let near_start = controller.poll_states().await;
+        assert!(matches!(
+            near_start.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Playing,
+                position_ms: 1_000,
+                stop_reason: None,
+                ..
+            }]
+        ));
+    }
+
+    // Natural end without backward seek (1798s -> STOPPED at 0s) still reports ended.
+    {
+        let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let (controller, _proxy, ids) = fixture_controller(
+            &cache,
+            std::slice::from_ref(&speaker),
+            HashMap::from([("ep", Bytes::from_static(b"episode"))]),
+        )
+        .await;
+        fixture_command(
+            &controller,
+            &ids[0],
+            CommandAction::PlayQueue {
+                tracks: vec![QueueTrack {
+                    track_id: "podcast_ep_ep".into(),
+                    title: "Episode".into(),
+                    artist: "Show".into(),
+                    album: "Show".into(),
+                    duration_ms: Some(1_800_000),
+                    mime_type: None,
+                    cover_url: None,
+                }],
+                start_index: 0,
+                position_ms: None,
+            },
+        )
+        .await;
+        {
+            let mut state = speaker.lock().unwrap();
+            state.rel_time = "0:29:58".into();
+            state.track_duration = Some("0:30:00".into());
+        }
+        controller.poll_states().await;
+        {
+            let mut state = speaker.lock().unwrap();
+            state.transport_state = "STOPPED".into();
+            state.rel_time = "0:00:00".into();
+        }
+        let stopped = controller.poll_states().await;
+        assert!(matches!(
+            stopped.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Stopped,
+                stop_reason: Some(ref reason),
+                position_ms: 1_800_000,
+                ..
+            }] if reason == "ended"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn mixed_music_to_podcast_queue_stops_for_client_without_preload_or_auto_advance() {
+    for end_mode in ["STOPPED", "LOOP_PLAYING"] {
+        let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let (controller, proxy, ids) = fixture_controller(
+            &cache,
+            std::slice::from_ref(&speaker),
+            HashMap::from([
+                ("m1", Bytes::from_static(b"music")),
+                ("ep1", Bytes::from_static(b"podcast")),
+            ]),
+        )
+        .await;
+        fixture_command(
+            &controller,
+            &ids[0],
+            play_fixture_tracks(&["m1", "podcast_ep_ep1"]),
+        )
+        .await;
+        assert_eq!(proxy.active_sessions(), 1);
+        {
+            let state = speaker.lock().unwrap();
+            assert!(state.next_uri.is_empty());
+            assert!(state
+                .calls
+                .iter()
+                .all(|(action, _)| action != "SetNextAVTransportURI"));
+        }
+
+        {
+            let mut state = speaker.lock().unwrap();
+            state.rel_time = "0:00:14".into();
+            state.track_duration = Some("0:00:15".into());
+        }
+        controller.poll_states().await;
+
+        {
+            let mut state = speaker.lock().unwrap();
+            if end_mode == "STOPPED" {
+                state.transport_state = "STOPPED".into();
+                state.rel_time = "0:00:00".into();
+            } else {
+                state.transport_state = "PLAYING".into();
+                state.rel_time = "0:00:00".into();
+                state.track_duration = Some("0:00:00".into());
+            }
+        }
+        let updates = controller.poll_states().await;
+        assert!(matches!(
+            updates.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Stopped,
+                track_id: Some(ref id),
+                queue_index: None,
+                position_ms: 15_000,
+                stop_reason: Some(ref reason),
+                ..
+            }] if id == "m1" && reason == "ended"
+        ));
+        assert_eq!(proxy.active_sessions(), 0);
+        assert!(cache.get("dlna:track:podcast_ep_ep1").is_none());
+        assert!(controller.poll_states().await.is_empty());
+    }
+}

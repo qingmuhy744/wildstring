@@ -35,7 +35,7 @@
 - AirPlay 2 命令在同一预算内完成，含音频下载与 RTSP/PTP 握手，超时返回 `airplay_command_timeout`。收到 Stop 时，Bridge 取消该音箱当前及先前排队的启动和定位重建，取消的命令返回 `airplay_start_cancelled`。
 - 中途取消或传输失败的 AirPlay RTSP 交换会关闭该连接。重新播放或定位时重新建立 RTSP 会话。
 - 配对后的 `OPTIONS *`、`RECORD`、初始 `FLUSH` 或初始音量设置遇到传输或解析错误时，启动返回失败，Bridge 不安装播放会话或发布 `playing`。`RECORD` 等待超过 2 秒返回 `RTSP protocol error: RECORD timed out`。收到完整的非 200 响应时允许继续启动。
-- DLNA 启动超时返回 `dlna_start_timeout`，其他命令超时返回 `dlna_command_timeout`。渲染器确认 Play 时，Bridge 提交当前播放会话和流租约。初始 Seek 使用命令的剩余预算。Seek 超时或失败时，播放与流租约继续有效，Bridge 发出 `playing` 状态并返回失败 ACK `dlna_initial_seek_timeout` 或 `dlna_initial_seek_failed`，状态的 `error` 使用同一值。当前播放音乐时，Bridge 异步预载后继条目。
+- DLNA 启动超时返回 `dlna_start_timeout`，其他命令超时返回 `dlna_command_timeout`。渲染器确认 Play 时，Bridge 提交当前播放会话和流租约。初始 Seek 使用命令的剩余预算。Seek 超时或失败时，播放与流租约继续有效，Bridge 发出 `playing` 状态并返回失败 ACK `dlna_initial_seek_timeout` 或 `dlna_initial_seek_failed`，状态的 `error` 使用同一值。当前条目与下一条目均为音乐时，Bridge 异步预载后继条目。
 - DLNA 初始 Seek 成功时，Bridge 丢弃定位前采集、尚未提交的轮询结果。Bridge 按状态快照的生成顺序合并每台设备的待发报告，迟到的旧快照不会覆盖已发布的新状态。
 
 ### DLNA 发现与恢复
@@ -46,8 +46,8 @@
 
 ### 自然结束与播客续播
 
-- 当前条目为 `podcast_ep_` 前缀的单集时，DLNA 和 AirPlay 2 都不预载或自动切到后继条目。单集结束后停在当前 `track_id`，释放流租约，等待控制端显式命令。当前条目为音乐时，沿用原有预载和自动切歌行为。
-- 自然结束并停播时，`playback_state_update` 携带 `state="stopped"`、`stop_reason="ended"`，省略 `queue_index`。保留结束位置，已知有效时长时取 `duration_ms`，否则保留实际到达的位置。AirPlay 2 以音源 EOF 为准。DLNA 识别接近末尾后循环回零，或从播放转为 STOPPED／NO_MEDIA_PRESENT 且最近位置已到已知时长的最后 4 秒。中途停止、无法确认结束或手动 Stop 时省略 `stop_reason`。
+- 当前条目或队列下一条目为 `podcast_ep_` 前缀的单集（含 `Music -> Podcast` 混排边界）时，DLNA 和 AirPlay 2 都不预载或自动切到后继条目。当前条目自然结束后停在当前 `track_id`，以 `stop_reason="ended"` 通知控制端并释放流租约，由控制端读取最新播客书签后显式下发 `play_queue` 等命令。相邻两条均为音乐（`Music -> Music`）时，沿用原有预载和自动切歌行为。
+- 自然结束并停播时，`playback_state_update` 携带 `state="stopped"`、`stop_reason="ended"`，省略 `queue_index`。保留结束位置，已知有效时长时取 `duration_ms`，否则保留实际到达的位置。AirPlay 2 以解码器正常到达音源末尾 EOF 为准；发生不可恢复的解码或 I/O 异常时按 `state="error"` 上报，不补齐完整时长且省略 `stop_reason`。DLNA 识别接近末尾后循环回零，或从播放转为 STOPPED／NO_MEDIA_PRESENT 且最近有效位置已到已知时长的最后 4 秒；观测到明显回拖时重置结尾水位，不沿用历史最大位置误判自然结束。中途停止、无法确认结束或手动 Stop 时省略 `stop_reason`。
 - Hub 在 REST 快照和 `cast.state` 中仅为 `stopped` 转发 `stop_reason="ended"`，字段缺失、为空、未知或状态不匹配时返回 `null`。控制端仅对匹配当前单集会话的自然结束提交 `ended`，按[单集进度契约](podcast-progress.md)取得本次完成确认后才可移除待播、读取下一集书签并显式发令。失权、未确认或旧节点缺少结束原因时不得推定完成。
 
 ## 账号事件流

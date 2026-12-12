@@ -1025,6 +1025,7 @@ async fn run_airplay_matrix(
         let mut packets_sent = 0u64;
         let mut max_encode_us = 0u64;
         let mut eof_reached = false;
+        let mut stream_error = None;
         let mut observed_states = vec!["Playing".to_string()];
 
         loop {
@@ -1043,6 +1044,10 @@ async fn run_airplay_matrix(
                 if observed_states.last().is_none_or(|prev| prev != &state_str) {
                     observed_states.push(state_str);
                 }
+                if let Some(err) = st.error {
+                    stream_error = Some(err);
+                    break;
+                }
                 if st.eof_reached {
                     eof_reached = true;
                     // Allow receiver ALAC jitter buffer to drain trailing frames.
@@ -1060,7 +1065,7 @@ async fn run_airplay_matrix(
             mime: track.item.mime.clone(),
             size_bytes: track.size_bytes,
             sha256: track.sha256.clone(),
-            ok: packets_sent > 0,
+            ok: packets_sent > 0 && stream_error.is_none(),
             elapsed_ms: start.elapsed().as_millis() as u64,
             max_position_ms: Some(max_position_ms),
             duration_ms,
@@ -1068,7 +1073,7 @@ async fn run_airplay_matrix(
             max_encode_us: Some(max_encode_us),
             eof_reached: Some(eof_reached),
             observed_states,
-            error: None,
+            error: stream_error,
         });
         tokio::time::sleep(Duration::from_millis(450)).await;
     }

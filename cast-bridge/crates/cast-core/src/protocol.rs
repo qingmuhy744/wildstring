@@ -87,7 +87,10 @@ impl QueueTrack {
 
     /// Podcast completion and the next starting position belong to the client.
     pub fn automatic_next(queue: &[Self], current: usize) -> Option<usize> {
-        (!queue.get(current)?.is_podcast() && current + 1 < queue.len()).then_some(current + 1)
+        let current_track = queue.get(current)?;
+        let next_index = current + 1;
+        let next_track = queue.get(next_index)?;
+        (!current_track.is_podcast() && !next_track.is_podcast()).then_some(next_index)
     }
 }
 

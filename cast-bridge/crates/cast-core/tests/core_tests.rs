@@ -1005,3 +1005,28 @@ fn podcast_urls_accept_only_server_media_paths() {
         );
     }
 }
+
+#[test]
+fn automatic_next_stops_at_podcast_boundaries_and_advances_between_music() {
+    let item = |id: &str| QueueTrack {
+        track_id: id.into(),
+        title: id.into(),
+        artist: String::new(),
+        album: String::new(),
+        duration_ms: None,
+        mime_type: None,
+        cover_url: None,
+    };
+    let music_to_music = [item("m1"), item("m2")];
+    assert_eq!(QueueTrack::automatic_next(&music_to_music, 0), Some(1));
+    assert_eq!(QueueTrack::automatic_next(&music_to_music, 1), None);
+
+    let music_to_podcast = [item("m1"), item("podcast_ep_1")];
+    assert_eq!(QueueTrack::automatic_next(&music_to_podcast, 0), None);
+
+    let podcast_to_music = [item("podcast_ep_1"), item("m1")];
+    assert_eq!(QueueTrack::automatic_next(&podcast_to_music, 0), None);
+
+    let podcast_to_podcast = [item("podcast_ep_1"), item("podcast_ep_2")];
+    assert_eq!(QueueTrack::automatic_next(&podcast_to_podcast, 0), None);
+}

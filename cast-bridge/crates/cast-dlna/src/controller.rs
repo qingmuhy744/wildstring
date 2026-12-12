@@ -16,6 +16,7 @@ use crate::soap::{DlnaClient, TransportState};
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(9);
 const DISCOVERY_MISS_LIMIT: u8 = 3;
 const END_TOLERANCE_MS: u64 = 4_000;
+const BACKWARD_SEEK_TOLERANCE_MS: u64 = 2_000;
 
 struct TrackSession {
     proxy: Arc<LanProxy>,
@@ -79,6 +80,16 @@ impl DevicePlaybackSession {
             self.preload_attempted = false;
             self.position_ms = 0;
             self.max_position_ms = 0;
+        }
+    }
+
+    fn record_reported_position(&mut self, rel: u64) {
+        self.position_ms = rel;
+        if rel.saturating_add(BACKWARD_SEEK_TOLERANCE_MS) < self.max_position_ms {
+            // Reset high watermark on backward seek so later stops do not report false EOF.
+            self.max_position_ms = rel;
+        } else {
+            self.max_position_ms = self.max_position_ms.max(rel);
         }
     }
 
@@ -838,6 +849,7 @@ impl DlnaPlaybackController {
                             sess.preload_attempted = false;
                             promoted_preload = true;
                             sess.duration_ms = sess.queue.get(next_idx).and_then(|t| t.duration_ms);
+                            sess.position_ms = 0;
                             sess.max_position_ms = 0;
                         }
 
@@ -866,8 +878,7 @@ impl DlnaPlaybackController {
                                         stop_looped_end = true;
                                     }
                                 } else {
-                                    sess.position_ms = rel;
-                                    sess.max_position_ms = sess.max_position_ms.max(rel);
+                                    sess.record_reported_position(rel);
                                     updates.push(sess.state_message(&device_id, None));
                                 }
                             } else {
@@ -875,22 +886,25 @@ impl DlnaPlaybackController {
                             }
                         } else {
                             if let Some(rel) = reported_rel {
-                                sess.position_ms = rel;
-                                sess.max_position_ms = sess.max_position_ms.max(rel);
+                                sess.record_reported_position(rel);
                             }
                             updates.push(sess.state_message(&device_id, None));
                         }
                     }
                     TransportState::PausedPlayback => {
                         if let Some(rel) = reported_rel {
-                            sess.position_ms = rel;
+                            sess.record_reported_position(rel);
                         }
                         sess.state = PlaybackState::Paused;
                         updates.push(sess.state_message(&device_id, None));
                     }
                     TransportState::Transitioning => {
                         if let Some(rel) = reported_rel {
-                            sess.position_ms = rel;
+                            if rel > 0 {
+                                sess.record_reported_position(rel);
+                            } else {
+                                sess.position_ms = 0;
+                            }
                         }
                         sess.state = PlaybackState::Buffering;
                         updates.push(sess.state_message(&device_id, None));
@@ -898,14 +912,14 @@ impl DlnaPlaybackController {
                     TransportState::Stopped | TransportState::NoMediaPresent => {
                         if sess.paused_by_controller {
                             if let Some(rel) = reported_rel.filter(|&r| r > 0) {
-                                sess.position_ms = rel;
+                                sess.record_reported_position(rel);
                             }
                             sess.state = PlaybackState::Paused;
                             updates.push(sess.state_message(&device_id, None));
                         } else {
                             sess.paused_by_controller = false;
                             if let Some(rel) = reported_rel.filter(|&r| r > 0) {
-                                sess.position_ms = rel;
+                                sess.record_reported_position(rel);
                             }
                             if let Some(next_idx) =
                                 QueueTrack::automatic_next(&sess.queue, sess.current_index)
@@ -914,8 +928,8 @@ impl DlnaPlaybackController {
                                 advance_queue = Some((sess.queue.clone(), next_idx));
                             } else {
                                 // STOPPED can also mean a button on the speaker or a lost stream.
-                                // Only confirm EOF when playback actually approached the end.
-                                let reached = sess.position_ms.max(sess.max_position_ms);
+                                // Only confirm EOF when the recent valid position approached the end.
+                                let reached = sess.position_ms;
                                 let ended = was_playing
                                     && reached > 0
                                     && sess.duration_ms.is_some_and(|duration| {
