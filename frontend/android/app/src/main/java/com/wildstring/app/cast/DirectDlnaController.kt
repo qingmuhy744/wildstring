@@ -20,7 +20,10 @@ class DirectDlnaController(
     private data class PreloadedTrack(val index: Int, val streamUrl: String)
 
     private data class DeviceSession(
-        var generation: Long = 0L,
+        val commandMutex: Mutex = Mutex(),
+        var supersededGeneration: Long = 0L,
+        var pollGeneration: Long = 0L,
+        var queueSource: TrackSourceFactory? = null,
         var commandPending: Boolean = false,
         var queue: List<Track> = emptyList(),
         var currentIndex: Int = 0,
@@ -56,10 +59,17 @@ class DirectDlnaController(
         }
     }
 
+    private class Poll(val session: DeviceSession) {
+        val supersededGeneration = session.supersededGeneration
+        private val pollGeneration = session.pollGeneration
+
+        fun isCurrent() = session.pollGeneration == pollGeneration &&
+            session.supersededGeneration == supersededGeneration && session.canPoll
+    }
+
     private val mutex = Mutex()
     private val sessions = LinkedHashMap<String, DeviceSession>()
     private val nextUriUnsupported = HashSet<String>()
-    private var lastSourceFactory: TrackSourceFactory? = null
 
     suspend fun playQueue(
         device: DlnaDevice,
@@ -67,79 +77,86 @@ class DirectDlnaController(
         startIndex: Int,
         positionMs: Long = 0L,
         sourceFactory: TrackSourceFactory,
-    ): CastPlaybackState = withContext(Dispatchers.IO) {
-        if (tracks.isEmpty()) throw IllegalArgumentException("Queue must contain at least one track")
-        val clamped = startIndex.coerceIn(0, tracks.lastIndex)
-        lastSourceFactory = sourceFactory
-        checkNotNull(loadAndPlay(device, tracks, clamped, positionMs, sourceFactory))
+    ): CastPlaybackState {
+        require(tracks.isNotEmpty()) { "Queue must contain at least one track" }
+        val index = startIndex.coerceIn(0, tracks.lastIndex)
+        val target = positionMs.coerceAtLeast(0L)
+        return userCommand(device, replacesPlayback = true) { generation ->
+            loadAndPlay(device, tracks, index, target, sourceFactory, generation)
+        }
     }
 
-    suspend fun pause(device: DlnaDevice): CastPlaybackState = withContext(Dispatchers.IO) {
-        checkNotNull(transportCommand(device, send = { soap.pause(device.avTransportControlUrl) }) {
+    suspend fun pause(device: DlnaDevice): CastPlaybackState = userCommand(device) {
+        soap.pause(device.avTransportControlUrl)
+        mutex.withLock {
             // XiaoAi speakers can report STOPPED after Pause.
             pausedByController = true
             state = "paused"
             lastTransport = TransportState.PAUSED_PLAYBACK
-        })
+            toPlaybackState(device)
+        }
     }
 
-    suspend fun resume(device: DlnaDevice): CastPlaybackState = withContext(Dispatchers.IO) {
-        checkNotNull(transportCommand(device, send = { soap.play(device.avTransportControlUrl) }) {
+    suspend fun resume(device: DlnaDevice): CastPlaybackState = userCommand(device) {
+        soap.play(device.avTransportControlUrl)
+        mutex.withLock {
             pausedByController = false
             state = "playing"
             lastTransport = TransportState.PLAYING
-        })
+            toPlaybackState(device)
+        }
     }
 
-    suspend fun seek(device: DlnaDevice, positionMs: Long): CastPlaybackState = withContext(Dispatchers.IO) {
+    suspend fun seek(device: DlnaDevice, positionMs: Long): CastPlaybackState {
         val target = positionMs.coerceAtLeast(0L)
-        checkNotNull(transportCommand(device, send = { soap.seekRelTime(device.avTransportControlUrl, target) }) {
-            this.positionMs = target
-            maxPositionMs = target
-        })
+        return userCommand(device) {
+            soap.seekRelTime(device.avTransportControlUrl, target)
+            mutex.withLock {
+                if (state != "stopped") {
+                    this.positionMs = target
+                    maxPositionMs = target
+                }
+                toPlaybackState(device)
+            }
+        }
     }
 
-    suspend fun next(device: DlnaDevice, sourceFactory: TrackSourceFactory? = lastSourceFactory): CastPlaybackState =
-        withContext(Dispatchers.IO) {
-            val factory = sourceFactory ?: throw IOException("No track source configured")
-            val (queue, nextIndex) = mutex.withLock {
-                val sess = sessions[device.normalizedId] ?: throw IOException("No active DLNA queue")
-                val candidate = sess.currentIndex + 1
-                if (candidate >= sess.queue.size) throw IOException("Already at end of queue")
-                sess.queue to candidate
-            }
-            checkNotNull(loadAndPlay(device, queue, nextIndex, 0L, factory))
+    suspend fun next(device: DlnaDevice, sourceFactory: TrackSourceFactory? = null): CastPlaybackState =
+        userCommand(device, replacesPlayback = true) { generation ->
+            val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
+            val nextIndex = currentIndex + 1
+            if (nextIndex >= queue.size) throw IOException("Already at end of queue")
+            loadAndPlay(device, queue, nextIndex, 0L, factory, generation)
         }
 
-    suspend fun previous(device: DlnaDevice, sourceFactory: TrackSourceFactory? = lastSourceFactory): CastPlaybackState =
-        withContext(Dispatchers.IO) {
-            val factory = sourceFactory ?: throw IOException("No track source configured")
-            val (queue, prevIndex) = mutex.withLock {
-                val sess = sessions[device.normalizedId] ?: throw IOException("No active DLNA queue")
-                if (sess.currentIndex <= 0) throw IOException("Already at start of queue")
-                sess.queue to (sess.currentIndex - 1)
-            }
-            checkNotNull(loadAndPlay(device, queue, prevIndex, 0L, factory))
+    suspend fun previous(device: DlnaDevice, sourceFactory: TrackSourceFactory? = null): CastPlaybackState =
+        userCommand(device, replacesPlayback = true) { generation ->
+            val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
+            if (currentIndex <= 0) throw IOException("Already at start of queue")
+            loadAndPlay(device, queue, currentIndex - 1, 0L, factory, generation)
         }
 
-    suspend fun setVolume(device: DlnaDevice, volume: Int): CastPlaybackState = withContext(Dispatchers.IO) {
+    suspend fun setVolume(device: DlnaDevice, volume: Int): CastPlaybackState {
         val rcUrl = device.renderingControlUrl ?: throw IOException("Device does not expose RenderingControl")
         val clamped = volume.coerceIn(0, 100)
-        soap.setVolume(rcUrl, clamped)
-        mutex.withLock {
-            val sess = sessions.getOrPut(device.normalizedId) { DeviceSession() }
-            sess.volume = clamped
-            sess.toPlaybackState(device)
+        return userCommand(device) {
+            soap.setVolume(rcUrl, clamped)
+            mutex.withLock {
+                this.volume = clamped
+                toPlaybackState(device)
+            }
         }
     }
 
-    suspend fun setMute(device: DlnaDevice, muted: Boolean): CastPlaybackState = withContext(Dispatchers.IO) {
+    suspend fun setMute(device: DlnaDevice, muted: Boolean): CastPlaybackState {
         val rcUrl = device.renderingControlUrl ?: throw IOException("Device does not expose RenderingControl")
-        soap.setMute(rcUrl, muted)
-        mutex.withLock {
-            val sess = sessions.getOrPut(device.normalizedId) { DeviceSession() }
-            sess.muted = muted
-            sess.toPlaybackState(device)
+        val target = muted
+        return userCommand(device) {
+            soap.setMute(rcUrl, target)
+            mutex.withLock {
+                this.muted = target
+                toPlaybackState(device)
+            }
         }
     }
 
@@ -147,65 +164,77 @@ class DirectDlnaController(
         device: DlnaDevice,
         offline: Boolean = false,
         timeoutMs: Long? = null,
-    ): CastPlaybackState = withContext(Dispatchers.IO) {
-        checkNotNull(stopSession(device, offline, timeoutMs))
+    ): CastPlaybackState = userCommand(device, replacesPlayback = true) {
+        stopSession(device, offline, timeoutMs)
     }
 
-    private suspend fun stopSession(
+    private suspend fun DeviceSession.stopSession(
         device: DlnaDevice,
         offline: Boolean = false,
         timeoutMs: Long? = null,
-        expectedGeneration: Long? = null,
-    ) = transportCommand(device, expectedGeneration, send = {
-        if (!offline) soap.stop(device.avTransportControlUrl, timeoutMs)
-    }) {
-        revokeSessionTokens(this)
-        preloadedNext = null
-        pausedByController = false
-        state = "stopped"
-        lastTransport = TransportState.STOPPED
-        positionMs = 0L
-        maxPositionMs = 0L
-    }
-
-    private suspend fun beginCommand(device: DlnaDevice, expectedGeneration: Long? = null) = mutex.withLock {
-        val session = sessions.getOrPut(device.normalizedId) { DeviceSession() }
-        if (expectedGeneration != null && session.generation != expectedGeneration) return@withLock null
-        session.commandPending = true
-        session to ++session.generation
-    }
-
-    private suspend fun endCommand(session: DeviceSession, generation: Long) = withContext(NonCancellable) {
-        mutex.withLock { if (session.generation == generation) session.commandPending = false }
-    }
-
-    private suspend fun transportCommand(
-        device: DlnaDevice,
-        expectedGeneration: Long? = null,
-        send: suspend () -> Unit,
-        commit: DeviceSession.() -> Unit,
+        poll: Poll? = null,
     ): CastPlaybackState? {
-        val (session, generation) = beginCommand(device, expectedGeneration) ?: return null
+        if (!offline) soap.stop(device.avTransportControlUrl, timeoutMs)
+        return mutex.withLock {
+            if (poll != null && supersededGeneration != poll.supersededGeneration) return@withLock null
+            revokeSessionTokens(this)
+            queue = emptyList()
+            currentIndex = 0
+            queueSource = null
+            preloadedNext = null
+            pausedByController = false
+            state = "stopped"
+            lastTransport = TransportState.STOPPED
+            positionMs = 0L
+            maxPositionMs = 0L
+            durationMs = null
+            toPlaybackState(device)
+        }
+    }
+
+    private suspend fun userCommand(
+        device: DlnaDevice,
+        replacesPlayback: Boolean = false,
+        action: suspend DeviceSession.(Long) -> CastPlaybackState?,
+    ): CastPlaybackState = withContext(Dispatchers.IO) {
+        val (session, generation) = mutex.withLock {
+            val session = sessions.getOrPut(device.normalizedId) { DeviceSession() }
+            // A replacement must invalidate an in-flight automatic transition before it waits for SOAP.
+            if (replacesPlayback) session.supersededGeneration++
+            session to session.supersededGeneration
+        }
+        session.command { action(generation) } ?: throw IOException("DLNA playback superseded")
+    }
+
+    private suspend fun DeviceSession.command(
+        poll: Poll? = null,
+        action: suspend DeviceSession.() -> CastPlaybackState?,
+    ): CastPlaybackState? = commandMutex.withLock locked@{
+        mutex.withLock {
+            if (poll != null && !poll.isCurrent()) return@locked null
+            commandPending = true
+            pollGeneration++
+        }
         try {
-            send()
-            return mutex.withLock {
-                if (session.generation != generation) return@withLock null
-                session.commit()
-                session.toPlaybackState(device)
-            }
+            action()
         } finally {
-            endCommand(session, generation)
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    pollGeneration++
+                    commandPending = false
+                }
+            }
         }
     }
 
     suspend fun pollOnce(
         device: DlnaDevice,
-        sourceFactory: TrackSourceFactory? = lastSourceFactory,
+        sourceFactory: TrackSourceFactory? = null,
     ): CastPlaybackState? = withContext(Dispatchers.IO) {
-        val pollGeneration = mutex.withLock {
+        val poll = mutex.withLock {
             val session = sessions[device.normalizedId] ?: return@withContext null
             if (!session.canPoll) return@withContext null
-            session.generation
+            Poll(session)
         }
 
         val info = runCatching { soap.getTransportInfo(device.avTransportControlUrl) }.getOrNull()
@@ -214,13 +243,12 @@ class DirectDlnaController(
         val vol = device.renderingControlUrl?.let { runCatching { soap.getVolume(it) }.getOrNull() }
         val muted = device.renderingControlUrl?.let { runCatching { soap.getMute(it) }.getOrNull() }
 
-        var advanceQueue: Pair<List<Track>, Int>? = null
-        var stopLoopedEnd = false
+        var advanceIndex: Int? = null
         var directUpdate: CastPlaybackState? = null
 
         mutex.withLock {
-            val sess = sessions[device.normalizedId] ?: return@withContext null
-            if (sess.generation != pollGeneration || !sess.canPoll) return@withContext null
+            val sess = poll.session
+            if (!poll.isCurrent()) return@withContext null
             val wasPlaying = sess.lastTransport == TransportState.PLAYING
             sess.lastTransport = info.state
             val reportedRel = pos?.relTimeMs
@@ -252,12 +280,7 @@ class DirectDlnaController(
                             reportedRel + 2_500L < prevMax &&
                             reportedRel <= 3_000L
                         if (wrappedEof) {
-                            val nextIdx = sess.currentIndex + 1
-                            if (nextIdx < sess.queue.size) {
-                                advanceQueue = sess.queue to nextIdx
-                            } else {
-                                stopLoopedEnd = true
-                            }
+                            advanceIndex = sess.currentIndex + 1
                         } else {
                             sess.positionMs = reportedRel
                             sess.maxPositionMs = maxOf(sess.maxPositionMs, reportedRel)
@@ -293,7 +316,7 @@ class DirectDlnaController(
                         if (reportedRel != null) sess.positionMs = reportedRel
                         val nextIdx = sess.currentIndex + 1
                         if (wasPlaying && nextIdx < sess.queue.size) {
-                            advanceQueue = sess.queue to nextIdx
+                            advanceIndex = nextIdx
                         } else {
                             sess.state = "stopped"
                             sess.preloadedNext = null
@@ -306,42 +329,44 @@ class DirectDlnaController(
             }
         }
 
-        if (stopLoopedEnd) {
-            return@withContext stopSession(device, expectedGeneration = pollGeneration)
+        val index = advanceIndex ?: return@withContext directUpdate
+        poll.session.command(poll) {
+            if (index >= queue.size) return@command stopSession(device, poll = poll)
+            val factory = sourceFactory ?: queueSource ?: return@command null
+            loadAndPlay(device, queue, index, 0L, factory, poll.supersededGeneration, automatic = true)
         }
-        advanceQueue?.let { (queue, nextIdx) ->
-            val factory = sourceFactory ?: return@withContext null
-            return@withContext loadAndPlay(device, queue, nextIdx, 0L, factory, expectedGeneration = pollGeneration)
-        }
-        directUpdate
     }
 
     fun isNextUriUnsupported(deviceId: String): Boolean = synchronized(nextUriUnsupported) {
         deviceId in nextUriUnsupported
     }
 
-    private suspend fun loadAndPlay(
+    private suspend fun DeviceSession.loadAndPlay(
         device: DlnaDevice,
         queue: List<Track>,
         index: Int,
         positionMs: Long,
         sourceFactory: TrackSourceFactory,
-        expectedGeneration: Long? = null,
+        generation: Long,
+        automatic: Boolean = false,
     ): CastPlaybackState? {
+        suspend fun superseded() = mutex.withLock { supersededGeneration != generation }
+
         val track = queue[index]
-        val (session, generation) = beginCommand(device, expectedGeneration) ?: return null
         val stagedTokens = mutableListOf<String>()
         try {
             proxy.start()
             val lanIp = lanIpProvider() ?: throw IOException("No active LAN IPv4 address for DLNA")
+            if (superseded()) return null
             val (primaryToken, primaryMeta) = stageTrack(track, device, lanIp, sourceFactory)
             stagedTokens.add(primaryToken)
-            if (mutex.withLock { session.generation != generation }) return null
+            if (superseded()) return null
 
             soap.setAvTransportUri(device.avTransportControlUrl, primaryMeta)
-            if (mutex.withLock { session.generation != generation }) return null
+            if (superseded()) return null
             soap.play(device.avTransportControlUrl)
             if (positionMs > 0L) {
+                if (superseded()) return null
                 runCatching { soap.seekRelTime(device.avTransportControlUrl, positionMs) }
             }
 
@@ -349,13 +374,17 @@ class DirectDlnaController(
             val skipNext = isNextUriUnsupported(device.normalizedId)
             val nextTrack = if (!skipNext) queue.getOrNull(index + 1) else null
             if (nextTrack != null) {
+                if (superseded()) return null
                 val (nextToken, nextMeta) = stageTrack(nextTrack, device, lanIp, sourceFactory)
+                stagedTokens.add(nextToken)
+                if (superseded()) return null
                 val nextResult = runCatching { soap.setNextAvTransportUri(device.avTransportControlUrl, nextMeta) }
                 if (nextResult.isSuccess) {
                     preloadedNext = PreloadedTrack(index + 1, nextMeta.streamUrl)
-                    stagedTokens.add(nextToken)
                 } else {
+                    if (superseded()) return null
                     // Quirks fix: remember devices rejecting SetNextAVTransportURI so we avoid spurious faults.
+                    stagedTokens.remove(nextToken)
                     proxy.revoke(nextToken)
                     synchronized(nextUriUnsupported) {
                         nextUriUnsupported.add(device.normalizedId)
@@ -363,33 +392,32 @@ class DirectDlnaController(
                 }
             }
 
-            val initialPos = positionMs.coerceAtLeast(0L)
             return mutex.withLock {
-                if (session.generation != generation) return@withLock null
-                revokeSessionTokens(session)
-                session.activeTokens.addAll(stagedTokens)
+                if (supersededGeneration != generation) return@withLock null
+                revokeSessionTokens(this)
+                activeTokens.addAll(stagedTokens)
                 stagedTokens.clear()
-                session.queue = queue
-                session.currentIndex = index
-                session.preloadedNext = preloadedNext
-                session.pausedByController = false
-                session.state = "playing"
-                session.lastTransport = TransportState.PLAYING
-                session.positionMs = initialPos
-                session.maxPositionMs = initialPos
-                session.durationMs = track.durationMs.takeIf { it > 0L }
-                session.toPlaybackState(device)
+                queueSource = sourceFactory
+                this.queue = queue
+                currentIndex = index
+                this.preloadedNext = preloadedNext
+                pausedByController = false
+                state = "playing"
+                lastTransport = TransportState.PLAYING
+                this.positionMs = positionMs
+                maxPositionMs = positionMs
+                durationMs = track.durationMs.takeIf { it > 0L }
+                toPlaybackState(device)
             }
         } catch (err: Exception) {
-            if (err is CancellationException || expectedGeneration == null) throw err
+            if (err is CancellationException || !automatic) throw err
             return mutex.withLock {
-                if (session.generation != generation) return@withLock null
-                session.state = "error"
-                session.toPlaybackState(device, err.message ?: "DLNA advance failed")
+                if (supersededGeneration != generation) return@withLock null
+                state = "error"
+                toPlaybackState(device, err.message ?: "DLNA advance failed")
             }
         } finally {
             stagedTokens.forEach(proxy::revoke)
-            endCommand(session, generation)
         }
     }
 

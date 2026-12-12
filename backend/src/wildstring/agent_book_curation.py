@@ -895,10 +895,11 @@ def path_sanitizer(roots):
     root_literals = "|".join(
         re.escape(root) for root in sorted(normalized_roots, key=len, reverse=True)
     )
-    # Keep matching a path like /bookshelf in full when /books is configured.
-    # Adjacent CJK prose can start immediately after a configured root.
+    # A file URI adds a slash before a drive letter. Keep the slash of a POSIX root.
+    # Match siblings like /books-old in full without consuming adjacent CJK prose.
     configured_path = (
-        rf"(?:(?<![A-Za-z0-9_])file:(?://)?)?(?:{root_literals})(?:[A-Za-z0-9_](?:{component})?)?"
+        r"(?:(?<![A-Za-z0-9_])file:(?://)?(?:/(?=[A-Za-z]:))?)?"
+        rf"(?:{root_literals})(?:[A-Za-z0-9_~.%+@#$^&=-](?:{component})?)?"
         rf"(?:[/\\]{component})*[/\\]?|"
         if root_literals
         else ""

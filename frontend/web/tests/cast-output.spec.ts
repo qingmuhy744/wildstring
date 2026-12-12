@@ -1183,9 +1183,10 @@ for (const [code, warning, duplicate] of [
     destinationState = {
       ...destinationState,
       state: 'paused',
-      track_id: first,
-      queue_index: 0,
+      track_id: duplicate ? second : first,
+      queue_index: duplicate ? 1 : 0,
       position_ms: 3_000,
+      updated_at: '2026-12-12T01:00:00Z',
     };
     const refresh = async () => {
       const response = page.waitForResponse('**/api/v1/cast/devices');
@@ -1201,6 +1202,8 @@ for (const [code, warning, duplicate] of [
       position_ms: 97_000,
     });
     await expect(compact).toContainText(secondTitle);
+    // A later Hub poll can still describe B's playback before the handoff.
+    destinationState = { ...destinationState, updated_at: '2026-12-12T01:00:01Z' };
     snapshotNode = { ...node, name: '延迟的投放节点快照' };
     let releaseSnapshot!: () => void;
     holdSnapshot = new Promise<void>((resolve) => {
@@ -1238,6 +1241,7 @@ for (const [code, warning, duplicate] of [
       );
       await expect(popover.getByText('实时设备列表', { exact: true })).toBeVisible();
       await expect(compact).toContainText(secondTitle);
+      await expect(compact.getByRole('slider', { name: '播放进度' })).toHaveValue('0');
       await expect(popover.getByRole('alert')).toContainText(warning);
     } finally {
       releaseAck();
@@ -1254,6 +1258,54 @@ for (const [code, warning, duplicate] of [
     ).toHaveAttribute('aria-current', 'true');
   });
 }
+
+test('定位告警后重新读取的播放进度不会被设备列表中的旧 ACK 兜底覆盖', async ({ page }) => {
+  const { node, deviceA, state, trigger, speaker, popover, local, compact } =
+    await openCastFixture(page);
+  const commands: CastCommandPayload[] = [];
+  await page.route('**/api/v1/cast/commands', (route) => {
+    const command: CastCommandPayload = route.request().postDataJSON();
+    commands.push(command);
+    return command.action === 'play_queue'
+      ? route.fulfill({ status: 502, json: { detail: 'dlna_initial_seek_failed' } })
+      : route.fulfill({ json: { ok: true, command_id: commands.length } });
+  });
+  await login(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+  await trigger.click();
+  await speaker.click();
+  await expect(popover.getByRole('alert')).toContainText('未能跳转到原进度');
+  const progress = compact.getByRole('slider', { name: '播放进度' });
+  await expect(progress).toHaveValue('0');
+
+  // Another controller has advanced to a different track since the ACK.
+  const fresh: CastSnapshot = {
+    nodes: [node],
+    devices: [deviceA],
+    states: {
+      [deviceA.target_id]: {
+        ...state,
+        state: 'playing',
+        track_id: commands[0].track_ids![1],
+        queue_index: 1,
+        position_ms: 2_000,
+      },
+    },
+  };
+  await page.route('**/api/v1/cast/devices', (route) => route.fulfill({ json: fresh }));
+  await page.evaluate(() => window.dispatchEvent(new Event('test-sse-open')));
+  await expect(progress).toHaveValue('2');
+  await page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent('test-sse-devices', { detail })),
+    { ...fresh, nodes: [{ ...node, name: '更新后的设备列表' }] },
+  );
+  await expect(popover.getByText('更新后的设备列表', { exact: true })).toBeVisible();
+  await expect(progress).toHaveValue('2');
+  await local.click();
+  await expect(local).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(2);
+});
 
 test('离线音箱的外部曲目无法读取时保留本机队列并切回浏览器', async ({ page }) => {
   const { node, deviceA, trigger, popover, speaker, local, compact, state } =
