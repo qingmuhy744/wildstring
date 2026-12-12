@@ -870,6 +870,7 @@ class MusicViewModel @Inject constructor(
 
     /** Adds to the cloud queue only. Does not follow the show. */
     fun addPodcastEpisodeToQueue(episode: PodcastEpisode, podcast: PodcastSummary, next: Boolean = false) {
+        repository.rememberPlaybackTrack(episode.toTrack(podcast))
         viewModelScope.launch { runCatching { repository.rememberPodcastEpisode(episode, podcast) } }
         podcastQueues.enqueue(episode, next)
     }
