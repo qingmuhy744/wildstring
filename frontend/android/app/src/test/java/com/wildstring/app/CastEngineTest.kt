@@ -493,6 +493,35 @@ class CastEngineTest {
     }
 
     @Test
+    fun previousWaitsForAutoAdvanceBeforeCheckingQueueBounds() = runBlocking(Dispatchers.IO) {
+        DelayedRenderer().use { renderer ->
+            val controller = renderer.controller
+            val device = renderer.device
+            renderer.play("first", "second")
+            renderer.delayAction = "Play"
+            val advance = async { controller.pollOnce(device) }
+            renderer.awaitRequest()
+            val previous = async(start = CoroutineStart.UNDISPATCHED) { controller.previous(device) }
+            assertFalse(previous.isCompleted)
+            renderer.release.release()
+            assertEquals(1, advance.await()?.queueIndex)
+            val returned = previous.await()
+            assertEquals(0, returned.queueIndex)
+            assertEquals("first", returned.trackId)
+            assertEquals("playing", returned.state)
+
+            renderer.transportState = "PLAYING"
+            assertEquals("Already at start of queue", runCatching { controller.previous(device) }.exceptionOrNull()?.message)
+            assertEquals(0, controller.pollOnce(device)?.queueIndex)
+            assertEquals(200, renderer.streamStatus(renderer.currentUrls.last()))
+            assertEquals(1, controller.next(device).queueIndex)
+            assertEquals("Already at end of queue", runCatching { controller.next(device) }.exceptionOrNull()?.message)
+            assertEquals(1, controller.pollOnce(device)?.queueIndex)
+            assertEquals(200, renderer.streamStatus(renderer.currentUrls.last()))
+        }
+    }
+
+    @Test
     fun replacementQueueSupersedesAutoAdvanceBeforePreload() = runBlocking(Dispatchers.IO) {
         DelayedRenderer().use { renderer ->
             renderer.play("first", "second", "obsolete")

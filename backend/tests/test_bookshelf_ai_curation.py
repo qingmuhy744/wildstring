@@ -37,12 +37,15 @@ PATH_TITLE = (
     f"/bookshelf file://{ARCHIVE_PATH}。简体/繁体见 '{CATALOG_URL}'（官方）"
 )
 REDACTED_PATH_TITLE = f"[redacted] [redacted] 位于[redacted] [redacted] [redacted]。简体/繁体见 '{CATALOG_URL}'（官方）"
+UNICODE_SIBLINGS = "/books备份/作者/未发布.txt file:///books备份/作者/未发布.txt"
 DRAFT_PROJECTIONS = [
     pytest.param(True, DRAFT_TITLE, REDACTED_DRAFT_TITLE, id="compact"),
     pytest.param(False, DRAFT_TITLE, REDACTED_DRAFT_TITLE, id="full"),
     pytest.param("true", DRAFT_TITLE, REDACTED_DRAFT_TITLE, id="string"),
     pytest.param(True, PATH_TITLE, REDACTED_PATH_TITLE, id="compact-paths"),
     pytest.param(False, PATH_TITLE, REDACTED_PATH_TITLE, id="full-paths"),
+    pytest.param(True, UNICODE_SIBLINGS, "[redacted] [redacted]", id="compact-unicode-siblings"),
+    pytest.param(False, UNICODE_SIBLINGS, "[redacted] [redacted]", id="full-unicode-siblings"),
 ]
 IMPORTED_DESCRIPTION = (
     r"科幻/悬疑 · 2026/12/12 · 3/4 · A / B. /书库/有声书/foo.txt "
@@ -183,6 +186,9 @@ def test_curation_redaction_distinguishes_quoted_urls_and_adjacent_local_paths()
         (f"路径 {ARCHIVE_PATH}", "路径 [redacted]"),
         (f"file://{ARCHIVE_PATH}", "[redacted]"),
         (f"位于file://{ARCHIVE_ROOT}/a.txt", "位于[redacted]"),
+        ("/books备份/作者/未发布.txt", "[redacted]"),
+        ("file:///books备份/作者/未发布.txt", "[redacted]"),
+        ("/bookshelf", "[redacted]"),
         ("/books-old/作者/未发布.txt", "[redacted]"),
         ("/books.2026/作者/未发布.txt", "[redacted]"),
         ("位于file:///C:/Book Archive/作者/未发布.txt", "位于[redacted]"),

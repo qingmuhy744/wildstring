@@ -172,12 +172,38 @@ function remoteQueueIndex(queue: QueueCursor, state: CastPlaybackState) {
 
 function matchesCommitted(
   reported: CastPlaybackState | undefined,
-  expected: Pick<CastPlaybackState, 'track_id' | 'queue_index' | 'error'>,
+  expected: Pick<CastPlaybackState, 'track_id' | 'queue_index'>,
+  requirePlaying: boolean,
 ) {
   return (
     reported?.track_id === expected.track_id &&
     (reported.queue_index == null || reported.queue_index === expected.queue_index) &&
-    (!expected.error || reported.state === 'playing' || reported.state === 'buffering')
+    (!requirePlaying || reported.state === 'playing' || reported.state === 'buffering')
+  );
+}
+
+function hasPlaybackChangeFrom(reported: CastPlaybackState, before: CastPlaybackState | null) {
+  return (
+    before == null ||
+    reported.track_id !== before.track_id ||
+    reported.queue_index !== before.queue_index ||
+    reported.state !== before.state ||
+    reported.position_ms !== before.position_ms
+  );
+}
+
+function confirmsCommitted(
+  reported: CastPlaybackState | undefined,
+  expected: CastPlaybackState,
+  before: CastPlaybackState | null,
+) {
+  return (
+    reported != null &&
+    matchesCommitted(reported, expected, true) &&
+    (hasPlaybackChangeFrom(reported, before) ||
+      (before?.updated_at != null &&
+        reported.updated_at != null &&
+        reported.updated_at !== before.updated_at))
   );
 }
 
@@ -206,7 +232,12 @@ export function useCast(userId: string, player: Player) {
   const stateDeltas = useRef(
     new Map<
       string,
-      { revision: number; state: CastPlaybackState; awaitingConfirmation: boolean }
+      {
+        revision: number;
+        state: CastPlaybackState;
+        awaitingConfirmation: boolean;
+        before: CastPlaybackState | null;
+      }
     >(),
   );
 
@@ -266,15 +297,9 @@ export function useCast(userId: string, player: Player) {
           );
         }
         const states = { ...next.states };
-        const targets = new Set([...Object.keys(states), ...next.devices.map((d) => d.target_id)]);
-        for (const targetId of targets) {
-          const delta = stateDeltas.current.get(targetId);
-          if (!delta) continue;
-          // A read already in flight may confirm a pending ACK, but can't replace a newer report.
-          if (
-            delta.revision > startRev &&
-            !(delta.awaitingConfirmation && matchesCommitted(states[targetId], delta.state))
-          ) {
+        // Only reports and commands committed after this REST read started take precedence.
+        for (const [targetId, delta] of stateDeltas.current) {
+          if (delta.revision > startRev) {
             states[targetId] = delta.state;
           } else {
             stateDeltas.current.delete(targetId);
@@ -319,19 +344,19 @@ export function useCast(userId: string, player: Player) {
     const unsubscribe = subscribeAccountEvents(userId, {
       onCastDevices: (next) => {
         if (cancelled) return;
-        ++snapshotEpoch.current;
         const activeId = activeTargetRef.current;
         const delta = activeId ? stateDeltas.current.get(activeId) : undefined;
-        stateDeltas.current.clear();
         if (
           activeId &&
           delta?.awaitingConfirmation &&
           availableDevice(next, activeId) &&
-          !matchesCommitted(next.states[activeId], delta.state)
+          !confirmsCommitted(next.states[activeId], delta.state, delta.before)
         ) {
-          // Even a newer device-list timestamp can come from a poll before the command.
-          stateDeltas.current.set(activeId, delta);
+          // An unconfirmed device event must leave a post-ACK REST read in flight.
           next = { ...next, states: { ...next.states, [activeId]: delta.state } };
+        } else {
+          ++snapshotEpoch.current;
+          stateDeltas.current.clear();
         }
         applySnapshot(next);
       },
@@ -341,6 +366,7 @@ export function useCast(userId: string, player: Player) {
           revision: ++stateRevision.current,
           state,
           awaitingConfirmation: false,
+          before: null,
         });
         const previous = snapshotRef.current;
         const next = { ...previous, states: { ...previous.states, [state.target_id]: state } };
@@ -437,7 +463,7 @@ export function useCast(userId: string, player: Player) {
       const { tracks, index } = queue;
       const track = tracks[index];
       if (!track) return;
-      const before = snapshotRef.current.states[device.target_id];
+      const before = snapshotRef.current.states[device.target_id] ?? null;
       const revision = stateRevision.current;
       const result = await dispatchFor({
         node_id: device.node_id,
@@ -455,12 +481,9 @@ export function useCast(userId: string, player: Player) {
         const delta = stateDeltas.current.get(device.target_id);
         const expected = { track_id: track.id, queue_index: index, error: started ? result : null };
         const matches =
-          matchesCommitted(reported, expected) &&
+          matchesCommitted(reported, expected, started) &&
           ((delta && delta.revision > revision && delta.state === reported) ||
-            reported.track_id !== before?.track_id ||
-            reported.queue_index !== before.queue_index ||
-            reported.state !== before.state ||
-            reported.position_ms !== before.position_ms);
+            hasPlaybackChangeFrom(reported, before));
         const committed: CastPlaybackState = matches
           ? reported
           : {
@@ -478,6 +501,7 @@ export function useCast(userId: string, player: Player) {
           revision: ++stateRevision.current,
           state: committed,
           awaitingConfirmation: !matches,
+          before,
         });
         recoveryPlayback.current = committed;
         if (started && !matches) {

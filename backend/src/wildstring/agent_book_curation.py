@@ -896,11 +896,11 @@ def path_sanitizer(roots):
         re.escape(root) for root in sorted(normalized_roots, key=len, reverse=True)
     )
     # A file URI adds a slash before a drive letter. Keep the slash of a POSIX root.
-    # Match siblings like /books-old in full without consuming adjacent CJK prose.
+    # A further path segment distinguishes /books备份/作者 from adjacent CJK prose.
     configured_path = (
         r"(?:(?<![A-Za-z0-9_])file:(?://)?(?:/(?=[A-Za-z]:))?)?"
-        rf"(?:{root_literals})(?:[A-Za-z0-9_~.%+@#$^&=-](?:{component})?)?"
-        rf"(?:[/\\]{component})*[/\\]?|"
+        rf"(?:{root_literals})"
+        rf"(?:(?:{component})?(?:[/\\]{component})+[/\\]?|(?:[A-Za-z0-9_~.%+@#$^&=-](?:{component})?)?[/\\]?)|"
         if root_literals
         else ""
     )
