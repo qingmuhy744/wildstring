@@ -34,6 +34,7 @@ _FORMAT_TO_MIME = {
 }
 
 _ACTIVE_COMMAND_TIMEOUT_SECONDS = 10.0
+_STOP_SUPERSEDED_ACTIONS = frozenset({"play_queue", "pause", "resume", "seek", "next", "previous"})
 
 
 def _now_iso() -> str:
@@ -69,6 +70,19 @@ class CastCommandBody(BaseModel):
 
 
 @dataclass
+class _DeviceCommandState:
+    next_seq: int = 0
+    stop_seq: int = 0
+    pre_send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    pending_stops: int = 0
+    stops_flushed: asyncio.Event = field(default_factory=asyncio.Event)
+    in_flight: int = 0
+
+    def __post_init__(self) -> None:
+        self.stops_flushed.set()
+
+
+@dataclass
 class _NodeConnection:
     node_id: str
     owner_user_id: str
@@ -83,6 +97,25 @@ class _NodeConnection:
     states: dict[str, dict[str, Any]] = field(default_factory=dict)
     pending_acks: dict[int, asyncio.Future[tuple[bool, str | None]]] = field(default_factory=dict)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    device_commands: dict[str, _DeviceCommandState] = field(default_factory=dict)
+
+    def device_command_state(self, device_id: str) -> _DeviceCommandState:
+        state = self.device_commands.get(device_id)
+        if state is None:
+            state = _DeviceCommandState()
+            self.device_commands[device_id] = state
+        return state
+
+    def has_device(self, device_id: str) -> bool:
+        return any(str(d.get("id") or "") == device_id for d in self.devices)
+
+    def prune_device_command_state(self, device_id: str, state: _DeviceCommandState) -> None:
+        if (
+            state.in_flight == 0
+            and self.device_commands.get(device_id) is state
+            and not self.has_device(device_id)
+        ):
+            self.device_commands.pop(device_id, None)
 
 
 @dataclass(eq=False)
@@ -364,6 +397,7 @@ class CastHub:
                 if not fut.done():
                     fut.set_result((False, message))
             conn.pending_acks.clear()
+            conn.device_commands.clear()
 
         try:
             running_loop = asyncio.get_running_loop()
@@ -458,19 +492,8 @@ class CastHub:
                 )
         return resolved
 
-    async def dispatch_command(self, user_id: str, body: CastCommandBody) -> dict[str, Any]:
-        owned = await anyio.to_thread.run_sync(self._owned_active_node, user_id, body.node_id)
-        if not owned:
-            raise HTTPException(404, "cast_node_not_found")
-        conn = self._connections.get(body.node_id)
-        if conn is None:
-            raise HTTPException(409, "cast_node_offline")
-
-        if body.action != "refresh_devices":
-            if not any(str(d.get("id") or "") == body.device_id for d in conn.devices):
-                raise HTTPException(404, "cast_device_not_found")
-
-        command_id = self._next_id()
+    @staticmethod
+    def _build_command_wire(command_id: int, body: CastCommandBody) -> dict[str, Any]:
         wire: dict[str, Any] = {
             "type": "command",
             "command_id": command_id,
@@ -480,10 +503,6 @@ class CastHub:
         if body.action == "play_queue":
             if not body.track_ids or body.start_index >= len(body.track_ids):
                 raise HTTPException(422, "invalid_cast_command")
-            tracks = await anyio.to_thread.run_sync(
-                self._resolve_queue_tracks, user_id, body.track_ids
-            )
-            wire["tracks"] = tracks
             wire["start_index"] = body.start_index
             if body.position_ms is not None:
                 wire["position_ms"] = body.position_ms
@@ -499,29 +518,164 @@ class CastHub:
             if body.muted is None:
                 raise HTTPException(422, "invalid_cast_command")
             wire["muted"] = body.muted
+        return wire
 
-        payload = json.dumps(wire, ensure_ascii=False)
+    async def dispatch_command(self, user_id: str, body: CastCommandBody) -> dict[str, Any]:
+        conn = self._connections.get(body.node_id)
+        verified_owned = False
+        if conn is None or conn.owner_user_id != user_id:
+            owned = await anyio.to_thread.run_sync(self._owned_active_node, user_id, body.node_id)
+            if not owned:
+                raise HTTPException(404, "cast_node_not_found")
+            conn = self._connections.get(body.node_id)
+            if conn is None or conn.owner_user_id != user_id:
+                raise HTTPException(409, "cast_node_offline")
+            verified_owned = True
 
-        async def _exchange() -> tuple[bool, str | None]:
-            ack_future: asyncio.Future[tuple[bool, str | None]] = conn.loop.create_future()
-            conn.pending_acks[command_id] = ack_future
-            try:
-                async with asyncio.timeout(_ACTIVE_COMMAND_TIMEOUT_SECONDS):
-                    try:
+        async def _dispatch_on_conn_loop() -> dict[str, Any]:
+            nonlocal verified_owned
+            if self._connections.get(body.node_id) is not conn or conn.owner_user_id != user_id:
+                raise HTTPException(409, "cast_node_offline")
+
+            if body.action != "refresh_devices" and not conn.has_device(body.device_id):
+                if not verified_owned:
+                    owned = await anyio.to_thread.run_sync(
+                        self._owned_active_node, user_id, body.node_id
+                    )
+                    if not owned:
+                        raise HTTPException(404, "cast_node_not_found")
+                raise HTTPException(404, "cast_device_not_found")
+
+            command_id = self._next_id()
+            wire = self._build_command_wire(command_id, body)
+            is_stop_superseded = body.action in _STOP_SUPERSEDED_ACTIONS
+
+            async def _ensure_owned() -> None:
+                nonlocal verified_owned
+                if not verified_owned:
+                    owned = await anyio.to_thread.run_sync(
+                        self._owned_active_node, user_id, body.node_id
+                    )
+                    if not owned:
+                        raise HTTPException(404, "cast_node_not_found")
+                    verified_owned = True
+
+            async def _send_frame(
+                payload: str,
+                deadline: float,
+                dev_state: _DeviceCommandState | None = None,
+                seq: int = 0,
+            ) -> asyncio.Future[tuple[bool, str | None]] | None:
+                try:
+                    async with asyncio.timeout_at(deadline):
                         async with conn.send_lock:
-                            await conn.websocket.send_text(payload)
-                    except Exception as exc:
-                        raise HTTPException(409, "cast_node_offline") from exc
-                    return await ack_future
-            except TimeoutError as exc:
-                raise HTTPException(504, "cast_command_timeout") from exc
-            finally:
-                conn.pending_acks.pop(command_id, None)
+                            if (
+                                dev_state is not None
+                                and is_stop_superseded
+                                and seq < dev_state.stop_seq
+                            ):
+                                return None
+                            if (
+                                self._connections.get(body.node_id) is not conn
+                                or conn.owner_user_id != user_id
+                            ):
+                                raise HTTPException(409, "cast_node_offline")
+                            if body.action != "refresh_devices" and not conn.has_device(
+                                body.device_id
+                            ):
+                                raise HTTPException(404, "cast_device_not_found")
+                            fut: asyncio.Future[tuple[bool, str | None]] = conn.loop.create_future()
+                            conn.pending_acks[command_id] = fut
+                            try:
+                                await conn.websocket.send_text(payload)
+                            except Exception as exc:
+                                conn.pending_acks.pop(command_id, None)
+                                raise HTTPException(409, "cast_node_offline") from exc
+                            except BaseException:
+                                conn.pending_acks.pop(command_id, None)
+                                raise
+                            return fut
+                except TimeoutError as exc:
+                    raise HTTPException(504, "cast_command_timeout") from exc
 
-        ok, err_msg = await self._run_on_conn_loop(conn, _exchange())
-        if not ok:
-            raise HTTPException(502, err_msg or "cast_command_failed")
-        return {"ok": True, "command_id": command_id}
+            async def _await_ack(
+                ack_future: asyncio.Future[tuple[bool, str | None]],
+                deadline: float,
+            ) -> dict[str, Any]:
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        ok, err_msg = await ack_future
+                except TimeoutError as exc:
+                    raise HTTPException(504, "cast_command_timeout") from exc
+                finally:
+                    conn.pending_acks.pop(command_id, None)
+                if not ok:
+                    raise HTTPException(502, err_msg or "cast_command_failed")
+                return {"ok": True, "command_id": command_id}
+
+            if body.action == "refresh_devices":
+                await _ensure_owned()
+                payload = json.dumps(wire, ensure_ascii=False)
+                deadline = conn.loop.time() + _ACTIVE_COMMAND_TIMEOUT_SECONDS
+                ack_future = await _send_frame(payload, deadline)
+                if ack_future is None:
+                    raise HTTPException(409, "cast_node_offline")
+                return await _await_ack(ack_future, deadline)
+
+            dev_state = conn.device_command_state(body.device_id)
+            dev_state.next_seq += 1
+            seq = dev_state.next_seq
+            dev_state.in_flight += 1
+            ack_future: asyncio.Future[tuple[bool, str | None]] | None = None
+            try:
+                if body.action == "stop":
+                    dev_state.stop_seq = seq
+                    dev_state.pending_stops += 1
+                    dev_state.stops_flushed.clear()
+                    try:
+                        await _ensure_owned()
+                        payload = json.dumps(wire, ensure_ascii=False)
+                        deadline = conn.loop.time() + _ACTIVE_COMMAND_TIMEOUT_SECONDS
+                        ack_future = await _send_frame(payload, deadline)
+                    finally:
+                        dev_state.pending_stops -= 1
+                        if dev_state.pending_stops == 0:
+                            dev_state.stops_flushed.set()
+                    if ack_future is None:
+                        raise HTTPException(409, "cast_node_offline")
+                    return await _await_ack(ack_future, deadline)
+
+                async with dev_state.pre_send_lock:
+                    if is_stop_superseded and seq < dev_state.stop_seq:
+                        return {"ok": False, "command_id": command_id, "error": "superseded"}
+                    await _ensure_owned()
+                    if is_stop_superseded and seq < dev_state.stop_seq:
+                        return {"ok": False, "command_id": command_id, "error": "superseded"}
+                    if body.action == "play_queue":
+                        tracks = await anyio.to_thread.run_sync(
+                            self._resolve_queue_tracks, user_id, body.track_ids
+                        )
+                        wire["tracks"] = tracks
+                        if seq < dev_state.stop_seq:
+                            return {"ok": False, "command_id": command_id, "error": "superseded"}
+                    if dev_state.pending_stops > 0:
+                        await dev_state.stops_flushed.wait()
+                        if is_stop_superseded and seq < dev_state.stop_seq:
+                            return {"ok": False, "command_id": command_id, "error": "superseded"}
+                    payload = json.dumps(wire, ensure_ascii=False)
+                    deadline = conn.loop.time() + _ACTIVE_COMMAND_TIMEOUT_SECONDS
+                    ack_future = await _send_frame(payload, deadline, dev_state, seq)
+                    if ack_future is None:
+                        return {"ok": False, "command_id": command_id, "error": "superseded"}
+
+                return await _await_ack(ack_future, deadline)
+            finally:
+                if ack_future is not None:
+                    conn.pending_acks.pop(command_id, None)
+                dev_state.in_flight -= 1
+                conn.prune_device_command_state(body.device_id, dev_state)
+
+        return await self._run_on_conn_loop(conn, _dispatch_on_conn_loop())
 
     async def handle_websocket(self, websocket: WebSocket) -> None:
         raw_auth = websocket.headers.get("authorization", "").strip()
@@ -622,6 +776,9 @@ class CastHub:
             conn.devices = [d for d in raw_devices if isinstance(d, dict)]
             active_ids = {str(d.get("id") or "") for d in conn.devices}
             conn.states = {k: v for k, v in conn.states.items() if k in active_ids}
+            conn.device_commands = {
+                k: v for k, v in conn.device_commands.items() if k in active_ids or v.in_flight > 0
+            }
             await anyio.to_thread.run_sync(self._touch_node_seen_db, conn.node_id)
             snap = await anyio.to_thread.run_sync(self.snapshot_for_user, conn.owner_user_id)
             self.events.publish(conn.owner_user_id, "cast.devices", snap)
