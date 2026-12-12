@@ -111,6 +111,10 @@ Web「整理 → 待确认文件」汇总可访问的本地书库队列，书架
 
 阅读内容以章节 manifest 和服务端净化后的语义块返回。块包含 `block_index`、`tag`、`runs`（支持行内 `bold` / `italic` / `code` 样式与 `child.tail` 保序）、`text`、`char_len` 和可选 `image_key`。原 EPUB 的脚本、外部样式和远程资源不交给阅读器执行或加载，压缩归档与 `spine` 条目受解压上限约束。正文与图片放入 `book_cache`，缓存图像与音频流使用同一书库授权。滚动与分页使用同一个 `(spine_index, block_index, char_offset)` 阅读锚点。
 
+`GET /api/v1/books/{book_id}/ebook/manifest` 逐章返回 `is_group` 与可空 `target_spine_index`。TXT 仅季或卷层级的单标题块、EPUB 仅含标题块的页面在后面有可读章时视作分组。连续分组指向之后首个非空可读章的原始 `spine_index`。普通章、无标题续段、卷首正文、纯图封面与无后继的尾页返回 false 和 null。客户端目录与顺序导航可跳转到目标，恢复、搜索、书签、批注仍使用原锚点，不重排或删除章节。
+
+顶层 `last_readable_spine_index` 返回最后一个可读章的原始索引，无可读章为 null。提交 `completed=true` 的门槛为该章末块，忽略尾部空页与纯分组标题，手动标完读也定位到该章。全书无可读内容沿用末页兜底。
+
 TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对应卷或册，3 对应章、回、节、话、幕、序章、尾声等。无标题前置段和自动续段使用 0，仍通过原始 `spine_index` 连续阅读。章节目录与计数优先使用有语义标题的条目，全书无语义标题时展示可读分段。EPUB 的无标题纯图封面显示为「封面」。manifest 的 `content_revision` 用于区分同一文件经不同版本解析后的章节缓存。
 
 ### 有声书章节与音轨

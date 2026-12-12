@@ -118,6 +118,59 @@ def test_official_stdio_discovery_call_resource_prompt_and_revocation():
         assert len(calls) == 2 and all("token" not in body for body in calls)
 
 
+@contextmanager
+def backend_bridge(api, token):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def route(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            # No Cookie from the owning TestClient: the MCP token alone must
+            # carry authority, and must never acquire a site approval session.
+            response = api.request(
+                self.command,
+                self.path,
+                content=raw or None,
+                headers={
+                    "Authorization": self.headers.get("Authorization", ""),
+                    "Content-Type": "application/json",
+                },
+            )
+            self.send_response(response.status_code)
+            if "x-wildstring-input-issues" in response.headers:
+                self.send_header(
+                    "X-Wildstring-Input-Issues",
+                    response.headers["x-wildstring-input-issues"],
+                )
+            self.end_headers()
+            self.wfile.write(response.content)
+
+        do_GET = route
+        do_POST = route
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "wildstring.mcp_bridge"],
+            env=os.environ
+            | {
+                "WILDSTRING_MCP_URL": f"http://127.0.0.1:{server.server_port}",
+                "WILDSTRING_MCP_TOKEN": token,
+                "NO_PROXY": "127.0.0.1",
+            },
+        )
+        yield params
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
     settings, authenticated_client
 ):
@@ -155,50 +208,7 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
             },
         ).is_success
 
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *_):
-                pass
-
-            def route(self):
-                raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-                # No Cookie from the owning TestClient: the MCP token alone must
-                # carry authority, and must never acquire a site approval session.
-                response = api.request(
-                    self.command,
-                    self.path,
-                    content=raw or None,
-                    headers={
-                        "Authorization": self.headers.get("Authorization", ""),
-                        "Content-Type": "application/json",
-                    },
-                )
-                self.send_response(response.status_code)
-                if "x-wildstring-input-issues" in response.headers:
-                    self.send_header(
-                        "X-Wildstring-Input-Issues",
-                        response.headers["x-wildstring-input-issues"],
-                    )
-                self.end_headers()
-                self.wfile.write(response.content)
-
-            do_GET = route
-            do_POST = route
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-
-        async def exercise():
-            params = StdioServerParameters(
-                command=sys.executable,
-                args=["-m", "wildstring.mcp_bridge"],
-                env=os.environ
-                | {
-                    "WILDSTRING_MCP_URL": f"http://127.0.0.1:{server.server_port}",
-                    "WILDSTRING_MCP_TOKEN": credential["token"],
-                    "NO_PROXY": "127.0.0.1",
-                },
-            )
+        async def exercise(params):
             async with Client(params) as client:
                 tools = await client.list_tools()
                 assert {"search_tracks", "create_draft", "apply_draft", "get_system_status"} <= {
@@ -274,12 +284,8 @@ def test_stdio_real_backend_draft_approval_apply_diagnostics_and_revoke(
                 revoked = await client.call_tool("search_tracks", {})
                 assert revoked.is_error and "agent_credential_invalid" in revoked.content[0].text
 
-        try:
-            asyncio.run(exercise())
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2)
+        with backend_bridge(api, credential["token"]) as params:
+            asyncio.run(exercise(params))
 
 
 @pytest.mark.parametrize(
@@ -306,3 +312,183 @@ def test_bridge_server_advertises_inline_icons():
     server = Bridge("https://music.example.com", TOKEN).server()
     init_options = server.create_initialization_options()
     assert init_options.icons == icons
+
+
+@pytest.mark.parametrize("transport", ["stdio", "http"])
+def test_album_metadata_draft_transports(settings, authenticated_client, transport):
+    from test_mcp_http import credential, rpc
+    from test_multiple_libraries import listener
+    from test_personal_library import HEADERS, music
+
+    from wildstring.library.scanner import scan_library
+
+    for n in (1, 2):
+        music(settings, f"disc/{n}.flac", ["Singer"], ["Band"], number=n)
+    scan_library(settings)
+    with authenticated_client(settings) as api:
+        album = api.get("/api/v1/albums").json()["items"][0]
+        aid = album["id"]
+        source = settings.library_dir.parent / "other-source"
+        source.mkdir()
+        other = api.post(
+            "/api/v1/libraries",
+            headers=HEADERS,
+            json={"name": "Other", "source_roots": [str(source)]},
+        ).json()["id"]
+        owner_token = credential(api, ["library:read", "drafts:write", "drafts:apply"])["token"]
+        manifest = settings.library_dir / "disc/.wildstring/manifest.json"
+
+        async def exercise(client=None, *, restricted=False):
+            async def call(name, args, error=None):
+                if client:
+                    response = await client.call_tool(name, args)
+                    failed = response.is_error
+                    data = response.structured_content
+                    text = response.content[0].text
+                else:
+                    response = rpc(
+                        api, token, "tools/call", {"name": name, "arguments": args}
+                    ).json()["result"]
+                    failed = response.get("isError", False)
+                    data = response.get("structuredContent")
+                    text = response["content"][0]["text"]
+                if error:
+                    assert failed and error in text, text
+                    return data
+                assert not failed, text
+                return data["result"]
+
+            if restricted:
+                await call("get_album_tracks", {"album_id": aid}, "track_not_found")
+                await call(
+                    "create_draft",
+                    {
+                        "kind": "album_metadata",
+                        "title": "Hidden",
+                        "payload": {
+                            "album_id": aid,
+                            "metadata_version": 0,
+                            "description": "private",
+                        },
+                    },
+                    "track_not_found",
+                )
+                return
+            tools = (
+                [t.model_dump(by_alias=True) for t in (await client.list_tools()).tools]
+                if client
+                else rpc(api, token, "tools/list").json()["result"]["tools"]
+            )
+            schema = next(t for t in tools if t["name"] == "create_draft")["inputSchema"]
+            branch = next(
+                v["properties"]["payload"]
+                for v in schema["oneOf"]
+                if v["properties"]["kind"]["const"] == "album_metadata"
+            )
+            assert (
+                set(branch["properties"])
+                == set(branch["required"])
+                == {"album_id", "metadata_version", "description"}
+            )
+            assert "revert_values" not in json.dumps(schema)
+            page = await call("get_album_tracks", {"album_id": aid, "limit": 1})
+            assert len(page["items"]) == 1 and page["total"] == 2
+            assert {"label", "genres", "tags", "description", "metadata_version"} <= page[
+                "album"
+            ].keys()
+            assert page["album"]["metadata_version"] == 0
+            payload = {"album_id": aid, "metadata_version": 0, "description": "简介" * 4000}
+            args = {
+                "kind": "album_metadata",
+                "title": "新简介",
+                "payload": payload,
+                "idempotency_key": "album-case-01",
+            }
+            await call(
+                "get_album_tracks", {"library_id": other, "album_id": aid}, "track_not_found"
+            )
+            await call("create_draft", args | {"library_id": other}, "track_not_found")
+            for change in (
+                {"description": "x" * 8001},
+                {"revert_values": {}},
+                {"metadata_version": -1},
+            ):
+                bad = await call(
+                    "create_draft", args | {"payload": payload | change}, "agent_invalid_input"
+                )
+                assert bad["issues"]
+            compact = await call("create_draft", args)
+            assert "before" not in compact and "payload" not in compact
+            assert len(json.dumps(compact).encode()) < 1200
+            full = await call("create_draft", args | {"summary": False})
+            assert full["id"] == compact["id"]
+            ref = {"draft_id": full["id"]}
+            review = await call("get_draft", ref)
+            assert review["payload"] == payload and review["before"]["description"] == ""
+            assert "revert_values" not in review
+            url = "/api/v1/agent/drafts/" + full["id"] + "/approve"
+            version = {"version": full["version"]}
+            assert (
+                api.post(
+                    url, headers=HEADERS, json=version | {"preview_digest": "0" * 64}
+                ).status_code
+                == 409
+            )
+            assert api.post(
+                url, headers=HEADERS, json=version | {"preview_digest": full["preview_digest"]}
+            ).is_success
+            apply = ref | version | {"idempotency_key": "album-apply"}
+            await call("apply_draft", apply | {"library_id": other}, "library_not_found")
+            stale = await call("create_draft", args | {"idempotency_key": "album-stale"})
+            assert api.post(
+                "/api/v1/agent/drafts/" + stale["id"] + "/approve",
+                headers=HEADERS,
+                json={"version": stale["version"], "preview_digest": stale["preview_digest"]},
+            ).is_success
+            applied = await call("apply_draft", apply)
+            await call(
+                "apply_draft",
+                {
+                    "draft_id": stale["id"],
+                    "version": stale["version"],
+                    "idempotency_key": "stale-apply",
+                },
+                "album_metadata_version_conflict",
+            )
+            assert applied["status"] == "applied" and applied["mcp_revertible"]
+            assert (
+                json.loads(manifest.read_text())["album_metadata"][aid]["description"]
+                == payload["description"]
+            )
+            assert (await call("get_album_tracks", {"album_id": aid}))["album"][
+                "description"
+            ] == payload["description"]
+            await call(
+                "create_draft",
+                args | {"idempotency_key": "album-case-02"},
+                "album_metadata_version_conflict",
+            )
+            undo = ref | {"version": applied["version"]}
+            await call("revert_draft", undo | {"library_id": other}, "library_not_found")
+            reverted = await call("revert_draft", undo)
+            assert reverted["status"] == "reverted"
+            assert json.loads(manifest.read_text())["album_metadata"][aid]["description"] == ""
+            final = await call("get_album_tracks", {"album_id": aid})
+            assert final["album"]["metadata_version"] == 2 and final["album"]["description"] == ""
+            assert all(t["metadata_version"] == 1 for t in final["items"])
+
+        async def stdio(params, restricted):
+            async with Client(params) as client:
+                await exercise(client, restricted=restricted)
+
+        guest, _ = listener(api, [other])
+        try:
+            guest_token = credential(guest, ["library:read", "drafts:write"])["token"]
+        finally:
+            guest.close()
+        for token, restricted in ((guest_token, True), (owner_token, False)):
+            if transport == "stdio":
+                with backend_bridge(api, token) as params:
+                    asyncio.run(stdio(params, restricted))
+            else:
+                asyncio.run(exercise(restricted=restricted))

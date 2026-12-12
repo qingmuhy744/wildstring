@@ -18,12 +18,13 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from filelock import FileLock, Timeout
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from wildstring import get_app_version, get_build_info
 from wildstring.album_release_locks import ReleaseLockInput
 from wildstring.diagnostics import record_event, trace_context
+from wildstring.library import album_metadata
 from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
 from wildstring.library.download_policy import partial
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
@@ -98,7 +99,27 @@ class AlbumMetadataUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     album_id: str = Field(min_length=1, max_length=128)
     tracks: list[FolderTrackUpdate] | None = Field(default=None, min_length=1)
-    overrides: Overrides
+    overrides: Overrides = Field(default_factory=Overrides)
+    album_description: str | None = Field(default=None, max_length=album_metadata.MAX_DESCRIPTION)
+    album_metadata_version: int | None = Field(default=None, ge=0, strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_album_description(cls, data):
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("overrides"), dict)
+            and "description" in data["overrides"]
+        ):
+            if "album_description" in data:
+                raise ValueError("duplicate_album_description")
+            overrides = data["overrides"].copy()
+            value = overrides.pop("description")
+            return data | {
+                "album_description": "" if value is None else value,
+                "overrides": overrides,
+            }
+        return data
 
 
 class SourcePathRequest(BaseModel):
@@ -407,6 +428,7 @@ class Management:
                 ):
                     raise HTTPException(404, "folder_not_found")
                 raise HTTPException(409, "folder_membership_changed")
+            origins = {}
             for track_id, version_number in requested.items():
                 editor.save_in_transaction(
                     connection,
@@ -415,7 +437,9 @@ class Management:
                     user_id=user_id,
                     source="folder-batch",
                     merge=True,
+                    origins=origins,
                 )
+            album_metadata.finish_moves(connection, library_id, origins)
         refresh_music_tracks(self.repository, requested)
         updated_group = self.metadata_folders(folder=body.folder)
         return {
@@ -437,6 +461,7 @@ class Management:
                 ORDER BY coalesce(t.disc_number,1),coalesce(t.track_number,99999),t.path,t.id""",
                 (library_id, album_id),
             ).fetchall()
+            metadata = album_metadata.read(connection, library_id, album_id)
         if not rows:
             return None
         tracks = []
@@ -450,7 +475,6 @@ class Management:
         original_date = ""
         label = ""
         catalog_number = ""
-        description = ""
         disc_total = 1
 
         for row in rows:
@@ -474,8 +498,6 @@ class Management:
                 label = current["label"]
             if not catalog_number and current.get("catalog_number"):
                 catalog_number = current["catalog_number"]
-            if not description and current.get("description"):
-                description = current["description"]
             if current.get("genres"):
                 genres.update(current["genres"])
 
@@ -525,7 +547,8 @@ class Management:
             "disc_total": disc_total,
             "discs": sorted(discs) if discs else [1],
             "genres": sorted(genres),
-            "description": description,
+            "description": metadata["description"],
+            "album_metadata_version": metadata["version"],
             "tracks": tracks,
             "album_variants": sorted(albums),
             "album_artist_variants": sorted(album_artists),
@@ -869,7 +892,18 @@ class Management:
             )
             if set(requested) - set(available):
                 raise HTTPException(409, "album_membership_changed")
-            for track_id, version_number in requested.items():
+            library_id = self.repository.library_id()
+            if body.album_description is not None:
+                album_metadata.save(
+                    connection,
+                    library_id,
+                    body.album_id,
+                    body.album_description,
+                    body.album_metadata_version,
+                )
+            origins = {}
+            updates = requested if body.overrides.model_fields_set else {}
+            for track_id, version_number in updates.items():
                 editor.save_in_transaction(
                     connection,
                     track_id,
@@ -877,7 +911,11 @@ class Management:
                     user_id=user_id,
                     source="album-batch",
                     merge=True,
+                    origins=origins,
                 )
+            moved = album_metadata.finish_moves(connection, library_id, origins)
+            if body.album_description is not None and origins and not moved:
+                raise HTTPException(409, "album_metadata_version_conflict")
             album_ids = [
                 row["album_id"]
                 for row in connection.execute(
@@ -893,13 +931,18 @@ class Management:
                 destination = self._available_album_tracks(connection, album_ids[0])
                 destination_track_count = len(destination)
                 destination_membership = _album_membership(track["id"] for track in destination)
-        refresh_music_tracks(self.repository, requested)
+            refresh = set(requested)
+            if body.album_description is not None:
+                refresh.update(available)
+            for target in moved:
+                refresh.update(album_metadata.track_ids(connection, library_id, target))
+        refresh_music_tracks(self.repository, refresh)
         return {
             "album_id": album_ids[0],
             "album_ids": album_ids,
             "destination_track_count": destination_track_count,
             "destination_membership": destination_membership,
-            "updated": len(requested),
+            "updated": len(updates),
         }
 
     def link(self, job_id, *, import_id=None, scan_id=None):

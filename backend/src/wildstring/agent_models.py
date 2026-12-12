@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from wildstring.library.album_metadata import MAX_DESCRIPTION
 from wildstring.library.inspection import Rule
 
 SCOPES = (
@@ -116,7 +117,14 @@ class Evidence(Input):
         return value
 
 
+class AlbumMetadataPayload(Input):
+    album_id: str = Field(min_length=1, max_length=128)
+    metadata_version: int = Field(ge=0)
+    description: str = Field(max_length=MAX_DESCRIPTION)
+
+
 DraftKind = Literal[
+    "album_metadata",
     "playlist",
     "metadata",
     "intake",
@@ -166,7 +174,7 @@ class DraftRevertBatch(Input):
 
 class ApplicationPolicy(Input):
     mode: Literal["manual", "automatic"] = "manual"
-    kinds: list[DraftKind] = Field(max_length=7)
+    kinds: list[DraftKind] = Field(max_length=8)
     version: int = Field(ge=1)
 
     @field_validator("kinds")

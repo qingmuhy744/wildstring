@@ -3826,3 +3826,92 @@ def test_top_level_disc_directory_under_source_root_stays_separate(
             assert (
                 api.post(f"/api/v1/books/{book['id']}/rescan", headers=HEADERS).status_code == 200
             )
+
+
+@pytest.mark.parametrize("kind", ["txt", "epub"])
+def test_group_targets_preserve_anchors_and_finish_before_tail(
+    settings, authenticated_client, kind
+):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from test_assets import image
+
+    if kind == "txt":
+        payload = "前置段\n第一季\n第一卷\n第一章\n正文\n第二卷\n卷首语\n第三季\n第三卷".encode()
+        mime = "text/plain"
+    else:
+        pages = [
+            '<img src="cover.png"/>',
+            "<h1>第一季</h1>",
+            "<h2>第一卷</h2>",
+            "<h1>第一章</h1><p>正文</p>",
+            "<h1>第二卷</h1><blockquote>卷首语</blockquote>",
+            "<h1>第三季</h1>",
+            "<h2>第三卷</h2>",
+        ]
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr("mimetype", "application/epub+zip")
+            archive.writestr(
+                "META-INF/container.xml",
+                '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+            )
+            archive.writestr("cover.png", image())
+            manifest = "".join(
+                f'<item id="c{i}" href="{i}.xhtml" media-type="application/xhtml+xml"/>'
+                for i in range(len(pages))
+            )
+            spine = "".join(f'<itemref idref="c{i}"/>' for i in range(len(pages)))
+            archive.writestr(
+                "book.opf",
+                f"<package><metadata><title>Group</title></metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>",
+            )
+            for i, page in enumerate(pages):
+                archive.writestr(f"{i}.xhtml", f"<html><body>{page}</body></html>")
+        mime = "application/epub+zip"
+        payload = buf.getvalue()
+    with authenticated_client(settings) as api:
+        lib = create_library(api, "Group")
+        up = api.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            data={"library_id": lib["id"]},
+            files={"file": (f"group.{kind}", payload, mime)},
+        )
+        assert up.status_code == 201, up.text
+        base = f"/api/v1/books/{up.json()['id']}"
+        manifest = api.get(base + "/ebook/manifest").json()
+        chapters = manifest["chapters"]
+        assert [c["spine_index"] for c in chapters] == list(range(7))
+        assert [c["is_group"] for c in chapters] == [False, True, True, False, False, False, False]
+        assert [c["target_spine_index"] for c in chapters] == [None, 3, 3, None, None, None, None]
+        assert manifest["last_readable_spine_index"] == 4
+        if kind == "epub":
+            assert chapters[0]["title"] == "封面"
+        else:
+            assert chapters[0]["level"] == 0
+        assert api.get(base + "/ebook/chapters/1").json()["blocks"][0]["text"] == "第一季"
+        assert (
+            api.get(base + "/ebook/search", params={"q": "卷首语"}).json()["items"][0][
+                "spine_index"
+            ]
+            == 4
+        )
+        for i in (0, 1):
+            result = api.put(
+                base + "/reading-progress",
+                headers=HEADERS,
+                json={
+                    "session_id": "group-read-session",
+                    "device_id": "reader",
+                    "sequence": i + 1,
+                    "base_version": i,
+                    "spine_index": 4,
+                    "block_index": i,
+                    "char_offset": 0,
+                    "completed": True,
+                },
+            )
+            assert result.status_code == 200, result.text
+            assert result.json()["completed"] == bool(i)

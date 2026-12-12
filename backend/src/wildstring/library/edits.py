@@ -33,7 +33,7 @@ def effective_search_text(fields):
     )
 
 
-def apply_effective(connection, track_id):
+def apply_effective(connection, track_id, *, origins=None):
     row = connection.execute(
         "SELECT t.library_id, t.path, t.album_id AS old_album_id, m.observed, m.overrides FROM tracks t "
         "JOIN track_metadata m ON m.track_id=t.id WHERE t.id=?",
@@ -53,10 +53,12 @@ def apply_effective(connection, track_id):
                 fields["album_artists"],
             )
         )
-    if row["old_album_id"] and row["old_album_id"] != fields["album_id"]:
+    old = row["old_album_id"]
+    moved = old and old != fields["album_id"]
+    if moved:
         from wildstring.album_release_locks import transfer
 
-        transfer(connection, row["library_id"], row["old_album_id"], fields["album_id"])
+        transfer(connection, row["library_id"], old, fields["album_id"])
     fields["search_text"] = effective_search_text(fields)
     if "title" in json.loads(row["overrides"]):
         fields["title_source"] = "user"
@@ -113,8 +115,18 @@ def apply_effective(connection, track_id):
             fields,
         )
 
+        return  # Legacy schema 12 backfill predates album metadata.
 
-def observe(connection, track_id, metadata):
+    if moved:
+        if origins is not None:
+            origins.setdefault(track_id, old)
+        else:
+            from wildstring.library import album_metadata
+
+            album_metadata.transfer(connection, row["library_id"], old, fields["album_id"])
+
+
+def observe(connection, track_id, metadata, *, origins=None):
     observed = json.dumps(
         DETAIL_DEFAULTS
         | {key: metadata[key] for key in (*BASE_FIELDS, "title_source")}
@@ -132,7 +144,7 @@ def observe(connection, track_id, metadata):
         version=track_metadata.version + ?""",
         (track_id, observed, int(changed)),
     )
-    apply_effective(connection, track_id)
+    apply_effective(connection, track_id, origins=origins)
 
 
 class Overrides(BaseModel):
@@ -290,7 +302,15 @@ class MetadataEditor:
         return self.read(track_id)
 
     def save_in_transaction(
-        self, connection, track_id, body, *, user_id="admin", source="manual", merge=False
+        self,
+        connection,
+        track_id,
+        body,
+        *,
+        user_id="admin",
+        source="manual",
+        merge=False,
+        origins=None,
     ):
         """Validate and write under a caller-owned transaction (e.g. proposal application)."""
         row = connection.execute(
@@ -327,4 +347,4 @@ class MetadataEditor:
                     "INSERT OR REPLACE INTO metadata_origins VALUES (?,?,?)",
                     (track_id, key, source),
                 )
-        apply_effective(connection, track_id)
+        apply_effective(connection, track_id, origins=origins)

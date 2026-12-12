@@ -184,7 +184,7 @@ class MetadataValuesQuery(Input):
 # (description, required capability, read-only hint, validated input model)
 DEFINITIONS = {
     "get_album_tracks": (
-        "按真实专辑ID分页读取曲目、字段和元数据版本，供批量草案使用",
+        "按真实专辑ID分页读取曲目、字段和元数据版本，供批量草案使用。album.metadata_version 供 album_metadata 简介草案使用",
         "library:read",
         True,
         AlbumPage,

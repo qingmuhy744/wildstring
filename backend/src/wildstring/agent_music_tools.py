@@ -14,6 +14,7 @@ from wildstring.library.edits import MetadataEditor
 from wildstring.library.lyric_edits import LyricsEditor
 from wildstring.library.metadata import normalize
 from wildstring.library.online_lyrics import display_lyrics
+from wildstring.library.tag_fields import DETAIL_DEFAULTS
 from wildstring.lyric_quality import preview, quality
 from wildstring.management import JobRequest
 
@@ -128,19 +129,40 @@ def execute(service, actor, name, arguments):
         if album is None:
             raise HTTPException(404, "album_not_found")
         result = repository.tracks(album_id=body.album_id, limit=body.limit, offset=body.offset)
-        editor = MetadataEditor(repository)
-        result["items"] = [
-            service.projection(track)
-            | {
-                "metadata_version": (record := editor.read(track["id"]))["version"],
-                "metadata": {key: record[key] for key in ("effective", "overrides")},
-            }
-            for track in result["items"]
-        ]
         with service.database.connect() as db:
             from wildstring.album_release_locks import read
 
             release_lock = read(db, service.library_id, body.album_id)
+            records = {
+                row["track_id"]: row
+                for row in db.execute(
+                    """SELECT m.track_id,m.version,m.observed,m.overrides FROM track_metadata m
+                JOIN tracks t ON t.id=m.track_id WHERE t.library_id=? AND t.album_id=?
+                AND t.id IN (SELECT value FROM json_each(?))""",
+                    (
+                        service.library_id,
+                        body.album_id,
+                        json.dumps([track["id"] for track in result["items"]]),
+                    ),
+                )
+            }
+        items = []
+        for track in result["items"]:
+            record = records.get(track["id"])
+            if record is None:
+                raise HTTPException(404, "track_not_found")
+            overrides = json.loads(record["overrides"])
+            items.append(
+                service.projection(track)
+                | {
+                    "metadata_version": record["version"],
+                    "metadata": {
+                        "effective": DETAIL_DEFAULTS | json.loads(record["observed"]) | overrides,
+                        "overrides": overrides,
+                    },
+                }
+            )
+        result["items"] = items
         return result | {"album": album, "release_lock": release_lock}
     if name in {"get_album_release_lock", "set_album_release_lock", "clear_album_release_lock"}:
         from wildstring.album_release_locks import ReleaseLockInput, clear, read, save

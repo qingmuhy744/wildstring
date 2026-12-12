@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from wildstring.database import Database
+from wildstring.library import album_metadata
 from wildstring.library.albums import album_key
 from wildstring.library.artists import ARTIST_CREDITS, ARTIST_SUMMARY
 from wildstring.library.browsing import BROWSE_KEYS, BrowseKind
@@ -356,6 +357,7 @@ class LibraryRepository:
         sha256: str | None = None,
         *,
         connection=None,
+        origins=None,
     ) -> str:
         fields = asdict(metadata)
         fields.update(
@@ -400,6 +402,16 @@ class LibraryRepository:
                 ).fetchone()
                 resolved_sha = imported[0] if imported else None
             fields["sha256"] = resolved_sha
+            # Keep the previous identity through UPSERT until observe resolves overrides.
+            if not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
+            previous = connection.execute(
+                "SELECT id,album_id FROM tracks WHERE library_id=? AND path=?",
+                (fields["library_id"], path),
+            ).fetchone()
+            if previous:
+                fields["id"] = previous["id"]
+                fields["album_id"] = previous["album_id"]
             connection.execute(
                 """INSERT INTO tracks (
                     id, library_id, path, title, title_source, artists, album, album_artists,
@@ -428,11 +440,8 @@ class LibraryRepository:
                     END""",
                 fields,
             )
-            track_id = connection.execute(
-                "SELECT id FROM tracks WHERE library_id=? AND path=?",
-                (fields["library_id"], path),
-            ).fetchone()[0]
-            observe(connection, track_id, asdict(metadata))
+            track_id = fields["id"]
+            observe(connection, track_id, asdict(metadata), origins=origins)
             return track_id
 
     def mark_missing(self, run_id: str) -> int:
@@ -653,26 +662,32 @@ class LibraryRepository:
                 for artist in json.loads(member["artists"])
             )
         )
+        values = {"label": {}, "genres": {}, "tags": {}}
+        dates = []
+        for member in members:
+            extra = json.loads(member["extra"])
+            if date := extra.get("release_date"):
+                dates.append(date)
+            for key, names in values.items():
+                items = [extra.get(key)] if key == "label" else extra.get(key)
+                for item in items or []:
+                    if item and (normalized := normalize(item)):
+                        names.setdefault(normalized, item.strip())
+        result["release_date"] = min(dates, default=None)
+        labels = values["label"]
+        result["label"] = next(iter(labels.values())) if len(labels) == 1 else ""
+        for key in ("genres", "tags"):
+            result[key] = [values[key][name] for name in sorted(values[key])]
         result["cover_track_id"] = members[0]["id"]
         result["library_id"] = members[0]["library_id"]
         return result
-
-    def _album(self, connection, row, parameters) -> dict:
-        members = connection.execute(
-            """SELECT id, artists, album_artists, library_id FROM tracks
-            WHERE library_id IN (SELECT value FROM json_each(:visible_libraries)) AND album_id = :album_id
-            AND status IN (SELECT value FROM json_each(:statuses))
-            ORDER BY has_cover DESC, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title, id""",
-            parameters | {"album_id": row["id"]},
-        ).fetchall()
-        return self._album_from_members(row, members)
 
     def _hydrate_albums(self, connection, rows, parameters) -> list[dict]:
         if not rows:
             return []
         album_ids = [row["id"] for row in rows]
         members = connection.execute(
-            """SELECT album_id, id, artists, album_artists, library_id FROM tracks
+            """SELECT album_id, id, artists, album_artists, library_id, extra FROM tracks
             WHERE library_id IN (SELECT value FROM json_each(:visible_libraries))
             AND album_id IN (SELECT value FROM json_each(:album_ids))
             AND status IN (SELECT value FROM json_each(:statuses))
@@ -910,7 +925,14 @@ class LibraryRepository:
             AND status IN (SELECT value FROM json_each(:statuses)) GROUP BY album_id""",
                 parameters | {"album_id": album_id},
             ).fetchone()
-            return self._album(connection, row, parameters) if row else None
+            if not row:
+                return None
+            album = self._hydrate_albums(connection, [row], parameters)[0]
+            metadata = album_metadata.read(connection, album["library_id"], album_id)
+            return album | {
+                "description": metadata["description"],
+                "metadata_version": metadata["version"],
+            }
 
     def scan(self, run_id: str) -> dict | None:
         with self.database.connect() as connection:

@@ -83,6 +83,14 @@ class Album(BaseModel):
     cover_track_id: str
     added_at: str | None = None
     release_date: str | None = None
+    label: str = ""
+    genres: list[str] = []
+    tags: list[str] = []
+
+
+class AlbumDetail(Album):
+    description: str = ""
+    metadata_version: int = 0
 
 
 class AlbumPage(BaseModel):
@@ -320,7 +328,7 @@ def library_router(repository: LibraryRepository, auth: Auth, transcoding) -> AP
             q, limit, offset, sort=sort, order=order, include_unavailable=include_unavailable
         )
 
-    @router.get("/albums/{album_id}", response_model=Album)
+    @router.get("/albums/{album_id}", response_model=AlbumDetail)
     def album(album_id: str, include_unavailable: bool = False):
         result = repository.album(album_id, include_unavailable=include_unavailable)
         if result is None:

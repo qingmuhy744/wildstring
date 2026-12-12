@@ -9,7 +9,16 @@ from wildstring.agent_models import Apply, NotificationPreferences
 from wildstring.library.repository import now
 from wildstring.permissions import profile_for, scopes_for
 
-KINDS = ("playlist", "metadata", "metadata_batch", "cover", "lyrics", "intake", "book_curation")
+KINDS = (
+    "playlist",
+    "metadata",
+    "metadata_batch",
+    "album_metadata",
+    "cover",
+    "lyrics",
+    "intake",
+    "book_curation",
+)
 
 
 class Application:

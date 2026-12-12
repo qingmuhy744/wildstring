@@ -1,6 +1,7 @@
 """Upgrade the released schema and both feature branches without discarding records."""
 
 import sqlite3
+from contextlib import nullcontext
 
 import pytest
 
@@ -79,14 +80,18 @@ def test_upgrade_keeps_language_records_and_directory_settings(
         assert tuple(saved) == ('["us"]', 1, 2) if settings_table else tuple(saved) == (None, 0, 1)
 
 
-@pytest.mark.parametrize("version", [71, 74])
-def test_upgrade_draft_creation_fingerprint_preserves_legacy_drafts(settings, version):
-    from wildstring.agent_schema import migrate_draft_creation_fingerprint
-
+@pytest.mark.parametrize("version", [71, 74, 75])
+def test_upgrade_draft_creation_fingerprint_preserves_legacy_drafts(settings, version, monkeypatch):
     database = Database(settings.data_dir)
     database.initialize()
-    with database.connect(write=True) as db:
-        creation_key = "legacy-create" if version == 74 else None
+    memory = sqlite3.connect(":memory:")
+    memory.row_factory = sqlite3.Row
+    with database.connect(scoped=False) as source:
+        source.backup(memory)
+    monkeypatch.setattr(database, "connect", lambda **kwargs: nullcontext(memory))
+    with memory as db:
+        db.execute("DROP TABLE album_metadata")
+        creation_key = "legacy-create" if version >= 74 else None
         db.execute(
             """INSERT INTO agent_drafts
                (id,user_id,kind,title,payload,evidence,before_values,trace_id,created_at,updated_at,creation_key)
@@ -94,19 +99,21 @@ def test_upgrade_draft_creation_fingerprint_preserves_legacy_drafts(settings, ve
                        '[]','{}','trace','2026-01-01','2026-01-01',?)""",
             (creation_key,),
         )
-        db.execute("ALTER TABLE agent_drafts DROP COLUMN creation_fingerprint")
+        if version < 75:
+            db.execute("ALTER TABLE agent_drafts DROP COLUMN creation_fingerprint")
         if version == 71:
             db.execute("DROP INDEX agent_creation_key")
             db.execute("ALTER TABLE agent_drafts DROP COLUMN creation_key")
             db.execute("DROP TABLE cast_nodes")
-            db.execute("PRAGMA user_version = 71")
-        else:
-            db.execute("PRAGMA user_version = 74")
+        db.execute(f"PRAGMA user_version = {version}")
 
     database.initialize()
     with database.connect(write=True) as db:
-        migrate_draft_creation_fingerprint(db)
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 75
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 76
+        assert db.execute("SELECT count(*) FROM album_metadata").fetchone()[0] == 0
+        assert "album_metadata_library" in {
+            row[1] for row in db.execute("PRAGMA index_list(album_metadata)")
+        }
         assert tuple(
             db.execute(
                 "SELECT id, title, creation_key, creation_fingerprint FROM agent_drafts"

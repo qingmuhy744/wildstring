@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from wildstring.agent_curation_models import MetadataBatch, MetadataItem
 from wildstring.agent_sources import evidence_url
+from wildstring.library import album_metadata
 from wildstring.library.artwork import CoverSelection, CoverSelections
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
 from wildstring.library.repository import now
@@ -195,6 +196,7 @@ def apply(service, actor, connection, kind, payload, *, cover_plan=None):
             connection, body.cover_snapshot
         )
     editor = MetadataEditor(service.repository_for(actor))
+    origins = {}
     for item in body.items:
         old = connection.execute(
             "SELECT overrides FROM track_metadata WHERE track_id=?", (item.track_id,)
@@ -208,12 +210,14 @@ def apply(service, actor, connection, kind, payload, *, cover_plan=None):
             ),
             user_id=actor.user_id,
             source="agent_draft",
+            origins=origins,
         )
         if item.source_suggestion_id:
             connection.execute(
                 "UPDATE metadata_suggestions SET status='applied' WHERE id=?",
                 (item.source_suggestion_id,),
             )
+    album_metadata.finish_moves(connection, service.library_id, origins)
     versions = {item.track_id: item.metadata_version + 1 for item in body.items}
     if cover_plan:
         cover_result = CoverSelections(service.providers).persist_in_transaction(

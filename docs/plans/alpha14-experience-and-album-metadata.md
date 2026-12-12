@@ -22,6 +22,20 @@
 
 基线 owner 全 scope，Core.tool_catalog 的 tools 对象与 create_draft.inputSchema 按紧凑 UTF-8 JSON 分别为 62398、15580 字节。只增加三字段联合分支，预算增量各小于 1 KiB，交付实测，排除私有快照。读取沿用 library:read，创建、应用和撤销沿用整理角色与 drafts:write、drafts:apply。按只读、破坏、幂等、开放世界排序，上述三工具及 revert_draft 的提示依次为 1010、0101、0110、0100。stdio 与 /mcp 同测成功摘要、完整差异、分页、撤销、跨库 404、版本与摘要 409 后重读、422 issues 后修正。
 
+### 阶段 1 实测
+
+后端与契约已实施，Web 与 Android 接入留在阶段 2。按上述口径从隔离库的 Streamable HTTP `tools/list` 读取 66 个工具，目录 62945 字节（+547），创建草案 Schema 16064 字节（+484）。stdio 和 HTTP 均验证了三字段白名单、分页、默认摘要、完整差异、越库掩码、错误定位、审批与版本冲突、应用和撤销。
+
+16 曲合成专辑，64 个汉字的简介，按紧凑 UTF-8 统计 `create_draft` 参数、默认结果和 `get_draft` 结果，单位为字节。结果取 `structuredContent.result`，不含协议封装。
+
+| 路径 | 参数 | 默认结果 | 完整结果 |
+| --- | ---: | ---: | ---: |
+| 逐曲版本与 metadata_batch.shared_overrides | 1404 | 461 | 14883 |
+| album_metadata | 368 | 444 | 827 |
+| album_metadata，8000 个汉字 | 24176 | 444 | 24635 |
+
+版本失配和超长输入的 MCP 工具错误结果分别为 85 和 393 字节（含工具错误封装）。旧路径仅用于量化逐曲修改的成本，不能表示独立专辑简介。
+
 ## 验收（按 AGENTS.md §3 定级）
 
 整体 L3，分阶段记录，不能以阶段 1 代替客户端验收。已反查以下测试。

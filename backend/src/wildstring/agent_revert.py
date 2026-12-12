@@ -17,6 +17,7 @@ from wildstring.agent_common import encoded, validate
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import PlaylistPayload
 from wildstring.agent_music_models import LyricsBatchPayload, LyricsPayload
+from wildstring.library import album_metadata
 from wildstring.library.artwork import CoverSelection, CoverSelections
 from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
@@ -26,9 +27,11 @@ from wildstring.library.repository import now
 from wildstring.library.scope import allowed_ids, current_library, library_context
 
 REVERTIBLE_KINDS = frozenset(
-    {"metadata", "metadata_batch", "lyrics", "lyrics_batch", "cover", "playlist"}
+    {"metadata", "album_metadata", "metadata_batch", "lyrics", "lyrics_batch", "cover", "playlist"}
 )
-MCP_REVERTIBLE_KINDS = frozenset({"metadata", "metadata_batch", "cover", "playlist"})
+MCP_REVERTIBLE_KINDS = frozenset(
+    {"metadata", "album_metadata", "metadata_batch", "cover", "playlist"}
+)
 _BOOK_KINDS = frozenset({"book_curation", "book_curation_batch", "book_rule"})
 MCP_REVERT_WINDOW = timedelta(days=7)
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -557,7 +560,26 @@ def _revert_one_in_tx(
     audited_ids: list[str] = []
     music_refresh_ids: list[str] = []
 
-    if kind == "metadata":
+    if kind == "album_metadata":
+        album_id = snapshot["album_id"]
+        music_refresh_ids = album_metadata.track_ids(connection, library_id, album_id)
+        current = album_metadata.read(connection, library_id, album_id)
+        physical, conflict = _check_version(
+            kind,
+            album_id,
+            snapshot["applied_version"],
+            current["version"] if music_refresh_ids else None,
+            alias,
+        )
+        if conflict:
+            raise _conflict_error([conflict])
+        saved = album_metadata.save(
+            connection, library_id, album_id, snapshot["before_description"], physical
+        )
+        alias[(kind, album_id)] = (snapshot["before_version"], saved["version"])
+        audited_ids.append(album_id)
+
+    elif kind == "metadata":
         track_id = snapshot["track_id"]
         row = connection.execute(
             "SELECT t.status, m.version FROM tracks t JOIN track_metadata m ON m.track_id=t.id "
@@ -681,6 +703,7 @@ def _revert_one_in_tx(
             raise _conflict_error(deduped)
 
         editor = MetadataEditor(repo)
+        origins = {}
         for item in snapshot["items"]:
             track_id = item["track_id"]
             phys = item_versions[track_id]
@@ -694,11 +717,13 @@ def _revert_one_in_tx(
                 user_id=actor.user_id,
                 source="agent_revert",
                 merge=False,
+                origins=origins,
             )
             alias[("track_metadata", track_id)] = (item["before_version"], phys + 1)
             audited_ids.append(track_id)
             music_refresh_ids.append(track_id)
 
+        album_metadata.finish_moves(connection, library_id, origins)
         if cover_info:
             reverted_cover_ids = _restore_cover_targets(
                 connection, cover_info["targets"], cover_versions, alias, bump_metadata=True

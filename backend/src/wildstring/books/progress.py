@@ -2,6 +2,7 @@
 
 import json
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -96,6 +97,44 @@ class Annotation(BaseModel):
         return color.lower()
 
 
+@lru_cache(maxsize=4096)
+def _epub_heading_only(cache_root, cache_key, spine_index):
+    # Cache keys include the media digest and parser revision. Retain only a boolean.
+    with open_source(cache_root, Path(cache_key) / f"{spine_index}.json") as stream:
+        blocks = json.load(stream)["blocks"]
+    return bool(blocks) and all(
+        block["tag"] in {"h1", "h2", "h3", "h4", "h5", "h6"} for block in blocks
+    )
+
+
+def heading_only(chapter, cache_root):
+    if chapter["format"] == "txt":
+        # The TXT parser always emits the level 1/2 heading as the first block.
+        return chapter["level"] in (1, 2) and chapter["block_count"] == 1
+    if not chapter["block_count"] or not cache_root or not chapter["cache_key"]:
+        return False
+    try:
+        return _epub_heading_only(cache_root, chapter["cache_key"], chapter["spine_index"])
+    except (OSError, ValueError, KeyError, TypeError):
+        # Keep a damaged or missing cache reachable for recovery.
+        return False
+
+
+def last_readable(db, book_id, cache_root):
+    rows = db.execute(
+        """SELECT c.*,e.format,e.cache_key FROM book_ebook_chapters c
+           JOIN book_ebooks e USING(book_id) WHERE book_id=? ORDER BY spine_index DESC""",
+        (book_id,),
+    )
+    fallback = None
+    for chapter in rows:
+        if fallback is None:
+            fallback = chapter
+        if chapter["block_count"] and not heading_only(chapter, cache_root):
+            return chapter
+    return fallback
+
+
 def exact_chapter_chars(
     cache_root: Path | None,
     cache_key: str | None,
@@ -130,11 +169,7 @@ def clear_book_progress(db, book_id, user_id, kind=None):
 
 def mark_book_complete(db, book_id, user_id, cache_root):
     timestamp = time.time()
-    ebook = db.execute(
-        """SELECT c.*,e.cache_key FROM book_ebook_chapters c
-           JOIN book_ebooks e USING(book_id) WHERE book_id=? ORDER BY spine_index DESC LIMIT 1""",
-        (book_id,),
-    ).fetchone()
+    ebook = last_readable(db, book_id, cache_root)
     if ebook:
         block = max(0, ebook["block_count"] - 1)
         before = exact_chapter_chars(cache_root, ebook["cache_key"], ebook["spine_index"], block, 0)
@@ -281,11 +316,7 @@ def router(database, auth, settings=None):
                     "overall_ratio": min(1.0, chars_before / max(1, info["total_chars"])),
                     "reading_mode": body.reading_mode,
                 }
-                last_non_empty = db.execute(
-                    "SELECT spine_index, block_count FROM book_ebook_chapters "
-                    "WHERE book_id=? AND block_count>0 ORDER BY spine_index DESC LIMIT 1",
-                    (book_id,),
-                ).fetchone()
+                last_non_empty = last_readable(db, book_id, cache_root) if body.completed else None
                 if last_non_empty is not None:
                     at_end = body.spine_index > last_non_empty["spine_index"] or (
                         body.spine_index == last_non_empty["spine_index"]

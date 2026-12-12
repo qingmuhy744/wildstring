@@ -6,6 +6,10 @@
 
 专辑和书籍在各自托管目录中维护一个 `.wildstring/`。音乐 manifest 的 `schema` 为 `wildstring.sidecar.music.v1`，包含专辑覆写、锁定字段、外部作品 ID、专辑封面引用与哈希，以及按媒体 SHA-256 绑定的歌曲条目。曲目条目可记录标题、艺人与专辑艺人、碟号与曲号、制作名单、外部作品 ID、锁定字段、可选的独立分曲封面引用（`covers/<sha256>.jpg` 与 `cover_sha256`），以及歌词引用。标准 LRC 歌词位于 `lyrics/<sha256>.lrc`（UTF-8）；当曲目选用多层翻译/音译或逐字时间歌词时，同时保存 `lyrics/<sha256>.json`（`schema = "wildstring.sidecar.lyrics.v1"`，并在单曲 `lyric_bundle_file` 引用），用于在删库重建时无损还原多层与逐字歌词。
 
+音乐 `.wildstring/manifest.json` 可含顶层 `album_metadata` 对象，键为导出时的专辑分组键，值为 `{"description":"专辑简介"}`。每个关联的 `tracks[]` 条目通过 `album_key` 引用同一目录内的分组，`tracks[].description` 始终只描述该曲。单目录可有多组，跨目录专辑在每个相关目录各写一份。无记录时省略，清空可保留空串。沿用纯文本白名单与简介长度限制。
+
+导入及重建先匹配音频 SHA-256 和条目，再按生效曲目的本地专辑身份恢复，分组键不充当目标库 ID。仅在本地无记录时写入，不用目录首曲推断，不覆盖本地编辑或清空，不跨库携带乐观锁版本。管理编辑、草案应用和撤销提交后刷新相关目录。
+
 书籍 manifest 的 `schema` 为 `wildstring.sidecar.book.v1`，包含公共书目字段、锁定字段、封面引用与哈希、按 SHA-256 绑定的电子书和有声书文件，以及校订章节。封面统一保存为解码验证后的 `cover.jpg`（或按曲 `covers/<sha256>.jpg`）；运行时直接从 `.wildstring/` 读取原图生成缩略图，不在运行目录冗余留存全量封面原图。
 
 ## 导入与优先级

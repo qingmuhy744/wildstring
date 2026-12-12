@@ -15,6 +15,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
 from wildstring.books.ebooks import normalized_image
+from wildstring.library import album_metadata
 from wildstring.library.assets import TrackAssets
 from wildstring.library.edits import Overrides, apply_effective
 from wildstring.library.fs import open_source
@@ -38,6 +39,7 @@ from wildstring.library.sidecar_io import (
     _validate_image_bytes,
     album_folder,
     clean_text,
+    read_album_description,
     read_asset,
     read_manifest,
     verified_cover_bytes,
@@ -343,7 +345,7 @@ def _export_track_cover(
 def export_music(database, root, library_id, folders=None, *, previous_hashes=None):
     with database.connect(scoped=False) as db:
         rows = db.execute(
-            """SELECT t.id,t.path,t.size_bytes,t.mtime_ns,t.sha256,
+            """SELECT t.id,t.path,t.size_bytes,t.mtime_ns,t.sha256,t.album_id,
                       t.title,t.artists,t.album,t.album_artists,t.track_number,
                       t.disc_number,t.extra,m.observed,m.overrides,
                       ll.text AS lyric,ll.selected_candidate,ll.portable_bundle,
@@ -354,11 +356,14 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
                WHERE t.library_id=? AND t.status='available' ORDER BY t.path""",
             (library_id,),
         ).fetchall()
-    albums = defaultdict(list)
-    for row in rows:
-        folder = album_folder(Path(row["path"]))
-        if folders is None or folder in folders:
-            albums[folder].append(row)
+        albums = defaultdict(list)
+        for row in rows:
+            folder = album_folder(Path(row["path"]))
+            if folders is None or folder in folders:
+                albums[folder].append(row)
+        descriptions = album_metadata.read_many(
+            db, library_id, {row["album_id"] for tracks in albums.values() for row in tracks}
+        )
     assets = TrackAssets(LibraryRepository(database, root, fixed=True))
     published = 0
     cleanup_artwork_keys: set[str] = set()
@@ -366,6 +371,7 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
     empty_folders = [folder for folder in (folders or ()) if not albums.get(folder)]
     for folder, tracks in albums.items():
         values = []
+        groups = {}
         keep_lyrics: set[str] = set()
         keep_covers: set[str] = set()
         album_locks: set[str] = set()
@@ -395,6 +401,10 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
             }
             entry = portable_values(effective)
             entry["sha256"] = media_hash
+            key = row["album_id"]
+            if key in descriptions and clean_text(descriptions[key]["description"]):
+                entry["album_key"] = key
+                groups[key] = {"description": descriptions[key]["description"]}
             locked = sorted(set(override_dict) & set(entry))
             entry["locked_fields"] = locked
             album_locks.update(key for key in locked if key in {"album", "album_artists"})
@@ -476,6 +486,8 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
                         keep_covers.add(cov_rel.as_posix())
             _cleanup_stale_subdir(root, folder, "covers", keep_covers)
             manifest: dict = {"schema": MUSIC, "tracks": values}
+            if groups:
+                manifest["album_metadata"] = groups
             if clean_text(values[0].get("album")):
                 manifest["album"] = values[0]["album"]
             if values[0].get("album_artists"):
@@ -586,6 +598,7 @@ def restore_music_track(
     folder,
     *,
     sync_unlocked: bool = False,
+    origins=None,
 ):
     manifest = read_manifest(source_root, folder, MUSIC)
     if manifest is None or not isinstance(manifest.get("tracks"), list):
@@ -658,7 +671,15 @@ def restore_music_track(
                 "UPDATE track_metadata SET overrides=?,version=version+1 WHERE track_id=?",
                 (json.dumps(effective, ensure_ascii=False), row["id"]),
             )
-            apply_effective(db, row["id"])
+            apply_effective(db, row["id"], origins=origins)
+
+        description = read_album_description(manifest, entry)
+        if description is not None:
+            album_id = db.execute(
+                "SELECT album_id FROM tracks WHERE id=?", (row["id"],)
+            ).fetchone()[0]
+            if not album_metadata.read(db, library_id, album_id)["version"]:
+                album_metadata.save(db, library_id, album_id, description, 0)
 
         locked_row = db.execute(
             "SELECT locked FROM lyric_locks WHERE track_id=?", (row["id"],)
@@ -1010,11 +1031,13 @@ def refresh_music_track(repository, track_id):
 
 def refresh_music_tracks(repository, track_ids):
     folders = defaultdict(set)
-    for track_id in track_ids:
-        source = repository.source(track_id)
-        if source is not None:
-            root = Path(source["library_root"])
-            folders[(root, source["library_id"])].add(album_folder(Path(source["path"])))
+    with repository.database.connect() as db:
+        for row in db.execute(
+            """SELECT l.root,t.library_id,t.path FROM tracks t JOIN libraries l ON l.id=t.library_id
+               WHERE library_visible(t.library_id) AND t.id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(list(track_ids)),),
+        ):
+            folders[(Path(row["root"]), row["library_id"])].add(album_folder(Path(row["path"])))
     if not folders:
         return
     lock = FileLock(repository.database.path.parent / "library-scan.lock", timeout=2)
