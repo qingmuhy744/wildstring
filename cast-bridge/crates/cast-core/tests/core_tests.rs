@@ -15,7 +15,7 @@ use bytes::Bytes;
 use cast_core::cache::CachePayload;
 use cast_core::network::LanInterface;
 use cast_core::protocol::{
-    CastDevice, CastProtocol, CommandAction, NodeMessage, ServerCommand, ServerMessage,
+    CastDevice, CastProtocol, CommandAction, NodeMessage, QueueTrack, ServerCommand, ServerMessage,
 };
 use cast_core::{
     parse_mount_fs_type, redact_token, run_ws_loop, select_lan_interface, BoundedAudioCache,
@@ -78,6 +78,11 @@ fn config_redacts_token_and_enforces_overlay_and_permissions() {
 fn lan_interface_selection_and_mounts_detection() {
     let ifaces = vec![
         LanInterface {
+            name: "utun3".to_string(),
+            ip: Ipv4Addr::new(10, 0, 0, 1),
+            netmask: Ipv4Addr::new(255, 255, 255, 0),
+        },
+        LanInterface {
             name: "docker0".to_string(),
             ip: Ipv4Addr::new(172, 17, 0, 1),
             netmask: Ipv4Addr::new(255, 255, 0, 0),
@@ -94,6 +99,16 @@ fn lan_interface_selection_and_mounts_detection() {
         },
     ];
 
+    let wifi = LanInterface {
+        name: "en0".into(),
+        ..ifaces[0].clone()
+    };
+    assert_eq!(
+        select_lan_interface(&[wifi, ifaces[0].clone()], None)
+            .unwrap()
+            .name,
+        "en0"
+    );
     let picked = select_lan_interface(&ifaces, None).unwrap();
     assert_eq!(picked.name, "br-lan");
 
@@ -912,4 +927,71 @@ async fn slow_cacheable_track_starts_with_upstream_range_streaming() {
         .unwrap();
     proxy.shutdown().await;
     server.abort();
+}
+
+#[test]
+fn podcast_urls_accept_only_server_media_paths() {
+    let client = WildStringClient::new("https://example.invalid/music", "node").unwrap();
+    let mut track: QueueTrack = serde_json::from_str(
+        r#"{"track_id":"podcast_ep_a-b_2","title":"Episode","cover_url":"/api/v1/podcasts/show-1/cover"}"#,
+    ).unwrap();
+    assert_eq!(
+        client
+            .stream_url(&track.track_id, Some("aac"), Some(256))
+            .unwrap()
+            .as_str(),
+        "https://example.invalid/music/api/v1/podcasts/episodes/a-b_2/stream?proxy=1&cache=1"
+    );
+    assert_eq!(
+        client
+            .queue_cover_url(&track, 512)
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        "https://example.invalid/music/api/v1/podcasts/show-1/cover"
+    );
+    for invalid in [
+        "",
+        ".",
+        "..",
+        "../x",
+        "%2e%2e",
+        "a%2fb",
+        "x?cache=0",
+        "a#b",
+        "a\\b",
+        "x y",
+    ] {
+        assert!(client
+            .stream_url(&format!("podcast_ep_{invalid}"), None, None)
+            .is_err());
+        track.cover_url = Some(format!("/api/v1/podcasts/{invalid}/cover"));
+        assert!(client.queue_cover_url(&track, 512).is_err());
+    }
+    for path in [
+        "https://other.invalid/api/v1/podcasts/show/cover",
+        "//other.invalid/api/v1/podcasts/show/cover",
+        "/api/v1/podcasts/show/cover?x=1",
+        "/api/v1/podcasts/show/cover#fragment",
+        "/api/v1/podcasts/../tracks/xyz/cover",
+        "/api/v1/cast/nodes",
+        "/api/v1/tracks/xyz/cover",
+    ] {
+        track.cover_url = Some(path.into());
+        assert!(client.queue_cover_url(&track, 512).is_err());
+    }
+    track.cover_url = None;
+    assert!(client.queue_cover_url(&track, 512).unwrap().is_none());
+    track.track_id = "xyz".into();
+    for path in [None, Some("/api/v1/tracks/xyz/cover".into())] {
+        track.cover_url = path;
+        assert_eq!(
+            client
+                .queue_cover_url(&track, 512)
+                .unwrap()
+                .unwrap()
+                .as_str(),
+            "https://example.invalid/music/api/v1/tracks/xyz/cover?size=512"
+        );
+    }
 }

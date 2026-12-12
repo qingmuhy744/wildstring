@@ -6,6 +6,27 @@
 
 与 HTTP 共用 Host 白名单及受信代理配置。白名单按实际 `Host` 检查，`X-Forwarded-Host` 不参与。设置 `https_only` 时有效 WebSocket scheme 必须为 `wss`，包括由可信代理的 `X-Forwarded-Proto` 解析出的 TLS 连接。策略拒绝在认证和接受握手前发送 ASGI `websocket.close`（`1008`）。
 
+## 队列与媒体权限
+
+控制端通过登录会话提交 `POST /api/v1/cast/commands`。音乐使用原曲目 ID，播客使用 `podcast_ep_<episode_id>`。两类 ID 可混排，允许重复。以下示例从第二项的 6 秒处开始。
+
+```json
+{
+  "node_id": "node-id",
+  "device_id": "dlna:speaker-id",
+  "action": "play_queue",
+  "track_ids": ["track-id", "podcast_ep_episode-id"],
+  "start_index": 1,
+  "position_ms": 6000
+}
+```
+
+- Hub 按发令账号解析全部条目，播客遵循[个人节目目录权限](multiple-libraries.md#播客)。无权限、单集不存在或缺少音频地址时整条命令返回 404 `track_not_found`，不向节点发送部分队列。节点不存在、属于其他账号或已撤销返回 404 `cast_node_not_found`，节点离线返回 409 `cast_node_offline`，设备不在快照中返回 404 `cast_device_not_found`，空队列或起始下标越界返回 422 `invalid_cast_command`。
+- 节点收到的 `tracks[]` 与状态中的 `track_id` 保留前缀。单集使用单集标题、作者（缺省取节目名）、节目名作为 `title`、`artist`、`album`。`duration_ms` 为毫秒，`mime_type` 优先取缓存路径后缀，再看音频 URL 路径，未知时为 `audio/mpeg`。不下发源地址或本地文件路径。
+- Bridge 用节点 Bearer 读取 `GET/HEAD /api/v1/podcasts/episodes/{episode_id}/stream?proxy=1&cache=1`。已保存文件优先，未命中时服务端代理音频并转发 Range，保留上游 206、416 和 Content-Range。节点请求即使遗漏 proxy 也不跳转到 RSS 源。cache 仅对 GET 申请播放缓存，遵守账号缓存开关和网络策略，未传网络类型时按 unknown 处理。播客不附加音乐转码参数，AirPlay 2 仍受原始编码支持与缓存容量限制。
+- 播客 `cover_url` 为 `/api/v1/podcasts/{podcast_id}/cover`，无封面时为 null。音乐为 `/api/v1/tracks/{track_id}/cover`，缺省时 Bridge 仍尝试同曲目封面。封面只用 GET。Bridge 只接受对应类型的同源相对路径，保留配置的服务端部署子路径，拒绝外链、转义、路径穿越、查询串和片段。音箱只接收 Bridge 临时地址，封面不可用不阻断音频。
+- 音乐和播客媒体路由优先验证显式 Bearer，按节点所属账号逐请求校验权限。无效或撤销的令牌返回 401 `authentication_required`，越权媒体返回 404。节点令牌不授权读取节目目录、单集详情、进度或执行保存。个人关联与管理员全服目录权限沿用普通播放规则。
+
 ## 设备与控制
 
 - 每次连接成功后，Bridge 发送 `node_hello` 和完整的 `device_snapshot`，包括无设备的空快照。后续发现变化再发完整快照。节点断开时该连接的设备和状态从在线快照移除。待发送的 `playback_state_update` 按设备合并为最新状态，上限 256 台，满额时替换最早更新的设备状态。发现快照移除设备时，Bridge 清理其待发状态，Hub 忽略当前连接快照之外的设备状态。状态积压期间设备发现和轮询继续执行，`command_ack` 直接发送。
@@ -16,6 +37,12 @@
 - 配对后的 `OPTIONS *`、`RECORD`、初始 `FLUSH` 或初始音量设置遇到传输或解析错误时，启动返回失败，Bridge 不安装播放会话或发布 `playing`。`RECORD` 等待超过 2 秒返回 `RTSP protocol error: RECORD timed out`。收到完整的非 200 响应时允许继续启动。
 - DLNA 启动超时返回 `dlna_start_timeout`，其他命令超时返回 `dlna_command_timeout`。渲染器确认 Play 时，Bridge 提交当前播放会话和流租约。初始 Seek 使用命令的剩余预算。Seek 超时或失败时，播放与流租约继续有效，Bridge 发出 `playing` 状态并返回失败 ACK `dlna_initial_seek_timeout` 或 `dlna_initial_seek_failed`，状态的 `error` 使用同一值。后继曲目由 Bridge 异步预载。
 - DLNA 初始 Seek 成功时，Bridge 丢弃定位前采集、尚未提交的轮询结果。Bridge 按状态快照的生成顺序合并每台设备的待发报告，迟到的旧快照不会覆盖已发布的新状态。
+
+### DLNA 发现与恢复
+
+- 自动选网卡时优先使用局域网接口，降低隧道接口的优先级，显式指定接口仍优先。每轮 SSDP 发送 MediaRenderer:1、AVTransport:1、`upnp:rootdevice` 和 `ssdp:all`，按 LOCATION 去重。描述按 AVTransport、RenderingControl、ConnectionManager 服务类型前缀匹配版本，忽略没有 AVTransport 控制地址的应答。
+- `play_queue` 起播后，有 RenderingControl 时在命令剩余时间内并行读取一次 GetVolume、GetMute，最多等 750 ms。成功的字段写入首次回报，单项失败不影响另一项或起播。
+- 控制端暂停后，渲染器报告 STOPPED 或 NO_MEDIA_PRESENT 仍按暂停回报，保留当前播放租约和非零位置。恢复时直接重设当前 URI 并 Play，位置大于零再 Seek。其他状态先尝试 Play，失败或 3 秒内无响应也执行上述重装，整条命令共用原有预算。若已显式停止并释放租约，则从保留的队列项重新取流。
 
 ## 账号事件流
 

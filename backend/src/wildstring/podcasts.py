@@ -2551,6 +2551,7 @@ class PodcastManager:
             row = conn.execute(
                 """
                 SELECT
+                    p.title AS podcast_title, p.author, p.cover_url,
                     e.id, e.podcast_id, e.guid, e.title, e.description, e.audio_url,
                     e.duration_seconds, e.pub_date, e.episode_number, e.season_number, e.created_at,
                     COALESCE(e.local_path, '') AS local_path,
@@ -2558,7 +2559,7 @@ class PodcastManager:
                     pr.last_listened_at,
                     COALESCE(pr.position_seconds, 0) AS position_seconds,
                     COALESCE(pr.completed, 0) AS completed
-                FROM podcast_episodes e
+                FROM podcast_episodes e JOIN podcasts p ON p.id = e.podcast_id
                 LEFT JOIN podcast_progress pr ON pr.episode_id = e.id AND pr.user_id = ?
                 WHERE e.id = ?
                 """,
@@ -2577,6 +2578,9 @@ class PodcastManager:
             return {
                 "id": row["id"],
                 "podcast_id": row["podcast_id"],
+                "podcast_title": row["podcast_title"],
+                "author": row["author"],
+                "cover_url": row["cover_url"],
                 "guid": row["guid"],
                 "title": row["title"],
                 "description": row["description"],
@@ -3091,7 +3095,11 @@ def podcast_router(
         )
         if local_response is not None:
             return local_response
-        if download or request.query_params.get("proxy") == "1":
+        if (
+            download
+            or request.query_params.get("proxy") == "1"
+            or hasattr(request.state, "cast_node_id")
+        ):
             return manager.stream_remote_audio(
                 ep["audio_url"],
                 request.headers.get("range"),

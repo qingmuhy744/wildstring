@@ -83,6 +83,16 @@ pub fn parse_ssdp_response(raw: &str, source_ip: Ipv4Addr) -> Option<SsdpAnnounc
     })
 }
 
+fn discovery_probes(mx_secs: u8) -> [String; 4] {
+    [
+        ST_MEDIA_RENDERER,
+        ST_AV_TRANSPORT,
+        "upnp:rootdevice",
+        "ssdp:all",
+    ]
+    .map(|target| build_msearch_packet(target, mx_secs))
+}
+
 pub async fn discover_ssdp(
     bind_ip: Ipv4Addr,
     timeout: Duration,
@@ -100,11 +110,10 @@ pub async fn discover_ssdp(
     let mcast_target = SocketAddr::V4(SocketAddrV4::new(SSDP_MULTICAST_ADDR, SSDP_PORT));
 
     let mx_secs = timeout.as_secs().clamp(1, 5) as u8;
-    let renderer_probe = build_msearch_packet(ST_MEDIA_RENDERER, mx_secs);
-    let avt_probe = build_msearch_packet(ST_AV_TRANSPORT, mx_secs);
-
-    udp.send_to(renderer_probe.as_bytes(), mcast_target).await?;
-    udp.send_to(avt_probe.as_bytes(), mcast_target).await?;
+    let probes = discovery_probes(mx_secs);
+    for probe in &probes {
+        udp.send_to(probe.as_bytes(), mcast_target).await?;
+    }
 
     let mut by_location: HashMap<String, SsdpAnnouncement> = HashMap::new();
     let start = Instant::now();
@@ -127,8 +136,9 @@ pub async fn discover_ssdp(
             _ = tokio::time::sleep(remaining) => break,
             _ = burst_timer.tick(), if !second_burst_sent => {
                 second_burst_sent = true;
-                let _ = udp.send_to(renderer_probe.as_bytes(), mcast_target).await;
-                let _ = udp.send_to(avt_probe.as_bytes(), mcast_target).await;
+                for probe in &probes {
+                    let _ = udp.send_to(probe.as_bytes(), mcast_target).await;
+                }
             }
             recv_res = udp.recv_from(&mut buf) => {
                 match recv_res {
@@ -155,4 +165,19 @@ pub async fn discover_ssdp(
     let mut out: Vec<SsdpAnnouncement> = by_location.into_values().collect();
     out.sort_by(|a, b| a.location.as_str().cmp(b.location.as_str()));
     Ok(out)
+}
+
+#[test]
+fn discovery_includes_renderer_service_and_broad_probes() {
+    let packets = discovery_probes(2);
+    for target in [
+        ST_MEDIA_RENDERER,
+        ST_AV_TRANSPORT,
+        "upnp:rootdevice",
+        "ssdp:all",
+    ] {
+        assert!(packets
+            .iter()
+            .any(|packet| packet.contains(&format!("\r\nST: {target}\r\n"))));
+    }
 }

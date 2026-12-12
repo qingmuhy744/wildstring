@@ -8,14 +8,19 @@ import json
 import shutil
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import Mock
+from urllib.error import HTTPError
 
 import pytest
 from conftest import seed_test_music_library
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from mutagen.flac import FLAC, Picture
 from starlette.websockets import WebSocketDisconnect
 from test_assets import image
+from test_podcast_publishers import seed as seed_podcasts
 
 from wildstring.cast_hub import CastHub
 from wildstring.cast_schema import migrate as migrate_cast_nodes
@@ -244,6 +249,124 @@ def test_cast_node_bearer_token_media_scope_and_revocation(
         )
 
 
+def test_cast_podcast_media_scope_and_ranges(settings, authenticated_client, monkeypatch):
+    with authenticated_client(settings) as admin:
+        hub = admin.app.state.cast_hub
+        manager = admin.app.state.podcasts
+        seed_podcasts(hub.database)
+        alice = _create_member_client(admin, "alice", [])
+        bob = _create_member_client(admin, "bob", [])
+        with hub.database.connect(write=True) as db:
+            user = db.execute("SELECT id FROM users WHERE username='alice'").fetchone()[0]
+            db.execute("INSERT INTO podcast_user_catalog VALUES (?, 'east')", (user,))
+            db.execute("UPDATE podcasts SET cover_url='https://example.com/art' WHERE id='east'")
+            db.execute(
+                "UPDATE podcast_episodes SET duration_seconds=42, "
+                "audio_url='https://example.com/audio.M4A?key=123' WHERE id='ep-east'"
+            )
+        folder = manager._podcast_dir("east")
+        folder.mkdir(exist_ok=True)
+        (folder / "cover.jpg").write_bytes(image("red", (16, 16)))
+        track = "podcast_ep_ep-east"
+        cover = "/api/v1/podcasts/east/cover"
+        assert hub._resolve_queue_tracks(user, [track]) == [
+            {
+                "track_id": track,
+                "title": "east",
+                "artist": "ETW Studio",
+                "album": "east",
+                "duration_ms": 42000,
+                "mime_type": "audio/mp4",
+                "cover_url": cover,
+            }
+        ]
+        for episode in ("ep-coffee", "missing", ""):
+            with pytest.raises(HTTPException) as exc:
+                hub._resolve_queue_tracks(user, [track, f"podcast_ep_{episode}"])
+            assert (exc.value.status_code, exc.value.detail) == (404, "track_not_found")
+
+        nodes = "/api/v1/cast/nodes"
+        own = alice.post(nodes, headers=HEADERS, json={"name": "Alice"}).json()
+        other = bob.post(nodes, headers=HEADERS, json={"name": "Bob"}).json()
+        node = TestClient(admin.app, headers={"Authorization": f"Bearer {own['token']}"})
+        denied = {"Authorization": f"Bearer {other['token']}"}
+        episode = "/api/v1/podcasts/episodes/ep-east"
+        stream = episode + "/stream?proxy=1&cache=1"
+        assert node.get(cover).headers["content-type"] == "image/jpeg"
+        assert node.get(episode).status_code == 401
+        assert node.get(episode + "/progress").status_code == 401
+        assert node.post(episode + "/download", headers=HEADERS).status_code == 401
+        assert admin.get(cover, headers=denied).status_code == 404
+        assert node.get(stream, headers=denied).status_code == 404
+        assert node.head(stream, headers=denied).status_code == 404
+
+        cache = Mock()
+        monkeypatch.setattr(manager, "queue_playback_cache", cache)
+        opener = Mock()
+        monkeypatch.setattr("wildstring.podcasts.podcast_opener", lambda *args: opener)
+        audio = b"0123456789"
+        ranged = {"Range": "bytes=2-5"}
+        for local in (False, True):
+            if local:
+                path = folder / "saved.mp3"
+                path.write_bytes(audio)
+                with hub.database.connect(write=True) as db:
+                    db.execute(
+                        "UPDATE podcast_episodes SET local_path=?,download_status='downloaded' WHERE id='ep-east'",
+                        (str(path),),
+                    )
+                assert hub._resolve_queue_tracks(user, [track])[0]["mime_type"] == "audio/mpeg"
+                assert node.get(stream, headers=denied).status_code == 404
+            cache.reset_mock()
+            for method in ("HEAD", "GET"):
+                opener.reset_mock()
+                response = BytesIO(audio[2:6])
+                response.status = 206
+                response.headers = {"Content-Range": "bytes 2-5/10", "Content-Length": "4"}
+                opener.open.return_value = response
+                result = node.request(method, stream, headers=ranged)
+                assert result.status_code == 206
+                assert result.headers["content-range"] == "bytes 2-5/10"
+                assert result.headers["content-length"] == "4"
+                assert result.content == (b"" if method == "HEAD" else audio[2:6])
+                if local:
+                    opener.open.assert_not_called()
+                else:
+                    request = opener.open.call_args.args[0]
+                    assert request.get_header("Range") == "bytes=2-5"
+                    assert not request.has_header("Authorization")
+                    assert response.closed
+            cache.assert_called_once_with("ep-east", user, "unknown")
+            if not local:
+                opener.open.side_effect = HTTPError(
+                    "https://example.com/audio", 416, "range", {"Content-Range": "bytes */10"}, None
+                )
+                result = node.get(episode + "/stream", headers={"Range": "bytes=10-"})
+                assert result.status_code == 416
+                assert result.headers["content-range"] == "bytes */10"
+        assert alice.delete(f"{nodes}/{own['node']['id']}", headers=HEADERS).status_code == 204
+        assert node.get(stream).status_code == node.get(cover).status_code == 401
+
+
+def test_cast_missing_podcast_media(settings, authenticated_client):
+    with authenticated_client(settings) as client:
+        hub = client.app.state.cast_hub
+        seed_podcasts(hub.database)
+        with hub.database.connect(write=True) as db:
+            db.execute("UPDATE podcasts SET author='' WHERE id='east'")
+            db.execute("UPDATE podcast_episodes SET audio_url='' WHERE id='ep-other'")
+        track = hub._resolve_queue_tracks("admin", ["podcast_ep_ep-east"])[0]
+        assert track["cover_url"] is None
+        assert track["artist"] == "east"
+        for resolver, identity in (
+            (hub, "ep-other"),
+            (CastHub(hub.database, hub.auth, hub.repository), "ep-east"),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                resolver._resolve_queue_tracks("admin", [f"podcast_ep_{identity}"])
+            assert (exc.value.status_code, exc.value.detail) == (404, "track_not_found")
+
+
 def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_client, tmp_path):
     seed_test_music_library(settings, default_access=True, with_source=True)
     _seed_flac_with_cover(settings.library_dir / "track1.flac", "星际回响")
@@ -270,6 +393,12 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
         private_track = next(t for t in tracks if t["library_id"] == hidden_lib["id"])
 
         alice = _create_member_client(admin, "alice", [shared_lib["id"]])
+        database = admin.app.state.cast_hub.database
+        seed_podcasts(database)
+        with database.connect(write=True) as db:
+            db.execute(
+                "INSERT INTO podcast_user_catalog SELECT id, 'east' FROM users WHERE username='alice'"
+            )
         node_payload = alice.post(
             "/api/v1/cast/nodes", headers=HEADERS, json={"name": "书房路由"}
         ).json()
@@ -355,7 +484,7 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
                         "node_id": node_id,
                         "device_id": "dlna:xiaoai-7972",
                         "action": "play_queue",
-                        "track_ids": [shared_track["id"]],
+                        "track_ids": [shared_track["id"], "podcast_ep_ep-east"],
                         "start_index": 0,
                         "position_ms": 1500,
                     },
@@ -366,7 +495,9 @@ def test_cast_ws_roundtrip_commands_state_and_revoke(settings, authenticated_cli
                 assert wire_play["action"] == "play_queue"
                 assert wire_play["start_index"] == 0
                 assert wire_play["position_ms"] == 1500
-                assert len(wire_play["tracks"]) == 1
+                assert len(wire_play["tracks"]) == 2
+                assert wire_play["tracks"][1]["track_id"] == "podcast_ep_ep-east"
+                assert "audio_url" not in wire_play["tracks"][1]
                 assert wire_play["tracks"][0]["track_id"] == shared_track["id"]
                 assert wire_play["tracks"][0]["mime_type"] == "audio/flac"
                 assert (

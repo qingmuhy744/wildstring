@@ -4,11 +4,11 @@ use cast_core::{CastDevice, CastProtocol, DeviceCapabilities};
 use roxmltree::{Document, Node};
 use url::Url;
 
-use crate::ssdp::ST_AV_TRANSPORT;
 use crate::DlnaError;
 
-pub const ST_RENDERING_CONTROL: &str = "urn:schemas-upnp-org:service:RenderingControl:1";
-pub const ST_CONNECTION_MANAGER: &str = "urn:schemas-upnp-org:service:ConnectionManager:1";
+const AV_TRANSPORT_PREFIX: &str = "urn:schemas-upnp-org:service:AVTransport:";
+const RENDERING_CONTROL_PREFIX: &str = "urn:schemas-upnp-org:service:RenderingControl:";
+const CONNECTION_MANAGER_PREFIX: &str = "urn:schemas-upnp-org:service:ConnectionManager:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DlnaDevice {
@@ -84,19 +84,19 @@ pub fn parse_device_description(location: &Url, xml: &str) -> Result<DlnaDevice,
 
     let chosen = candidates
         .into_iter()
-        .find(|dev| find_service_control_url(dev, ST_AV_TRANSPORT).is_some())
+        .find(|dev| find_service_control_url(dev, AV_TRANSPORT_PREFIX).is_some())
         .ok_or_else(|| {
             DlnaError::InvalidDevice(format!(
-                "no UPnP <device> with {ST_AV_TRANSPORT} service found in {location}"
+                "no UPnP <device> with {AV_TRANSPORT_PREFIX} service found in {location}"
             ))
         })?;
 
-    let av_rel = find_service_control_url(&chosen, ST_AV_TRANSPORT)
+    let av_rel = find_service_control_url(&chosen, AV_TRANSPORT_PREFIX)
         .ok_or_else(|| DlnaError::InvalidDevice("missing AVTransport controlURL".into()))?;
     let av_transport_control_url = resolve_upnp_url(&url_base, &av_rel)?;
-    let rendering_control_url = find_service_control_url(&chosen, ST_RENDERING_CONTROL)
+    let rendering_control_url = find_service_control_url(&chosen, RENDERING_CONTROL_PREFIX)
         .and_then(|rel| resolve_upnp_url(&url_base, &rel).ok());
-    let connection_manager_url = find_service_control_url(&chosen, ST_CONNECTION_MANAGER)
+    let connection_manager_url = find_service_control_url(&chosen, CONNECTION_MANAGER_PREFIX)
         .and_then(|rel| resolve_upnp_url(&url_base, &rel).ok());
 
     let friendly_name = direct_child_text(chosen, "friendlyName")
@@ -246,14 +246,14 @@ fn collect_devices<'a, 'input>(device: Node<'a, 'input>, out: &mut Vec<Node<'a, 
     }
 }
 
-fn find_service_control_url(device: &Node<'_, '_>, service_type: &str) -> Option<String> {
+fn find_service_control_url(device: &Node<'_, '_>, service_prefix: &str) -> Option<String> {
     let service_list = direct_child(*device, "serviceList")?;
     for service in service_list
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "service")
     {
         let st = direct_child_text(service, "serviceType").unwrap_or_default();
-        if st == service_type {
+        if st.starts_with(service_prefix) {
             if let Some(control) = direct_child_text(service, "controlURL") {
                 if !control.is_empty() {
                     return Some(control);
