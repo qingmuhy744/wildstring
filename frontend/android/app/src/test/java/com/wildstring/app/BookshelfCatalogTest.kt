@@ -7,6 +7,8 @@ import com.wildstring.app.data.nextAudioChapter
 import com.wildstring.app.data.remainingAudioMs
 import com.wildstring.app.data.BookManifest
 import com.wildstring.app.data.BookSummary
+import com.wildstring.app.data.cacheRows
+import com.wildstring.app.data.cachedManifest
 import com.wildstring.app.data.canManageBooks
 import com.wildstring.app.data.ebookContents
 import com.wildstring.app.data.networkGson
@@ -38,20 +40,50 @@ class BookshelfCatalogTest {
         assertEquals(3, updated.ebookSummary?.chapterCount)
     }
 
-    @Test fun contentsPreservesRealSpineIndicesAndFallsBackForUntitledBooks() {
+    @Test fun groupsShareOneTargetAndTrailingHeadingsNeverDelayCompletion() {
         val manifest = gson.fromJson(
-            """{"sha256":"original","content_revision":"r2","chapters":[
-                {"spine_index":0,"title":"Segment 1","level":0},
+            """{"sha256":"original","content_revision":"r2","last_readable_spine_index":4,"chapters":[
+                {"spine_index":0,"title":"前置段","level":0,"block_count":1},
+                {"spine_index":1,"title":"第一季","level":1,"is_group":true,"target_spine_index":3},
+                {"spine_index":2,"title":"第一卷","level":2,"is_group":true,"target_spine_index":3},
+                {"spine_index":3,"title":"第一章","level":3,"is_group":false,"target_spine_index":null},
+                {"spine_index":4,"title":"第二卷","level":2,"block_count":2},
+                {"spine_index":5,"title":"第三季","level":1,"is_group":false},
+                {"spine_index":6,"title":"第三卷","level":2,"is_group":false}
+            ]}""".trimIndent(),
+            BookManifest::class.java,
+        )
+        assertEquals((0..6).toList(), manifest.chapters.map { it.index })
+        val contents = manifest.chapters.ebookContents()
+        assertEquals((1..6).toList(), contents.map { it.index })
+        assertEquals(listOf(3, 3, 3, 4, 5, 6), contents.map { it.contentsTarget })
+        assertEquals(listOf(0, 3, 4), manifest.readingOrder())
+        assertEquals(4, manifest.completionSpine)
+        assertEquals("original:r2", manifest.cacheKey)
+        assertEquals(manifest, manifest.cacheRows("owner", "book", gson).cachedManifest(gson))
+        val older = manifest.copy(lastReadableSpineIndex = null)
+        assertEquals(older, older.cacheRows("owner", "book", gson).cachedManifest(gson))
+    }
+
+    @Test fun legacyContentsPreserveOriginalSpinesAndUntitledSegments() {
+        val manifest = gson.fromJson(
+            """{"sha256":"original","chapters":[
+                {"spine_index":0,"title":"Cover","level":0,"block_count":1,"char_count":0},
                 {"spine_index":1,"title":"Part 1","level":1},
-                {"spine_index":2,"title":"Volume 1","level":2},
-                {"spine_index":3,"title":"Chapter 1","level":3},
+                {"spine_index":2,"title":"Continuation","level":0},
+                {"spine_index":3,"title":"Empty","level":0,"block_count":0},
                 {"spine_index":4,"title":"Segment 5","level":0}
             ]}""".trimIndent(),
             BookManifest::class.java,
         )
-        assertEquals(listOf(1, 2, 3), manifest.chapters.ebookContents().map { it.index })
-        assertEquals(listOf(0, 4), manifest.chapters.filter { it.level == 0 }.ebookContents().map { it.index })
-        assertEquals("original:r2", manifest.cacheKey)
+        assertEquals(listOf(1), manifest.chapters.ebookContents().map { it.contentsTarget })
+        assertEquals(listOf(0, 2, 3, 4), manifest.chapters.filter { it.level == 0 }.ebookContents().map { it.index })
+        assertEquals(listOf(0, 1, 2, 4), manifest.readingOrder())
+        assertEquals(4, manifest.completionSpine)
+        assertEquals("original", manifest.cacheKey)
+        val legacy = manifest.cacheRows("owner", "book", gson).cachedManifest(gson)
+        assertEquals(manifest.chapters.map { it.title }, legacy.chapters.map { it.title })
+        assertEquals(4, legacy.completionSpine)
     }
 
     @Test fun audioGroupsAndSearchKeepOriginalChapterIndices() {

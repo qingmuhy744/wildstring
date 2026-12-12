@@ -78,6 +78,15 @@ class BookshelfRealBackendTest {
         val book = hasText("Portable Pages", substring = true) and hasClickAction()
         compose.waitUntil(20_000) { compose.onAllNodes(book).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("books-resume-cta").assertDoesNotExist()
+        val search = compose.onNodeWithTag("books-search")
+        val upload = compose.onNodeWithTag("books-upload-button")
+        val searchBounds = search.getBoundsInRoot()
+        val uploadBounds = upload.getBoundsInRoot()
+        assertTrue(searchBounds.top == uploadBounds.top && searchBounds.bottom == uploadBounds.bottom)
+        if (compose.onAllNodesWithTag("bottom-navigation").fetchSemanticsNodes().isNotEmpty()) {
+            assertTrue(uploadBounds.right - uploadBounds.left == uploadBounds.bottom - uploadBounds.top)
+            upload.assertContentDescriptionEquals(uiString(R.string.books_upload))
+        }
         capture("bookshelf-light.png")
         compose.runOnIdle { vm.settings.appearance("dark") }
         compose.waitForIdle()
@@ -392,7 +401,7 @@ class BookshelfRealBackendTest {
                 compose.onAllNodesWithTag("books-group-series-toggle").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNode(seriesCard).assertIsDisplayed()
-        compose.onNodeWithTag("books-group-series-toggle").assertIsDisplayed()
+        compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("雨夜电台故事集").assertCountEquals(0)
         compose.waitForIdle()
         Thread.sleep(4000)
@@ -408,10 +417,10 @@ class BookshelfRealBackendTest {
         compose.waitForIdle()
         Thread.sleep(300)
 
-        compose.onNodeWithTag("books-group-series-toggle").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed().performClick()
         val audio = hasText("雨夜电台故事集", substring = true) and hasClickAction()
         compose.waitUntil(10_000) { compose.onAllNodes(audio).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("books-group-series-toggle").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed().performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(seriesCard).fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNode(seriesCard).performClick()

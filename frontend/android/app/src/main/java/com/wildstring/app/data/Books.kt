@@ -103,13 +103,33 @@ data class BookAudioSummary(
     @SerializedName("chapter_count") val chapterCount: Int,
     @SerializedName("codec_summary") val codecSummary: String?,
 )
-data class BookChapter(@SerializedName("spine_index") val index: Int, val title: String, val level: Int? = null)
+data class BookChapter(
+    @SerializedName("spine_index") val index: Int,
+    val title: String,
+    val level: Int? = null,
+    @SerializedName("is_group") val isGroup: Boolean = false,
+    @SerializedName("target_spine_index") val targetSpineIndex: Int? = null,
+    @SerializedName("block_count") val blockCount: Int? = null,
+) {
+    val contentsTarget: Int get() = if (isGroup) targetSpineIndex ?: index else index
+}
+
 data class BookManifest(
     val chapters: List<BookChapter>,
     val sha256: String,
     @SerializedName("content_revision") val contentRevision: String? = null,
+    @SerializedName("last_readable_spine_index") val lastReadableSpineIndex: Int? = null,
 ) {
     val cacheKey: String get() = if (contentRevision == null) sha256 else "$sha256:$contentRevision"
+
+    val completionSpine: Int? get() = lastReadableSpineIndex ?: chapters.lastOrNull()?.index
+
+    // Search, progress and annotations address the original spine, including headings.
+    internal fun readingOrder(): List<Int> {
+        val last = completionSpine ?: return emptyList()
+        return chapters.filter { it.index <= last && !it.isGroup && it.blockCount != 0 }
+            .map { it.index }.ifEmpty { listOf(last) }
+    }
 }
 
 internal fun List<BookChapter>.ebookContents(): List<BookChapter> =
@@ -249,6 +269,30 @@ data class BookEntity(val owner: String, val bookId: String, val payload: String
 data class BookEbookChapterMetaEntity(
     val owner: String, val bookId: String, val spineIndex: Int, val title: String, val cacheKey: String,
 )
+
+// Revisioned rows already store chapter JSON in the title column. Keep the
+// manifest's completion marker on the first row without changing Room keys.
+internal fun BookManifest.cacheRows(owner: String, bookId: String, gson: Gson) = chapters.mapIndexed { i, chapter ->
+    val title = when {
+        contentRevision == null -> chapter.title
+        i == 0 && lastReadableSpineIndex != null -> gson.toJsonTree(chapter).asJsonObject.apply {
+            addProperty("last_readable_spine_index", lastReadableSpineIndex)
+        }.toString()
+        else -> gson.toJson(chapter)
+    }
+    BookEbookChapterMetaEntity(owner, bookId, chapter.index, title, cacheKey)
+}
+
+internal fun List<BookEbookChapterMetaEntity>.cachedManifest(gson: Gson): BookManifest {
+    val key = first().cacheKey
+    if (':' !in key) return BookManifest(map { BookChapter(it.spineIndex, it.title) }, key)
+    val last = gson.fromJson(first().title, JsonObject::class.java)["last_readable_spine_index"]?.asInt
+    return BookManifest(
+        map { gson.fromJson(it.title, BookChapter::class.java) },
+        key.substringBefore(':'), key.substringAfter(':'), last,
+    )
+}
+
 @Entity(tableName = "bookshelf_audio_chapters", primaryKeys = ["owner", "bookId", "chapterIndex"])
 data class BookAudiobookChapterEntity(val owner: String, val bookId: String, val chapterIndex: Int, val payload: String)
 @Entity(tableName = "bookshelf_progress", primaryKeys = ["owner", "bookId", "kind"])

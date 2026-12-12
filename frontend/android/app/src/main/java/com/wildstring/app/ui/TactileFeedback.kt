@@ -6,7 +6,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalView
 
-internal enum class TactileKind { Tap, DragStart, DragEnd }
+internal enum class TactileKind { Tap, DragStart, DragEnd, ScrollTick, TextHandleMove }
 
 /** One gate per app view, so adjacent controls cannot produce a burst of feedback. */
 internal class TactileFeedbackGate(
@@ -16,11 +16,19 @@ internal class TactileFeedbackGate(
 ) {
     private var lastFeedback: Long? = null
 
+    // Letter detents have their own 22 ms interval, independent of the 60 ms button gate.
+    private var lastScrollTick: Long? = null
+
     fun emit(kind: TactileKind) {
         if (!enabled()) return
         val time = now()
-        if (lastFeedback?.let { time - it in 0L until 60L } == true) return
-        lastFeedback = time
+        if (kind == TactileKind.ScrollTick) {
+            if (lastScrollTick?.let { time - it < 22L } == true) return
+            lastScrollTick = time
+        } else {
+            if (lastFeedback?.let { time - it < 60L } == true) return
+            lastFeedback = time
+        }
         // A vendor feedback failure must never swallow the associated playback action.
         try { perform(kind) } catch (_: RuntimeException) { }
     }
@@ -35,6 +43,11 @@ internal val LocalTactileFeedback = staticCompositionLocalOf<(TactileKind) -> Un
     val gate = remember(view) {
         TactileFeedbackGate({ currentEnabled() }, SystemClock::uptimeMillis) { kind ->
             val effect = when (kind) {
+                TactileKind.ScrollTick, TactileKind.TextHandleMove -> when {
+                    kind == TactileKind.ScrollTick && Build.VERSION.SDK_INT >= 34 -> HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+                    Build.VERSION.SDK_INT >= 27 -> HapticFeedbackConstants.TEXT_HANDLE_MOVE
+                    else -> HapticFeedbackConstants.CLOCK_TICK
+                }
                 TactileKind.Tap -> HapticFeedbackConstants.CLOCK_TICK
                 TactileKind.DragStart -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_START else HapticFeedbackConstants.LONG_PRESS
                 TactileKind.DragEnd -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CLOCK_TICK
