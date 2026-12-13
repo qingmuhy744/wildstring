@@ -187,6 +187,9 @@ class MusicViewModel @Inject constructor(
     // an in-flight enqueueTracks() finishing inside queueAdditionLock cannot invalidate a newer playCollection().
     private val localPlaybackEpoch: Long
         get() = localOnlyPlaybackEpoch + cast.queueRevision
+    // Automatic and manual cross-device handoff must still abort if an already-started queue edit finishes in-flight.
+    private val sharedHandoffEpoch: Long
+        get() = localPlaybackEpoch + cast.queueEditRevision
     private fun bumpLocalPlaybackEpoch(): Long {
         localOnlyPlaybackEpoch++
         cast.queueRevision++
@@ -1107,9 +1110,9 @@ class MusicViewModel @Inject constructor(
         val c = controller ?: return@withContext
         if (c.isPlaying || c.playWhenReady || mutable.value.current?.podcastEpisodeId != null) return@withContext
         val owner = repository.session.cacheScope(); requireOwner(owner)
-        val epoch = localPlaybackEpoch
+        val epoch = sharedHandoffEpoch
         val saved = repository.api().sharedPlayback(RequestOwner(owner)); requireOwner(owner)
-        if (epoch != localPlaybackEpoch || c.isPlaying || c.playWhenReady) return@withContext
+        if (epoch != sharedHandoffEpoch || c.isPlaying || c.playWhenReady) return@withContext
         val currentOffer = mutable.value.handoff
         val samePause = currentOffer != null && currentOffer.pauseEvent() == saved.pauseEvent()
         if (!saved.isRecentPausedHandoff() || saved.deviceId == sharing.deviceId || saved.version <= sharing.lastSeen()) {
@@ -1148,7 +1151,7 @@ class MusicViewModel @Inject constructor(
     suspend fun resumeShared(saved: SharedPlayback, requirePausedHandoff: Boolean = false): Unit = withContext(Dispatchers.Main.immediate) {
         require(saved.trackIds.none { podcastEpisodeId(it) != null }) { AppLanguage.string(R.string.vm_podcast_resume_hint) }
         val owner = repository.session.cacheScope()
-        val epoch = localPlaybackEpoch
+        val epoch = sharedHandoffEpoch
         val start = if (saved.trackIds.size > MUSIC_QUEUE_LIMIT) saved.index else 0
         val ids = saved.trackIds.subList(start, minOf(start + MUSIC_QUEUE_LIMIT, saved.trackIds.size))
         val tracks = ids.chunked(8).flatMap { batch -> coroutineScope { batch.map { async { repository.track(it) } }.awaitAll() } }
@@ -1160,10 +1163,10 @@ class MusicViewModel @Inject constructor(
             throw IOException(AppLanguage.string(R.string.vm_other_device_resumed_or_expired))
         }
         if (latest.version != saved.version) throw IOException(AppLanguage.string(R.string.vm_other_device_updated))
-        check(epoch == localPlaybackEpoch && controller?.playWhenReady != true) { AppLanguage.string(R.string.vm_local_playback_changed) }
+        check(epoch == sharedHandoffEpoch && controller?.playWhenReady != true) { AppLanguage.string(R.string.vm_local_playback_changed) }
         val items = withContext(Dispatchers.IO) { tracks.mediaItems(repository) }
         requireOwner(owner)
-        check(epoch == localPlaybackEpoch && controller?.playWhenReady != true) { AppLanguage.string(R.string.vm_local_playback_changed) }
+        check(epoch == sharedHandoffEpoch && controller?.playWhenReady != true) { AppLanguage.string(R.string.vm_local_playback_changed) }
         if (!playPrepared(tracks, saved.index - start, false, saved.positionMs, false, items)) return@withContext
         sharing.pauseOffered(saved)
         sharing.acceptRemote(saved.version)
