@@ -2685,9 +2685,10 @@ class CastCoordinator(
                 val online = if (cur.errorCode == "device_offline") updated.copy(error = null, errorCode = null) else updated
                 val playback = effectiveStates[activeKey]
                 latestPlayback = playback
+                val stoppedPlayback = playback?.takeIf { it.state == "stopped" }
                 keepPending = matchesPendingStop(snapshotPending, activeKey, playback, cur.podcastSessionId)
-                matchedStopped = if (keepPending && playback?.state == "stopped") playback else null
-                val ended = playback?.state == "stopped" && playback.stopReason == "ended"
+                matchedStopped = if (keepPending) stoppedPlayback else null
+                val ended = stoppedPlayback?.stopReason == "ended"
                 val flush = if (!keepPending && !ended && snapshotPending != null &&
                     snapshotPending.targetKey == activeKey && snapshotPending.observedStopped != null
                 ) {

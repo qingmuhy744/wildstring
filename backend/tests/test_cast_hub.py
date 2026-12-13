@@ -346,7 +346,8 @@ def test_cast_podcast_media_scope_and_ranges(settings, authenticated_client, mon
                 result = node.get(episode + "/stream", headers={"Range": "bytes=10-"})
                 assert result.status_code == 416
                 assert result.headers["content-range"] == "bytes */10"
-        assert alice.delete(f"{nodes}/{own['node']['id']}", headers=HEADERS).status_code == 204
+        revoke = alice.delete(f"{nodes}/{own['node']['id']}", headers=HEADERS)
+        assert revoke.status_code == 204
         assert node.get(stream).status_code == node.get(cover).status_code == 401
 
 

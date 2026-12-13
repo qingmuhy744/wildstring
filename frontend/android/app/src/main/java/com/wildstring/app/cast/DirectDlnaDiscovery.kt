@@ -2,9 +2,12 @@ package com.wildstring.app.cast
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.os.Looper
 import java.io.IOException
 import java.io.StringReader
 import java.net.DatagramPacket
@@ -15,6 +18,11 @@ import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.Locale
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.coroutines.Dispatchers
@@ -153,21 +161,77 @@ object DirectDlnaDiscovery {
         notVpn && !hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
             (hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
 
+    private val trackedNetworks = ConcurrentHashMap<Network, Boolean>()
+    private val callbackManagers = WeakHashMap<ConnectivityManager, Boolean>()
+    private val callbackLock = Any()
+
+    private fun lanAddressFor(cm: ConnectivityManager, network: Network): Pair<Network, Inet4Address>? {
+        val caps = cm.getNetworkCapabilities(network) ?: return null
+        if (!isLanTransport(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN), caps::hasTransport)) return null
+        val link = cm.getLinkProperties(network) ?: return null
+        val addresses = link.linkAddresses.mapNotNull { it.address as? Inet4Address }
+            .filterNot { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress }
+        val address = addresses.firstOrNull { it.isSiteLocalAddress } ?: addresses.firstOrNull() ?: return null
+        return network to address
+    }
+
+    private fun nonVpnNetworkRequest(): NetworkRequest =
+        NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+
+    private fun ensureLanCallback(cm: ConnectivityManager) {
+        synchronized(callbackLock) {
+            if (callbackManagers.containsKey(cm)) return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    trackedNetworks[network] = true
+                }
+
+                override fun onLost(network: Network) {
+                    trackedNetworks.remove(network)
+                }
+            }
+            if (runCatching { cm.registerNetworkCallback(nonVpnNetworkRequest(), callback) }.isSuccess) {
+                callbackManagers[cm] = true
+            }
+        }
+    }
+
     // The active network may be a VPN that also advertises its underlying Wi-Fi transport.
-    @Suppress("DEPRECATION")
     private fun lanNetwork(context: Context): Pair<Network, Inet4Address>? {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
-        val networks = listOfNotNull(cm.activeNetwork) + cm.allNetworks
-        for (network in networks.distinct()) {
-            val caps = cm.getNetworkCapabilities(network) ?: continue
-            if (!isLanTransport(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN), caps::hasTransport)) continue
-            val link = cm.getLinkProperties(network) ?: continue
-            val addresses = link.linkAddresses.mapNotNull { it.address as? Inet4Address }
-                .filterNot { it.isAnyLocalAddress || it.isLoopbackAddress || it.isLinkLocalAddress }
-            val address = addresses.firstOrNull { it.isSiteLocalAddress } ?: addresses.firstOrNull() ?: continue
-            return network to address
+        cm.activeNetwork?.let { lanAddressFor(cm, it) }?.let { return it }
+        ensureLanCallback(cm)
+        for (network in trackedNetworks.keys) {
+            lanAddressFor(cm, network)?.let { return it }
         }
-        return null
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
+        val latch = CountDownLatch(1)
+        val found = AtomicReference<Pair<Network, Inet4Address>?>(null)
+        val oneShot = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                trackedNetworks[network] = true
+                lanAddressFor(cm, network)?.let { pair ->
+                    if (found.compareAndSet(null, pair)) latch.countDown()
+                }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                trackedNetworks[network] = true
+                lanAddressFor(cm, network)?.let { pair ->
+                    if (found.compareAndSet(null, pair)) latch.countDown()
+                }
+            }
+        }
+        val registered = runCatching { cm.registerNetworkCallback(nonVpnNetworkRequest(), oneShot) }.isSuccess
+        if (!registered) return null
+        try {
+            latch.await(150L, TimeUnit.MILLISECONDS)
+        } finally {
+            runCatching { cm.unregisterNetworkCallback(oneShot) }
+        }
+        return found.get() ?: trackedNetworks.keys.firstNotNullOfOrNull { lanAddressFor(cm, it) }
     }
 
     fun findLanIpv4(context: Context): String? = lanNetwork(context)?.second?.hostAddress
