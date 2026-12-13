@@ -4,12 +4,20 @@
 
 ## [未发布]
 
-## [0.9.0-alpha.20]
+## [0.9.0-alpha.21]
 
 ### Added
 
-- **AI 音乐伙伴、内联歌单试听与可移除内容上下文（P1-03）** · Web 与 Android 助手支持内联可试听歌单草案卡片（逐曲在线核验可用性与权限、`add_track_ids` 增量预览、5 首折叠展开、单曲/整卡试听、接到队尾、就地保存及 `409` 版本冲突重载），纯文本伪造曲目 ID 不渲染卡片；支持从歌曲、专辑、歌单及书架携带可移除「正在讨论…」上下文胶囊与体裁快捷提示进入助手（Web 书架仅携带用户主动勾选的批注，不附正文或未选批注），Android 提供显式选用在播曲目/播客芯片（见[个人曲库契约](contracts/personal-library.md)、[智能体平台契约](contracts/agent-platform.md)与[书架契约](contracts/bookshelf.md)）。
-- **任务作用域连续审阅、分组通知与 Android 网页接续（P1-04）** · Web 新增限定于单轮助手、书目批整理与规则扫描 `draftIds` 的连续审阅视图（首选「接受并继续」、跳过/暂留、拒绝并继续、审阅总结、恢复暂留、`403/404` 提示与全站切换）；Web 通知中心支持展开分组全成员、直达本组连续审阅及明确作用域的「撤销本组 N 份」二次确认，按钮尺寸与单条操作对齐；Android 六类复杂草案弹窗底部提供「在网页端审阅」与「复制网页链接」（自动按激活服务地址拼接 `#agent/drafts/{id}`）。
+- **AI 音乐伙伴、内联歌单试听与可移除内容上下文（P1-03）** · 承接并发布 Web 与 Android 助手内联可试听歌单草案卡片（逐曲在线核验可用性与权限、`add_track_ids` 增量预览、5 首折叠展开、单曲/整卡试听、接到队尾、就地保存及 `409` 版本冲突重载），纯文本伪造曲目 ID 不渲染卡片；支持从歌曲、专辑、歌单及书架携带可移除「正在讨论…」上下文胶囊与体裁快捷提示进入助手（Web 书架仅携带用户主动勾选的批注，不附正文或未选批注），Android 提供显式选用在播曲目/播客芯片（见[个人曲库契约](contracts/personal-library.md)、[智能体平台契约](contracts/agent-platform.md)与[书架契约](contracts/bookshelf.md)）。
+- **任务作用域连续审阅、分组通知与 Android 网页接续（P1-04）** · 承接并发布 Web 限定于单轮助手、书目批整理与规则扫描 `draftIds` 的连续审阅视图（首选「接受并继续」、跳过/暂留、拒绝并继续、审阅总结、恢复暂留、`403/404` 提示与全站切换）；Web 通知中心支持展开分组全成员、直达本组连续审阅及明确作用域的「撤销本组 N 份」二次确认，按钮尺寸与单条操作对齐；Android 六类复杂草案弹窗底部提供「在网页端审阅」与「复制网页链接」（自动按激活服务地址拼接 `#agent/drafts/{id}`）。
+
+### Fixed
+
+- **Android 专辑／歌单「问 AI 助手」紧凑工具栏收敛** · 修复 [Release #49116039202](https://github.com/qingmuhy744/wildstring/actions/runs/49116039202) 在 `verify_android / emulator (2)` 暴露的 `ContinuousCatalogTest.compactAlbumAndNestedNavigationReturnToPlayerWithLyrics` 回归：移除 `AlbumDetailHeader` 下方单独占行的文字按钮，改置入 `CatalogToolbar` 内的 `catalog-ask-assistant`（`AutoAwesome`）图标按钮并计入工具栏宽度预算，恢复紧凑专辑页至少 4 行完整可见曲目（实测 5 行）。
+
+## [0.9.0-alpha.20]
+
+- 已创建标签 `v0.9.0-alpha.20`。[Release #49116039202](https://github.com/qingmuhy744/wildstring/actions/runs/49116039202) 在 `verify_android / emulator (2)` 暴露了 `ContinuousCatalogTest.compactAlbumAndNestedNavigationReturnToPlayerWithLyrics` 因专辑／歌单「问 AI 助手」单独占行压缩首屏可见曲目行数的回归，未发布安装包或镜像。本批变更与修复由 [0.9.0-alpha.21](docs/releases/v0.9.0-alpha.21.md) 承接。
 
 ## [0.9.0-alpha.19]
 

@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.20](docs/releases/v0.9.0-alpha.20.md)** · 交付 Web 与 Android AI 助手内联可试听歌单草案卡片、可移除音乐/书籍（仅主动选中批注）上下文胶囊、Web 任务作用域连续草案审阅、通知中心分组成员展开与本组作用域撤销，以及 Android 六类复杂草案「在网页端审阅」与复制链接接续。仅通过 Pre-release 渠道分发，不影响稳定版更新。
+- **预发布 [v0.9.0-alpha.21](docs/releases/v0.9.0-alpha.21.md)** · 承接未发布的 [0.9.0-alpha.20](https://github.com/qingmuhy744/wildstring/blob/622a3aff4f7037d6bf8c683f3bfd61503bee5b1b/docs/releases/v0.9.0-alpha.20.md)，交付 Web 与 Android AI 助手内联可试听歌单草案卡片、可移除音乐/书籍（仅主动选中批注）上下文胶囊、Web 任务作用域连续草案审阅、通知中心分组成员展开与本组作用域撤销、Android 六类复杂草案「在网页端审阅」与复制链接接续，并将 Android 专辑／歌单「问 AI 助手」入口合入 `CatalogToolbar` 图标位以修复紧凑专辑页首屏行数回归。仅通过 Pre-release 渠道分发，不影响稳定版更新。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
