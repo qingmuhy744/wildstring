@@ -12,16 +12,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from wildstring.mcp_bridge import BridgeError, BridgeProtocol
-from wildstring.mcp_oauth import protected_resource_metadata_url
-
-
-def _normalized_authority(scheme: str, netloc: str) -> str:
-    lowered = netloc.strip().lower()
-    if scheme == "http" and lowered.endswith(":80"):
-        return lowered[:-3]
-    if scheme == "https" and lowered.endswith(":443"):
-        return lowered[:-4]
-    return lowered
+from wildstring.mcp_oauth import _normalized_authority, protected_resource_metadata_url
 
 
 class LocalBridge(BridgeProtocol):

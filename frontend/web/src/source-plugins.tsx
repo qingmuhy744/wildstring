@@ -1,3 +1,4 @@
+import { useSingleTrackSources, type SourceOption } from './single-track-sources';
 import { hints } from './help-content';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -714,38 +715,15 @@ export function OnlineLyrics({
   const [result, setResult] = useState<{
     items: LyricCandidate[];
     jobs: { status: string; warnings: string[] }[];
-    sources?: { id: string; name: string }[];
+    sources?: SourceOption[];
   } | null>(null);
   const previewId = useId();
   const [selectedId, setSelectedId] = useState<string | null>(null),
     [offset, setOffset] = useState(0);
-  const [selectedSources, setSelectedSources] = useState<string[] | null>(null);
   const [filterMode, setFilterMode] = useState<'all' | 'word' | 'bilingual'>('all');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [candidateMessageId, setCandidateMessageId] = useState<string | null>(null);
-  const availableSources = result?.sources ?? [];
-  const filteredSelection = selectedSources
-    ? selectedSources.filter((id) => availableSources.some((source) => source.id === id))
-    : null;
-  const activeSelection =
-    filteredSelection &&
-    filteredSelection.length > 0 &&
-    filteredSelection.length < availableSources.length
-      ? filteredSelection
-      : null;
-
-  function toggleSource(id: string) {
-    if (!activeSelection) {
-      setSelectedSources([id]);
-      return;
-    }
-    const next = activeSelection.includes(id)
-      ? activeSelection.filter((item) => item !== id)
-      : [...activeSelection, id];
-    setSelectedSources(next.length === 0 || next.length >= availableSources.length ? null : next);
-  }
-
   const candidates = (result?.items ?? []).map((candidate) => ({
     candidate,
     quality: inferCandidateQuality(candidate),
@@ -769,6 +747,12 @@ export function OnlineLyrics({
     void load().catch(() => setMessage(t('sourcePlugins.loadLyricsError')));
   }, [trackId, t]);
   const running = result?.jobs.some((job) => ['queued', 'running'].includes(job.status));
+  const { activeSelection, sourceSelector } = useSingleTrackSources(result?.sources ?? [], {
+    disabled: busy || running,
+    className: 'button-row lyric-source-selector',
+    label: t('sourcePlugins.sourceSelectorAria'),
+    allLabel: t('sourcePlugins.allSources'),
+  });
   useEffect(() => {
     if (!running) return;
     let cancelled = false;
@@ -808,33 +792,7 @@ export function OnlineLyrics({
   return (
     <section className="online-lyrics">
       {showHeading && <h3>{t('sourcePlugins.onlineLyricsTitle')}</h3>}
-      {availableSources.length >= 2 && (
-        <div
-          className="button-row lyric-source-selector"
-          role="group"
-          aria-label={t('sourcePlugins.sourceSelectorAria')}
-        >
-          <button
-            type="button"
-            disabled={busy || running}
-            aria-pressed={activeSelection === null}
-            onClick={() => setSelectedSources(null)}
-          >
-            {t('sourcePlugins.allSources')}
-          </button>
-          {availableSources.map((source) => (
-            <button
-              key={source.id}
-              type="button"
-              disabled={busy || running}
-              aria-pressed={activeSelection !== null && activeSelection.includes(source.id)}
-              onClick={() => toggleSource(source.id)}
-            >
-              {source.name}
-            </button>
-          ))}
-        </div>
-      )}
+      {sourceSelector}
       <button
         type="button"
         disabled={busy || running}

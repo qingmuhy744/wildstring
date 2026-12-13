@@ -39,6 +39,7 @@ from wildstring.library.sidecar_io import (
     _validate_image_bytes,
     album_folder,
     clean_text,
+    find_track_entry,
     read_album_description,
     read_asset,
     read_manifest,
@@ -518,14 +519,7 @@ def read_music_sidecar_fields(
         manifest = read_manifest(source_root, folder, MUSIC)
         if manifest is None or not isinstance(manifest.get("tracks"), list):
             continue
-        entry = next(
-            (
-                item
-                for item in manifest["tracks"]
-                if isinstance(item, dict) and item.get("sha256") == media_hash
-            ),
-            None,
-        )
+        entry = find_track_entry(manifest["tracks"], media_hash)
         if entry is None:
             continue
         fields = portable_values(entry)
@@ -624,14 +618,7 @@ def restore_music_track(
         )
     except OSError:
         return False
-    entry = next(
-        (
-            item
-            for item in manifest["tracks"]
-            if isinstance(item, dict) and item.get("sha256") == media_hash
-        ),
-        None,
-    )
+    entry = find_track_entry(manifest["tracks"], media_hash)
     if entry is None:
         return False
     fields = portable_values(entry)

@@ -900,22 +900,16 @@ def _sync_podcasts(client: ApiClient, config: dict[str, Any], *, base_dir: Path)
     return imported
 
 
-def _resolve_music_ids(names: list[str], name_map: dict[str, str]) -> list[str]:
+def _resolve_library_ids(
+    kind: str, names: list[str] | None, name_map: dict[str, str]
+) -> list[str] | None:
+    if names is None:
+        return None
     resolved: list[str] = []
     for item in names:
         key = str(item).strip()
         if key not in name_map:
-            raise LocalEnvError(f"Unknown music library referenced in `[[users]]`: {key!r}")
-        resolved.append(name_map[key])
-    return list(dict.fromkeys(resolved))
-
-
-def _resolve_book_ids(names: list[str], name_map: dict[str, str]) -> list[str]:
-    resolved: list[str] = []
-    for item in names:
-        key = str(item).strip()
-        if key not in name_map:
-            raise LocalEnvError(f"Unknown book library referenced in `[[users]]`: {key!r}")
+            raise LocalEnvError(f"Unknown {kind} library referenced in `[[users]]`: {key!r}")
         resolved.append(name_map[key])
     return list(dict.fromkeys(resolved))
 
@@ -950,16 +944,8 @@ def _sync_users(
             raise LocalEnvError("Every `[[users]]` entry requires `username`.")
         profile = str(entry.get("profile", "listener"))
         enabled = bool(entry.get("enabled", True))
-        music_names = entry.get("music_libraries")
-        book_names = entry.get("book_libraries")
-        music_ids = (
-            _resolve_music_ids(list(music_names), full_music_map)
-            if music_names is not None
-            else None
-        )
-        book_ids = (
-            _resolve_book_ids(list(book_names), full_book_map) if book_names is not None else None
-        )
+        music_ids = _resolve_library_ids("music", entry.get("music_libraries"), full_music_map)
+        book_ids = _resolve_library_ids("book", entry.get("book_libraries"), full_book_map)
 
         existing = existing_users.get(username)
         if existing is None:

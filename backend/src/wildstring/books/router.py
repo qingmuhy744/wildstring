@@ -104,7 +104,7 @@ def series_summary(rows):
     }
 
 
-class BookLibraryInput(BaseModel):
+class _BookLibraryFields(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
     source_roots: list[Annotated[str, Field(min_length=1, max_length=4096)]] = Field(
@@ -114,6 +114,9 @@ class BookLibraryInput(BaseModel):
         default=None, max_length=32
     )
     managed_root: str | None = Field(default=None, min_length=1, max_length=4096)
+
+
+class BookLibraryInput(_BookLibraryFields):
     storage_mode: Literal["copy", "hardlink"] = "copy"
     default_access: Literal["all", "restricted"] = "restricted"
     auto_pair: bool = Field(default=True, strict=True)
@@ -121,16 +124,7 @@ class BookLibraryInput(BaseModel):
     ignore_patterns: IgnorePatterns = Field(default_factory=list)
 
 
-class BookLibraryUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=100)
-    source_roots: list[Annotated[str, Field(min_length=1, max_length=4096)]] = Field(
-        default_factory=list, max_length=32
-    )
-    paused_source_roots: list[Annotated[str, Field(min_length=1, max_length=4096)]] | None = Field(
-        default=None, max_length=32
-    )
-    managed_root: str | None = Field(default=None, min_length=1, max_length=4096)
+class BookLibraryUpdate(_BookLibraryFields):
     storage_mode: Literal["copy", "hardlink"] | None = None
     default_access: Literal["all", "restricted"] | None = None
     auto_pair: bool | None = Field(default=None, strict=True)

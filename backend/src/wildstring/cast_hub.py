@@ -386,8 +386,8 @@ class CastHub:
                 states[f"{conn.node_id}:{dev_id}"] = st
         return {"nodes": nodes, "devices": devices, "states": states}
 
-    def _publish_devices(self, user_id: str) -> None:
-        snap = self.snapshot_for_user(user_id)
+    async def _publish_devices(self, user_id: str) -> None:
+        snap = await anyio.to_thread.run_sync(self.snapshot_for_user, user_id)
         self.events.publish(user_id, "cast.devices", snap)
 
     @staticmethod
@@ -432,8 +432,7 @@ class CastHub:
             self._fail_pending(conn, "cast_node_revoked")
             with suppress(Exception):
                 await self._run_on_conn_loop(conn, self._close_conn_ws(conn, 4001, "node_revoked"))
-        snap = await anyio.to_thread.run_sync(self.snapshot_for_user, user_id)
-        self.events.publish(user_id, "cast.devices", snap)
+        await self._publish_devices(user_id)
 
     def _resolve_episode(self, user_id: str, track_id: str) -> dict[str, Any]:
         if self.podcast_manager is None:
@@ -708,8 +707,7 @@ class CastHub:
                 )
 
         await anyio.to_thread.run_sync(self._touch_node_seen_db, node_id)
-        snap = await anyio.to_thread.run_sync(self.snapshot_for_user, owner_user_id)
-        self.events.publish(owner_user_id, "cast.devices", snap)
+        await self._publish_devices(owner_user_id)
 
         try:
             while True:
@@ -721,8 +719,7 @@ class CastHub:
             self._fail_pending(conn, "cast_node_disconnected")
             if self._connections.get(node_id) is conn:
                 del self._connections[node_id]
-                snap = await anyio.to_thread.run_sync(self.snapshot_for_user, owner_user_id)
-                self.events.publish(owner_user_id, "cast.devices", snap)
+                await self._publish_devices(owner_user_id)
 
     async def _send_node_error(self, conn: _NodeConnection, code: str, message: str) -> None:
         async with conn.send_lock:
@@ -764,8 +761,7 @@ class CastHub:
                 conn.protocols,
                 conn.capabilities,
             )
-            snap = await anyio.to_thread.run_sync(self.snapshot_for_user, conn.owner_user_id)
-            self.events.publish(conn.owner_user_id, "cast.devices", snap)
+            await self._publish_devices(conn.owner_user_id)
             return
 
         if msg_type == "device_snapshot":
@@ -780,8 +776,7 @@ class CastHub:
                 k: v for k, v in conn.device_commands.items() if k in active_ids or v.in_flight > 0
             }
             await anyio.to_thread.run_sync(self._touch_node_seen_db, conn.node_id)
-            snap = await anyio.to_thread.run_sync(self.snapshot_for_user, conn.owner_user_id)
-            self.events.publish(conn.owner_user_id, "cast.devices", snap)
+            await self._publish_devices(conn.owner_user_id)
             return
 
         if msg_type == "playback_state_update":
@@ -869,8 +864,7 @@ class CastHub:
         ):
             response.headers["Cache-Control"] = "no-store"
             node, token = await anyio.to_thread.run_sync(self.create_node, user["id"], body.name)
-            snap = await anyio.to_thread.run_sync(self.snapshot_for_user, user["id"])
-            self.events.publish(user["id"], "cast.devices", snap)
+            await self._publish_devices(user["id"])
             return {"node": node, "token": token}
 
         @router.delete(

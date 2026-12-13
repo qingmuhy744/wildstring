@@ -228,30 +228,9 @@ internal fun BookAudioPlayerScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Column(Modifier.fillMaxSize().padding(16.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    stringResource(R.string.books_chapters),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    stringResource(R.string.books_chapter_count, bookState.chapters.size),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            BookPlayerChapters(bookState, Modifier.fillMaxSize()) { index ->
+                                vm.bookPlayback.selectChapter(index, true)
                             }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                            BookPlayerChapterList(
-                                chapters = bookState.chapters,
-                                activeIndex = bookState.index,
-                                playing = bookState.playing,
-                                modifier = Modifier.fillMaxSize().testTag("book-player-chapter-list"),
-                                onSelect = { index -> vm.bookPlayback.selectChapter(index, true) },
-                            )
                         }
                     }
                 }
@@ -294,33 +273,10 @@ internal fun BookAudioPlayerScreen(
                     .heightIn(max = 520.dp)
                     .padding(horizontal = 16.dp),
             ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        stringResource(R.string.books_chapters),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        stringResource(R.string.books_chapter_count, bookState.chapters.size),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                BookPlayerChapters(bookState, Modifier.fillMaxWidth().weight(1f, fill = false)) { index ->
+                    vm.bookPlayback.selectChapter(index, true)
+                    onChaptersSheetChange(false)
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                BookPlayerChapterList(
-                    chapters = bookState.chapters,
-                    activeIndex = bookState.index,
-                    playing = bookState.playing,
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("book-player-chapter-list"),
-                    onSelect = { index ->
-                        vm.bookPlayback.selectChapter(index, true)
-                        onChaptersSheetChange(false)
-                    },
-                )
                 Spacer(Modifier.height(16.dp))
             }
         }
@@ -657,6 +613,34 @@ internal fun BookAudioRemaining(remainingMs: Long) {
         stringResource(R.string.books_listening_time_remaining, formatTime(remainingMs)),
         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun BookPlayerChapters(bookState: BookPlaybackState, modifier: Modifier, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.books_chapters),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            stringResource(R.string.books_chapter_count, bookState.chapters.size),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    BookPlayerChapterList(
+        chapters = bookState.chapters,
+        activeIndex = bookState.index,
+        playing = bookState.playing,
+        modifier = modifier.testTag("book-player-chapter-list"),
+        onSelect = onSelect,
     )
 }
 
