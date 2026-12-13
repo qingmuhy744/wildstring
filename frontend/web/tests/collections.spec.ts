@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { audio, login, section } from './helpers';
+import { audio, captureExperience, login, section } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function tracks(page: Page) {
@@ -116,9 +116,10 @@ test('普通歌单创建、单曲与整页加入、排序移除和持久化', as
     await expect(page.locator('.track-popover button')).toHaveCount(0);
     await page.getByText('批量加入歌单', { exact: true }).click();
     await page.getByLabel('已加载歌曲加入歌单', { exact: true }).selectOption({ label: prefix });
-    await page.getByRole('button', { name: '加入已加载', exact: true }).click();
+    await captureExperience(page, 'bulk-add');
+    await page.getByRole('button', { name: '加入已加载的 2 首', exact: true }).click();
     await expect(page.locator('[data-sonner-toast][data-front=true]')).toContainText(
-      '已加载歌曲已加入',
+      `已加入《${prefix}》`,
     );
     await tab(page, '歌单');
     await page.getByRole('button', { name: `打开歌单 ${prefix}`, exact: true }).click();
@@ -202,6 +203,7 @@ test('下一首插入、队列上移下移保持当前播放', async ({ page }) 
   const queue = page.getByRole('complementary', { name: '播放队列', exact: true });
   await expect(queue.getByRole('listitem')).toHaveCount(3);
   await expect(queue.getByRole('listitem').nth(1)).toContainText('夜晚测试曲');
+  await captureExperience(page, 'music-queue');
   await expect(queue.getByRole('button', { name: /上移队列|下移队列/ })).toHaveCount(6);
   await expect(queue.getByRole('button', { name: '上移队列第 1 首', exact: true })).toBeDisabled();
   await expect(queue.getByRole('button', { name: '下移队列第 3 首', exact: true })).toBeDisabled();

@@ -1,3 +1,4 @@
+import type { Player } from './player';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
@@ -203,7 +204,7 @@ export function PodcastInboxDialog({
 }: {
   onClose: () => void;
   onBrowse: () => void;
-  onPlayQueue: (episodeId?: string) => void | Promise<unknown>;
+  onPlayQueue: Player['playPodcastQueue'];
 }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<'episodes' | 'rules'>('episodes');
@@ -328,13 +329,20 @@ export function PodcastInboxDialog({
     return () => window.removeEventListener('wildstring:podcast-queue-saved', synced);
   }, []);
 
-  async function playRow(item: UnifiedPendingRow) {
-    if (!item.episode || !item.show) {
-      setProblem(t('podcastInbox.unreadableEpisodeHelp'));
-      return;
+  const [starting, setStarting] = useState<string | null>(null);
+  async function playPending(episodeId?: string) {
+    setStarting(episodeId ?? 'all');
+    setProblem('');
+    try {
+      const result = await onPlayQueue(episodeId);
+      if (result === 'started') onClose();
+      if (result === 'empty') setProblem(t('podcastInbox.noPlayableEpisodes'));
+      if (result === 'failed') setProblem(t('podcastInbox.queueReadFailed'));
+    } catch {
+      setProblem(t(episodeId ? 'podcastInbox.playEpisodeFailed' : 'podcastInbox.playQueueFailed'));
+    } finally {
+      setStarting(null);
     }
-    await onPlayQueue(item.episode_id);
-    onClose();
   }
 
   function serializeQueueRows(list: UnifiedPendingRow[]) {
@@ -442,19 +450,6 @@ export function PodcastInboxDialog({
     setProblem(t('podcastInbox.localOrderRetained'));
   }
 
-  async function playAllPending() {
-    if (!rows.some((entry) => entry.episode && entry.show)) {
-      setProblem(t('podcastInbox.noPlayableEpisodes'));
-      return;
-    }
-    try {
-      await onPlayQueue();
-      onClose();
-    } catch {
-      setProblem(t('podcastInbox.playQueueFailed'));
-    }
-  }
-
   async function updateShowDelivery(showId: string, nextAction: NewEpisodeAction) {
     if (savingShow || bulkBusy) return;
     const previous = showActions[showId] ?? defaultAction;
@@ -529,9 +524,10 @@ export function PodcastInboxDialog({
             <button
               type="button"
               className="podcasts-action-btn primary"
-              onClick={() => void playAllPending()}
+              disabled={starting !== null}
+              onClick={() => void playPending()}
             >
-              {t('podcastInbox.playAll')}
+              {t(starting === 'all' ? 'podcastInbox.preparing' : 'podcastInbox.playAll')}
             </button>
           )}
         </div>
@@ -693,13 +689,14 @@ export function PodcastInboxDialog({
                       <button
                         type="button"
                         className="podcasts-action-btn"
-                        onClick={() =>
-                          void playRow(item).catch(() =>
-                            setProblem(t('podcastInbox.playEpisodeFailed')),
-                          )
-                        }
+                        disabled={starting !== null}
+                        onClick={() => void playPending(item.episode_id)}
                       >
-                        {t('podcastInbox.play')}
+                        {t(
+                          starting === item.episode_id
+                            ? 'podcastInbox.preparing'
+                            : 'podcastInbox.play',
+                        )}
                       </button>
                     )}
                     <button

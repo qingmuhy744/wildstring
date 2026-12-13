@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import {
+  captureExperience,
   captureThemes,
   audio,
   login,
@@ -1015,9 +1016,11 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
 
   await page.getByRole('button', { name: '收起全屏播放' }).click();
   // The queue play action lives on the station list, not on a show page.
-  await expect(page.getByRole('button', { name: '▶ 播放待播 (1)', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true })).toHaveCount(
+    0,
+  );
   await page.getByRole('button', { name: '← 返回电台列表' }).click();
-  await page.getByRole('button', { name: '▶ 播放待播 (1)', exact: true }).click();
+  await page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-1/stream');
   const secondDuration = await audioDuration(page);
   await page
@@ -1596,4 +1599,74 @@ test('待播列表重排冲突不静默覆盖，规则读取失败支持重试�
       action: 'ignore',
       auto_limit: 20,
     });
+});
+
+test('761px 播客页头含待播项时保持居中，读取单集失败不提前报成功', async ({ page }) => {
+  await page.route('**/api/v1/podcasts/queue', (route) =>
+    route.fulfill({
+      json: { version: 1, items: [{ episode_id: 'missing-wave', origin: 'manual' }] },
+    }),
+  );
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/podcasts/episodes/missing-wave', async (route) => {
+    await hold;
+    await route.fulfill({ status: 503, json: { detail: 'fixture_unavailable' } });
+  });
+  await login(page);
+  await section(page, '播客');
+  const play = page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true });
+  await expect(play).toBeVisible();
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await page.setViewportSize({ width: 761, height: 720 });
+    const frames = await page
+      .locator('.podcasts-header :is(h1,button):visible')
+      .evaluateAll(async (items) => {
+        const samples = [];
+        for (let i = 0; i < 16; i++) {
+          await new Promise(requestAnimationFrame);
+          samples.push(
+            items.map((item) => {
+              const { x, y, width, height } = item.getBoundingClientRect();
+              return [x, y, width, height];
+            }),
+          );
+        }
+        return samples;
+      });
+    expect(frames[0].length).toBeGreaterThanOrEqual(6);
+    for (const frame of frames) expect(frame).toEqual(frames[0]);
+  }
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const bell = (await page.getByRole('button', { name: '通知中心', exact: true }).boundingBox())!;
+  const offsets = await page.locator('.podcasts-header :is(h1,button):visible').evaluateAll(
+    (items, center) =>
+      items.map((item) => {
+        const box = item.getBoundingClientRect();
+        return {
+          label: item.textContent || item.getAttribute('aria-label'),
+          dy: box.y + box.height / 2 - center,
+        };
+      }),
+    bell.y + bell.height / 2,
+  );
+  console.log('761px', JSON.stringify(offsets));
+  for (const { dy } of offsets) expect(Math.abs(dy)).toBeLessThanOrEqual(2);
+  await captureExperience(page, 'podcast', [1360, 900, 761]);
+  try {
+    await play.click();
+    await expect(page.locator('.podcasts-header [aria-busy=true]')).toBeDisabled();
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+    await captureExperience(page, 'queue-loading');
+  } finally {
+    release();
+  }
+  await expect(page.getByText('无法读取待播列表或单集，请重试。')).toBeVisible();
+  await captureExperience(page, 'queue-error');
+  await expect(play).toBeEnabled();
 });

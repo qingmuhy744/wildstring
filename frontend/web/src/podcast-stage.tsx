@@ -495,6 +495,7 @@ export function PodcastStage({
 }) {
   const { t } = useTranslation();
   const track = cast?.activeTrack ?? player.current!;
+  const canSeek = !cast || cast.activeDevice?.capabilities.can_seek;
   const listeningStatus = (cast ? cast.activeState?.state === 'buffering' : player.buffering)
     ? t('podcastStage.tuning')
     : (cast ? cast.playing : player.playing)
@@ -584,8 +585,9 @@ export function PodcastStage({
           <div className="newspaper-body">
             {track.description ? (
               renderPodcastDescription(track.description, {
-                onTimecode: (seconds) =>
-                  cast ? void cast.seekRemote(seconds) : player.seek(seconds),
+                onTimecode: canSeek
+                  ? (seconds) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
+                  : undefined,
               })
             ) : (
               <p>{t('podcastStage.noDescriptionText')}</p>
@@ -600,7 +602,7 @@ export function PodcastStage({
           <span>
             {t('podcastStage.scrollRead', {
               timecodeJump: track.description?.match(/\d+:\d{2}/)
-                ? t('podcastStage.timecodeJump')
+                ? t(canSeek ? 'podcastStage.timecodeJump' : 'podcastStage.seekUnsupported')
                 : '',
             })}
           </span>

@@ -404,7 +404,7 @@ a {
 }
 .sidebar-bottom-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
@@ -5057,7 +5057,8 @@ textarea {
   flex-shrink: 0;
   z-index: 50;
 }
-.app-shell[inert] .notification-popover-wrap {
+.app-shell[inert] .notification-popover-wrap,
+.app-shell:has(.queue-panel:not(.embedded-queue)) .notification-popover-wrap {
   visibility: hidden;
 }
 .notification-entry {
@@ -5140,7 +5141,8 @@ textarea {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--muted) transparent;
-  padding-right: 2px;
+  padding: 0 2px 12px 0;
+  scroll-padding-block: 8px;
 }
 .sidebar-navigation::-webkit-scrollbar {
   width: 4px;

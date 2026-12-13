@@ -268,7 +268,7 @@
     "backToPending": "Back to pending",
     "reviewHistory": "Review history",
     "acceptAndApply": "Accept and Apply",
-    "adminRequiredNote": "Modifications to shared song metadata require an administrator.",
+    "adminRequiredNote": "This draft is read-only for your account. Switch to the owner account to review it.",
     "aiAnalysisResult": "AI Analysis Result",
     "aiSchedulesNotice": "Scheduled checks use connections authorized for background tasks and are subject to the daily budget.",
     "aiTasksNotice": "This authorizes AI use for this check only. Model calls may incur costs within the call limit and daily budget.",
@@ -294,7 +294,7 @@
     "disableSchedule": "Disable Schedule",
     "draftAriaLabel": "Draft Details",
     "draftFieldAriaLabel": "Draft {{field}}",
-    "draftMeta": " · Version {{version}} · {{date}}",
+    "draftMeta": "Version {{version}} · {{date}}",
     "editDraft": "Edit Draft",
     "editSchedule": "Edit Schedule",
     "emptyDrafts": "No suggestions to review.",
@@ -458,7 +458,6 @@
     "statusAppliedAuto": "This version has been applied according to your automatic organization settings.",
     "statusApproved": "This is a legacy approved draft. Click accept to finish applying.",
     "statusNotRevertible": "One-click revert isn't available for this record.",
-    "statusPending": "Review details and sources, then click accept to apply directly.",
     "statusRejected": "This draft was rejected.",
     "statusReverted": "This version was reverted and the target state has been restored.",
     "statusRevertedAt": "Reverted on {{date}}; target state restored.",
@@ -498,7 +497,8 @@
     "viewTask": "View Task",
     "kindBookRule": "Library series rules",
     "kindBookRuleShort": "Series rules",
-    "revertScope": "Tracks affected: {{count}}."
+    "revertScope": "Tracks affected: {{count}}.",
+    "technicalDetails": "Technical details"
   },
   "albumEditor": {
     "albumPlaceholder": "Enter album name",
@@ -1805,7 +1805,7 @@
   },
   "library": {
     "addFailed": "Track was not added to the playlist. Try again.",
-    "addLoaded": "Add loaded",
+    "addLoaded": "Add {{count}} loaded tracks",
     "addedTo": "Added to {{name}}",
     "adding": "Adding…",
     "addingTo": "Adding to {{name}}",
@@ -1831,7 +1831,7 @@
     "bulkAddLabel": "Add loaded tracks to a playlist",
     "bulkAddSelectAria": "Add loaded tracks to playlist",
     "bulkAddTitle": "Bulk add to playlist",
-    "bulkAdded": "Loaded tracks added to {{name}}",
+    "bulkAdded": "Added to “{{name}}”",
     "choosePlaylist": "Choose a playlist…",
     "clearSearch": "Clear search",
     "close": "Close",
@@ -3908,7 +3908,9 @@
     "useServerQueue": "Use server list",
     "overwriteWithLocalQueue": "Overwrite with local list",
     "keepLocalQueue": "Keep local only",
-    "localOrderRetained": "Kept the local queue order without overwriting the server."
+    "localOrderRetained": "Kept the local queue order without overwriting the server.",
+    "preparing": "Preparing…",
+    "queueReadFailed": "Could not load the queue or an episode. Try again."
   },
   "podcastOpml": {
     "closeDialog": "Close OPML import",
@@ -4208,7 +4210,8 @@
     "upNextTitle": "Up Next",
     "useServerQueue": "Use server queue",
     "viewCoverLarge": "View large podcast cover",
-    "willPlayNext": "Next episode will play automatically"
+    "willPlayNext": "Next episode will play automatically",
+    "seekUnsupported": " · Seeking unavailable on this device"
   },
   "podcasts": {
     "addShow": "+ Add show",
@@ -4328,7 +4331,6 @@
     "publisherLabel": "Publisher: {{name}}",
     "publisherSaved": "Publisher affiliation saved",
     "publisherShowsLoadFailed": "Couldn't load publisher shows",
-    "queuePlaybackStarted": "Playing your queue",
     "queueStateAdd": "Add to queue",
     "queueStatePlaying": "Now playing this episode",
     "queueStateRemove": "Already queued. Click to remove",
@@ -4565,8 +4567,8 @@
   },
   "queuePanel": {
     "addToQueueAria": "Add {{title}} to up next",
-    "addToQueueTitle": "Add to up next list",
-    "addedToQueueNotice": "Added to up next list",
+    "addToQueueTitle": "Add to queue",
+    "addedToQueueNotice": "Added to queue",
     "adjustIndex": "Adjust queue item {{index}}",
     "ariaLabel": "Playback queue",
     "autoContinue": "Auto continue",

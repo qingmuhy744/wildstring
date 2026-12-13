@@ -1723,7 +1723,7 @@ for (const queued of [false, true]) {
         await page.reload();
       }
       await podcastCatalog(page);
-      if (queued) await page.getByRole('button', { name: /播放待播 \(2\)/ }).click();
+      if (queued) await page.getByRole('button', { name: /播放待播列表 \(2\)/ }).click();
       else {
         await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
         await page.locator('.episode-play-btn').first().click();
@@ -1876,7 +1876,9 @@ test.describe('播客投放书签', () => {
     await resetLocalEpisode(page, 'radio-6');
     await podcastCatalog(page);
     if (size)
-      await page.getByRole('button', { name: '▶ 播放待播 (' + size + ')', exact: true }).click();
+      await page
+        .getByRole('button', { name: '▶ 播放待播列表 (' + size + ')', exact: true })
+        .click();
     else {
       await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
       await page.locator('.episode-play-btn').first().click();
@@ -2196,7 +2198,7 @@ test.describe('播客投放书签', () => {
 
       await login(page);
       await podcastCatalog(page);
-      await page.getByRole('button', { name: '▶ 播放待播 (2)', exact: true }).click();
+      await page.getByRole('button', { name: '▶ 播放待播列表 (2)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused).toBe(false);
       await expect
         .poll(() => writes.some((w) => w.id === 'radio-6' && w.event === 'play'))
@@ -2537,7 +2539,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (1)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
     await pauseLocalEpisode(page, compact, 'radio-5');
 
@@ -2702,7 +2704,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
     await trigger.click();
     await speaker.click();
@@ -3145,7 +3147,7 @@ test.describe('播客投放书签', () => {
     await login(page);
     await resetLocalEpisode(page, 'radio-5');
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (1)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
     await pauseLocalEpisode(page, compact, 'radio-5');
 
@@ -3664,7 +3666,7 @@ test.describe('播客投放书签', () => {
       await login(page);
       await podcastCatalog(page);
       await page
-        .getByRole('button', { name: `▶ 播放待播 (${initialIds.length})`, exact: true })
+        .getByRole('button', { name: `▶ 播放待播列表 (${initialIds.length})`, exact: true })
         .click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
       await pauseLocalEpisode(page, compact);
@@ -4052,7 +4054,7 @@ test.describe('播客投放书签', () => {
 
       await login(page);
       await podcastCatalog(page);
-      await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
+      await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
       await pauseLocalEpisode(page, compact);
 
@@ -4175,7 +4177,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -4326,7 +4328,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -4891,7 +4893,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -5039,7 +5041,7 @@ test.describe('播客投放书签', () => {
 
       await login(page);
       await podcastCatalog(page);
-      await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
+      await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
       await pauseLocalEpisode(page, compact);
 
@@ -5253,7 +5255,7 @@ test.describe('播客投放书签', () => {
 
       await login(page);
       await podcastCatalog(page);
-      await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
+      await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
       await pauseLocalEpisode(page, compact);
 
@@ -5809,7 +5811,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -5980,7 +5982,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (4)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (4)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -6167,7 +6169,7 @@ test.describe('播客投放书签', () => {
 
     await login(page);
     await podcastCatalog(page);
-    await page.getByRole('button', { name: '▶ 播放待播 (4)', exact: true }).click();
+    await page.getByRole('button', { name: '▶ 播放待播列表 (4)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
     await pauseLocalEpisode(page, compact);
 
@@ -6679,4 +6681,38 @@ test('R11 P1-01c 音乐队列裸 next 返回 502 失败后仍向原曲 M1 下发
   } finally {
     releaseNextFail();
   }
+});
+
+test('不支持定位的投放设备保留时间码文本，禁止文章跳转', async ({ page }) => {
+  test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', '需要隔离播客夹具');
+  const { deviceA, trigger, speaker, state } = await openCastFixture(page);
+  deviceA.capabilities.can_seek = false;
+  const commands: CastCommandPayload[] = [];
+  await page.route('**/api/v1/cast/commands', (route) => {
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, command_id: commands.length } });
+  });
+  await login(page);
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await page.locator('.episode-play-btn').first().click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await trigger.click();
+  await speaker.click();
+  await expect.poll(() => commands[0]?.action).toBe('play_queue');
+  await sendCastState(page, {
+    ...state,
+    state: 'playing',
+    track_id: commands[0].track_ids![0],
+    queue_index: 0,
+    duration_ms: 25000,
+    position_ms: 4000,
+  });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await expect(page.locator('.newspaper-body')).toContainText('00:05');
+  await expect(page.locator('.podcast-timecode')).toHaveCount(0);
+  await expect(page.locator('.newspaper-footer')).toContainText('当前设备不支持跳转');
+  await expect(page.locator('.newspaper-footer')).not.toContainText('点击时间码跳转');
+  await captureExperience(page, 'cast-no-seek', [1360, 900]);
 });

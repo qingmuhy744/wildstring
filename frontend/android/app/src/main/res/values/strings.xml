@@ -469,7 +469,6 @@
     <string name="offline_keep_hint">Switching servers keeps downloads. Signing out removes this account’s copies.</string>
     <string name="download_failed">Download failed</string>
     <string name="download_waiting">Waiting to download</string>
-    <string name="resume_retry">Resume / retry</string>
     <string name="offline_empty_hint">Choose “Save offline” from the menu for a song, album or playlist.</string>
     <string name="offline_delete_title">Delete offline copy?</string>
     <string name="handoff_mode">Automatic handoff</string>
@@ -488,7 +487,7 @@
     <string name="handoff_refresh">Refresh shared playback</string>
     <string name="completed">Completed</string>
     <string name="sleep_remaining">About %1$d min remaining</string>
-    <string name="download_summary">%1$d songs downloaded · %2$d MiB</string>
+    <string name="download_summary">Saved %1$d · Used %2$s / %3$d GiB</string>
     <string name="download_capacity">Total storage limit</string>
     <string name="download_original_format">Original · %1$s</string>
     <string name="statistics_total_listening">Total listening</string>
@@ -784,11 +783,9 @@
     <string name="agent_ws_notifications_with_count">Notifications · %1$d</string>
     <string name="agent_ws_offset_ms">Sync offset: %1$d ms</string>
     <string name="agent_ws_open_paused_player">Open paused player</string>
-    <string name="agent_ws_prompt_example_1">Which reference tracks by Xu Song am I missing?</string>
-    <string name="agent_ws_prompt_example_2">Recommend songs based on the rock style of \'Fake Monk\'</string>
-    <string name="agent_ws_prompt_example_3">Organize favorites I haven\'t listened to in a while into a playlist</string>
-    <string name="agent_ws_prompt_example_4">List the most played artists in my library</string>
-    <string name="agent_ws_prompt_example_5">Check my library for tracks by Jay Chou</string>
+    <string name="agent_ws_prompt_example_1">Which favorites have I not played in a while?</string>
+    <string name="agent_ws_prompt_example_2">Make a playlist from these songs.</string>
+    <string name="agent_ws_prompt_example_3">Which albums are missing details?</string>
     <string name="agent_ws_quality_change">%1$s → %2$s</string>
     <string name="agent_ws_quiet_end_label">Quiet end HH:mm (optional)</string>
     <string name="agent_ws_quiet_hours_hint">Quiet hours only affect external delivery; in-app notifications are saved as usual.</string>
@@ -2047,4 +2044,9 @@
     <string name="books_contents_empty">This book has no table of contents.</string>
     <string name="books_read_denied">Access denied. Switch accounts or contact the library owner.</string>
     <string name="books_search_failed">Search failed. Try searching again.</string>
+    <string name="download_paused_count">Paused: %1$d</string>
+    <string name="download_active_count">Saving: %1$d</string>
+    <string name="download_failed_count">Failed: %1$d</string>
+    <string name="download_continue">Resume download</string>
+    <string name="download_browse">Browse music</string>
 </resources>

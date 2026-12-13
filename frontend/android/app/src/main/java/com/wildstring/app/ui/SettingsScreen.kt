@@ -371,7 +371,11 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     if (crashReports) CrashReportsDialog { crashReports = false }
     if (downloadTasks) PodcastDownloadQueueDialog(vm = vm, onDismiss = { downloadTasks = false })
     if (castNodesOpen) CastNodesDialog(vm) { castNodesOpen = false }
-    feature?.let { route -> FeatureDialog(vm, route) { feature = null } }
+    feature?.let { route ->
+        FeatureDialog(vm, route, onOpenAction = { target, _ ->
+            if (target == "library") { back(); vm.navigate("library") }
+        }) { feature = null }
+    }
     if (logout) AlertDialog(onDismissRequest = { logout = false }, title = { Text(stringResource(R.string.logout_title)) }, text = { Text(stringResource(R.string.logout_message)) }, confirmButton = { TextButton({ logout = false; back(); vm.logout() }, destructive = true) { Text(stringResource(R.string.logout)) } }, dismissButton = { TextButton({ logout = false }) { Text(stringResource(R.string.cancel)) } })
     if (profile) ProfileDialog(vm) { profile = false }
     if (password) PasswordDialog(vm) { password = false }

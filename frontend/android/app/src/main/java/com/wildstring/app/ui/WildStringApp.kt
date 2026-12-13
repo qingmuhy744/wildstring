@@ -1322,6 +1322,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     fun openFeatureAction(target: String, params: JsonObject?) {
         val batchId = params?.text("batch_id")?.takeIf { it.isNotBlank() }
         when (target) {
+            "library" -> selectTab("library")
             "metadata-center", "metadata-review" -> { feature = "management"; featureBatchId = batchId }
             "lyric-scan" -> { feature = "lyric-scans"; featureBatchId = batchId }
             // Features are dialogs above the shell, so close the dialog before expanding the player.

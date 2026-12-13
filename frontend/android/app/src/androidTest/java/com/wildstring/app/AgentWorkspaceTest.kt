@@ -65,6 +65,10 @@ class AgentWorkspaceTest {
                 if (request.method != "GET" && path.contains("/agent/")) writes.incrementAndGet()
                 if (path.endsWith("/auth/status")) return@synchronized json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"agent-alice","username":"alice","profile":"owner"}}""")
                 if (path.endsWith("/auth/login")) return@synchronized json("{}").setHeader("Set-Cookie", "wildstring_session=agent-alice; Path=/; Max-Age=3600")
+                if (path == "/api/v1/ai/catalog-gaps") {
+                    if (requests.count { it.first.endsWith("/catalog-gaps") } == 1) return@synchronized json("{}").setResponseCode(503)
+                    return@synchronized json("""{"artist":"许嵩","total_target":0,"matched":[],"missing":[]}""")
+                }
                 if (path == "/api/v1/agent/application-policy") {
                     if (request.method == "PUT") { assertEquals(applicationVersion.toLong(), body.number("version")); applicationMode = body.text("mode"); applicationKinds = body.getAsJsonArray("kinds").map { it.asString }.toSet(); applicationVersion++ }
                     return@synchronized json(jsonBody("mode" to applicationMode, "kinds" to jsonStrings(applicationKinds.toList()), "version" to applicationVersion, "allowed_kinds" to jsonStrings(listOf("playlist", "cover"))).toString()).setBodyDelay(500, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -353,6 +357,35 @@ class AgentWorkspaceTest {
             compose.runOnIdle { vm.repository.session.invalidate() }
         } }
     }
+    @Test fun gapLookupUsesOnlyNamedArtistsAndOffersRetry() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+            compose.runOnIdle { vm.settings.appearance(theme) }
+            compose.onNodeWithTag("nav-assistant").performClick()
+            val input = compose.onNodeWithTag("agent-chat-input")
+            fun submit(text: String) {
+                compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("agent-chat-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+                input.performTextReplacement(text)
+                compose.onNodeWithTag("agent-chat-send").performClick()
+            }
+            submit("万能青年旅店的代表作")
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("已整理为草案，请查看后确认。").fetchSemanticsNodes().isNotEmpty() }
+            assertFalse(fixture.requests.any { it.first.endsWith("/catalog-gaps") })
+            submit("许嵩的代表作")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.gap_failed)).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("许嵩", fixture.requests.single { it.first.endsWith("/catalog-gaps") }.second.text("artist"))
+            auditShot("gap-error")
+            compose.onNodeWithText(uiString(R.string.retry)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.gap_empty)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(uiString(R.string.gap_card_all_collected)).assertDoesNotExist()
+            auditShot("gap-empty")
+        } finally {
+            compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
+        } }
+    }
+
     @Test fun mobileAssistantNotificationAndConcreteApprovalRoundTrip() {
         val vm = vm()
         Fixture().use { fixture -> try {

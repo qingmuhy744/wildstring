@@ -1,3 +1,4 @@
+import type { Player } from './player';
 import { Menu } from '@base-ui/react/menu';
 import { motion } from 'motion/react';
 import {
@@ -190,7 +191,7 @@ interface PodcastsProps {
   onNotice: (message: string) => void;
   onPlayTrack: (track: Track, restart?: boolean) => void;
   onQueueTrack: (track: Track, next: boolean) => void;
-  onPlayQueue: (episodeId?: string) => void | Promise<unknown>;
+  onPlayQueue: Player['playPodcastQueue'];
   onRemoveQueuedEpisode?: (episodeId: string) => void;
 }
 
@@ -262,6 +263,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [showSearch, setShowSearch] = useState(false);
   const [exploring, setExploring] = useState(false);
   const [showOpmlImport, setShowOpmlImport] = useState(false);
+  const [startingQueue, setStartingQueue] = useState(false);
   const [showInbox, setShowInbox] = useState(false);
   const canAddPodcast = useCanAddPodcast(userId, canManageSources);
   const [modalFeedUrl, setModalFeedUrl] = useState('');
@@ -1127,10 +1129,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               className="podcasts-action-btn"
               disabled={refreshingAll || loading}
               onClick={handleRefreshAll}
+              aria-label={refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
               title={t('podcasts.refreshAllTitle')}
             >
-              <Icon name="podcast" />{' '}
-              {refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
+              <Icon name="podcast" />
+              <span className="podcasts-refresh-label">
+                {refreshingAll ? t('podcasts.refreshing') : t('podcasts.refreshAll')}
+              </span>
             </button>
           )}
           {!showingDetail && (
@@ -1149,13 +1154,23 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             <button
               type="button"
               className="podcasts-action-btn"
-              onClick={() => {
-                onPlayQueue();
-                showNotice(t('podcasts.queuePlaybackStarted'));
+              disabled={startingQueue}
+              aria-busy={startingQueue}
+              onClick={async () => {
+                setStartingQueue(true);
+                try {
+                  const result = await onPlayQueue();
+                  if (result === 'empty') showNotice(t('podcastInbox.noPlayableEpisodes'));
+                  if (result === 'failed') showNotice(t('podcastInbox.queueReadFailed'));
+                } finally {
+                  setStartingQueue(false);
+                }
               }}
               title={t('podcasts.playQueueTitle')}
             >
-              {t('podcasts.playQueueBtn', { count: queuedSet.size })}
+              {startingQueue
+                ? t('podcastInbox.preparing')
+                : t('podcasts.playQueueBtn', { count: queuedSet.size })}
             </button>
           )}
           <button

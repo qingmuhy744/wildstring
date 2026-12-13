@@ -213,16 +213,22 @@ export async function simulateClipboardFallback(page: Page) {
   return errors;
 }
 
-export async function captureExperience(page: Page, name: string, widths = [1360, 900, 390]) {
+export async function captureExperience(page: Page, name: string, widths = [1360, 900]) {
   const dir = process.env.WILDSTRING_EXPERIENCE_SHOTS;
   if (!dir) return;
   const initial = page.viewportSize()!;
   for (const width of widths) {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : width <= 900 ? 720 : 900 });
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      if (name === 'toc' || name === 'chapter') {
+      if (
+        name === 'toc' ||
+        name === 'chapter' ||
+        name.startsWith('notes-') ||
+        name === 'reader-errors' ||
+        name === 'search-empty'
+      ) {
         const reader = page.locator('.book-reader');
         if (
           (await reader.evaluate((el) => el.classList.contains('book-reader-dark'))) !==
@@ -231,10 +237,24 @@ export async function captureExperience(page: Page, name: string, widths = [1360
           await reader.getByRole('button', { name: '排版', exact: true }).click();
           await reader.getByRole('button', { name: '深色纸张' }).click();
           await reader
-            .getByRole('button', { name: name === 'toc' ? '目录' : '排版', exact: true })
+            .getByRole('button', {
+              name:
+                name === 'toc'
+                  ? '目录'
+                  : name.startsWith('notes-')
+                    ? '笔记'
+                    : name === 'search-empty'
+                      ? '搜索'
+                      : '排版',
+              exact: true,
+            })
             .click();
         }
       }
+      if (name === 'draft-revert')
+        await page
+          .locator('.workspace-confirm')
+          .evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({
         path: `${dir}/${name}-${width}-${theme}.png`,

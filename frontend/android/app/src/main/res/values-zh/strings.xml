@@ -469,7 +469,6 @@
     <string name="offline_keep_hint">切换服务器保留下载，退出账号会清除该账号的离线音乐。</string>
     <string name="download_failed">下载失败</string>
     <string name="download_waiting">等待下载</string>
-    <string name="resume_retry">继续 / 重试</string>
     <string name="offline_empty_hint">在歌曲、专辑或歌单的更多菜单中选择“离线保存”。</string>
     <string name="offline_delete_title">删除离线副本？</string>
     <string name="handoff_mode">自动接续方式</string>
@@ -488,7 +487,7 @@
     <string name="handoff_refresh">刷新云端记录</string>
     <string name="completed">已完成</string>
     <string name="sleep_remaining">剩余约 %1$d 分钟</string>
-    <string name="download_summary">%1$d 首已完成 · %2$d MiB</string>
+    <string name="download_summary">已保存 %1$d 首 · 已用 %2$s / %3$d GiB</string>
     <string name="download_capacity">总容量限额</string>
     <string name="download_original_format">原音 · %1$s</string>
     <string name="statistics_total_listening">累计收听</string>
@@ -784,11 +783,9 @@
     <string name="agent_ws_notifications_with_count">通知 · %1$d</string>
     <string name="agent_ws_offset_ms">同步偏移：%1$d ms</string>
     <string name="agent_ws_open_paused_player">打开暂停的播放器</string>
-    <string name="agent_ws_prompt_example_1">许嵩的代表作我还缺哪些？</string>
-    <string name="agent_ws_prompt_example_2">根据《假行僧》的摇滚风格推荐歌曲</string>
-    <string name="agent_ws_prompt_example_3">把我很久没听的收藏整理成歌单</string>
-    <string name="agent_ws_prompt_example_4">盘点我曲库里播放次数最多的艺人</string>
-    <string name="agent_ws_prompt_example_5">周杰伦代表作查漏补缺</string>
+    <string name="agent_ws_prompt_example_1">最近有哪些收藏很久没听了？</string>
+    <string name="agent_ws_prompt_example_2">把这些歌整理成一张歌单。</string>
+    <string name="agent_ws_prompt_example_3">帮我看看哪些专辑资料还不完整。</string>
     <string name="agent_ws_quality_change">%1$s → %2$s</string>
     <string name="agent_ws_quiet_end_label">静默结束 HH:mm（可选）</string>
     <string name="agent_ws_quiet_hours_hint">静默时间只影响外部投递，站内通知照常保存。</string>
@@ -2055,4 +2052,9 @@
     <string name="books_contents_empty">本书没有目录。</string>
     <string name="books_read_denied">当前账号无法访问，请切换账号或联系书库所有者。</string>
     <string name="books_search_failed">搜索失败，请重新搜索。</string>
+    <string name="download_paused_count">%1$d 首已暂停</string>
+    <string name="download_active_count">%1$d 首保存中</string>
+    <string name="download_failed_count">%1$d 首失败</string>
+    <string name="download_continue">继续下载</string>
+    <string name="download_browse">浏览音乐</string>
 </resources>

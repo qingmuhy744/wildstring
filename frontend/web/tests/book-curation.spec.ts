@@ -395,7 +395,7 @@ test('待确认草案支持顶部队列切换、接受后自动进下一条、�
 
     await detail.getByRole('button', { name: '接受并应用', exact: true }).click();
     await expect(detail).toContainText('队列草案乙');
-    await expect(nav).toContainText('1 / 1');
+    await expect(nav.locator('.draft-detail-nav-controls')).toHaveCount(0);
     const queueStatus = page
       .locator('[role="status"].workspace-notice')
       .filter({ hasText: '已应用「同书新草案甲」' });

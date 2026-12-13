@@ -2373,8 +2373,10 @@ export function usePlayer(userId: string) {
         total > MUSIC_QUEUE_LIMIT ? { library: selectedLibrary(), recommended: false } : null,
       ),
     playPodcastEpisode,
-    playPodcastQueue: async (episodeId?: string) => {
-      if (remoteQueue.current.loaded && !remoteQueue.current.items.length) return;
+    playPodcastQueue: async (
+      episodeId?: string,
+    ): Promise<'empty' | 'failed' | 'started' | 'cancelled'> => {
+      if (remoteQueue.current.loaded && !remoteQueue.current.items.length) return 'empty';
       const intent = cancelPodcastIntent();
       const startOutput = castOutput.current;
       if (startOutput) activePreparations.current.add(intent);
@@ -2385,22 +2387,25 @@ export function usePlayer(userId: string) {
           await ensureRemoteQueue();
         } catch {
           setPodcastSync('error');
+          return 'failed';
         }
         if (
           intent !== podcastIntent.current ||
           prepareDispatch !== deviceDispatchEpoch.current ||
           castOutput.current !== startOutput
         )
-          return;
+          return 'cancelled';
         const items = remoteQueue.current.items;
-        if (!items.length) return;
+        if (!items.length) return 'empty';
         const startAt = (tracks: Track[]) => {
           if (!episodeId) return 0;
-          const found = tracks.findIndex((track) => track.id === `podcast_ep_${episodeId}`);
-          return found < 0 ? 0 : found;
+          return tracks.findIndex((track) => track.id === `podcast_ep_${episodeId}`);
         };
-        const startLiveQueue = (tracks: Track[]) => {
+        const startLiveQueue = async (
+          tracks: Track[],
+        ): Promise<'empty' | 'started' | 'cancelled'> => {
           const target = startAt(tracks);
+          if (target < 0 || !tracks.length) return 'empty';
           const initialEntries = createQueueEntries(tracks);
           const targetEntry = initialEntries[target];
           let targetIntent = podcastIntent.current;
@@ -2459,27 +2464,26 @@ export function usePlayer(userId: string) {
           });
           if (!started) {
             handedToStart = false;
-          } else {
-            void started;
+            return 'empty';
           }
+          return (await started) ? 'started' : 'cancelled';
         };
         const known = audibleFromItems(items, []);
         if (known.length === items.length) {
-          startLiveQueue(known);
-          return;
+          return await startLiveQueue(known);
         }
         try {
           const tracks = await resolveQueuedTracks(items);
           if (
             intent !== podcastIntent.current ||
             prepareDispatch !== deviceDispatchEpoch.current ||
-            castOutput.current !== startOutput ||
-            !tracks.length
+            castOutput.current !== startOutput
           )
-            return;
-          startLiveQueue(tracks);
+            return 'cancelled';
+          return await startLiveQueue(tracks);
         } catch {
           setPodcastSync('error');
+          return 'failed';
         }
       } finally {
         activePreparations.current.delete(intent);

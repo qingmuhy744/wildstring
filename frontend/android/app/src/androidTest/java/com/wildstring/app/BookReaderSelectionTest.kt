@@ -92,6 +92,11 @@ class BookReaderSelectionTest {
                 auditShot("bookshelf")
                 compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed()
                 book.performClick()
+                val failure = compose.onNodeWithText(uiString(R.string.books_contents_failed))
+                compose.waitUntil(10_000) { failure.isDisplayed() }
+                compose.onNodeWithText(uiString(R.string.books_empty)).assertDoesNotExist()
+                auditShot("contents-error")
+                compose.onNodeWithText(uiString(R.string.books_retry)).performClick()
                 val volume = compose.onNodeWithText("第一卷")
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("第一卷").fetchSemanticsNodes().isNotEmpty() }
                 volume.performScrollTo().performClick()
@@ -107,6 +112,16 @@ class BookReaderSelectionTest {
                 assertEquals(footer.fetchSemanticsNode().boundsInRoot.center.x, center.fetchSemanticsNode().boundsInRoot.center.x, 1f)
                 center.assertTextEquals("2 / 3")
                 auditShot("reader")
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                compose.onNodeWithText(uiString(R.string.books_notes)).performClick()
+                compose.onNodeWithText(uiString(R.string.books_notes_failed)).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.books_no_notes)).assertDoesNotExist()
+                auditShot("notes-error")
+                compose.onNodeWithText(uiString(R.string.books_retry)).performClick()
+                compose.waitUntil(10_000) { compose.onNodeWithText(uiString(R.string.books_no_notes)).isDisplayed() }
+                auditShot("notes-empty")
+                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(5_000) { !compose.onNodeWithTag("book-reader-panel").isDisplayed() }
                 compose.onNodeWithText(uiString(R.string.books_prev_chapter)).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Before the river").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(uiString(R.string.books_next_chapter)).performClick()
@@ -153,6 +168,8 @@ class BookReaderSelectionTest {
     }
 
     private fun fixture() = object : Dispatcher() {
+        val firstContents = java.util.concurrent.atomic.AtomicBoolean(true)
+        val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
         val book = """{"id":"river","title":"沿河而行","library_id":"fiction","authors":["林川"],"has_ebook":true}"""
         val series = """{"id":"dawn","title":"河畔故事 · 清晨","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_ebook":true,"progress_status":"in_progress","resume_kind":"reading"}"""
         val audio = """{"id":"night","title":"河畔故事 · 夜","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_audiobook":true}"""
@@ -166,6 +183,8 @@ class BookReaderSelectionTest {
                 path.endsWith("/books") -> json("""{"items":[$book,$series,$audio],"total":3}""")
                 path.endsWith("/books/river") -> json(book)
                 path.endsWith("/book-libraries") -> json("""{"items":[{"id":"fiction","name":"文集","storage_mode":"copy"}]}""")
+                path.endsWith("/ebook/manifest") && firstContents.getAndSet(false) -> json("{}").setResponseCode(503)
+                path.endsWith("/annotations") && firstNotes.getAndSet(false) -> json("{}").setResponseCode(503)
                 path.endsWith("/ebook/manifest") -> json("""{"sha256":"river","content_revision":"r1","last_readable_spine_index":4,"chapters":[
                     {"spine_index":0,"title":"序言","level":0},
                     {"spine_index":1,"title":"第一季","level":1,"is_group":true,"target_spine_index":3},
