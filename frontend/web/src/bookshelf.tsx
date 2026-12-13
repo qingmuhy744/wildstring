@@ -1,3 +1,4 @@
+import type { AssistantContext, OpenDrafts } from './agent-api';
 import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -257,7 +258,6 @@ export function readingBookId() {
   return /^\/books\/([a-zA-Z0-9_-]+)\/read\/?$/.exec(window.location.pathname)?.[1];
 }
 
-import type { AssistantContext } from './agent-api';
 function AskBook({ book, onAsk }: { book: Book; onAsk: (context: AssistantContext) => void }) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string[]>([]);
@@ -284,6 +284,7 @@ function AskBook({ book, onAsk }: { book: Book; onAsk: (context: AssistantContex
           aria-expanded={open}
           onClick={() => {
             setOpen(!open);
+            setNotes(undefined);
             setSelected([]);
           }}
         >
@@ -362,7 +363,7 @@ export function Bookshelf({
   onConnections: () => void;
   onNotice: (message: string) => void;
   onAsk?: (context: AssistantContext) => void;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
   onOpenBookIntake?: (libraryId?: string) => void;
 }) {
   const { t, i18n } = useTranslation();

@@ -465,6 +465,39 @@ private fun DraftRevertConfirmDialog(
     )
 }
 
+internal fun draftWebLink(endpoint: okhttp3.HttpUrl?, id: String): String? {
+    if (endpoint == null || !id.matches(Regex("[A-Za-z0-9_-]{1,128}"))) return null
+    return endpoint.newBuilder().fragment("agent/drafts/$id").build().toString()
+}
+
+@Composable
+private fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
+    if (draft.text("kind") !in setOf("metadata_batch", "lyrics_batch", "intake", "book_curation", "book_curation_batch", "book_rule")) return
+    val uri = draftWebLink(vm.repository.session.endpoint, draft.text("id"))
+    val browser = LocalUriHandler.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var feedback by remember(uri) { mutableStateOf<Int?>(null) }
+    if (uri == null) {
+        Text(stringResource(R.string.review_invalid), color = MaterialTheme.colorScheme.error)
+        return
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        TextButton({
+            try {
+                browser.openUri(uri)
+                feedback = null
+            } catch (_: IllegalArgumentException) { feedback = R.string.review_browser }
+            catch (_: android.content.ActivityNotFoundException) { feedback = R.string.review_browser }
+        }) { Text(stringResource(R.string.review_web)) }
+        TextButton({
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("WildString", uri))
+            feedback = R.string.review_copied
+        }) { Text(stringResource(R.string.review_copy)) }
+    }
+    feedback?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
+}
+
 @Composable private fun AgentDraftDetail(vm: MusicViewModel, initial: JsonObject, dismiss: () -> Unit, updated: (JsonObject) -> Unit) {
     var draft by remember(initial.text("id"), initial.number("version")) { mutableStateOf(initial) }
     var confirmRevert by remember { mutableStateOf(false) }
@@ -479,7 +512,7 @@ private fun DraftRevertConfirmDialog(
             onDismissRequest = dismiss,
             title = { Text(draft.text("title")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (kindLabel != null && kindLabel != draft.text("title")) {
                         Text(kindLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -493,6 +526,7 @@ private fun DraftRevertConfirmDialog(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    DraftWebActions(vm, draft)
                     AgentTrace(draft)
                 }
             },
@@ -505,7 +539,12 @@ private fun DraftRevertConfirmDialog(
     if (kind in setOf("metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch", "intake") && !processed) {
         AlertDialog(onDismissRequest = dismiss,
             title = { Text(draft.text("title")) },
-            text = { Text(stringResource(R.string.metadata_review_on_web)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.metadata_review_on_web))
+                    DraftWebActions(vm, draft)
+                }
+            },
             confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.close)) } })
         return
     }
@@ -544,6 +583,7 @@ private fun DraftRevertConfirmDialog(
                         if (draft.text("status") == "applied" && !draft.flag("revertible")) {
                             Text(stringResource(R.string.agent_ws_not_revertible_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        DraftWebActions(vm, draft)
                         AgentTrace(draft)
                         ActionStatus(action)
                     }
@@ -646,6 +686,7 @@ private fun DraftRevertConfirmDialog(
                     Text(stringResource(R.string.agent_ws_draft_version_hint, draft.number("version")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     draft.objectOrNull("result")?.text("automatic_error")?.takeIf { it.isNotBlank() }?.let { Text(stringResource(R.string.agent_ws_automatic_apply_error, agentError(409, it, null)), color = MaterialTheme.colorScheme.error) }
                     if (draft.text("kind") in listOf("metadata_batch", "lyrics_batch", "intake")) Text(stringResource(R.string.agent_ws_batch_intake_web_hint), style = MaterialTheme.typography.bodySmall)
+                    DraftWebActions(vm, draft)
                     AgentTrace(draft); ActionStatus(action)
                 }
             }, confirmButton = {

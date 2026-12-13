@@ -2094,4 +2094,9 @@
     <string name="ask_save">保存为歌单</string>
     <string name="ask_saved">已保存</string>
     <string name="ask_retry">重新加载</string>
+    <string name="review_web">在网页端审阅</string>
+    <string name="review_copy">复制网页链接</string>
+    <string name="review_copied">已复制网页链接</string>
+    <string name="review_invalid">无法生成链接，请检查服务器地址。</string>
+    <string name="review_browser">无法打开浏览器，请复制链接后在网页端打开。</string>
 </resources>

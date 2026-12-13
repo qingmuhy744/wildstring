@@ -125,6 +125,7 @@ class AgentWorkspaceTest {
                     val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
                     return@synchronized MockResponse().setHeader("Content-Type", "audio/mpeg").setBody(okio.Buffer().write(audio))
                 }
+                if (path.endsWith("/tracks/denied")) return@synchronized json("{}").setResponseCode(403)
                 if (path.endsWith("/song-a") || path.endsWith("/song-b")) return@synchronized json("""{"id":"${path.substringAfterLast('/')}","title":"${if (path.endsWith("song-a")) "合成歌曲甲" else "合成歌曲乙"}","artists":["合成艺人"],"duration_ms":12000,"format":"mp3"}""")
                 if (path == "/api/v1/agent/tasks" && request.method == "POST") return@synchronized json("""{"id":"task-one","status":"queued"}""")
                 if (path == "/api/v1/agent/tasks") return@synchronized json("""{"items":$tasks,"total":${JsonParser.parseString(tasks).asJsonArray.size()},"limit":100,"offset":0}""")
@@ -361,6 +362,31 @@ class AgentWorkspaceTest {
             compose.runOnIdle { vm.repository.session.invalidate() }
         } }
     }
+    @Test fun patchPreviewsOnlyAuthorizedAdditionsAndAcceptsReviewedVersion() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            fixture.replacementDraft = JsonParser.parseString("""
+                {"id":"draft-one","kind":"playlist","title":"夜行","before":{"name":"夜行"},
+                 "payload":{"operation":"patch","playlist_id":"night","add_track_ids":["denied","song-a"],"remove_track_ids":["song-b"]},
+                 "preview_digest":"reviewed","evidence":[]}
+            """).asJsonObject
+            connect(vm, fixture)
+            compose.onNodeWithTag("nav-assistant").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("agent-chat-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("agent-chat-input").performTextInput("调整夜行歌单")
+            compose.onNodeWithTag("agent-chat-send").assertIsEnabled().performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("试听新增").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("无权访问或不可用").assertExists()
+            compose.onNodeWithText("试听新增").performScrollTo().performClick()
+            compose.waitUntil(15_000) { vm.state.value.playing && vm.state.value.current?.id == "song-a" }
+            compose.onNodeWithText("接到队尾").performScrollTo().performClick()
+            compose.waitUntil(15_000) { vm.state.value.queue.map { it.trackId } == listOf("song-a", "song-a") }
+            compose.onNodeWithText("接受更改").performScrollTo().performClick()
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty() }
+            assertFalse(fixture.requests.any { it.first.endsWith("/tracks/song-b") })
+            assertEquals("reviewed", fixture.requests.single { it.first.endsWith("/draft-one/accept") }.second.text("preview_digest"))
+        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
     @Test fun currentTrackRequiresExplicitSelectionAndPromptsProtectInput() {
         val vm = vm()
         Fixture().use { fixture -> try {
@@ -460,7 +486,7 @@ class AgentWorkspaceTest {
             compose.waitUntil(15_000) { compose.onAllNodesWithText("久未听的收藏").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(15_000) { compose.onAllNodesWithText("1. 合成歌曲甲").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("原歌单 → 重新听见").assertExists()
-            compose.onNodeWithText("从本人收藏挑选", substring = true).assertExists()
+            compose.onNodeWithText("library · 从本人收藏挑选").assertExists()
             assertEquals("pending", fixture.status)
             compose.onNodeWithText(uiString(R.string.agent_ws_reject)).performClick()
             compose.onNodeWithTag("draft-confirm-reject").assertIsDisplayed()
@@ -489,7 +515,7 @@ class AgentWorkspaceTest {
     }
     @Test fun metadataArtworkAndLyricCandidatesAreHandledOnWebOnly() {
         val vm = vm()
-        for (kind in listOf("metadata", "metadata_batch", "lyrics", "cover", "intake")) {
+        for (kind in listOf("metadata", "metadata_batch", "lyrics_batch", "lyrics", "cover", "intake")) {
             Fixture().use { fixture -> try {
                 fixture.replacementDraft = JsonParser.parseString("""{"id":"draft-one","kind":"$kind","title":"资料候选","payload":{},"before":{},"evidence":[],"status":"pending","version":1}""").asJsonObject
                 connect(vm, fixture)
@@ -501,6 +527,10 @@ class AgentWorkspaceTest {
                 compose.onNodeWithText(uiString(R.string.agent_ws_reject), substring = false).assertDoesNotExist()
                 assertEquals("pending", fixture.status)
                 assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") || it.first.endsWith("/draft-one/reject") || it.first.endsWith("/draft-one/cover-preview") })
+                if (kind in setOf("metadata_batch", "lyrics_batch", "intake")) {
+                    compose.onNodeWithText(uiString(R.string.review_web)).assertHasClickAction()
+                    compose.onNodeWithText(uiString(R.string.review_copy)).assertHasClickAction()
+                }
                 if (kind == "lyrics") capture("candidate-web-only-phone.png")
                 compose.onNodeWithText(uiString(R.string.close), substring = false).performClick()
                 closeNotifications()
@@ -588,7 +618,16 @@ class AgentWorkspaceTest {
                 compose.onNodeWithText(uiString(R.string.agent_ws_reject), substring = false).assertDoesNotExist()
                 assertEquals("pending", fixture.status)
                 assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") || it.first.endsWith("/draft-one/reject") })
-                if (shouldCapture) capture("book-rule-draft-web-only-phone.png")
+                compose.onNodeWithText(uiString(R.string.review_web)).assertHasClickAction()
+                if (shouldCapture) {
+                    compose.runOnIdle { vm.settings.appearance("light") }
+                    capture("handoff-light.png")
+                    compose.runOnIdle { vm.settings.appearance("dark") }
+                    capture("handoff-dark.png", dark = true)
+                    compose.onNodeWithText(uiString(R.string.review_copy)).performClick()
+                    compose.onNodeWithText(uiString(R.string.review_copied)).assertExists()
+                    compose.runOnIdle { vm.settings.appearance("system") }
+                }
                 compose.onNodeWithText(uiString(R.string.close), substring = false).performClick()
                 closeNotifications()
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }

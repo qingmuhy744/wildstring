@@ -1,3 +1,4 @@
+import type { OpenDrafts } from './agent-api';
 import { DriveAccounts, type DriveBinding } from './remote-storage';
 import { MusicUploader } from './music-uploader';
 import { SettingsLayout, type SettingsCategory } from './settings-layout';
@@ -240,7 +241,7 @@ export function Management({
   onViewPodcast: (podcastId: string) => void;
   onOpenMusicLibrary: (id: string) => void;
   onOpenBookLibrary: (id: string) => void;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
   profile: User['profile'];
   initialAction?: { type: 'metadata-center'; batchId?: string } | null;
   initialTab?: ManagementTab;

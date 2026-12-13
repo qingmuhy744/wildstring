@@ -1,3 +1,4 @@
+import type { OpenDrafts } from './agent-api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, errorCodeMessage } from './api';
@@ -107,7 +108,7 @@ export function GenerateRule({
   libraryId: string;
   sourceId?: string;
   onDraft?: (d: AgentDraft) => void;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
 }) {
   const { t, i18n } = useTranslation();
   const connections = useModelConnections();
@@ -206,7 +207,7 @@ export function GenerateRule({
         <p role="status" className="rule-inline-status">
           <span>{t(status === 'pending' ? 'bookRules.pending' : 'bookRules.clean')}</span>
           {status === 'pending' && onOpenDrafts && (
-            <button onClick={onOpenDrafts}>{t('bookRules.inbox')}</button>
+            <button onClick={() => onOpenDrafts()}>{t('bookRules.inbox')}</button>
           )}
         </p>
       )}
@@ -225,7 +226,7 @@ export function BookLibraryRules({
   libraryVersion: number;
   busy: boolean;
   onSaved: (version: number, appliedCount: number) => void;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
 }) {
   const { t } = useTranslation(),
     url = `/book-libraries/${encodeURIComponent(id)}/rules`;

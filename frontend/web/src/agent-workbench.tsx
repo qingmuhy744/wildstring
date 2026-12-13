@@ -16,6 +16,7 @@ import { api, ApiError, errorCodeMessage, eventId, type User, type Track } from 
 import type {
   AgentConnection,
   AgentDraft,
+  DraftReviewScope,
   AgentPage,
   AgentSchedule,
   AgentTask,
@@ -102,7 +103,9 @@ function DraftDetail({
   onUpdated,
   onApplied,
   onGenerated,
+  onDefer,
 }: {
+  onDefer?: () => void;
   draft: AgentDraft;
   user: User;
   onUpdated: (
@@ -610,7 +613,7 @@ function DraftDetail({
             disabled={busy || draft.status === 'rejected'}
             onClick={() => void action('reject')}
           >
-            {t('agentWorkbench.rejectDraft')}
+            {t(onDefer ? 'review.reject' : 'agentWorkbench.rejectDraft')}
           </button>
         </div>
       )}
@@ -649,14 +652,26 @@ function DraftDetail({
                 }
                 onClick={() => void action('accept')}
               >
-                {busy ? t('agentWorkbench.applying') : t('agentWorkbench.acceptAndApply')}
+                {busy
+                  ? t('agentWorkbench.applying')
+                  : t(onDefer ? 'review.accept' : 'agentWorkbench.acceptAndApply')}
               </button>
+              {onDefer && (
+                <button disabled={busy} onClick={onDefer}>
+                  {t('review.skip')}
+                </button>
+              )}
               <button disabled={busy || !permitted} onClick={() => void action('reject')}>
-                {t('agentWorkbench.rejectDraft')}
+                {t(onDefer ? 'review.reject' : 'agentWorkbench.rejectDraft')}
               </button>
             </>
           )}
         </div>
+      )}
+      {onDefer && needsRuleRefresh && actionable(draft) && (
+        <button disabled={busy} onClick={onDefer}>
+          {t('review.skip')}
+        </button>
       )}
       {!permitted &&
         (draft.status === 'pending' || draft.status === 'approved' || draft.revertible) && (
@@ -743,17 +758,211 @@ function DraftDetail({
     </article>
   );
 }
-export function Drafts({
-  user,
-  selectedId,
-  initialFilter,
-  onChanged,
-}: {
+type DraftProps = {
   user: User;
   selectedId?: string;
   initialFilter?: 'pending' | 'history';
   onChanged: () => void;
+};
+
+export function Drafts({
+  reviewScope,
+  onExitScope,
+  onGenerated,
+  ...props
+}: DraftProps & {
+  reviewScope?: DraftReviewScope;
+  onExitScope: () => void;
+  onGenerated: (draft: AgentDraft) => void;
 }) {
+  const ids = reviewScope?.draftIds;
+  if (!ids?.length) return <GlobalDrafts {...props} />;
+  return (
+    <TaskDrafts
+      key={JSON.stringify(ids)}
+      scope={reviewScope!}
+      ids={ids}
+      user={props.user}
+      onChanged={props.onChanged}
+      exit={onExitScope}
+      onGenerated={onGenerated}
+    />
+  );
+}
+
+function actionable(draft: AgentDraft) {
+  return draft.status === 'pending' || draft.status === 'approved';
+}
+
+function TaskDrafts({
+  scope,
+  ids,
+  user,
+  onChanged,
+  exit,
+  onGenerated,
+}: {
+  scope: DraftReviewScope;
+  ids: string[];
+  user: User;
+  onChanged: () => void;
+  exit: () => void;
+  onGenerated: (draft: AgentDraft) => void;
+}) {
+  const { t } = useTranslation();
+  const [drafts, setDrafts] = useState<AgentDraft[]>([]);
+  const [failures, setFailures] = useState<{ index: number; missing: boolean }[]>([]);
+  const [held, setHeld] = useState<string[]>([]);
+  const [selected, select] = useState<string>();
+  const [all, showAll] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [revision, reload] = useState(0);
+  const top = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    void Promise.allSettled(
+      ids.map((id) => api<AgentDraft>('/agent/drafts/' + encodeURIComponent(id), { signal })),
+    ).then((results) => {
+      if (signal.aborted) return;
+      const loaded = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      setDrafts(loaded);
+      setFailures(
+        results.flatMap((r, i) =>
+          r.status === 'rejected'
+            ? [
+                {
+                  index: i + 1,
+                  missing: r.reason instanceof ApiError && [403, 404].includes(r.reason.status),
+                },
+              ]
+            : [],
+        ),
+      );
+      setHeld((current) =>
+        current.filter((id) => loaded.some((d) => d.id === id && actionable(d))),
+      );
+      select(undefined);
+      setLoading(false);
+    });
+    return () => controller.abort();
+  }, [ids, revision]);
+  const pending = drafts.filter((d) => actionable(d) && !held.includes(d.id));
+  const current = drafts.find((d) => d.id === selected) ?? pending[0];
+  const done = drafts.filter((d) => !actionable(d)).length;
+  const summary = !current;
+  const count = t('review.counts', { done, held: held.length });
+  function advance(remaining: AgentDraft[]) {
+    const index = ids.indexOf(current.id);
+    const next = remaining.find((d) => ids.indexOf(d.id) > index) ?? remaining[0];
+    select(next?.id);
+    showAll(false);
+    top.current?.scrollIntoView({ block: 'nearest' });
+  }
+  function updated(value: AgentDraft) {
+    const archived = value.result?.superseded_draft_ids;
+    const superseded = Array.isArray(archived) ? archived : [];
+    setDrafts(
+      drafts.map((d) =>
+        d.id === value.id
+          ? value
+          : superseded.includes(d.id)
+            ? { ...d, status: 'rejected', result: { superseded_by: value.id } }
+            : d,
+      ),
+    );
+    if (actionable(value)) return;
+    setHeld(held.filter((id) => id !== value.id && !superseded.includes(id)));
+    advance(pending.filter((d) => d.id !== value.id && !superseded.includes(d.id)));
+  }
+  if (loading) return <p role="status">{t('common.loading')}</p>;
+  return (
+    <section className="task-review" aria-label={t('review.scope')}>
+      <header ref={top} className="workspace-card">
+        <div className="workspace-card-head">
+          <h2>{scope.title || t('review.scope')}</h2>
+          <button onClick={exit}>{t('review.all')}</button>
+        </div>
+        {scope.summary && <p>{scope.summary}</p>}
+        {summary && <h3>{t('review.summary')}</h3>}
+        <div className="companion-actions tnum" role="status">
+          {current && (
+            <strong>
+              {t('review.progress', { index: ids.indexOf(current.id) + 1, n: ids.length })}
+            </strong>
+          )}
+          <span>{count}</span>
+          {summary && !!held.length && (
+            <button
+              className="primary"
+              onClick={() => {
+                setHeld([]);
+                showAll(false);
+              }}
+            >
+              {t('review.resume')}
+            </button>
+          )}
+          {!summary && (
+            <button
+              aria-expanded={all}
+              onClick={() => {
+                showAll(!all);
+                if (all) select(undefined);
+              }}
+            >
+              {t(all ? (pending.length ? 'review.pending' : 'review.summary') : 'review.show')}
+            </button>
+          )}
+          <button onClick={() => reload(revision + 1)}>{t('review.refresh')}</button>
+        </div>
+        {failures.map((f) => (
+          <p role="alert" key={f.index}>
+            {t(f.missing ? 'review.missing' : 'review.failed', { index: f.index })}
+          </p>
+        ))}
+        {(all || summary) && (
+          <div className="task-members">
+            {drafts.map((d) => (
+              <button
+                key={d.id}
+                aria-pressed={d.id === current?.id}
+                onClick={() => {
+                  select(d.id);
+                  showAll(true);
+                }}
+              >
+                {d.title}{' '}
+                {held.includes(d.id) ? (
+                  <span>{t('review.deferred')}</span>
+                ) : (
+                  <StateBadge state={d.status} />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+      {current && (
+        <DraftDetail
+          key={current.id}
+          draft={current}
+          user={user}
+          onApplied={onChanged}
+          onUpdated={updated}
+          onGenerated={onGenerated}
+          onDefer={() => {
+            setHeld([...new Set([...held, current.id])]);
+            advance(pending.filter((d) => d.id !== current.id));
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps) {
   const { t } = useTranslation();
   const [reviewOpen, setReviewOpen] = useState(false);
   const [filter, setFilter] = useState<string>(initialFilter || 'pending'),

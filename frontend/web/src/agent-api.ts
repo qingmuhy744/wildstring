@@ -1,3 +1,10 @@
+export interface DraftReviewScope {
+  draftIds?: string[];
+  title?: string;
+  summary?: string;
+  traceId?: string;
+}
+export type OpenDrafts = (scope?: DraftReviewScope) => void;
 export interface AssistantContext {
   kind: 'track' | 'album' | 'playlist' | 'book';
   title: string;
