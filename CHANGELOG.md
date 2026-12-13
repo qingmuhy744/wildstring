@@ -4,7 +4,7 @@
 
 ## [未发布]
 
-## [0.9.0-alpha.16]
+## [0.9.0-alpha.17]
 
 ### Changed
 
@@ -16,6 +16,11 @@
 
 - **AI 曲库查漏诚实性、批量撤销确认与电子书阅读边界** · 移除未识别艺人默认查询「许嵩」及「全网排行」误导描述，后端改为规范化署名精确匹配内置代表作参考，Android 仅在识别到单一内置参考艺人时附加 `/api/v1/ai/catalog-gaps` 查询并补齐加载态、零参考、失败重试、`401/403` 拒绝与播放失败反馈（见[智能体平台契约](contracts/agent-platform.md)）；Web 通知中心单条撤销与草案详情统一对 `metadata_batch` 和 `lyrics_batch` 要求二次确认；Web 与 Android 电子书阅读器改为按可读正文顺序计数并保留原始 `spine_index` 锚点，分离目录、正文、进度、笔记/书签与搜索的加载、空态、权限拒绝与重试/删除保留反馈（见[书架契约](contracts/bookshelf.md)）。
 - **播客投放时间码能力校验、待播起播反馈与 761px 顶栏对齐** · Web 播客文章页遵循投放设备 `capabilities.can_seek`，不支持定位时禁用时间码跳转并提示设备限制；点击播放待播列表时进入准备态并等待实际读取、解析与播放器接管结果再处理关闭或报错；修复 761px 宽下播客页头按钮折行与纵向错位（标题及顶栏按钮相对通知铃铛中心偏差均归零）（见[播客待播契约](contracts/podcast-queue.md)）。
+- **Android 发布检查助手示例断言修复** · 修复 `RecommendationExperienceTest.assistantEntryUsesCurrentMobileWorkspace` 对 Wave 2 调整前旧示例提示文本的硬编码断言，改为读取资源 `R.string.agent_ws_assistant_title` 与 `R.string.agent_ws_prompt_example_1`，并同步收口 `podcast-favorite-challenge.spec.ts` Toast 断言与夹具状态重置。
+
+## [0.9.0-alpha.16]
+
+- 已创建标签 `v0.9.0-alpha.16`。[Release #49079211757](https://github.com/qingmuhy744/wildstring/actions/runs/49079211757) 暴露了 Android `RecommendationExperienceTest.assistantEntryUsesCurrentMobileWorkspace` 仍断言 Wave 2 更新前的旧提示词示例「把我很久没听的收藏整理成歌单」，未发布安装包或镜像。本批变更与修复由 [0.9.0-alpha.17](docs/releases/v0.9.0-alpha.17.md) 承接。
 
 ## [0.9.0-alpha.15]
 
