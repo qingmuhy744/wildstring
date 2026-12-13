@@ -36,6 +36,7 @@ def test_affected_exits_nonzero_on_invalid_git_base():
 
 
 def test_git_output_raises_system_exit_on_nonzero(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     spec = importlib.util.spec_from_file_location(
         "test_affected_script_module", ROOT / "scripts/test_affected.py"
     )
