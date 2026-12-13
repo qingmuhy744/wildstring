@@ -543,7 +543,7 @@ export function Notifications({
                           </li>
                         ))}
                       </ul>
-                      <div className="companion-actions">
+                      <div className="workspace-actions notification-row-actions notification-group-actions">
                         {entry.items.length > 3 && (
                           <button
                             aria-expanded={showAll}

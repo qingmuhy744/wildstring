@@ -1,8 +1,6 @@
 package com.wildstring.app.ui
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
@@ -46,7 +44,7 @@ internal fun CompanionPrompts(
                 label = { Text(stringResource(R.string.ask_talking, context.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingIcon = { Text("×") }, modifier = Modifier.testTag("assistant-context"),
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(context.kind.first, context.kind.second).forEach {
                     val prompt = stringResource(it)
                     SuggestionChip(onClick = { fill(prompt) }, enabled = enabled && empty, label = { Text(prompt) })
@@ -119,7 +117,9 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
                     val name = payload.text("name")
                     Text("$change · $target" + if (name.isNotBlank() && name != target) " → $name" else "")
                 }
-                val source = value.objects("evidence").joinToString(" / ") { it.text("source") + " · " + it.text("summary") }
+                val source = value.objects("evidence").mapNotNull {
+                    listOf(it.text("source"), it.text("summary")).filter { part -> part.isNotBlank() }.joinToString(" · ").takeIf(String::isNotBlank)
+                }.joinToString(" / ")
                 if (source.isNotBlank()) Text(stringResource(R.string.ask_basis, source), maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (rows == null) Text(stringResource(R.string.ask_loading))
@@ -165,7 +165,7 @@ internal fun ReplyDraft(vm: MusicViewModel, id: String, open: (String) -> Unit) 
                                     finally { saving = false }
                                 }
                             }, enabled = !saving && error == null) {
-                                Text(stringResource(if (payload.has("playlist_id")) R.string.ask_accept else R.string.ask_save))
+                                Text(stringResource(if (payload.text("playlist_id").isNotBlank()) R.string.ask_accept else R.string.ask_save))
                             }
                         } else if (value.text("status") == "applied") Text(stringResource(R.string.ask_saved))
                     }
