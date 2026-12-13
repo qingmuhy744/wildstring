@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.14](docs/releases/v0.9.0-alpha.14.md)** · 新增独立专辑简介（Schema 76、便携侧车与 MCP 草案）、跨端播客投屏与 DLNA／AirPlay 2 恢复加固、电子书分组目录与选词高亮、每日推荐冲突清理与下拉刷新恢复，并打磨 Web 动效与高频渲染隔离及 Android 音乐弹窗、三栏工具栏、共享播放器转场与 Cover AGSL 背景。仅通过 Pre-release 渠道分发，不影响稳定版更新。
+- **预发布 [v0.9.0-alpha.15](docs/releases/v0.9.0-alpha.15.md)** · 新增独立专辑简介（Schema 76、便携侧车与 MCP 草案）、跨端播客投屏与 DLNA／AirPlay 2 恢复加固、电子书分组目录与选词高亮、每日推荐冲突清理与下拉刷新恢复，并打磨 Web 动效与高频渲染隔离及 Android 音乐弹窗、三栏工具栏、共享播放器转场、Cover AGSL 背景与队列编辑代次修复。仅通过 Pre-release 渠道分发，不影响稳定版更新。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
