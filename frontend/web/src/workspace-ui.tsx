@@ -15,6 +15,11 @@ export const localDate = (value: string | number | null | undefined) => {
 };
 export const errorText = (reason: unknown) =>
   reason instanceof Error ? reason.message : i18n.t('common.actionError');
+export function batchRevertMessage(kind: string | undefined | null, t: TFunction) {
+  if (kind === 'lyrics_batch') return t('agentWorkbench.revertConfirmLyricsBatch');
+  if (kind === 'metadata_batch') return t('agentWorkbench.revertConfirmBatch');
+  return '';
+}
 export const formatRevertError = (reason: unknown, t: TFunction): string => {
   if (
     reason instanceof ApiError &&

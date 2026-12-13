@@ -236,6 +236,7 @@ interface Block {
   image_key?: string | null;
 }
 export interface EbookChapter {
+  block_count?: number;
   is_group?: boolean;
   target_spine_index?: number | null;
   level?: number;
@@ -247,6 +248,10 @@ export interface EbookChapter {
 export function ebookContents(chapters: EbookChapter[]) {
   const headings = chapters.filter((chapter) => chapter.level !== 0);
   return headings.length ? headings : chapters;
+}
+type ReaderLoad = 'loading' | 'ready' | 'failed' | 'denied';
+function loadFailure(error: unknown): ReaderLoad {
+  return error instanceof ApiError && [401, 403].includes(error.status) ? 'denied' : 'failed';
 }
 interface Bookmark extends Anchor {
   id: string;
@@ -628,7 +633,10 @@ export function BookReader({
   const [totalChars, setTotalChars] = useState(0);
   const [alignmentDismissed, dismissAlignment] = useState(false);
   const alignmentRequest = useRef<AbortController | null>(null);
-  const [manifestFailed, setManifestFailed] = useState(false);
+  const [manifestState, setManifestState] = useState<ReaderLoad>('loading');
+  const [notesState, setNotesState] = useState<ReaderLoad>('loading');
+  const [notesAttempt, retryNotes] = useState(0);
+  const [searchState, setSearchState] = useState<ReaderLoad>('ready');
   const [manifestAttempt, setManifestAttempt] = useState(0);
   const [spine, setSpine] = useState(initialSpine ?? 0);
   const initialJump = useRef<number | null>(initialSpine);
@@ -799,7 +807,7 @@ export function BookReader({
   useEffect(() => () => alignmentRequest.current?.abort(), []);
 
   useEffect(() => {
-    setManifestFailed(false);
+    setManifestState('loading');
     const request = new AbortController();
     void api<{
       chapters: EbookChapter[];
@@ -810,18 +818,20 @@ export function BookReader({
     })
       .then((value) => {
         if (request.signal.aborted) return;
+        setManifestState('ready');
         setChapters(value.chapters);
         setTotalChars(value.total_chars);
         setLastReadable(value.last_readable_spine_index ?? null);
       })
-      .catch(() => {
-        if (!request.signal.aborted) setManifestFailed(true);
+      .catch((cause) => {
+        if (!request.signal.aborted) setManifestState(loadFailure(cause));
       });
     return () => request.abort();
   }, [prefix, manifestAttempt]);
 
   useEffect(() => {
     const request = new AbortController();
+    setNotesState('loading');
     const load = <T,>(path: string) => api<T>(prefix + path, { signal: request.signal });
     void Promise.all([
       load<{ items: Bookmark[] }>('/bookmarks'),
@@ -831,12 +841,13 @@ export function BookReader({
         if (request.signal.aborted) return;
         setMarks(savedMarks.items.filter((mark) => mark.kind === 'ebook'));
         setAnnotations(savedAnnotations.items);
+        setNotesState('ready');
       })
       .catch((cause: Error) => {
-        if (!request.signal.aborted) setError(cause.message);
+        if (!request.signal.aborted) setNotesState(loadFailure(cause));
       });
     return () => request.abort();
-  }, [prefix]);
+  }, [prefix, notesAttempt]);
 
   useEffect(() => {
     setSelection(null);
@@ -1254,15 +1265,17 @@ export function BookReader({
   const spineAnnotations = annotations.filter((ann) => ann.spine_index === spine);
   const noteCount = marks.length + annotations.length;
   const contents = ebookContents(chapters);
-  const previousSpine = chapters
-    .filter((chapter) => chapter.spine_index < spine && !chapter.is_group)
-    .at(-1)?.spine_index;
-  const nextSpine = chapters.find(
+  const readable = chapters.filter(
     (chapter) =>
-      chapter.spine_index > spine &&
-      chapter.spine_index <= (lastSpine ?? Infinity) &&
-      !chapter.is_group,
-  )?.spine_index;
+      !chapter.is_group &&
+      chapter.block_count !== 0 &&
+      chapter.spine_index <= (lastSpine ?? Infinity),
+  );
+  const position = readable.findIndex((chapter) => chapter.spine_index === spine);
+  const previousSpine = readable
+    .filter((chapter) => chapter.spine_index < spine)
+    .at(-1)?.spine_index;
+  const nextSpine = readable.find((chapter) => chapter.spine_index > spine)?.spine_index;
   const contentsPosition = contents.filter((chapter) => chapter.spine_index <= spine).length - 1;
   const activeChapter =
     chapters.find((chapter) => chapter.spine_index === spine) || chapters[spine];
@@ -1441,7 +1454,8 @@ export function BookReader({
           {error || checkpoint.error?.message}
         </p>
       )}
-      {manifestFailed &&
+      {manifestState === 'denied' && <p role="alert">{t('bookshelf.readDenied')}</p>}
+      {manifestState === 'failed' &&
         recoveryNotice(t('bookshelf.contentsLoadFailed'), () => setManifestAttempt((i) => i + 1))}
       {failedSpine === spine &&
         recoveryNotice(t('bookshelf.chapterLoadFailed'), () => setChapterAttempt((i) => i + 1))}
@@ -1499,7 +1513,15 @@ export function BookReader({
                   </ul>
                 ) : (
                   <p role="status" className="muted book-sheet-status">
-                    {t('bookshelf.empty')}
+                    {t(
+                      manifestState === 'ready'
+                        ? 'bookshelf.noContents'
+                        : manifestState === 'loading'
+                          ? 'bookshelf.loading'
+                          : manifestState === 'denied'
+                            ? 'bookshelf.readDenied'
+                            : 'bookshelf.contentsLoadFailed',
+                    )}
                   </p>
                 ))}
               {panel === 'notes' && (
@@ -1510,9 +1532,19 @@ export function BookReader({
                       {t('bookshelf.bookmark')}
                     </button>
                   </div>
-                  {!marks.length && !annotations.length && (
+                  {notesState === 'loading' && <p role="status">{t('bookshelf.loading')}</p>}
+                  {notesState === 'denied' && <p role="alert">{t('bookshelf.readDenied')}</p>}
+                  {notesState === 'failed' && (
+                    <p role="alert">
+                      {t('bookshelf.notesFailed')}{' '}
+                      <button type="button" onClick={() => retryNotes((i) => i + 1)}>
+                        {t('bookshelf.retry')}
+                      </button>
+                    </p>
+                  )}
+                  {notesState === 'ready' && !marks.length && !annotations.length && (
                     <p role="status" className="muted book-sheet-status">
-                      {t('bookshelf.empty')}
+                      {t('bookshelf.noNotes')}
                     </p>
                   )}
                   {!!marks.length && (
@@ -1646,14 +1678,18 @@ export function BookReader({
                     onSubmit={(event) => {
                       event.preventDefault();
                       const submitted = query;
+                      setSearchState('loading');
+                      setSearchedQuery(null);
+                      setMatches([]);
                       void api<{ items: Match[] }>(
                         prefix + `/ebook/search?q=${encodeURIComponent(submitted)}`,
                       )
                         .then((value) => {
                           setMatches(value.items);
                           setSearchedQuery(submitted);
+                          setSearchState('ready');
                         })
-                        .catch((cause: Error) => setError(cause.message));
+                        .catch((cause: Error) => setSearchState(loadFailure(cause)));
                     }}
                   >
                     <input
@@ -1664,8 +1700,19 @@ export function BookReader({
                       required
                       onChange={(event) => setQuery(event.target.value)}
                     />
-                    <button type="submit">{t('bookshelf.search')}</button>
+                    <button type="submit" disabled={searchState === 'loading'}>
+                      {t(searchState === 'loading' ? 'bookshelf.loading' : 'bookshelf.search')}
+                    </button>
                   </form>
+                  {(searchState === 'failed' || searchState === 'denied') && (
+                    <p role="alert">
+                      {t(
+                        searchState === 'denied'
+                          ? 'bookshelf.readDenied'
+                          : 'bookshelf.searchFailed',
+                      )}
+                    </p>
+                  )}
                   {!!matches.length ? (
                     <ul className="bookshelf-note-list">
                       {matches.map((match, index) => (
@@ -1685,7 +1732,7 @@ export function BookReader({
                     </ul>
                   ) : searchedQuery !== null ? (
                     <p role="status" className="muted book-sheet-status">
-                      {t('bookshelf.empty')}
+                      {t('bookshelf.noMatches')}
                     </p>
                   ) : null}
                 </div>
@@ -1936,13 +1983,12 @@ export function BookReader({
         <div className="book-reader-rail book-reader-footer-inner">
           {chapters.length ? (
             <span className="book-reader-progress muted tnum">
-              {contentsPosition >= 0 &&
+              {position >= 0 &&
                 t('bookshelf.chapterProgress', {
-                  current: contentsPosition + 1,
-                  total: contents.length,
+                  current: position + 1,
+                  total: readable.length,
                 })}
-              {activeChapter?.title &&
-                `${contentsPosition >= 0 ? ' · ' : ''}${activeChapter.title}`}
+              {activeChapter?.title && `${position >= 0 ? ' · ' : ''}${activeChapter.title}`}
             </span>
           ) : (
             <span />

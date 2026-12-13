@@ -30,7 +30,6 @@ data class CatalogGapUiData(
     val coveragePercent: Int,
     val matched: List<MatchedTrackUi>,
     val missing: List<MissingTrackUi>,
-    val summary: String,
 )
 
 data class MatchedTrackUi(
@@ -55,7 +54,7 @@ fun CatalogGapCard(
     onPlayTrack: (trackId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedTab by remember { mutableIntStateOf(if (data.missing.isNotEmpty()) 1 else 0) }
+    var selectedTab by remember(data) { mutableIntStateOf(if (data.missing.isNotEmpty()) 1 else 0) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -63,7 +62,11 @@ fun CatalogGapCard(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp)) {
-            // Header: Artist & Progress
+            if (data.totalTarget == 0) {
+                Text(stringResource(R.string.gap_card_title, data.artist))
+                Text(stringResource(R.string.gap_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                return@Column
+            }
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -109,14 +112,6 @@ fun CatalogGapCard(
             )
 
             Spacer(Modifier.height(10.dp))
-
-            Text(
-                text = data.summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(Modifier.height(14.dp))
 
             // Toggle Tabs: Missing vs Collected
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

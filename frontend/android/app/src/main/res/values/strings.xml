@@ -660,7 +660,7 @@
     <string name="agent_ws_add_telegram_title">Add Telegram Target</string>
     <string name="agent_ws_applied_by_auto_policy">Applied according to your auto-curation settings.</string>
     <string name="agent_ws_assistant_history">Assistant history</string>
-    <string name="agent_ws_assistant_intro">Ask me about tracks you want to find, music styles you love, or let me analyze catalog gaps and organize playlists for you.</string>
+    <string name="agent_ws_assistant_intro">Find music, organize playlists or compare built-in track references.</string>
     <string name="agent_ws_assistant_prompt_examples_heading">💡 Try asking me:</string>
     <string name="agent_ws_assistant_title">WildString Assistant</string>
     <string name="agent_ws_automatic_apply_error">Auto-apply incomplete: %1$s. Draft retained.</string>
@@ -784,11 +784,11 @@
     <string name="agent_ws_notifications_with_count">Notifications · %1$d</string>
     <string name="agent_ws_offset_ms">Sync offset: %1$d ms</string>
     <string name="agent_ws_open_paused_player">Open paused player</string>
-    <string name="agent_ws_prompt_example_1">Help me check missing songs: Which of Vae Xu\'s top 10 hits am I missing?</string>
+    <string name="agent_ws_prompt_example_1">Which reference tracks by Xu Song am I missing?</string>
     <string name="agent_ws_prompt_example_2">Recommend songs based on the rock style of \'Fake Monk\'</string>
     <string name="agent_ws_prompt_example_3">Organize favorites I haven\'t listened to in a while into a playlist</string>
     <string name="agent_ws_prompt_example_4">List the most played artists in my library</string>
-    <string name="agent_ws_prompt_example_5">Check my library for missing Jay Chou signature tracks</string>
+    <string name="agent_ws_prompt_example_5">Check my library for tracks by Jay Chou</string>
     <string name="agent_ws_quality_change">%1$s → %2$s</string>
     <string name="agent_ws_quiet_end_label">Quiet end HH:mm (optional)</string>
     <string name="agent_ws_quiet_hours_hint">Quiet hours only affect external delivery; in-app notifications are saved as usual.</string>
@@ -1001,12 +1001,12 @@
     <string name="gain_panel_settings_saved">Leveling settings saved.</string>
     <string name="gain_panel_status_summary">Requested %1$s dB · Applied %2$s dB</string>
     <string name="gain_panel_track_gain_label">Track trim dB</string>
-    <string name="gap_card_all_collected">All chart hits are in your library.</string>
+    <string name="gap_card_all_collected">All reference tracks matched.</string>
     <string name="gap_card_coverage">%1$d%% in library</string>
     <string name="gap_card_no_local_match">No matching tracks found locally for this artist</string>
     <string name="gap_card_play">Play</string>
     <string name="gap_card_status_missing">Missing</string>
-    <string name="gap_card_subtitle">Compared against public chart hits</string>
+    <string name="gap_card_subtitle">Built-in track reference</string>
     <string name="gap_card_tab_collected">Collected (%1$d)</string>
     <string name="gap_card_tab_missing">Missing (%1$d)</string>
     <string name="gap_card_title">%1$s · Library Gap Analysis</string>
@@ -2035,4 +2035,16 @@
     <string name="song_choose_artist">Choose artist</string>
     <string name="song_artists">Artists · %1$d</string>
     <string name="song_remove_confirm">Remove “%1$s” from “%2$s”?</string>
+    <string name="gap_empty">No reference tracks for this artist yet.</string>
+    <string name="gap_failed">Could not compare your library. Try again.</string>
+    <string name="gap_denied">Library access denied. Switch accounts or contact the owner.</string>
+    <string name="gap_play_failed">Cannot play this track. Select it again.</string>
+    <string name="books_no_notes">No bookmarks or annotations yet.</string>
+    <string name="books_notes_failed">Could not sync bookmarks or annotations.</string>
+    <string name="books_mark_delete_failed">Could not delete the bookmark. It was kept. Try again.</string>
+    <string name="books_annotation_delete_failed">Could not delete the annotation. It was kept. Try again.</string>
+    <string name="books_contents_failed">Could not load the table of contents.</string>
+    <string name="books_contents_empty">This book has no table of contents.</string>
+    <string name="books_read_denied">Access denied. Switch accounts or contact the library owner.</string>
+    <string name="books_search_failed">Search failed. Try searching again.</string>
 </resources>

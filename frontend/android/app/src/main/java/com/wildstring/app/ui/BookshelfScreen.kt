@@ -1122,6 +1122,7 @@ private fun BookDetailScreen(
     val scope = rememberCoroutineScope()
     var audioChapters by remember(book.id) { mutableStateOf<List<BookAudioChapter>?>(null) }
     var audioListError by remember(book.id) { mutableStateOf(false) }
+    var ebookError by remember(book.id) { mutableStateOf<Int?>(null) }
     var ebookChapters by remember(book.id) { mutableStateOf<List<BookChapter>?>(null) }
     var chapterTab by rememberSaveable(book.id) {
         mutableStateOf(if (book.hasAudiobook) "audio" else "ebook")
@@ -1145,7 +1146,14 @@ private fun BookDetailScreen(
             audioChapters = emptyList()
         }
         if (book.hasEbook) {
-            ebookChapters = runCatching { repository.api().bookManifest(book.id).chapters.ebookContents() }.getOrElse { emptyList() }
+            ebookError = null
+            try {
+                ebookChapters = repository.api().bookManifest(book.id).chapters.ebookContents()
+            } catch (cause: CancellationException) {
+                throw cause
+            } catch (cause: Exception) {
+                ebookError = cause.readerMessage(R.string.books_contents_failed)
+            }
         } else {
             ebookChapters = emptyList()
         }
@@ -1417,7 +1425,7 @@ private fun BookDetailScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (book.hasEbook && book.hasAudiobook) {
                         val audioCount = displayedAudioChapters?.size ?: 0
-                        val ebookCount = ebookChapters?.size ?: 0
+                        val ebookCount = ebookChapters?.size
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1445,7 +1453,7 @@ private fun BookDetailScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            stringResource(labelRes, count),
+                                            if (count == null) stringResource(R.string.books_contents) else stringResource(labelRes, count),
                                             style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                             fontWeight = if (selectedTab) FontWeight.SemiBold else FontWeight.Medium,
                                             color = if (selectedTab) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1466,9 +1474,9 @@ private fun BookDetailScreen(
                             }
                         }
                     } else {
-                        val total = (if (showAudio) displayedAudioChapters?.size else ebookChapters?.size) ?: 0
+                        val total = if (showAudio) displayedAudioChapters?.size else ebookChapters?.size
                         val headerMeta = listOfNotNull(
-                            stringResource(R.string.books_chapter_count, total),
+                            total?.let { stringResource(R.string.books_chapter_count, it) },
                             remainingAudioMs?.let { stringResource(R.string.books_listening_time_remaining, formatTime(it)) },
                         ).joinToString(" · ")
                         Row(
@@ -1516,12 +1524,18 @@ private fun BookDetailScreen(
                         }
                     } else {
                         val list = ebookChapters
-                        if (list == null) {
+                        ebookError?.let { message ->
+                            Text(stringResource(message), color = MaterialTheme.colorScheme.error)
+                            if (message != R.string.books_read_denied) {
+                                TextButton(onClick = { chapterReload++ }) { Text(stringResource(R.string.books_retry)) }
+                            }
+                        }
+                        if (list == null && ebookError == null) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
-                        } else if (list.isEmpty()) {
-                            Text(stringResource(R.string.books_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        } else if (list != null && list.isEmpty()) {
+                            Text(stringResource(R.string.books_contents_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         } else {
-                            list.forEach { chapter ->
+                            list?.forEach { chapter ->
                                 EbookContentsRow(chapter, onOpen = onRead)
                             }
                         }
@@ -2612,7 +2626,10 @@ private fun BookReading(
     var immersive by rememberSaveable(book.id) { mutableStateOf(false) }
     var showPanel by remember(book.id) { mutableStateOf(false) }
     var panelMode by remember(book.id) { mutableStateOf(PanelMode.CONTENTS) }
-    var marks by remember(book.id) { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var notesLoading by remember(book.id, owner) { mutableStateOf(true) }
+    var notesError by remember(book.id, owner) { mutableStateOf<Int?>(null) }
+    var notesRetry by remember(book.id) { mutableIntStateOf(0) }
+    var marks by remember(book.id, owner) { mutableStateOf<List<JsonObject>>(emptyList()) }
     var annotations by remember(book.id, owner) { mutableStateOf<List<BookAnnotation>>(emptyList()) }
     var searchQuery by remember(book.id) { mutableStateOf("") }
     var searchMatches by remember(book.id) { mutableStateOf<List<JsonObject>>(emptyList()) }
@@ -2743,7 +2760,9 @@ private fun BookReading(
         }
     }
 
-    LaunchedEffect(book.id, owner, reloadReader) {
+    LaunchedEffect(book.id, owner, reloadReader, notesRetry) {
+        notesLoading = true
+        notesError = null
         annotations = try {
             val items = repository.api().bookAnnotations(book.id).items
             if (owner != null) {
@@ -2755,15 +2774,22 @@ private fun BookReading(
             }
             items
         } catch (_: IOException) {
+            notesError = R.string.books_notes_failed
             owner?.let { repository.database.books().annotations(it, book.id) }.orEmpty().map {
                 gson.fromJson(it.payload, BookAnnotation::class.java)
             }
-        } catch (_: HttpException) {
-            emptyList()
+        } catch (cause: HttpException) {
+            notesError = cause.readerMessage(R.string.books_notes_failed)
+            annotations
         }
-        runCatching {
+        try {
             marks = repository.api().bookBookmarks(book.id).items.filter { it.get("kind")?.asString == "ebook" }
+        } catch (cause: CancellationException) {
+            throw cause
+        } catch (cause: Exception) {
+            if (notesError != R.string.books_read_denied) notesError = cause.readerMessage(R.string.books_notes_failed)
         }
+        notesLoading = false
     }
 
     LaunchedEffect(manifest, spine, reloadReader) {
@@ -2834,8 +2860,8 @@ private fun BookReading(
         }
     }
 
-    val totalChapters = manifest?.chapters?.size ?: 0
     val order = remember(manifest) { manifest?.readingOrder().orEmpty() }
+    val position = order.indexOf(spine)
     val previousSpine = remember(order, spine) { order.lastOrNull { it < spine } }
     val nextSpine = remember(order, spine) { order.firstOrNull { it > spine } }
     val lastReadable = spine == manifest?.completionSpine
@@ -3141,7 +3167,7 @@ private fun BookReading(
                                                 ) { selection = it }
                                             }
                                         }
-                                        if (totalChapters > 1) {
+                                        if (order.size > 1) {
                                             item(key = "chapter-nav-footer") {
                                                 Column(
                                                     Modifier
@@ -3179,7 +3205,7 @@ private fun BookReading(
                                                             Spacer(Modifier.weight(1f))
                                                         }
                                                         Text(
-                                                            "${spine + 1} / $totalChapters",
+                                                            if (position >= 0) "${position + 1} / ${order.size}" else "",
                                                             modifier = Modifier.weight(1f).testTag("book-reader-chapter-indicator"),
                                                             maxLines = 1,
                                                             textAlign = TextAlign.Center,
@@ -3252,15 +3278,10 @@ private fun BookReading(
                                 )
                             }
                             TextButton(onClick = {
-                                scope.launch {
-                                    try {
-                                        marks = repository.api().bookBookmarks(book.id).items.filter { it.get("kind").asString == "ebook" }
-                                        showTools = false
-                                        panelMode = PanelMode.MARKS
-                                        showPanel = true
-                                    } catch (cause: CancellationException) { throw cause }
-                                    catch (_: Exception) { error = true }
-                                }
+                                notesRetry++
+                                showTools = false
+                                panelMode = PanelMode.MARKS
+                                showPanel = true
                             }) { Text(stringResource(R.string.books_marks)) }
                             TextButton(onClick = {
                                 scope.launch {
@@ -3436,21 +3457,86 @@ private fun BookReading(
                 }
 
                 BookReaderPanel(showPanel, wide, animateReaderUi, panelTitle, close = { showPanel = false }) {
-                    when (panelMode) {
-                        PanelMode.CONTENTS -> LazyColumn {
-                            items(manifest?.chapters.orEmpty().ebookContents(), key = { it.index }) { item ->
-                                EbookContentsRow(item, active = item.index == spine) { target ->
-                                    openChapter(target)
-                                    showPanel = false
+                    Column {
+                        if (panelMode in listOf(PanelMode.NOTES, PanelMode.MARKS, PanelMode.ANNOTATIONS)) {
+                            if (notesLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            notesError?.let { message ->
+                                Text(stringResource(message), color = MaterialTheme.colorScheme.error)
+                                if (message == R.string.books_notes_failed) {
+                                    TextButton(onClick = { notesRetry++ }) { Text(stringResource(R.string.books_retry)) }
                                 }
                             }
                         }
-                        PanelMode.NOTES -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (marks.isEmpty() && annotations.isEmpty()) {
-                                item { Text(stringResource(R.string.books_no_marks), style = MaterialTheme.typography.bodySmall) }
+                        when (panelMode) {
+                            PanelMode.CONTENTS -> LazyColumn {
+                                items(manifest?.chapters.orEmpty().ebookContents(), key = { it.index }) { item ->
+                                    EbookContentsRow(item, active = item.index == spine) { target ->
+                                        openChapter(target)
+                                        showPanel = false
+                                    }
+                                }
                             }
-                            if (marks.isNotEmpty()) {
-                                item { Text(stringResource(R.string.books_marks), style = MaterialTheme.typography.labelMedium) }
+                            PanelMode.NOTES -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (!notesLoading && notesError == null && marks.isEmpty() && annotations.isEmpty()) {
+                                    item { Text(stringResource(R.string.books_no_notes), style = MaterialTheme.typography.bodySmall) }
+                                }
+                                if (marks.isNotEmpty()) {
+                                    item { Text(stringResource(R.string.books_marks), style = MaterialTheme.typography.labelMedium) }
+                                    items(marks) { item ->
+                                        val markId = item.get("id")?.takeUnless { it.isJsonNull }?.asString
+                                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            TextButton(
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    val next = item.get("spine_index")?.takeUnless { it.isJsonNull }?.asInt
+                                                    if (next != null) {
+                                                        spine = next
+                                                        savePosition(item.get("block_index").asInt, item.get("char_offset")?.asInt ?: 0)
+                                                        jump++
+                                                    }
+                                                    showPanel = false
+                                                },
+                                            ) { Text(item.get("excerpt")?.takeUnless { it.isJsonNull }?.asString.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                            if (markId != null) {
+                                                IconButton(onClick = {
+                                                    scope.launch {
+                                                        runCatching { repository.api().deleteBookBookmark(book.id, markId, RequestOwner(repository.session.cacheScope())) }
+                                                            .onFailure { notesError = it.readerMessage(R.string.books_mark_delete_failed) }
+                                                            .onSuccess { marks = marks.filterNot { it.get("id")?.asString == markId } }
+                                                    }
+                                                }) { Icon(Icons.Default.Delete, stringResource(R.string.books_delete)) }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (annotations.isNotEmpty()) {
+                                    item { Text(stringResource(R.string.books_annotations), style = MaterialTheme.typography.labelMedium) }
+                                    items(annotations, key = { it.id }) { ann ->
+                                        AnnotationNoteCard(
+                                            annotation = ann,
+                                            onJump = {
+                                                spine = ann.spine
+                                                savePosition(ann.startBlock, ann.startOffset)
+                                                jump++
+                                                showPanel = false
+                                            },
+                                            onEdit = { editingAnnotation = ann },
+                                            onDelete = {
+                                                scope.launch {
+                                                    runCatching { repository.api().deleteBookAnnotation(book.id, ann.id, RequestOwner(repository.session.cacheScope())) }
+                                                        .onFailure { notesError = it.readerMessage(R.string.books_annotation_delete_failed) }
+                                                        .onSuccess {
+                                                            annotations = annotations.filterNot { it.id == ann.id }
+                                                            if (owner != null) repository.database.books().deleteAnnotation(owner, book.id, ann.id)
+                                                        }
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            PanelMode.MARKS -> LazyColumn {
+                                if (!notesLoading && notesError == null && marks.isEmpty()) item { Text(stringResource(R.string.books_no_marks)) }
                                 items(marks) { item ->
                                     val markId = item.get("id")?.takeUnless { it.isJsonNull }?.asString
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -3470,6 +3556,7 @@ private fun BookReading(
                                             IconButton(onClick = {
                                                 scope.launch {
                                                     runCatching { repository.api().deleteBookBookmark(book.id, markId, RequestOwner(repository.session.cacheScope())) }
+                                                        .onFailure { notesError = it.readerMessage(R.string.books_mark_delete_failed) }
                                                         .onSuccess { marks = marks.filterNot { it.get("id")?.asString == markId } }
                                                 }
                                             }) { Icon(Icons.Default.Delete, stringResource(R.string.books_delete)) }
@@ -3477,8 +3564,8 @@ private fun BookReading(
                                     }
                                 }
                             }
-                            if (annotations.isNotEmpty()) {
-                                item { Text(stringResource(R.string.books_annotations), style = MaterialTheme.typography.labelMedium) }
+                            PanelMode.ANNOTATIONS -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (!notesLoading && notesError == null && annotations.isEmpty()) item { Text(stringResource(R.string.books_no_annotations)) }
                                 items(annotations, key = { it.id }) { ann ->
                                     AnnotationNoteCard(
                                         annotation = ann,
@@ -3492,6 +3579,7 @@ private fun BookReading(
                                         onDelete = {
                                             scope.launch {
                                                 runCatching { repository.api().deleteBookAnnotation(book.id, ann.id, RequestOwner(repository.session.cacheScope())) }
+                                                    .onFailure { notesError = it.readerMessage(R.string.books_annotation_delete_failed) }
                                                     .onSuccess {
                                                         annotations = annotations.filterNot { it.id == ann.id }
                                                         if (owner != null) repository.database.books().deleteAnnotation(owner, book.id, ann.id)
@@ -3501,92 +3589,49 @@ private fun BookReading(
                                     )
                                 }
                             }
-                        }
-                        PanelMode.MARKS -> LazyColumn {
-                            if (marks.isEmpty()) item { Text(stringResource(R.string.books_no_marks)) }
-                            items(marks) { item ->
-                                val markId = item.get("id")?.takeUnless { it.isJsonNull }?.asString
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            val next = item.get("spine_index")?.takeUnless { it.isJsonNull }?.asInt
-                                            if (next != null) {
-                                                spine = next
-                                                savePosition(item.get("block_index").asInt, item.get("char_offset")?.asInt ?: 0)
-                                                jump++
-                                            }
-                                            showPanel = false
-                                        },
-                                    ) { Text(item.get("excerpt")?.takeUnless { it.isJsonNull }?.asString.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                    if (markId != null) {
-                                        IconButton(onClick = {
+                            PanelMode.SEARCH -> {
+                                var searched by remember(book.id) { mutableStateOf(false) }
+                                var searching by remember { mutableStateOf(false) }
+                                var searchError by remember { mutableStateOf<Int?>(null) }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(
+                                            searchQuery,
+                                            { searchQuery = it },
+                                            singleLine = true,
+                                            label = { Text(stringResource(R.string.books_search_hint)) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(enabled = !searching && searchQuery.isNotBlank(), onClick = {
                                             scope.launch {
-                                                runCatching { repository.api().deleteBookBookmark(book.id, markId, RequestOwner(repository.session.cacheScope())) }
-                                                    .onSuccess { marks = marks.filterNot { it.get("id")?.asString == markId } }
+                                                searching = true
+                                                searched = false
+                                                searchMatches = emptyList()
+                                                searchError = null
+                                                runCatching { repository.api().searchBookEbook(book.id, searchQuery.trim()).items }
+                                                    .onSuccess { searchMatches = it; searched = true }
+                                                    .onFailure { searchError = it.readerMessage(R.string.books_search_failed) }
+                                                searching = false
                                             }
-                                        }) { Icon(Icons.Default.Delete, stringResource(R.string.books_delete)) }
+                                        }) { Text(stringResource(R.string.books_search)) }
                                     }
-                                }
-                            }
-                        }
-                        PanelMode.ANNOTATIONS -> LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (annotations.isEmpty()) item { Text(stringResource(R.string.books_no_annotations)) }
-                            items(annotations, key = { it.id }) { ann ->
-                                AnnotationNoteCard(
-                                    annotation = ann,
-                                    onJump = {
-                                        spine = ann.spine
-                                        savePosition(ann.startBlock, ann.startOffset)
-                                        jump++
-                                        showPanel = false
-                                    },
-                                    onEdit = { editingAnnotation = ann },
-                                    onDelete = {
-                                        scope.launch {
-                                            runCatching { repository.api().deleteBookAnnotation(book.id, ann.id, RequestOwner(repository.session.cacheScope())) }
-                                                .onSuccess {
-                                                    annotations = annotations.filterNot { it.id == ann.id }
-                                                    if (owner != null) repository.database.books().deleteAnnotation(owner, book.id, ann.id)
-                                                }
+                                    if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    searchError?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+                                    if (searched && searchMatches.isEmpty()) {
+                                        Text(stringResource(R.string.books_search_no_matches), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    LazyColumn {
+                                        items(searchMatches) { match ->
+                                            TextButton(onClick = {
+                                                val s = match.get("spine_index")?.asInt ?: 0
+                                                val b = match.get("block_index")?.asInt ?: 0
+                                                val c = match.get("char_offset")?.asInt ?: 0
+                                                spine = s
+                                                savePosition(b, c)
+                                                jump++
+                                                showPanel = false
+                                            }) { Text(match.get("excerpt")?.takeUnless { it.isJsonNull }?.asString.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis) }
                                         }
-                                    },
-                                )
-                            }
-                        }
-                        PanelMode.SEARCH -> {
-                            var searched by remember(book.id) { mutableStateOf(false) }
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        searchQuery,
-                                        { searchQuery = it },
-                                        singleLine = true,
-                                        label = { Text(stringResource(R.string.books_search_hint)) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(enabled = searchQuery.isNotBlank(), onClick = {
-                                        scope.launch {
-                                            runCatching { repository.api().searchBookEbook(book.id, searchQuery.trim()).items }
-                                                .onSuccess { searchMatches = it; searched = true }
-                                                .onFailure { error = true }
-                                        }
-                                    }) { Text(stringResource(R.string.books_search)) }
-                                }
-                                if (searched && searchMatches.isEmpty()) {
-                                    Text(stringResource(R.string.books_search_no_matches), style = MaterialTheme.typography.bodySmall)
-                                }
-                                LazyColumn {
-                                    items(searchMatches) { match ->
-                                        TextButton(onClick = {
-                                            val s = match.get("spine_index")?.asInt ?: 0
-                                            val b = match.get("block_index")?.asInt ?: 0
-                                            val c = match.get("char_offset")?.asInt ?: 0
-                                            spine = s
-                                            savePosition(b, c)
-                                            jump++
-                                            showPanel = false
-                                        }) { Text(match.get("excerpt")?.takeUnless { it.isJsonNull }?.asString.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis) }
                                     }
                                 }
                             }
@@ -4268,4 +4313,11 @@ private fun BookParagraph(
             },
         )
     }
+}
+
+
+private fun Throwable.readerMessage(fallback: Int): Int = when {
+    this is CancellationException -> throw this
+    this is HttpException && code() in listOf(401, 403) -> R.string.books_read_denied
+    else -> fallback
 }

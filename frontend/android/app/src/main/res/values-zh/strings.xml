@@ -660,7 +660,7 @@
     <string name="agent_ws_add_telegram_title">添加 Telegram 目标</string>
     <string name="agent_ws_applied_by_auto_policy">按你的自动整理设置应用。</string>
     <string name="agent_ws_assistant_history">助手历史</string>
-    <string name="agent_ws_assistant_intro">随时告诉我你想找的歌曲、喜欢的音乐风格，或是让我为你全网查漏补缺与整理歌单。</string>
+    <string name="agent_ws_assistant_intro">可以找歌、整理歌单，或比对内置代表作参考。</string>
     <string name="agent_ws_assistant_prompt_examples_heading">💡 试试这样问我：</string>
     <string name="agent_ws_assistant_title">撒野助手</string>
     <string name="agent_ws_automatic_apply_error">自动应用未完成：%1$s。草案已保留。</string>
@@ -784,11 +784,11 @@
     <string name="agent_ws_notifications_with_count">通知 · %1$d</string>
     <string name="agent_ws_offset_ms">同步偏移：%1$d ms</string>
     <string name="agent_ws_open_paused_player">打开暂停的播放器</string>
-    <string name="agent_ws_prompt_example_1">帮我查漏补缺：许嵩全网热门 Top 10 我缺了哪几首？</string>
+    <string name="agent_ws_prompt_example_1">许嵩的代表作我还缺哪些？</string>
     <string name="agent_ws_prompt_example_2">根据《假行僧》的摇滚风格推荐歌曲</string>
     <string name="agent_ws_prompt_example_3">把我很久没听的收藏整理成歌单</string>
     <string name="agent_ws_prompt_example_4">盘点我曲库里播放次数最多的艺人</string>
-    <string name="agent_ws_prompt_example_5">周杰伦全网代表作曲库查漏补缺</string>
+    <string name="agent_ws_prompt_example_5">周杰伦代表作查漏补缺</string>
     <string name="agent_ws_quality_change">%1$s → %2$s</string>
     <string name="agent_ws_quiet_end_label">静默结束 HH:mm（可选）</string>
     <string name="agent_ws_quiet_hours_hint">静默时间只影响外部投递，站内通知照常保存。</string>
@@ -1001,12 +1001,12 @@
     <string name="gain_panel_settings_saved">均衡设置已保存。</string>
     <string name="gain_panel_status_summary">请求 %1$s dB · 实际 %2$s dB</string>
     <string name="gain_panel_track_gain_label">本曲额外微调 dB</string>
-    <string name="gap_card_all_collected">榜单代表作已全部收录。</string>
+    <string name="gap_card_all_collected">已匹配全部参考曲目。</string>
     <string name="gap_card_coverage">%1$d%% 收录</string>
     <string name="gap_card_no_local_match">本地暂无该歌手的匹配收录</string>
     <string name="gap_card_play">播放</string>
     <string name="gap_card_status_missing">暂缺</string>
-    <string name="gap_card_subtitle">对照公开热门榜单代表作</string>
+    <string name="gap_card_subtitle">内置代表作参考</string>
     <string name="gap_card_tab_collected">已收录 (%1$d)</string>
     <string name="gap_card_tab_missing">待补齐 (%1$d)</string>
     <string name="gap_card_title">%1$s · 曲库查漏补缺</string>
@@ -2043,4 +2043,16 @@
     <string name="song_choose_artist">选择艺人</string>
     <string name="song_artists">查看艺人 · %1$d 位</string>
     <string name="song_remove_confirm">从歌单「%2$s」移除「%1$s」？</string>
+    <string name="gap_empty">暂未收录该艺人的参考曲目。</string>
+    <string name="gap_failed">暂时无法比对曲库，请重试。</string>
+    <string name="gap_denied">当前账号无法读取曲库，请切换账号或联系所有者。</string>
+    <string name="gap_play_failed">无法播放这首歌，请重新选择。</string>
+    <string name="books_no_notes">还没有书签或批注。</string>
+    <string name="books_notes_failed">暂时无法同步书签或批注。</string>
+    <string name="books_mark_delete_failed">删除失败，书签已保留，请重试。</string>
+    <string name="books_annotation_delete_failed">删除失败，批注已保留，请重试。</string>
+    <string name="books_contents_failed">目录暂时无法加载。</string>
+    <string name="books_contents_empty">本书没有目录。</string>
+    <string name="books_read_denied">当前账号无法访问，请切换账号或联系书库所有者。</string>
+    <string name="books_search_failed">搜索失败，请重新搜索。</string>
 </resources>
