@@ -4,12 +4,20 @@
 
 ## [未发布]
 
-## [0.9.0-alpha.18]
+## [0.9.0-alpha.19]
 
 ### Added
 
-- **桌面全局命令搜索、快捷键体系与 Android 音乐页搜索入口（P1-01）** · Web 新增侧栏入口与 `Cmd/Ctrl + K` 全局命令搜索面板，并行检索已授权曲库的歌曲、艺人、专辑与歌单，支持上下键选择、`Enter` 播放／打开、`Shift + Enter` 下一首播放、行内快速加入手动歌单及完整加载／空态／`403` 失权／失败重试，保留关闭回焦与列表滚动位置；新增全局 `Space`（经播放器主控路由覆盖音乐、播客、投放与有声书）、`J / K`、`Enter`、`Shift + Enter` 与 `?` 快捷键帮助弹窗，并在输入框、IME 组合态、歌词打点、电子书阅读器、元数据审阅及模态框下让位（见[个人曲库契约](contracts/personal-library.md)与[曲库接口](contracts/library-api.md)）；Android 音乐页顶栏新增搜索图标直达搜索页并自动聚焦搜索框。
-- **Web 播放队列拖拽重排、拖放入单与普通歌单完整排序（P1-02）** · 本机播放队列新增手柄拖拽（跟手、边缘滚动、低饱和插入线与 `Esc` 取消）和键盘 `ArrowUp/ArrowDown` 调序，基于稳定队列条目 ID 保持重名曲目播放身份与焦点并在活动投放时自动隐藏；支持从歌曲列表直接拖拽曲目到侧栏普通歌单；普通歌单新增全量分页「整理顺序」弹窗（过滤态禁用、分页不完整拒绝写入），支持多选、`Shift` 连选、拖拽及置顶／上移／下移／置底批量整理，保留失败恢复原序与选区、`409` 版本冲突与 `403` 无权限提示（通过 `PUT /api/v1/playlists/{id}/order` 持久化）。
+- **桌面全局命令搜索、快捷键体系与 Android 音乐页搜索入口（P1-01）** · 承接并发布 Web 侧栏入口与 `Cmd/Ctrl + K` 全局命令搜索面板、全局 `Space` / `J / K` / `Enter` / `Shift + Enter` / `?` 快捷键体系，以及 Android 音乐页顶栏直达搜索入口并自动聚焦搜索框（见[个人曲库契约](contracts/personal-library.md)与[曲库接口](contracts/library-api.md)）。
+- **Web 播放队列拖拽重排、拖放入单与普通歌单完整排序（P1-02）** · 承接并发布 Web 本机播放队列手柄拖拽与 `ArrowUp/ArrowDown` 调序、歌曲列表拖入侧栏普通歌单，以及普通歌单全量分页「整理顺序」弹窗（多选/`Shift` 连选、批移、`409` 冲突与 `403` 提示）。
+
+### Fixed
+
+- **Android 歌词视口事件驱动调度与逐字重组隔离** · 修复 `LyricViewport` 播放期间无条件每 `16ms` 驱动 wall-clock 状态导致纯文本／行级歌词及低速模拟器持续重组并触发 `ComposeNotIdleException` 的问题：改为按纯文本、行切换与逐字 `words` 区间事件计算休眠间隔，仅在开启动态效果且高亮行逐字推进时按 `16ms` 刷新；用 `derivedStateOf` 隔离当前高亮行计算并将逐字着色抽至叶组件 `LyricLineText`，同时将 `NativePlaybackTest.appearanceControlsDuringPlaybackDoNotRebuffer` 清理改为 `onAndroidMainUntil`。
+
+## [0.9.0-alpha.18]
+
+- 已创建标签 `v0.9.0-alpha.18`。[Release #49097435813](https://github.com/qingmuhy744/wildstring/actions/runs/49097435813) 在 `verify_android / emulator (1)` 暴露了 `NativePlaybackTest` 因 `LyricViewport` 播放期无条件每 `16ms` 重组触发 `ComposeNotIdleException`，未发布安装包或镜像。本批变更与修复由 [0.9.0-alpha.19](docs/releases/v0.9.0-alpha.19.md) 承接。
 
 ## [0.9.0-alpha.17]
 

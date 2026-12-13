@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.18](docs/releases/v0.9.0-alpha.18.md)** · 新增 Web `Cmd/Ctrl + K` 跨类型命令搜索、桌面快捷键体系（`Space`、`J / K`、`Enter`、`Shift + Enter`、`?` 帮助弹窗）及 Android 音乐页直达搜索入口；本机播放队列支持手柄拖拽与键盘调序、列表拖入侧栏歌单，普通歌单新增支持多选/`Shift` 连选/批移与版本冲突保护的全量分页「整理顺序」弹窗。仅通过 Pre-release 渠道分发，不影响稳定版更新。
+- **预发布 [v0.9.0-alpha.19](docs/releases/v0.9.0-alpha.19.md)** · 承接未发布的 [0.9.0-alpha.18](https://github.com/qingmuhy744/wildstring/blob/398a7d8decdd3f9e694c5bd9573a379d8ab20563/docs/releases/v0.9.0-alpha.18.md)，交付 Web `Cmd/Ctrl + K` 跨类型命令搜索、桌面快捷键体系、Android 音乐页直达搜索入口、播放队列拖拽重排、列表拖入侧栏歌单与普通歌单全量分页「整理顺序」弹窗，并修复 `LyricViewport` 播放期每 16ms 无条件重组饥饿导致的模拟器回归失败。仅通过 Pre-release 渠道分发，不影响稳定版更新。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
