@@ -112,7 +112,13 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
         "source-selection.spec.ts",
     ],
     "discover": ["recommendations-unified.spec.ts", "podcast-search.spec.ts"],
-    "assistant": ["agent-platform.spec.ts", "agent-real.spec.ts", "assistant-research.spec.ts"],
+    "assistant-playlist": ["assistant-playable-context.spec.ts"],
+    "assistant": [
+        "assistant-playable-context.spec.ts",
+        "agent-platform.spec.ts",
+        "agent-real.spec.ts",
+        "assistant-research.spec.ts",
+    ],
     "assistant-settings": ["agent-platform.spec.ts", "assistant-research.spec.ts"],
     "agent-workbench": [
         "bookshelf-rules-rsi.spec.ts",

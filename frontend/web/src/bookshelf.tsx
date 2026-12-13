@@ -257,7 +257,87 @@ export function readingBookId() {
   return /^\/books\/([a-zA-Z0-9_-]+)\/read\/?$/.exec(window.location.pathname)?.[1];
 }
 
+import type { AssistantContext } from './agent-api';
+function AskBook({ book, onAsk }: { book: Book; onAsk: (context: AssistantContext) => void }) {
+  const { t } = useTranslation();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
+  const [notes, setNotes] = useState<{ id: string; selected_text: string; note?: string }[]>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setError('');
+    void api<{ items: NonNullable<typeof notes> }>('/books/' + book.id + '/annotations', {
+      signal: controller.signal,
+    })
+      .then((value) => setNotes(value.items))
+      .catch((reason) => {
+        if (!controller.signal.aborted) setError(reason.message);
+      });
+    return () => controller.abort();
+  }, [book.id, open]);
+  return (
+    <>
+      {book.has_ebook && (
+        <button
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open);
+            setSelected([]);
+          }}
+        >
+          {t('companion.choose')}
+        </button>
+      )}
+      {open && (
+        <div className="book-note-picker">
+          {error ? (
+            <span role="alert">{error}</span>
+          ) : !notes ? (
+            <span role="status">{t('common.loading')}</span>
+          ) : !notes.length ? (
+            t('companion.notes', { n: 0 })
+          ) : (
+            notes.map((note) => (
+              <label key={note.id}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(note.id)}
+                  onChange={(e) =>
+                    setSelected(
+                      e.target.checked
+                        ? [...selected, note.id]
+                        : selected.filter((id) => id !== note.id),
+                    )
+                  }
+                />
+                {note.note || note.selected_text}
+              </label>
+            ))
+          )}
+        </div>
+      )}
+      <button
+        onClick={() =>
+          onAsk({
+            kind: 'book',
+            title: book.title,
+            by: book.authors?.join(' / '),
+            notes: notes
+              ?.filter((n) => selected.includes(n.id))
+              .map((n) => n.note || n.selected_text),
+          })
+        }
+      >
+        {t('companion.ask')}
+        {!!selected.length && ' · ' + t('companion.notes', { n: selected.length })}
+      </button>
+    </>
+  );
+}
 export function Bookshelf({
+  onAsk,
   owner,
   canEdit,
   canManage,
@@ -281,6 +361,7 @@ export function Bookshelf({
   onFocusBookHandled?: () => void;
   onConnections: () => void;
   onNotice: (message: string) => void;
+  onAsk?: (context: AssistantContext) => void;
   onOpenDrafts?: () => void;
   onOpenBookIntake?: (libraryId?: string) => void;
 }) {
@@ -1720,6 +1801,7 @@ export function Bookshelf({
               {selectedMeta && <p className="book-detail-meta">{selectedMeta}</p>}
               <nav className="book-detail-actions" aria-label={t('bookshelf.title')}>
                 {listeningPrimary ? [listenAction, readAction] : [readAction, listenAction]}
+                {onAsk && <AskBook key={selected.id} book={selected} onAsk={onAsk} />}
                 {selected.has_ebook && (
                   <a
                     className="book-action-link"

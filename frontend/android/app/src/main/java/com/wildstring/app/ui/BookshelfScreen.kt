@@ -148,6 +148,7 @@ private enum class BookAction { Delete, Rescan, ClearProgress, Complete }
 
 @Composable
 internal fun BookshelfScreen(
+    onAsk: ((AssistantTopic) -> Unit)? = null,
     vm: MusicViewModel,
     suppressSystemBars: Boolean = false,
     onExpandBookPlayer: () -> Unit = {},
@@ -477,6 +478,7 @@ internal fun BookshelfScreen(
             if (book != null) {
                 key(book.id) {
                     BookDetailScreen(
+                        onAsk = onAsk,
                         vm = vm,
                         book = book,
                         allBooks = books.orEmpty(),
@@ -1094,6 +1096,7 @@ private fun BookshelfGridCard(
 
 @Composable
 private fun BookDetailScreen(
+    onAsk: ((AssistantTopic) -> Unit)?,
     vm: MusicViewModel,
     book: BookSummary,
     allBooks: List<BookSummary>,
@@ -1268,6 +1271,9 @@ private fun BookDetailScreen(
                 }
 
                 val isPad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
+                if (onAsk != null) TextButton({ onAsk(AssistantTopic(Topic.Book, book.title, authorsLine)) }) {
+                    Text(stringResource(R.string.ask_assistant))
+                }
                 val readLabel = when {
                     book.readingProgress?.completed == true -> R.string.books_read
                     book.readingProgress != null || book.resumeKind == "reading" -> R.string.books_continue_reading_action

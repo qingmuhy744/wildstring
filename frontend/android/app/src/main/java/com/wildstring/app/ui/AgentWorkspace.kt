@@ -755,6 +755,8 @@ internal fun catalogGapArtist(content: String): String? {
     unread: Int = 0,
     onPlayer: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
+    incoming: AssistantTopic? = null,
+    consumed: () -> Unit = {},
     openDraft: (String) -> Unit,
 ) {
     val links = LocalUriHandler.current
@@ -763,6 +765,13 @@ internal fun catalogGapArtist(content: String): String? {
     var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var connection by rememberSaveable { mutableStateOf<String?>(null) }
     var input by rememberSaveable { mutableStateOf("") }; var history by remember { mutableStateOf(false) }
     var selectedConversationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var topic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
+    LaunchedEffect(incoming) {
+        if (incoming != null) {
+            topic = incoming
+            consumed()
+        }
+    }
     var restoringConversation by remember { mutableStateOf(selectedConversationId != null) }
     val messagesScroll = rememberLazyListState()
     val historyScroll = rememberLazyListState()
@@ -830,7 +839,7 @@ internal fun catalogGapArtist(content: String): String? {
             items(conversations, key = { it.text("id") }) { item ->
                 ListItem(headlineContent = { Text(item.text("title"), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     colors = ListItemDefaults.colors(containerColor = if (conversation?.text("id") == item.text("id")) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.testTag("history-open-${item.text("id")}").semantics { selected = conversation?.text("id") == item.text("id") }.clickable(enabled = !action.busy) { history = false; scope.launch { action.run { selectConversation(vm.agent.request("conversations/${item.text("id")}")); connection = conversation?.text("connection_id")?.takeIf { it.isNotBlank() } } } },
+                    modifier = Modifier.testTag("history-open-${item.text("id")}").semantics { selected = conversation?.text("id") == item.text("id") }.clickable(enabled = !action.busy) { topic = null; history = false; scope.launch { action.run { selectConversation(vm.agent.request("conversations/${item.text("id")}")); connection = conversation?.text("connection_id")?.takeIf { it.isNotBlank() } } } },
                     trailingContent = { Box {
                         IconButton({ historyMenu = item.text("id") }, enabled = !action.busy, modifier = Modifier.testTag("history-actions-${item.text("id")}")) { Icon(Icons.Default.MoreVert, stringResource(R.string.agent_ws_conversation_actions, item.text("title"))) }
                         DropdownMenu(historyMenu == item.text("id"), { historyMenu = null }) {
@@ -887,7 +896,7 @@ internal fun catalogGapArtist(content: String): String? {
                             ::openHistory,
                             enabled = !action.busy,
                         ) { Icon(Icons.Default.History, stringResource(R.string.agent_ws_history)) }
-                        IconButton({ selectConversation(null); input = "" }, enabled = !action.busy) {
+                        IconButton({ topic = null; selectConversation(null); input = "" }, enabled = !action.busy) {
                             Icon(Icons.Default.Add, stringResource(R.string.agent_ws_new_chat))
                         }
                         onPlayer?.let { open ->
@@ -990,13 +999,13 @@ internal fun catalogGapArtist(content: String): String? {
                     }
 
                     fun sendMessage(text: String) {
-                        val content = text.trim()
-                        if (content.isEmpty() || action.busy || running) return
+                        if (text.isBlank() || action.busy || running) return
+                        val content = topic?.let { it.prefix(AppLanguage.string(it.kind.label)) + "\n\n" }.orEmpty() + text.trim()
                         gapArtist = null
                         activeGapData = null
                         gapError = null
                         scope.launch { action.run {
-                            var current = conversation ?: vm.agent.request("conversations", "POST", jsonBody("title" to summarizeConversationTitle(content), "connection_id" to connection)).also { selectConversation(it) }
+                            var current = conversation ?: vm.agent.request("conversations", "POST", jsonBody("title" to summarizeConversationTitle(text), "connection_id" to connection)).also { selectConversation(it) }
                             gapArtist = catalogGapArtist(content)
                             gapAttempt++
                             val id = current.text("id")
@@ -1005,6 +1014,7 @@ internal fun catalogGapArtist(content: String): String? {
                                 selectConversation(current)
                                 conversations = listOf(current) + conversations.filterNot { it.text("id") == id }
                                 input = ""
+                                topic = null
                                 action.message = null
                                 vm.agent.refreshInbox()
                             } catch (error: CancellationException) { throw error }
@@ -1025,7 +1035,7 @@ internal fun catalogGapArtist(content: String): String? {
                             TextButton({ showSummary = !showSummary }) { Text(stringResource(R.string.agent_ws_context_summary_collapsed)) }
                             if (showSummary) { Text(summary.text("summary"), style = MaterialTheme.typography.bodySmall); TextButton({ scope.launch { action.run { val id = conversation!!.text("id"); vm.agent.request("conversations/$id/summary", "DELETE"); selectConversation(vm.agent.request("conversations/$id")) } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_clear_summary)) } }
                         } }
-                        if (conversation == null) item {
+                        if (conversation == null && topic == null) item {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -1127,13 +1137,19 @@ internal fun catalogGapArtist(content: String): String? {
                                             }
                                         }
                                     }
+                                    val runs = conversation?.objects("runs").orEmpty()
+                                    val linked = runs.firstOrNull { it.text("id") == message.text("run_id") }
+                                        ?: runs.singleOrNull()?.takeIf { message.text("run_id").isBlank() && isLatestAssistant }
+                                    linked?.getAsJsonArray("draft_ids")?.forEach { draft ->
+                                        key(selectedConversationId, draft.asString) { ReplyDraft(vm, draft.asString, openDraft) }
+                                    }
                                     if (isLatestAssistant && !message.flag("partial") && !running) {
                                         val suggestions = remember(message.text("content")) { generateFollowUpSuggestions(message.text("content")) }
                                         if (suggestions.isNotEmpty()) {
                                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 suggestions.forEach { (label, prompt) ->
                                                     SuggestionChip(
-                                                        onClick = { sendMessage(prompt) },
+                                                        onClick = { input = prompt }, enabled = !action.busy && input.isEmpty(),
                                                         label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
                                                         shape = RoundedCornerShape(12.dp),
                                                         colors = SuggestionChipDefaults.suggestionChipColors(
@@ -1159,28 +1175,11 @@ internal fun catalogGapArtist(content: String): String? {
                         conversation?.objects("runs")?.forEach { run ->
                             val failed = run.text("error_code").isNotBlank() || run.text("status") in setOf("failed", "interrupted")
                             val fallback = run.text("status") == "local_fallback"
-                            val drafts = run.getAsJsonArray("draft_ids")
-                            if (!failed && !fallback && (drafts == null || drafts.size() == 0)) return@forEach
+                            if (!failed && !fallback) return@forEach
                             item(key = "run-${run.text("id")}") {
                                 if (fallback) Text(stringResource(R.string.agent_ws_local_search_fallback), style = MaterialTheme.typography.bodySmall)
                                 if (failed) Text(stringResource(R.string.agent_ws_run_failed_status, run.text("status"), run.text("error_code")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 if (failed) AgentTrace(run)
-                                drafts?.forEach { draft ->
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier.clickable { openDraft(draft.asString) },
-                                    ) {
-                                        Row(
-                                            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
-                                            Text(stringResource(R.string.agent_ws_draft_generated_banner), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                        }
-                                    }
-                                }
                             }
                         }
                         item {
@@ -1190,6 +1189,8 @@ internal fun catalogGapArtist(content: String): String? {
                     conversation?.objects("runs")?.firstOrNull { it.text("status") == "running" }?.let { run ->
                         Text(when (run.text("stage")) { "search" -> stringResource(R.string.agent_ws_stage_search); "tools" -> stringResource(R.string.agent_ws_stage_tools); "writing" -> stringResource(R.string.agent_ws_stage_writing); else -> stringResource(R.string.agent_ws_stage_analyzing) }, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    CompanionPrompts(topic, playback.current?.takeIf { playback.playing }, !action.busy && !running,
+                        input.isEmpty(), { topic = it }, { input = it })
                     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
                         TextField(
                             input,
@@ -1241,7 +1242,7 @@ internal fun catalogGapArtist(content: String): String? {
         Column { Text(stringResource(R.string.agent_ws_delete_conversation_confirm, item.text("title"))); ActionStatus(action) }
     }, confirmButton = { TextButton({ scope.launch { action.run {
         vm.agent.request("conversations/${item.text("id")}", "DELETE")
-        if (conversation?.text("id") == item.text("id")) selectConversation(null)
+        if (conversation?.text("id") == item.text("id")) { topic = null; selectConversation(null) }
         conversations = conversations.filterNot { it.text("id") == item.text("id") }; deleting = null
     } } }, enabled = !action.busy, destructive = true) { Text(stringResource(R.string.agent_ws_delete)) } }, dismissButton = { TextButton({ deleting = null }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_cancel)) } }) }
 }

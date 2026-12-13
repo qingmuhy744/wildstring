@@ -7,6 +7,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgentContractsTest {
+    @Test fun playlistCardsPreviewOnlyStructuredAdditions() {
+        fun ids(raw: String) = playlistPreviewIds(JsonParser.parseString(raw).asJsonObject)
+        assertEquals(listOf("a", "b"), ids("""{"track_ids":["a","b"]}"""))
+        assertEquals(listOf("c"), ids("""{"operation":"patch","add_track_ids":["c"],"remove_track_ids":["a"],"track_ids":["b"]}"""))
+        assertTrue(ids("""{"operation":"patch","remove_track_ids":["a"]}""").isEmpty())
+        assertTrue(ids("""{"name":"track_id = fake"}""").isEmpty())
+    }
+
+    @Test fun bookContextOnlyIncludesTheChosenCredit() {
+        assertEquals("书籍《潮汐》 · 林岸", AssistantTopic(Topic.Book, "潮汐", "林岸").prefix("书籍"))
+    }
+
     @Test fun optionalDraftResultAcceptsServerNullAndMissingFields() {
         assertNull(JsonParser.parseString("{}").asJsonObject.objectOrNull("result"))
         assertNull(JsonParser.parseString("{\"result\":null}").asJsonObject.objectOrNull("result"))

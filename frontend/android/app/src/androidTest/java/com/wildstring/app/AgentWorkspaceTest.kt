@@ -121,6 +121,10 @@ class AgentWorkspaceTest {
                 if (path.endsWith("/draft-one/accept")) { assertEquals(version.toLong(), body.number("version")); assertTrue(body.text("idempotency_key").isNotBlank()); status = "applied"; return@synchronized json(draft()).setBodyDelay(draftActionResponseDelayMs, TimeUnit.MILLISECONDS) }
                 if (path.endsWith("/draft-one/revert")) { assertEquals(version.toLong(), body.number("version")); status = "reverted"; version++; read = true; noticeDraftStatus = "reverted"; noticeDraftRevertible = false; return@synchronized json(draft()) }
                 if (path.endsWith("/draft-one")) return@synchronized json(draft())
+                if (path.endsWith("/stream")) {
+                    val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
+                    return@synchronized MockResponse().setHeader("Content-Type", "audio/mpeg").setBody(okio.Buffer().write(audio))
+                }
                 if (path.endsWith("/song-a") || path.endsWith("/song-b")) return@synchronized json("""{"id":"${path.substringAfterLast('/')}","title":"${if (path.endsWith("song-a")) "合成歌曲甲" else "合成歌曲乙"}","artists":["合成艺人"],"duration_ms":12000,"format":"mp3"}""")
                 if (path == "/api/v1/agent/tasks" && request.method == "POST") return@synchronized json("""{"id":"task-one","status":"queued"}""")
                 if (path == "/api/v1/agent/tasks") return@synchronized json("""{"items":$tasks,"total":${JsonParser.parseString(tasks).asJsonArray.size()},"limit":100,"offset":0}""")
@@ -357,6 +361,32 @@ class AgentWorkspaceTest {
             compose.runOnIdle { vm.repository.session.invalidate() }
         } }
     }
+    @Test fun currentTrackRequiresExplicitSelectionAndPromptsProtectInput() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            compose.runOnIdle {
+                vm.settings.appearance("light")
+                vm.play(listOf(Track("song-a", "合成歌曲甲", listOf("合成艺人"), null, 120000)), 0)
+            }
+            compose.onNodeWithTag("nav-assistant").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("assistant-current") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            capture("current-light.png")
+            compose.runOnIdle { vm.settings.appearance("dark") }
+            capture("current-dark.png", dark = true)
+            compose.onNodeWithTag("assistant-current").performClick()
+            capture("context-dark.png", dark = true)
+            compose.runOnIdle { vm.settings.appearance("light") }
+            compose.onNodeWithTag("appearance-light").assertExists()
+            capture("context-light.png")
+            compose.onNodeWithText("介绍这首歌的风格").performClick()
+            compose.onNodeWithTag("agent-chat-input").assertTextContains("介绍这首歌的风格")
+            compose.onNodeWithText("推荐相似作品").assertIsNotEnabled()
+            compose.onNodeWithTag("assistant-context").performClick()
+            compose.onNodeWithTag("assistant-context").assertDoesNotExist()
+            assertFalse(fixture.requests.any { it.first.endsWith("/messages") })
+        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
     @Test fun gapLookupUsesOnlyNamedArtistsAndOffersRetry() {
         val vm = vm()
         Fixture().use { fixture -> try {
@@ -419,12 +449,14 @@ class AgentWorkspaceTest {
             compose.onNodeWithTag("agent-chat-send").assertIsEnabled().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("已整理为草案，请查看后确认。").fetchSemanticsNodes().isNotEmpty() }
             compose.activityRule.scenario.onActivity { activity -> androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView).hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("合成歌曲甲").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("查看草案详情").performScrollTo()
             capture("agent-chat-phone.png")
             compose.runOnIdle { vm.settings.appearance("dark") }
             compose.onNodeWithTag("appearance-dark").assertExists()
             capture("agent-chat-dark-phone.png", dark = true)
             compose.runOnIdle { vm.settings.appearance("system") }
-            compose.onNodeWithText("已生成歌单/整理草案 · 点击查看并一键应用").performScrollTo().performClick()
+            compose.onNodeWithText("查看草案详情").performScrollTo().performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText("久未听的收藏").fetchSemanticsNodes().isNotEmpty() }
             compose.waitUntil(15_000) { compose.onAllNodesWithText("1. 合成歌曲甲").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("原歌单 → 重新听见").assertExists()

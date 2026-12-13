@@ -1,0 +1,187 @@
+import { expect, type Page } from '@playwright/test';
+import { test, login, section } from './helpers';
+import { evidence } from './alpha20-evidence';
+
+async function chat(page: Page, ids: string[]) {
+  const sent: string[] = [];
+  const chat = { id: 'companion', title: '夜行', messages: [], runs: [] };
+  await page.route('**/api/v1/agent/conversations', (r) => r.fulfill({ json: chat }));
+  await page.route('**/api/v1/agent/conversations/companion', (r) => r.fulfill({ json: chat }));
+  await page.route('**/api/v1/agent/conversations/companion/messages', (r) => {
+    sent.push(r.request().postDataJSON().content);
+    return r.fulfill({
+      json: {
+        ...chat,
+        messages: [
+          {
+            id: 'reply',
+            role: 'assistant',
+            run_id: 'run',
+            content: ids.length ? '为你整理了这份歌单。' : 'track_ids: ["fake-song"]',
+            created_at: new Date().toISOString(),
+          },
+        ],
+        runs: [{ id: 'run', status: 'succeeded', draft_ids: ids, tool_calls: [] }],
+      },
+    });
+  });
+  return sent;
+}
+const input = (page: Page) => page.getByRole('textbox', { name: '给助手的消息' });
+for (const patch of [false, true])
+  test(
+    patch ? '增量只试听新增，失权不阻断，冲突后重读' : '新建歌单可折叠、播放、接队和保存',
+    async ({ page }) => {
+      await login(page);
+      const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items;
+      const ids = Array.from({ length: 6 }, (_, i) => tracks[i % tracks.length].id);
+      const draft = {
+        id: 'mix',
+        kind: 'playlist',
+        status: 'pending',
+        title: '沿着海岸听到天亮',
+        version: 4,
+        preview_digest: 'checked',
+        before: { name: '夜行' },
+        payload: patch
+          ? {
+              operation: 'patch',
+              playlist_id: 'night',
+              add_track_ids: [ids[0], 'denied', ids[1]],
+              remove_track_ids: ['old'],
+            }
+          : { track_ids: ids, name: '海岸' },
+        evidence: [{ source: '曲库', summary: '最近收藏的作品' }],
+      };
+      const writes: Record<string, unknown>[] = [];
+      await chat(page, ['mix']);
+      await page.route('**/api/v1/agent/drafts/mix', (r) => r.fulfill({ json: draft }));
+      await page.route('**/api/v1/tracks/denied', (r) =>
+        r.fulfill({ status: 403, json: { detail: 'permission_required' } }),
+      );
+      await page.route('**/api/v1/agent/drafts/mix/accept', (r) => {
+        writes.push(r.request().postDataJSON());
+        if (patch && writes.length === 1)
+          return r.fulfill({ status: 409, json: { detail: 'draft_version_conflict' } });
+        return r.fulfill({
+          json: { ...draft, status: 'applied', result: { playlist_id: 'night' } },
+        });
+      });
+      await section(page, '助手');
+      await input(page).fill('整理一份歌单');
+      await input(page).press('Control+Enter');
+      const card = page.locator('.reply-draft');
+      const button = (name: string) => card.getByRole('button', { name, exact: true });
+      await expect(button(patch ? '试听新增' : '播放全部')).toBeVisible();
+      if (patch) {
+        await expect(card).toContainText('+3 首加入 / -1 首移除');
+        await expect(card).toContainText('无权访问或不可用');
+        await expect(card.locator('.reply-track')).toHaveCount(3);
+      } else {
+        await expect(card.locator('.reply-track')).toHaveCount(5);
+        await button('查看其余 1 首').click();
+        await expect(card.locator('.reply-track')).toHaveCount(6);
+        await button('收起').click();
+      }
+      await evidence(page, patch ? 'playlist-patch' : 'playlist-full');
+      await button(patch ? '试听新增' : '播放全部').click();
+      await button('接到队尾').click();
+      await expect(page.getByText('已接到队尾', { exact: true }).first()).toBeVisible();
+      await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+      await expect(page.locator('.queue-panel li')).toHaveCount(patch ? 4 : 12);
+      await page.keyboard.press('Escape');
+      const save = button(patch ? '接受更改' : '保存为歌单');
+      await save.click();
+      if (patch) {
+        await expect(card.getByRole('alert')).toContainText('版本已变化');
+        await button('重新加载').click();
+        await save.click();
+      }
+      await expect(card).toContainText('已保存');
+      expect(writes.at(-1)).toMatchObject({
+        version: 4,
+        preview_digest: 'checked',
+        idempotency_key: expect.any(String),
+      });
+    },
+  );
+
+test('歌曲上下文只填空输入，移除后纯文本不产生播放动作', async ({ page }) => {
+  await login(page);
+  const sent = await chat(page, []);
+  await section(page, '全部歌曲');
+  await page
+    .getByRole('button', { name: /^歌曲操作 / })
+    .first()
+    .click();
+  await page.getByRole('button', { name: '问 AI 助手' }).click();
+  await expect(page.getByRole('button', { name: '移除上下文' })).toBeVisible();
+  await evidence(page, 'music-context');
+  await page.getByText('推荐相似曲目', { exact: true }).click();
+  await expect(input(page)).toHaveValue('推荐相似曲目');
+  await expect(page.getByText('介绍这首歌的风格', { exact: true })).toBeDisabled();
+  expect(sent).toHaveLength(0);
+  await page.getByRole('button', { name: '移除上下文' }).click();
+  await input(page).press('Control+Enter');
+  await expect(page.locator('article.assistant')).toContainText('fake-song');
+  expect(sent).toEqual(['推荐相似曲目']);
+  await expect(page.locator('article.assistant button')).toHaveCount(0);
+});
+test('书籍仅发送主动选择的批注，不附正文或未选批注', async ({ page }) => {
+  await login(page);
+  const sent = await chat(page, []);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const { id: library_id } = await (
+    await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: '阅读测试' + Date.now() },
+    })
+  ).json();
+  try {
+    const { id } = await (
+      await page.request.post('/api/v1/books/upload', {
+        headers,
+        multipart: {
+          library_id,
+          file: {
+            name: '海边来信.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from('第一章\n秘密正文。'),
+          },
+        },
+      })
+    ).json();
+    await page.route('**/api/v1/books/' + id + '/annotations', (r) =>
+      r.fulfill({
+        json: {
+          items: [
+            { id: 'one', note: '潮声与归途', selected_text: '未选择的原文' },
+            { id: 'two', note: '私密批注' },
+          ],
+        },
+      }),
+    );
+    await section(page, '书架');
+    await page.getByLabel('书库', { exact: true }).selectOption(library_id);
+    await page
+      .locator('.bookshelf-grid')
+      .getByRole('button', { name: /海边来信/ })
+      .click();
+    await page.getByText('选择批注', { exact: true }).click();
+    await page.getByLabel('潮声与归途').check();
+    await page.getByRole('button', { name: /问 AI 助手/ }).click();
+    await expect(
+      page.getByRole('button', { name: '移除上下文' }).filter({ hasText: '海边来信' }),
+    ).toContainText('已选 1 条批注');
+    await evidence(page, 'book-context');
+    await page.getByText('整理选中批注', { exact: true }).click();
+    expect(sent).toHaveLength(0);
+    await input(page).press('Control+Enter');
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]).toContain('潮声与归途');
+    expect(sent[0]).not.toMatch(/秘密正文|私密批注|未选择的原文/);
+    await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
+  } finally {
+    await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
+  }
+});

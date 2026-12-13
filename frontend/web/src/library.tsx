@@ -1,3 +1,4 @@
+import type { AssistantContext } from './agent-api';
 import { PlaylistReorder } from './playlist-reorder';
 import { CommandSearch } from './command-search';
 import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
@@ -1030,6 +1031,11 @@ export function Library({
     clearQuery();
     setTrackFilters({});
   }
+  const [context, setContext] = useState<AssistantContext>();
+  function ask(context: AssistantContext) {
+    switchView('assistant');
+    setContext(context);
+  }
   function switchView(target: View, resetHistory = true) {
     if (target === 'notifications') {
       setNotificationsOpen(true);
@@ -1060,6 +1066,7 @@ export function Library({
     setManageOpen(false);
     if (resetHistory) setNavigation([]);
     window.scrollTo(0, 0);
+    setContext(undefined);
     setView(target);
     setAlbumLoading(false);
     setAlbum(null);
@@ -1383,6 +1390,8 @@ export function Library({
     onCreate: (track) => setEditor({ initial: null, track }),
     onEdit: canManage ? setEditingTrack : undefined,
     onFileInfo: setViewingFileTrack,
+    onAsk: (track) =>
+      ask({ kind: 'track', title: track.title, id: track.id, by: track.artists.join(' / ') }),
     onTrackInfo: setViewingTrackInfo,
     onRefresh: canImport
       ? (track) => setMetadataRefresh({ scope: 'track', id: track.id, label: track.title })
@@ -1862,6 +1871,7 @@ export function Library({
           >
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
+                onAsk={ask}
                 onOpenDrafts={() => openOrganize('drafts', {}, 'pending')}
                 key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
                 initialLibraryId={bookLibraryTarget?.id}
@@ -1913,6 +1923,19 @@ export function Library({
             )}
             {view === 'assistant' && (
               <Assistant
+                initialContext={context}
+                play={(tracks) => player.start(tracks, 0)}
+                append={(tracks) =>
+                  setNotice(
+                    player.addToQueue(tracks) ? t('companion.queued') : t('trackActions.queueFull'),
+                  )
+                }
+                next={playNext}
+                onApplied={() => {
+                  refreshLibrary();
+                  setCollectionRevision((v) => v + 1);
+                  void inbox.refresh();
+                }}
                 onDraft={(id) => openAgentItem('drafts', id)}
                 onConnections={openModelConnections}
               />
@@ -2127,6 +2150,28 @@ export function Library({
                             : activePlaylist
                               ? t('library.playPlaylist')
                               : t('library.playAll')}
+                  </button>
+                )}
+                {(album || activePlaylist) && (
+                  <button
+                    onClick={() =>
+                      ask(
+                        album
+                          ? {
+                              kind: 'album',
+                              title: album.title,
+                              id: album.id,
+                              by: album.artists.join(' / '),
+                            }
+                          : {
+                              kind: 'playlist',
+                              id: activePlaylist!.id,
+                              title: activePlaylist!.name,
+                            },
+                      )
+                    }
+                  >
+                    {t('companion.ask')}
                   </button>
                 )}
                 {kind === 'tracks' && (
