@@ -665,6 +665,71 @@ class CastEngineTest {
     }
 
     @Test
+    fun inconclusiveReadinessStillSeeksWithinCommandBudget() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.transportProbe = "TRANSITIONING"
+            val slow = renderer.play("slow", positionMs = 8_000L)
+            assertNull(slow.error)
+            assertEquals(8_000L, slow.positionMs)
+            assertEquals(2_650L, renderer.clockMs)
+            renderer.transportProbe = "UNKNOWN"
+            val unknown = renderer.play("unknown", positionMs = 9_000L)
+            assertNull(unknown.error)
+            assertEquals(2_800L, renderer.clockMs)
+            assertEquals(listOf("0:00:08", "0:00:09"), renderer.seekTargets.toList())
+        }
+    }
+
+    @Test
+    fun ignoredSeekAfterSlowStartGetsItsOwnReadinessWindow() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.transitions = 16 // PLAYING at 2,400ms, verification after the first window.
+            renderer.ignoredSeeks = 1
+            val result = renderer.play("slow", positionMs = 13_000L)
+            assertNull(result.error)
+            assertEquals(13_000L, result.positionMs)
+            assertEquals(listOf("0:00:13", "0:00:13"), renderer.seekTargets.toList())
+            assertEquals(18, renderer.actions.count { it == "GetTransportInfo" })
+            assertEquals(2_850L, renderer.clockMs)
+        }
+    }
+
+    @Test
+    fun interruptedFirstAttemptRetriesWhileTheCommandHasTimeLeft() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.ignoredSeeks = 1
+            renderer.interruptNextWait = true
+            val result = renderer.play("music", positionMs = 12_000L)
+            assertNull(result.error)
+            assertEquals(12_000L, result.positionMs)
+            assertEquals(listOf("0:00:12", "0:00:12"), renderer.seekTargets.toList())
+        }
+    }
+
+    @Test
+    fun bareResumeWithUnknownTransportOnlySeeksOnConfirmedReset() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.play("music")
+            renderer.elapsed = "0:00:21"
+            renderer.controller.pause(renderer.device)
+            renderer.transportProbe = "UNKNOWN"
+            renderer.elapsed = "NOT_IMPLEMENTED"
+            val unknown = renderer.controller.resume(renderer.device)
+            assertNull(unknown.error)
+            assertEquals(21_000L, unknown.positionMs)
+            assertTrue(renderer.seekTargets.isEmpty())
+            renderer.controller.pause(renderer.device)
+            renderer.elapsed = "0:00:00"
+            assertNull(renderer.controller.resume(renderer.device).error)
+            assertEquals("0:00:21", renderer.seekTargets.single())
+        }
+    }
+
+    @Test
     fun stopSupersedesReadinessPollBeforeSeek() = runBlocking(Dispatchers.IO) {
         DelayedRenderer().use { renderer ->
             renderer.delayAction = "GetTransportInfo"
@@ -911,26 +976,27 @@ class CastEngineTest {
             assertEquals("stopped", ended.state)
             assertEquals("ended", ended.stopReason)
             assertEquals(1_800_000L, ended.positionMs)
+        }
+    }
 
-            // DirectDlnaController next/previous reject stepping directly into a podcast item.
-            val music = Track("music_m", "Music M", emptyList(), null, 180_000L)
-            val podcast = Track("podcast_ep_two", "Pod B", emptyList(), null, 1_800_000L)
-            renderer.transportState = "PLAYING"
-            renderer.elapsed = "0:00:05"
-            renderer.controller.playQueue(renderer.device, listOf(music, podcast), startIndex = 0) { _, _ ->
-                ProxySource.LocalFile(File.createTempFile("dlna-guard", ".mp3").apply { deleteOnExit() }, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
+    @Test
+    fun nextAndPreviousRequireExplicitPlayOnBothSidesOfClientManagedItems() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            val music = Track("music", "Music", emptyList(), null, 30_000L)
+            for (id in listOf("podcast_ep_one", "book_ch_single_file_0")) {
+                val managed = music.copy(id = id)
+                assertNull(managed.bookClip)
+                for (tracks in listOf(listOf(music, managed), listOf(managed, music))) {
+                    renderer.playTracks(tracks, 0L)
+                    val next = runCatching { renderer.controller.next(renderer.device) }.exceptionOrNull()
+                    assertEquals("Audiobooks and podcasts require explicit play_queue", next?.message)
+                    renderer.playTracks(tracks, 0L, startIndex = 1)
+                    val previous = runCatching { renderer.controller.previous(renderer.device) }.exceptionOrNull()
+                    assertEquals("Audiobooks and podcasts require explicit play_queue", previous?.message)
+                }
             }
-            assertEquals(
-                "Podcast episodes require explicit play_queue",
-                runCatching { renderer.controller.next(renderer.device) }.exceptionOrNull()?.message,
-            )
-            renderer.controller.playQueue(renderer.device, listOf(podcast, music), startIndex = 1) { _, _ ->
-                ProxySource.LocalFile(File.createTempFile("dlna-guard-prev", ".mp3").apply { deleteOnExit() }, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
-            }
-            assertEquals(
-                "Podcast episodes require explicit play_queue",
-                runCatching { renderer.controller.previous(renderer.device) }.exceptionOrNull()?.message,
-            )
+            assertTrue(renderer.nextUrls.isEmpty())
+            assertEquals(8, renderer.currentUrls.size)
         }
     }
 
@@ -949,10 +1015,22 @@ class CastEngineTest {
         @Volatile var elapsed = "0:00:02"
         @Volatile var transportState = "STOPPED"
         @Volatile var trackUri = ""
-        val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
+        var clockMs = 0L
+        var interruptNextWait = false
+        val controller = DirectDlnaController(
+            UpnpSoapClient(client), proxy, nowMs = { clockMs },
+            waitMs = {
+                clockMs += it
+                if (interruptNextWait) {
+                    interruptNextWait = false
+                    throw java.io.InterruptedIOException()
+                }
+            },
+        ) { "127.0.0.1" }
         @Volatile var failPlay = false
         @Volatile var seekSucceeds = false
         @Volatile var transitions = 0
+        @Volatile var transportProbe: String? = null
         @Volatile var rejectedSeeks = 0
         @Volatile var ignoredSeeks = 0
         val seekTargets = CopyOnWriteArrayList<String>()
@@ -976,8 +1054,8 @@ class CastEngineTest {
         suspend fun play(vararg ids: String, positionMs: Long = 0L, durationMs: Long = 30_000L) =
             playTracks(ids.map { Track(it, it, emptyList(), null, durationMs) }, positionMs)
 
-        suspend fun playTracks(tracks: List<Track>, positionMs: Long) = controller.playQueue(
-            device, tracks, startIndex = 0, positionMs = positionMs,
+        suspend fun playTracks(tracks: List<Track>, positionMs: Long, startIndex: Int = 0) = controller.playQueue(
+            device, tracks, startIndex = startIndex, positionMs = positionMs,
         ) { track, _ ->
             staged.add(track.id)
             ProxySource.LocalFile(file, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))
@@ -1032,7 +1110,7 @@ class CastEngineTest {
                     val state = if (transitions > 0) {
                         transitions--
                         "TRANSITIONING"
-                    } else transportState
+                    } else transportProbe ?: transportState
                     "<CurrentTransportState>$state</CurrentTransportState>"
                 }
                 "GetPositionInfo" -> "<Track>1</Track><RelTime>$elapsed</RelTime><TrackURI>$trackUri</TrackURI>"

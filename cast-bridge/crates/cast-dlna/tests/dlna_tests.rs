@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::{Arc, Mutex};
 
@@ -36,7 +36,7 @@ struct MockRendererState {
     reject_play_once: bool,
     reject_seeks: usize,
     ignore_seeks: usize,
-    transitioning_polls: usize,
+    ready_probes: VecDeque<(u64, &'static str)>,
     transport_state: String,
     track_duration: Option<String>,
     current_uri: String,
@@ -145,8 +145,24 @@ async fn mock_soap(
         resume.notified().await;
     }
 
+    let probe = {
+        let mut guard = state.lock().unwrap();
+        guard.calls.push((action.clone(), body.clone()));
+        if action == "GetTransportInfo" && guard.transport_state == "PLAYING" {
+            guard.ready_probes.pop_front()
+        } else {
+            None
+        }
+    };
+    if let Some((delay, response)) = probe.filter(|(delay, _)| *delay > 0) {
+        tokio::time::pause();
+        tokio::time::advance(tokio::time::Duration::from_millis(delay)).await;
+        tokio::time::resume();
+        if response == "TIMEOUT" {
+            return std::future::pending().await;
+        }
+    }
     let mut guard = state.lock().unwrap();
-    guard.calls.push((action.clone(), body.clone()));
 
     let (svc, inner) = match action.as_str() {
         "GetProtocolInfo" => (
@@ -215,11 +231,10 @@ async fn mock_soap(
             ("urn:schemas-upnp-org:service:AVTransport:1", String::new())
         }
         "GetTransportInfo" => {
-            let state = if guard.transport_state == "PLAYING" && guard.transitioning_polls > 0 {
-                guard.transitioning_polls -= 1;
-                "TRANSITIONING"
-            } else {
-                &guard.transport_state
+            let state = match probe {
+                Some((_, "ERROR")) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                Some((_, state)) => state,
+                None => &guard.transport_state,
             };
             (
                 "urn:schemas-upnp-org:service:AVTransport:1",
@@ -1424,7 +1439,7 @@ async fn initial_seek_waits_for_playing_and_retries_rejected_or_ignored_seek_onc
         let speaker = Arc::new(Mutex::new(MockRendererState {
             reject_seeks,
             ignore_seeks,
-            transitioning_polls: 2,
+            ready_probes: [(0, "TRANSITIONING"); 2].into(),
             rel_time: "0:00:00".into(),
             ..Default::default()
         }));
@@ -1487,6 +1502,74 @@ async fn initial_seek_waits_for_playing_and_retries_rejected_or_ignored_seek_onc
 }
 
 #[tokio::test]
+async fn initial_seek_uses_independent_best_effort_ready_windows() {
+    // Leave less than one poll interval in each readiness window. The
+    // renderer can handle Seek even while it keeps reporting TRANSITIONING.
+    for (probes, ignore_seeks, reject_seeks) in [
+        (vec![(2_450, "TRANSITIONING")], 0, 0),
+        (vec![(2_450, "TRANSITIONING"), (950, "TRANSITIONING")], 1, 0),
+        (vec![(2_450, "TRANSITIONING"), (0, "PLAYING")], 0, 1),
+        (vec![(2_501, "TIMEOUT")], 0, 0),
+        (vec![(0, "UNKNOWN")], 0, 0),
+        (vec![(0, "ERROR")], 0, 0),
+    ] {
+        let speaker = Arc::new(Mutex::new(MockRendererState {
+            ready_probes: probes.into(),
+            ignore_seeks,
+            reject_seeks,
+            rel_time: "0:00:00".into(),
+            ..Default::default()
+        }));
+        let (controller, proxy, id, mock_task, up_task) =
+            setup_mock_controller(speaker.clone()).await;
+        let mut action = play_fixture_tracks(&["a"]);
+        if let CommandAction::PlayQueue { position_ms, .. } = &mut action {
+            *position_ms = Some(7_000);
+        }
+        let report = controller
+            .execute_command(ServerCommand {
+                command_id: 1,
+                device_id: id,
+                action,
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                report.as_slice(),
+                [NodeMessage::PlaybackStateUpdate {
+                    state: PlaybackState::Playing,
+                    position_ms: 7_000,
+                    error: None,
+                    ..
+                }]
+            ),
+            "{report:?}"
+        );
+        assert_eq!(proxy.active_sessions(), 1);
+        let state = speaker.lock().unwrap();
+        assert_eq!(state.rel_time, "0:00:07");
+        let actions: Vec<_> = state
+            .calls
+            .iter()
+            .map(|(act, _)| act.as_str())
+            .filter(|act| matches!(*act, "GetTransportInfo" | "Seek" | "GetPositionInfo"))
+            .collect();
+        let mut expected = vec![];
+        if ignore_seeks + reject_seeks > 0 {
+            expected.extend(["GetTransportInfo", "Seek"]);
+            if ignore_seeks > 0 {
+                expected.push("GetPositionInfo");
+            }
+        }
+        expected.extend(["GetTransportInfo", "Seek", "GetPositionInfo"]);
+        assert_eq!(actions, expected);
+        mock_task.abort();
+        up_task.abort();
+    }
+}
+
+#[tokio::test]
 async fn expired_or_superseded_start_never_seeks() {
     for superseded in [false, true] {
         let speaker = Arc::new(Mutex::new(MockRendererState::default()));
@@ -1498,7 +1581,7 @@ async fn expired_or_superseded_start_never_seeks() {
             speaker.lock().unwrap().stall =
                 Some(("GetTransportInfo", entered.clone(), release.clone()));
         } else {
-            speaker.lock().unwrap().timeout_action = Some(("GetTransportInfo", 2_501));
+            speaker.lock().unwrap().timeout_action = Some(("GetTransportInfo", 9_001));
         }
         let mut action = play_fixture_tracks(&["a"]);
         if let CommandAction::PlayQueue { position_ms, .. } = &mut action {
@@ -1556,6 +1639,7 @@ async fn resume_handles_play_rejection_timeout_and_lost_media() {
         "quick_stop",
         "probe_timeout",
         "position_timeout",
+        "unknown_position",
         "reset",
     ] {
         let speaker = Arc::new(Mutex::new(MockRendererState::default()));
@@ -1584,7 +1668,7 @@ async fn resume_handles_play_rejection_timeout_and_lost_media() {
             if scenario == "quick_stop" {
                 state.transport_state = "STOPPED".into();
                 state.rel_time = "0:00:00".into();
-                state.transitioning_polls = 2;
+                state.ready_probes = [(0, "TRANSITIONING"); 2].into();
             }
             if scenario == "probe_timeout" {
                 state.timeout_action = Some(("GetTransportInfo", 1_001));
@@ -1592,7 +1676,12 @@ async fn resume_handles_play_rejection_timeout_and_lost_media() {
             if scenario == "position_timeout" {
                 state.timeout_action = Some(("GetPositionInfo", 751));
             }
+            if scenario == "unknown_position" {
+                state.ready_probes.push_back((0, "ERROR"));
+                state.rel_time = "NOT_IMPLEMENTED".into();
+            }
             if scenario == "reset" {
+                state.ready_probes.push_back((0, "UNKNOWN"));
                 state.rel_time = "0:00:02".into();
                 state.ignore_seeks = 1;
             }
@@ -1625,7 +1714,7 @@ async fn resume_handles_play_rejection_timeout_and_lost_media() {
         ];
         match scenario {
             "stopped" => assert_eq!(actions, ["SetAVTransportURI", "Play"]),
-            "paused" => assert_eq!(
+            "paused" | "unknown_position" => assert_eq!(
                 actions,
                 [
                     "GetTransportInfo",

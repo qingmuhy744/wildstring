@@ -2,6 +2,7 @@ package com.wildstring.app
 
 import android.app.Application
 import android.os.Bundle
+import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -16,12 +17,18 @@ import com.wildstring.app.cast.CastCoordinator
 import com.wildstring.app.cast.DlnaDevice
 import com.wildstring.app.cast.ProxySource
 import com.wildstring.app.data.*
+import com.wildstring.app.playback.AudioCache
+import com.wildstring.app.playback.PlaybackHealth
+import com.wildstring.app.playback.PlaybackResolver
+import com.wildstring.app.playback.SleepTimer
 import com.wildstring.app.playback.CastSessionBinding
 import com.wildstring.app.playback.CastSessionPlayer
 import com.wildstring.app.playback.HeartBatch
 import com.wildstring.app.playback.heartBatch
 import com.wildstring.app.ui.BookMediaTransport
 import com.wildstring.app.ui.BookPlaybackController
+import com.wildstring.app.ui.MusicViewModel
+import com.wildstring.app.ui.QueueRow
 import com.wildstring.app.ui.refreshBookBar
 import com.wildstring.app.ui.restorePausedCastPosition
 import java.net.InetAddress
@@ -50,6 +57,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -610,6 +618,134 @@ class BookPlaybackSyncConflictTest {
             } finally {
                 cast.close()
                 scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun musicOutputsAndExternalTakeoversDetachTheBookWithoutLookingItUpAsMusic() = BookFixture().use { fixture ->
+        runBlocking {
+            val context = fixture.context
+            val repo = fixture.repository
+            val gson = networkGson()
+            val commands = CopyOnWriteArrayList<CastCommandRequest>()
+            val trackRequests = CopyOnWriteArrayList<String>()
+            val summary = BookSummary("book_1", "Book", null, listOf("Author"), "lib", false, true)
+            val chapter = BookAudioChapter(0, 0, 0, 60_000L, title = "Chapter")
+            val chapterId = summary.castChapter(chapter).id
+            val node = CastNode(id = "node", online = true)
+            val speaker = CastDevice("node:s", node.id, id = "s", capabilities = CastCapabilities(canSeek = true))
+            val other = speaker.copy(targetId = "node:b", id = "b")
+            val direct = DlnaDevice("uuid:d", "dlna:d", "Direct", "", "", "", "", "127.0.0.1",
+                fixture.server.port, fixture.server.url("/control").toString(), null, null)
+            fixture.server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl!!.encodedPath
+                    if ("/tracks/book_ch_" in path) trackRequests.add(path)
+                    return when {
+                        path.endsWith("/audiobook") -> json(gson.toJson(BookAudioManifest(chapters = listOf(chapter))))
+                        path.endsWith("/listening-progress") -> json(gson.toJson(BookCheckpoint(version = 1, position = 13_000L)))
+                        path.endsWith("/cast/commands") -> {
+                            commands.add(gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java))
+                            json("""{"ok":true}""")
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            org.robolectric.Shadows.shadowOf(context).declareComponentUnbindable(
+                android.content.ComponentName(context, com.wildstring.app.playback.PlaybackService::class.java),
+            )
+            val vm = withContext(Dispatchers.Main) {
+                MusicViewModel(repo, ApplicationModule.images(context, repo.client), repo.settings, CastSessionBinding(),
+                    PlaybackSharing(context, repo), PodcastProgress(context, repo), SleepTimer(),
+                    AudioCache(context, repo.session, repo.settings), PlaybackHealth(),
+                    PlaybackResolver(repo.session, repo.client, repo.cache, repo.downloads), context)
+            }
+            val book = vm.bookPlayback
+            val cast = vm.cast
+            val player = withContext(Dispatchers.Main) { ExoPlayer.Builder(context).build() }
+            try {
+                withTimeout(15_000L) {
+                    withContext(Dispatchers.Main) {
+                        ReflectionHelpers.setField(book, "transport", FakeBookMediaTransport())
+                        book.open(summary)
+                    }
+                    book.state.first { it.attached }
+                    suspend fun attach() {
+                        withContext(Dispatchers.Main) { book.selectOutput(ActiveCastTarget.Bridge(speaker)) }
+                        cast.state.first { !it.busy && it.bookTrack?.id == chapterId }
+                        withContext(Dispatchers.Main) { assertTrue(book.state.value.casting) }
+                    }
+                    suspend fun detached() {
+                        val state = book.state.first { !it.casting }
+                        assertFalse(state.playing)
+                        assertFalse(state.buffering)
+                        assertEquals(0, state.sleepMinutes)
+                    }
+
+                    attach()
+                    withContext(Dispatchers.Main) { vm.selectCastBridge(other).join() }
+                    detached()
+                    assertEquals("stop", commands.last().action)
+                    assertEquals(other.targetId, cast.state.value.activeTarget?.targetKey)
+                    assertNull(cast.state.value.bookTrack)
+
+                    // A remote chapter reported without a matching local queue must not trigger track(id).
+                    withContext(Dispatchers.Main) {
+                        val report = CastPlaybackState(node.id, other.id, other.targetId, "playing", chapterId, 13_000L)
+                        cast.applyBridgeSnapshot(CastSnapshot(listOf(node), listOf(other), mapOf(other.targetId to report)))
+                        vm.selectCastBridge(speaker).join()
+                    }
+                    assertEquals(speaker.targetId, cast.state.value.activeTarget?.targetKey)
+                    attach()
+                    withContext(Dispatchers.Main) { vm.selectCastDirect(direct).join() }
+                    detached()
+                    assertTrue(cast.state.value.activeTarget is ActiveCastTarget.LocalDlna)
+                    assertNull(cast.state.value.bookTrack)
+                    assertTrue(trackRequests.toString(), trackRequests.isEmpty())
+                    withContext(Dispatchers.Main) { cast.reset() }
+
+                    attach()
+                    withContext(Dispatchers.Main) { cast.selectLocal().join() }
+                    detached()
+                    attach()
+                    withContext(Dispatchers.Main) { cast.reset() }
+                    detached()
+
+                    val music = Track("music", "Music", listOf("Artist"), null, 90_000L)
+                    attach()
+                    withContext(Dispatchers.Main) { cast.selectQueueItem(listOf(music), 0) }
+                    cast.state.first { it.activeQueue?.tracks?.singleOrNull()?.id == music.id }
+                    detached()
+
+                    attach()
+                    withContext(Dispatchers.Main) {
+                        repo.rememberPlaybackTrack(music)
+                        ReflectionHelpers.setField(vm, "controller", player)
+                        ReflectionHelpers.setField(vm, "queueSnapshot", listOf(QueueRow("m", music.id, music.title, music.artist, 0)))
+                        vm.selectCastBridge(speaker).join()
+                    }
+                    detached()
+                    assertEquals(listOf(music.id), commands.last().trackIds)
+
+                    attach()
+                    withContext(Dispatchers.Main) { vm.toggle() }
+                    detached()
+                    cast.state.first { it.activeQueue?.tracks?.singleOrNull()?.id == music.id }
+                    assertEquals("play_queue", commands.last().action)
+                    assertEquals(listOf(music.id), commands.last().trackIds)
+                    assertTrue(trackRequests.toString(), trackRequests.isEmpty())
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    vm.viewModelScope.cancel()
+                    book.release()
+                    cast.close()
+                    player.release()
+                    vm.imageLoader.shutdown()
+                }
             }
         }
     }

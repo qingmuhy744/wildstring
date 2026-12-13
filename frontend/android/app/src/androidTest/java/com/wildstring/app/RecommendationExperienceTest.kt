@@ -636,6 +636,7 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("想去寻找的新声音").fetchSemanticsNodes().isNotEmpty() }
                 compose.onAllNodes(hasText(uiString(R.string.play), substring = false) and hasAnyAncestor(hasTestTag("external-item-outside"))).assertCountEquals(0)
                 compose.onNodeWithText("库外音乐 · 需自行获取后导入").assertExists()
+                compose.onNodeWithText(" · ${uiString(R.string.ext_music_cached_suffix)}", substring = true).assertIsDisplayed()
                 compose.onNodeWithTag("external-item-inside").assertDoesNotExist()
                 for (theme in listOf("light", "dark")) {
                     compose.runOnIdle { vm.settings.appearance(theme) }

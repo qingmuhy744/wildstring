@@ -288,6 +288,7 @@ internal class BookPlaybackController(
     private var endedBookEpoch = -1L
     private var listeningSync: BookSync? = null
     private var castJob: Job? = null
+    private var castAttachedToRemote = false
     private var castSleepEndMs = 0L
     private var lastCastSaveMs = 0L
     private var endedChapterId: String? = null
@@ -581,6 +582,7 @@ internal class BookPlaybackController(
 
         val owner = repository.session.storageScope()
         val profile = repository.session.cacheScope() ?: return
+        castAttachedToRemote = false
         val epoch = ++loadEpoch
         endedBookEpoch = -1L
         continueJob?.cancel()
@@ -675,6 +677,7 @@ internal class BookPlaybackController(
     fun selectOutput(target: ActiveCastTarget) {
         if (state.value.loading || state.value.activeChapter == null) return
         if (state.value.casting && cast?.state?.value?.activeTarget?.targetKey == target.targetKey) return
+        castAttachedToRemote = false
         if (!state.value.casting) {
             syncFromController()
             val autoplay = state.value.playing || transport.playWhenReady
@@ -692,6 +695,7 @@ internal class BookPlaybackController(
         val current = state.value
         val chapter = current.activeChapter ?: return
         val track = current.book?.castChapter(chapter) ?: return
+        castAttachedToRemote = false
         endedChapterId = null
         val canSeek = target !is ActiveCastTarget.Bridge || target.device.capabilities.canSeek
         mutableState.update { it.copy(casting = true, canSeek = canSeek, playing = autoplay, buffering = autoplay, error = null) }
@@ -702,15 +706,25 @@ internal class BookPlaybackController(
         val current = state.value
         if (!current.casting || remote.busy) return
         val target = remote.activeTarget
-        val canSeek = target !is ActiveCastTarget.Bridge || target.device.capabilities.canSeek
-        if (current.canSeek != canSeek) mutableState.update { it.copy(canSeek = canSeek) }
         val chapter = current.activeChapter ?: return
         val id = "book_ch_${current.book?.id}_${chapter.index}"
+        val remoteBook = remote.bookTrack
+        val activeId = remote.activeState?.trackId
+        // During a handoff the queue can be empty until the first play_queue acknowledgement.
+        if (target != null && remoteBook?.id == id) {
+            castAttachedToRemote = true
+        } else if (castAttachedToRemote ||
+            (target != null && remoteBook == null && activeId != null && !activeId.startsWith("book_ch_"))) {
+            leaveForMusic()
+            return
+        }
+        val canSeek = target !is ActiveCastTarget.Bridge || target.device.capabilities.canSeek
+        if (current.canSeek != canSeek) mutableState.update { it.copy(canSeek = canSeek) }
         if (remote.errorCode != null && remote.activeState?.trackId != id) {
             mutableState.update { it.copy(playing = false, buffering = false) }
             return
         }
-        val report = remote.activeState?.takeIf { it.trackId == id && remote.bookTrack?.id == id } ?: return
+        val report = remote.activeState?.takeIf { it.trackId == id && castAttachedToRemote } ?: return
         val position = report.positionMs.coerceIn(0L, chapter.resolvedDurationMs)
         val playing = report.state == "playing" || report.state == "buffering"
         val changed = mutablePositionMs.value != position || current.playing != playing
@@ -761,6 +775,7 @@ internal class BookPlaybackController(
         val coordinator = cast ?: return
         val current = state.value
         if (!current.casting) return
+        castAttachedToRemote = false
         val position = mutablePositionMs.value
         val epoch = loadEpoch
         saveCastPosition()
@@ -782,6 +797,7 @@ internal class BookPlaybackController(
     }
 
     fun leaveForMusic() {
+        castAttachedToRemote = false
         if (!state.value.casting) return pause()
         saveCastPosition()
         castSleepEndMs = 0L
@@ -1034,6 +1050,7 @@ internal class BookPlaybackController(
     }
 
     fun stopAndClose() {
+        castAttachedToRemote = false
         if (state.value.casting) {
             saveCastPosition()
             cast?.selectLocal()
