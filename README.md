@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.22](docs/releases/v0.9.0-alpha.22.md)** · 承接 [v0.9.0-alpha.21](docs/releases/v0.9.0-alpha.21.md)，完善播客与双载体书架的阅读／收听连续性体验：全端区分播客节目与待播来源并统一待播列表命名，Web 全屏播放器接入原生输出切换，Web 与 Android 播客文章按播放进度高亮当前时间码段落并提供按需「回到当前段落」；书架卡片展示双载体章节与时长进度及双入口，跨载体对齐区分章名、相近章与比例提示，阅读与听书跨章节／对齐跳转后支持一次性返回原位置，Web 补充同书名配对消歧与笔记错误／权限提示样式，Android Pad 支持固定阅读侧栏并完善 Phone 选区悬浮工具栏边距。仅通过 Pre-release 渠道分发，不影响稳定版更新。
+- **预发布 [v0.9.0-alpha.23](docs/releases/v0.9.0-alpha.23.md)** · 承接 [v0.9.0-alpha.22](docs/releases/v0.9.0-alpha.22.md)，修复小爱 S12 等 DLNA 渲染器暂停恢复从头起播，补齐后端、Rust Cast Bridge、Android 直连与 Web 全栈有声书投放（含多章 M4B 切片、隐藏章跳过、系列连播与进度同步），并全仓清理播客／有声书投放常驻说明与各页冗余提示文案、改为置淡控件与按需轻提示。仅通过 Pre-release 渠道分发，不影响稳定版更新。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
