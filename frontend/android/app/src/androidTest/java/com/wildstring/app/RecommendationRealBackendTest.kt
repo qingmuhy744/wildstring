@@ -18,8 +18,8 @@ class RecommendationRealBackendTest {
         val endpoint = InstrumentationRegistry.getArguments().getString("realBackend")
         assumeTrue("Disposable realBackend is required", endpoint != null)
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
-        compose.runOnIdle { vm.repository.session.invalidate(); vm.sharing.mode("off"); vm.connect(endpoint!!, "admin", "disposable-browser-test-password", true) }
-        compose.waitUntil(20_000) { vm.state.value.connected && !vm.state.value.connecting }
+        val login = compose.runOnIdle { vm.repository.session.invalidate(); vm.sharing.mode("off"); vm.connect(endpoint!!, "admin", "disposable-browser-test-password", true) }
+        compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.connecting }
         var original: RecommendationPreferences? = null
         try { runBlocking {
             val api = vm.repository.agentApi()

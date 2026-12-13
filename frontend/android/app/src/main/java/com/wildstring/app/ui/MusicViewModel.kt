@@ -183,8 +183,10 @@ class MusicViewModel @Inject constructor(
         repository.session.requestState(), repository.session.cacheScope())
 
     private var localOnlyPlaybackEpoch = 0L
+    // Queue edits bump localOnlyPlaybackEpoch before any lock; exclude cast.queueEditRevision so
+    // an in-flight enqueueTracks() finishing inside queueAdditionLock cannot invalidate a newer playCollection().
     private val localPlaybackEpoch: Long
-        get() = localOnlyPlaybackEpoch + cast.queueRevision + cast.queueEditRevision
+        get() = localOnlyPlaybackEpoch + cast.queueRevision
     private fun bumpLocalPlaybackEpoch(): Long {
         localOnlyPlaybackEpoch++
         cast.queueRevision++
