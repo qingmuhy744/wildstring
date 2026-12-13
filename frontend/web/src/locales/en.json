@@ -3342,7 +3342,7 @@
     "markRead": "Mark as Read",
     "markReadAria": "Mark as read {{title}}",
     "revertAll": "Revert these {{count}} drafts",
-    "revertAllConfirm": "Only these {{count}} drafts will be reverted in reverse order. Other drafts in this task (trace) will be left alone. Any conflict cancels the group.",
+    "revertAllConfirm": "Only these {{count}} drafts will be reverted in reverse order. Other drafts in this task will be left alone. Any conflict cancels the group.",
     "revertOne": "Revert",
     "revertedBatchNotice": "Reverted {{count}} changes and restored library state.",
     "revertedNotice": "Change reverted and library state restored.",

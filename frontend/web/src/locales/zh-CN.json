@@ -3342,7 +3342,7 @@
     "markRead": "标为已读",
     "markReadAria": "标为已读 {{title}}",
     "revertAll": "撤销本组 {{count}} 份",
-    "revertAllConfirm": "仅逆序撤销本组 {{count}} 份，不会撤销整个任务（trace）的其他草案。任一项有变化则整组取消。",
+    "revertAllConfirm": "仅逆序撤销本组 {{count}} 份，不会撤销整个任务中的其他草案。任一项有变化则整组取消。",
     "revertOne": "撤销",
     "revertedBatchNotice": "已整批撤销 {{count}} 项整理，曲库状态已恢复。",
     "revertedNotice": "已撤销此项整理，曲库状态已恢复。",

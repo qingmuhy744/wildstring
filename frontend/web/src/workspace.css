@@ -640,6 +640,9 @@
 .notification-group-list li + li {
   margin-top: 2px;
 }
+.notification-group-actions {
+  margin: 6px 0 8px;
+}
 .notification-confirm,
 .workspace-confirm {
   display: flex;

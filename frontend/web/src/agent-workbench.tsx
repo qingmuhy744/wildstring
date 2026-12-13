@@ -630,19 +630,6 @@ function DraftDetail({
             </>
           ) : (
             <>
-              {draft.kind !== 'book_rule' && draft.kind !== 'album_metadata' && (
-                <button
-                  disabled={
-                    busy ||
-                    !permitted ||
-                    bookCuration ||
-                    ['lyrics', 'lyrics_batch', 'cover', 'metadata_batch'].includes(draft.kind)
-                  }
-                  onClick={() => setEditing(true)}
-                >
-                  {t('agentWorkbench.editDraft')}
-                </button>
-              )}
               <button
                 className="primary"
                 disabled={
@@ -656,6 +643,19 @@ function DraftDetail({
                   ? t('agentWorkbench.applying')
                   : t(onDefer ? 'review.accept' : 'agentWorkbench.acceptAndApply')}
               </button>
+              {draft.kind !== 'book_rule' && draft.kind !== 'album_metadata' && (
+                <button
+                  disabled={
+                    busy ||
+                    !permitted ||
+                    bookCuration ||
+                    ['lyrics', 'lyrics_batch', 'cover', 'metadata_batch'].includes(draft.kind)
+                  }
+                  onClick={() => setEditing(true)}
+                >
+                  {t('agentWorkbench.editDraft')}
+                </button>
+              )}
               {onDefer && (
                 <button disabled={busy} onClick={onDefer}>
                   {t('review.skip')}
@@ -935,7 +935,7 @@ function TaskDrafts({
               >
                 {d.title}{' '}
                 {held.includes(d.id) ? (
-                  <span>{t('review.deferred')}</span>
+                  <span className="workspace-badge state-pending">{t('review.deferred')}</span>
                 ) : (
                   <StateBadge state={d.status} />
                 )}

@@ -4,7 +4,6 @@ package com.wildstring.app.ui
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -526,8 +525,8 @@ private fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    DraftWebActions(vm, draft)
                     AgentTrace(draft)
+                    DraftWebActions(vm, draft)
                 }
             },
             confirmButton = {
@@ -540,7 +539,7 @@ private fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
         AlertDialog(onDismissRequest = dismiss,
             title = { Text(draft.text("title")) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.metadata_review_on_web))
                     DraftWebActions(vm, draft)
                 }
@@ -686,8 +685,9 @@ private fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
                     Text(stringResource(R.string.agent_ws_draft_version_hint, draft.number("version")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     draft.objectOrNull("result")?.text("automatic_error")?.takeIf { it.isNotBlank() }?.let { Text(stringResource(R.string.agent_ws_automatic_apply_error, agentError(409, it, null)), color = MaterialTheme.colorScheme.error) }
                     if (draft.text("kind") in listOf("metadata_batch", "lyrics_batch", "intake")) Text(stringResource(R.string.agent_ws_batch_intake_web_hint), style = MaterialTheme.typography.bodySmall)
+                    AgentTrace(draft)
                     DraftWebActions(vm, draft)
-                    AgentTrace(draft); ActionStatus(action)
+                    ActionStatus(action)
                 }
             }, confirmButton = {
                 if (kind == "album_metadata" && !processed) {
@@ -1187,7 +1187,7 @@ internal fun catalogGapArtist(content: String): String? {
                                     if (isLatestAssistant && !message.flag("partial") && !running) {
                                         val suggestions = remember(message.text("content")) { generateFollowUpSuggestions(message.text("content")) }
                                         if (suggestions.isNotEmpty()) {
-                                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 suggestions.forEach { (label, prompt) ->
                                                     SuggestionChip(
                                                         onClick = { input = prompt }, enabled = !action.busy && input.isEmpty(),
