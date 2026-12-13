@@ -988,12 +988,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     if (albumId != null) key(albumId, state.selectedLibraryId) {
                                         AlbumDetailHeader(vm, albumId, state, rail, albumRefresh)
                                     }
-                                    if (albumId != null || state.collection == "playlists") {
-                                        TextButton({
-                                            askAssistant(AssistantTopic(if (albumId != null) Topic.Album else Topic.Playlist,
-                                                state.title, albumId ?: state.collectionId.orEmpty()))
-                                        }, modifier = Modifier.padding(horizontal = 12.dp)) { Text(stringResource(R.string.ask_assistant)) }
-                                    }
                                     if (state.tab == "mine" && state.collection == null && state.kind != "recent") {
                                         val openShortcut: (String) -> Unit = { route ->
                                             if (route == "recent") vm.recent() else feature = route
@@ -1081,7 +1075,17 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         order = { featurePlaylist = state.activePlaylist; feature = "order" },
                                         delete = { deletingPlaylist = state.activePlaylist },
                                         albumLyrics = null,
-                                        albumRefresh = null, clearMetadataFilter = vm::clearMetadataFilter)
+                                        albumRefresh = null,
+                                        ask = if (albumId != null || state.collection == "playlists") {
+                                            {
+                                                askAssistant(AssistantTopic(
+                                                    if (albumId != null) Topic.Album else Topic.Playlist,
+                                                    state.title,
+                                                    albumId ?: state.collectionId.orEmpty(),
+                                                ))
+                                            }
+                                        } else null,
+                                        clearMetadataFilter = vm::clearMetadataFilter)
                                 }
                             }
                             var manualRefresh by remember { mutableStateOf(false) }
@@ -1748,7 +1752,7 @@ private fun ArtistRoleChips(role: String, onRoleSelected: (String) -> Unit, modi
 @Composable
 internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) -> Unit, reverse: () -> Unit, multi: () -> Unit,
     download: () -> Unit, edit: () -> Unit, order: () -> Unit, delete: () -> Unit,
-    albumLyrics: (() -> Unit)? = null, albumRefresh: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}) {
+    albumLyrics: (() -> Unit)? = null, albumRefresh: (() -> Unit)? = null, ask: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}) {
     val filter = when {
         state.tagFilter != null -> stringResource(R.string.track_info_filter_tag, state.tagFilter)
         state.genreFilter != null -> stringResource(R.string.track_info_filter_genre, state.genreFilter)
@@ -1776,6 +1780,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
         val requiredWidth = maxOf(64.dp, textWidth(playLabel, MaterialTheme.typography.labelLarge) + 50.dp) +
             textWidth(countLabel, MaterialTheme.typography.labelMedium) + (if (showMore) 64.dp else 16.dp) +
+            (if (ask != null) 48.dp else 0.dp) +
             (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + 36.dp) else 0.dp)
         val stacked = maxWidth < requiredWidth
         val playback: @Composable RowScope.() -> Unit = {
@@ -1789,6 +1794,11 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         }
         val actions: @Composable RowScope.() -> Unit = {
             if (state.collection != "playlists") CatalogSortControls(state, sort, reverse, if (stacked) Modifier.weight(1f) else Modifier)
+            ask?.let { open ->
+                IconButton(open, Modifier.testTag("catalog-ask-assistant")) {
+                    Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
+                }
+            }
             if (showMore) Box {
                 IconButton({ more = true }, Modifier.testTag("catalog-more")) { Icon(Icons.Default.MoreVert, stringResource(R.string.list_actions)) }
                 DropdownMenu(more, { more = false }) {

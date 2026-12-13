@@ -483,6 +483,7 @@ class ContinuousCatalogTest {
                 val expected = (available / rowHeight).toInt().coerceAtMost(6)
                 assertTrue("Expected $expected full rows; actual=$fullyVisible", fullyVisible >= expected)
                 capture("compact-album-light.png")
+                compose.onNodeWithTag("catalog-ask-assistant").assertIsDisplayed()
                 compose.onNodeWithTag("catalog-global-more").assertDoesNotExist()
                 compose.onNodeWithTag("catalog-more").performClick()
                 compose.onNodeWithText(uiString(R.string.album_refresh)).assertDoesNotExist()
