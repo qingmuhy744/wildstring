@@ -6585,3 +6585,195 @@ test.describe('播客投放书签', () => {
     }
   });
 });
+
+async function setupTwoTrackMusicCast(page: Page, commands: CastCommandPayload[]) {
+  const { trigger, speaker, compact, state } = await openCastFixture(page);
+  await login(page);
+  const search = page.getByRole('searchbox', { name: '搜索曲库' });
+  const table = page.getByRole('table', { name: '歌曲列表' });
+  await search.fill('晴天测试曲');
+  await search.press('Enter');
+  await expect(table.getByRole('row')).toHaveCount(2);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await expect(compact).toContainText('晴天测试曲');
+  await search.fill('');
+  await search.press('Enter');
+  await expect(table.getByRole('row')).toHaveCount(3);
+  await page.getByRole('button', { name: '歌曲操作 夜晚测试曲' }).click();
+  await page.getByRole('button', { name: '将 夜晚测试曲 加入队列', exact: true }).click();
+
+  await trigger.click();
+  await speaker.click();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => commands[0]).toMatchObject({ action: 'play_queue', start_index: 0 });
+  const ids = commands[0].track_ids!;
+  expect(ids).toHaveLength(2);
+  const [m1Id, m2Id] = ids;
+
+  await sendCastState(page, {
+    ...state,
+    state: 'playing',
+    track_id: m1Id,
+    queue_index: 0,
+    duration_ms: 180000,
+    position_ms: 15000,
+  });
+  await expect(compact).toContainText('晴天测试曲');
+  await expect(compact.getByRole('slider', { name: '播放进度', exact: true })).toHaveAttribute(
+    'max',
+    '180',
+  );
+  return { compact, m1Id, m2Id };
+}
+
+test('R11 P1-01a 音乐队列裸 next 成功后在 SSE 延迟停留在 M1 时拦截跨曲 seek', async ({ page }) => {
+  const commands: CastCommandPayload[] = [];
+  let releaseNextAck!: () => void;
+  const gateNextAck = new Promise<void>((resolve) => {
+    releaseNextAck = resolve;
+  });
+  let nextCommands = 0;
+
+  await page.route('**/api/v1/cast/commands', async (route) => {
+    const command: CastCommandPayload = route.request().postDataJSON();
+    commands.push(command);
+    if (command.action === 'next' && ++nextCommands === 1) {
+      await gateNextAck;
+    }
+    await route.fulfill({ json: { ok: true, command_id: commands.length } }).catch(() => {});
+  });
+
+  try {
+    const { compact } = await setupTwoTrackMusicCast(page, commands);
+
+    await compact.getByRole('button', { name: '下一首', exact: true }).click();
+    await expect.poll(() => nextCommands).toBe(1);
+    expect(commands.map((c) => c.action)).toEqual(['play_queue', 'next']);
+
+    await compact.getByRole('slider', { name: '播放进度', exact: true }).fill('90');
+    await page.waitForTimeout(80);
+    expect(commands.some((c) => c.action === 'seek')).toBe(false);
+
+    const nextAckResp = page.waitForResponse((res) => {
+      if (!res.url().includes('/api/v1/cast/commands') || res.status() !== 200) return false;
+      const payload = res.request().postDataJSON() as CastCommandPayload | null;
+      return payload?.action === 'next';
+    });
+    releaseNextAck();
+    await nextAckResp;
+    await page.waitForTimeout(80);
+
+    expect(commands.some((c) => c.action === 'seek')).toBe(false);
+    expect(commands.map((c) => c.action)).toEqual(['play_queue', 'next']);
+
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    const queueRows = page.getByRole('complementary', { name: '播放队列' }).locator('li');
+    await expect(queueRows.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expect(queueRows.nth(1)).toContainText('夜晚测试曲');
+    await expect(queueRows.nth(0)).not.toHaveAttribute('aria-current', 'true');
+  } finally {
+    releaseNextAck();
+  }
+});
+
+test('R11 P1-01b 音乐队列 play_queue(M2) 成功后在 SSE 延迟停留在 M1 时拦截跨曲 seek', async ({
+  page,
+}) => {
+  const commands: CastCommandPayload[] = [];
+  let releaseM2Ack!: () => void;
+  const gateM2Ack = new Promise<void>((resolve) => {
+    releaseM2Ack = resolve;
+  });
+  let m2PlayCommands = 0;
+
+  await page.route('**/api/v1/cast/commands', async (route) => {
+    const command: CastCommandPayload = route.request().postDataJSON();
+    commands.push(command);
+    if (command.action === 'play_queue' && command.start_index === 1 && ++m2PlayCommands === 1) {
+      await gateM2Ack;
+    }
+    await route.fulfill({ json: { ok: true, command_id: commands.length } }).catch(() => {});
+  });
+
+  try {
+    const { compact, m1Id, m2Id } = await setupTwoTrackMusicCast(page, commands);
+
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    const queueRows = page.getByRole('complementary', { name: '播放队列' }).locator('li');
+    await expect(queueRows.nth(0)).toHaveAttribute('aria-current', 'true');
+    await queueRows.nth(1).getByRole('button').click();
+
+    await expect.poll(() => m2PlayCommands).toBe(1);
+    expect(commands[1]).toMatchObject({
+      action: 'play_queue',
+      track_ids: [m1Id, m2Id],
+      start_index: 1,
+      position_ms: 0,
+    });
+    await expect(compact).toContainText('晴天测试曲');
+
+    await compact.getByRole('slider', { name: '播放进度', exact: true }).fill('90');
+    await page.waitForTimeout(80);
+    expect(commands.some((c) => c.action === 'seek')).toBe(false);
+
+    const m2AckResp = page.waitForResponse((res) => {
+      if (!res.url().includes('/api/v1/cast/commands') || res.status() !== 200) return false;
+      const payload = res.request().postDataJSON() as CastCommandPayload | null;
+      return payload?.action === 'play_queue' && payload.start_index === 1;
+    });
+    releaseM2Ack();
+    await m2AckResp;
+
+    await expect(queueRows.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expect(queueRows.nth(1)).toContainText('夜晚测试曲');
+    await expect(queueRows.nth(0)).not.toHaveAttribute('aria-current', 'true');
+    await page.waitForTimeout(80);
+
+    expect(commands.some((c) => c.action === 'seek')).toBe(false);
+    expect(commands.map((c) => c.action)).toEqual(['play_queue', 'play_queue']);
+  } finally {
+    releaseM2Ack();
+  }
+});
+
+test('R11 P1-01c 音乐队列裸 next 返回 502 失败后仍向原曲 M1 下发 seek', async ({ page }) => {
+  const commands: CastCommandPayload[] = [];
+  let releaseNextFail!: () => void;
+  const gateNextFail = new Promise<void>((resolve) => {
+    releaseNextFail = resolve;
+  });
+  let nextCommands = 0;
+
+  await page.route('**/api/v1/cast/commands', async (route) => {
+    const command: CastCommandPayload = route.request().postDataJSON();
+    commands.push(command);
+    if (command.action === 'next' && ++nextCommands === 1) {
+      await gateNextFail;
+      await route.fulfill({ status: 502, json: { detail: 'cast_command_failed' } }).catch(() => {});
+      return;
+    }
+    await route.fulfill({ json: { ok: true, command_id: commands.length } }).catch(() => {});
+  });
+
+  try {
+    const { compact } = await setupTwoTrackMusicCast(page, commands);
+
+    await compact.getByRole('button', { name: '下一首', exact: true }).click();
+    await expect.poll(() => nextCommands).toBe(1);
+
+    await compact.getByRole('slider', { name: '播放进度', exact: true }).fill('90');
+    await page.waitForTimeout(80);
+    expect(commands.some((c) => c.action === 'seek')).toBe(false);
+
+    releaseNextFail();
+    await expect.poll(() => commands[2]).toMatchObject({ action: 'seek', position_ms: 90000 });
+    expect(commands.map((c) => c.action)).toEqual(['play_queue', 'next', 'seek']);
+
+    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    const queueRows = page.getByRole('complementary', { name: '播放队列' }).locator('li');
+    await expect(queueRows.nth(0)).toHaveAttribute('aria-current', 'true');
+    await expect(queueRows.nth(0)).toContainText('晴天测试曲');
+  } finally {
+    releaseNextFail();
+  }
+});

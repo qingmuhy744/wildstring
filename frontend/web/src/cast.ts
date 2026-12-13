@@ -309,6 +309,7 @@ export function useCast(userId: string, player: Player) {
   const inFlightMediaSwitches = useRef<Map<number, Promise<void>>>(new Map());
   const inFlightMediaSwitchResolvers = useRef<Map<number, () => void>>(new Map());
   const seekRequestSeq = useRef(0);
+  const mediaSwitchSettledSeq = useRef(0);
   const stateDeltas = useRef(
     new Map<
       string,
@@ -392,6 +393,7 @@ export function useCast(userId: string, player: Player) {
   }, []);
 
   const clearInFlightMediaSwitches = useCallback(() => {
+    mediaSwitchSettledSeq.current += 1;
     const resolvers = [...inFlightMediaSwitchResolvers.current.values()];
     for (const resolve of resolvers) resolve();
     inFlightMediaSwitches.current.clear();
@@ -889,6 +891,7 @@ export function useCast(userId: string, player: Player) {
           return false;
         }
         playerRef.current.settleDeviceDispatch(dispatchEpoch);
+        if (intent !== 'active_resume') mediaSwitchSettledSeq.current += 1;
 
         const stopDeletedPlayback = async (markCompensated?: () => void): Promise<boolean> => {
           if (
@@ -899,6 +902,7 @@ export function useCast(userId: string, player: Player) {
           }
           clearUncommittedSuccess(dispatchEpoch);
           markCompensated?.();
+          mediaSwitchSettledSeq.current += 1;
           if (pauseEpoch.current !== pauseBefore) {
             playerRef.current.leaveCastPodcast();
             episode.current = null;
@@ -962,6 +966,7 @@ export function useCast(userId: string, player: Player) {
                   clearUncommittedSuccess(dispatchEpoch);
                   live.markCompensated?.();
                   playerRef.current.claimDeviceDispatch();
+                  mediaSwitchSettledSeq.current += 1;
                   playerRef.current.leaveCastPodcast();
                   episode.current = null;
                   await dispatchFor({
@@ -1556,17 +1561,22 @@ export function useCast(userId: string, player: Player) {
       const device = activeDevice;
       const beforeEpisode = episode.current;
       const beforeReported = snapshotRef.current.states[targetId];
+      const beforeQueueIndex = queueRef.current?.index ?? null;
       const beforeQueueTrack = queueRef.current?.tracks[queueRef.current.index];
       const expectedTrackId =
-        beforeEpisode?.track.id ??
         beforeReported?.track_id ??
         beforeQueueTrack?.id ??
+        beforeEpisode?.track.id ??
         activeTrack?.id ??
         null;
-      const expectedSession = beforeEpisode?.session ?? null;
+      const beforeEpisodeMatches =
+        beforeEpisode !== null &&
+        (expectedTrackId === null || beforeEpisode.track.id === expectedTrackId);
+      const expectedSession = beforeEpisodeMatches ? beforeEpisode.session : null;
       const clamped = Math.max(0, seconds);
       const seekSeq = ++seekRequestSeq.current;
       const startDispatchEpoch = playerRef.current.currentDeviceDispatch();
+      const startSwitchSeq = mediaSwitchSettledSeq.current;
       const seekIntent = playerRef.current.cancelPodcastIntent();
 
       while (inFlightMediaSwitches.current.size > 0) {
@@ -1586,20 +1596,49 @@ export function useCast(userId: string, player: Player) {
         return;
       if (!playerRef.current.isPodcastIntentCurrent(seekIntent)) return;
       if (playerRef.current.hasNewerSettledDispatch(startDispatchEpoch)) return;
+      if (mediaSwitchSettledSeq.current !== startSwitchSeq) return;
 
       const afterEpisode = episode.current;
       const afterReported = snapshotRef.current.states[targetId];
       const afterQueueTrack = queueRef.current?.tracks[queueRef.current.index];
-      const currentTrackId =
-        afterEpisode?.track.id ?? afterReported?.track_id ?? afterQueueTrack?.id ?? null;
-      const switchedTrack =
-        expectedTrackId !== null && currentTrackId !== null && currentTrackId !== expectedTrackId;
+      const afterRecoveryTrackId = recoveryPlayback.current?.track_id ?? null;
+      const switchedReported =
+        expectedTrackId !== null &&
+        afterReported?.track_id != null &&
+        afterReported.track_id !== expectedTrackId;
+      const switchedQueueTrack =
+        expectedTrackId !== null &&
+        afterQueueTrack != null &&
+        afterQueueTrack.id !== expectedTrackId;
+      const switchedQueueIndex =
+        beforeQueueIndex !== null &&
+        queueRef.current !== null &&
+        queueRef.current.index !== beforeQueueIndex;
+      const switchedRecovery =
+        expectedTrackId !== null &&
+        afterRecoveryTrackId !== null &&
+        afterRecoveryTrackId !== expectedTrackId;
+      const switchedEpisode =
+        expectedTrackId !== null &&
+        afterEpisode !== null &&
+        afterEpisode !== beforeEpisode &&
+        afterEpisode.track.id !== expectedTrackId;
       const switchedSession = expectedSession !== null && afterEpisode?.session !== expectedSession;
       const startedNewEpisode =
         expectedSession === null &&
         afterEpisode !== null &&
+        afterEpisode !== beforeEpisode &&
         (expectedTrackId === null || afterEpisode.track.id !== expectedTrackId);
-      if (switchedTrack || switchedSession || startedNewEpisode) return;
+      if (
+        switchedReported ||
+        switchedQueueTrack ||
+        switchedQueueIndex ||
+        switchedRecovery ||
+        switchedEpisode ||
+        switchedSession ||
+        startedNewEpisode
+      )
+        return;
 
       const trackId = afterReported?.track_id ?? afterEpisode?.track.id ?? activeTrack?.id ?? null;
       const epId = episodeId(trackId ?? undefined);
@@ -1717,6 +1756,7 @@ export function useCast(userId: string, player: Player) {
           return;
         }
         playerRef.current.settleDeviceDispatch(dispatchEpoch);
+        mediaSwitchSettledSeq.current += 1;
         const finalizeStep = async (): Promise<boolean> => {
           if (
             activeTargetRef.current !== targetId ||
