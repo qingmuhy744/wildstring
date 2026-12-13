@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ReplyDraft, type DraftActions } from './assistant-playlist';
+import type { AssistantContext } from './agent-api';
 import { api } from './api';
 import type { AgentPage, AgentRun, Conversation } from './agent-api';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
@@ -21,13 +23,26 @@ import {
 } from './workspace-ui';
 
 export function Assistant({
-  onDraft,
+  initialContext,
   onConnections,
-}: {
-  onDraft: (id: string) => void;
+  ...actions
+}: DraftActions & {
+  initialContext?: AssistantContext;
   onConnections?: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const { onDraft } = actions;
+  const [context, setContext] = useState(initialContext);
+  const topic = context
+    ? [t('companion.' + context.kind) + '《' + context.title + '》', context.by]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+  const prompts = context?.notes?.length ? 'notes' : context?.kind;
+  const prefix = context
+    ? [context.id ? topic + ' · ' + context.id : topic, ...(context.notes ?? [])].join('\n') +
+      '\n\n'
+    : '';
   const sendMode = useAssistantSendMode();
   const sessions = useWorkspaceResource<AgentPage<Conversation>>('/agent/conversations?limit=100'),
     connections = useModelConnections();
@@ -243,7 +258,7 @@ export function Assistant({
       (retry ? !conversation : !content.trim() || (!!selected && !conversation))
     )
       return;
-    const text = content.trim(),
+    const text = prefix + content.trim(),
       epoch = ++sequence.current;
     setBusy(true);
     if (!retry) stickToBottom.current = true;
@@ -257,7 +272,7 @@ export function Assistant({
       if (!session) {
         session = await api<Conversation>('/agent/conversations', {
           method: 'POST',
-          body: JSON.stringify({ title: text.slice(0, 80), connection_id: connection }),
+          body: JSON.stringify({ title: content.trim().slice(0, 80), connection_id: connection }),
           signal: controller.signal,
         });
         if (epoch !== sequence.current) return;
@@ -281,7 +296,10 @@ export function Assistant({
           applyRunEvent(event);
           if (event.kind !== 'run.started') return;
           accepted = true;
-          if (!retry) setContent('');
+          if (!retry) {
+            setContent('');
+            setContext(undefined);
+          }
           setConversation((current) => {
             if (
               current?.id !== event.conversation_id ||
@@ -338,7 +356,10 @@ export function Assistant({
       );
       if (epoch !== sequence.current) return;
       setConversation(result);
-      if (!retry) setContent('');
+      if (!retry) {
+        setContent('');
+        setContext(undefined);
+      }
       setNotice('');
       void sessions.reload();
     } catch (reason) {
@@ -371,6 +392,7 @@ export function Assistant({
       } else {
         await api(`/agent/conversations/${session.id}`, { method: 'DELETE' });
         if (selected === session.id) {
+          setContext(undefined);
           setSelected(null);
           setConversation(null);
         }
@@ -399,6 +421,7 @@ export function Assistant({
     <button
       disabled={busy}
       onClick={() => {
+        setContext(undefined);
         setSelected(null);
         setConversation(null);
         setError('');
@@ -465,7 +488,10 @@ export function Assistant({
                       className="workspace-session"
                       aria-pressed={selected === session.id}
                       disabled={busy}
-                      onClick={() => setSelected(session.id)}
+                      onClick={() => {
+                        setContext(undefined);
+                        setSelected(session.id);
+                      }}
                     >
                       {session.title}
                     </button>
@@ -537,33 +563,36 @@ export function Assistant({
                 </details>
               )}
               {loadingChat && <p role="status">{t('common.loading')}</p>}
-              {!loadingChat && (!selected || !!conversation) && !chatMessages.length && (
-                <div className="workspace-empty-guide">
-                  <h3>{t('assistant.emptyTitle')}</h3>
-                  <p className="muted">{t('assistant.emptyDescription')}</p>
-                  <div className="workspace-prompts">
-                    {[
-                      t('assistant.prompt1'),
-                      t('assistant.prompt2'),
-                      t('assistant.prompt3'),
-                      t('assistant.prompt4'),
-                    ].map((prompt) => (
-                      <button
-                        key={prompt}
-                        type="button"
-                        className="prompt-pill"
-                        disabled={busy || running || Boolean(content.trim())}
-                        onClick={() => {
-                          setContent(prompt);
-                          textarea.current?.focus();
-                        }}
-                      >
-                        “{prompt}”
-                      </button>
-                    ))}
+              {!context &&
+                !loadingChat &&
+                (!selected || !!conversation) &&
+                !chatMessages.length && (
+                  <div className="workspace-empty-guide">
+                    <h3>{t('assistant.emptyTitle')}</h3>
+                    <p className="muted">{t('assistant.emptyDescription')}</p>
+                    <div className="workspace-prompts">
+                      {[
+                        t('assistant.prompt1'),
+                        t('assistant.prompt2'),
+                        t('assistant.prompt3'),
+                        t('assistant.prompt4'),
+                      ].map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          className="prompt-pill"
+                          disabled={busy || running || Boolean(content.trim())}
+                          onClick={() => {
+                            setContent(prompt);
+                            textarea.current?.focus();
+                          }}
+                        >
+                          “{prompt}”
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
               {chatMessages.map((message) => {
                 const run =
                   message.role === 'assistant'
@@ -639,9 +668,7 @@ export function Assistant({
                             </>
                           )}
                           {run.draft_ids.map((id) => (
-                            <button key={id} onClick={() => onDraft(id)}>
-                              {t('assistant.viewDraft')}
-                            </button>
+                            <ReplyDraft key={id} id={id} actions={actions} />
                           ))}
                         </div>
                       )}
@@ -649,6 +676,36 @@ export function Assistant({
                 );
               })}
             </div>
+            {context && (
+              <div className="companion-actions">
+                <button
+                  className="companion-chip"
+                  aria-label={t('companion.remove')}
+                  disabled={busy}
+                  onClick={() => setContext(undefined)}
+                >
+                  <span>
+                    {t('companion.talk')} {topic}
+                  </span>
+                  {!!context.notes?.length &&
+                    ' · ' + t('companion.notes', { n: context.notes.length })}{' '}
+                  ×
+                </button>
+                {[1, 2].map((i) => (
+                  <button
+                    key={i}
+                    className="prompt-pill"
+                    disabled={busy || running || !!content}
+                    onClick={() => {
+                      setContent(t('companion.' + prompts + i));
+                      textarea.current?.focus();
+                    }}
+                  >
+                    {t('companion.' + prompts + i)}
+                  </button>
+                ))}
+              </div>
+            )}
             <form
               className="assistant-composer"
               onSubmit={(e) => {

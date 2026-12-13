@@ -685,6 +685,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         if (tab != currentTab) vm.navigate(tab)
         else if (tab != "assistant" && (tab == "podcast" || tab == "books" || !vm.returnToCatalogHome())) tabReselections.tryEmit(tab)
     }
+    var assistantTopic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
+    fun askAssistant(topic: AssistantTopic) {
+        assistantTopic = topic
+        selectTab("assistant")
+    }
     val pullRefresh = rememberPullToRefreshState()
     val savedKeys = remember { ArrayDeque<String>() }
     LaunchedEffect(state.contentKey) {
@@ -941,6 +946,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             } else if (state.kind == "books") {
                                 savedPages.SaveableStateProvider("books") {
                                     BookshelfScreen(
+                                        onAsk = ::askAssistant,
                                         vm = vm,
                                         suppressSystemBars = bookExpanded,
                                         onCloseDetail = {
@@ -952,7 +958,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 }
                             } else if (state.kind == "assistant") {
                                 savedPages.SaveableStateProvider("assistant") {
-                                MobileAssistantPage(vm, unread, { feature = "notifications" }, { settings = true }, onBack = if (!rail) ::exitAssistant else null) {
+                                MobileAssistantPage(vm, assistantTopic, { assistantTopic = null }, unread, { feature = "notifications" }, { settings = true }, onBack = if (!rail) ::exitAssistant else null) {
                                     playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
                                 }
                                 }
@@ -981,6 +987,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 Column(Modifier.fillMaxWidth()) {
                                     if (albumId != null) key(albumId, state.selectedLibraryId) {
                                         AlbumDetailHeader(vm, albumId, state, rail, albumRefresh)
+                                    }
+                                    if (albumId != null || state.collection == "playlists") {
+                                        TextButton({
+                                            askAssistant(AssistantTopic(if (albumId != null) Topic.Album else Topic.Playlist,
+                                                state.title, albumId ?: state.collectionId.orEmpty()))
+                                        }, modifier = Modifier.padding(horizontal = 12.dp)) { Text(stringResource(R.string.ask_assistant)) }
                                     }
                                     if (state.tab == "mine" && state.collection == null && state.kind != "recent") {
                                         val openShortcut: (String) -> Unit = { route ->
@@ -1547,12 +1559,12 @@ private fun SongAction(label: String, icon: ImageVector, navigate: Boolean = fal
 
 
 @Composable
-private fun MobileAssistantPage(vm: MusicViewModel, unread: Int, onNotifications: () -> Unit, onSettings: () -> Unit, onBack: (() -> Unit)? = null, onPlayer: () -> Unit) {
+private fun MobileAssistantPage(vm: MusicViewModel, topic: AssistantTopic?, consumed: () -> Unit, unread: Int, onNotifications: () -> Unit, onSettings: () -> Unit, onBack: (() -> Unit)? = null, onPlayer: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf<String?>(null) }
     AgentChat(vm, onNotifications, onSettings, unread,
         onPlayer = onPlayer.takeIf { state.current != null && !state.playing && !state.buffering },
-        onBack = onBack) { draft = it }
+        onBack = onBack, incoming = topic, consumed = consumed) { draft = it }
     draft?.let { FeatureDialog(vm, "drafts", initialBatchId = it) { draft = null } }
 }
 

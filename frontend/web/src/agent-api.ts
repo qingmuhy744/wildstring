@@ -1,3 +1,10 @@
+export interface AssistantContext {
+  kind: 'track' | 'album' | 'playlist' | 'book';
+  title: string;
+  by?: string;
+  id?: string;
+  notes?: string[];
+}
 export interface AgentPage<T> {
   items: T[];
   total: number;

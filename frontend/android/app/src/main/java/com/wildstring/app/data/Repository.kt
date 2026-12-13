@@ -682,6 +682,9 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         return result.values.toList()
     }
     suspend fun cachedTrack(id: String): Track? = saved("track:$id", Track::class.java)?.let { rememberTrack(it) }
+    // A playlist preview must check access online even when a download exists.
+    suspend fun previewTrack(id: String): Track = api().track(url("api", "v1", "tracks", id))
+
     suspend fun track(id: String): Track {
         val profile = session.cacheScope()
         val snapshot = favoriteClock.get()
