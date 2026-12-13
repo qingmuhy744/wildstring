@@ -3792,8 +3792,9 @@ private fun BookReading(
                 val coordinates = readerCoordinates
                 if (selectedRange != null && menu != null && coordinates?.isAttached == true) {
                     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+                    val inset = with(LocalDensity.current) { 12.dp.roundToPx() }
                     val chrome = with(LocalDensity.current) { if (immersive) 0 else topInset.roundToPx() }
-                    val position = remember(menu, coordinates, gap, chrome) {
+                    val position = remember(menu, coordinates, gap, chrome, inset) {
                         object : PopupPositionProvider {
                             override fun calculatePosition(
                                 anchorBounds: IntRect, windowSize: IntSize,
@@ -3803,8 +3804,9 @@ private fun BookReading(
                                 val x = anchorBounds.left + rect.center.x.roundToInt() - popupContentSize.width / 2
                                 val top = anchorBounds.top + rect.top.roundToInt() - popupContentSize.height - gap
                                 val bottom = anchorBounds.top + rect.bottom.roundToInt() + gap
+                                val maxX = (windowSize.width - popupContentSize.width - inset).coerceAtLeast(0)
                                 return IntOffset(
-                                    x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+                                    x.coerceIn(minOf(inset, maxX), maxX),
                                     (if (top >= anchorBounds.top + chrome) top else bottom)
                                         .coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
                                 )

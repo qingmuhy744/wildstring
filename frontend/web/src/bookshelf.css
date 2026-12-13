@@ -1000,6 +1000,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.bookshelf .source-checkbox-list input[type='checkbox'] {
+  accent-color: var(--accent);
+}
 .book-notes-panel,
 .book-search-panel {
   display: grid;

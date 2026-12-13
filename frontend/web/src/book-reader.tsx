@@ -1614,14 +1614,22 @@ export function BookReader({
                 <div className="book-notes-panel">
                   <div className="book-notes-header">
                     <strong>{t('bookshelf.notes')}</strong>
-                    <button type="button" onClick={() => void addMark()}>
+                    <button
+                      type="button"
+                      disabled={notesState === 'denied'}
+                      onClick={() => void addMark()}
+                    >
                       {t('bookshelf.bookmark')}
                     </button>
                   </div>
                   {notesState === 'loading' && <p role="status">{t('bookshelf.loading')}</p>}
-                  {notesState === 'denied' && <p role="alert">{t('bookshelf.readDenied')}</p>}
+                  {notesState === 'denied' && (
+                    <p role="alert" className="error">
+                      {t('bookshelf.readDenied')}
+                    </p>
+                  )}
                   {notesState === 'failed' && (
-                    <p role="alert">
+                    <p role="alert" className="error">
                       {t('bookshelf.notesFailed')}{' '}
                       <button type="button" onClick={() => retryNotes((i) => i + 1)}>
                         {t('bookshelf.retry')}
