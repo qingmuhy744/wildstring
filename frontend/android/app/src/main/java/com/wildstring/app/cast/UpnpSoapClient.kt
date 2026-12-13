@@ -120,8 +120,8 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
         call(controlUrl, ST_AV_TRANSPORT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>", timeoutMs)
     }
 
-    fun pause(controlUrl: String) {
-        call(controlUrl, ST_AV_TRANSPORT, "Pause", "<InstanceID>0</InstanceID>")
+    fun pause(controlUrl: String, timeoutMs: Long? = null) {
+        call(controlUrl, ST_AV_TRANSPORT, "Pause", "<InstanceID>0</InstanceID>", timeoutMs)
     }
 
     fun stop(controlUrl: String, timeoutMs: Long? = null) {
@@ -138,8 +138,8 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
         )
     }
 
-    fun getTransportInfo(controlUrl: String): TransportInfo {
-        val fields = call(controlUrl, ST_AV_TRANSPORT, "GetTransportInfo", "<InstanceID>0</InstanceID>")
+    fun getTransportInfo(controlUrl: String, timeoutMs: Long? = null): TransportInfo {
+        val fields = call(controlUrl, ST_AV_TRANSPORT, "GetTransportInfo", "<InstanceID>0</InstanceID>", timeoutMs)
         return TransportInfo(
             state = TransportState.fromUpnp(fields["CurrentTransportState"]),
             status = fields["CurrentTransportStatus"].orEmpty(),
@@ -147,8 +147,8 @@ class UpnpSoapClient(private val httpClient: OkHttpClient) {
         )
     }
 
-    fun getPositionInfo(controlUrl: String): PositionInfo {
-        val fields = call(controlUrl, ST_AV_TRANSPORT, "GetPositionInfo", "<InstanceID>0</InstanceID>")
+    fun getPositionInfo(controlUrl: String, timeoutMs: Long? = null): PositionInfo {
+        val fields = call(controlUrl, ST_AV_TRANSPORT, "GetPositionInfo", "<InstanceID>0</InstanceID>", timeoutMs)
         return PositionInfo(
             track = fields["Track"]?.toIntOrNull() ?: 1,
             durationMs = parseUpnpDuration(fields["TrackDuration"]),

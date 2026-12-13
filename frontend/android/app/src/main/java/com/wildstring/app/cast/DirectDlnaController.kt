@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -110,27 +111,76 @@ class DirectDlnaController(
         }
     }
 
-    suspend fun pause(device: DlnaDevice): CastPlaybackState = userCommand(device) {
-        soap.pause(device.avTransportControlUrl)
-        mutex.withLock {
-            // XiaoAi speakers can report STOPPED after Pause.
-            pausedByController = true
-            state = "paused"
-            lastTransport = TransportState.PAUSED_PLAYBACK
-            toPlaybackState(device)
+    suspend fun pause(device: DlnaDevice): CastPlaybackState {
+        val budget = Budget()
+        return userCommand(device) { generation ->
+            val url = device.avTransportControlUrl
+            // Some renderers discard both the URI and position as soon as Pause is accepted.
+            val sample = runCatching { soap.getPositionInfo(url, minOf(750L, budget.remainingMs())).relTimeMs }.getOrNull()
+            if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
+            soap.pause(url, budget.remainingMs())
+            mutex.withLock {
+                if (supersededGeneration != generation) return@withLock null
+                if (sample != null && sample > 0L) recordReportedPosition(sample)
+                pausedByController = true
+                state = "paused"
+                lastTransport = TransportState.PAUSED_PLAYBACK
+                toPlaybackState(device)
+            }
         }
     }
 
-    // Play already succeeded. A rejected Seek must not roll back the stream or publish the requested position.
-    private fun seekAfterPlay(url: String, positionMs: Long, budget: Budget): String? {
-        if (positionMs <= 0L) return null
-        return try {
-            soap.seekRelTime(url, positionMs, budget.remainingMs())
-            null
-        } catch (error: Exception) {
-            if (error is java.io.InterruptedIOException || error.cause is java.io.InterruptedIOException)
-                "dlna_initial_seek_timeout" else "dlna_initial_seek_failed"
+    // A successful Play commits the stream. Only publish the requested position once Seek succeeds.
+    private suspend fun DeviceSession.seekAfterPlay(
+        url: String,
+        target: Long,
+        budget: Budget,
+        generation: Long,
+        bareResume: Boolean = false,
+    ): String? {
+        if (target <= 0L || (bareResume && target < 3_000L)) return null
+        suspend fun superseded() = mutex.withLock { supersededGeneration != generation }
+        fun observedPosition() = runCatching {
+            soap.getPositionInfo(url, minOf(750L, budget.remainingMs())).relTimeMs
+        }.getOrNull()
+
+        val ready = Budget(2_500L)
+        var seekRequired = !bareResume
+        repeat(2) { attempt ->
+            try {
+                if (attempt > 0) delay(minOf(150L, budget.remainingMs()))
+                while (true) {
+                    if (superseded()) return null
+                    val timeout = minOf(1_000L, ready.remainingMs(), budget.remainingMs())
+                    val state = runCatching { soap.getTransportInfo(url, timeout).state }.getOrNull()
+                    if (state == TransportState.PLAYING) break
+                    delay(minOf(150L, ready.remainingMs(), budget.remainingMs()))
+                }
+                if (superseded()) return null
+                if (!seekRequired) {
+                    val position = observedPosition()
+                    if (position == null || position > 2_000L) return null
+                    if (superseded()) return null
+                    seekRequired = true
+                }
+                soap.seekRelTime(url, target, budget.remainingMs())
+                if (target < 3_000L || superseded()) return null
+                delay(minOf(150L, budget.remainingMs()))
+                if (superseded()) return null
+                val position = observedPosition()
+                if (position == null || position > 2_000L) return null
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                // A missing probe after bare Play is not evidence of a lost position.
+                if (!seekRequired) return null
+                if (error is java.io.InterruptedIOException) return "dlna_initial_seek_timeout"
+                if (attempt == 1) {
+                    return if (error.cause is java.io.InterruptedIOException) "dlna_initial_seek_timeout"
+                        else "dlna_initial_seek_failed"
+                }
+            }
         }
+        return "dlna_initial_seek_failed"
     }
 
     suspend fun resume(device: DlnaDevice): CastPlaybackState {
@@ -138,14 +188,20 @@ class DirectDlnaController(
         return userCommand(device) { generation ->
             val lease = current ?: throw IOException("No active DLNA stream")
             val url = device.avTransportControlUrl
-            val lostUri = lastTransport == TransportState.STOPPED || lastTransport == TransportState.NO_MEDIA_PRESENT
+            // A quick resume can arrive before the first paused poll.
+            val transport = if (pausedByController && lastTransport == TransportState.PAUSED_PLAYBACK) {
+                runCatching { soap.getTransportInfo(url, minOf(1_000L, budget.remainingMs())).state }.getOrNull()
+            } else lastTransport
+            if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
+            val lostUri = transport == TransportState.STOPPED || transport == TransportState.NO_MEDIA_PRESENT
             val reload = lostUri || runCatching { soap.play(url, minOf(3_000L, budget.remainingMs())) }.isFailure
-            val warning = if (reload) {
+            if (reload) {
                 if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
                 soap.setAvTransportUri(url, lease.metadata, budget.remainingMs())
+                if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
                 soap.play(url, budget.remainingMs())
-                seekAfterPlay(url, positionMs, budget)
-            } else null
+            }
+            val warning = seekAfterPlay(url, positionMs, budget, generation, bareResume = !reload)
             mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
                 if (warning != null) {
@@ -361,11 +417,8 @@ class DirectDlnaController(
                     directUpdate = sess.toPlaybackState(device)
                 }
                 TransportState.TRANSITIONING -> {
-                    if (reportedRel != null) {
-                        if (reportedRel > 0L) sess.recordReportedPosition(reportedRel)
-                        else sess.positionMs = 0L
-                    }
-                    sess.state = "buffering"
+                    if (reportedRel != null && reportedRel > 0L) sess.recordReportedPosition(reportedRel)
+                    sess.state = if (sess.pausedByController) "paused" else "buffering"
                     directUpdate = sess.toPlaybackState(device)
                 }
                 TransportState.STOPPED, TransportState.NO_MEDIA_PRESENT -> {
@@ -447,7 +500,8 @@ class DirectDlnaController(
             if (superseded()) return null
             soap.play(device.avTransportControlUrl, budget.remainingMs())
             if (superseded()) return null
-            val warning = seekAfterPlay(device.avTransportControlUrl, positionMs, budget)
+            val warning = seekAfterPlay(device.avTransportControlUrl, positionMs, budget, generation)
+            if (superseded()) return null
 
             val rendering = device.renderingControlUrl?.let { url ->
                 val read = Budget(750L)

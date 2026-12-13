@@ -347,6 +347,10 @@ class CastEngineTest {
                             "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><s:Fault><detail><UPnPError><errorCode>501</errorCode><errorDescription>Unsupported</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>",
                         )
                     }
+                    "Seek" -> {
+                        relTime.set(body.substringAfter("<Target>").substringBefore("</Target>"))
+                        MockResponse().setBody("<SeekResponse/>")
+                    }
                     "Pause" -> {
                         // XiaoAi speaker quirk: Pause causes TransportState=STOPPED rather than PAUSED_PLAYBACK.
                         transportState.set("STOPPED")
@@ -435,9 +439,9 @@ class CastEngineTest {
                 actions.clear()
                 val resumed = controller.resume(device)
                 assertEquals("playing", resumed.state)
-                assertEquals(listOf("SetAVTransportURI", "Play", "Seek"), actions.map { it.first })
+                assertEquals(listOf("SetAVTransportURI", "Play", "GetTransportInfo", "Seek", "GetPositionInfo"), actions.map { it.first })
                 assertEquals(initialUri, actions.first().second)
-                assertTrue(actions.last().second.contains("<Target>0:00:05</Target>"))
+                assertTrue(actions.single { it.first == "Seek" }.second.contains("<Target>0:00:05</Target>"))
                 if (reported == "STOPPED") controller.pause(device)
             }
 
@@ -512,9 +516,10 @@ class CastEngineTest {
             val url = renderer.currentUrls.single()
             controller.pause(device)
             renderer.failPlay = true
+            renderer.seekSucceeds = true
             renderer.actions.clear()
             controller.resume(device)
-            assertEquals(listOf("Play", "SetAVTransportURI", "Play"), renderer.actions.toList())
+            assertEquals(listOf("GetTransportInfo", "Play", "SetAVTransportURI", "Play", "GetTransportInfo", "Seek"), renderer.actions.toList())
             assertEquals(url, renderer.currentUrls.last())
             controller.pause(device)
             renderer.transportState = "PAUSED_PLAYBACK"
@@ -527,7 +532,7 @@ class CastEngineTest {
             try {
                 val result = withTimeout(4_500) { resume.await() }
                 assertEquals(2_000L, result.positionMs)
-                assertEquals(listOf("Play", "SetAVTransportURI", "Play", "Seek"), renderer.actions.toList())
+                assertEquals(listOf("GetTransportInfo", "Play", "SetAVTransportURI", "Play", "GetTransportInfo", "Seek"), renderer.actions.toList())
                 assertEquals(url, renderer.currentUrls.last())
                 assertEquals(200, renderer.streamStatus(url))
             } finally {
@@ -554,12 +559,122 @@ class CastEngineTest {
             assertEquals(0L, started.positionMs)
             val url = renderer.currentUrls.single()
             controller.pause(device)
+            renderer.transportState = "STOPPED"
             assertEquals(2_000L, controller.pollOnce(device)?.positionMs)
             val resumed = controller.resume(device)
             assertEquals("playing", resumed.state)
             assertEquals("dlna_initial_seek_failed", resumed.error)
             assertEquals(0L, resumed.positionMs)
             assertEquals(200, renderer.streamStatus(url))
+        }
+    }
+
+    @Test
+    fun pauseSamplesBeforeLossAndQuickResumeWaitsForPlayingBeforeSeeking() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            val controller = renderer.controller
+            val device = renderer.device
+            renderer.play("podcast_ep_one")
+            renderer.actions.clear()
+            renderer.elapsed = "0:00:18"
+            assertEquals(18_000L, controller.pause(device).positionMs)
+            assertEquals(listOf("GetPositionInfo", "Pause"), renderer.actions.toList())
+            renderer.elapsed = "0:00:00"
+            renderer.transportState = "STOPPED"
+            renderer.seekSucceeds = true
+            renderer.actions.clear()
+            val restored = controller.resume(device)
+            assertEquals(18_000L, restored.positionMs)
+            assertNull(restored.error)
+            assertEquals(
+                listOf("GetTransportInfo", "SetAVTransportURI", "Play", "GetTransportInfo", "Seek", "GetPositionInfo"),
+                renderer.actions.toList(),
+            )
+            assertEquals("0:00:18", renderer.seekTargets.single())
+            assertEquals(renderer.currentUrls.first(), renderer.currentUrls.last())
+            controller.pause(device)
+            renderer.elapsed = "0:00:00"
+            for (state in listOf("PAUSED_PLAYBACK", "TRANSITIONING", "STOPPED", "NO_MEDIA_PRESENT")) {
+                renderer.transportState = state
+                val paused = checkNotNull(controller.pollOnce(device))
+                assertEquals("paused", paused.state)
+                assertEquals(18_000L, paused.positionMs)
+            }
+            renderer.actions.clear()
+            renderer.transitions = 2
+            assertNull(controller.resume(device).error)
+            assertEquals(
+                listOf("SetAVTransportURI", "Play", "GetTransportInfo", "GetTransportInfo", "GetTransportInfo", "Seek", "GetPositionInfo"),
+                renderer.actions.toList(),
+            )
+            renderer.transportState = "TRANSITIONING"
+            renderer.elapsed = "0:00:00"
+            val buffering = checkNotNull(controller.pollOnce(device))
+            assertEquals("buffering", buffering.state)
+            assertEquals(18_000L, buffering.positionMs)
+        }
+    }
+
+    @Test
+    fun bareResumeRepairsOnlyConfirmedResetAndRetriesIgnoredSeekOnce() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            val controller = renderer.controller
+            val device = renderer.device
+            renderer.play("podcast_ep_one")
+            renderer.elapsed = "0:00:13"
+            controller.pause(device)
+            renderer.transportState = "PAUSED_PLAYBACK"
+            assertNull(controller.resume(device).error)
+            assertTrue(renderer.seekTargets.isEmpty())
+            controller.pause(device)
+            renderer.elapsed = "0:00:02"
+            renderer.seekSucceeds = true
+            renderer.ignoredSeeks = 1
+            val restored = controller.resume(device)
+            assertNull(restored.error)
+            assertEquals(13_000L, restored.positionMs)
+            assertEquals(listOf("0:00:13", "0:00:13"), renderer.seekTargets.toList())
+            assertEquals(1, renderer.currentUrls.size)
+        }
+    }
+
+    @Test
+    fun initialSeekWaitsForPlayingRetriesRejectionAndReportsPersistentlyIgnoredSeek() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.transitions = 2
+            renderer.rejectedSeeks = 1
+            val recovered = renderer.play("podcast_ep_one", positionMs = 13_000L)
+            assertNull(recovered.error)
+            assertEquals(13_000L, recovered.positionMs)
+            assertEquals(
+                listOf("SetAVTransportURI", "Play", "GetTransportInfo", "GetTransportInfo", "GetTransportInfo", "Seek",
+                    "GetTransportInfo", "Seek", "GetPositionInfo"),
+                renderer.actions.toList(),
+            )
+            renderer.elapsed = "0:00:00"
+            renderer.ignoredSeeks = 2
+            val failed = renderer.play("podcast_ep_two", positionMs = 8_000L)
+            assertEquals("playing", failed.state)
+            assertEquals("dlna_initial_seek_failed", failed.error)
+            assertEquals(0L, failed.positionMs)
+            assertEquals(listOf("0:00:08", "0:00:08"), renderer.seekTargets.takeLast(2))
+            assertEquals(200, renderer.streamStatus(renderer.currentUrls.last()))
+        }
+    }
+
+    @Test
+    fun stopSupersedesReadinessPollBeforeSeek() = runBlocking(Dispatchers.IO) {
+        DelayedRenderer().use { renderer ->
+            renderer.delayAction = "GetTransportInfo"
+            val loading = async { runCatching { renderer.play("first", positionMs = 8_000L) }.exceptionOrNull() }
+            renderer.awaitRequest()
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { renderer.controller.stop(renderer.device) }
+            renderer.release.release()
+            assertEquals("DLNA playback superseded", loading.await()?.message)
+            assertEquals("stopped", stopping.await().state)
+            assertTrue(renderer.seekTargets.isEmpty())
+            assertEquals(404, renderer.streamStatus(renderer.currentUrls.single()))
         }
     }
 
@@ -621,6 +736,7 @@ class CastEngineTest {
             val controller = renderer.controller
             val device = renderer.device
             renderer.play("first", "second")
+            renderer.transportState = "STOPPED"
             renderer.delayAction = "Play"
             val advance = async { controller.pollOnce(device) }
             renderer.awaitRequest()
@@ -648,6 +764,7 @@ class CastEngineTest {
     fun replacementQueueSupersedesAutoAdvanceBeforePreload() = runBlocking(Dispatchers.IO) {
         DelayedRenderer().use { renderer ->
             renderer.play("first", "second", "obsolete")
+            renderer.transportState = "STOPPED"
             renderer.delayAction = "Play"
             val advance = async { renderer.controller.pollOnce(renderer.device) }
             renderer.awaitRequest()
@@ -791,6 +908,10 @@ class CastEngineTest {
         val controller = DirectDlnaController(UpnpSoapClient(client), proxy) { "127.0.0.1" }
         @Volatile var failPlay = false
         @Volatile var seekSucceeds = false
+        @Volatile var transitions = 0
+        @Volatile var rejectedSeeks = 0
+        @Volatile var ignoredSeeks = 0
+        val seekTargets = CopyOnWriteArrayList<String>()
         @Volatile var volume = "42"
         @Volatile var renderingBarrier: java.util.concurrent.CountDownLatch? = null
         var device = DlnaDevice(
@@ -840,16 +961,33 @@ class CastEngineTest {
                     currentUrls.add(trackUri)
                 }
                 "SetNextAVTransportURI" -> nextUrls.add(request.body.readUtf8().substringAfter("<NextURI>").substringBefore("</NextURI>"))
-                "Seek" -> if (!seekSucceeds) return MockResponse().setResponseCode(500)
-                "Play" -> if (failPlay) {
-                    failPlay = false
-                    return MockResponse().setResponseCode(500)
+                "Seek" -> {
+                    val target = request.body.readUtf8().substringAfter("<Target>").substringBefore("</Target>")
+                    seekTargets.add(target)
+                    if (!seekSucceeds || rejectedSeeks > 0) {
+                        if (rejectedSeeks > 0) rejectedSeeks--
+                        return MockResponse().setResponseCode(500)
+                    }
+                    if (ignoredSeeks > 0) ignoredSeeks-- else elapsed = target
+                }
+                "Play" -> {
+                    if (failPlay) {
+                        failPlay = false
+                        return MockResponse().setResponseCode(500)
+                    }
+                    transportState = "PLAYING"
                 }
             }
             val payload = when (action) {
                 "GetVolume" -> "<CurrentVolume>$volume</CurrentVolume>"
                 "GetMute" -> "<CurrentMute>1</CurrentMute>"
-                "GetTransportInfo" -> "<CurrentTransportState>$transportState</CurrentTransportState>"
+                "GetTransportInfo" -> {
+                    val state = if (transitions > 0) {
+                        transitions--
+                        "TRANSITIONING"
+                    } else transportState
+                    "<CurrentTransportState>$state</CurrentTransportState>"
+                }
                 "GetPositionInfo" -> "<Track>1</Track><RelTime>$elapsed</RelTime><TrackURI>$trackUri</TrackURI>"
                 else -> ""
             }
