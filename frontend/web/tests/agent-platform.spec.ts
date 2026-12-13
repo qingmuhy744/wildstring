@@ -450,6 +450,19 @@ test('多轮助手保留中文组合输入，失败不丢草稿，回退与草�
   });
   let submitted: string[] = [];
   await page.route('**/api/v1/agent/conversations', (r) => r.fulfill({ json: conversation }));
+  await page.route('**/api/v1/agent/drafts/draft-one', (r) =>
+    r.fulfill({
+      json: {
+        id: 'draft-one',
+        kind: 'playlist',
+        title: '中文找歌',
+        payload: { track_ids: [] },
+        evidence: [],
+        status: 'pending',
+        version: 1,
+      },
+    }),
+  );
   await page.route('**/api/v1/agent/conversations/chat-one', (r) =>
     r.fulfill({ json: conversation }),
   );

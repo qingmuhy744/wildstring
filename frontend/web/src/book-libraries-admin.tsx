@@ -1,3 +1,4 @@
+import type { OpenDrafts } from './agent-api';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage, NetworkError } from './api';
@@ -98,7 +99,7 @@ export function BookLibraryManager({
   onOpenDrafts,
 }: {
   canOwner: boolean;
-  onOpenDrafts?: () => void;
+  onOpenDrafts?: OpenDrafts;
   onOpenLibrary: (id: string) => void;
 }) {
   const { t } = useTranslation();

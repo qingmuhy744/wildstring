@@ -1,4 +1,3 @@
-import type { AssistantContext } from './agent-api';
 import { PlaylistReorder } from './playlist-reorder';
 import { CommandSearch } from './command-search';
 import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
@@ -80,7 +79,7 @@ import type { TrackOperations } from './track-actions';
 import { Discover } from './discover';
 import { OfflinePanel } from './offline-panel';
 import { Notifications, useNotifications } from './notifications';
-import type { NotificationAction } from './agent-api';
+import type { AssistantContext, DraftReviewScope, NotificationAction } from './agent-api';
 import './workspace.css';
 import { followPlaylist, followedPlaylists, useOfflinePlaylistSync } from './offline-playlists';
 import {
@@ -418,6 +417,11 @@ export function Library({
     type: 'metadata-center';
     batchId?: string;
   } | null>(null);
+  const [reviewScope, setReviewScope] = useState<DraftReviewScope>();
+  function openDrafts(scope?: DraftReviewScope) {
+    openOrganize('drafts', {}, 'pending');
+    setReviewScope(scope);
+  }
   function openAgentItem(kind: 'drafts' | 'tasks', id: string) {
     setOrganizeDraftsFilter(undefined);
     setSelectedAgentItem({ kind, id });
@@ -1067,6 +1071,7 @@ export function Library({
     if (resetHistory) setNavigation([]);
     window.scrollTo(0, 0);
     setContext(undefined);
+    setReviewScope(undefined);
     setView(target);
     setAlbumLoading(false);
     setAlbum(null);
@@ -1080,8 +1085,7 @@ export function Library({
       const match = /^#agent\/(drafts|tasks)\/([A-Za-z0-9_-]{1,128})$/.exec(location.hash);
       if (!match) return;
       const kind = match[1] as 'drafts' | 'tasks';
-      setSelectedAgentItem({ kind, id: match[2] });
-      switchView(kind);
+      openAgentItem(kind, match[2]);
     };
     openLink();
     window.addEventListener('hashchange', openLink);
@@ -1671,7 +1675,7 @@ export function Library({
         </aside>
         {manageOpen && (
           <Management
-            onOpenDrafts={() => openOrganize('drafts', {}, 'pending')}
+            onOpenDrafts={openDrafts}
             key={
               ['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(managementTab)
                 ? selectedLibrary()
@@ -1816,6 +1820,7 @@ export function Library({
                 </button>
                 {notificationsOpen && (
                   <Notifications
+                    onOpenDrafts={openDrafts}
                     inbox={inbox}
                     onOpen={openNotificationAction}
                     onChanged={() => {
@@ -1872,7 +1877,7 @@ export function Library({
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
                 onAsk={ask}
-                onOpenDrafts={() => openOrganize('drafts', {}, 'pending')}
+                onOpenDrafts={openDrafts}
                 key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
                 initialLibraryId={bookLibraryTarget?.id}
                 owner={currentUser.profile === 'owner'}
@@ -1923,6 +1928,7 @@ export function Library({
             )}
             {view === 'assistant' && (
               <Assistant
+                onOpenDrafts={openDrafts}
                 initialContext={context}
                 play={(tracks) => player.start(tracks, 0)}
                 append={(tracks) =>
@@ -1960,6 +1966,9 @@ export function Library({
                 </nav>
                 {view === 'drafts' || (view === 'intake' && !canImport) ? (
                   <Drafts
+                    reviewScope={reviewScope}
+                    onExitScope={() => openDrafts()}
+                    onGenerated={(draft) => openAgentItem('drafts', draft.id)}
                     user={currentUser}
                     selectedId={
                       selectedAgentItem?.kind === 'drafts' ? selectedAgentItem.id : undefined

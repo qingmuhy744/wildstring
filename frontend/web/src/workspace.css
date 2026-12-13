@@ -2026,3 +2026,62 @@
   gap: 8px;
   align-items: baseline;
 }
+.task-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.task-review > .workspace-card {
+  margin: 0;
+  padding: 16px;
+  scroll-margin-top: 16px;
+}
+.task-review .workspace-card-head {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.task-review article > h3:has(+ .draft-evidence) {
+  margin-bottom: 8px;
+}
+.task-review article > .draft-evidence {
+  margin-block: 0 12px;
+}
+.task-review article > .draft-evidence li {
+  padding-block: 4px;
+}
+.task-review article > .draft-evidence li p {
+  display: inline;
+  margin-inline: 8px;
+}
+.task-review header h2 {
+  margin: 0;
+}
+.task-review header p {
+  margin-block: 6px 12px;
+}
+.task-review [role='alert'] {
+  color: var(--danger);
+}
+.task-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.task-members button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  white-space: normal;
+}
+.notification-group-list .text-button {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 2px 4px;
+}

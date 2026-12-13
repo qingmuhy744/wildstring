@@ -7,6 +7,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgentContractsTest {
+    @Test fun reviewLinksUseTheActiveServerAndDeploymentPath() {
+        val endpoint = ServerAddress.normalize("https://music.example.test/base")
+        assertEquals("https://music.example.test/base/#agent/drafts/d-1", draftWebLink(endpoint, "d-1"))
+        assertNull(draftWebLink(null, "d-1"))
+        assertNull(draftWebLink(endpoint, "../other"))
+    }
+
     @Test fun playlistCardsPreviewOnlyStructuredAdditions() {
         fun ids(raw: String) = playlistPreviewIds(JsonParser.parseString(raw).asJsonObject)
         assertEquals(listOf("a", "b"), ids("""{"track_ids":["a","b"]}"""))

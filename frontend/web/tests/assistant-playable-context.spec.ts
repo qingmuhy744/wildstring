@@ -185,3 +185,76 @@ test('书籍仅发送主动选择的批注，不附正文或未选批注', async
     await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
   }
 });
+
+test('专辑上下文只用于首问，歌单提示不覆盖已有输入', async ({ page }) => {
+  await login(page);
+  const sent = await chat(page, []);
+  await section(page, '专辑');
+  await page.getByRole('button', { name: '打开专辑 合成测试专辑', exact: true }).click();
+  await page.getByRole('button', { name: '问 AI 助手' }).click();
+  await page.getByText('检查专辑缺漏', { exact: true }).click();
+  await input(page).press('Control+Enter');
+  await expect(page.locator('article.assistant')).toContainText('fake-song');
+  expect(sent[0]).toContain('专辑《合成测试专辑》');
+  await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
+  await section(page, '歌单');
+  await page.getByRole('button', { name: '打开歌单 ♥ 我喜欢', exact: true }).click();
+  await page.getByRole('button', { name: '问 AI 助手' }).click();
+  await input(page).fill('还没写完');
+  await expect(page.getByText('顺延这份歌单', { exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
+  await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
+  await expect(input(page)).toHaveValue('还没写完');
+  expect(sent).toHaveLength(1);
+});
+test('草案失权与重试，纯移除不提供试听，切换会话取消在途请求', async ({ page }) => {
+  await login(page);
+  await chat(page, ['retry']);
+  let attempt = 0;
+  await page.route('**/api/v1/agent/drafts/retry', (r) => {
+    attempt++;
+    if (attempt === 1) return r.fulfill({ status: 403, json: { detail: 'permission_required' } });
+    return r.fulfill({
+      json: {
+        id: 'retry',
+        kind: 'playlist',
+        title: '修订歌单',
+        status: 'pending',
+        version: 2,
+        payload: { operation: 'patch', playlist_id: 'evening', remove_track_ids: ['old'] },
+        before: { name: '夜行' },
+        evidence: [],
+      },
+    });
+  });
+  await section(page, '助手');
+  await input(page).fill('清理歌单');
+  await input(page).press('Control+Enter');
+  const card = page.locator('.reply-draft');
+  await expect(card.getByRole('alert')).toContainText('没有访问权限');
+  await card.getByText('重新加载').click();
+  await expect(card).toContainText('+0 首加入 / -1 首移除');
+  await expect(card.getByRole('button', { name: /播放|队尾|试听/ })).toHaveCount(0);
+  await expect(card.getByText('接受更改')).toBeEnabled();
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/agent/drafts/retry', async (r) => {
+    await gate;
+    await r.fulfill({ status: 404, json: { detail: 'draft_not_found' } });
+  });
+  await input(page).fill('重新检查');
+  const requested = page.waitForRequest('**/api/v1/agent/drafts/retry');
+  await input(page).press('Control+Enter');
+  const req = await requested;
+  const aborted = page.waitForEvent('requestfailed', (r) => r === req);
+  try {
+    await page.getByRole('button', { name: '新对话', exact: true }).click();
+    await aborted;
+    await expect(card).toHaveCount(0);
+  } finally {
+    release();
+  }
+});

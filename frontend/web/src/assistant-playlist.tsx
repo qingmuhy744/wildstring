@@ -90,7 +90,7 @@ export function ReplyDraft({ id, actions }: { id: string; actions: DraftActions 
       if (!signal.aborted) setSaving(false);
     }
   }
-  const patch = draft?.payload.operation === 'patch';
+  const patch = draft?.kind === 'playlist' && draft.payload.operation === 'patch';
   const available = tracks?.filter((track): track is Track => !!track) ?? [];
   const retry = (
     <button

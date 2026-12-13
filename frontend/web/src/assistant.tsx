@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
-import type { AssistantContext } from './agent-api';
 import { api } from './api';
-import type { AgentPage, AgentRun, Conversation } from './agent-api';
+import type { AssistantContext, OpenDrafts, AgentPage, AgentRun, Conversation } from './agent-api';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
 import { RowMenu } from './row-menu';
 import { useAssistantSendMode } from './assistant-send-mode';
@@ -24,10 +23,12 @@ import {
 
 export function Assistant({
   initialContext,
+  onOpenDrafts,
   onConnections,
   ...actions
 }: DraftActions & {
   initialContext?: AssistantContext;
+  onOpenDrafts?: OpenDrafts;
   onConnections?: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -666,6 +667,19 @@ export function Assistant({
                                 {t('assistant.retry')}
                               </button>
                             </>
+                          )}
+                          {onOpenDrafts && run.draft_ids.length > 1 && (
+                            <button
+                              onClick={() =>
+                                onOpenDrafts({
+                                  draftIds: run.draft_ids,
+                                  title: t('review.chat'),
+                                  traceId: run.trace_id ?? undefined,
+                                })
+                              }
+                            >
+                              {t('review.open', { n: run.draft_ids.length })}
+                            </button>
                           )}
                           {run.draft_ids.map((id) => (
                             <ReplyDraft key={id} id={id} actions={actions} />

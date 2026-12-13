@@ -2070,7 +2070,7 @@
     <string name="ask_denied">Access denied. Contact the library owner.</string>
     <string name="ask_conflict">Version changed. Reload and review.</string>
     <string name="ask_error">Request failed. Reload the draft.</string>
-    <string name="ask_patch">+%1$d added / -%2$d removed</string>
+    <string name="ask_patch">Added +%1$d / Removed −%2$d</string>
     <string name="ask_replace">Replace playlist</string>
     <string name="ask_basis">Based on %1$s</string>
     <string name="ask_loading">Loading tracks…</string>
@@ -2078,7 +2078,7 @@
     <string name="ask_unavailable">Unavailable or access denied</string>
     <string name="ask_play_one">Play %1$s</string>
     <string name="ask_less">Collapse</string>
-    <string name="ask_rest">Show %1$d more</string>
+    <string name="ask_rest">Show more (%1$d)</string>
     <string name="ask_preview">Preview additions</string>
     <string name="ask_play">Play all</string>
     <string name="ask_queue">Add to queue</string>
@@ -2086,4 +2086,9 @@
     <string name="ask_save">Save as playlist</string>
     <string name="ask_saved">Saved</string>
     <string name="ask_retry">Reload</string>
+    <string name="review_web">Review on web</string>
+    <string name="review_copy">Copy web link</string>
+    <string name="review_copied">Web link copied</string>
+    <string name="review_invalid">Check the server address to create a link.</string>
+    <string name="review_browser">Could not open the browser. Copy the link and open it manually.</string>
 </resources>

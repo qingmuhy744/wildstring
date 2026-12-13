@@ -257,25 +257,24 @@ test('同库批量 AI 整理和整批草案连续审阅', async ({ page }) => {
     await expect(dialog.getByRole('status')).toHaveText('正在识别书目信息…');
     await expect(dialog.getByRole('status')).toHaveText('已生成 1 份待确认草案');
     expect(polls).toBe(2);
-    await dialog.getByRole('button', { name: '查看待确认草案' }).click();
+    await dialog.getByRole('button', { name: '审阅本次 1 份草案' }).click();
 
-    await page.getByRole('button', { name: '查看草案 海岸书目整理草案', exact: true }).click();
+    await expect(page.getByText('第 1 / 1 份')).toBeVisible();
     const detail = page.getByRole('article', { name: '草案详情' });
     await expect(detail.getByText('共 2 本书')).toBeVisible();
     await expect(detail.getByRole('cell', { name: '潮汐来信', exact: true })).toBeVisible();
     await expect(detail.getByRole('cell', { name: '北岸码头日志', exact: true })).toBeVisible();
     await expect(detail.getByRole('button', { name: '修改草案' })).toBeDisabled();
     await capture(page, 'batch-draft', detail.locator(':scope > .book-curation-preview'));
-    await page.getByRole('button', { name: '下一条', exact: true }).click();
-    await expect(detail.getByRole('heading', { name: '潮汐旧草案' })).toBeVisible();
-    await page.getByRole('button', { name: '上一条', exact: true }).click();
     const acceptance = page.waitForRequest((request) =>
       request.url().endsWith(`/drafts/${created.id}/accept`),
     );
-    await detail.getByRole('button', { name: '接受并应用' }).click();
+    await detail.getByRole('button', { name: '接受并继续' }).click();
     expect((await acceptance).postDataJSON().preview_digest).toBe(created!.preview_digest);
-    await expect(detail.getByRole('heading', { name: next.title })).toBeVisible();
-    await expect(page.locator('[role="status"].workspace-notice')).toContainText('已自动归档 1 条');
+    await expect(page.getByText('本次审阅总结')).toBeVisible();
+    await expect(page.getByText(next.title)).toHaveCount(0);
+    await page.getByRole('button', { name: '查看全部草案' }).click();
+    await page.getByRole('button', { name: '查看草案 ' + next.title }).click();
     const applied = await (await page.request.get(`/api/v1/agent/drafts/${created!.id}`)).json();
     expect(applied.status).toBe('applied');
     expect(applied.result.book_ids.sort()).toEqual([first, second].sort());
@@ -384,9 +383,9 @@ test('书库规则扫描先完成，按需跳过干净增量或打开已生成�
     );
     await scan.click();
     await expect(panel.getByText('已生成 1 份待确认草案')).toBeVisible();
-    await panel.getByRole('button', { name: '查看待确认草案' }).click();
-    await page.getByRole('button', { name: '查看草案 扫描后的书目草案', exact: true }).click();
-    await page.getByRole('button', { name: '拒绝草案', exact: true }).click();
+    await panel.getByRole('button', { name: '审阅本次 1 份草案' }).click();
+    await expect(page.getByRole('heading', { name: '扫描后的书目草案' })).toBeVisible();
+    await page.getByRole('button', { name: '拒绝并继续', exact: true }).click();
   } finally {
     await page.request.delete(`/api/v1/agent/connections/${connectionId}`, { headers });
     await rm(source, { recursive: true, force: true });
