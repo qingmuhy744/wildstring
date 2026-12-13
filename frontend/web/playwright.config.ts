@@ -25,15 +25,8 @@ export default defineConfig({
     {
       name: 'mobile',
       use: { ...devices['Pixel 7'] },
-      // Web is desktop-first (Android/iOS cover phone daily use); keep mobile
-      // coverage to fallback smoke flows (narrow layout, OAuth, core playback).
-      testMatch: [
-        'mobile-title-and-errors.spec.ts',
-        'mcp-oauth.spec.ts',
-        'playback.spec.ts',
-        'rich-metadata.spec.ts',
-        'organize-inbox-and-web-fixes.spec.ts',
-      ],
+      // External phone AI clients need browser login and MCP OAuth 2.1 consent.
+      testMatch: ['mcp-oauth.spec.ts'],
     },
   ],
   webServer: {

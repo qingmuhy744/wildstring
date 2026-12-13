@@ -22,43 +22,23 @@ import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
+from web_suites import SUITES
+
 ROOT = Path(__file__).resolve().parent.parent
 WEB_TESTS_DIR = ROOT / "frontend/web/tests"
 BACKEND_TESTS_DIR = ROOT / "backend/tests"
 
-# Special Playwright environment groups mirroring Makefile targets
-SPECIAL_WEB_ENVS: dict[str, dict[str, str]] = {
-    "podcast-publishers.spec.ts": {
-        "WILDSTRING_TEST_PODCAST": "1",
-        "WILDSTRING_TEST_PUBLISHERS": "1",
-    },
-    "music-libraries.spec.ts": {
-        "WILDSTRING_TEST_LIBRARIES": "1",
-        "WILDSTRING_TEST_PODCAST": "1",
-    },
-    "podcast-continuation.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "organize-inbox-and-web-fixes.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-player.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-presentation.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "ui-design-standards.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-episode.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-favorite-challenge.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-progress.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "personal-settings.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-search.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-search-settings.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-opml.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "podcast-identity-admin.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "radio-click.spec.ts": {"WILDSTRING_TEST_PODCAST": "1"},
-    "multipage-real.spec.ts": {"WILDSTRING_TEST_LARGE_LIBRARY": "1"},
-    "browse-real.spec.ts": {"WILDSTRING_TEST_BROWSE_LIBRARY": "1"},
-    "catalog-sort-real.spec.ts": {"WILDSTRING_TEST_DISC_LIBRARY": "1"},
-    "transcoding.spec.ts": {"WILDSTRING_TEST_TRANSCODING": "1"},
-    "gdrive-storage.spec.ts": {"WILDSTRING_TEST_GDRIVE": "1"},
-}
+SPECIAL_WEB_ENVS = {spec: env for env, specs in SUITES.values() for spec in specs}
 
 # Mapping from Web source file stems to primary Playwright specs
 WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
+    "row-menu": [
+        "agent-platform.spec.ts",
+        "library-lifecycle.spec.ts",
+        "recommendations-unified.spec.ts",
+        "podcast-player.spec.ts",
+        "podcast-favorite-challenge.spec.ts",
+    ],
     "style": ["ui-design-standards.spec.ts", "player-focus.spec.ts"],
     "browse": ["ui-design-standards.spec.ts"],
     "settings": ["ui-design-standards.spec.ts"],

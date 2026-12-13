@@ -14,17 +14,7 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 import run_web_ci_shard  # noqa: E402
-
-EXPECTED_TARGETS = {
-    "test-web",
-    "test-podcast-web",
-    "test-publisher-web",
-    "test-libraries-web",
-    "test-large-web",
-    "test-browse-web",
-    "test-catalog-web",
-    "test-transcoding-web",
-}
+from web_suites import SUITES  # noqa: E402
 
 
 def test_shards_cover_every_web_target_completely() -> None:
@@ -35,7 +25,7 @@ def test_shards_cover_every_web_target_completely() -> None:
             parts[target].append(part)
             slugs.append(slug)
 
-    assert set(parts) == EXPECTED_TARGETS
+    assert set(parts) == {"test-web", *SUITES}
     assert len(slugs) == len(set(slugs))
     for target, shards in parts.items():
         if shards == [None]:
@@ -61,17 +51,16 @@ def test_ci_workflow_matrix_matches_shard_count() -> None:
     assert indices == sorted(run_web_ci_shard.SHARDS)
 
 
-def test_spec_slices_are_valid_and_unique() -> None:
-    shard_slugs = {slug for entries in run_web_ci_shard.SHARDS.values() for _, slug, _ in entries}
-    seen_spec_slugs: set[str] = set()
-    for shard_index, slices in run_web_ci_shard.SPEC_SLICES.items():
-        assert shard_index in run_web_ci_shard.SHARDS
-        for target, slug, spec, extra_env in slices:
-            assert target in EXPECTED_TARGETS
-            assert slug not in shard_slugs and slug not in seen_spec_slugs
-            seen_spec_slugs.add(slug)
-            assert spec.endswith(".spec.ts")
-            assert isinstance(extra_env, dict) and extra_env
+def test_special_specs_have_one_fixture_and_cover_podcast_cases() -> None:
+    specs = [spec for _, files in SUITES.values() for spec in files]
+    assert len(specs) == len(set(specs))
+    env, podcast = SUITES["test-podcast-web"]
+    assert env["WILDSTRING_TEST_PODCAST"] == "1"
+    assert {
+        "radio-click.spec.ts",
+        "podcast-favorite-challenge.spec.ts",
+        "cast-output.spec.ts",
+    } <= set(podcast)
 
 
 def test_invalid_shard_is_rejected() -> None:
