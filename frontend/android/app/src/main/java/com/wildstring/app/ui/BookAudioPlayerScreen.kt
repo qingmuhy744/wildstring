@@ -567,6 +567,9 @@ private fun BookPlayerControlsPane(
         }
     }
 
+    if (bookState.beforeAlignment != null) {
+        TextButton(onClick = vm.bookPlayback::returnFromAlignment) { Text(stringResource(R.string.books_align_return)) }
+    }
     if (bookState.syncConflict) {
         Surface(
             modifier = Modifier

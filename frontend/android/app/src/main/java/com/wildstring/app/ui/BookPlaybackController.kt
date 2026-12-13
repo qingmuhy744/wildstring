@@ -15,6 +15,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.gson.Gson
 import com.wildstring.app.R
 import com.wildstring.app.data.AccountPreferences
+import com.wildstring.app.data.BookAlignment
 import com.wildstring.app.data.BookAudioChapter
 import com.wildstring.app.data.BookAudiobookChapterEntity
 import com.wildstring.app.data.BookSummary
@@ -40,6 +41,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 internal val BOOK_PLAYBACK_RATES = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f)
 
+data class BookAudioPosition(val chapter: Int, val positionMs: Long)
+
 data class BookPlaybackState(
     val book: BookSummary? = null,
     val chapters: List<BookAudioChapter> = emptyList(),
@@ -54,6 +57,7 @@ data class BookPlaybackState(
     val sleepMinutes: Int = 0,
     val error: String? = null,
     val syncConflict: Boolean = false,
+    val beforeAlignment: BookAudioPosition? = null,
 ) {
     val activeChapter: BookAudioChapter? get() = chapters.getOrNull(index)
 }
@@ -503,6 +507,7 @@ internal class BookPlaybackController(
         autoplay: Boolean = true,
         targetChapterIndex: Int? = null,
         forceReload: Boolean = false,
+        alignment: BookAlignment? = null,
     ) {
         if (!book.hasAudiobook) return
         val current = mutableState.value
@@ -515,7 +520,10 @@ internal class BookPlaybackController(
             current.error == null &&
             preparedItems.isNotEmpty()
         ) {
-            if (targetChapterIndex != null) {
+            if (alignment != null) {
+                val previous = BookAudioPosition(current.index, mutablePositionMs.value)
+                selectChapter(alignment.index, autoplay, alignment.offset, previous)
+            } else if (targetChapterIndex != null) {
                 selectChapter(targetChapterIndex, autoplay)
             } else if (autoplay && !current.playing) {
                 togglePlay()
@@ -556,10 +564,14 @@ internal class BookPlaybackController(
                 }
 
                 val initialChapter = if (checkpoint.version == 0 || intent == "restart") chapters.nextAudioChapter(-1)?.index else null
-                val startIndex = (targetChapterIndex ?: initialChapter ?: checkpoint.chapter).coerceIn(0, chapters.lastIndex)
+                val startIndex = (alignment?.index ?: targetChapterIndex ?: initialChapter ?: checkpoint.chapter).coerceIn(0, chapters.lastIndex)
                 val startChapter = chapters[startIndex]
                 val maxDur = startChapter.resolvedDurationMs
-                val startPosMs = if (targetChapterIndex != null || intent == "restart") 0L else checkpoint.position.coerceIn(0L, maxDur)
+                val startPosMs = when {
+                    alignment != null -> alignment.offset
+                    targetChapterIndex != null || intent == "restart" -> 0L
+                    else -> checkpoint.position
+                }.coerceIn(0L, maxDur)
                 val resolvedSpeed = BOOK_PLAYBACK_RATES.minByOrNull {
                     abs(it - (if (checkpoint.speed > 0f) checkpoint.speed else 1f))
                 } ?: 1f
@@ -590,6 +602,11 @@ internal class BookPlaybackController(
                     speed = resolvedSpeed,
                     seriesAutoplay = savedSeriesAutoplay(),
                     syncConflict = sync.conflict || repository.bookSyncConflict.value == book.id,
+                    beforeAlignment = when {
+                        alignment == null -> null
+                        checkpoint.version == 0 -> BookAudioPosition(initialChapter ?: 0, 0L)
+                        else -> BookAudioPosition(checkpoint.chapter, checkpoint.position)
+                    },
                 )
                 refreshSleepStatus()
             } catch (cause: CancellationException) {
@@ -655,32 +672,45 @@ internal class BookPlaybackController(
         }
     }
 
-    fun selectChapter(chapterIndex: Int, autoplay: Boolean = true) {
+    fun returnFromAlignment() {
+        val current = mutableState.value
+        val previous = current.beforeAlignment ?: return
+        selectChapter(previous.chapter, current.playing, previous.positionMs)
+    }
+
+    fun selectChapter(
+        chapterIndex: Int,
+        autoplay: Boolean = true,
+        positionMs: Long = 0,
+        beforeAlignment: BookAudioPosition? = null,
+    ) {
         if (!transport.isConnected) return
         val s = mutableState.value
         val book = s.book ?: return
         val chapter = s.chapters.getOrNull(chapterIndex) ?: return
+        val position = positionMs.coerceIn(0L, chapter.resolvedDurationMs)
         val activeBookId = transport.currentMediaItem?.mediaMetadata?.extras?.getString("bookId")
         val attached = activeBookId == book.id
         if (autoplay) onPlayStarted()
         if (attached) {
-            transport.seekTo(chapterIndex, 0L)
+            transport.seekTo(chapterIndex, position)
             if (autoplay) {
                 if (transport.playbackState == Player.STATE_IDLE) transport.prepare()
                 transport.play()
             }
         } else if (preparedItems.isNotEmpty()) {
-            transport.setMediaItems(preparedItems, chapterIndex.coerceIn(preparedItems.indices), 0L)
+            transport.setMediaItems(preparedItems, chapterIndex.coerceIn(preparedItems.indices), position)
             transport.setPlaybackSpeed(s.speed)
             if (autoplay) {
                 transport.prepare()
                 transport.play()
             }
         }
-        mutablePositionMs.value = 0L
+        mutablePositionMs.value = position
         mutableState.update {
             it.copy(
                 index = chapterIndex,
+                beforeAlignment = beforeAlignment,
                 durationMs = chapter.resolvedDurationMs,
                 attached = true,
                 playing = autoplay || it.playing,

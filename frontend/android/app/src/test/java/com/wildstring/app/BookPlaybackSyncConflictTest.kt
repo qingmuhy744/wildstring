@@ -297,6 +297,56 @@ class BookPlaybackSyncConflictTest {
     }
 
     @Test
+    fun alignedListeningRestoresTheOriginalCheckpointOrLivePositionOnlyOnce() = BookFixture().use { fixture ->
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/v1/books/new/audiobook", "/api/v1/books/paired/audiobook" -> json(
+                    """{"total_duration_ms":120000,"chapters":[
+                        {"chapter_index":0,"file_index":0,"start_file_ms":0,"end_file_ms":60000,"title":"One"},
+                        {"chapter_index":1,"file_index":0,"start_file_ms":60000,"end_file_ms":120000,"title":"Two"}]}""",
+                )
+                "/api/v1/books/new/listening-progress" -> json("""{"version":0}""")
+                "/api/v1/books/paired/listening-progress" -> json(
+                    """{"chapter_index":0,"chapter_position_ms":18000,"playback_rate":1.0,"version":1}""",
+                )
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val transport = FakeBookMediaTransport(isConnected = false, hasActiveSession = false)
+        val controller = BookPlaybackController(fixture.repository, scope, fixture.context, {}, {}, transport)
+        try {
+            val summary = BookSummary("paired", "Book", null, libraryId = "library", hasEbook = true, hasAudiobook = true)
+            val alignment = BookAlignment(1, ChapterMatch.Ratio, 37_000L)
+            controller.open(summary, alignment = alignment)
+            runBlocking { withTimeout(5000) { controller.state.first { !it.loading && it.book?.id == summary.id } } }
+            assertEquals(1, transport.lastStartIndex)
+            assertEquals(37_000L, transport.lastStartPositionMs)
+            controller.returnFromAlignment()
+            assertEquals(0, transport.lastStartIndex)
+            assertEquals(18_000L, transport.lastStartPositionMs)
+            controller.seekTo(23_000L)
+            controller.returnFromAlignment()
+            assertEquals(23_000L, transport.lastStartPositionMs)
+            controller.open(summary, alignment = alignment)
+            assertEquals(1, transport.lastStartIndex)
+            controller.returnFromAlignment()
+            assertEquals(0, transport.lastStartIndex)
+            assertEquals(23_000L, transport.lastStartPositionMs)
+            assertNull(controller.state.value.beforeAlignment)
+            controller.open(summary.copy(id = "new"), alignment = alignment)
+            runBlocking { withTimeout(5000) { controller.state.first { !it.loading && it.book?.id == "new" } } }
+            assertEquals(1, transport.lastStartIndex)
+            controller.returnFromAlignment()
+            assertEquals(0, transport.lastStartIndex)
+            assertEquals(0L, transport.lastStartPositionMs)
+        } finally {
+            controller.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun listening409StopsFutureSavesAndUpdatesControllerConflictLive() = BookFixture().use { fixture ->
         var putCount = 0
         var serverVersion = 1
