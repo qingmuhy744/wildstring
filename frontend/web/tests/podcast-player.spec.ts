@@ -135,12 +135,46 @@ test('待播列表可从节目列表和详情直接打开', async ({ page }) => 
   }
 });
 
+test('广播报保留报头和页脚，无简介显示空态', async ({ page }) => {
+  await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    for (const episode of detail.episodes) episode.description = '';
+    await route.fulfill({ response, json: detail });
+  });
+  await openRadio(page);
+  await expect(page.locator('.newspaper-body')).toHaveText('这一集没有简介。');
+  await expect(page.getByText('撒野广播报', { exact: true })).toBeVisible();
+  await expect(page.locator('.newspaper-footer')).toContainText('私人收听时光');
+  await page.setViewportSize({ width: 900, height: 720 });
+  const first = page.locator('.programme-track').first();
+  await first.scrollIntoViewIfNeeded();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await page.locator('.radio-programme').evaluate((el) => (el.scrollTop = 0));
+  if (process.env.WILDSTRING_EXPERIENCE_SHOTS)
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+  await captureExperience(page, 'radio-no-description');
+});
+
 test('播放缓存设置可保存并在重新打开后保留', async ({ page }) => {
   await login(page);
   await podcastCatalog(page);
   await page.locator('.podcasts-more-trigger').click();
   await page.getByRole('menuitem', { name: '播放缓存', exact: true }).click();
-  await page.getByRole('radio', { name: '允许所有网络', exact: true }).check();
+  const wifi = page.getByRole('radio', { name: /仅 Wi/ });
+  const all = page.getByRole('radio', { name: '允许所有网络', exact: true });
+  const unknown = page.getByText(/无法识别当前网络/);
+  await wifi.check();
+  await expect(unknown).toBeVisible();
+  await captureExperience(page, 'cache-wifi');
+  await all.check();
+  await expect(unknown).toHaveCount(0);
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: { type: 'wifi' } }),
+  );
+  await wifi.check();
+  await expect(unknown).toHaveCount(0);
+  await all.check();
   const saved = page.waitForResponse(
     (response) =>
       response.url().endsWith('/podcasts/playback-settings') &&
@@ -213,7 +247,10 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     });
   }
   await expect(dialog.getByRole('radio')).toHaveCount(0);
-  await expect(dialog).toContainText('个人自动下载请使用节目的「自动下载」');
+  const explanation = dialog.getByText(/个人自动下载在节目中设置/);
+  await expect(explanation).toBeHidden();
+  await dialog.getByText('下载和清理范围').click();
+  await expect(explanation).toBeVisible();
   await dialog.getByText('下载速度与重试', { exact: true }).click();
   await dialog.getByRole('checkbox', { name: /平缓下载/ }).check();
   await dialog.getByLabel('失败后重试').selectOption('5');

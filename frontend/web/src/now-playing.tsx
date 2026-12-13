@@ -343,13 +343,9 @@ export function NowPlaying({
             </svg>
             <span>{t('nowPlaying.collapse')}</span>
           </button>
-          {isPodcast && casting ? (
-            <span className="cast-speed-note">{t('cast.fixedSpeed')}</span>
-          ) : (
-            <span className="eyebrow">
-              撒野 <span aria-hidden="true">/</span> WILDSTRING
-            </span>
-          )}
+          <span className="eyebrow">
+            撒野 <span aria-hidden="true">/</span> WILDSTRING
+          </span>
           {isPodcast ? (
             <ThemeToggleCompact />
           ) : (

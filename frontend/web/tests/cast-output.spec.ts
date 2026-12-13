@@ -1797,11 +1797,16 @@ for (const queued of [false, true]) {
         await page.keyboard.press('Escape');
         await page.getByRole('button', { name: '全屏播放', exact: true }).click();
         const full = page.getByRole('dialog', { name: '播客全屏播放' });
-        await expect(full.locator('.playback-rate-control select')).toBeDisabled();
-        await expect(full.getByText(/投放时仅支持/)).toBeVisible();
+        await expect(full.getByText(/投放时仅支持/)).toHaveCount(0);
         await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
         await captureExperience(page, 'cast-stage');
+        await full.getByRole('button', { name: /播放倍速 1×/ }).click();
+        await expect(page.getByText('投放时仅支持 1×，切回本机可调速。')).toBeVisible();
+        await captureExperience(page, 'cast-speed-toast');
         await full.getByRole('button', { name: '收起全屏播放' }).click();
+      } else {
+        await compact.getByRole('button', { name: /播放倍速 1×/ }).press('Enter');
+        await expect(page.getByText('投放时仅支持 1×，切回本机可调速。')).toBeVisible();
       }
       await trigger.click();
       await local.click();
@@ -6703,6 +6708,8 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', '需要隔离播客夹具');
   const { deviceA, trigger, speaker, state } = await openCastFixture(page);
   deviceA.capabilities.can_seek = false;
+  deviceA.capabilities.can_set_volume = false;
+  state.volume = null;
   const commands: CastCommandPayload[] = [];
   await page.route('**/api/v1/cast/commands', (route) => {
     commands.push(route.request().postDataJSON());
@@ -6724,11 +6731,32 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
     duration_ms: 25000,
     position_ms: 4000,
   });
+  await expect(page.locator('.cast-volume-readout')).toHaveText('—');
+  // Let the episode start notification clear before counting cast hints.
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+  const volume = page
+    .getByTestId('cast-output-popover')
+    .getByRole('slider', { name: '设备音量', exact: true });
+  await expect(volume).toBeDisabled();
+  await volume.click({ force: true });
+  await expect(page.getByText('当前设备不支持调节音量。')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   await expect(page.locator('.newspaper-body')).toContainText('00:05');
   await expect(page.locator('.podcast-timecode')).toHaveCount(0);
-  await expect(page.locator('.newspaper-footer')).toContainText('当前设备不支持跳转');
+  await expect(page.locator('.newspaper-footer')).not.toContainText('当前设备不支持跳转');
+  await expect(page.locator('.retro-tuner-hint')).toHaveCount(0);
+  await expect(page.locator('.retro-tuner-track')).not.toHaveAttribute('title');
+  const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
+  await expect(tuner).toBeDisabled();
+  await tuner.press('ArrowRight');
+  const seekHint = page.getByText('当前设备不支持跳转。');
+  await expect(seekHint).toBeVisible();
+  await tuner.click({ force: true });
+  await expect(seekHint).toHaveCount(1);
+  await expect(page.getByText('当前设备不支持调节音量。')).toHaveCount(0);
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(1);
+  expect(commands.map((command) => command.action)).toEqual(['play_queue']);
   await expect(page.locator('.newspaper-footer')).not.toContainText('点击时间码跳转');
   await captureExperience(page, 'cast-no-seek', [1360, 900]);
 });
@@ -6995,7 +7023,7 @@ test('有声书按章交接、定位、跳过隐藏章、系列连播和进度�
     },
   );
   await expect(progress).toBeDisabled();
-  await progress.dispatchEvent('pointerdown');
+  await progress.click({ force: true });
   await expect(page.getByText('当前设备不支持跳转。')).toBeVisible();
   await expect(compact.getByRole('button', { name: /后退15秒/ })).toBeDisabled();
   await report(first.id, 0, 60000, 'stopped');

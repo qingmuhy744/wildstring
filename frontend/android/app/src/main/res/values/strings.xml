@@ -10,13 +10,10 @@
     <string name="settings_group_assistant">Assistant</string>
     <string name="settings_assistant">WildString assistant / notifications &amp; drafts</string>
     <string name="settings_unread">%1$d unread notifications</string>
-    <string name="settings_assistant_hint">Chat from the AI tab. Review metadata, artwork and lyric candidates on the web.</string>
-    <string name="metadata_review_on_web">Review and apply metadata, artwork and lyric candidates in the web management center. They remain unchanged until you confirm there.</string>
     <string name="playlist_drafts">Playlist drafts</string>
     <string name="settings_research">Web &amp; memory</string>
     <string name="settings_notifications">Notification settings</string>
     <string name="settings_group_server_admin">Server management</string>
-    <string name="settings_server_admin_hint">Manage libraries, folders, permissions, shared audio cleanup and plugins on the web.</string>
     <string name="settings_group_playback">Playback</string>
     <string name="settings_quality">Playback quality</string>
     <string name="quality_original">Original</string>
@@ -34,9 +31,9 @@
     <string name="settings_diagnostics">Playback diagnostics</string>
     <string name="settings_diagnostics_hint">Network buffering, audio decoding and output status</string>
     <string name="settings_group_handoff">Cross-device handoff</string>
-    <string name="handoff_off">Prompts off · tap to sync the queue manually</string>
-    <string name="handoff_auto">Auto resume · tap to sync the queue manually</string>
-    <string name="handoff_hint">Gentle prompt · tap to sync the queue manually</string>
+    <string name="handoff_off">Off</string>
+    <string name="handoff_auto">Auto resume</string>
+    <string name="handoff_hint">Gentle prompt</string>
     <string name="settings_music_handoff">Music handoff</string>
     <string name="settings_podcast_resume">Podcast episode resume</string>
     <string name="podcast_resume_auto_value">Resume from the last position</string>
@@ -45,7 +42,6 @@
     <string name="podcast_resume_ask">Ask before playing</string>
     <string name="podcast_resume_auto">Resume automatically (default)</string>
     <string name="podcast_resume_restart">Start over</string>
-    <string name="podcast_resume_hint">Each episode\'s progress is saved separately. It syncs during playback and stays on this device while offline; conflicts are surfaced in the player.</string>
     <string name="settings_group_podcast_cache">Podcast playback cache</string>
     <string name="podcast_cache_saved">Podcast cache settings saved.</string>
     <string name="podcast_cache_failed">Couldn\'t save podcast cache settings. Reopen settings and try again.</string>
@@ -381,7 +377,6 @@
     <string name="favorite_saved">In favorites</string>
     <string name="favorite_not_saved">Not in favorites</string>
     <string name="favorite_saving">Saving</string>
-    <string name="queue_drag_hint">Drag the handle on the right to reorder</string>
     <string name="queue_locate_current">Current song</string>
     <string name="clear">Clear</string>
     <string name="queue_close">Close play queue</string>
@@ -450,7 +445,8 @@
     <string name="library_management">Library management</string>
     <string name="lyrics_edit">Edit lyrics</string>
     <string name="metadata_suggestions">Metadata updates &amp; suggestions</string>
-    <string name="manage_on_web">Manage this server feature on the web.</string>
+    <string name="manage_on_web">Continue on the web.</string>
+    <string name="manage_open_web">Open management</string>
     <string name="metadata_permission_needed">Metadata editing permission is required.</string>
     <string name="sleep_end_pause">Pause after this song</string>
     <string name="not_enabled">Off</string>
@@ -864,7 +860,6 @@
     <string name="agent_ws_view_diff_and_evidence">View diff &amp; evidence</string>
     <string name="agent_ws_view_draft">View draft</string>
     <string name="agent_ws_view_result">View result</string>
-    <string name="agent_ws_web_manage_hint">Please manage inspections, task schedules, and model connections on the web.</string>
     <string name="app_upd_already_latest">No newer version in this channel.</string>
     <string name="app_upd_asset_missing">The latest release does not include a complete Android package yet. Please try again later.</string>
     <string name="app_upd_cancelling_download">Cancelling download…</string>
@@ -928,7 +923,6 @@
     <string name="ext_music_copied_artist_title">Copied artist and song title</string>
     <string name="ext_music_copy_title">Copy Title</string>
     <string name="ext_music_date_format">MMM d, HH:mm</string>
-    <string name="ext_music_description">Discover music you may want to collect from authentic external sources. New discoveries don\'t necessarily mean newly released; you can find and download them yourself into the import folder.</string>
     <string name="ext_music_discovering">Discovering…</string>
     <string name="ext_music_empty_default">No new discoveries yet. Adjust sources or refresh another batch manually.</string>
     <string name="ext_music_empty_disabled">Not enabled yet. Open New Music Settings to choose sources and update frequency.</string>
@@ -966,7 +960,6 @@
     <string name="ext_music_src_lastfm_tags">Last.fm Public Tags</string>
     <string name="ext_music_stale_hint">Network update incomplete; showing previous results.</string>
     <string name="ext_music_suggestion_dismissed">Suggestion dismissed</string>
-    <string name="ext_music_title">Next track, go discover.</string>
     <string name="ext_music_updated_at">Updated %1$s</string>
     <string name="ext_music_view_source">View Source</string>
     <string name="ext_music_want">Want to Listen</string>
@@ -976,9 +969,7 @@
     <string name="gain_panel_analysis_incomplete">Analysis incomplete: %1$s</string>
     <string name="gain_panel_analyze_loudness">Analyze Track Loudness and Peak</string>
     <string name="gain_panel_analyzing">Analyzing in background…</string>
-    <string name="gain_panel_auto_save_hint">Mode saves automatically when selected; after editing preamp and clipping protection, tap the save button below.</string>
-    <string name="gain_panel_description">Automatic loudness leveling, album adjustment, and track trim are controlled separately and saved per account; manual album and track values are combined without rewriting audio.</string>
-    <string name="gain_panel_fallback_hint">Falls back to track ReplayGain when album gain is missing. Existing tags take priority; untagged tracks can be analyzed by an administrator.</string>
+    <string name="gain_panel_fallback_hint">Album ReplayGain is missing. Using track gain.</string>
     <string name="gain_panel_manual_saved">Manual adjustment saved.</string>
     <string name="gain_panel_mode_album">Album ReplayGain</string>
     <string name="gain_panel_mode_off">Off</string>
@@ -988,7 +979,6 @@
     <string name="gain_panel_peak_limited_suffix"> (limited by peak protection)</string>
     <string name="gain_panel_preamp_label">Leveling preamp dB (-12 to 12)</string>
     <string name="gain_panel_prevent_clipping">Prevent clipping based on peak</string>
-    <string name="gain_panel_prevent_clipping_hint">Only attenuates when peaks are unknown; after peak analysis, headroom can be used to amplify automatically.</string>
     <string name="gain_panel_reset">Reset</string>
     <string name="gain_panel_reset_done">Reset to zero.</string>
     <string name="gain_panel_save_album_gain">Save Album Adjustment</string>
@@ -1475,7 +1465,6 @@
     <string name="rec_panel_ranking_community">Community Top Tracks</string>
     <string name="rec_panel_ranking_personal">My Top Tracks</string>
     <string name="rec_panel_rankings_community_hint">Aggregated listening rankings across all users, with no other account info shown.</string>
-    <string name="rec_panel_rankings_personal_hint">Based only on this account\'s listening history.</string>
     <string name="rec_panel_refresh_rankings">Refresh rankings</string>
     <string name="rec_panel_save_preferences">Save Preferences</string>
     <string name="rec_panel_settings_hint">Saved per account. Only recommends playable tracks in your library from chosen sources.</string>
@@ -1944,7 +1933,7 @@
     <string name="agent_ws_book_rule_future_only">Scope: apply to future scans only</string>
     <string name="agent_ws_notice_title_book_rule_pending">Series rule draft pending review</string>
     <string name="agent_ws_notice_title_book_curation_pending">Book curation draft pending review</string>
-    <string name="cast_podcast_rate">Casting to %1$s at normal speed. Switch to this device to change speed.</string>
+    <string name="cast_podcast_gain">Podcast gain is unavailable while casting. Switch to this device to adjust it.</string>
     <string name="cast_volume_unknown">Volume unavailable</string>
     <string name="cast_fixed_speed">Casting at 1×. Switch to this device to change speed.</string>
     <string name="cast_output_title">Playback output</string>

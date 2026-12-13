@@ -1903,7 +1903,7 @@ export function useCast(userId: string, player: Player) {
 
   const setRemoteVolume = useCallback(
     async (volumePct: number) => {
-      if (!activeDevice) return;
+      if (!activeDevice?.capabilities.can_set_volume) return;
       const clamped = Math.max(0, Math.min(100, Math.round(volumePct)));
       setSnapshot((prev) => withOptimisticAudio(prev, activeDevice, { volume: clamped }));
       await dispatchFor({

@@ -309,8 +309,15 @@ export function Library({
   const profile = currentUser.profile;
   const canManage = profile !== 'listener';
   const canImport = profile === 'owner' || profile === 'librarian';
-  const [accountOpen, setAccountOpen] = useState(() =>
-    ['devices', 'assistant-settings'].includes(readPreference('wildstring:active_view') || ''),
+  const [manageOpen, setManageOpen] = useState(
+    () =>
+      (canManage && new URLSearchParams(window.location.search).get('manage') === '1') ||
+      (user.profile === 'owner' && hasDriveCallback()),
+  );
+  const [accountOpen, setAccountOpen] = useState(
+    () =>
+      !manageOpen &&
+      ['devices', 'assistant-settings'].includes(readPreference('wildstring:active_view') || ''),
   );
   const [settingsLocation, setSettingsLocation] = useState<{
     section: PersonalSection | null;
@@ -457,9 +464,6 @@ export function Library({
       navigationRequest.current?.abort();
     },
     [],
-  );
-  const [manageOpen, setManageOpen] = useState(
-    () => user.profile === 'owner' && hasDriveCallback(),
   );
   const [managementTab, setManagementTab] = useState<ManagementTab>(() =>
     hasDriveCallback() ? 'libraries' : 'home',

@@ -244,15 +244,15 @@ export async function api<T>(
 
 export const artist = (track: Track) =>
   track.artists.join(' / ') || i18n.t('apiHelpers.unknownArtist');
+export function podcastNetwork() {
+  const { connection } = navigator as Navigator & { connection?: { type?: string } };
+  return connection?.type === 'wifi' || connection?.type === 'cellular'
+    ? connection.type
+    : 'unknown';
+}
 export const streamUrl = (track: Track) => {
   if (track.id.startsWith('podcast_ep_')) {
-    const connection = (navigator as Navigator & { connection?: { type?: string } }).connection;
-    const network =
-      connection?.type === 'wifi'
-        ? 'wifi'
-        : connection?.type === 'cellular'
-          ? 'cellular'
-          : 'unknown';
+    const network = podcastNetwork();
     return `/api/v1/podcasts/episodes/${encodeURIComponent(track.id.replace('podcast_ep_', ''))}/stream?proxy=1&cache=1&network=${network}`;
   }
   return `/api/v1/tracks/${encodeURIComponent(track.id)}/stream`;

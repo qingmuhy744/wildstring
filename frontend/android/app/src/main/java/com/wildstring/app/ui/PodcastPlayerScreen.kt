@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -44,6 +43,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -598,6 +598,7 @@ private fun PodcastPlayerControls(
     LaunchedEffect(progressMessage) { if (progressMessage != null) vm.podcastProgress.clearPageNotice() }
     val feedback = LocalTactileFeedback.current
     var scrub by remember { mutableStateOf<Float?>(null) }
+    val context = LocalContext.current
     var speedMenu by remember(cast.isCasting) { mutableStateOf(false) }
     var speed by remember(vm.controller) { mutableFloatStateOf(vm.controller?.playbackParameters?.speed ?: 1f) }
     val playActionLabel = stringResource(if (state.playing || (cast.isCasting && state.buffering) || vm.controller?.playWhenReady == true) R.string.pod_player_pause else R.string.pod_player_play)
@@ -625,15 +626,29 @@ private fun PodcastPlayerControls(
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.podcast_gain_title)) },
                     trailingIcon = { Text(gainText, fontFamily = FontFamily.Monospace) },
-                    enabled = podcastId != null && !cast.isCasting,
-                    onClick = tactile { moreMenu = false; gainDialog = true },
+                    modifier = Modifier.alpha(if (cast.isCasting) 0.68f else 1f),
+                    enabled = podcastId != null,
+                    onClick = tactile {
+                        moreMenu = false
+                        if (cast.isCasting) android.widget.Toast.makeText(context, R.string.cast_podcast_gain, android.widget.Toast.LENGTH_SHORT).show()
+                        else gainDialog = true
+                    },
                 )
                 if (compact) {
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text(stringResource(R.string.podcast_previous_episode)) }, onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(-1) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.podcast_next_episode)) }, onClick = tactile { moreMenu = false; vm.skipPodcastEpisode(1) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.pod_player_queue_label)) }, onClick = tactile { moreMenu = false; onQueue() })
-                    if (!cast.isCasting) listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
+                    if (cast.isCasting) {
+                        DropdownMenuItem(
+                            modifier = Modifier.alpha(0.68f),
+                            text = { Text("1×") },
+                            onClick = tactile {
+                                moreMenu = false
+                                android.widget.Toast.makeText(context, R.string.cast_fixed_speed, android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    } else listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                         DropdownMenuItem(
                             text = { Text("${rate}×", color = if (rate == speed) MaterialTheme.colorScheme.tertiary else Color.Unspecified) },
                             onClick = tactile { vm.controller?.setPlaybackSpeed(rate); speed = rate; moreMenu = false },
@@ -659,7 +674,7 @@ private fun PodcastPlayerControls(
                     steps = 11,
                     modifier = Modifier.testTag("podcast-gain-slider").semantics { contentDescription = gainLabel; stateDescription = gainText },
                 )
-                Text(stringResource(R.string.podcast_gain_distortion), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (gainDb > 0) Text(stringResource(R.string.podcast_gain_distortion), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(tactile { gainDialog = false }) { Text(stringResource(R.string.done)) } },
@@ -717,7 +732,11 @@ private fun PodcastPlayerControls(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .testTag("podcast-speed")
-                                .clickable(enabled = !cast.isCasting, onClick = tactile { speedMenu = true }),
+                                .alpha(if (cast.isCasting) 0.68f else 1f)
+                                .clickable(role = Role.Button, onClick = tactile {
+                                    if (cast.isCasting) android.widget.Toast.makeText(context, R.string.cast_fixed_speed, android.widget.Toast.LENGTH_SHORT).show()
+                                    else speedMenu = true
+                                }),
                         ) {
                             Text(
                                 text = if (cast.isCasting) "1×" else "${speed}×",
@@ -848,30 +867,9 @@ private fun PodcastPlayerControls(
                 if (moreShown > 0f) Box(Modifier.presence(moreShown)) { moreButton() }
             }
             Column(Modifier.fillMaxWidth()) {
-            cast.activeTarget?.let { target ->
-                val problem = if (cast.errorCode == "device_offline") stringResource(R.string.cast_device_offline) else cast.error
-                val switch = if (onCast != null) Modifier.clickable(
-                    role = Role.Button,
-                    onClickLabel = stringResource(R.string.cast_output_aria),
-                    onClick = tactile(onCast),
-                ) else Modifier
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("podcast-cast-status").then(switch),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        problem ?: stringResource(R.string.cast_podcast_rate, target.displayName),
-                        modifier = Modifier.weight(1f),
-                        color = if (problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (onCast != null) Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (cast.isCasting && onCast != null) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    CastDevicePill(cast, "podcast-cast-status", onCast)
                 }
             }
             if (progressConflict || progressMessage != null) {

@@ -388,10 +388,16 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("daily-rankings").performClick()
                 compose.onNodeWithText("大家常听", substring = false).performClick()
                 compose.waitUntil(10_000) { fixture.requests.any { it.first.contains("/rankings?") && it.first.contains("scope=community") } }
-                compose.onNodeWithText("所有用户的汇总收听排行，不展示其他账号信息。").assertExists()
+                val privacy = uiString(R.string.rec_panel_rankings_community_hint)
+                compose.onNodeWithText(privacy).assertDoesNotExist()
+                compose.onNodeWithContentDescription(privacy, substring = true).assertExists()
                 compose.onNode(hasText("真实本库歌曲") and hasAnyAncestor(hasTestTag("listening-rankings"))).performClick()
                 compose.waitUntil(10_000) { vm.state.value.current?.id == "local-a" }
-                capture("recommendation-rankings-phone.png")
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    capture("rankings-$theme.png")
+                }
+                compose.runOnIdle { vm.settings.appearance("light") }
             } catch (error: Exception) {
                 capture("recommendation-daily-failure.png")
                 throw error
@@ -631,7 +637,11 @@ class RecommendationExperienceTest {
                 compose.onAllNodes(hasText(uiString(R.string.play), substring = false) and hasAnyAncestor(hasTestTag("external-item-outside"))).assertCountEquals(0)
                 compose.onNodeWithText("库外音乐 · 需自行获取后导入").assertExists()
                 compose.onNodeWithTag("external-item-inside").assertDoesNotExist()
-                capture("recommendation-external-phone.png")
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    capture("external-$theme.png")
+                }
+                compose.runOnIdle { vm.settings.appearance("light") }
                 compose.onAllNodesWithText("复制歌名").onFirst().performClick()
                 compose.onNodeWithText("已复制艺人和歌名").assertExists()
                 compose.onNode(hasText("想听", substring = false) and hasAnyAncestor(hasTestTag("external-item-outside"))).performScrollTo().performClick()

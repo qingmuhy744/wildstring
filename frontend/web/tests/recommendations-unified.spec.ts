@@ -1,4 +1,4 @@
-import { section, test } from './helpers';
+import { captureExperience, section, test } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login, audio } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -128,7 +128,9 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
     path: `../../artifacts/recommendations-daily-${info.project.name}-light.png`,
     fullPage: true,
   });
+  await captureExperience(page, 'discover');
   await panel.locator('.ai-discover > summary').click();
+  await captureExperience(page, 'discover-open');
   const selector = panel.getByLabel('这次找歌使用的连接', { exact: true });
   await expect(selector).toHaveValue('local');
   await expect(selector.locator('option')).toHaveCount(3);
@@ -234,7 +236,11 @@ test('个人与大家排行按真实范围请求，跨页队列完整且不展�
   await panel.getByLabel('排行时间范围').selectOption('7d');
   await panel.getByLabel('排行指标').selectOption('listened_ms');
   await expect.poll(() => calls.rank.at(-1)).toContain('metric=listened_ms');
-  await expect(panel).toContainText('不展示个人记录');
+  await expect(panel).not.toContainText('不展示个人记录');
+  await expect(
+    panel.getByRole('button', { name: '大家常听', exact: true }),
+  ).toHaveAccessibleDescription(/不展示个人记录/);
+  await captureExperience(page, 'rankings');
   await expect(panel).not.toContainText('qingmuhy');
   await panel.getByRole('button', { name: '播放排行', exact: true }).click();
   await expect
@@ -248,6 +254,13 @@ test('个人与大家排行按真实范围请求，跨页队列完整且不展�
   await panel.getByRole('button', { name: '查看更多排行 · 20 / 23', exact: true }).click();
   await expect(panel.locator('.ranking-track')).toHaveCount(23);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('库外推荐未开启时保留设置入口', async ({ page }) => {
+  await fixture(page);
+  await page.getByRole('button', { name: '库外推荐', exact: true }).click();
+  await expect(page.getByRole('button', { name: '设置收歌建议' })).toBeVisible();
+  await captureExperience(page, 'external-off');
 });
 
 test('库外收歌建议只给线索，想收跨批保留，失败回滚与库内播放区分', async ({ page }, info) => {
@@ -337,6 +350,7 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
   await page.getByRole('button', { name: '库外推荐', exact: true }).click();
   const panel = page.getByRole('region', { name: '库外推荐', exact: true });
   await expect(panel.locator('.external-suggestion')).toHaveCount(1);
+  await captureExperience(page, 'external');
   const card = panel
     .locator('.external-suggestion')
     .filter({ has: page.getByRole('heading', { name: outside.name, exact: true }) });

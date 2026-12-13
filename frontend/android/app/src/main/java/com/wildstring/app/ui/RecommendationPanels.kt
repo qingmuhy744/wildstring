@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
@@ -387,13 +388,19 @@ internal fun recommendationIssue(code: String): String = when {
     LaunchedEffect(scope, period, metric) { action.run { ranking = null; load() }; if (action.message == DONE_STATUS) action.message = null }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("listening-rankings")) {
         back?.let { TextButton(it) { Text(stringResource(R.string.rec_panel_back_daily_rec)) } }
-        PrimaryTabRow(if (scope == "personal") 0 else 1) { listOf("personal" to stringResource(R.string.rec_panel_ranking_personal), "community" to stringResource(R.string.rec_panel_ranking_community)).forEach { (id, label) -> Tab(scope == id, { scope = id }, text = { Text(label) }) } }
+        PrimaryTabRow(if (scope == "personal") 0 else 1) {
+            Tab(scope == "personal", { scope = "personal" }, text = { Text(stringResource(R.string.rec_panel_ranking_personal)) })
+            val community = stringResource(R.string.rec_panel_ranking_community)
+            val privacy = stringResource(R.string.rec_panel_rankings_community_hint)
+            Tab(scope == "community", { scope = "community" },
+                modifier = Modifier.semantics { contentDescription = "$community · $privacy" },
+                text = { Text(community) })
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             SimpleRecommendationChoice(listOf("7d" to stringResource(R.string.rec_panel_ranking_7d), "30d" to stringResource(R.string.rec_panel_ranking_30d), "90d" to stringResource(R.string.rec_panel_ranking_90d), "all" to stringResource(R.string.rec_panel_ranking_all)), period) { period = it }
             SimpleRecommendationChoice(listOf("plays" to stringResource(R.string.rec_panel_metric_plays), "listened_ms" to stringResource(R.string.rec_panel_metric_duration)), metric) { metric = it }
             IconButton({ coroutine.launch { action.run { load() } } }, enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.rec_panel_refresh_rankings)) }
         }
-        Text(if (scope == "community") stringResource(R.string.rec_panel_rankings_community_hint) else stringResource(R.string.rec_panel_rankings_personal_hint), style = MaterialTheme.typography.bodySmall)
         ActionStatus(action)
         ranking?.let { page ->
             Row { Button({ vm.play(page.items.map { it.track }) }, enabled = page.items.isNotEmpty()) { Text(stringResource(R.string.rec_panel_play_rankings)) }

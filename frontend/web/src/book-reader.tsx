@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
 import { Icon } from './icons';
 import type { CastController, CastDevice } from './cast';
-import { CastFixedRate, CastOutputControl, castHint } from './cast-output';
+import { CastFixedRate, CastOutputControl, castHint, restrictedRange } from './cast-output';
 import { usePlaybackPosition } from './playback-state';
 import { AudioChapterDrawer } from './book-chapter-list';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
@@ -2945,10 +2945,7 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
         <input
           type="range"
           className="book-audio-scrubber"
-          disabled={!session.canSeek}
-          onPointerDown={(event) =>
-            !session.canSeek && castHint(event.currentTarget, t('cast.noSeek'))
-          }
+          {...restrictedRange(!session.canSeek && t('cast.noSeek'))}
           aria-label={current.title}
           aria-valuetext={t('playerPage.progressTimeAria', {
             elapsed: time(session.positionMs / 1000),

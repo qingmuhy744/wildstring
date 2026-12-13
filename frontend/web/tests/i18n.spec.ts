@@ -121,7 +121,7 @@ test('recommendation page, preferences and charts are translated', async ({ page
 
   await panel.getByRole('button', { name: 'Listening charts', exact: true }).click();
   const charts = page.getByRole('region', { name: 'Listening charts', exact: true });
-  await expect(charts.getByRole('heading', { name: 'The ones on repeat.' })).toBeVisible();
+  await expect(charts.getByRole('heading', { name: 'Listening charts' })).toBeVisible();
   await expect(charts.getByRole('button', { name: 'Play chart', exact: true })).toBeVisible();
   await expect(
     charts.getByRole('button', { name: 'Community repeats', exact: true }),
@@ -129,8 +129,10 @@ test('recommendation page, preferences and charts are translated', async ({ page
 
   await panel.getByRole('button', { name: 'Beyond your library', exact: true }).click();
   await expect(
-    page.getByRole('region', { name: 'Beyond your library', exact: true }),
-  ).toContainText('Sounds not on your shelves yet.');
+    page
+      .getByRole('region', { name: 'Beyond your library', exact: true })
+      .getByRole('heading', { name: 'Beyond your library', exact: true }),
+  ).toBeVisible();
 });
 
 test('assistant chat uses English labels and fallback text', async ({ page }, info) => {

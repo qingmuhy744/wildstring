@@ -16,6 +16,25 @@ async function tracks(page: Page) {
   }[];
 }
 
+test('管理直达链接遵守成员权限并可返回播放', async ({ page }) => {
+  await login(page);
+  await page.goto('/?manage=1');
+  const heading = page.getByRole('heading', { name: '管理中心', exact: true });
+  await expect(heading).toBeVisible();
+  await leaveSettings(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await page.route('**/api/v1/auth/status', async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    status.user.profile = 'listener';
+    await route.fulfill({ response, json: status });
+  });
+  await page.goto('/?manage=1');
+  await expect(page.getByRole('button', { name: '播放全部', exact: true })).toBeVisible();
+  await expect(heading).toHaveCount(0);
+});
+
 test('管理导航、播放持续、曲库命名持久化与部署设置', async ({ page }, info) => {
   await login(page);
   await page.getByRole('button', { name: '播放全部', exact: true }).click();

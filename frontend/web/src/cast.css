@@ -18,9 +18,13 @@
 }
 
 .cast-fixed-rate,
-.book-player-bar .podcast-skip[aria-disabled='true'],
+.podcast-skip[aria-disabled='true'],
+.cast-mute-button[aria-disabled='true'],
+.cast-remote-volume-controls input[aria-disabled='true'],
+.timeline input[aria-disabled='true'],
+.volume input[aria-disabled='true'],
 .book-audio .book-skip-pill[aria-disabled='true'],
-.book-audio-scrubber:disabled {
+.book-audio-scrubber[aria-disabled='true'] {
   opacity: 0.65;
 }
 

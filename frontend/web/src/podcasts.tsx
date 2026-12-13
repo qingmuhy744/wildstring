@@ -22,7 +22,7 @@ import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
 import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import { setEpisodeCompleted, type EpisodeProgress } from './podcast-progress';
-import { api, ApiError, localizedErrorCodeMessage, type Track } from './api';
+import { api, ApiError, localizedErrorCodeMessage, podcastNetwork, type Track } from './api';
 import { Icon } from './icons';
 import { rememberPodcastCover } from './cover';
 import { cleanPodcastDescription, renderPodcastDescription } from './podcast-description';
@@ -1984,7 +1984,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 />
                 <span>{t('podcasts.prefetchNext')}</span>
               </label>
-              <p className="podcast-settings-desc">{t('podcasts.cacheDesc')}</p>
+              <details className="storage-advanced">
+                <summary>{t('podcasts.cacheInfo')}</summary>
+                <p className="podcast-settings-desc">{t('podcasts.cacheDesc')}</p>
+              </details>
             </div>
             <div className="podcast-settings-section">
               <label className="podcast-settings-title">{t('podcasts.networkPolicy')}</label>
@@ -2011,7 +2014,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   </label>
                 ))}
               </div>
-              <p className="podcast-settings-desc">{t('podcasts.networkNote')}</p>
+              {playbackSettings.network_policy === 'wifi' && podcastNetwork() === 'unknown' && (
+                <p className="podcast-settings-desc" role="status">
+                  {t('podcasts.networkNote')}
+                </p>
+              )}
             </div>
             <PodcastQueueDefaults />
             {playbackSettingsError && (
@@ -2133,7 +2140,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 )}
               </section>
 
-              <p className="podcast-settings-desc">{t('podcasts.serverStorageNote')}</p>
+              <details className="storage-advanced">
+                <summary>{t('podcasts.serverStorageInfo')}</summary>
+                <p className="podcast-settings-desc">{t('podcasts.serverStorageNote')}</p>
+              </details>
 
               <details className="storage-advanced">
                 <summary>{t('podcasts.speedAndRetry')}</summary>

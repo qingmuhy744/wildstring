@@ -153,12 +153,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                     }
                     SettingsGroup("Last.fm") { LastfmSettings(vm) }
                     if (state.account?.isOwner == true) SettingsGroup(stringResource(R.string.settings_group_server_admin)) {
-                        Text(
-                            stringResource(R.string.settings_server_admin_hint),
-                            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        WebManagement(vm, compact = true)
                     }
                 }
                 SettingsSection.Playback -> {
@@ -205,7 +200,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                         val podcastMode by vm.podcastProgress.mode.collectAsStateWithLifecycle()
                         SettingsChoice(stringResource(R.string.settings_podcast_resume), stringResource(when(podcastMode) { "auto" -> R.string.podcast_resume_auto_value; "restart" -> R.string.podcast_resume_restart_value; else -> R.string.podcast_resume_ask_value }), Icons.Default.Podcasts,
                             listOf("ask" to stringResource(R.string.podcast_resume_ask), "auto" to stringResource(R.string.podcast_resume_auto), "restart" to stringResource(R.string.podcast_resume_restart)), podcastMode,
-                            stringResource(R.string.podcast_resume_hint), vm.podcastProgress::mode)
+                            change = vm.podcastProgress::mode)
                     }
                     SettingsGroup(stringResource(R.string.podcast_continue_group)) {
                         val cloud by vm.podcastCloud.collectAsStateWithLifecycle()
@@ -324,10 +319,10 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                 }
                 SettingsSection.Assistant -> {
                     SettingsGroup(stringResource(R.string.settings_group_assistant)) {
+                        val unread = if (inbox.owner == vm.repository.session.cacheScope() && inbox.unread > 0)
+                            stringResource(R.string.settings_unread, inbox.unread) else null
                         SettingsAction(stringResource(R.string.notifications), Icons.Default.Notifications,
-                            tag = "inbox") { feature = "notifications" }
-                        Text(if (inbox.owner == vm.repository.session.cacheScope() && inbox.unread > 0) stringResource(R.string.settings_unread, inbox.unread) else stringResource(R.string.settings_assistant_hint),
-                            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            subtitle = unread, tag = "inbox") { feature = "notifications" }
                         SettingsAction(stringResource(R.string.settings_research), Icons.Default.TravelExplore) { feature = "research" }
                         SettingsAction(stringResource(R.string.settings_notifications), Icons.Default.Notifications) { feature = "channels" }
                     }

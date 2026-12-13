@@ -313,9 +313,12 @@ class AgentWorkspaceTest {
         Fixture().use { fixture -> try {
             connect(vm, fixture)
             openNotifications()
-            compose.waitUntil(15_000) { compose.onAllNodesWithText("新草案待确认").fetchSemanticsNodes().isNotEmpty() }
+            // A refresh keeps cached rows visible while the action is disabled.
+            val markAllRead = hasText(uiString(R.string.agent_ws_mark_all_read)) and isEnabled()
+            compose.waitUntil(15_000) { compose.onNode(markAllRead).isDisplayed() }
+            compose.onNodeWithText("新草案待确认").assertExists()
             fixture.rejectReadAll = true
-            compose.onNodeWithText(uiString(R.string.agent_ws_mark_all_read)).performClick()
+            compose.onNode(markAllRead).performClick()
             compose.waitUntil(15_000) { fixture.requests.count { it.first == "POST /api/v1/agent/notifications/read-all" } == 1 }
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_plat_err_generic, 500), substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("新草案待确认").assertExists()
@@ -324,7 +327,7 @@ class AgentWorkspaceTest {
             fixture.rejectReadAll = false
             val readGate = CountDownLatch(1); val refreshGate = CountDownLatch(1)
             fixture.readAllGate = readGate; fixture.inboxRefreshGate = refreshGate
-            compose.onNodeWithText(uiString(R.string.agent_ws_mark_all_read)).performClick()
+            compose.onNode(markAllRead).performClick()
             compose.waitUntil(15_000) { fixture.requests.count { it.first == "POST /api/v1/agent/notifications/read-all" } == 2 }
             val progress = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo) and hasAnyAncestor(hasTestTag("agent-notifications"))
             compose.onAllNodes(progress).assertCountEquals(1)
@@ -522,15 +525,13 @@ class AgentWorkspaceTest {
                 openNotifications()
                 compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_view_draft)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(uiString(R.string.agent_ws_view_draft)).performClick()
-                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.metadata_review_on_web)).fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.manage_on_web)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("draft-confirm").assertDoesNotExist()
                 compose.onNodeWithText(uiString(R.string.agent_ws_reject), substring = false).assertDoesNotExist()
                 assertEquals("pending", fixture.status)
                 assertFalse(fixture.requests.any { it.first.endsWith("/draft-one/accept") || it.first.endsWith("/draft-one/reject") || it.first.endsWith("/draft-one/cover-preview") })
-                if (kind in setOf("metadata_batch", "lyrics_batch", "intake")) {
-                    compose.onNodeWithText(uiString(R.string.review_web)).assertHasClickAction()
-                    compose.onNodeWithText(uiString(R.string.review_copy)).assertHasClickAction()
-                }
+                compose.onNodeWithText(uiString(R.string.review_web)).assertHasClickAction()
+                compose.onNodeWithText(uiString(R.string.review_copy)).assertHasClickAction()
                 if (kind == "lyrics") capture("candidate-web-only-phone.png")
                 compose.onNodeWithText(uiString(R.string.close), substring = false).performClick()
                 closeNotifications()
@@ -710,7 +711,7 @@ class AgentWorkspaceTest {
 
             compose.onNodeWithText(uiString(R.string.agent_ws_view_change)).performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithText(uiString(R.string.agent_ws_change_track_count, 20)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(uiString(R.string.metadata_review_on_web)).assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.manage_on_web)).assertDoesNotExist()
             captureBothThemes("notice-change-summary")
             compose.onNodeWithTag("draft-revert").performClick()
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("draft-revert-confirm").fetchSemanticsNodes().isNotEmpty() }

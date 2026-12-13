@@ -10,13 +10,10 @@
     <string name="settings_group_assistant">助手偏好与通知</string>
     <string name="settings_assistant">撒野助手 / 通知与草案</string>
     <string name="settings_unread">%1$d 条未读通知</string>
-    <string name="settings_assistant_hint">对话找歌请使用 AI 页，资料、封面和歌词候选请在网页端核对。</string>
-    <string name="metadata_review_on_web">请在网页管理中心核对并应用资料、封面和歌词候选，在网页确认前不会修改现有内容。</string>
     <string name="playlist_drafts">歌单草案</string>
     <string name="settings_research">联网与记忆</string>
     <string name="settings_notifications">通知设置</string>
     <string name="settings_group_server_admin">服务端管理</string>
-    <string name="settings_server_admin_hint">音乐库、文件夹、权限、共享音频清理及插件配置请在网页端管理。</string>
     <string name="settings_group_playback">播放</string>
     <string name="settings_quality">播放音质</string>
     <string name="quality_original">原音</string>
@@ -34,9 +31,9 @@
     <string name="settings_diagnostics">播放诊断</string>
     <string name="settings_diagnostics_hint">查看网络缓冲、音频解码与输出状态</string>
     <string name="settings_group_handoff">跨设备接续</string>
-    <string name="handoff_off">自动提示已关闭 · 点击可手动同步播放队列</string>
-    <string name="handoff_auto">自动恢复 · 点击可手动同步播放队列</string>
-    <string name="handoff_hint">轻提示 · 点击可手动同步播放队列</string>
+    <string name="handoff_off">已关闭</string>
+    <string name="handoff_auto">自动恢复</string>
+    <string name="handoff_hint">轻提示</string>
     <string name="settings_music_handoff">音乐跨设备接续</string>
     <string name="settings_podcast_resume">播客单集接续</string>
     <string name="podcast_resume_auto_value">自动接续上次位置</string>
@@ -45,7 +42,6 @@
     <string name="podcast_resume_ask">播放前询问</string>
     <string name="podcast_resume_auto">自动接续（默认）</string>
     <string name="podcast_resume_restart">从头播放</string>
-    <string name="podcast_resume_hint">每集进度独立保存。播放时定时同步，离线时先保存在本机；不同设备进度冲突时会在播放器提示。</string>
     <string name="settings_group_podcast_cache">播客播放缓存</string>
     <string name="podcast_cache_saved">播客播放缓存设置已保存。</string>
     <string name="podcast_cache_failed">播客播放缓存设置保存失败，请重新打开设置后重试。</string>
@@ -381,7 +377,6 @@
     <string name="favorite_saved">已收藏</string>
     <string name="favorite_not_saved">未收藏</string>
     <string name="favorite_saving">正在保存</string>
-    <string name="queue_drag_hint">长按右侧手柄拖动排序</string>
     <string name="queue_locate_current">定位当前</string>
     <string name="clear">清空</string>
     <string name="queue_close">关闭播放队列</string>
@@ -450,7 +445,8 @@
     <string name="library_management">曲库管理</string>
     <string name="lyrics_edit">编辑歌词</string>
     <string name="metadata_suggestions">更新元数据与建议</string>
-    <string name="manage_on_web">此项服务端管理请在网页端进行。</string>
+    <string name="manage_on_web">请在网页端处理。</string>
+    <string name="manage_open_web">打开管理页</string>
     <string name="metadata_permission_needed">需要资料编辑权限。</string>
     <string name="sleep_end_pause">播完本曲后暂停</string>
     <string name="not_enabled">未开启</string>
@@ -864,7 +860,6 @@
     <string name="agent_ws_view_diff_and_evidence">查看差异与依据</string>
     <string name="agent_ws_view_draft">查看草案</string>
     <string name="agent_ws_view_result">查看结果</string>
-    <string name="agent_ws_web_manage_hint">巡检、任务计划和模型连接请在网页端管理。</string>
     <string name="app_upd_already_latest">当前频道没有更新的版本。</string>
     <string name="app_upd_asset_missing">最新版本暂未提供完整 Android 安装包，请稍后重试。</string>
     <string name="app_upd_cancelling_download">正在取消下载…</string>
@@ -928,7 +923,6 @@
     <string name="ext_music_copied_artist_title">已复制艺人和歌名</string>
     <string name="ext_music_copy_title">复制歌名</string>
     <string name="ext_music_date_format">M月d日 HH:mm</string>
-    <string name="ext_music_description">从真实外部资料发现你可能想收藏的音乐。新发现不代表刚发行；你可以自行寻找并下载，放入导入目录。</string>
     <string name="ext_music_discovering">正在发现…</string>
     <string name="ext_music_empty_default">暂无新发现，可调整来源或手动换一批。</string>
     <string name="ext_music_empty_disabled">尚未开启，进入新音乐设置选择来源和更新频率。</string>
@@ -966,7 +960,6 @@
     <string name="ext_music_src_lastfm_tags">Last.fm 公共标签</string>
     <string name="ext_music_stale_hint">本次联网未完成，继续展示上次结果。</string>
     <string name="ext_music_suggestion_dismissed">已移除此建议</string>
-    <string name="ext_music_title">下一首，去发现。</string>
     <string name="ext_music_updated_at">更新于 %1$s</string>
     <string name="ext_music_view_source">查看来源</string>
     <string name="ext_music_want">想听</string>
@@ -976,9 +969,7 @@
     <string name="gain_panel_analysis_incomplete">分析未完成：%1$s</string>
     <string name="gain_panel_analyze_loudness">分析本曲响度与峰值</string>
     <string name="gain_panel_analyzing">后台正在分析…</string>
-    <string name="gain_panel_auto_save_hint">模式选择后自动保存；前级和防削波修改后，请点击下方保存按钮。</string>
-    <string name="gain_panel_description">自动响度均衡、专辑整体增减与单曲微调分别控制，按账号保存；专辑与单曲手动值叠加，不改写音频。</string>
-    <string name="gain_panel_fallback_hint">缺少专辑 ReplayGain 时使用单曲值。已有标签优先，无标签可由管理员分析本曲。</string>
+    <string name="gain_panel_fallback_hint">缺少专辑 ReplayGain，使用单曲值。</string>
     <string name="gain_panel_manual_saved">手动调整已保存。</string>
     <string name="gain_panel_mode_album">专辑 ReplayGain</string>
     <string name="gain_panel_mode_off">关闭</string>
@@ -988,7 +979,6 @@
     <string name="gain_panel_peak_limited_suffix">（受峰值保护限制）</string>
     <string name="gain_panel_preamp_label">均衡前级 dB（-12 至 12）</string>
     <string name="gain_panel_prevent_clipping">根据峰值防止削波</string>
-    <string name="gain_panel_prevent_clipping_hint">未知峰值时只衰减，分析峰值后可自动利用余量放大。</string>
     <string name="gain_panel_reset">归零</string>
     <string name="gain_panel_reset_done">此项已归零。</string>
     <string name="gain_panel_save_album_gain">保存专辑调整</string>
@@ -1475,7 +1465,6 @@
     <string name="rec_panel_ranking_community">大家常听</string>
     <string name="rec_panel_ranking_personal">我常听</string>
     <string name="rec_panel_rankings_community_hint">所有用户的汇总收听排行，不展示其他账号信息。</string>
-    <string name="rec_panel_rankings_personal_hint">仅依据本账号收听记录。</string>
     <string name="rec_panel_refresh_rankings">刷新排行</string>
     <string name="rec_panel_save_preferences">保存偏好</string>
     <string name="rec_panel_settings_hint">每个账号单独保存。只从所选来源推荐本库可播放的音乐。</string>
@@ -1952,7 +1941,7 @@
     <string name="agent_ws_book_rule_future_only">应用范围：仅用于后续扫描</string>
     <string name="agent_ws_notice_title_book_rule_pending">系列识别规则草案待确认</string>
     <string name="agent_ws_notice_title_book_curation_pending">书目整理草案待确认</string>
-    <string name="cast_podcast_rate">正在投放到 %1$s，投放时仅支持原速播放。</string>
+    <string name="cast_podcast_gain">投放时无法调整节目增益，切回本机后再试。</string>
     <string name="cast_volume_unknown">暂未获取音量</string>
     <string name="cast_fixed_speed">投放时仅支持 1×，切回本机可调速。</string>
     <string name="cast_output_title">播放输出</string>

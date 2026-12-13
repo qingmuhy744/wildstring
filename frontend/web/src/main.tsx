@@ -90,7 +90,6 @@ function Login({
           <h2 id="login-title">{configured ? t('login.welcomeBack') : t('login.setupTitle')}</h2>
           {configured ? (
             <form onSubmit={submit}>
-              <p className="muted">{t('login.subtitle')}</p>
               {notice && <p role="status">{notice}</p>}
               <label>
                 {t('login.username')}
