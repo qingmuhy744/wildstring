@@ -121,7 +121,7 @@ flowchart TB
    - Rust 侧补充 `cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --check`。
    - 服务端补充 Cast Node token SHA-256 存储、权限边界（节点令牌不可访问管理员/用户隐私接口）、WebSocket `command_id` 幂等、断线状态回落测试，以及 `/api/v1/events` 账号级隔离、心跳保活/断开清理、REST 快照 + SSE 重连一致性测试。
 2. **Web UI 视觉与端到端验收（Phase 4 起）**：
-   - 跑通 `make test-affected` 与桌面浅/深主题截图验收（加上触及播放器底部控制栏时的 390px 窄屏抽检），覆盖无边缘节点、节点在线无音箱、音箱播放中、音箱离线报错等全部边界状态。
+   - 跑通 `make test-affected` 与桌面浅/深主题截图验收，覆盖无边缘节点、节点在线无音箱、音箱播放中、音箱离线报错等全部边界状态。
 3. **OpenWrt ARM64 真机与容器验收（Phase 0 / 1 / 2 / 5）**：
    - 在 ARM64 OpenWrt 实机上运行静态 `musl` 二进制投放至 **漫步者 S260（Edifier S260）**，分别验证 DLNA 与 AirPlay 2 两条链路：发现耗时、起播延迟、连续切歌（3 首以上）、Seek 拖拽、音量调节、合盖/断开 Web 控制端后独立续播、断网重连及 `/overlay` 零写入与 RSS 内存占用记录。
    - 在 `linux/amd64` 与 `linux/arm64` 主机上验证 `deploy/compose.cast.yaml` 容器镜像启动与局域网组播发现。
