@@ -1573,26 +1573,37 @@ class MusicViewModel @Inject constructor(
         }
     }
 
-    fun selectCastBridge(device: CastDevice) = cast.selectBridgeDevice(
-        device = device,
-        queueTracks = currentQueueTracks(),
-        activeIndex = controller?.currentMediaItemIndex ?: 0,
-        positionMs = mutablePosition.value,
-        entryIds = queueSnapshot.map { it.entryId },
-    )
+    fun selectCastBridge(device: CastDevice): Job {
+        if (bookPlayback.state.value.casting) bookPlayback.leaveForMusic()
+        return cast.selectBridgeDevice(
+            device = device,
+            queueTracks = currentQueueTracks(),
+            activeIndex = controller?.currentMediaItemIndex ?: 0,
+            positionMs = mutablePosition.value,
+            entryIds = queueSnapshot.map { it.entryId },
+        )
+    }
 
-    fun selectCastDirect(device: com.wildstring.app.cast.DlnaDevice) = cast.selectDirectDevice(
-        device = device,
-        queueTracks = currentQueueTracks(),
-        activeIndex = controller?.currentMediaItemIndex ?: 0,
-        positionMs = mutablePosition.value,
-        entryIds = queueSnapshot.map { it.entryId },
-    )
+    fun selectCastDirect(device: com.wildstring.app.cast.DlnaDevice): Job {
+        if (bookPlayback.state.value.casting) bookPlayback.leaveForMusic()
+        return cast.selectDirectDevice(
+            device = device,
+            queueTracks = currentQueueTracks(),
+            activeIndex = controller?.currentMediaItemIndex ?: 0,
+            positionMs = mutablePosition.value,
+            entryIds = queueSnapshot.map { it.entryId },
+        )
+    }
 
     fun notify(message: String) { mutable.update { it.copy(mutationMessage = message) } }
     fun acknowledgeMessage(message: String) { mutable.update { if (it.mutationMessage == message) it.copy(mutationMessage = null) else it } }
     fun pausePlayback() { controller?.pause() }
     fun toggle() {
+        if (bookPlayback.state.value.casting || cast.state.value.bookTrack != null) {
+            bookPlayback.leaveForMusic()
+            currentCastQueue()?.let { play(it.tracks, it.index, autoplay = true, positionMs = mutablePosition.value) }
+            return
+        }
         if (cast.state.value.isCasting) {
             cast.toggle(currentQueueTracks(), controller?.currentMediaItemIndex ?: 0, mutablePosition.value, queueSnapshot.map { it.entryId })
             return

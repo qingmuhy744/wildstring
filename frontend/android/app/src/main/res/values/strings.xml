@@ -916,7 +916,7 @@
     <string name="ext_music_album_prefix">Album · %1$s</string>
     <string name="ext_music_already_wanted">Wanted</string>
     <string name="ext_music_back_daily_rec">Back to Daily Recommendations</string>
-    <string name="ext_music_cached_suffix"> · Cached</string>
+    <string name="ext_music_cached_suffix">Cached</string>
     <string name="ext_music_cancel">Cancel</string>
     <string name="ext_music_cancelled_want">Removed from want to listen</string>
     <string name="ext_music_cannot_open_source">Unable to open source. Please try again later.</string>

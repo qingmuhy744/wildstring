@@ -3,6 +3,7 @@ package com.wildstring.app.cast
 import com.wildstring.app.data.CastPlaybackState
 import com.wildstring.app.data.Track
 import java.io.IOException
+import java.io.InterruptedIOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -20,15 +21,17 @@ private val Track.requiresExplicitPlay: Boolean get() = isPodcast || bookClip !=
 class DirectDlnaController(
     private val soap: UpnpSoapClient,
     private val proxy: LocalMediaProxy,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val waitMs: suspend (Long) -> Unit = { delay(it) },
     private val lanIpProvider: () -> String?,
 ) {
     private data class LeasedTrack(val index: Int, val token: String, val metadata: DidlMetadata)
 
     // These are blocking OkHttp calls. Bound the calls themselves, including fallback Play.
-    private class Budget(durationMs: Long = 9_000L) {
-        private val deadline = System.nanoTime() + durationMs * 1_000_000L
+    private inner class Budget(durationMs: Long = 9_000L) {
+        val deadline = nowMs() + durationMs
         fun remainingMs(): Long {
-            val remaining = (deadline - System.nanoTime()) / 1_000_000L
+            val remaining = deadline - nowMs()
             if (remaining <= 0) throw java.net.SocketTimeoutException("DLNA command timed out")
             return remaining
         }
@@ -148,17 +151,23 @@ class DirectDlnaController(
             soap.getPositionInfo(url, minOf(750L, budget.remainingMs())).relTimeMs
         }.getOrNull()
 
-        val ready = Budget(2_500L)
         var seekRequired = !bareResume
         repeat(2) { attempt ->
             try {
-                if (attempt > 0) delay(minOf(150L, budget.remainingMs()))
+                if (superseded()) return null
+                if (attempt > 0) waitMs(minOf(150L, budget.remainingMs()))
+                // Readiness is advisory: some renderers can seek but never report PLAYING.
+                val readyUntil = minOf(budget.deadline, nowMs() + if (attempt == 0) 2_500L else 1_000L)
                 while (true) {
                     if (superseded()) return null
-                    val timeout = minOf(1_000L, ready.remainingMs(), budget.remainingMs())
+                    val timeout = minOf(1_000L, readyUntil - nowMs())
+                    if (timeout <= 0L) break
                     val state = runCatching { soap.getTransportInfo(url, timeout).state }.getOrNull()
-                    if (state == TransportState.PLAYING) break
-                    delay(minOf(150L, ready.remainingMs(), budget.remainingMs()))
+                    if (state == null || state == TransportState.UNKNOWN || state == TransportState.PLAYING) break
+                    if (superseded()) return null
+                    val pause = minOf(150L, readyUntil - nowMs())
+                    if (pause <= 0L) break
+                    waitMs(pause)
                 }
                 if (superseded()) return null
                 if (!seekRequired) {
@@ -169,7 +178,7 @@ class DirectDlnaController(
                 }
                 soap.seekRelTime(url, target, budget.remainingMs())
                 if (target < 3_000L || superseded()) return null
-                delay(minOf(150L, budget.remainingMs()))
+                waitMs(minOf(150L, budget.remainingMs()))
                 if (superseded()) return null
                 val position = observedPosition()
                 if (position == null || position > 2_000L) return null
@@ -177,9 +186,9 @@ class DirectDlnaController(
                 if (error is CancellationException) throw error
                 // A missing probe after bare Play is not evidence of a lost position.
                 if (!seekRequired) return null
-                if (error is java.io.InterruptedIOException) return "dlna_initial_seek_timeout"
+                if (nowMs() >= budget.deadline) return "dlna_initial_seek_timeout"
                 if (attempt == 1) {
-                    return if (error.cause is java.io.InterruptedIOException) "dlna_initial_seek_timeout"
+                    return if (error is InterruptedIOException || error.cause is InterruptedIOException) "dlna_initial_seek_timeout"
                         else "dlna_initial_seek_failed"
                 }
             }
@@ -239,8 +248,9 @@ class DirectDlnaController(
             val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
             val nextIndex = currentIndex + 1
             if (nextIndex >= queue.size) throw IOException("Already at end of queue")
-            if (clip != null || queue[nextIndex].bookClip != null) throw IOException("Audiobooks require explicit play_queue")
-            if (queue[nextIndex].isPodcast) throw IOException("Podcast episodes require explicit play_queue")
+            if (queue[currentIndex].requiresExplicitPlay || queue[nextIndex].requiresExplicitPlay) {
+                throw IOException("Audiobooks and podcasts require explicit play_queue")
+            }
             val generation = mutex.withLock { ++supersededGeneration }
             loadAndPlay(device, queue, nextIndex, 0L, factory, generation)
         }
@@ -250,8 +260,9 @@ class DirectDlnaController(
             val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
             val prevIndex = currentIndex - 1
             if (prevIndex < 0) throw IOException("Already at start of queue")
-            if (clip != null || queue[prevIndex].bookClip != null) throw IOException("Audiobooks require explicit play_queue")
-            if (queue[prevIndex].isPodcast) throw IOException("Podcast episodes require explicit play_queue")
+            if (queue[currentIndex].requiresExplicitPlay || queue[prevIndex].requiresExplicitPlay) {
+                throw IOException("Audiobooks and podcasts require explicit play_queue")
+            }
             val generation = mutex.withLock { ++supersededGeneration }
             loadAndPlay(device, queue, prevIndex, 0L, factory, generation)
         }

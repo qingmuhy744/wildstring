@@ -86,7 +86,11 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
             }
             ActionStatus(action)
             result?.let { page ->
-                musicDate(page.generatedAt)?.let { Text(stringResource(R.string.ext_music_updated_at, it) + if (page.cached) stringResource(R.string.ext_music_cached_suffix) else "", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
+                musicDate(page.generatedAt)?.let {
+                    val updated = stringResource(R.string.ext_music_updated_at, it)
+                    val label = if (page.cached) "$updated · ${stringResource(R.string.ext_music_cached_suffix)}" else updated
+                    Text(label, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"))
+                }
                 musicDate(page.nextRefreshAt)?.let { Text(stringResource(R.string.ext_music_next_update, it), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")) }
                 if (page.stale) Text(stringResource(R.string.ext_music_stale_hint), style = MaterialTheme.typography.bodySmall)
                 page.sourceStatus.filter { it.status != "disabled" }.forEach { source -> Text("${externalSourceLabels()[source.id] ?: recommendationSource(source.id)} · ${if (source.status == "ok") stringResource(R.string.ext_music_source_ok, source.candidateCount, source.matched) else if (source.status == "empty") stringResource(R.string.ext_music_source_empty) else stringResource(R.string.ext_music_source_unavailable)}", style = MaterialTheme.typography.bodySmall) }

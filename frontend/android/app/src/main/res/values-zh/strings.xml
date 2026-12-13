@@ -916,7 +916,7 @@
     <string name="ext_music_album_prefix">专辑 · %1$s</string>
     <string name="ext_music_already_wanted">已想听</string>
     <string name="ext_music_back_daily_rec">返回每日推荐</string>
-    <string name="ext_music_cached_suffix"> · 缓存</string>
+    <string name="ext_music_cached_suffix">缓存</string>
     <string name="ext_music_cancel">取消</string>
     <string name="ext_music_cancelled_want">已取消想听</string>
     <string name="ext_music_cannot_open_source">无法打开来源，请稍后重试。</string>

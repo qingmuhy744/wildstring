@@ -15,7 +15,7 @@ use crate::soap::{DlnaClient, TransportState};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(9);
 const POSITION_TIMEOUT: Duration = Duration::from_millis(750);
-const READY_TIMEOUT: Duration = Duration::from_millis(2_500);
+const READY_WINDOWS: [Duration; 2] = [Duration::from_millis(2_500), Duration::from_secs(1)];
 const SETTLE_INTERVAL: Duration = Duration::from_millis(150);
 const VERIFY_FROM_MS: u64 = 3_000;
 const RESET_POSITION_MS: u64 = 2_000;
@@ -627,23 +627,32 @@ impl DlnaPlaybackController {
         .map(Some)
     }
 
-    // A successful Play may still leave the renderer in TRANSITIONING.
+    // Some renderers accept Seek even when they never report PLAYING.
+    // An inconclusive readiness probe must not consume the whole command.
     async fn wait_for_playing(
         &self,
         device: &DlnaDevice,
         device_id: &str,
         marker: (Option<&str>, u64),
+        until: Instant,
     ) -> Result<(), &'static str> {
         while self.transport_is_current(device_id, marker).await {
-            if self
-                .dlna
-                .get_transport_info(&device.av_transport_control_url)
-                .await
-                .is_ok_and(|info| info.state == TransportState::Playing)
-            {
+            if Instant::now() >= until {
                 return Ok(());
             }
-            tokio::time::sleep(SETTLE_INTERVAL).await;
+            let probe = self
+                .dlna
+                .get_transport_info(&device.av_transport_control_url);
+            let Ok(Ok(info)) = timeout_at(until, probe).await else {
+                return Ok(());
+            };
+            if matches!(
+                info.state,
+                TransportState::Playing | TransportState::Unknown
+            ) {
+                return Ok(());
+            }
+            tokio::time::sleep_until(until.min(Instant::now() + SETTLE_INTERVAL)).await;
         }
         Err("dlna_command_superseded")
     }
@@ -678,23 +687,22 @@ impl DlnaPlaybackController {
         };
         // Bare Play is sufficient unless we actually observe a restart near zero.
         let mut needs_seek = !resumed;
-        let ready_until = deadline.min(Instant::now() + READY_TIMEOUT);
         let seek = async {
-            for attempt in 0..2 {
-                timeout_at(
-                    ready_until,
-                    self.wait_for_playing(device, device_id, marker),
-                )
-                .await
-                .map_err(|_| "dlna_initial_seek_timeout")??;
+            for (attempt, window) in READY_WINDOWS.into_iter().enumerate() {
+                let ready_until = deadline.min(Instant::now() + window);
+                self.wait_for_playing(device, device_id, marker, ready_until)
+                    .await?;
                 if !needs_seek {
-                    needs_seek = reset().await;
-                    if !needs_seek {
+                    if Instant::now() >= deadline || !reset().await {
                         return Ok(());
                     }
+                    needs_seek = true;
                 }
                 if !self.transport_is_current(device_id, marker).await {
                     return Err("dlna_command_superseded");
+                }
+                if Instant::now() >= deadline {
+                    return Err("dlna_initial_seek_timeout");
                 }
                 match self.dlna.seek_rel_time(url, file_ms).await {
                     Ok(()) => {

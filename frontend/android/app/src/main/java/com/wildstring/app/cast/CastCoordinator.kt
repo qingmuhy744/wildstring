@@ -758,6 +758,7 @@ class CastCoordinator(
         val captured = pendingHandoff ?: run {
             val remote = current.recoveryState ?: return null
             val id = remote.trackId ?: return null
+            if (id.startsWith("book_ch_")) return null
             val pos = remote.positionMs.coerceAtLeast(0L)
             val known = pos > 0L ||
                 current.explicitSeekMs == 0L ||
@@ -797,7 +798,7 @@ class CastCoordinator(
             val current = mutable.value
             val previous = current.activeTarget
             val sameTarget = previous?.targetKey == target.targetKey
-            if (sameTarget && bookAutoplay == null) return@withLock
+            if (sameTarget && bookAutoplay == null && (current.bookTrack == null || liveQueue == null)) return@withLock
             val startPreemptEpoch = preemptEpoch
             val handoff = try {
                 if (bookAutoplay != null) CapturedHandoff(checkNotNull(liveQueue), localPositionMs, true)
