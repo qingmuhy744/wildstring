@@ -1002,7 +1002,7 @@ a {
   justify-content: space-between;
   align-items: center;
   padding-bottom: 20px;
-  border-bottom: 1px solid #443e37;
+  border-bottom: 1px solid var(--border);
 }
 .queue-heading h2 {
   margin: 10px 0 0;
@@ -1023,7 +1023,7 @@ a {
   display: flex;
   gap: 14px;
   align-items: center;
-  border-bottom: 1px solid #39332c;
+  border-bottom: 1px solid var(--border);
   padding: 12px 0;
 }
 .queue-panel li > span {
@@ -2885,17 +2885,20 @@ textarea {
 .queue-panel li {
   display: grid;
   position: relative;
-  grid-template-columns: 18px minmax(0, 1fr) 56px 28px;
+  grid-template-columns: 28px 22px minmax(0, 1fr) 60px 28px;
   gap: 7px;
+}
+.queue-panel li:not(:has(.reorder-grip)) {
+  grid-template-columns: 22px minmax(0, 1fr);
 }
 .queue-reorder {
   display: grid;
-  grid-template-columns: repeat(2, 26px);
+  grid-template-columns: repeat(2, 28px);
   gap: 3px;
 }
 .queue-reorder .icon-button {
-  width: 26px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   color: var(--muted);
   font-size: 14px;
@@ -6589,4 +6592,128 @@ dialog.scroll-dialog[open] {
 
 .album-editor-dialog .edit-recovery {
   margin-block: 16px;
+}
+
+/* Local queue and manual playlist ordering */
+.reorder-grip.icon-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  cursor: grab;
+  touch-action: none;
+  color: var(--muted);
+  font-size: 15px;
+}
+.queue-panel li:not(:hover, :focus-within, .reordering) .reorder-grip {
+  opacity: 0;
+}
+@media (hover: none) {
+  .queue-panel li:not(:hover, :focus-within, .reordering) .reorder-grip {
+    opacity: 1;
+  }
+}
+[data-reorder-scroll] .reordering {
+  background: var(--bg-hover);
+}
+.reordering .reorder-grip {
+  cursor: grabbing;
+}
+[data-insert]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  background: var(--muted);
+  border-radius: 999px;
+  pointer-events: none;
+}
+[data-insert='before']::after {
+  top: 0;
+}
+[data-insert='after']::after {
+  bottom: 0;
+}
+.sidebar-navigation[hidden] {
+  display: none;
+}
+.playlist-targets .nav-button {
+  min-height: 40px;
+}
+.playlist-targets .nav-button > * {
+  pointer-events: none;
+}
+.playlist-targets .nav-button[data-drop='true'] {
+  background: var(--nav-active);
+  box-shadow: inset 3px 0 var(--muted);
+  color: var(--text);
+}
+.track-row[draggable='true'] img {
+  -webkit-user-drag: none;
+}
+.order-editor h2 {
+  flex: none;
+}
+.order-tools,
+.order-editor li,
+.order-editor label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.order-tools {
+  padding: 12px 20px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.order-tools span {
+  margin-right: auto;
+}
+.order-editor ol {
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  list-style: none;
+  padding: 4px 12px;
+}
+.order-editor li {
+  position: relative;
+  padding: 4px 8px;
+  border-radius: 10px;
+}
+.order-editor li:hover {
+  background: var(--bg-hover);
+}
+.order-editor li[data-selected='true'] {
+  background: var(--nav-active);
+}
+.order-editor label {
+  cursor: pointer;
+  min-width: 0;
+  flex: 1;
+  min-height: 40px;
+  user-select: none;
+}
+.order-editor input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.order-editor label span,
+.order-tools span {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 13px;
+}
+.order-editor label span {
+  width: 4ch;
+  text-align: right;
+}
+.order-editor label small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 40%;
+}
+.order-editor footer {
+  justify-content: flex-end;
 }

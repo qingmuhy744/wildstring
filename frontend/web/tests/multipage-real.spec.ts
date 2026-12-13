@@ -10,13 +10,17 @@ async function savedQueue(page: Page) {
   });
 }
 
-test('真实257首专辑：从第201首装入末尾57首，播完使用已有推荐', async ({ page }, info) => {
+async function loginLargeLibrary(page: Page) {
   await page.addInitScript(() => localStorage.setItem('wildstring:playback-sync:admin', 'off'));
   await page.goto('/');
   await page.getByLabel('账号', { exact: true }).fill('admin');
   await page.getByLabel('密码', { exact: true }).fill('disposable-browser-test-password');
   await page.getByRole('button', { name: '进入曲库' }).click();
   await expect(page.getByRole('table', { name: '歌曲列表' }).getByRole('row')).toHaveCount(51);
+}
+
+test('真实257首专辑：从第201首装入末尾57首，播完使用已有推荐', async ({ page }, info) => {
+  await loginLargeLibrary(page);
   const firstWindow = page.waitForRequest((req) => {
     const url = new URL(req.url());
     return (
@@ -123,4 +127,50 @@ test('真实257首专辑：从第201首装入末尾57首，播完使用已有推
   await expect.poll(async () => (await audio(page)).paused).toBe(true);
   expect((await savedQueue(page)).tracks.length).toBe(2);
   expect(generationCalls).toEqual([]);
+});
+
+test('普通歌单将最后一首跨页置顶，重新读取全部 257 个真实 ID', async ({ page }) => {
+  await loginLargeLibrary(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  async function ids(path: string) {
+    const result: string[] = [];
+    for (const offset of [0, 200]) {
+      const response = await page.request.get(path, { params: { limit: 200, offset } });
+      expect(response.ok()).toBeTruthy();
+      const { items } = await response.json();
+      result.push(...items.map((track: { id: string }) => track.id));
+    }
+    return result;
+  }
+  const tracks = await ids('/api/v1/tracks?q=跨页测试曲');
+  expect(tracks).toHaveLength(257);
+  const created = await page.request.post('/api/v1/playlists', {
+    headers,
+    data: { name: '跨页整理', kind: 'manual' },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { id, version } = await created.json();
+  const base = '/api/v1/playlists/' + id;
+  try {
+    const appended = await page.request.post(base + '/tracks', {
+      headers,
+      data: { version, track_ids: tracks },
+    });
+    expect(appended.ok()).toBeTruthy();
+    await section(page, '歌单');
+    await page.getByRole('button', { name: '打开歌单 跨页整理' }).click();
+    await page.getByRole('button', { name: '整理顺序', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: '整理顺序' });
+    const boxes = editor.getByRole('checkbox');
+    await expect(boxes).toHaveCount(257);
+    await boxes.last().check();
+    await editor.getByRole('button', { name: '置顶' }).click();
+    await expect(boxes.first()).toBeChecked();
+    await editor.getByRole('button', { name: '保存顺序' }).click();
+    await expect(editor).toHaveCount(0);
+    expect(await ids(base + '/tracks')).toEqual([tracks.at(-1), ...tracks.slice(0, -1)]);
+  } finally {
+    const current = await (await page.request.get(base)).json();
+    await page.request.delete(base + '?version=' + current.version, { headers });
+  }
 });

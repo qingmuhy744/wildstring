@@ -32,6 +32,18 @@ SPECIAL_WEB_ENVS = {spec: env for env, specs in SUITES.values() for spec in spec
 
 # Mapping from Web source file stems to primary Playwright specs
 WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
+    "queue-panel": [
+        "queue-playlist-reorder.spec.ts",
+        "collections.spec.ts",
+        "player-focus.spec.ts",
+    ],
+    "reorder-handle": ["queue-playlist-reorder.spec.ts", "collections.spec.ts"],
+    "playlist-reorder": [
+        "queue-playlist-reorder.spec.ts",
+        "collections.spec.ts",
+        "multipage-real.spec.ts",
+    ],
+    "track-list": ["queue-playlist-reorder.spec.ts", "song-album.spec.ts"],
     "command-search": ["command-search-shortcuts.spec.ts", "collections.spec.ts", "i18n.spec.ts"],
     "shortcuts": [
         "command-search-shortcuts.spec.ts",

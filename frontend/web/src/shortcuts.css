@@ -54,6 +54,10 @@ html:has(.desktop-dialog[open]) {
   flex-wrap: wrap;
   border-top: 1px solid var(--border);
 }
+.sidebar .command-trigger {
+  gap: 6px;
+  padding-inline: 6px;
+}
 .desktop-dialog kbd,
 .sidebar kbd {
   font: 12px var(--font-mono);
@@ -126,6 +130,10 @@ html:has(.desktop-dialog[open]) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.command-open small {
+  flex-shrink: 0;
+  max-width: 45%;
 }
 .command-open small,
 .command-actions span {

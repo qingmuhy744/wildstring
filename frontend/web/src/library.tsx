@@ -1,3 +1,4 @@
+import { PlaylistReorder } from './playlist-reorder';
 import { CommandSearch } from './command-search';
 import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
 import { AnimatePresence } from 'motion/react';
@@ -526,6 +527,8 @@ export function Library({
   const [playlist, setPlaylist] = useState<Playlist | null>(null);
   const playlistPending = useRef(new Set<string>());
   const mutationEpoch = useRef(0);
+  const [draggedTrack, setDraggedTrack] = useState<Track | null>(null);
+  const [dropTarget, setDropTarget] = useState('');
   const [catalog, setCatalog] = useState<Playlist[]>([]);
   const [collectionsLoading, setCollectionsLoading] = useState(true);
   const [collectionRevision, setCollectionRevision] = useState(0);
@@ -1562,7 +1565,40 @@ export function Library({
             <span className="nav-label">{t('commands.search')}</span>
             <kbd>{searchKey}</kbd>
           </button>
-          <nav aria-label={t('nav.main')} className="sidebar-navigation">
+          {draggedTrack && (
+            <nav
+              className="sidebar-navigation playlist-targets"
+              aria-label={t('trackActions.addToPlaylist')}
+            >
+              <p className="sidebar-group-label">{t('trackActions.addToPlaylist')}</p>
+              {operations.playlists.map((list) => (
+                <button
+                  key={list.id}
+                  className="nav-button"
+                  data-drop={dropTarget === list.id}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'copy';
+                    setDropTarget(list.id);
+                  }}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                      setDropTarget('');
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDraggedTrack(null);
+                    setDropTarget('');
+                    void addToPlaylist(draggedTrack, list);
+                  }}
+                >
+                  <Icon name="playlist" />
+                  <span className="ellipsis">{list.name}</span>
+                </button>
+              ))}
+            </nav>
+          )}
+          <nav aria-label={t('nav.main')} className="sidebar-navigation" hidden={!!draggedTrack}>
             <p className="sidebar-group-label">{t('nav.discoverGroup')}</p>
             {(['discover', 'podcasts', 'books'] as const).map(nav)}
             <p className="sidebar-group-label">{t('nav.workspace')}</p>
@@ -2161,6 +2197,18 @@ export function Library({
                     {t('library.newPlaylist')}
                   </button>
                 )}
+                {activePlaylist?.kind === 'manual' && (
+                  <PlaylistReorder
+                    key={activePlaylist.id}
+                    playlist={activePlaylist}
+                    filtered={!!query || !!draft.trim() || Object.keys(trackFilters).length > 0}
+                    updated={(list) => {
+                      mutationEpoch.current++;
+                      updateList(list);
+                      setNotice(t('order.saved'));
+                    }}
+                  />
+                )}
                 {activePlaylist && activePlaylist.kind !== 'favorites' && (
                   <>
                     <button onClick={() => setEditor({ initial: activePlaylist, track: null })}>
@@ -2457,6 +2505,10 @@ export function Library({
                 ) : (
                   page && (
                     <TrackList
+                      onTrackDrag={(track) => {
+                        setDraggedTrack(track);
+                        setDropTarget('');
+                      }}
                       page={page}
                       player={player}
                       onNotice={setNotice}

@@ -533,6 +533,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
       });
     await compact.getByRole('button', { name: '播放队列', exact: true }).click();
     const queue = page.locator('.queue-panel:visible');
+    await expect(queue.locator('.reorder-grip, .queue-reorder')).toHaveCount(0);
     await expect(queue.locator('li[aria-current="true"]')).toContainText(secondTrack.title);
     if (SHOTS_DIR) {
       for (const theme of ['light', 'dark'] as const) {
