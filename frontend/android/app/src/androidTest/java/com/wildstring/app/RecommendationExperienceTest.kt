@@ -1,6 +1,9 @@
 package com.wildstring.app
 
+import android.animation.ValueAnimator
 import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.*
 import com.wildstring.app.ui.CoverPhase
@@ -145,8 +148,8 @@ class RecommendationExperienceTest {
     private fun connect(fixture: Fixture): MusicViewModel {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val address = fixture.server.url("/").newBuilder().host("127.0.0.1").build().toString()
-        compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("light"); vm.sharing.mode("off"); vm.connect(address, "alice", "synthetic-password", true) }
-        compose.waitUntil(20_000) { vm.state.value.connected && !vm.state.value.loading }
+        val login = compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.appearance("light"); vm.sharing.mode("off"); vm.connect(address, "alice", "synthetic-password", true) }
+        compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.connecting && !vm.state.value.loading }
         // Login dismisses a separate window; state can be connected before touch focus returns.
         compose.waitUntil(10_000) {
             var focused = false
@@ -155,6 +158,9 @@ class RecommendationExperienceTest {
         }
         return vm
     }
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
+    ).use { it.readBytes() }
     private fun open(name: String) {
         compose.onNodeWithTag("nav-search").assertIsDisplayed().performClick()
         val entry = hasText(name, substring = false) and hasClickAction()
@@ -245,7 +251,11 @@ class RecommendationExperienceTest {
         Fixture().use { fixture ->
             val vm = connect(fixture)
             val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"
+            val originalScale = Settings.Global.getString(compose.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
+                ?.takeIf { it.isNotBlank() && it != "null" } ?: "1.0"
             try {
+                shell("settings put global animator_duration_scale 1.0")
+                compose.waitUntil(5_000) { ValueAnimator.areAnimatorsEnabled() }
                 compose.runOnIdle {
                     vm.settings.appearance(theme)
                     vm.settings.interfaceAnimations(true)
@@ -314,7 +324,13 @@ class RecommendationExperienceTest {
                     sample(true)
                     compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
                     sample(false)
+                    compose.mainClock.autoAdvance = true
+                    shell("settings put global animator_duration_scale 0.0")
+                    compose.waitUntil(5_000) { !ValueAnimator.areAnimatorsEnabled() }
                     compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+                    compose.waitForIdle()
+                    compose.mainClock.autoAdvance = false
+                    sample(false)
                     compose.mainClock.autoAdvance = true
                 }
                 compose.waitForIdle()
@@ -324,6 +340,8 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("album-description").assertIsDisplayed()
             } finally {
                 compose.mainClock.autoAdvance = true
+                shell("settings put global animator_duration_scale $originalScale")
+                compose.waitUntil(5_000) { ValueAnimator.areAnimatorsEnabled() == ((originalScale.toFloatOrNull() ?: 1f) > 0f) }
                 cleanup(vm)
             }
         }
