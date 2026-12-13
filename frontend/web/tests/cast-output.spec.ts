@@ -1811,7 +1811,7 @@ for (const queued of [false, true]) {
       await expect.poll(async () => (await audio(page)).time).toBeCloseTo(7, 0);
       expect(commands.at(-1)?.action).toBe('stop');
       await expect(compact.locator('.playback-rate-control select')).toBeEnabled();
-      await expect(compact.getByRole('button', { name: '播放队列', exact: true })).toContainText(
+      await expect(compact.getByRole('button', { name: '接下来播放', exact: true })).toContainText(
         String(ids.length),
       );
     },
@@ -2145,7 +2145,7 @@ test.describe('播客投放书签', () => {
     test.setTimeout(60000);
     const { compact, commands, report } = await setup(page, 501);
     expect(commands[0].track_ids).toHaveLength(500);
-    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
+    await compact.getByRole('button', { name: '接下来播放', exact: true }).click();
     const rows = page.locator('.queue-panel li');
     await expect(rows).toHaveCount(501);
     await rows.last().locator('.track-title').click();
@@ -2562,8 +2562,8 @@ test.describe('播客投放书签', () => {
     await section(page, '全部歌曲');
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲' }).click();
     await page.getByRole('button', { name: '将 晴天测试曲 加入队列', exact: true }).click();
-    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
-    const queuePanel = page.getByRole('complementary', { name: '播放队列' });
+    await compact.getByRole('button', { name: '接下来播放', exact: true }).click();
+    const queuePanel = page.getByRole('complementary', { name: /^(接下来播放|播放队列)$/ });
     await queuePanel.getByRole('button', { name: '上移队列第 2 首' }).click();
     await expect(queuePanel.getByRole('listitem').first()).toContainText('晴天测试曲');
     await expect(queuePanel.getByRole('listitem').nth(1)).toContainText('第 5 集');
@@ -2746,8 +2746,8 @@ test.describe('播客投放书签', () => {
     await row5.getByRole('button', { name: '✓ 已待播', exact: true }).click();
     await expect(row5.getByRole('button', { name: '+ 待播', exact: true })).toBeVisible();
 
-    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
-    const queueRows = page.getByRole('complementary', { name: '播放队列' }).getByRole('listitem');
+    await compact.getByRole('button', { name: '接下来播放', exact: true }).click();
+    const queueRows = page.getByRole('complementary', { name: '接下来播放' }).getByRole('listitem');
     await expect(queueRows).toHaveCount(2);
     await expect(queueRows.nth(0)).toContainText('第 6 集');
     await expect(queueRows.nth(1)).toContainText('第 4 集');
@@ -3170,8 +3170,8 @@ test.describe('播客投放书签', () => {
     await section(page, '全部歌曲');
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲' }).click();
     await page.getByRole('button', { name: '将 晴天测试曲 加入队列', exact: true }).click();
-    await compact.getByRole('button', { name: '播放队列', exact: true }).click();
-    const queuePanel = page.getByRole('complementary', { name: '播放队列' });
+    await compact.getByRole('button', { name: '接下来播放', exact: true }).click();
+    const queuePanel = page.getByRole('complementary', { name: /^(接下来播放|播放队列)$/ });
     await queuePanel.getByRole('button', { name: '上移队列第 2 首' }).click();
     await queuePanel.getByRole('listitem').first().locator('.track-title').click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
@@ -5583,7 +5583,7 @@ test.describe('播客投放书签', () => {
 
       releaseBAck();
       await expect(compact).toContainText('第 5 集');
-      await expect(compact.getByRole('button', { name: '播放队列', exact: true })).toContainText(
+      await expect(compact.getByRole('button', { name: '接下来播放', exact: true })).toContainText(
         '1',
       );
       expect(commands.some((c) => c.action === 'stop')).toBe(false);
@@ -5720,7 +5720,7 @@ test.describe('播客投放书签', () => {
 
       releaseCFail();
       await expect(compact).toContainText('第 5 集');
-      await expect(compact.getByRole('button', { name: '播放队列', exact: true })).toContainText(
+      await expect(compact.getByRole('button', { name: '接下来播放', exact: true })).toContainText(
         '1',
       );
       expect(commands.some((c) => c.action === 'stop')).toBe(false);
@@ -6732,3 +6732,80 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   await expect(page.locator('.newspaper-footer')).not.toContainText('点击时间码跳转');
   await captureExperience(page, 'cast-no-seek', [1360, 900]);
 });
+
+for (const podcast of [false, true]) {
+  test(`全屏切换音箱与本机，保留${podcast ? '播客文章位置' : '音乐播放器'}`, async ({ page }) => {
+    test.skip(podcast && process.env.WILDSTRING_TEST_PODCAST !== '1', '需要隔离播客夹具');
+    const { speaker, local, state, popover } = await openCastFixture(page);
+    const commands: CastCommandPayload[] = [];
+    await page.route('**/api/v1/cast/commands', (route) => {
+      commands.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, command_id: commands.length } });
+    });
+    await login(page);
+    if (podcast) {
+      await podcastCatalog(page);
+      await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+      await page.locator('.episode-play-btn').first().click();
+    } else {
+      await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+    }
+    await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+    const full = page.locator('.fullscreen-player');
+    const output = full.getByTestId('fullscreen-cast-output');
+    const reader = full.locator('.newspaper-reader');
+    const jump = full.getByRole('button', { name: '回到当前段落' });
+    const current = reader.locator('[aria-current="time"]');
+    const scroll = () => reader.evaluate((el) => el.scrollTop);
+    let top = 0;
+    if (podcast) {
+      await expect(full.getByText('顺着《午后广播测试》播放')).toBeVisible();
+      await full.getByRole('slider', { name: '收音机调谐进度' }).fill('6');
+      await expect(current).toContainText('[00:05]');
+      await current.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      if (process.env.WILDSTRING_EXPERIENCE_SHOTS) {
+        await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 8000 });
+      }
+      await expect(jump).toHaveCount(0);
+      await captureExperience(page, 'podcast-highlight');
+      await reader.evaluate((el) => (el.scrollTop = 920));
+      await expect(jump).toBeVisible();
+      top = await scroll();
+      expect(top).toBeGreaterThan(0);
+    }
+    await output.click();
+    await expect(speaker).toBeVisible();
+    await speaker.click();
+    await expect.poll(() => commands[0]?.action).toBe('play_queue');
+    await sendCastState(page, {
+      ...state,
+      state: 'paused',
+      track_id: commands[0].track_ids![commands[0].start_index ?? 0],
+      queue_index: 0,
+      duration_ms: 25000,
+      position_ms: 7000,
+    });
+    await expect(output).toContainText('合成音箱 A');
+    if (podcast) {
+      await expect.poll(scroll).toBe(top);
+      await expect(jump).toBeVisible();
+      await captureExperience(page, 'podcast-cast');
+    }
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+    await expect(output).toBeFocused();
+    if (podcast) await captureExperience(page, 'podcast-return');
+    await output.click();
+    await local.click();
+    await expect(output).toContainText('本机浏览器');
+    await page.keyboard.press('Escape');
+    await expect(full).toBeVisible();
+    if (podcast) {
+      await expect.poll(scroll).toBe(top);
+      await jump.click();
+      await expect(current).toBeInViewport();
+      await expect(jump).toHaveCount(0);
+    }
+  });
+}

@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -176,8 +177,8 @@ internal fun PodcastPlayerScreen(
                 }
             }
             val articlePane: @Composable () -> Unit = {
-Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Surface(
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Surface(
                         Modifier
                             .fillMaxHeight()
                             .then(if (wide) Modifier.widthIn(max = 760.dp).fillMaxWidth() else Modifier.fillMaxWidth())
@@ -185,14 +186,7 @@ Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = .94f),
                     ) {
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .verticalScroll(articleScroll, overscrollEffect = null)
-                                .padding(horizontal = 16.dp, vertical = 14.dp)
-                                .testTag("podcast-article"),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
+                        PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
                             Text(
                                 track.title,
                                 style = MaterialTheme.typography.titleLarge,
@@ -220,8 +214,16 @@ Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             }
                             HorizontalDivider()
                             val description = episode?.description.orEmpty()
-                            if (description.isNotBlank()) PodcastArticleText(description, Modifier.fillMaxWidth(), duration) { vm.seek(it) }
-                            else if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.pod_player_loading_article)) }
+                            if (description.isNotBlank()) {
+                                val cast = vm.cast.state.collectAsStateWithLifecycle()
+                                val local = vm.position.collectAsStateWithLifecycle()
+                                PodcastArticleText(
+                                    description, body, duration,
+                                    positionMs = { cast.value.activeState?.positionMs ?: local.value },
+                                    onSectionBounds = onSectionBounds,
+                                    onSeek = vm::seek,
+                                )
+                            } else if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.pod_player_loading_article)) }
                             else if (error == null) Text(stringResource(R.string.pod_player_no_article), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             error?.let { message ->
                                 Text(if (episode != null) stringResource(R.string.pod_player_saved_article) else message, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -343,7 +345,7 @@ Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     Box(Modifier.weight(1f).fillMaxWidth()) { coverPane() }
                     PodcastPlayerControls(
-                        vm, state, duration, onQueue, compact = false, motionAllowed = motionAllowed,
+                        vm, state, duration, onQueue, onCast, compact = false, motionAllowed = motionAllowed,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).then(swipeModifier),
                     )
                 }
@@ -351,7 +353,7 @@ Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             } else {
                 content(Modifier.weight(1f).fillMaxWidth().then(tabSwipeModifier))
                 PodcastPlayerControls(
-                    vm, state, duration, onQueue, compact = article, motionAllowed = motionAllowed,
+                    vm, state, duration, onQueue, onCast, compact = article, motionAllowed = motionAllowed,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp).then(swipeModifier),
                 )
             }
@@ -581,6 +583,7 @@ private fun PodcastPlayerControls(
     state: MusicState,
     duration: Long,
     onQueue: () -> Unit,
+    onCast: (() -> Unit)?,
     compact: Boolean,
     motionAllowed: Boolean,
     modifier: Modifier,
@@ -752,7 +755,7 @@ private fun PodcastPlayerControls(
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.QueueMusic,
-                                contentDescription = stringResource(R.string.pod_player_queue_desc),
+                                contentDescription = null,
                                 modifier = Modifier.size(15.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -847,14 +850,29 @@ private fun PodcastPlayerControls(
             Column(Modifier.fillMaxWidth()) {
             cast.activeTarget?.let { target ->
                 val problem = if (cast.errorCode == "device_offline") stringResource(R.string.cast_device_offline) else cast.error
-                Text(
-                    problem ?: stringResource(R.string.cast_podcast_rate, target.displayName),
-                    modifier = Modifier.fillMaxWidth().testTag("podcast-cast-status"),
-                    color = if (problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val switch = if (onCast != null) Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = stringResource(R.string.cast_output_aria),
+                    onClick = tactile(onCast),
+                ) else Modifier
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("podcast-cast-status").then(switch),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        problem ?: stringResource(R.string.cast_podcast_rate, target.displayName),
+                        modifier = Modifier.weight(1f),
+                        color = if (problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (onCast != null) Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (progressConflict || progressMessage != null) {
                 Surface(modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("podcast-progress-notice"), shape = RoundedCornerShape(12.dp),

@@ -2269,7 +2269,8 @@ export function usePlayer(userId: string) {
     podcastPreference,
     podcastQueueStatus,
     podcastQueueItems,
-    podcastPreview,
+    podcastLine: podcastLine.current,
+    podcastPreview: podcastLine.current === 'queue' ? [] : podcastPreview,
     podcastSync,
     podcastPreferenceFailed,
     retryPodcastSync: () => {
@@ -3158,7 +3159,9 @@ export function PlayerBar({
               className={`icon-button ${queueOpen ? 'active' : ''}`}
               onClick={onQueue}
               aria-expanded={queueOpen}
-              aria-label={t('playerPage.queueAria')}
+              aria-label={t(
+                current?.podcast_id ? 'podcastStage.upNextAria' : 'playerPage.queueAria',
+              )}
             >
               ☷ <small>{queue.length}</small>
             </button>

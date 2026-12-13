@@ -1,5 +1,5 @@
 import type { CastController } from './cast';
-import { useEffect, useRef, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
 import { Cover } from './cover';
@@ -269,11 +269,26 @@ function Radio({
   );
 }
 
+function PlaybackSource({ player }: { player: Player }) {
+  const { t } = useTranslation();
+  const show = player.current?.album;
+  const source =
+    player.podcastLine === 'queue'
+      ? t('podcastStage.followingQueue')
+      : show && t('podcastStage.followingShow', { show });
+  return source ? (
+    <span className="programme-source" title={source}>
+      {source}
+    </span>
+  ) : null;
+}
+
 function Upcoming({ player }: { player: Player }) {
   const { t } = useTranslation();
   const queued = player.queue
     .map((track, index) => ({ track, index }))
     .filter((entry) => entry.index > player.index && entry.track.podcast_queue_origin !== 'auto');
+  const followsQueue = player.podcastLine === 'queue';
   const preview = player.podcastPreview;
   const preference = player.podcastPreference;
   const auto = preference.order !== 'off' && preference.autoContinue !== false;
@@ -286,44 +301,52 @@ function Upcoming({ player }: { player: Player }) {
           <h2>
             {t('podcastStage.upNextTitle')} <small>{queued.length + preview.length}</small>
           </h2>
-          <span className="programme-status">
-            {direction === 'off' || !auto
-              ? t('podcastStage.statusAutoOff')
-              : direction === 'asc'
-                ? t('podcastStage.statusOldestFirst')
-                : t('podcastStage.statusNewestFirst')}
-          </span>
+          {!followsQueue && (
+            <span className="programme-status">
+              {direction === 'off' || !auto
+                ? t('podcastStage.statusAutoOff')
+                : direction === 'asc'
+                  ? t('podcastStage.statusOldestFirst')
+                  : t('podcastStage.statusNewestFirst')}
+            </span>
+          )}
+          <PlaybackSource player={player} />
         </div>
-        <div className="programme-settings">
-          <label>
-            <span className="sr-only">{t('podcastStage.playbackOrderAria')}</span>
-            <select
-              aria-label={t('podcastStage.playbackOrderAria')}
-              value={!auto ? 'off' : preference.order}
-              onChange={(event) =>
-                player.setPodcastPreference({
-                  ...preference,
-                  order: event.target.value as PodcastOrder,
-                })
-              }
-            >
-              <option value="follow">{t('podcastStage.orderFollow')}</option>
-              <option value="asc">{t('podcastStage.orderAsc')}</option>
-              <option value="desc">{t('podcastStage.orderDesc')}</option>
-              <option value="off">{t('podcastStage.orderOff')}</option>
-            </select>
-          </label>
-          <label className="programme-unplayed">
-            <input
-              type="checkbox"
-              checked={preference.skipCompleted}
-              onChange={(event) =>
-                player.setPodcastPreference({ ...preference, skipCompleted: event.target.checked })
-              }
-            />
-            {t('podcastStage.skipCompleted')}
-          </label>
-        </div>
+        {!followsQueue && (
+          <div className="programme-settings">
+            <label>
+              <span className="sr-only">{t('podcastStage.playbackOrderAria')}</span>
+              <select
+                aria-label={t('podcastStage.playbackOrderAria')}
+                value={!auto ? 'off' : preference.order}
+                onChange={(event) =>
+                  player.setPodcastPreference({
+                    ...preference,
+                    order: event.target.value as PodcastOrder,
+                  })
+                }
+              >
+                <option value="follow">{t('podcastStage.orderFollow')}</option>
+                <option value="asc">{t('podcastStage.orderAsc')}</option>
+                <option value="desc">{t('podcastStage.orderDesc')}</option>
+                <option value="off">{t('podcastStage.orderOff')}</option>
+              </select>
+            </label>
+            <label className="programme-unplayed">
+              <input
+                type="checkbox"
+                checked={preference.skipCompleted}
+                onChange={(event) =>
+                  player.setPodcastPreference({
+                    ...preference,
+                    skipCompleted: event.target.checked,
+                  })
+                }
+              />
+              {t('podcastStage.skipCompleted')}
+            </label>
+          </div>
+        )}
       </header>
       {(player.podcastSync === 'error' || player.podcastPreferenceFailed) && (
         <div className="programme-sync" role="status">
@@ -464,13 +487,15 @@ function Upcoming({ player }: { player: Player }) {
         )}
         {!queued.length && !preview.length && (
           <p className="programme-empty">
-            {!auto
-              ? t('podcastStage.emptyQueueOff')
-              : player.podcastQueueStatus === 'loading'
-                ? t('podcastStage.emptyQueueLoading')
-                : player.podcastQueueStatus === 'error'
-                  ? t('podcastStage.emptyQueueError')
-                  : t('podcastStage.emptyQueueNoMore')}
+            {followsQueue
+              ? t('podcastStage.queueEnd')
+              : !auto
+                ? t('podcastStage.emptyQueueOff')
+                : player.podcastQueueStatus === 'loading'
+                  ? t('podcastStage.emptyQueueLoading')
+                  : player.podcastQueueStatus === 'error'
+                    ? t('podcastStage.emptyQueueError')
+                    : t('podcastStage.emptyQueueNoMore')}
           </p>
         )}
       </div>
@@ -495,7 +520,44 @@ export function PodcastStage({
 }) {
   const { t } = useTranslation();
   const track = cast?.activeTrack ?? player.current!;
-  const canSeek = !cast || cast.activeDevice?.capabilities.can_seek;
+  const canSeek = !cast || !!cast.activeDevice?.capabilities.can_seek;
+  const reader = useRef<HTMLDivElement>(null);
+  const position = cast?.position ?? player.position;
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const root = reader.current!;
+    const codes = Array.from(root.querySelectorAll<HTMLElement>('[data-timecode]'))
+      .map((node) => ({ node, seconds: Number(node.dataset.timecode) }))
+      .sort((a, b) => b.seconds - a.seconds);
+    setAway(false);
+    if (!active || !codes.length) return;
+    let current: HTMLElement | undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) if (entry.target === current) setAway(!entry.isIntersecting);
+      },
+      { root },
+    );
+    const update = () => {
+      const time = position.read();
+      const next = codes.find((code) => code.seconds <= time)?.node;
+      if (current === next) return;
+      current?.removeAttribute('aria-current');
+      observer.disconnect();
+      current = next;
+      if (current) {
+        current.setAttribute('aria-current', 'time');
+        observer.observe(current);
+      } else setAway(false);
+    };
+    update();
+    const unsubscribe = position.subscribe(update);
+    return () => {
+      unsubscribe();
+      observer.disconnect();
+      current?.removeAttribute('aria-current');
+    };
+  }, [active, position, track.id, track.description, track.duration_ms, canSeek]);
   const listeningStatus = (cast ? cast.activeState?.state === 'buffering' : player.buffering)
     ? t('podcastStage.tuning')
     : (cast ? cast.playing : player.playing)
@@ -507,9 +569,12 @@ export function PodcastStage({
         <Radio cast={cast} player={player} active={active} onPreview={onPreview} />
         {showQueue &&
           (cast ? (
-            <aside className="radio-programme" aria-label={t('queuePanel.ariaLabel')}>
+            <aside className="radio-programme" aria-label={t('podcastStage.upNextAria')}>
               <header className="programme-heading">
-                <h2>{cast.activeDevice?.name ?? t('cast.deviceOfflineShort')}</h2>
+                <div className="programme-heading-main">
+                  <h2>{t('podcastStage.upNextTitle')}</h2>
+                  {track.id === player.current?.id && <PlaybackSource player={player} />}
+                </div>
               </header>
               <div className="programme-list">
                 <ol>
@@ -552,6 +617,7 @@ export function PodcastStage({
           <span>{date(track.release_date)}</span>
         </div>
         <div
+          ref={reader}
           className="newspaper-reader"
           key={track.id}
           tabIndex={0}
@@ -585,6 +651,7 @@ export function PodcastStage({
           <div className="newspaper-body">
             {track.description ? (
               renderPodcastDescription(track.description, {
+                duration: track.duration_ms / 1000,
                 onTimecode: canSeek
                   ? (seconds) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
                   : undefined,
@@ -598,7 +665,23 @@ export function PodcastStage({
           </div>
         </div>
         <footer className="newspaper-footer">
-          <span>{t('podcastStage.privateListeningTime')}</span>
+          {away ? (
+            <button
+              className="article-return"
+              onClick={() => {
+                reader.current?.querySelector('[aria-current="time"]')?.scrollIntoView({
+                  behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+                    ? 'instant'
+                    : 'smooth',
+                  block: 'center',
+                });
+              }}
+            >
+              {t('podcastStage.jumpSection')}
+            </button>
+          ) : (
+            <span>{t('podcastStage.privateListeningTime')}</span>
+          )}
           <span>
             {t('podcastStage.scrollRead', {
               timecodeJump: track.description?.match(/\d+:\d{2}/)

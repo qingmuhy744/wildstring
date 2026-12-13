@@ -41,7 +41,7 @@ export function QueuePanel({
         trigger.focus({ preventScroll: true });
     };
   }, [embedded, present]);
-  const isPodcast = Boolean(player.current?.podcast_id) && !embedded && !cast?.activeTargetId;
+  const isPodcast = Boolean((cast?.activeTrack ?? player.current)?.podcast_id) && !embedded;
   const casting = !!cast?.activeTargetId;
   const queue = casting ? (cast.remoteQueue?.tracks ?? player.queue) : player.queue;
   const entries = casting ? queue.map((track, id) => ({ id, track })) : player.queueEntries;
@@ -87,17 +87,19 @@ export function QueuePanel({
       inert={!present}
       aria-hidden={!present || undefined}
       className={`queue-panel ${embedded ? 'embedded-queue' : ''}`}
-      aria-label={t('queuePanel.ariaLabel')}
+      aria-label={t(isPodcast ? 'podcastStage.upNextAria' : 'queuePanel.ariaLabel')}
     >
       <div className="queue-heading">
         <div>
           <h2>
             {t(
-              player.heart
-                ? player.heart.recommended
-                  ? 'queuePanel.heartActive'
-                  : 'queuePanel.heartAfter'
-                : 'queuePanel.title',
+              isPodcast
+                ? 'podcastStage.upNextTitle'
+                : player.heart
+                  ? player.heart.recommended
+                    ? 'queuePanel.heartActive'
+                    : 'queuePanel.heartAfter'
+                  : 'queuePanel.title',
             )}{' '}
             <small>{queue.length}</small>
           </h2>
@@ -201,7 +203,7 @@ export function QueuePanel({
       ) : (
         <p className="muted">{t('queuePanel.emptyHint')}</p>
       )}
-      {isPodcast && (
+      {isPodcast && !casting && player.podcastLine === 'show' && (
         <div
           className="queue-podcast-continuation"
           role="group"
