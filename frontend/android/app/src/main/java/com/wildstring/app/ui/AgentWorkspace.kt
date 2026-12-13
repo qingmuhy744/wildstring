@@ -743,6 +743,11 @@ internal fun summarizeConversationTitle(userText: String): String {
     }
 }
 
+internal fun catalogGapArtist(content: String): String? {
+    if (listOf("查漏补缺", "缺哪几首", "代表作").none(content::contains)) return null
+    return listOf("许嵩", "周杰伦", "陈奕迅", "林俊杰", "王菲", "落日飞车").singleOrNull(content::contains)
+}
+
 @Composable internal fun AgentChat(
     vm: MusicViewModel,
     onNotifications: (() -> Unit)? = null,
@@ -761,7 +766,9 @@ internal fun summarizeConversationTitle(userText: String): String {
     var restoringConversation by remember { mutableStateOf(selectedConversationId != null) }
     val messagesScroll = rememberLazyListState()
     val historyScroll = rememberLazyListState()
+    var gapArtist by remember { mutableStateOf<String?>(null) }
     fun selectConversation(value: JsonObject?) {
+        if (selectedConversationId != value?.text("id")) gapArtist = null
         conversation = value
         selectedConversationId = value?.text("id")
     }
@@ -935,28 +942,28 @@ internal fun summarizeConversationTitle(userText: String): String {
                     }
                     val allMessages = conversation?.objects("messages") ?: emptyList()
                     val lastAssistantId = allMessages.lastOrNull { it.text("role") == "assistant" }?.text("id")
-                var activeGapData by remember { mutableStateOf<CatalogGapUiData?>(null) }
-                var gapLoading by remember { mutableStateOf(false) }
 
-
-                fun triggerGapCheck(artistName: String) {
-                    scope.launch {
-                        gapLoading = true
+                    var activeGapData by remember(selectedConversationId) { mutableStateOf<CatalogGapUiData?>(null) }
+                    var gapError by remember(selectedConversationId) { mutableStateOf<Int?>(null) }
+                    var gapAttempt by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(selectedConversationId, gapArtist, gapAttempt) {
+                        val artistName = gapArtist ?: return@LaunchedEffect
+                        gapError = null
                         try {
                             val json = vm.repository.checkCatalogGaps(artistName)
                             val artist = json.get("artist")?.asString ?: artistName
-                            val totalTarget = json.get("total_target")?.asInt ?: 10
+                            val totalTarget = json.get("total_target")?.asInt ?: 0
                             val matchedCount = json.get("matched_count")?.asInt ?: 0
                             val missingCount = json.get("missing_count")?.asInt ?: 0
                             val coveragePercent = json.get("coverage_percent")?.asInt ?: 0
-                            val summary = json.get("summary")?.asString ?: ""
+
                             val matched = json.getAsJsonArray("matched")?.mapNotNull { el ->
                                 if (!el.isJsonObject) null else {
                                     val obj = el.asJsonObject
                                     MatchedTrackUi(
-                                        title = obj.get("title")?.asString ?: "",
+                                        title = obj.text("matched_title"),
                                         trackId = obj.get("track_id")?.asString ?: "",
-                                        album = obj.get("album")?.asString,
+                                        album = obj.get("album")?.takeUnless { it.isJsonNull }?.asString,
                                         format = obj.get("format")?.asString ?: "",
                                     )
                                 }
@@ -966,36 +973,32 @@ internal fun summarizeConversationTitle(userText: String): String {
                                     val obj = el.asJsonObject
                                     MissingTrackUi(
                                         title = obj.get("title")?.asString ?: "",
-                                        album = obj.get("album")?.asString ?: "",
+                                        album = obj.get("album")?.takeUnless { it.isJsonNull }?.asString ?: "",
                                         year = obj.get("year")?.asString ?: "",
                                         rank = obj.get("rank")?.asInt ?: 0,
                                     )
                                 }
                             } ?: emptyList()
-                            activeGapData = CatalogGapUiData(artist, totalTarget, matchedCount, missingCount, coveragePercent, matched, missing, summary)
-                        } catch (_: Exception) {
-                        } finally {
-                            gapLoading = false
+                            activeGapData = CatalogGapUiData(artist, totalTarget, matchedCount, missingCount, coveragePercent, matched, missing)
+                        } catch (cause: CancellationException) {
+                            throw cause
+                        } catch (cause: Exception) {
+                            gapError = if (cause is retrofit2.HttpException && cause.code() in listOf(401, 403)) {
+                                R.string.gap_denied
+                            } else R.string.gap_failed
                         }
                     }
-                }
 
                     fun sendMessage(text: String) {
                         val content = text.trim()
                         if (content.isEmpty() || action.busy || running) return
-                        if (content.contains("查漏补缺") || content.contains("缺哪几首") || content.contains("代表作") || content.contains("全网榜单")) {
-                            val targetArtist = when {
-                                content.contains("周杰伦") -> "周杰伦"
-                                content.contains("陈奕迅") -> "陈奕迅"
-                                content.contains("林俊杰") -> "林俊杰"
-                                content.contains("王菲") -> "王菲"
-                                content.contains("落日飞车") -> "落日飞车"
-                                else -> "许嵩"
-                            }
-                            triggerGapCheck(targetArtist)
-                        }
+                        gapArtist = null
+                        activeGapData = null
+                        gapError = null
                         scope.launch { action.run {
                             var current = conversation ?: vm.agent.request("conversations", "POST", jsonBody("title" to summarizeConversationTitle(content), "connection_id" to connection)).also { selectConversation(it) }
+                            gapArtist = catalogGapArtist(content)
+                            gapAttempt++
                             val id = current.text("id")
                             try {
                                 current = vm.agent.request("conversations/$id/messages", "POST", jsonBody("content" to content, "connection_id" to connection))
@@ -1075,19 +1078,35 @@ internal fun summarizeConversationTitle(userText: String): String {
                                 }
                             }
                         }
-                        if (activeGapData != null) item {
+                        gapError?.let { message ->
+                            item {
+                                Text(stringResource(message), color = MaterialTheme.colorScheme.error)
+                                if (message == R.string.gap_failed) {
+                                    TextButton(onClick = { gapAttempt++ }) { Text(stringResource(R.string.retry)) }
+                                }
+                            }
+                        }
+                        if (gapArtist != null && activeGapData == null && gapError == null) item {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                        activeGapData?.let { data -> item {
                             CatalogGapCard(
-                                data = activeGapData!!,
+                                data = data,
                                 onPlayTrack = { trackId ->
                                     scope.launch {
                                         try {
                                             val track = vm.repository.track(trackId)
+                                            gapError = null
                                             vm.play(listOf(track), 0)
-                                        } catch (_: Exception) {}
+                                        } catch (cause: CancellationException) {
+                                            throw cause
+                                        } catch (_: Exception) {
+                                            gapError = R.string.gap_play_failed
+                                        }
                                     }
                                 },
                             )
-                        }
+                        } }
                         items(allMessages, key = { it.text("id") }) { message ->
                             val isAssistant = message.text("role") == "assistant"
                             val isLatestAssistant = isAssistant && message.text("id") == lastAssistantId

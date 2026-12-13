@@ -105,7 +105,7 @@ class BookReaderSelectionTest {
                 val footer = compose.onNodeWithTag("book-reader-chapter-footer")
                 val center = compose.onNodeWithTag("book-reader-chapter-indicator")
                 assertEquals(footer.fetchSemanticsNode().boundsInRoot.center.x, center.fetchSemanticsNode().boundsInRoot.center.x, 1f)
-                center.assertTextEquals("4 / 7")
+                center.assertTextEquals("2 / 3")
                 auditShot("reader")
                 compose.onNodeWithText(uiString(R.string.books_prev_chapter)).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Before the river").fetchSemanticsNodes().isNotEmpty() }

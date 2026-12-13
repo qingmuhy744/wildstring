@@ -12,6 +12,7 @@ import { Icon } from './icons';
 import {
   DiagnosticId,
   errorText,
+  batchRevertMessage,
   formatRevertError,
   localDate,
   RefreshWorkspace,
@@ -688,7 +689,7 @@ export function Notifications({
                             onClick={() => {
                               setActionError('');
                               setActionNotice('');
-                              if (item.draft_kind === 'metadata_batch') {
+                              if (batchRevertMessage(item.draft_kind, t)) {
                                 setConfirmKey(item.id);
                               } else {
                                 void runSingleRevert(item);
@@ -715,7 +716,9 @@ export function Notifications({
                     )}
                     {confirmingOne && (
                       <div className="notification-confirm">
-                        <p>{t('agentWorkbench.revertConfirmBatch')}</p>
+                        <p>
+                          {item.summary} · {batchRevertMessage(item.draft_kind, t)}
+                        </p>
                         <div className="workspace-actions notification-row-actions">
                           <button
                             type="button"

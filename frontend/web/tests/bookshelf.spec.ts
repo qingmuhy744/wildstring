@@ -523,6 +523,9 @@ test('Esc 先关闭阅读面板，退出聚焦原书并丢弃迟到的路由请�
   const search = reader.getByRole('button', { name: '搜索', exact: true });
   await search.click();
   await expect(reader.getByRole('searchbox', { name: '搜索本书' })).toBeFocused();
+  await reader.getByRole('searchbox').fill('绝无此内容');
+  await reader.getByRole('searchbox').press('Enter');
+  await expect(reader.getByText('本书中未找到相关内容。')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(reader).toBeVisible();
   await expect(search).toHaveAttribute('aria-expanded', 'false');
@@ -2223,6 +2226,7 @@ test('分组目录直达正文，保留续读锚点并在最后正文完成', as
   await captureExperience(page, 'toc');
   await toc.getByRole('button', { name: '第一季' }).click();
   await expect(body).toContainText('邮差穿过');
+  await expect(reader.locator('.book-reader-progress')).toContainText('阅读位置 2 / 3');
   await captureExperience(page, 'chapter');
   const read = async () => (await page.request.get(path + '/reading-progress')).json();
   await expect.poll(read).toMatchObject({ spine_index: target, block_index: 0, char_offset: 0 });

@@ -1,4 +1,4 @@
-"""Artist catalog gap finder: compares public essential charts with local library tracks."""
+"""Artist catalog gap finder: compares built-in references with local library tracks."""
 
 import json
 import logging
@@ -14,7 +14,7 @@ from wildstring.library.metadata import normalize
 
 logger = logging.getLogger(__name__)
 
-# Fallback curated essential tracks for popular artists to guarantee 100% out-of-the-box reliability
+# Built-in reference tracks, in display order.
 POPULAR_ARTISTS_ESSENTIALS: dict[str, list[dict[str, str]]] = {
     "许嵩": [
         {"title": "有何不可", "album": "自定义", "year": "2009"},
@@ -131,10 +131,7 @@ def fetch_artist_essentials(artist_name: str, limit: int = 10) -> list[dict[str,
     if not norm:
         return []
     for key, tracks in POPULAR_ARTISTS_ESSENTIALS.items():
-        key_norm = normalize(key)
-        if norm == key_norm or (
-            len(norm) >= 2 and len(key_norm) >= 2 and (norm in key_norm or key_norm in norm)
-        ):
+        if norm == normalize(key):
             return tracks[:limit]
     return []
 
@@ -155,11 +152,11 @@ def audit_catalog_gaps(
             coverage_percent=0,
             matched=[],
             missing=[],
-            summary=f"暂未收录【{artist}】的代表作参考榜单。",
+            summary=f"暂未收录【{artist}】的内置代表作参考。",
         )
     norm_artist = normalize(artist)
 
-    # 1. Fetch all local tracks by artist or containing artist
+    # Match only accessible recordings credited to this artist.
     with database.connect() as conn:
         rows = conn.execute(
             """
@@ -177,11 +174,7 @@ def audit_catalog_gaps(
             parsed_artists = json.loads(artists_raw) if artists_raw else []
         except Exception:
             parsed_artists = [artists_raw] if artists_raw else []
-        all_artists_norm = normalize(" ".join(parsed_artists))
-        if (
-            norm_artist in all_artists_norm
-            or SequenceMatcher(None, norm_artist, all_artists_norm).ratio() > 0.6
-        ):
+        if any(normalize(name) == norm_artist for name in parsed_artists):
             local_tracks.append(
                 {
                     "id": r["id"],
@@ -232,7 +225,7 @@ def audit_catalog_gaps(
                     album=target.get("album", ""),
                     year=target.get("year", ""),
                     rank=idx + 1,
-                    reason=f"全网排行第 {idx + 1}，本地曲库暂缺",
+                    reason="当前曲库未匹配到这首参考曲目",
                 )
             )
 
@@ -241,13 +234,7 @@ def audit_catalog_gaps(
     missing_cnt = len(missing)
     pct = int((matched_cnt / total) * 100) if total > 0 else 0
 
-    if missing_cnt == 0:
-        summary = f"🎉 完美！您的本地曲库已 100% 收录【{artist}】全网 Top {total} 核心代表作！"
-    elif matched_cnt == 0:
-        summary = f"您的本地曲库尚未收录【{artist}】的代表作，已为您列出全网前 {total} 首必听曲目，建议一键查找补全。"
-    else:
-        missing_titles = "、".join([f"《{m.title}》" for m in missing[:3]])
-        summary = f"本地已收录【{artist}】Top {total} 中的 {matched_cnt} 首（收录率 {pct}%）。还缺 {missing_titles} 等 {missing_cnt} 首歌曲。"
+    summary = f"【{artist}】内置代表作参考共 {total} 首，当前曲库匹配 {matched_cnt} 首，未匹配 {missing_cnt} 首。"
 
     return CatalogGapResponse(
         artist=artist,

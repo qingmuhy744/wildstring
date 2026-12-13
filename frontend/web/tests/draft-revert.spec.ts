@@ -214,6 +214,16 @@ test('通知中心支持按运行分组一键撤销全部、单条撤销与 409 
   expect(batchPosts).toEqual([{ draft_ids: ['draft-b1', 'draft-b2'] }]);
   await expect(panel.getByRole('button', { name: '撤销全部', exact: true })).toHaveCount(0);
 
+  notices = notices.map((n) => ({ ...n, draft_kind: 'lyrics_batch', version: ++version }));
+  await page.reload();
+  await section(page, '通知中心');
+  await panel.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(panel).toContainText('将整批恢复为应用前的歌词状态');
+  await panel.getByRole('button', { name: '取消', exact: true }).click();
+  expect(singlePosts).toHaveLength(0);
+  notices = notices.map((n) => ({ ...n, draft_kind: 'metadata', version: ++version }));
+  await page.reload();
+  await section(page, '通知中心');
   await panel.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('涉及 1 项冲突。');
   await expect(panel.getByRole('alert')).toContainText(TRACE_HEX_CONFLICT);

@@ -497,7 +497,8 @@
     "viewSource": "查看来源 ↗",
     "viewTask": "查看任务",
     "kindBookRule": "书库系列规则",
-    "kindBookRuleShort": "系列规则"
+    "kindBookRuleShort": "系列规则",
+    "revertScope": "共 {{count}} 首。"
   },
   "albumEditor": {
     "albumPlaceholder": "请输入专辑名称",
@@ -3036,7 +3037,7 @@
     "play": "播放",
     "characterCount_one": "{{count}} 字",
     "characterCount_other": "{{count}} 字",
-    "chapterProgress": "{{current}} / {{total}} 章",
+    "chapterProgress": "阅读位置 {{current}} / {{total}}",
     "radio": "电台",
     "podcasts": "播客",
     "title": "书架",
@@ -3174,7 +3175,13 @@
       "running": "迁移中",
       "completed": "已完成",
       "failed": "迁移失败"
-    }
+    },
+    "noNotes": "还没有书签或批注。",
+    "noMatches": "本书中未找到相关内容。",
+    "noContents": "本书没有目录。",
+    "readDenied": "当前账号无法访问，请切换账号或联系书库所有者。",
+    "notesFailed": "暂时无法同步书签和批注。",
+    "searchFailed": "搜索失败，请重新搜索。"
   },
   "nav": {
     "workspace": "工作台",

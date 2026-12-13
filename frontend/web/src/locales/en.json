@@ -497,7 +497,8 @@
     "viewSource": "View Source ↗",
     "viewTask": "View Task",
     "kindBookRule": "Library series rules",
-    "kindBookRuleShort": "Series rules"
+    "kindBookRuleShort": "Series rules",
+    "revertScope": "Tracks affected: {{count}}."
   },
   "albumEditor": {
     "albumPlaceholder": "Enter album name",
@@ -3036,7 +3037,7 @@
     "play": "Play",
     "characterCount_one": "{{count}} character",
     "characterCount_other": "{{count}} characters",
-    "chapterProgress": "Chapter {{current}} of {{total}}",
+    "chapterProgress": "Position {{current}} / {{total}}",
     "radio": "Radio",
     "podcasts": "Podcasts",
     "title": "Bookshelf",
@@ -3174,7 +3175,13 @@
       "running": "Running",
       "completed": "Completed",
       "failed": "Failed"
-    }
+    },
+    "noNotes": "No bookmarks or annotations yet.",
+    "noMatches": "No matches in this book.",
+    "noContents": "This book has no table of contents.",
+    "readDenied": "Access denied. Switch accounts or contact the library owner.",
+    "notesFailed": "Could not sync bookmarks and annotations.",
+    "searchFailed": "Search failed. Try searching again."
   },
   "nav": {
     "workspace": "Workspace",

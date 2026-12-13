@@ -24,6 +24,7 @@ import type {
 import {
   DiagnosticId,
   errorText,
+  batchRevertMessage,
   formatRevertError,
   localDate,
   RefreshWorkspace,
@@ -695,12 +696,13 @@ function DraftDetail({
       {draft.status === 'applied' &&
         permitted &&
         (draft.revertible ? (
-          ['metadata_batch', 'lyrics_batch'].includes(draft.kind) && confirmRevert ? (
+          batchRevertMessage(draft.kind, t) && confirmRevert ? (
             <div className="workspace-confirm">
               <p>
-                {draft.kind === 'lyrics_batch'
-                  ? t('agentWorkbench.revertConfirmLyricsBatch')
-                  : t('agentWorkbench.revertConfirmBatch')}
+                {draft.title} ·{' '}
+                {Array.isArray(draft.payload.items) &&
+                  t('agentWorkbench.revertScope', { count: draft.payload.items.length })}{' '}
+                {batchRevertMessage(draft.kind, t)}
               </p>
               <div className="workspace-actions">
                 <button
@@ -722,9 +724,7 @@ function DraftDetail({
                 type="button"
                 disabled={busy}
                 onClick={() =>
-                  ['metadata_batch', 'lyrics_batch'].includes(draft.kind)
-                    ? setConfirmRevert(true)
-                    : void revert()
+                  batchRevertMessage(draft.kind, t) ? setConfirmRevert(true) : void revert()
                 }
               >
                 {busy ? t('agentWorkbench.reverting') : t('agentWorkbench.revert')}

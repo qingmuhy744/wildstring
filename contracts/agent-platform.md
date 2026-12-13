@@ -169,3 +169,9 @@ remote + headers + oauth=false，Antigravity 使用 serverUrl + headers 占位�
 POST `/api/v1/agent/book-libraries/{library_id}/rule-draft` 接收 `connection_id`、可选的 `instructions`、`source_draft_id` 和 `apply_to_existing`。owner 或具备该库访问权的 librarian 可同步生成，模型期限 150 秒。服务端向模型提供已脱敏的系列概览和当前账号已采纳的整理证据，返回 200 与 `{status:"pending",draft,trace_id}`，无有效变更返回 `{status:"skipped_clean",trace_id}`。
 
 `create_draft(kind="book_rule")` 接收 `library_id`、整份 `proposed_rules`、`book_ids` 与可选的 `apply_to_existing`。服务端填入 `base_rules`、书库版本与实测的 `preview` 和 `preview_digest`。审核使用草案顶层摘要，应用时再检查库版本、基线规则与书目快照。冲突返回 409 `book_rule_preview_stale`。规则草案须人工审批，应用后整份替换规则并作废同库的其他待审规则草案。通知遵循账号、角色与书库授权。
+
+## 曲库参考与站内确认
+
+`POST /api/v1/ai/catalog-gaps` 需要 `library:read`，只读比对当前授权范围内的可用曲目与内置代表作参考。艺人名规范化后精确匹配，曲名近似匹配。兼容字段 `scope=topN` 表示实际参考条数，`rank` 表示参考顺序，均无联网排名含义。`total_target=0` 表示没有参考数据，不表示全部收录。Android 只在能识别单一参考艺人时附加查询，其他请求保留助手对话。
+
+站内单条通知与草案详情撤销 `metadata_batch` 或 `lyrics_batch` 都须确认。显示草案摘要或标题，详情有可靠条目时说明数量。取消不提交，确认沿用原版本和权限检查。MCP 可撤销范围不变。
