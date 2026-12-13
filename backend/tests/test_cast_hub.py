@@ -27,6 +27,7 @@ from test_podcast_publishers import seed as seed_podcasts
 from wildstring.cast_hub import CastCommandBody, CastHub, _NodeConnection
 from wildstring.cast_schema import migrate as migrate_cast_nodes
 from wildstring.library.scanner import scan_library
+from wildstring.permissions import PROFILE_SCOPES
 
 HEADERS = {"X-Wildstring-Client": "web"}
 FLAC_FIXTURE = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/silence.flac"
@@ -1415,3 +1416,136 @@ def test_cast_hub_cleans_up_per_device_command_state(settings, authenticated_cli
                 hub._connections.pop(node_id, None)
 
         asyncio.run(exercise())
+
+
+def test_cast_audiobook_chapters_media_and_grants(
+    settings, authenticated_client, tmp_path, monkeypatch
+):
+    root = tmp_path / "managed-books"
+    root.mkdir()
+    audio = b"0123456789"
+    (root / "one.mp3").write_bytes(audio)
+    (root / "two.m4b").write_bytes(audio)
+    (root / "cover.jpg").write_bytes(image("red", (16, 16)))
+    with authenticated_client(settings) as admin:
+        hub = admin.app.state.cast_hub
+        alice = _create_member_client(admin, "alice", [])
+        with hub.database.connect(write=True) as db:
+            user = db.execute("SELECT id FROM users WHERE username='alice'").fetchone()[0]
+            db.execute(
+                """INSERT INTO book_libraries(id,name,managed_root,created_at,updated_at)
+                   VALUES ('private','Shelf',?,0,0)""",
+                (str(root),),
+            )
+            db.execute(
+                """INSERT INTO books(id,library_id,managed_dir,title,sort_title,has_audiobook,
+                                     created_at,updated_at)
+                   VALUES ('a_b','private','book','Book','Book',1,0,0)"""
+            )
+            db.execute(
+                """INSERT INTO book_audiobooks(id,book_id,is_multi_file,total_duration_ms,
+                                               chapter_count,total_bytes,created_at)
+                   VALUES ('audio','a_b',1,30000,3,20,0)"""
+            )
+            db.executemany(
+                """INSERT INTO book_audiobook_files(book_id,file_index,managed_path,relative_name,
+                           codec,duration_ms,start_book_ms,file_size,sha256)
+                   VALUES ('a_b',?,?,?,?,?,?,10,'hash')""",
+                [
+                    (0, "one.mp3", "one.mp3", "mp3", 10000, 0),
+                    (1, "two.m4b", "two.M4B", "aac", 20000, 10000),
+                ],
+            )
+            db.executemany(
+                """INSERT INTO book_audiobook_chapters(book_id,chapter_index,file_index,title,
+                       start_file_ms,end_file_ms,start_book_ms,duration_ms,hidden)
+                   VALUES ('a_b',?,?,?,?,?,?,10000,?)""",
+                [
+                    (0, 0, "", 0, 10000, 0, 0),
+                    (1, 1, "Part 1", 0, 10000, 10000, 1),
+                    (2, 1, "Part 2", 10000, 20000, 20000, 0),
+                ],
+            )
+        base = "/api/v1/books/a_b"
+        stream = base + "/audiobook/files/0/stream"
+        cover = base + "/cover"
+        track = "book_ch_a_b_0"
+        assert hub._resolve_queue_tracks("admin", [track]) == [
+            {
+                "track_id": track,
+                "title": "Book",
+                "artist": "Book",
+                "album": "Book",
+                "duration_ms": 10000,
+                "mime_type": "audio/mpeg",
+                "stream_path": stream,
+                "cover_url": None,
+            }
+        ]
+        nodes = "/api/v1/cast/nodes"
+        own = alice.post(nodes, headers=HEADERS, json={"name": "Alice"}).json()
+        auth = {"Authorization": f"Bearer {own['token']}"}
+        node = TestClient(admin.app, headers=auth)
+        with pytest.raises(HTTPException) as exc:
+            hub._resolve_queue_tracks(user, [track])
+        assert (exc.value.status_code, exc.value.detail) == (404, "track_not_found")
+        assert admin.get(stream, headers=auth).status_code == node.head(stream).status_code == 404
+        with hub.database.connect(write=True) as db:
+            db.execute("INSERT INTO book_library_access VALUES ('private',?,'admin',0)", (user,))
+            db.execute("""UPDATE books SET authors_json='["A","B"]',cover_path='cover.jpg'
+                          WHERE id='a_b'""")
+        with monkeypatch.context() as permissions:
+            permissions.setitem(
+                PROFILE_SCOPES, "listener", PROFILE_SCOPES["listener"] - {"books:read"}
+            )
+            with pytest.raises(HTTPException) as exc:
+                hub._resolve_queue_tracks(user, [track])
+            assert (exc.value.status_code, exc.value.detail) == (404, "track_not_found")
+            assert node.get(cover).status_code == node.head(stream).status_code == 403
+        first, second = hub._resolve_queue_tracks(user, ["book_ch_a_b_1", "book_ch_a_b_2"])
+        assert first == {
+            "track_id": "book_ch_a_b_1",
+            "title": "Part 1",
+            "artist": "A, B",
+            "album": "Book",
+            "duration_ms": 10000,
+            "mime_type": "audio/mp4",
+            "cover_url": cover,
+            "stream_path": base + "/audiobook/files/1/stream",
+            "clip_start_ms": 0,
+            "clip_end_ms": 10000,
+        }
+        assert second == first | {
+            "track_id": "book_ch_a_b_2",
+            "title": "Part 2",
+            "clip_start_ms": 10000,
+            "clip_end_ms": 20000,
+        }
+        for bad in ("", "a_b", "_0", "a_b_-1", "a_b_+1", "a_b_1.0", "a_b_３", "a_b_3", "missing_0"):
+            with pytest.raises(HTTPException) as exc:
+                hub._resolve_queue_tracks(user, [track, "book_ch_" + bad])
+            assert (exc.value.status_code, exc.value.detail) == (404, "track_not_found")
+        assert node.get(cover).status_code == 200
+        result = node.get(stream, headers={"Range": "bytes=2-5"})
+        assert result.status_code == 206
+        assert result.headers["content-range"] == "bytes 2-5/10"
+        assert result.content == audio[2:6]
+        head = node.head(stream, headers={"Range": "bytes=2-5"})
+        assert head.status_code == 200 and head.content == b""
+        assert head.headers["content-length"] == str(len(audio))
+        for path in (
+            base,
+            base + "/audiobook",
+            base + "/listening-progress",
+            stream.replace("/0/", "/-1/"),
+        ):
+            assert node.get(path).status_code == 401
+        with hub.database.connect(write=True) as db:
+            db.execute("DELETE FROM book_library_access WHERE user_id=?", (user,))
+        assert node.get(cover).status_code == node.get(stream).status_code == 404
+        assert alice.delete(f"{nodes}/{own['node']['id']}", headers=HEADERS).status_code == 204
+        assert admin.get(cover, headers=auth).status_code == node.head(stream).status_code == 401
+        (root / "one.mp3").unlink()
+        with pytest.raises(HTTPException) as exc:
+            hub._resolve_queue_tracks("admin", [track])
+        assert (exc.value.status_code, exc.value.detail) == (404, "track_not_found")

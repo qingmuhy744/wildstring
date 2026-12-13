@@ -574,6 +574,7 @@ export function Library({
     cast = useCast(currentUser.id, player),
     favorites = useFavorites(revision, setNotice);
   const bookAudio = useBookAudioSession({
+    cast,
     activeElsewhere: player.wantsPlayback || player.playing,
     onPlay: () => player.pause(),
     userId: currentUser.id,

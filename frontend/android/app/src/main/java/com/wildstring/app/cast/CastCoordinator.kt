@@ -235,8 +235,11 @@ data class CastUiState(
     val isCasting: Boolean get() = activeTarget != null
     val hasAvailableTargets: Boolean get() = hasOnlineNodes || directDevices.isNotEmpty() || isCasting
 
+    internal val bookTrack: Track?
+        get() = activeQueue?.let { it.tracks.getOrNull(it.index) }?.takeIf { it.bookClip != null }
+
     internal val remoteTrackId: String?
-        get() = activeState?.trackId?.takeIf { isCasting && !queueCleared }
+        get() = activeState?.trackId?.takeIf { isCasting && !queueCleared && !it.startsWith("book_ch_") }
 
     internal fun displayedTrack(local: Track?): Track? {
         val id = remoteTrackId ?: return local
@@ -780,15 +783,25 @@ class CastCoordinator(
         }
     }
 
-    private fun switchTarget(target: ActiveCastTarget, liveQueue: CastQueue?, localPositionMs: Long) = scope.launch {
+    internal fun playBook(target: ActiveCastTarget, chapter: Track, positionMs: Long, autoplay: Boolean) =
+        switchTarget(target, CastQueue(listOf(chapter), 0), positionMs, bookAutoplay = autoplay)
+
+    private fun switchTarget(
+        target: ActiveCastTarget,
+        liveQueue: CastQueue?,
+        localPositionMs: Long,
+        bookAutoplay: Boolean? = null,
+    ) = scope.launch {
         if (mutable.value.activeTarget?.targetKey != target.targetKey) preparingPodcast?.cancel()
         outputMutex.withLock {
             val current = mutable.value
             val previous = current.activeTarget
-            if (previous?.targetKey == target.targetKey) return@withLock
+            val sameTarget = previous?.targetKey == target.targetKey
+            if (sameTarget && bookAutoplay == null) return@withLock
             val startPreemptEpoch = preemptEpoch
             val handoff = try {
-                captureRemoteQueue(current, liveQueue) ?: liveQueue?.let {
+                if (bookAutoplay != null) CapturedHandoff(checkNotNull(liveQueue), localPositionMs, true)
+                else captureRemoteQueue(current, liveQueue) ?: liveQueue?.let {
                     CapturedHandoff(it, localPositionMs, positionKnown = localPositionMs > 0L)
                 }
             } catch (e: CancellationException) {
@@ -797,7 +810,7 @@ class CastCoordinator(
                 mutable.update { it.copy(error = friendlyError(e), errorCode = "command_failed") }
                 return@withLock
             }
-            if (previous != null) {
+            if (previous != null && !sameTarget) {
                 clearPendingStop()
                 if (!sendTransportAction(previous, "stop", allowUnavailable = true, stillValid = { preemptEpoch == startPreemptEpoch }) ||
                     preemptEpoch != startPreemptEpoch) {
@@ -816,7 +829,7 @@ class CastCoordinator(
             clearPendingStop()
             mutable.update {
                 val reported = it.states[target.targetKey].takeUnless {
-                    handoff != null && previous != null
+                    handoff != null && (previous != null || bookAutoplay != null)
                 }
                 it.copy(
                     activeTarget = target, activeState = reported, activeQueue = null, remoteTrack = null,
@@ -835,7 +848,7 @@ class CastCoordinator(
                         mutable.value.activeTarget?.targetKey == target.targetKey &&
                         !mutable.value.queueCleared
                 }
-                playQueueOnTarget(
+                val started = playQueueOnTarget(
                     target = target,
                     queue = handoff.queue,
                     positionMs = handoff.positionMs,
@@ -845,6 +858,9 @@ class CastCoordinator(
                     stillOwned = switchStillOwned,
                     entryStillValid = { true },
                 )
+                if (started && bookAutoplay == false && switchStillOwned()) {
+                    sendTransportAction(target, "pause", stillValid = switchStillOwned)
+                }
             }
         }
     }
@@ -1355,7 +1371,7 @@ class CastCoordinator(
             nodeId = (target as? ActiveCastTarget.Bridge)?.device?.nodeId ?: DirectDlnaController.LOCAL_NODE_ID,
             deviceId = (target as? ActiveCastTarget.Bridge)?.device?.id ?: (target as ActiveCastTarget.LocalDlna).device.normalizedId,
             targetId = target.targetKey,
-            state = if (seekFailed) "playing" else "stopped",
+            state = if (seekFailed || track.bookClip != null) "playing" else "stopped",
             trackId = track.id,
             queueIndex = windowStartIndex,
             positionMs = if (seekFailed) 0L else initialPosition,
@@ -1365,19 +1381,19 @@ class CastCoordinator(
             error = warningCode.takeIf { seekFailed },
         )
         latestTargetStates[target.targetKey] = TargetStateRecord(
-            ++stateRevision, committed, awaitingConfirmation = reported == null, before = before,
+            ++stateRevision, committed, awaitingConfirmation = reported == null && track.bookClip == null, before = before,
         )
         finishBusy(busyToken) { current ->
             current.copy(
                 // Never associate the previous episode's paused/ended snapshot with a fresh session.
                 activeState = reported ?: when {
-                    seekFailed -> committed
+                    seekFailed || track.bookClip != null -> committed
                     track.isPodcast -> null
                     else -> current.activeState
                 },
                 activeQueue = fullSent,
                 podcastSessionId = sessionId,
-                states = if (seekFailed && reported == null) current.states + (target.targetKey to committed) else current.states,
+                states = if ((seekFailed || track.bookClip != null) && reported == null) current.states + (target.targetKey to committed) else current.states,
                 recoveryState = committed, queueCleared = false, clearedPlayback = null,
                 explicitSeekMs = null,
                 confirmedZeroTrackId = null,
@@ -1410,7 +1426,12 @@ class CastCoordinator(
         clearPendingStop()
         val warningCode = seekErrorCode?.takeIf { it in INITIAL_SEEK_WARNINGS }
         val warningMessage = warningCode?.let { AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(it)) }
-        if (warningCode != null && target is ActiveCastTarget.Bridge) {
+        if (target is ActiveCastTarget.Bridge && mutable.value.bookTrack != null) {
+            val current = mutable.value.activeState
+            if (current != null) applyBridgeDeviceState(current.copy(
+                state = "playing", error = warningCode, positionMs = if (warningCode == null) current.positionMs else 0L,
+            ))
+        } else if (warningCode != null && target is ActiveCastTarget.Bridge) {
             optimisticUpdateState(target) { it.copy(state = "playing", error = warningCode) }
         }
         if (localDlnaState != null && mutable.value.states[target.targetKey] !== localDlnaState) {
@@ -2451,8 +2472,15 @@ class CastCoordinator(
         busyToken: Long? = null,
         stillValid: () -> Boolean = { true },
     ): Boolean = when (target) {
-        is ActiveCastTarget.Bridge ->
-            sendTransportActionResult(target, action, allowUnavailable, busyToken, stillValid) != BridgeCommandResult.FAILED
+        is ActiveCastTarget.Bridge -> {
+            val success = sendTransportActionResult(target, action, allowUnavailable, busyToken, stillValid) != BridgeCommandResult.FAILED
+            val current = mutable.value
+            if (success && action == "pause" && stillValid() && current.bookTrack != null &&
+                current.activeTarget?.targetKey == target.targetKey && current.activeState?.state == "playing") {
+                applyBridgeDeviceState(current.activeState.copy(state = "paused"))
+            }
+            success
+        }
         is ActiveCastTarget.LocalDlna -> runDirectAction(busyToken = busyToken, stillValid = stillValid) {
             when (action) {
                 "pause" -> dlnaController.pause(target.device)
@@ -2796,7 +2824,7 @@ class CastCoordinator(
             musicEndHandled = false
             return
         }
-        if (current.queueCleared || musicEndHandled) return
+        if (current.queueCleared || musicEndHandled || current.bookTrack != null) return
         if (latestTargetStates[target.targetKey]?.awaitingConfirmation == true) return
         val trackId = playback.trackId ?: return
         if (playback.state != "stopped" || playback.stopReason != "ended" || podcastEpisodeId(trackId) != null) return
@@ -2834,10 +2862,12 @@ class CastCoordinator(
     }
 
     internal fun proxySourceFor(track: Track, device: DlnaDevice): ProxySource {
-        val offlineFile = repository.downloads.file(track.id)
+        val clip = track.bookClip
+        val offlineId = clip?.fileId?.takeIf { repository.downloads.isComplete(it) } ?: track.id
+        val offlineFile = repository.downloads.file(offlineId)
         if (offlineFile != null) {
             val offlineFormat = repository.downloads.entries.value
-                .firstOrNull { it.track.id == track.id }
+                .firstOrNull { it.track.id == offlineId }
                 ?.audioFormat
                 ?: track.format
             val mime = mimeTypeForTrackFormat(offlineFormat)
@@ -2848,11 +2878,12 @@ class CastCoordinator(
             )
         }
 
-        val original = repository.originalStream(track.id)
-        val useAacTranscode = !track.isPodcast && track.format.equals("opus", ignoreCase = true) && "opus" !in device.supportedCodecs
+        val original = clip?.streamUrl(repository.requireEndpoint())?.toString() ?: repository.originalStream(track.id)
+        val useAacTranscode = clip == null && !track.isPodcast && track.format.equals("opus", ignoreCase = true) && "opus" !in device.supportedCodecs
         val streamUrl = if (useAacTranscode) PlaybackRequest.url(original, 320) else original
         val mime = if (useAacTranscode) "audio/mp4" else mimeTypeForTrackFormat(track.format)
         val coverUrl = when {
+            clip != null -> if (track.hasCover) repository.url("api", "v1", "books", clip.bookId, "cover") else null
             track.isPodcast -> track.podcast?.takeIf { track.hasCover }?.let { repository.podcastArtwork(it.podcastId) }
             track.mayHaveCover -> repository.cover(track.id)
             else -> null

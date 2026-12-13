@@ -77,9 +77,36 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @Composable
+internal fun CastDevicePill(cast: CastUiState, tag: String, onCast: () -> Unit) {
+    val target = cast.activeTarget ?: return
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.heightIn(min = 48.dp).testTag(tag).clickable(
+            role = Role.Button,
+            onClickLabel = stringResource(R.string.cast_output_aria),
+            onClick = tactile(onCast),
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.clip(CircleShape).background(colors.primaryContainer).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Icons.Default.CastConnected, null, Modifier.size(16.dp), tint = colors.onPrimaryContainer)
+            Text(target.displayName, color = colors.onPrimaryContainer, style = MaterialTheme.typography.labelMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    val error = if (cast.errorCode == "device_offline") stringResource(R.string.cast_device_offline) else cast.error
+    if (!error.isNullOrBlank()) Text(error, color = colors.error, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
 internal fun CastOutputSheet(
     vm: MusicViewModel,
     floating: Boolean,
+    bookOutput: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val castState by vm.cast.state.collectAsStateWithLifecycle()
@@ -119,6 +146,7 @@ internal fun CastOutputSheet(
                 CastOutputContent(
                     vm = vm,
                     castState = castState,
+                    bookOutput = bookOutput,
                     onRefreshAll = refreshAll,
                     onDismiss = onDismiss,
                     modifier = Modifier.padding(16.dp),
@@ -137,6 +165,7 @@ internal fun CastOutputSheet(
             CastOutputContent(
                 vm = vm,
                 castState = castState,
+                bookOutput = bookOutput,
                 onRefreshAll = refreshAll,
                 onDismiss = onDismiss,
                 modifier = Modifier
@@ -152,6 +181,7 @@ internal fun CastOutputSheet(
 private fun CastOutputContent(
     vm: MusicViewModel,
     castState: CastUiState,
+    bookOutput: Boolean,
     onRefreshAll: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -255,7 +285,10 @@ private fun CastOutputContent(
                     activeTargetId = (castState.activeTarget as? ActiveCastTarget.Bridge)?.device?.targetId,
                     busy = castState.busy,
                     onRefreshNode = { vm.cast.refreshNodeDevices(node.id) },
-                    onSelect = { dev -> vm.selectCastBridge(dev) },
+                    onSelect = { dev ->
+                        if (bookOutput) vm.bookPlayback.selectOutput(ActiveCastTarget.Bridge(dev))
+                        else vm.selectCastBridge(dev)
+                    },
                 )
             }
         }
@@ -314,7 +347,10 @@ private fun CastOutputContent(
                             )
                         },
                         tag = "cast-direct-device-${dev.normalizedId}",
-                        onClick = { vm.selectCastDirect(dev) },
+                        onClick = {
+                            if (bookOutput) vm.bookPlayback.selectOutput(ActiveCastTarget.LocalDlna(dev))
+                            else vm.selectCastDirect(dev)
+                        },
                     )
                 }
             }

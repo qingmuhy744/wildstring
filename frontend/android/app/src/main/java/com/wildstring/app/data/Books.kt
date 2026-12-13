@@ -181,6 +181,32 @@ data class BookAudioChapter(
 ) {
     val resolvedDurationMs: Long get() = if (durationMs > 0L) durationMs else (end - start).coerceAtLeast(0L)
 }
+data class BookCastClip(
+    val bookId: String,
+    val fileIndex: Int,
+    val clipStartMs: Long,
+    val clipEndMs: Long,
+) {
+    val fileId: String get() = "book_file_${bookId}_$fileIndex"
+
+    fun streamUrl(base: okhttp3.HttpUrl): okhttp3.HttpUrl =
+        base.newBuilder().addPathSegments("api/v1/books").addPathSegment(bookId)
+            .addPathSegments("audiobook/files/$fileIndex/stream").build()
+
+    fun relative(position: Long) = (position - clipStartMs).coerceIn(0L, clipEndMs - clipStartMs)
+}
+
+internal fun BookSummary.castChapter(chapter: BookAudioChapter) = Track(
+    id = "book_ch_${id}_${chapter.index}",
+    title = chapter.title.ifBlank { title },
+    artists = authors.ifEmpty { listOf(title) },
+    album = title,
+    durationMs = chapter.resolvedDurationMs,
+    hasCover = hasCover,
+    format = audiobookSummary?.codecSummary.orEmpty().substringBefore(',').trim(),
+    bookClip = BookCastClip(id, chapter.fileIndex, chapter.start, chapter.end),
+)
+
 internal fun List<BookAudioChapter>.audioSections(): List<String?> =
     map { it.sectionTitle?.takeIf(String::isNotBlank) }.distinct()
         .takeIf { sections -> sections.any { it != null } }.orEmpty()

@@ -73,7 +73,19 @@ enum DecodeMessage {
 pub enum AudioSource {
     File(PathBuf),
     Memory(Vec<u8>),
-    Cached(Arc<cast_core::CacheLease>),
+    Cached {
+        lease: Arc<cast_core::CacheLease>,
+        clip_end_ms: Option<u64>,
+    },
+}
+
+impl AudioSource {
+    fn clip_end_ms(&self) -> Option<u64> {
+        match self {
+            Self::Cached { clip_end_ms, .. } => *clip_end_ms,
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -131,7 +143,7 @@ fn open_media_source(
             let file = File::open(path)?;
             MediaSourceStream::new(Box::new(file), Default::default())
         }
-        AudioSource::Cached(lease) => match &lease.entry().payload {
+        AudioSource::Cached { lease, .. } => match &lease.entry().payload {
             cast_core::CachePayload::File { path, .. } => {
                 MediaSourceStream::new(Box::new(File::open(path)?), Default::default())
             }
@@ -270,6 +282,7 @@ impl DecoupledAudioPipeline {
             mss,
             hint,
             start_position_ms,
+            source.clip_end_ms(),
             data_dest,
             control_dest,
             control_socket,
@@ -300,6 +313,7 @@ impl DecoupledAudioPipeline {
             mss,
             hint,
             start_position_ms,
+            source.clip_end_ms(),
             data_dest,
             control_dest,
             control_socket,
@@ -316,6 +330,7 @@ impl DecoupledAudioPipeline {
         mss: MediaSourceStream,
         hint: Hint,
         start_position_ms: u64,
+        clip_end_ms: Option<u64>,
         data_dest: SocketAddr,
         control_dest: SocketAddr,
         control_socket: UdpSocket,
@@ -329,6 +344,7 @@ impl DecoupledAudioPipeline {
             mss,
             hint,
             start_position_ms,
+            clip_end_ms,
             data_dest,
             control_dest,
             control_socket,
@@ -345,6 +361,7 @@ impl DecoupledAudioPipeline {
         mss: MediaSourceStream,
         hint: Hint,
         start_position_ms: u64,
+        clip_end_ms: Option<u64>,
         data_dest: SocketAddr,
         control_dest: SocketAddr,
         control_socket: UdpSocket,
@@ -362,8 +379,13 @@ impl DecoupledAudioPipeline {
         let packets_sent = Arc::new(AtomicU64::new(0));
         let max_encode_us = Arc::new(AtomicU64::new(0));
 
-        let (duration_ms, frame_rx, decode_handle) =
-            spawn_decode_worker_from_stream(mss, hint, start_position_ms, Arc::clone(&stop_flag))?;
+        let (duration_ms, frame_rx, decode_handle) = spawn_decode_worker_from_stream(
+            mss,
+            hint,
+            start_position_ms,
+            clip_end_ms,
+            Arc::clone(&stop_flag),
+        )?;
 
         let _ = control_socket.set_read_timeout(Some(Duration::from_millis(2)));
 
@@ -737,13 +759,20 @@ fn spawn_decode_worker(
     stop_flag: Arc<AtomicBool>,
 ) -> Result<FrameChannelResult, AirPlayError> {
     let (mss, hint) = open_media_source(&source, mime_type.as_deref())?;
-    spawn_decode_worker_from_stream(mss, hint, start_position_ms, stop_flag)
+    spawn_decode_worker_from_stream(
+        mss,
+        hint,
+        start_position_ms,
+        source.clip_end_ms(),
+        stop_flag,
+    )
 }
 
 fn spawn_decode_worker_from_stream(
     mss: MediaSourceStream,
     hint: Hint,
     start_position_ms: u64,
+    clip_end_ms: Option<u64>,
     stop_flag: Arc<AtomicBool>,
 ) -> Result<FrameChannelResult, AirPlayError> {
     let mut probed = symphonia::default::get_probe()
@@ -771,6 +800,10 @@ fn spawn_decode_worker_from_stream(
         .make(&codec_params, &DecoderOptions::default())
         .map_err(|err| AirPlayError::Audio(format!("unsupported codec: {err}")))?;
 
+    let target_frames = |ms: u64| ms.saturating_mul(u64::from(TARGET_SAMPLE_RATE)) / 1000;
+    let mut remaining = clip_end_ms.map_or(u64::MAX, |end| {
+        target_frames(end.saturating_sub(start_position_ms))
+    });
     let mut skip_target_samples = if start_position_ms > 0 {
         let seek_res = probed.format.seek(
             SeekMode::Accurate,
@@ -780,11 +813,20 @@ fn spawn_decode_worker_from_stream(
             },
         );
         match seek_res {
-            Ok(_) => 0usize,
-            Err(_) => ((start_position_ms * TARGET_SAMPLE_RATE as u64) / 1000) as usize,
+            // Accurate seeks still land at a packet boundary. Discard the
+            // leading frames before the requested chapter offset.
+            Ok(seek) => {
+                let ticks = seek.required_ts.saturating_sub(seek.actual_ts);
+                let seconds = codec_params.time_base.map_or_else(
+                    || ticks as f64 / f64::from(src_rate),
+                    |base| ticks as f64 * f64::from(base.numer) / f64::from(base.denom),
+                );
+                (seconds * f64::from(TARGET_SAMPLE_RATE)).round() as u64
+            }
+            Err(_) => target_frames(start_position_ms),
         }
     } else {
-        0usize
+        0
     };
 
     let (tx, rx) = mpsc::sync_channel::<DecodeMessage>(256);
@@ -795,9 +837,28 @@ fn spawn_decode_worker_from_stream(
             let mut out_chunk = Vec::with_capacity(FRAMES_PER_PACKET as usize * 2);
             let mut decode_error: Option<String> = None;
             let mut consecutive_decode_errors: usize = 0;
-            let mut channel_closed = false;
+            let mut write_sample = |left, right, remaining: &mut u64| {
+                if skip_target_samples > 0 {
+                    skip_target_samples -= 1;
+                    return true;
+                }
+                out_chunk.push(f32_to_i16(left));
+                out_chunk.push(f32_to_i16(right));
+                if out_chunk.len() == FRAMES_PER_PACKET as usize * 2 {
+                    let pkt = std::mem::replace(
+                        &mut out_chunk,
+                        Vec::with_capacity(FRAMES_PER_PACKET as usize * 2),
+                    );
+                    if tx.send(DecodeMessage::Frames(pkt)).is_err() {
+                        *remaining = 0;
+                        return false;
+                    }
+                }
+                *remaining -= 1;
+                *remaining > 0 && !stop_flag.load(Ordering::Acquire)
+            };
 
-            loop {
+            while remaining > 0 {
                 if stop_flag.load(Ordering::Acquire) {
                     return;
                 }
@@ -842,28 +903,7 @@ fn spawn_decode_worker_from_stream(
 
                 let stereo_frames = audio_buf_to_stereo_f32(decoded);
                 resampler.push_frames(&stereo_frames);
-                resampler.drain_resampled(|left, right| {
-                    if skip_target_samples > 0 {
-                        skip_target_samples -= 1;
-                        return true;
-                    }
-                    out_chunk.push(f32_to_i16(left));
-                    out_chunk.push(f32_to_i16(right));
-                    if out_chunk.len() == FRAMES_PER_PACKET as usize * 2 {
-                        let pkt = std::mem::replace(
-                            &mut out_chunk,
-                            Vec::with_capacity(FRAMES_PER_PACKET as usize * 2),
-                        );
-                        if tx.send(DecodeMessage::Frames(pkt)).is_err() {
-                            channel_closed = true;
-                            return false;
-                        }
-                    }
-                    !stop_flag.load(Ordering::Acquire)
-                });
-                if channel_closed {
-                    return;
-                }
+                resampler.drain_resampled(|left, right| write_sample(left, right, &mut remaining));
             }
 
             if stop_flag.load(Ordering::Acquire) {
@@ -874,26 +914,10 @@ fn spawn_decode_worker_from_stream(
                 return;
             }
 
-            resampler.flush_tail(|left, right| {
-                if skip_target_samples > 0 {
-                    skip_target_samples -= 1;
-                    return true;
-                }
-                out_chunk.push(f32_to_i16(left));
-                out_chunk.push(f32_to_i16(right));
-                if out_chunk.len() == FRAMES_PER_PACKET as usize * 2 {
-                    let pkt = std::mem::replace(
-                        &mut out_chunk,
-                        Vec::with_capacity(FRAMES_PER_PACKET as usize * 2),
-                    );
-                    if tx.send(DecodeMessage::Frames(pkt)).is_err() {
-                        channel_closed = true;
-                        return false;
-                    }
-                }
-                !stop_flag.load(Ordering::Acquire)
-            });
-            if channel_closed || stop_flag.load(Ordering::Acquire) {
+            if remaining > 0 {
+                resampler.flush_tail(|left, right| write_sample(left, right, &mut remaining));
+            }
+            if stop_flag.load(Ordering::Acquire) {
                 return;
             }
             if !out_chunk.is_empty() {
@@ -1174,6 +1198,47 @@ pub(crate) mod tests {
         bytes
     }
 
+    #[test]
+    fn decode_chapter_skips_preroll_and_zero_pads_only_the_last_packet() {
+        let mut wav = build_pcm_wav_bytes(TARGET_SAMPLE_RATE, TARGET_CHANNELS, 1_000);
+        let start_frame = TARGET_SAMPLE_RATE as usize / 10;
+        let end_frame = 2 * start_frame;
+        for (index, frame) in wav[44..].chunks_exact_mut(4).enumerate() {
+            let sample = if (start_frame..end_frame).contains(&index) {
+                1000i16
+            } else {
+                -1000i16
+            };
+            frame[..2].copy_from_slice(&sample.to_le_bytes());
+            frame[2..].copy_from_slice(&sample.to_le_bytes());
+        }
+        let mut hint = Hint::new();
+        hint.with_extension("wav");
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(wav)), Default::default());
+        let (_, rx, worker) = spawn_decode_worker_from_stream(
+            mss,
+            hint,
+            100,
+            Some(200),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        loop {
+            match rx.recv().unwrap() {
+                DecodeMessage::Frames(samples) => output.extend(samples),
+                DecodeMessage::Eof => break,
+                DecodeMessage::Error(err) => panic!("failed to decode chapter: {err}"),
+            }
+        }
+        worker.join().unwrap();
+        let samples = (end_frame - start_frame) * 2;
+        let packet = FRAMES_PER_PACKET as usize * 2;
+        assert_eq!(output.len(), samples.div_ceil(packet) * packet);
+        assert!(output[..samples].iter().all(|&value| value > 0));
+        assert!(output[samples..].iter().all(|&value| value == 0));
+    }
+
     struct FailingMediaSource {
         data: Cursor<Vec<u8>>,
         fail_after_byte: u64,
@@ -1227,7 +1292,7 @@ pub(crate) mod tests {
         let (_offset_tx, offset_rx) = watch::channel(0);
 
         let mut pipeline = DecoupledAudioPipeline::start_from_stream(
-            mss, hint, 0, dest, dest, ctrl, [0x11; 32], 22_050, offset_rx, [0x22; 8],
+            mss, hint, 0, None, dest, dest, ctrl, [0x11; 32], 22_050, offset_rx, [0x22; 8],
         )
         .unwrap();
 
@@ -1270,7 +1335,7 @@ pub(crate) mod tests {
         let (_offset_tx, offset_rx) = watch::channel(0);
 
         let mut pipeline = DecoupledAudioPipeline::start_from_stream(
-            mss, hint, 0, dest, dest, ctrl, [0x11; 32], 22_050, offset_rx, [0x22; 8],
+            mss, hint, 0, None, dest, dest, ctrl, [0x11; 32], 22_050, offset_rx, [0x22; 8],
         )
         .unwrap();
 
@@ -1439,6 +1504,7 @@ pub(crate) mod tests {
             mss,
             hint,
             start_position_ms,
+            None,
             dest,
             dest,
             ctrl,

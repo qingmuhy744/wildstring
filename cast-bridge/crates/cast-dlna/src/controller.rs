@@ -128,6 +128,18 @@ impl DevicePlaybackSession {
         )
     }
 
+    fn file_position_ms(&self, position_ms: u64) -> u64 {
+        self.queue
+            .get(self.current_index)
+            .map_or(position_ms, |track| track.file_position_ms(position_ms))
+    }
+
+    fn relative_position_ms(&self, file_ms: u64) -> u64 {
+        self.queue
+            .get(self.current_index)
+            .map_or(file_ms, |track| track.relative_position_ms(file_ms))
+    }
+
     fn current_track_id(&self) -> Option<String> {
         self.queue
             .get(self.current_index)
@@ -314,8 +326,14 @@ impl DlnaPlaybackController {
                 Ok(msg.into_iter().collect())
             }
             CommandAction::Seek { position_ms } => {
+                let file_ms = self
+                    .sessions
+                    .lock()
+                    .await
+                    .get(&cmd.device_id)
+                    .map_or(position_ms, |session| session.file_position_ms(position_ms));
                 self.dlna
-                    .seek_rel_time(&device.av_transport_control_url, position_ms)
+                    .seek_rel_time(&device.av_transport_control_url, file_ms)
                     .await
                     .map_err(|err| err.to_string())?;
                 let mut guard = self.sessions.lock().await;
@@ -323,8 +341,8 @@ impl DlnaPlaybackController {
                     .entry(cmd.device_id.clone())
                     .or_insert_with(DevicePlaybackSession::new_stopped);
                 sess.transport_generation += 1;
-                sess.position_ms = position_ms;
-                sess.max_position_ms = position_ms;
+                sess.position_ms = sess.relative_position_ms(file_ms);
+                sess.max_position_ms = sess.position_ms;
                 Ok(vec![sess.state_message(&cmd.device_id, None)])
             }
             CommandAction::Pause => {
@@ -341,7 +359,10 @@ impl DlnaPlaybackController {
                 let sess = guard
                     .entry(cmd.device_id.clone())
                     .or_insert_with(DevicePlaybackSession::new_stopped);
-                if let Some(rel) = sample.filter(|&pos| pos > 0) {
+                if let Some(rel) = sample
+                    .map(|ms| sess.relative_position_ms(ms))
+                    .filter(|&pos| pos > 0)
+                {
                     sess.record_reported_position(rel);
                 }
                 sess.transport_generation += 1;
@@ -636,14 +657,15 @@ impl DlnaPlaybackController {
         resumed: bool,
     ) -> Result<NodeMessage, String> {
         let url = &device.av_transport_control_url;
-        let (token, generation) = {
+        let (token, generation, file_ms) = {
             let guard = self.sessions.lock().await;
             let sess = guard.get(device_id).ok_or("dlna_command_superseded")?;
-            if position_ms == 0 || (resumed && position_ms < VERIFY_FROM_MS) {
+            let file_ms = sess.file_position_ms(position_ms);
+            if file_ms == 0 || (resumed && file_ms < VERIFY_FROM_MS) {
                 return Ok(sess.state_message(device_id, None));
             }
             let (token, generation) = sess.transport_marker();
-            (token.map(str::to_owned), generation)
+            (token.map(str::to_owned), generation, file_ms)
         };
         let marker = (token.as_deref(), generation);
         let reset = || async {
@@ -674,9 +696,9 @@ impl DlnaPlaybackController {
                 if !self.transport_is_current(device_id, marker).await {
                     return Err("dlna_command_superseded");
                 }
-                match self.dlna.seek_rel_time(url, position_ms).await {
+                match self.dlna.seek_rel_time(url, file_ms).await {
                     Ok(()) => {
-                        if position_ms < VERIFY_FROM_MS {
+                        if file_ms < VERIFY_FROM_MS {
                             return Ok(());
                         }
                         tokio::time::sleep(SETTLE_INTERVAL).await;
@@ -706,7 +728,11 @@ impl DlnaPlaybackController {
             return Ok(sess.state_message(device_id, None));
         }
         sess.transport_generation += 1;
-        sess.position_ms = if result.is_ok() { position_ms } else { 0 };
+        sess.position_ms = if result.is_ok() {
+            sess.relative_position_ms(file_ms)
+        } else {
+            0
+        };
         sess.max_position_ms = sess.position_ms;
         Ok(sess.state_message(device_id, result.err().map(str::to_owned)))
     }
@@ -804,7 +830,7 @@ impl DlnaPlaybackController {
         upstream: &WildStringClient,
         track: &QueueTrack,
     ) -> Result<TrackSession, String> {
-        let source = ProxyTrack::prepare(&self.cache, upstream, &track.track_id)
+        let source = ProxyTrack::prepare(&self.cache, upstream, track)
             .await
             .map_err(|err| err.to_string())?;
         let mime_type = track
@@ -896,7 +922,7 @@ impl DlnaPlaybackController {
             };
 
             let mut advance_queue: Option<(Vec<QueueTrack>, usize)> = None;
-            let mut stop_looped_end = false;
+            let mut stop_at_end = false;
             let mut promoted_preload = false;
             {
                 let _control = controls.lock().await;
@@ -909,8 +935,15 @@ impl DlnaPlaybackController {
                 }
                 let was_playing = sess.last_transport == Some(TransportState::Playing);
                 sess.last_transport = Some(info.state);
-                let reported_rel = pos.as_ref().and_then(|p| p.rel_time_ms);
-                let reported_dur = pos.as_ref().and_then(|p| p.duration_ms).filter(|&d| d > 0);
+                let track = sess.queue.get(sess.current_index);
+                let file_ms = pos.as_ref().and_then(|p| p.rel_time_ms);
+                let reported_rel = file_ms.map(|ms| sess.relative_position_ms(ms));
+                let clip_end = track.and_then(|t| t.clip_end_ms);
+                // The renderer reports the whole file duration even for a single chapter.
+                let reported_dur = pos
+                    .as_ref()
+                    .and_then(|p| p.duration_ms)
+                    .filter(|&d| d > 0 && clip_end.is_none());
                 if let Some(d) = reported_dur {
                     sess.duration_ms = Some(d);
                 }
@@ -959,13 +992,18 @@ impl DlnaPlaybackController {
                                     })
                                     && rel.saturating_add(2_500) < prev_max
                                     && rel <= 3_000;
-                                if wrapped_eof {
+                                if file_ms
+                                    .zip(clip_end)
+                                    .is_some_and(|(ms, end)| ms >= end.saturating_sub(500))
+                                {
+                                    stop_at_end = true;
+                                } else if wrapped_eof {
                                     if let Some(next_idx) =
                                         QueueTrack::automatic_next(&sess.queue, sess.current_index)
                                     {
                                         advance_queue = Some((sess.queue.clone(), next_idx));
                                     } else {
-                                        stop_looped_end = true;
+                                        stop_at_end = true;
                                     }
                                 } else {
                                     sess.record_reported_position(rel);
@@ -1024,7 +1062,7 @@ impl DlnaPlaybackController {
                 }
             }
 
-            if stop_looped_end {
+            if stop_at_end {
                 let _control = controls.lock().await;
                 if !self.transport_is_current(&device_id, marker).await {
                     continue;
@@ -1032,7 +1070,7 @@ impl DlnaPlaybackController {
                 if let Err(err) = self.dlna.stop(&device.av_transport_control_url).await {
                     tracing::debug!(
                         device = %device.friendly_name,
-                        "stop after looped track end failed: {err}"
+                        "stop at track end failed: {err}"
                     );
                 }
                 let mut guard = self.sessions.lock().await;

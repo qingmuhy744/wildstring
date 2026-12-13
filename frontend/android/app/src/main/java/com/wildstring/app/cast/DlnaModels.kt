@@ -147,7 +147,8 @@ fun parseUpnpDuration(raw: String?): Long? {
         1 -> parts[0].toLongOrNull() ?: return null
         else -> return null
     }
-    return secs.coerceAtLeast(0L) * 1000L
+    val fraction = trimmed.substringAfter('.', "").take(3).padEnd(3, '0').toLongOrNull() ?: return null
+    return (secs * 1000L + fraction).coerceAtLeast(0L)
 }
 
 fun dlnaFeaturesForMime(mime: String): String {

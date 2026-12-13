@@ -67,6 +67,12 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     private val bookPrefs = context.getSharedPreferences("bookshelf-prefs", Context.MODE_PRIVATE)
     internal val bookProgressSaved = kotlinx.coroutines.flow.MutableSharedFlow<SavedBookProgress>(extraBufferCapacity = 1)
     val bookSyncConflict = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    // The book service and the cast controller hand off the same listening session, including its 409 lock.
+    private var listeningSession: Pair<String, BookSync>? = null
+    internal fun listeningSync(token: String, create: () -> BookSync): BookSync {
+        listeningSession?.takeIf { it.first == token }?.let { return it.second }
+        return create().also { listeningSession = token to it }
+    }
     fun bookDeviceId(): String = bookPrefs.getString("device_id", null)
         ?: java.util.UUID.randomUUID().toString().also { bookPrefs.edit().putString("device_id", it).apply() }
     suspend fun clearBookshelfStorage() {

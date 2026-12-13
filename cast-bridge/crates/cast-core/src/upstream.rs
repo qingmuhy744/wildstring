@@ -121,6 +121,37 @@ impl WildStringClient {
         Ok(url)
     }
 
+    pub fn queue_stream_url(
+        &self,
+        track: &QueueTrack,
+        format: Option<&str>,
+        bitrate_kbps: Option<u32>,
+    ) -> Result<Url, CastError> {
+        if !track.is_audiobook() {
+            if track.stream_path.is_some()
+                || track.clip_start_ms.is_some()
+                || track.clip_end_ms.is_some()
+            {
+                return Err(CastError::Config("unexpected chapter fields".into()));
+            }
+            return self.stream_url(&track.track_id, format, bitrate_kbps);
+        }
+        let path = track.stream_path.as_deref().unwrap_or_default();
+        // Validate the raw path before Url::join can normalize dot segments.
+        let parts: Vec<_> = path.split('/').collect();
+        match parts.as_slice() {
+            ["", "api", "v1", "books", id, "audiobook", "files", index, "stream"]
+                if decimal_index(index) =>
+            {
+                validate_chapter_id(&track.track_id, id)?;
+                self.base_url.join(&path[1..]).map_err(|err| {
+                    CastError::Config(format!("failed to build audiobook URL: {err}"))
+                })
+            }
+            _ => Err(CastError::Config("invalid audiobook stream path".into())),
+        }
+    }
+
     pub fn cover_url(&self, track_id: &str, size: u16) -> Result<Url, CastError> {
         validate_path_id(track_id)?;
         let mut url = self
@@ -133,9 +164,8 @@ impl WildStringClient {
     }
 
     pub fn queue_cover_url(&self, track: &QueueTrack, size: u16) -> Result<Option<Url>, CastError> {
-        let podcast = track.is_podcast();
         let Some(path) = track.cover_url.as_deref() else {
-            return if podcast {
+            return if track.is_client_managed() {
                 Ok(None)
             } else {
                 self.cover_url(&track.track_id, size).map(Some)
@@ -144,10 +174,18 @@ impl WildStringClient {
         // Check raw segments before URL joining can normalize dot segments or backslashes.
         let parts: Vec<_> = path.split('/').collect();
         match parts.as_slice() {
-            ["", "api", "v1", "tracks", id, "cover"] if !podcast && *id == track.track_id => {
+            ["", "api", "v1", "tracks", id, "cover"]
+                if !track.is_client_managed() && *id == track.track_id =>
+            {
                 self.cover_url(id, size).map(Some)
             }
-            ["", "api", "v1", "podcasts", id, "cover"] if podcast => {
+            ["", "api", "v1", "books", id, "cover"] => {
+                validate_chapter_id(&track.track_id, id)?;
+                self.base_url.join(&path[1..]).map(Some).map_err(|err| {
+                    CastError::Config(format!("failed to build book cover URL: {err}"))
+                })
+            }
+            ["", "api", "v1", "podcasts", id, "cover"] if track.is_podcast() => {
                 validate_path_id(id)?;
                 self.base_url.join(&path[1..]).map(Some).map_err(|err| {
                     CastError::Config(format!("failed to build podcast cover URL: {err}"))
@@ -180,17 +218,17 @@ impl WildStringClient {
 
     pub async fn fetch_track_into_cache(
         &self,
-        track_id: &str,
+        track: &QueueTrack,
         format: Option<&str>,
         bitrate_kbps: Option<u32>,
         cache: &BoundedAudioCache,
         cache_key: &str,
     ) -> Result<CacheLease, CastError> {
+        let url = self.queue_stream_url(track, format, bitrate_kbps)?;
         if let Some(lease) = cache.lease(cache_key) {
             return Ok(lease);
         }
-        let url = self.stream_url(track_id, format, bitrate_kbps)?;
-        let resp = self.open_track(track_id, url).await?;
+        let resp = self.open_track(&track.track_id, url).await?;
         cache
             .lease_stream(
                 cache_key,
@@ -293,6 +331,23 @@ fn validate_path_id(id: &str) -> Result<(), CastError> {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
         return Err(CastError::Config(format!("invalid track id '{id}'")));
+    }
+    Ok(())
+}
+
+fn decimal_index(index: &str) -> bool {
+    !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn validate_chapter_id(track_id: &str, book_id: &str) -> Result<(), CastError> {
+    validate_path_id(book_id)?;
+    let chapter = track_id
+        .strip_prefix("book_ch_")
+        .and_then(|id| id.rsplit_once('_'));
+    if !chapter.is_some_and(|(id, index)| id == book_id && decimal_index(index)) {
+        return Err(CastError::Config(
+            "invalid chapter or mismatched book ID".into(),
+        ));
     }
     Ok(())
 }

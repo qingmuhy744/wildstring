@@ -21,6 +21,7 @@ import com.wildstring.app.cast.formatUpnpDuration
 import com.wildstring.app.cast.normalizedDlnaDeviceId
 import com.wildstring.app.cast.parseProtocolInfoCodecs
 import com.wildstring.app.cast.parseUpnpDuration
+import com.wildstring.app.data.BookCastClip
 import com.wildstring.app.data.CastCapabilities
 import com.wildstring.app.data.CastDevice
 import com.wildstring.app.data.CastNode
@@ -170,7 +171,7 @@ class CastEngineTest {
         assertEquals("A &amp; B &lt;1&gt; &quot;hi&quot; &apos;x&apos;", escapeXml("A & B <1> \"hi\" 'x'"))
         assertEquals("0:03:25", formatUpnpDuration(205_000L))
         assertEquals("1:01:05", formatUpnpDuration(3_665_000L))
-        assertEquals(205_000L, parseUpnpDuration("0:03:25.42"))
+        assertEquals(205_420L, parseUpnpDuration("0:03:25.42"))
         assertNull(parseUpnpDuration("NOT_IMPLEMENTED"))
         assertTrue(dlnaFeaturesForMime("audio/mpeg").contains("DLNA.ORG_PN=MP3"))
         assertTrue(dlnaFeaturesForMime("audio/mp4").contains("DLNA.ORG_PN=AAC_ISO_320"))
@@ -832,6 +833,49 @@ class CastEngineTest {
         }
     }
 
+    @Test
+    fun bookSeeksInFileButReportsOnlyTheChapterAndStopsBeforeFollowingAudio() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            val chapter = Track("book_ch_test_id_3", "Middle", listOf("Author"), "Book", 30_000L,
+                bookClip = BookCastClip("test_id", 2, 90_000L, 120_000L))
+            val music = Track("music", "Music", listOf("Artist"), null, 180_000)
+            renderer.seekSucceeds = true
+            val controller = renderer.controller
+            val device = renderer.device
+            val start = renderer.playTracks(listOf(chapter, music), positionMs = 5_000L)
+            assertEquals("0:01:35", renderer.seekTargets.single())
+            assertEquals(5_000L, start.positionMs)
+            assertEquals(30_000L, start.durationMs)
+            assertEquals(20_000L, controller.seek(device, 20_000L).positionMs)
+            assertEquals("0:01:50", renderer.seekTargets.last())
+            renderer.elapsed = "0:01:53"
+            assertEquals(23_000L, controller.pause(device).positionMs)
+            renderer.transportState = "NO_MEDIA_PRESENT"
+            renderer.elapsed = "0:00:00"
+            assertEquals(23_000L, controller.resume(device).positionMs)
+            assertEquals("0:01:53", renderer.seekTargets.last())
+            renderer.elapsed = "0:01:59.499"
+            assertEquals(29_499L, controller.pollOnce(device)?.positionMs)
+            renderer.elapsed = "0:01:59.500"
+            val ended = checkNotNull(controller.pollOnce(device))
+            assertEquals("Stop", renderer.actions.last())
+            assertEquals("ended", ended.stopReason)
+            assertEquals("stopped", ended.state)
+            assertEquals(chapter.id, ended.trackId)
+            assertEquals(30_000L, ended.positionMs)
+            assertNull(ended.queueIndex)
+            assertNull(controller.pollOnce(device))
+            assertEquals(404, renderer.streamStatus(renderer.currentUrls.last()))
+            assertEquals(listOf(chapter.id), renderer.staged.toList())
+            renderer.playTracks(listOf(music, chapter), positionMs = 178_000L)
+            renderer.transportState = "STOPPED"
+            renderer.elapsed = "0:00:00"
+            assertEquals("ended", controller.pollOnce(device)?.stopReason)
+            assertTrue(renderer.nextUrls.isEmpty())
+            assertEquals(listOf(chapter.id, music.id), renderer.staged.toList())
+        }
+    }
+
     @Test fun directDlnaBackwardSeekResetsHighWatermarkAndPreventsFalseEnded() = runBlocking {
         DelayedRenderer().use { renderer ->
             renderer.seekSucceeds = true
@@ -929,8 +973,11 @@ class CastEngineTest {
             connectionManagerUrl = null,
         )
 
-        suspend fun play(vararg ids: String, positionMs: Long = 0L, durationMs: Long = 30_000L) = controller.playQueue(
-            device, ids.map { Track(it, it, emptyList(), null, durationMs) }, startIndex = 0, positionMs = positionMs,
+        suspend fun play(vararg ids: String, positionMs: Long = 0L, durationMs: Long = 30_000L) =
+            playTracks(ids.map { Track(it, it, emptyList(), null, durationMs) }, positionMs)
+
+        suspend fun playTracks(tracks: List<Track>, positionMs: Long) = controller.playQueue(
+            device, tracks, startIndex = 0, positionMs = positionMs,
         ) { track, _ ->
             staged.add(track.id)
             ProxySource.LocalFile(file, "audio/mpeg", dlnaFeaturesForMime("audio/mpeg"))

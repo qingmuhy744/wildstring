@@ -15,6 +15,8 @@ import kotlinx.coroutines.withContext
 
 typealias TrackSourceFactory = (Track, DlnaDevice) -> ProxySource
 
+private val Track.requiresExplicitPlay: Boolean get() = isPodcast || bookClip != null || id.startsWith("book_ch_")
+
 class DirectDlnaController(
     private val soap: UpnpSoapClient,
     private val proxy: LocalMediaProxy,
@@ -51,6 +53,7 @@ class DirectDlnaController(
         var volume: Int? = null,
         var muted: Boolean? = null,
     ) {
+        val clip get() = queue.getOrNull(currentIndex)?.bookClip
         val canPoll: Boolean get() = !commandPending &&
             (state == "playing" || state == "paused" || state == "buffering")
 
@@ -104,7 +107,7 @@ class DirectDlnaController(
     ): CastPlaybackState {
         require(tracks.isNotEmpty()) { "Queue must contain at least one track" }
         val index = startIndex.coerceIn(0, tracks.lastIndex)
-        val target = positionMs.coerceAtLeast(0L)
+        val target = positionMs.coerceIn(0L, tracks[index].bookClip?.let { it.clipEndMs - it.clipStartMs } ?: Long.MAX_VALUE)
         val budget = Budget()
         return userCommand(device, replacesPlayback = true) { generation ->
             loadAndPlay(device, tracks, index, target, sourceFactory, generation, budget = budget)
@@ -121,7 +124,8 @@ class DirectDlnaController(
             soap.pause(url, budget.remainingMs())
             mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
-                if (sample != null && sample > 0L) recordReportedPosition(sample)
+                val relative = sample?.let { clip?.relative(it) ?: it }
+                if (relative != null && relative > 0L) recordReportedPosition(relative)
                 pausedByController = true
                 state = "paused"
                 lastTransport = TransportState.PAUSED_PLAYBACK
@@ -201,7 +205,7 @@ class DirectDlnaController(
                 if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
                 soap.play(url, budget.remainingMs())
             }
-            val warning = seekAfterPlay(url, positionMs, budget, generation, bareResume = !reload)
+            val warning = seekAfterPlay(url, (clip?.clipStartMs ?: 0L) + positionMs, budget, generation, bareResume = !reload)
             mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
                 if (warning != null) {
@@ -217,9 +221,9 @@ class DirectDlnaController(
     }
 
     suspend fun seek(device: DlnaDevice, positionMs: Long): CastPlaybackState {
-        val target = positionMs.coerceAtLeast(0L)
         return userCommand(device) {
-            soap.seekRelTime(device.avTransportControlUrl, target)
+            val target = positionMs.coerceIn(0L, if (clip == null) Long.MAX_VALUE else durationMs ?: Long.MAX_VALUE)
+            soap.seekRelTime(device.avTransportControlUrl, (clip?.clipStartMs ?: 0L) + target)
             mutex.withLock {
                 if (state != "stopped") {
                     this.positionMs = target
@@ -235,6 +239,7 @@ class DirectDlnaController(
             val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
             val nextIndex = currentIndex + 1
             if (nextIndex >= queue.size) throw IOException("Already at end of queue")
+            if (clip != null || queue[nextIndex].bookClip != null) throw IOException("Audiobooks require explicit play_queue")
             if (queue[nextIndex].isPodcast) throw IOException("Podcast episodes require explicit play_queue")
             val generation = mutex.withLock { ++supersededGeneration }
             loadAndPlay(device, queue, nextIndex, 0L, factory, generation)
@@ -245,6 +250,7 @@ class DirectDlnaController(
             val factory = sourceFactory ?: queueSource ?: throw IOException("No active DLNA queue")
             val prevIndex = currentIndex - 1
             if (prevIndex < 0) throw IOException("Already at start of queue")
+            if (clip != null || queue[prevIndex].bookClip != null) throw IOException("Audiobooks require explicit play_queue")
             if (queue[prevIndex].isPodcast) throw IOException("Podcast episodes require explicit play_queue")
             val generation = mutex.withLock { ++supersededGeneration }
             loadAndPlay(device, queue, prevIndex, 0L, factory, generation)
@@ -364,18 +370,23 @@ class DirectDlnaController(
             if (!poll.isCurrent()) return@withContext null
             val wasPlaying = sess.lastTransport == TransportState.PLAYING
             sess.lastTransport = info.state
-            val reportedRel = pos?.relTimeMs
-            val reportedDur = pos?.durationMs?.takeIf { it > 0L }
+            val clip = sess.clip
+            val reportedRel = pos?.relTimeMs?.let { clip?.relative(it) ?: it }
+            val reportedDur = pos?.durationMs?.takeIf { clip == null && it > 0L }
             if (reportedDur != null) sess.durationMs = reportedDur
             if (vol != null) sess.volume = vol
             if (muted != null) sess.muted = muted
 
-            val podcast = sess.queue.getOrNull(sess.currentIndex)?.isPodcast == true
-            val nextIsPodcast = sess.queue.getOrNull(sess.currentIndex + 1)?.isPodcast == true
+            val manualBoundary = sess.queue.getOrNull(sess.currentIndex)?.requiresExplicitPlay == true ||
+                sess.queue.getOrNull(sess.currentIndex + 1)?.requiresExplicitPlay == true
             when (info.state) {
                 TransportState.PLAYING -> {
                     sess.pausedByController = false
                     sess.state = "playing"
+                    if (clip != null && pos?.relTimeMs != null && pos.relTimeMs >= clip.clipEndMs - 500L) {
+                        advanceIndex = sess.currentIndex + 1
+                        return@withLock
+                    }
                     val preloaded = sess.preloadedNext
                     if (preloaded != null && pos?.trackUri == preloaded.metadata.streamUrl) {
                         sess.current?.let { proxy.revoke(it.token) }
@@ -440,9 +451,9 @@ class DirectDlnaController(
                             duration != null &&
                             duration > 0L &&
                             reached + END_TOLERANCE_MS >= duration
-                        if ((podcast || nextIsPodcast) && ended) {
-                            directUpdate = endPodcast(sess, device)
-                        } else if (!podcast && !nextIsPodcast && wasPlaying && nextIdx < sess.queue.size) {
+                        if (manualBoundary && ended) {
+                            directUpdate = endSpokenTrack(sess, device)
+                        } else if (!manualBoundary && wasPlaying && nextIdx < sess.queue.size) {
                             advanceIndex = nextIdx
                         } else {
                             sess.state = "stopped"
@@ -458,10 +469,10 @@ class DirectDlnaController(
 
         val index = advanceIndex ?: return@withContext directUpdate
         poll.session.command(poll) {
-            if (queue[currentIndex].isPodcast || queue.getOrNull(index)?.isPodcast == true) {
+            if (queue[currentIndex].requiresExplicitPlay || queue.getOrNull(index)?.requiresExplicitPlay == true) {
                 soap.stop(device.avTransportControlUrl)
                 return@command mutex.withLock {
-                    if (supersededGeneration != poll.supersededGeneration) null else endPodcast(this, device)
+                    if (supersededGeneration != poll.supersededGeneration) null else endSpokenTrack(this, device)
                 }
             }
             if (index >= queue.size) return@command stopSession(device, poll = poll)
@@ -500,7 +511,8 @@ class DirectDlnaController(
             if (superseded()) return null
             soap.play(device.avTransportControlUrl, budget.remainingMs())
             if (superseded()) return null
-            val warning = seekAfterPlay(device.avTransportControlUrl, positionMs, budget, generation)
+            val filePosition = (track.bookClip?.clipStartMs ?: 0L) + positionMs
+            val warning = seekAfterPlay(device.avTransportControlUrl, filePosition, budget, generation)
             if (superseded()) return null
 
             val rendering = device.renderingControlUrl?.let { url ->
@@ -513,7 +525,7 @@ class DirectDlnaController(
             }
             var preloadedNext: LeasedTrack? = null
             val skipNext = isNextUriUnsupported(device.normalizedId)
-            val nextTrack = if (!track.isPodcast && !skipNext) queue.getOrNull(index + 1)?.takeUnless { it.isPodcast } else null
+            val nextTrack = if (!track.requiresExplicitPlay && !skipNext) queue.getOrNull(index + 1)?.takeUnless { it.requiresExplicitPlay } else null
             if (nextTrack != null) {
                 if (superseded()) return null
                 val (nextToken, nextMeta) = stageTrack(nextTrack, device, lanIp, sourceFactory)
@@ -593,7 +605,7 @@ class DirectDlnaController(
         return token to meta
     }
 
-    private fun endPodcast(session: DeviceSession, device: DlnaDevice): CastPlaybackState {
+    private fun endSpokenTrack(session: DeviceSession, device: DlnaDevice): CastPlaybackState {
         revokeSessionTokens(session)
         session.state = "stopped"
         session.positionMs = session.durationMs?.takeIf { it > 0L } ?: maxOf(session.positionMs, session.maxPositionMs)

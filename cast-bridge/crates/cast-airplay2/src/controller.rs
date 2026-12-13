@@ -254,15 +254,25 @@ impl AirPlayPlaybackController {
                 Ok(vec![msg])
             }
             CommandAction::Seek { position_ms } => {
+                let file_ms = self
+                    .sessions
+                    .lock()
+                    .await
+                    .get(&cmd.device_id)
+                    .and_then(|sess| sess.queue.get(sess.current_index))
+                    .map_or(position_ms, |track| track.file_position_ms(position_ms));
                 self.sender
-                    .seek(&cmd.device_id, position_ms)
+                    .seek(&cmd.device_id, file_ms)
                     .await
                     .map_err(|err| err.to_string())?;
                 let mut guard = self.sessions.lock().await;
                 let sess = guard
                     .entry(cmd.device_id.clone())
                     .or_insert_with(AirPlayPlaybackSession::new_stopped);
-                sess.position_ms = position_ms;
+                sess.position_ms = sess
+                    .queue
+                    .get(sess.current_index)
+                    .map_or(position_ms, |track| track.relative_position_ms(file_ms));
                 Ok(vec![sess.state_message(&cmd.device_id, None)])
             }
             CommandAction::Pause => {
@@ -396,11 +406,12 @@ impl AirPlayPlaybackController {
             .ok_or_else(|| "server upstream client is not configured".to_string())?;
 
         // Symphonia 0.5 does not include an Opus decoder; request server AAC transcode for Opus.
-        let needs_aac_transcode = track
-            .mime_type
-            .as_deref()
-            .map(|m| m.to_ascii_lowercase().contains("opus"))
-            .unwrap_or(false);
+        let needs_aac_transcode = !track.is_client_managed()
+            && track
+                .mime_type
+                .as_deref()
+                .map(|m| m.to_ascii_lowercase().contains("opus"))
+                .unwrap_or(false);
         let (transcode, bitrate, cache_key) = if needs_aac_transcode {
             (
                 Some("aac"),
@@ -408,7 +419,14 @@ impl AirPlayPlaybackController {
                 format!("track:{}:aac", track.track_id),
             )
         } else {
-            (None, None, format!("track:{}", track.track_id))
+            (
+                None,
+                None,
+                format!(
+                    "track:{}",
+                    track.stream_path.as_deref().unwrap_or(&track.track_id)
+                ),
+            )
         };
 
         let (volume_pct, muted) = {
@@ -424,14 +442,17 @@ impl AirPlayPlaybackController {
             .map_err(|err| err.to_string())?;
 
         let lease = upstream
-            .fetch_track_into_cache(&track.track_id, transcode, bitrate, &self.cache, &cache_key)
+            .fetch_track_into_cache(&track, transcode, bitrate, &self.cache, &cache_key)
             .await
             .map_err(|err| err.to_string())?;
 
         let mime_type = lease.entry().meta.content_type.clone();
-        let source = AudioSource::Cached(Arc::new(lease));
+        let source = AudioSource::Cached {
+            lease: Arc::new(lease),
+            clip_end_ms: track.clip_end_ms,
+        };
 
-        let start_pos = position_ms.unwrap_or(0);
+        let start_pos = track.file_position_ms(position_ms.unwrap_or_default());
         self.sender
             .start_track(StartTrackRequest {
                 device: device.clone(),
@@ -458,7 +479,7 @@ impl AirPlayPlaybackController {
         sess.current_index = index;
         sess.state = PlaybackState::Playing;
         sess.ended = false;
-        sess.position_ms = start_pos;
+        sess.position_ms = track.relative_position_ms(start_pos);
         sess.duration_ms = track.duration_ms;
 
         Ok(sess.state_message(device_id, None))
@@ -512,10 +533,16 @@ impl AirPlayPlaybackController {
                     continue;
                 };
                 let failed = status.error.is_some() || status.state == PlaybackState::Error;
+                let track = sess.queue.get(sess.current_index);
                 if status.position_ms > 0 || (!status.eof_reached && !failed) {
-                    sess.position_ms = status.position_ms;
+                    sess.position_ms = track.map_or(status.position_ms, |t| {
+                        t.relative_position_ms(status.position_ms)
+                    });
                 }
-                if let Some(dur) = status.duration_ms.filter(|&d| d > 0) {
+                if let Some(dur) = status
+                    .duration_ms
+                    .filter(|&d| d > 0 && track.and_then(|t| t.clip_end_ms).is_none())
+                {
                     sess.duration_ms = Some(dur);
                 }
 

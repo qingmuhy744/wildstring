@@ -294,7 +294,16 @@ async fn upstream_client_sends_bearer_token_and_caches_stream() {
 
     let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
     let entry = client
-        .fetch_track_into_cache("trk-42", Some("aac"), Some(256), &cache, "sess-1")
+        .fetch_track_into_cache(
+            &QueueTrack {
+                track_id: "trk-42".into(),
+                ..QueueTrack::default()
+            },
+            Some("aac"),
+            Some(256),
+            &cache,
+            "sess-1",
+        )
         .await
         .unwrap();
     assert_eq!(entry.entry().meta.total_len, 13);
@@ -910,9 +919,16 @@ async fn slow_cacheable_track_starts_with_upstream_range_streaming() {
         .await
         .unwrap();
     tokio::time::timeout(Duration::from_secs(4), async {
-        let track = ProxyTrack::prepare(&cache, &upstream, "slow")
-            .await
-            .unwrap();
+        let track = ProxyTrack::prepare(
+            &cache,
+            &upstream,
+            &QueueTrack {
+                track_id: "slow".into(),
+                ..QueueTrack::default()
+            },
+        )
+        .await
+        .unwrap();
         let token = proxy
             .register_track_session(track, String::new(), None)
             .unwrap();
@@ -1015,7 +1031,7 @@ fn automatic_next_stops_at_podcast_boundaries_and_advances_between_music() {
         album: String::new(),
         duration_ms: None,
         mime_type: None,
-        cover_url: None,
+        ..QueueTrack::default()
     };
     let music_to_music = [item("m1"), item("m2")];
     assert_eq!(QueueTrack::automatic_next(&music_to_music, 0), Some(1));
@@ -1029,4 +1045,117 @@ fn automatic_next_stops_at_podcast_boundaries_and_advances_between_music() {
 
     let podcast_to_podcast = [item("podcast_ep_1"), item("podcast_ep_2")];
     assert_eq!(QueueTrack::automatic_next(&podcast_to_podcast, 0), None);
+}
+
+#[test]
+fn chapter_urls_require_the_matching_book_and_decimal_indices() {
+    let client = WildStringClient::new("https://example.invalid/music", "node").unwrap();
+    let mut track: QueueTrack = serde_json::from_str(
+        r#"{
+        "track_id":"book_ch_a_b-1_5","title":"Chapter",
+        "stream_path":"/api/v1/books/a_b-1/audiobook/files/2/stream",
+        "cover_url":"/api/v1/books/a_b-1/cover",
+        "clip_start_ms":10000,"clip_end_ms":25000
+    }"#,
+    )
+    .unwrap();
+    assert!(track.is_audiobook() && track.is_client_managed());
+    assert_eq!(track.file_position_ms(3_000), 13_000);
+    assert_eq!(track.relative_position_ms(500), 0);
+    assert_eq!(track.relative_position_ms(40_000), 15_000);
+    assert_eq!(
+        client
+            .queue_stream_url(&track, Some("aac"), Some(256))
+            .unwrap()
+            .as_str(),
+        "https://example.invalid/music/api/v1/books/a_b-1/audiobook/files/2/stream"
+    );
+    assert_eq!(
+        client
+            .queue_cover_url(&track, 512)
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        "https://example.invalid/music/api/v1/books/a_b-1/cover"
+    );
+    for id in [
+        "book_ch_other_5",
+        "book_ch_a_b-1_",
+        "book_ch_a_b-1_-1",
+        "book_ch_a_b-1_１",
+        "podcast_ep_p",
+        "music",
+    ] {
+        track.track_id = id.into();
+        assert!(client.queue_stream_url(&track, None, None).is_err(), "{id}");
+        assert!(client.queue_cover_url(&track, 512).is_err(), "{id}");
+    }
+    track.track_id = "book_ch_a_b-1_5".into();
+    for path in [
+        "//other.invalid/api/v1/books/a_b-1/audiobook/files/2/stream",
+        "https://other.invalid/api/v1/books/a_b-1/audiobook/files/2/stream",
+        "/api/v1/books/other/audiobook/files/2/stream",
+        "/api/v1/books/a_b-1/audiobook/files/2/stream?x=1",
+        "/api/v1/books/a_b-1/audiobook/files/2/stream#x",
+        "/api/v1/books/a_b-1/audiobook/files/2/../3/stream",
+        "/api/v1/books/a_b-1/audiobook/files/2/stream/",
+        "/api/v1/tracks/book_ch_a_b-1_5/stream",
+        "/api/v1/books/a_b-1/cover",
+    ] {
+        track.stream_path = Some(path.into());
+        assert!(
+            client.queue_stream_url(&track, None, None).is_err(),
+            "{path}"
+        );
+    }
+    for index in ["", "-1", "+1", "a", "1.0", "１", "%31", ".", "..", "0%2f1"] {
+        track.stream_path = Some(format!(
+            "/api/v1/books/a_b-1/audiobook/files/{index}/stream"
+        ));
+        assert!(
+            client.queue_stream_url(&track, None, None).is_err(),
+            "{index}"
+        );
+    }
+    for path in [
+        "/api/v1/books/other/cover",
+        "/api/v1/books/a_b-1/cover?x=1",
+        "/api/v1/books/a_b-1/cover#x",
+        "/api/v1/books/a_b-1/../other/cover",
+        "/api/v1/tracks/book_ch_a_b-1_5/cover",
+        "/api/v1/podcasts/a_b-1/cover",
+        "//other.invalid/api/v1/books/a_b-1/cover",
+    ] {
+        track.cover_url = Some(path.into());
+        assert!(client.queue_cover_url(&track, 512).is_err(), "{path}");
+    }
+    for id in ["", "..", "%2e%2e", "x%2fy", "x\\y", "x?y", "x#y"] {
+        track.track_id = format!("book_ch_{id}_5");
+        track.stream_path = Some(format!("/api/v1/books/{id}/audiobook/files/0/stream"));
+        track.cover_url = Some(format!("/api/v1/books/{id}/cover"));
+        assert!(client.queue_stream_url(&track, None, None).is_err(), "{id}");
+        assert!(client.queue_cover_url(&track, 512).is_err(), "{id}");
+    }
+    track.track_id = "book_ch_a_b-1_5".into();
+    track.stream_path = None;
+    track.cover_url = None;
+    assert!(client.queue_stream_url(&track, None, None).is_err());
+    assert!(client.queue_cover_url(&track, 512).unwrap().is_none());
+}
+
+#[test]
+fn no_automatic_advance_into_or_out_of_a_chapter() {
+    let chapter = QueueTrack {
+        track_id: "book_ch_a_b_0".into(),
+        ..Default::default()
+    };
+    for id in ["book_ch_a_b_1", "podcast_ep_show", "music"] {
+        let item = QueueTrack {
+            track_id: id.into(),
+            ..Default::default()
+        };
+        let queue = [chapter.clone(), item, chapter.clone()];
+        assert_eq!(QueueTrack::automatic_next(&queue, 0), None);
+        assert_eq!(QueueTrack::automatic_next(&queue, 1), None);
+    }
 }

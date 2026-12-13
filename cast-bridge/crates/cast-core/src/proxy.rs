@@ -19,7 +19,7 @@ use url::Url;
 
 use crate::cache::{BoundedAudioCache, CacheLease, CachePayload};
 use crate::upstream::stream_content_type;
-use crate::{CastError, WildStringClient};
+use crate::{CastError, QueueTrack, WildStringClient};
 
 #[derive(Debug, Clone)]
 pub struct ProxySession {
@@ -46,15 +46,18 @@ impl ProxyTrack {
     pub async fn prepare(
         cache: &BoundedAudioCache,
         upstream: &WildStringClient,
-        track_id: &str,
+        track: &QueueTrack,
     ) -> Result<Self, CastError> {
-        let key = format!("dlna:track:{track_id}");
+        let url = upstream.queue_stream_url(track, None, None)?;
+        let key = format!(
+            "dlna:track:{}",
+            track.stream_path.as_deref().unwrap_or(&track.track_id)
+        );
         if let Some(lease) = cache.lease(&key) {
             return Ok(Self(TrackSource::Cached(lease)));
         }
 
-        let url = upstream.stream_url(track_id, None, None)?;
-        let response = upstream.open_track(track_id, url.clone()).await?;
+        let response = upstream.open_track(&track.track_id, url.clone()).await?;
         let content_type = stream_content_type(&response);
         let content_length = response.content_length();
         if response.status() == StatusCode::OK

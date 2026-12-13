@@ -342,7 +342,7 @@ impl AirPlaySender for MockAirPlaySender {
         Box::pin(async move {
             let mut g = self.state.lock().unwrap();
             // Mirror the native sender's restart from a cloned source on seek.
-            if let Some(AudioSource::Cached(lease)) = g.sources.get(&id).cloned() {
+            if let Some(AudioSource::Cached { lease, .. }) = g.sources.get(&id).cloned() {
                 if let cast_core::CachePayload::File { path, len } = &lease.entry().payload {
                     let mut file = std::fs::File::open(path)?;
                     file.seek(SeekFrom::Start(len / 2))?;
@@ -540,7 +540,7 @@ async fn record_timeout_fails_play_queue_without_installing_a_session() {
                     album: String::new(),
                     duration_ms: None,
                     mime_type: Some("audio/mpeg".into()),
-                    cover_url: None,
+                    ..QueueTrack::default()
                 }],
                 start_index: 0,
                 position_ms: None,
@@ -605,7 +605,7 @@ async fn airplay_controller_queue_controls_opus_transcode_and_eof_advance() {
                         album: "Album".into(),
                         duration_ms: Some(12_000),
                         mime_type: Some("audio/opus".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                     QueueTrack {
                         track_id: "t-flac".into(),
@@ -614,7 +614,7 @@ async fn airplay_controller_queue_controls_opus_transcode_and_eof_advance() {
                         album: "Album".into(),
                         duration_ms: Some(15_000),
                         mime_type: Some("audio/flac".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                 ],
                 start_index: 0,
@@ -755,7 +755,7 @@ async fn podcast_eof_preserves_the_bookmark_until_an_explicit_next() {
                 album: String::new(),
                 duration_ms,
                 mime_type: None,
-                cover_url: None,
+                ..QueueTrack::default()
             })
             .collect();
         controller
@@ -864,7 +864,7 @@ async fn shared_cache_streams_dlna_and_keeps_airplay_seekable_under_pressure() {
                 album: String::new(),
                 duration_ms: Some(30_000),
                 mime_type: Some("audio/wav".into()),
-                cover_url: None,
+                ..QueueTrack::default()
             }],
             start_index: 0,
             position_ms: None,
@@ -873,9 +873,16 @@ async fn shared_cache_streams_dlna_and_keeps_airplay_seekable_under_pressure() {
         .unwrap();
     assert_eq!(cache.current_bytes(), 30 * MIB);
 
-    let dlna = ProxyTrack::prepare(&cache, &upstream, "dlna")
-        .await
-        .unwrap();
+    let dlna = ProxyTrack::prepare(
+        &cache,
+        &upstream,
+        &QueueTrack {
+            track_id: "dlna".into(),
+            ..QueueTrack::default()
+        },
+    )
+    .await
+    .unwrap();
     let token = proxy
         .register_track_session(dlna, String::new(), None)
         .unwrap();
@@ -961,7 +968,7 @@ async fn airplay_replaces_large_tracks_and_releases_paused_lease_after_three_mis
         album: String::new(),
         duration_ms: Some(30_000),
         mime_type: Some("audio/wav".into()),
-        cover_url: None,
+        ..QueueTrack::default()
     };
 
     for (action, expected, index, evicted) in [
@@ -1143,7 +1150,7 @@ async fn airplay_discards_startup_at_deadline_or_on_stop() {
                     album: String::new(),
                     duration_ms: None,
                     mime_type: None,
-                    cover_url: None,
+                    ..QueueTrack::default()
                 }],
                 start_index: 0,
                 position_ms: None,
@@ -1235,7 +1242,7 @@ async fn decode_error_does_not_report_ended_or_pad_full_duration() {
                     album: String::new(),
                     duration_ms: Some(1_800_000),
                     mime_type: Some("audio/mpeg".into()),
-                    cover_url: None,
+                    ..QueueTrack::default()
                 }],
                 start_index: 0,
                 position_ms: Some(120_000),
@@ -1292,7 +1299,7 @@ async fn decode_error_does_not_report_ended_or_pad_full_duration() {
                         album: String::new(),
                         duration_ms: Some(240_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                     QueueTrack {
                         track_id: "m2".into(),
@@ -1301,7 +1308,7 @@ async fn decode_error_does_not_report_ended_or_pad_full_duration() {
                         album: String::new(),
                         duration_ms: Some(240_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                 ],
                 start_index: 0,
@@ -1380,7 +1387,7 @@ async fn mixed_music_to_podcast_queue_stops_for_client_while_music_to_music_adva
         album: String::new(),
         duration_ms,
         mime_type: None,
-        cover_url: None,
+        ..QueueTrack::default()
     };
 
     // [Music, Podcast] -> Music ends with stop_reason="ended", does NOT auto-advance into Podcast.
@@ -1456,5 +1463,94 @@ async fn mixed_music_to_podcast_queue_stops_for_client_while_music_to_music_adva
         }] if track == "m2"
     ));
     assert_eq!(sender.state.lock().unwrap().started.len(), 3);
+    server.abort();
+}
+
+#[tokio::test]
+async fn chapter_start_and_seek_use_file_time_while_reports_use_chapter_time() {
+    let app = Router::new().route(
+        "/api/v1/books/b/audiobook/files/0/stream",
+        get(|| async { Bytes::from_static(b"audio") }),
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let upstream = WildStringClient::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "cast_node_secret",
+    )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+    let sender = Arc::new(MockAirPlaySender {
+        state: Arc::default(),
+    });
+    let controller = AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+    let id = controller
+        .update_devices(vec![AirPlayDevice::direct("127.0.0.1", 7000, None)])
+        .await
+        .remove(0)
+        .id;
+    let command = |action| ServerCommand {
+        command_id: 1,
+        device_id: id.clone(),
+        action,
+    };
+    let track = QueueTrack {
+        track_id: "book_ch_b_2".into(),
+        title: "Chapter".into(),
+        stream_path: Some("/api/v1/books/b/audiobook/files/0/stream".into()),
+        clip_start_ms: Some(20_000),
+        clip_end_ms: Some(30_000),
+        duration_ms: Some(10_000),
+        ..Default::default()
+    };
+    let initial = controller
+        .execute_command(command(CommandAction::PlayQueue {
+            tracks: vec![track],
+            start_index: 0,
+            position_ms: Some(2_000),
+        }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        initial.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            position_ms: 2_000,
+            duration_ms: Some(10_000),
+            ..
+        }]
+    ));
+    assert_eq!(sender.state.lock().unwrap().started[0].2, 22_000);
+    let sought = controller
+        .execute_command(command(CommandAction::Seek { position_ms: 4_000 }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        sought.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            position_ms: 4_000,
+            duration_ms: Some(10_000),
+            ..
+        }]
+    ));
+    {
+        let mut guard = sender.state.lock().unwrap();
+        assert_eq!(guard.seeks, [24_000]);
+        let status = guard.statuses.get_mut(&id).unwrap();
+        status.position_ms = 25_000;
+        status.duration_ms = Some(60_000);
+    }
+    assert!(matches!(
+        controller.poll_states().await.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            position_ms: 5_000,
+            duration_ms: Some(10_000),
+            ..
+        }]
+    ));
+    controller
+        .execute_command(command(CommandAction::Stop))
+        .await
+        .unwrap();
+    assert_eq!(cache.current_bytes(), 0);
     server.abort();
 }

@@ -69,7 +69,9 @@ def _is_cast_media_path(path: str, method: str) -> bool:
     match path.removeprefix("/api/v1/").split("/"):
         case ["tracks", identity, "stream"] | ["podcasts", "episodes", identity, "stream"]:
             return bool(identity) and method in {"GET", "HEAD"}
-        case ["tracks" | "podcasts", identity, "cover"]:
+        case ["books", identity, "audiobook", "files", index, "stream"]:
+            return bool(identity) and index.isdigit() and method in {"GET", "HEAD"}
+        case ["tracks" | "podcasts" | "books", identity, "cover"]:
             return bool(identity) and method == "GET"
     return False
 

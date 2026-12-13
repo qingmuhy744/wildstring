@@ -1946,6 +1946,7 @@
     <string name="agent_ws_notice_title_book_curation_pending">Book curation draft pending review</string>
     <string name="cast_podcast_rate">Casting to %1$s at normal speed. Switch to this device to change speed.</string>
     <string name="cast_volume_unknown">Volume unavailable</string>
+    <string name="cast_fixed_speed">Casting at 1×. Switch to this device to change speed.</string>
     <string name="cast_output_title">Playback output</string>
     <string name="cast_output_aria">Switch playback output</string>
     <string name="cast_remote_playback">Remote playback</string>

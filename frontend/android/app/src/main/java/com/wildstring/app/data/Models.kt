@@ -76,6 +76,7 @@ data class Track(
     val label: String = "",
     @SerializedName("catalog_number") val catalogNumber: String = "",
     val description: String = "",
+    val bookClip: BookCastClip? = null,
 ) {
     // Gson uses this constructor for cached and network tracks with absent fields.
     @androidx.annotation.Keep

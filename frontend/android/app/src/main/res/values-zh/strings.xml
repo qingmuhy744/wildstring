@@ -1954,6 +1954,7 @@
     <string name="agent_ws_notice_title_book_curation_pending">书目整理草案待确认</string>
     <string name="cast_podcast_rate">正在投放到 %1$s，投放时仅支持原速播放。</string>
     <string name="cast_volume_unknown">暂未获取音量</string>
+    <string name="cast_fixed_speed">投放时仅支持 1×，切回本机可调速。</string>
     <string name="cast_output_title">播放输出</string>
     <string name="cast_output_aria">切换播放输出</string>
     <string name="cast_remote_playback">远程播放</string>

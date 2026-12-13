@@ -651,7 +651,7 @@ export function useCast(userId: string, player: Player) {
     player.queue.find((track) => track.id === trackId) ??
     (resolvedTrack?.id === trackId ? resolvedTrack : null);
   useEffect(() => {
-    if (!trackId || activeTrack) return;
+    if (!trackId || activeTrack || trackId.startsWith('book_ch_')) return;
     const controller = new AbortController();
     void getCastTrack(trackId, controller.signal)
       .then((track) => {
@@ -1118,8 +1118,79 @@ export function useCast(userId: string, player: Player) {
     ],
   );
 
+  // Book chapters share the device and event stream, never the music/podcast queue.
+  const bookCommand = useCallback(
+    async (
+      action: 'play_queue' | 'resume' | 'pause' | 'seek' | 'stop',
+      trackId: string,
+      positionMs: number,
+      durationMs: number,
+    ) => {
+      const device = activeDevice;
+      if (!device || (action === 'seek' && !device.capabilities.can_seek)) return false;
+      const target = device.target_id;
+      const before = snapshotRef.current.states[target];
+      if (action !== 'play_queue' && before?.track_id !== trackId) return false;
+      const player = playerRef.current;
+      const epoch =
+        action === 'play_queue' ? player.claimDeviceDispatch() : player.currentDeviceDispatch();
+      const result = await dispatchFor({
+        node_id: device.node_id,
+        device_id: device.id,
+        action,
+        ...(action === 'play_queue' && { track_ids: [trackId], start_index: 0 }),
+        ...((action === 'play_queue' || action === 'seek') && { position_ms: positionMs }),
+      });
+      if (!result || activeTargetRef.current !== target || !player.isDeviceDispatchCurrent(epoch))
+        return false;
+      if (action === 'play_queue') {
+        player.leaveCastPodcast();
+        episode.current = null;
+        pendingHandoff.current = null;
+        pendingSeek.current = null;
+        lastForwardRef.current = '';
+        publishQueue(null);
+      }
+      const snapshot = snapshotRef.current;
+      const reported = snapshot.states[target];
+      // A speaker may report its actual position before the HTTP acknowledgement.
+      if (reported !== before && reported?.track_id === trackId) return true;
+      const state: CastPlaybackState = {
+        node_id: device.node_id,
+        device_id: device.id,
+        target_id: target,
+        track_id: action === 'stop' ? null : trackId,
+        state:
+          action === 'stop'
+            ? 'stopped'
+            : action === 'pause'
+              ? 'paused'
+              : action === 'seek'
+                ? before.state
+                : 'playing',
+        position_ms: positionMs,
+        duration_ms: durationMs,
+        volume: reported?.volume ?? null,
+        muted: reported?.muted ?? null,
+        error: result === true ? null : result,
+        updated_at: new Date().toISOString(),
+      };
+      stateDeltas.current.set(target, {
+        revision: ++stateRevision.current,
+        state,
+        awaitingConfirmation: true,
+        before: before ?? null,
+      });
+      const next = { ...snapshot, states: { ...snapshot.states, [target]: state } };
+      snapshotRef.current = next;
+      setSnapshot(next);
+      return true;
+    },
+    [activeDevice, dispatchFor, publishQueue],
+  );
+
   const selectOutput = useCallback(
-    async (device: CastDevice | null) => {
+    async (device: CastDevice | null, forBook = false) => {
       const previous = activeDeviceRef.current;
       if (handingOff.current || previous?.target_id === device?.target_id) return;
       uncommittedSuccess.current = null;
@@ -1132,10 +1203,10 @@ export function useCast(userId: string, player: Player) {
         const previousAvailable =
           previous && availableDevice(snapshotRef.current, previous.target_id);
         const displayed = previous && snapshotRef.current.states[previous.target_id];
-        const remote = previous ? recoveryPlayback.current : null;
-        let handoff = pendingHandoff.current;
+        const remote = previous && !forBook ? recoveryPlayback.current : null;
+        let handoff = forBook ? null : pendingHandoff.current;
         let lookupError = '';
-        if (!handoff && previous && remote?.track_id) {
+        if (!handoff && previous && remote?.track_id && !remote.track_id.startsWith('book_ch_')) {
           const forwarded = queueRef.current;
           const index = forwarded ? remoteQueueIndex(forwarded, remote) : -1;
           let queue = forwarded && index >= 0 ? { ...forwarded, index } : null;
@@ -1178,7 +1249,7 @@ export function useCast(userId: string, player: Player) {
             action: 'stop',
           });
           if (!stopped) {
-            if (device) return;
+            if (device || forBook) return;
             stopFailed = true;
           }
         }
@@ -1280,7 +1351,7 @@ export function useCast(userId: string, player: Player) {
         }
 
         curPlayer.pause();
-        if (!handoff && curPlayer.current) {
+        if (!forBook && !handoff && curPlayer.current) {
           handoff = {
             ...castQueue(curPlayer.queueEntries, curPlayer.index),
             positionMs: curPlayer.position.read() * 1000,
@@ -1893,6 +1964,8 @@ export function useCast(userId: string, player: Player) {
     refresh,
     selectLocal: () => selectOutput(null),
     selectDevice: selectOutput,
+    selectBookOutput: (device: CastDevice | null) => selectOutput(device, true),
+    bookCommand,
     selectRemoteQueueItem: (index: number) => {
       const live = getLiveQueue();
       if (activeDevice && live && index >= 0 && index < live.tracks.length)

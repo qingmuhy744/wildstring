@@ -119,6 +119,8 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 
 ### 有声书章节与音轨
 
+Web 和 Android 支持通过 [Cast Bridge](cast-bridge.md#队列与媒体权限) 投放，Android 也能直连 DLNA 并优先使用已下载的音轨。每次下发一章，ID 为 `book_ch_<book_id>_<chapter_index>`。可选的 `stream_path` 指向同源音轨，`clip_start_ms` 和 `clip_end_ms` 表示文件内章界。投放按 1× 播放，切换输出保留章节和章内位置。客户端沿用 `/api/v1/books/{id}/listening-progress` 同步 `chapter_position_ms`，遇到 409 提示恢复。桥和直连端在章节及相邻边界均不预载或自动切歌。客户端只在匹配当前章节的 `stop_reason="ended"` 时按隐藏章和系列规则显式发送下一条 `play_queue`。
+
 `GET /api/v1/books/{book_id}/audiobook` 需要 `books:read`，返回 `total_duration_ms`、`chapters` 和 `files`。章节保留章序号、音轨序号和时段，另含可空的 `section_title` 与布尔 `hidden`。音轨公开 `file_index`、`relative_name`、`duration_ms`、`codec`、`file_size`、`start_book_ms`。
 
 以下路径相对 `/api/v1/books/{book_id}/audiobook`，写入均校验书库授权和客户端标头，本地书库保存时刷新便携侧车。侧车超过便携格式大小上限时返回 422 `sidecar_manifest_too_large` 并回滚本次更改。

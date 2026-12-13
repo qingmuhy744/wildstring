@@ -13,6 +13,9 @@ import {
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
 import { Icon } from './icons';
+import type { CastController, CastDevice } from './cast';
+import { CastFixedRate, CastOutputControl, castHint } from './cast-output';
+import { usePlaybackPosition } from './playback-state';
 import { AudioChapterDrawer } from './book-chapter-list';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
 
@@ -2160,6 +2163,8 @@ interface AudioAlignment {
 }
 
 export interface BookAudioSession {
+  cast: CastController;
+  canSeek: boolean;
   book: Book | null;
   savedProgress: { bookId: string; progress: NonNullable<Book['listening_progress']> } | null;
   chapters: AudioChapter[] | null;
@@ -2203,11 +2208,13 @@ export interface BookAudioSession {
 }
 
 export function useBookAudioSession({
+  cast,
   activeElsewhere,
   onPlay,
   userId,
   volume,
 }: {
+  cast: CastController;
   activeElsewhere: boolean;
   onPlay: () => void;
   userId: string;
@@ -2223,8 +2230,8 @@ export function useBookAudioSession({
   const [seriesAutoplay, setSeriesAutoplayState] = useState(() => readSeriesAutoplay());
   const seriesAutoplayRef = useRef(seriesAutoplay);
   seriesAutoplayRef.current = seriesAutoplay;
-  const [playing, setPlaying] = useState(false);
-  const [positionMs, setPositionMs] = useState(0);
+  const [localPlaying, setPlaying] = useState(false);
+  const [localMs, setPositionMs] = useState(0);
   const [error, setError] = useState('');
   const [manualStart, setManualStart] = useState(false);
   const [restartRevision, restartAudio] = useState(0);
@@ -2248,6 +2255,23 @@ export function useBookAudioSession({
     (chapter) => chapter.chapter_index > index && !chapter.hidden,
   )?.chapter_index;
   const prefix = book ? `/books/${book.id}` : '';
+  const casting = cast.activeTargetId !== null;
+  const trackId = book && current ? `book_ch_${book.id}_${current.chapter_index}` : '';
+  const sentChapter = useRef('');
+  const [boundChapter, setBoundChapter] = useState('');
+  const pauseOnCast = useRef(false);
+  const remote =
+    casting && boundChapter === trackId && cast.activeState?.track_id === trackId
+      ? cast.activeState
+      : null;
+  const playing = casting
+    ? remote?.state === 'playing' || remote?.state === 'buffering'
+    : localPlaying;
+  const remoteSeconds = usePlaybackPosition(cast.position, Boolean(remote));
+  const positionMs =
+    remote && current ? Math.min(current.duration_ms, Math.round(remoteSeconds * 1000)) : localMs;
+  const canSeek = !casting || !!cast.activeDevice?.capabilities.can_seek;
+  const playbackRate = casting ? 1 : rate;
 
   const checkpoint = useCheckpoint<Listening>(
     prefix ? `${prefix}/listening-progress` : '',
@@ -2258,6 +2282,7 @@ export function useBookAudioSession({
         setRate(value.playback_rate);
       } else if (!touched.current && pendingChapter.current === null) {
         restore.current = value.version ? value.chapter_position_ms : 0;
+        setPositionMs(restore.current);
         setIndex((previous) => (value.version ? value.chapter_index : previous));
         if (value.version) setRate(value.playback_rate);
       }
@@ -2302,13 +2327,17 @@ export function useBookAudioSession({
       return;
     alignment.current = null;
     checkpoint.save(
-      { chapter_index: target.index, chapter_position_ms: target.position, playback_rate: rate },
+      {
+        chapter_index: target.index,
+        chapter_position_ms: target.position,
+        playback_rate: playbackRate,
+      },
       false,
       () => {
         if (target.previous) target.onAligned?.(target.previous);
       },
     );
-  }, [book?.id, current?.chapter_index, checkpoint, rate]);
+  }, [book?.id, current?.chapter_index, checkpoint, playbackRate]);
 
   const setSeriesAutoplay = useCallback((enabled: boolean) => {
     seriesAutoplayRef.current = enabled;
@@ -2330,6 +2359,8 @@ export function useBookAudioSession({
   useEffect(() => {
     sessionGen.current += 1;
     sessionBookId.current = null;
+    sentChapter.current = '';
+    setBoundChapter('');
     continuing.current = false;
     touched.current = false;
     audio.current?.pause();
@@ -2364,6 +2395,7 @@ export function useBookAudioSession({
             alignment.current?.bookId === book?.id ? (alignment.current?.position ?? 0) : 0;
           touched.current = true;
           setManualStart(true);
+          setPositionMs(restore.current);
           setIndex(pendingChapter.current);
           pendingChapter.current = null;
         } else if (value.chapters.length > 0) {
@@ -2384,65 +2416,77 @@ export function useBookAudioSession({
     if (audio.current) audio.current.volume = volume;
   }, [volume]);
 
+  const readPosition = () =>
+    current && audio.current?.readyState
+      ? Math.max(0, Math.round(audio.current.currentTime * 1000 - current.start_file_ms))
+      : positionMs;
+
+  const save = (completed = false, ms = readPosition()): Promise<boolean> => {
+    if (!current || !touched.current || sessionBookId.current !== book?.id)
+      return Promise.resolve(false);
+    return checkpoint.save(
+      {
+        chapter_index: index,
+        chapter_position_ms: completed ? current.duration_ms : ms,
+        playback_rate: playbackRate,
+      },
+      completed,
+    );
+  };
+
+  const pause = useRef<() => void>(() => {});
+  pause.current = () => {
+    if (remote && current && playing) {
+      void cast.bookCommand('pause', trackId, positionMs, current.duration_ms);
+    } else {
+      audio.current?.pause();
+    }
+  };
   useEffect(() => {
     if (!timer) return;
     const timeout = window.setTimeout(() => {
-      audio.current?.pause();
+      pause.current();
       setTimer(0);
     }, timer * 60_000);
     return () => window.clearTimeout(timeout);
   }, [timer]);
 
-  const save = useCallback(
-    (completed = false): Promise<boolean> => {
-      if (!current || !audio.current || !touched.current) return Promise.resolve(false);
-      if (book && sessionBookId.current !== book.id) return Promise.resolve(false);
-      return checkpoint.save(
-        {
-          chapter_index: index,
-          chapter_position_ms: completed
-            ? current.duration_ms
-            : Math.max(0, Math.round(audio.current.currentTime * 1000 - current.start_file_ms)),
-          playback_rate: rate,
-        },
-        completed,
-      );
-    },
-    [book, checkpoint, current, index, rate],
-  );
-
-  const close = useCallback(
-    (saveProgress = true) => {
-      if (saveProgress) void save();
-      sessionGen.current += 1;
-      sessionBookId.current = null;
-      continuing.current = false;
-      touched.current = false;
-      audio.current?.pause();
-      pendingChapter.current = null;
-      alignment.current = null;
-      autoplay.current = false;
-      restore.current = 0;
-      lastSavedAt.current = 0;
-      setManualStart(false);
-      setPlaying(false);
-      setPositionMs(0);
-      setIndex(0);
-      setError('');
-      setTimer(0);
-      setBook(null);
-      setChapters(null);
-    },
-    [save],
-  );
+  const close = (saveProgress = true, stop = true) => {
+    if (saveProgress) void save();
+    if (
+      stop &&
+      casting &&
+      (sentChapter.current || cast.activeState?.track_id?.startsWith('book_ch_'))
+    )
+      void cast.selectBookOutput(null);
+    sentChapter.current = '';
+    setBoundChapter('');
+    sessionGen.current += 1;
+    sessionBookId.current = null;
+    continuing.current = false;
+    touched.current = false;
+    audio.current?.pause();
+    pendingChapter.current = null;
+    alignment.current = null;
+    autoplay.current = false;
+    restore.current = 0;
+    lastSavedAt.current = 0;
+    setManualStart(false);
+    setPlaying(false);
+    setPositionMs(0);
+    setIndex(0);
+    setError('');
+    setTimer(0);
+    setBook(null);
+    setChapters(null);
+  };
 
   useEffect(() => {
     const rising = activeElsewhere && !prevElsewhere.current;
     prevElsewhere.current = activeElsewhere;
-    if (rising && book) {
-      close();
-    }
-  }, [activeElsewhere, book, close]);
+    const replaced = boundChapter && cast.remoteQueue && !remote;
+    if (book && (rising || replaced)) close(true, false);
+  }, [activeElsewhere, book, close, cast.remoteQueue, remote, boundChapter]);
 
   const playAudio = useCallback(() => {
     setError('');
@@ -2451,160 +2495,164 @@ export function useBookAudioSession({
     });
   }, []);
 
-  const choose = useCallback(
-    (next: number, play = false, position = 0, recordPrevious = true) => {
-      if (!chapters?.[next]) return;
-      continuing.current = false;
-      if (play) onPlay();
-      if (recordPrevious) save();
-      restore.current = position;
-      touched.current = true;
-      setManualStart(true);
-      autoplay.current = play;
-      if (audio.current && chapters[next].file_index === current?.file_index) {
-        audio.current.currentTime = (chapters[next].start_file_ms + position) / 1000;
-        setPositionMs(position);
-        if (play) {
-          autoplay.current = false;
-          playAudio();
-        }
+  const playChapter = async (chapter: AudioChapter, ms: number, paused = false) => {
+    if (!book) return;
+    const id = `book_ch_${book.id}_${chapter.chapter_index}`;
+    setBoundChapter('');
+    sentChapter.current = id;
+    touched.current = true;
+    setPositionMs(ms);
+    onPlay();
+    const started = await cast.bookCommand('play_queue', id, ms, chapter.duration_ms);
+    if (!started || sentChapter.current !== id) return;
+    setBoundChapter(id);
+    if (paused) await cast.bookCommand('pause', id, ms, chapter.duration_ms);
+  };
+
+  const togglePlay = () => {
+    if (playing) {
+      pause.current();
+    } else if (casting && current) {
+      if (remote?.state === 'paused') {
+        onPlay();
+        void cast.bookCommand('resume', trackId, positionMs, current.duration_ms);
+      } else {
+        playChapter(current, positionMs >= current.duration_ms ? 0 : positionMs);
       }
-      setIndex(next);
-    },
-    [chapters, current?.file_index, onPlay, playAudio, save],
-  );
-
-  const open = useCallback(
-    (
-      nextBook: Book,
-      autoplayNow = false,
-      targetChapterIndex?: number,
-      align?: AudioAlignment,
-      recordPrevious = true,
-    ) => {
-      if (autoplayNow) onPlay();
-      if (book?.id === nextBook.id) {
-        sessionBookId.current = nextBook.id;
-        const restarting =
-          autoplayNow && targetChapterIndex === 0 && nextBook.listening_progress?.completed;
-        if (restarting) {
-          setBook(nextBook);
-          restartAudio((revision) => revision + 1);
-        }
-        if (targetChapterIndex !== undefined && chapters?.[targetChapterIndex]) {
-          const previous = {
-            chapter_index: index,
-            chapter_position_ms: positionMs,
-            playback_rate: rate,
-          };
-          if (align)
-            alignment.current = {
-              bookId: nextBook.id,
-              index: targetChapterIndex,
-              previous,
-              ...align,
-            };
-          choose(
-            targetChapterIndex,
-            autoplayNow || Boolean(align && playing),
-            align?.position,
-            !restarting,
-          );
-          if (targetChapterIndex === index && align && checkpoint.ready && !checkpoint.error) {
-            alignment.current = null;
-            checkpoint.save(
-              { chapter_index: index, chapter_position_ms: align.position, playback_rate: rate },
-              false,
-              () => align.onAligned?.(previous),
-            );
-          }
-        } else if (autoplayNow && audio.current) {
-          if (audio.current.paused) {
-            touched.current = true;
-            setManualStart(true);
-            playAudio();
-          } else {
-            audio.current.pause();
-          }
-        }
-        return;
-      }
-      if (recordPrevious) void save();
-      sessionGen.current += 1;
-      sessionBookId.current = nextBook.id;
-      continuing.current = false;
-      touched.current = false;
-      autoplay.current = autoplayNow;
-      pendingChapter.current = targetChapterIndex ?? null;
-      alignment.current =
-        targetChapterIndex !== undefined && align
-          ? { bookId: nextBook.id, index: targetChapterIndex, ...align }
-          : null;
-      restore.current = 0;
-      lastSavedAt.current = 0;
-      audio.current?.pause();
-      setPlaying(false);
-      setManualStart(false);
-      setChapters(null);
-      setIndex(0);
-      setPositionMs(0);
-      setError('');
-      setBook(nextBook);
-    },
-    [
-      book?.id,
-      chapters,
-      checkpoint,
-      choose,
-      index,
-      onPlay,
-      playAudio,
-      playing,
-      positionMs,
-      rate,
-      save,
-    ],
-  );
-
-  const seekBy = useCallback(
-    (seconds: number) => {
-      if (!audio.current || !current) return;
-      const target = Math.max(
-        current.start_file_ms / 1000,
-        Math.min(current.end_file_ms / 1000, audio.current.currentTime + seconds),
-      );
-      audio.current.currentTime = target;
-      setPositionMs(Math.max(0, Math.round(target * 1000 - current.start_file_ms)));
-    },
-    [current],
-  );
-
-  const seekToChapterMs = useCallback(
-    (chapterMs: number) => {
-      if (!audio.current || !current) return;
-      const clamped = Math.max(0, Math.min(current.duration_ms, chapterMs));
-      audio.current.currentTime = (current.start_file_ms + clamped) / 1000;
-      setPositionMs(clamped);
-    },
-    [current],
-  );
-
-  const togglePlay = useCallback(() => {
-    if (!audio.current) return;
-    if (audio.current.paused) {
+    } else {
       touched.current = true;
       setManualStart(true);
       onPlay();
       playAudio();
-    } else {
-      audio.current.pause();
     }
-  }, [onPlay, playAudio]);
+  };
+
+  const choose = (next: number, play = false, position = 0, recordPrevious = true) => {
+    if (!chapters?.[next]) return;
+    continuing.current = false;
+    if (play && !casting) onPlay();
+    if (recordPrevious) save();
+    restore.current = position;
+    touched.current = true;
+    setManualStart(true);
+    autoplay.current = play;
+    if (casting) {
+      autoplay.current = false;
+      setPositionMs(position);
+      if (play || remote) void playChapter(chapters[next], position, !play);
+    } else if (audio.current && chapters[next].file_index === current?.file_index) {
+      audio.current.currentTime = (chapters[next].start_file_ms + position) / 1000;
+      setPositionMs(position);
+      if (play) {
+        autoplay.current = false;
+        playAudio();
+      }
+    }
+    setIndex(next);
+  };
+
+  const open = (
+    nextBook: Book,
+    autoplayNow = false,
+    targetChapterIndex?: number,
+    align?: AudioAlignment,
+    recordPrevious = true,
+  ) => {
+    if (autoplayNow) onPlay();
+    if (book?.id === nextBook.id) {
+      sessionBookId.current = nextBook.id;
+      const restarting =
+        autoplayNow && targetChapterIndex === 0 && nextBook.listening_progress?.completed;
+      if (restarting) {
+        setBook(nextBook);
+        restartAudio((revision) => revision + 1);
+      }
+      if (targetChapterIndex !== undefined && chapters?.[targetChapterIndex]) {
+        const previous = {
+          chapter_index: index,
+          chapter_position_ms: positionMs,
+          playback_rate: rate,
+        };
+        if (align)
+          alignment.current = {
+            bookId: nextBook.id,
+            index: targetChapterIndex,
+            previous,
+            ...align,
+          };
+        choose(
+          targetChapterIndex,
+          autoplayNow || Boolean(align && playing),
+          align?.position,
+          !restarting,
+        );
+        if (targetChapterIndex === index && align && checkpoint.ready && !checkpoint.error) {
+          alignment.current = null;
+          checkpoint.save(
+            {
+              chapter_index: index,
+              chapter_position_ms: align.position,
+              playback_rate: playbackRate,
+            },
+            false,
+            () => align.onAligned?.(previous),
+          );
+        }
+      } else if (autoplayNow) {
+        togglePlay();
+      }
+      return;
+    }
+    if (recordPrevious) void save();
+    if (remote && current && !autoplayNow) {
+      void cast.bookCommand('stop', trackId, positionMs, current.duration_ms);
+    }
+    sentChapter.current = '';
+    setBoundChapter('');
+    sessionGen.current += 1;
+    sessionBookId.current = nextBook.id;
+    continuing.current = false;
+    touched.current = false;
+    autoplay.current = autoplayNow;
+    pendingChapter.current = targetChapterIndex ?? null;
+    alignment.current =
+      targetChapterIndex !== undefined && align
+        ? { bookId: nextBook.id, index: targetChapterIndex, ...align }
+        : null;
+    restore.current = 0;
+    lastSavedAt.current = 0;
+    audio.current?.pause();
+    setPlaying(false);
+    setManualStart(false);
+    setChapters(null);
+    setIndex(0);
+    setPositionMs(0);
+    setError('');
+    setBook(nextBook);
+  };
+
+  const seekToChapterMs = (chapterMs: number) => {
+    if (!current || !canSeek) return;
+    const clamped = Math.max(0, Math.min(current.duration_ms, chapterMs));
+    if (remote) {
+      void cast.bookCommand('seek', trackId, clamped, current.duration_ms).then((ok) => {
+        if (ok && remote.state !== 'paused' && sentChapter.current === trackId)
+          void save(false, clamped);
+      });
+    } else {
+      if (audio.current) audio.current.currentTime = (current.start_file_ms + clamped) / 1000;
+      setPositionMs(clamped);
+    }
+  };
 
   const refreshChapters = (bookId: string, manifest: AudioManifest, structural = false) => {
     if (book?.id !== bookId) return;
     if (structural) {
       autoplay.current = playing;
+      if (remote && current)
+        void cast.bookCommand('stop', trackId, positionMs, current.duration_ms);
+      sentChapter.current = '';
+      setBoundChapter('');
       touched.current = false;
       audio.current?.pause();
       setManualStart(false);
@@ -2641,7 +2689,7 @@ export function useBookAudioSession({
       choose(nextIndex, ended || playing);
       return;
     }
-    if (!current || !audio.current) return;
+    if (!current) return;
     const activeGen = sessionGen.current;
     const finishedBook = book;
     const canContinue =
@@ -2650,10 +2698,17 @@ export function useBookAudioSession({
       Boolean(finishedBook?.series_name?.trim()) &&
       typeof finishedBook?.series_index === 'number';
     const completionSave = save(true);
+    if (remote && !ended) {
+      sentChapter.current = '';
+      setBoundChapter('');
+      void cast.bookCommand('stop', trackId, positionMs, current.duration_ms);
+    }
     // Clear touched before pausing/clamping so late pause/seeked events do not overwrite completed=true.
     touched.current = false;
-    audio.current.currentTime = current.end_file_ms / 1000;
-    if (!audio.current.paused) audio.current.pause();
+    if (audio.current) {
+      audio.current.currentTime = current.end_file_ms / 1000;
+      audio.current.pause();
+    }
     setPositionMs(current.duration_ms);
     setPlaying(false);
     if (!canContinue || !finishedBook || continuing.current) return;
@@ -2681,25 +2736,70 @@ export function useBookAudioSession({
 
   const audioReady = Boolean(chapters && current && (checkpoint.ready || manualStart));
 
+  const selectOutput = async (device: CastDevice | null) => {
+    if (cast.activeTargetId === (device?.target_id ?? null)) return;
+    const ms = readPosition();
+    if (current) {
+      void save(false, ms);
+      restore.current = ms;
+      setPositionMs(ms);
+      pauseOnCast.current = !!device && !playing;
+      autoplay.current = !!device || playing;
+      audio.current?.pause();
+    }
+    await cast.selectBookOutput(device);
+  };
+
+  useEffect(() => {
+    if (!casting) {
+      sentChapter.current = '';
+      setBoundChapter('');
+      return;
+    }
+    if (!audioReady || !current || !autoplay.current || !cast.activeDevice) return;
+    autoplay.current = false;
+    void playChapter(current, restore.current, pauseOnCast.current);
+    pauseOnCast.current = false;
+  }, [cast.activeTargetId, audioReady, trackId]);
+
+  useEffect(() => {
+    if (!remote || !current || sentChapter.current !== trackId) return;
+    const ms = Math.min(remote.position_ms, current.duration_ms);
+    setPositionMs(ms);
+    if (remote.state === 'stopped' && remote.stop_reason === 'ended') {
+      sentChapter.current = '';
+      setBoundChapter('');
+      void advance(true);
+    } else if (
+      remote.state === 'paused' ||
+      (remote.state === 'playing' && Date.now() - lastSavedAt.current > 10_000)
+    ) {
+      lastSavedAt.current = Date.now();
+      void save(false, ms);
+    }
+  }, [remote, checkpoint.ready]);
+
   return {
+    cast: { ...cast, selectLocal: () => selectOutput(null), selectDevice: selectOutput },
+    canSeek,
     book,
     savedProgress,
     chapters,
     current,
     audioReady,
     index,
-    rate,
+    rate: playbackRate,
     timer,
     seriesAutoplay,
     playing,
     positionMs,
-    error: error || checkpoint.error?.message || '',
+    error: error || checkpoint.error?.message || cast.error,
     audio,
     open,
-    close,
+    close: () => close(),
     discard: () => close(false),
     choose,
-    seekBy,
+    seekBy: (seconds) => seekToChapterMs(readPosition() + seconds * 1000),
     seekToChapterMs,
     togglePlay,
     setRate,
@@ -2766,7 +2866,7 @@ export function useBookAudioSession({
 }
 
 export function BookAudioElement({ session }: { session: BookAudioSession }) {
-  if (!session.book) return null;
+  if (!session.book || session.cast.activeTargetId) return null;
   const src =
     session.audioReady && session.current
       ? `/api/v1/books/${session.book.id}/audiobook/files/${session.current.file_index}/stream${session.streamRevision ? `?revision=${session.streamRevision}` : ''}`
@@ -2808,16 +2908,35 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
       <p role={session.error ? 'alert' : 'status'}>{session.error || t('bookshelf.loading')}</p>
     );
   }
+  const skip = (control: Element, seconds: number) => {
+    if (session.canSeek) session.seekBy(seconds);
+    else castHint(control, t('cast.noSeek'));
+  };
   return (
     <section className="book-audio">
       <div className="book-audio-transport-buttons">
-        <button type="button" className="book-skip-pill tnum" onClick={() => session.seekBy(-15)}>
+        <button
+          type="button"
+          className="book-skip-pill tnum"
+          aria-disabled={!session.canSeek}
+          onClick={(event) => skip(event.currentTarget, -15)}
+        >
           -15s
         </button>
-        <button type="button" className="primary book-play-pill" onClick={session.togglePlay}>
+        <button
+          type="button"
+          className="primary book-play-pill"
+          aria-pressed={session.playing}
+          onClick={session.togglePlay}
+        >
           {t(session.playing ? 'bookshelf.pause' : 'bookshelf.play')}
         </button>
-        <button type="button" className="book-skip-pill tnum" onClick={() => session.seekBy(30)}>
+        <button
+          type="button"
+          className="book-skip-pill tnum"
+          aria-disabled={!session.canSeek}
+          onClick={(event) => skip(event.currentTarget, 30)}
+        >
           +30s
         </button>
       </div>
@@ -2826,6 +2945,10 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
         <input
           type="range"
           className="book-audio-scrubber"
+          disabled={!session.canSeek}
+          onPointerDown={(event) =>
+            !session.canSeek && castHint(event.currentTarget, t('cast.noSeek'))
+          }
           aria-label={current.title}
           aria-valuetext={t('playerPage.progressTimeAria', {
             elapsed: time(session.positionMs / 1000),
@@ -2834,7 +2957,7 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
           min={0}
           max={Math.max(1, current.duration_ms)}
           value={Math.min(current.duration_ms, session.positionMs)}
-          onChange={(event) => session.seekToChapterMs(Number(event.target.value))}
+          onInput={(event) => session.seekToChapterMs(Number(event.currentTarget.value))}
         />
         <span className="book-time tnum">{time(current.duration_ms / 1000)}</span>
       </div>
@@ -2856,17 +2979,22 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
         >
           {t('bookshelf.nextChapter')}
         </button>
-        <select
-          aria-label={t('bookshelf.speed')}
-          value={session.rate}
-          onChange={(event) => session.setRate(Number(event.target.value))}
-        >
-          {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((value) => (
-            <option key={value} value={value}>
-              {value}×
-            </option>
-          ))}
-        </select>
+        <CastOutputControl cast={session.cast} />
+        {session.cast.activeTargetId ? (
+          <CastFixedRate label={t('bookshelf.speed')} />
+        ) : (
+          <select
+            aria-label={t('bookshelf.speed')}
+            value={session.rate}
+            onChange={(event) => session.setRate(Number(event.target.value))}
+          >
+            {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((value) => (
+              <option key={value} value={value}>
+                {value}×
+              </option>
+            ))}
+          </select>
+        )}
         <select
           aria-label={t('bookshelf.sleep')}
           value={session.timer}

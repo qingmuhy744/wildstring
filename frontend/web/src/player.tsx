@@ -18,7 +18,7 @@ import {
 import { Cover } from './cover';
 import { PlaybackGlyph } from './playback-glyph';
 import { Icon } from './icons';
-import { CastOutputControl } from './cast-output';
+import { CastOutputControl, CastFixedRate, castHint } from './cast-output';
 import type { CastController } from './cast';
 import { maybePlayRadioClick } from './radio-click';
 import { FavoriteButton, type Favorites } from './favorites';
@@ -2673,6 +2673,8 @@ const BOOK_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as const;
 
 function BookPlaybackRate({ session }: { session: BookAudioSession }) {
   const { t } = useTranslation();
+  if (session.cast.activeTargetId)
+    return <CastFixedRate label={t('playerPage.playbackRateAria')} />;
   return (
     <select
       aria-label={t('playerPage.playbackRateAria')}
@@ -2810,6 +2812,11 @@ function BookPlayerBarContent({
 }) {
   const { t } = useTranslation();
   const chapter = session.current;
+  const { cast } = session;
+  const skip = (control: Element, seconds: number) => {
+    if (session.canSeek) session.seekBy(seconds);
+    else castHint(control, t('cast.noSeek'));
+  };
   const durationSeconds = (chapter?.duration_ms || 0) / 1000;
   const positionSeconds = session.positionMs / 1000;
   const chaptersCount = session.chapters?.length ?? 0;
@@ -2838,6 +2845,13 @@ function BookPlayerBarContent({
               {book.title}
             </button>
           </div>
+          {cast.activeTargetId && (
+            <span className="cast-active-chip" data-testid="cast-active-chip">
+              {cast.activeDevice
+                ? t('cast.castingTo', { name: cast.activeDevice.name })
+                : t('cast.deviceOfflineShort')}
+            </span>
+          )}
         </div>
         <span className="format">{t('bookshelf.audiobook')}</span>
       </div>
@@ -2851,7 +2865,8 @@ function BookPlayerBarContent({
               dir: t('playerPage.skipBackward'),
               seconds: 15,
             })}
-            onClick={() => session.seekBy(-15)}
+            aria-disabled={!session.canSeek}
+            onClick={(event) => skip(event.currentTarget, -15)}
             disabled={!chapter}
           >
             <PodcastSkipGlyph seconds={15} direction="backward" />
@@ -2896,7 +2911,8 @@ function BookPlayerBarContent({
               dir: t('playerPage.skipForward'),
               seconds: 30,
             })}
-            onClick={() => session.seekBy(30)}
+            aria-disabled={!session.canSeek}
+            onClick={(event) => skip(event.currentTarget, 30)}
             disabled={!chapter}
           >
             <PodcastSkipGlyph seconds={30} direction="forward" />
@@ -2915,9 +2931,12 @@ function BookPlayerBarContent({
             max={durationSeconds || 1}
             step="0.1"
             value={Math.min(positionSeconds, durationSeconds || 0)}
-            disabled={!chapter}
-            onChange={(event) =>
-              session.seekToChapterMs(Math.round(Number(event.target.value) * 1000))
+            disabled={!chapter || !session.canSeek}
+            onPointerDown={(event) =>
+              !session.canSeek && castHint(event.currentTarget, t('cast.noSeek'))
+            }
+            onInput={(event) =>
+              session.seekToChapterMs(Math.round(Number(event.currentTarget.value) * 1000))
             }
           />
           <time>{time(durationSeconds)}</time>
@@ -2948,7 +2967,8 @@ function BookPlayerBarContent({
           />
         )}
         <BookMobileControls session={session} />
-        <VolumeControl player={player} />
+        <VolumeControl player={player} cast={cast} />
+        <CastOutputControl cast={cast} />
         <button
           type="button"
           className="icon-button"
