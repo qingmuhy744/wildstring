@@ -4,6 +4,25 @@
 
 ## [未发布]
 
+## [0.9.0-alpha.14]
+
+### Added
+
+- **独立专辑简介、聚合资料与 MCP 草案（Schema 75 → 76）** · 服务端新增 `album_metadata` 表按库与派生专辑 ID 独立维护专辑简介及乐观锁版本；专辑列表、艺人专辑列表与单张专辑详情（`GET /api/v1/albums/{album_id}`）批量聚合发行日期、厂牌、流派与标签，详情额外返回简介与版本。管理端 `GET/PUT /api/v1/manage/metadata/albums` 支持独立保存简介、改名／重扫全员同向安全迁移与原 ID 版本水位线保留；音乐 `.wildstring/manifest.json` 新增 `album_metadata` 与 `tracks[].album_key` 支持无损携带与防覆盖恢复；MCP 与整理工作台新增可原子撤销的 `album_metadata` 草案与独立自动应用授权（见[曲库接口](contracts/library-api.md)、[曲库管理](contracts/library-management.md)、[便携侧车](contracts/wildstring-sidecar.md)、[智能体平台契约](contracts/agent-platform.md)）。
+- **跨端播客投屏与混排队列** · Cast Hub 与纯 Rust `cast-bridge` 识别 `podcast_ep_<episode_id>`，支持音乐与播客混排队列、按节点所属账号校验播客目录权限、代理拉流（优先已保存音频并透传 `Range`）及同源相对路径封面校验；Web、Android 及 Android 直连 DLNA 接入播客队列投屏与进度续播，独立静态安装包与容器分发仍待 [Phase 5](docs/plans/cast-bridge.md)（见[投放桥契约](contracts/cast-bridge.md)）。
+- **电子书分组目录目标与完读定位** · 电子书 `manifest` 逐章返回 `is_group`、`target_spine_index` 与顶层 `last_readable_spine_index`，自动识别纯标题分组并指向之后首个可读正文，保留原始 `spine_index` 以兼容历史进度、搜索、书签与批注锚点，完读门槛忽略尾部空页与纯分组标题（见[书架契约](contracts/bookshelf.md)）。
+- **Android 共享播放器转场与 Cover AGSL 氛围背景** · 引入 `SharedTransitionLayout` 在 MiniPlayer 与全屏播放器间连续展开封面与标题并保持目录组合槽与滚动位置固定；Cover 皮肤在 Android 13+ 新增 AGSL `RuntimeShader` 低饱和慢流封面背景（暂停、后台或减少动态效果立即停帧，Android 12 及以下静态回退，Vinyl 与 Cassette 禁用）。
+
+### Changed
+
+- **Web 界面动效、组件原语与高频渲染隔离** · 引入 `@base-ui/react`（行菜单与播客菜单）、`motion`（接入 `MotionConfig reducedMotion="user"` 与统一浮层弹簧／透明动效）和 `sonner`（状态 Toast）；将专辑头部收紧并支持两行折叠简介，播放进度条与歌词高亮改为局部订阅更新以隔离页面与列表重渲染。
+- **Android 音乐弹窗、目录导航、离线与助手顶栏打磨** · 重排曲目资料、歌曲操作与播放器／专辑操作弹窗，共享封面与标题层级并分离目录操作与皮肤／播放控制；统一音乐「专辑 / 歌曲 / 艺人」顶部工具栏与左缘并左对齐专辑排序，曲目行去掉右侧静态均衡器与错位左竖条、保留左侧动态波形与高亮底色；字母索引条移除水波纹并新增高斯波浪微浮与 API 34+ 棘轮触感；离线保存页重排为三个分组卡片，收紧 AI 助手 390dp 顶栏并统一书架搜索／上传高度与等宽三栏章节底栏（参数见[视觉规范](DESIGN.md)）。
+
+### Fixed
+
+- **小爱／DLNA 恢复、AirPlay 2 容错与投放并发竞态闭环** · DLNA 发现新增 `upnp:rootdevice` 与 `ssdp:all` 探针、按服务类型前缀兼容版本并优先局域网接口避开 VPN 网卡，起播读回真实音量与静音状态；针对小爱 S12 等设备暂停后上报 `STOPPED`／`NO_MEDIA_PRESENT` 保留租约与非零位置，恢复或 `Play` 超时／失败时快速重装当前流并定位；观测到回拖时重置结尾水位线避免误判自然结束，播客或混排边界自然结束上报 `stop_reason="ended"` 经进度确认后再显式切集。服务端 Cast Hub 按设备串行化命令并丢弃已停止的待发 `play_queue`，AirPlay 2 在持续 RTP 发送失败时及时报错；Web、Android 与直连 DLNA 补齐在途切歌、定位、停止、删队、重排、旧服务端 `404` 兼容与并发抢占竞态修复。
+- **电子书选词高亮与每日推荐刷新体验** · 修复并加固 Android 电子书阅读器长按选词、句柄拖拽与高亮批注保留；Web 与 Android 清理每日推荐生成并发 `409 recommendation_generation_in_progress` 冲突提示（Web 改用可消除 Toast 并在载入后自动关闭，Android 将日推状态提升至 ViewModel 跨页面保活并恢复下拉刷新）；修复 Web 窄侧栏底部按钮文字异常换行。
+
 ## [0.9.0-alpha.13]
 
 - **音乐投放（PR #275 / #278）** · 在 Web 或 Android 设置中配对个人 Cast Bridge，即可从「播放输出」切换本机与 DLNA／AirPlay 2 音箱，控制播放、进度和远程音量。Android 还可直连局域网 DLNA 音箱。纯 Rust 投放核随源码提供，含 OpenWrt 启动脚本和说明，静态安装包与独立 Docker 镜像仍待 [Phase 5](docs/plans/cast-bridge.md)。
