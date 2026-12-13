@@ -445,8 +445,18 @@ class PodcastProgress @Inject constructor(
                     save(owner, id, latest.acknowledged(pending.update, remote))
                     if (latest.update.sessionId == pending.update.sessionId) mutablePositions.value = mutablePositions.value + (id to remote)
                 }
-                // A successful write answers any earlier "sync failed" notice, on the page as well.
-                mutableMessage.value = null
+                // A successful write answers any earlier "sync failed" notice, on the page as well,
+                // without clearing an unrelated playback-load or already-completed notice.
+                val syncNotice = mutablePageNotice.value?.message
+                val currentMessage = mutableMessage.value
+                if (currentMessage != null && (
+                        currentMessage == syncNotice ||
+                        currentMessage == AppLanguage.string(R.string.pod_prog_sync_failed_check_network) ||
+                        currentMessage == AppLanguage.string(R.string.pod_prog_server_update_required)
+                    )
+                ) {
+                    mutableMessage.value = null
+                }
                 mutablePageNotice.value = null
             } catch (error: CancellationException) { throw error }
             catch (error: HttpException) {
