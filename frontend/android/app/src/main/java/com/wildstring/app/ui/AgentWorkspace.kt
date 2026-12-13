@@ -1045,15 +1045,14 @@ internal fun catalogGapArtist(content: String): String? {
                                             stringResource(R.string.agent_ws_prompt_example_1),
                                             stringResource(R.string.agent_ws_prompt_example_2),
                                             stringResource(R.string.agent_ws_prompt_example_3),
-                                            stringResource(R.string.agent_ws_prompt_example_4),
-                                            stringResource(R.string.agent_ws_prompt_example_5),
                                         ).forEach { prompt ->
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable { sendMessage(prompt) },
+                                                    .heightIn(min = 48.dp)
+                                                    .clickable(enabled = !running && !action.busy && input.isBlank()) { input = prompt },
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

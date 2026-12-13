@@ -34,6 +34,7 @@ class CatalogBrowseLayoutTest {
             ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)).use { it.readBytes() }
         }
         @BeforeClass @JvmStatic fun prepareWindow() {
+            if (InstrumentationRegistry.getArguments().getString("nativePhone") == "true") return
             shell("wm density 160")
             shell("wm size 390x844")
             val deadline = android.os.SystemClock.elapsedRealtime() + 30_000
@@ -260,8 +261,10 @@ class CatalogBrowseLayoutTest {
     @Test fun offlineAndAssistantRemainUsableAtPhoneWidth() {
         val vm = compose.runOnIdle { ViewModelProvider(activity())[MusicViewModel::class.java] }
         Fixture().use { fixture -> try {
-            window(390, 844)
+            val theme = InstrumentationRegistry.getArguments().getString("auditTheme")
+            if (InstrumentationRegistry.getArguments().getString("nativePhone") != "true") window(390, 844)
             connect(vm, fixture)
+            if (theme != null) compose.runOnIdle { vm.settings.appearance(theme) }
             val downloads = vm.repository.downloads
             downloads.capacityGb = 4
             compose.onNodeWithTag("nav-mine").performClick()
@@ -275,6 +278,10 @@ class CatalogBrowseLayoutTest {
             compose.onNodeWithContentDescription(uiString(R.string.decrease)).performClick()
             assertEquals(4, downloads.capacityGb)
             auditShot("offline-empty")
+            compose.onNodeWithText(uiString(R.string.download_browse)).performClick()
+            compose.waitUntil(10_000) { vm.state.value.tab == "library" }
+            compose.onNodeWithTag("nav-mine").performClick()
+            compose.onNode(hasText(uiString(R.string.offline_save)) and hasAnyAncestor(hasTestTag("personal-shortcuts"))).performClick()
             compose.onNodeWithTag("offline-settings").performClick()
             compose.onNodeWithText(uiString(R.string.download_wifi_only)).assertIsDisplayed()
             compose.onNodeWithText(uiString(R.string.download_quality)).assertIsDisplayed()
@@ -285,6 +292,8 @@ class CatalogBrowseLayoutTest {
             compose.waitUntil(10_000) { downloads.entries.value.singleOrNull()?.state == "paused" }
             compose.onNodeWithText(uiString(R.string.download_resume_all)).assertIsDisplayed()
             compose.onNodeWithTag("offline-track-sample").assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.download_paused_count, 1)).assertIsDisplayed()
+            compose.onNodeWithContentDescription(uiString(R.string.download_continue)).assertIsDisplayed()
             auditShot("offline-paused")
             downloads.remove("sample")
             compose.onAllNodesWithContentDescription(uiString(R.string.back)).onLast().performClick()
@@ -295,11 +304,17 @@ class CatalogBrowseLayoutTest {
             assertTrue(model.width >= 96f && model.right <= history.left + 1f)
             compose.onNodeWithContentDescription(uiString(R.string.agent_ws_new_chat)).assertIsDisplayed()
             compose.onNodeWithTag("open-notifications").assertIsDisplayed()
-            auditShot("assistant-390")
+            auditShot("assistant")
+            val prompt = uiString(R.string.agent_ws_prompt_example_1)
+            val example = compose.onNodeWithText(uiString(R.string.agent_ws_quote_prompt, prompt))
+            example.performScrollTo().performClick()
+            compose.onNodeWithTag("agent-chat-input").assertTextContains(prompt)
+            example.assertIsNotEnabled()
+            auditShot("assistant-input")
             compose.onNodeWithContentDescription(uiString(R.string.agent_ws_more)).performClick()
             compose.onNodeWithText(uiString(R.string.agent_ws_settings)).assertIsDisplayed()
         } finally {
-            compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.interfaceAnimations(true) }
+            compose.runOnIdle { vm.repository.session.invalidate(); vm.settings.interfaceAnimations(true); vm.settings.appearance("system") }
         } }
     }
 

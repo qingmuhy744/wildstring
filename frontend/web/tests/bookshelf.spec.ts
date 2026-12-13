@@ -373,6 +373,7 @@ test('正文、目录和初次阅读进度读取失败各自原位重试', async
   await expect(chapter.getByRole('alert')).toBeVisible();
   await expect(contents.getByRole('alert')).toBeVisible();
   await expect(progress.getByRole('alert')).toBeVisible();
+  await captureExperience(page, 'reader-errors');
   await page.screenshot({ scale: 'css', path: info.outputPath('reader-load-errors-light.png') });
   const appearance = reader.getByRole('button', { name: '排版', exact: true });
   await appearance.click();
@@ -526,6 +527,7 @@ test('Esc 先关闭阅读面板，退出聚焦原书并丢弃迟到的路由请�
   await reader.getByRole('searchbox').fill('绝无此内容');
   await reader.getByRole('searchbox').press('Enter');
   await expect(reader.getByText('本书中未找到相关内容。')).toBeVisible();
+  await captureExperience(page, 'search-empty');
   await page.keyboard.press('Escape');
   await expect(reader).toBeVisible();
   await expect(search).toHaveAttribute('aria-expanded', 'false');
@@ -2242,4 +2244,47 @@ test('分组目录直达正文，保留续读锚点并在最后正文完成', as
   await expect
     .poll(read)
     .toMatchObject({ completed: true, spine_index: manifest.last_readable_spine_index });
+});
+
+test('笔记区分加载、失败、重试后为空与权限不足', async ({ page }) => {
+  await login(page);
+  const title = '书签与批注重试';
+  const { id } = await uploadReaderFixture(page, title);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const notes = '**/api/v1/books/' + id + '/annotations';
+  await page.route(
+    notes,
+    async (route) => {
+      await hold;
+      await route.fulfill({ status: 503, json: { detail: 'fixture_unavailable' } });
+    },
+    { times: 1 },
+  );
+  await page.goto('/books/' + id + '/read');
+  const reader = page.getByRole('dialog', { name: title });
+  await expect(reader.getByRole('article')).toContainText('晨间正文。');
+  const openNotes = reader.getByRole('button', { name: '笔记', exact: true });
+  await openNotes.click();
+  const panel = reader.locator('.book-notes-panel');
+  try {
+    await expect(panel).toContainText('正在加载');
+    await expect(panel).not.toContainText('还没有书签或批注');
+    await captureExperience(page, 'notes-loading');
+  } finally {
+    release();
+  }
+  await expect(panel.getByRole('alert')).toContainText('暂时无法同步书签和批注');
+  await captureExperience(page, 'notes-error');
+  await panel.getByRole('button', { name: '重试' }).click();
+  await expect(panel).toContainText('还没有书签或批注');
+  await captureExperience(page, 'notes-empty');
+  await page.route(notes, (route) => route.fulfill({ status: 403, json: { detail: 'forbidden' } }));
+  await page.reload();
+  await openNotes.click();
+  await expect(panel.getByRole('alert')).toContainText('请切换账号或联系书库所有者');
+  await expect(panel.getByRole('button', { name: '重试' })).toHaveCount(0);
+  await captureExperience(page, 'notes-denied');
 });

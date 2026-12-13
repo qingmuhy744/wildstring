@@ -1565,7 +1565,12 @@ export function Library({
             </button>
             <div className="sidebar-bottom-actions">
               <ThemeToggleCompact />
-              <button className="text-button logout-link" onClick={logout} title={t('nav.logout')}>
+              <button
+                className="text-button logout-link"
+                aria-label={t('nav.logout')}
+                onClick={logout}
+                title={t('nav.logout')}
+              >
                 {t('nav.logoutArrow')}
               </button>
             </div>
@@ -2169,7 +2174,9 @@ export function Library({
                       </select>
                     </label>
                     <button disabled={!bulkTarget || bulkBusy} onClick={() => void bulkAdd()}>
-                      {bulkBusy ? t('library.adding') : t('library.addLoaded')}
+                      {bulkBusy
+                        ? t('library.adding')
+                        : t('library.addLoaded', { count: page.items.length })}
                     </button>
                   </div>
                 </details>
@@ -2336,6 +2343,9 @@ export function Library({
                         data-browse-id={item.id}
                         onContextMenu={(event) => {
                           event.preventDefault();
+                          event.currentTarget
+                            .querySelector<HTMLButtonElement>('.album-card-action')
+                            ?.focus({ preventScroll: true });
                           setAlbumMenu({ item, x: event.clientX, y: event.clientY });
                         }}
                       >
@@ -2454,6 +2464,7 @@ export function Library({
         {queueOpen && (
           <button
             className="queue-dismiss-scrim"
+            tabIndex={-1}
             aria-label={t('library.closeQueueAria')}
             onClick={() => setQueueOpen(false)}
           />

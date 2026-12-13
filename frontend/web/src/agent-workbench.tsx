@@ -316,11 +316,7 @@ function DraftDetail({
                 book_curation: t('agentWorkbench.kindBookCuration'),
                 book_curation_batch: t('bookCurationBatch.kind'),
               }[draft.kind]
-            }{' '}
-            {t('agentWorkbench.draftMeta', {
-              version: draft.version,
-              date: localDate(draft.updated_at),
-            })}
+            }
           </small>
         </div>
         <StateBadge state={draft.status} />
@@ -331,11 +327,10 @@ function DraftDetail({
             {t('agentWorkbench.targetAlbum')} {format(draft.before?.album_title)}
           </strong>
           {format(draft.before?.artists) && <div>{format(draft.before?.artists)}</div>}
-          <code>{format(draft.before?.album_id || draft.payload.album_id)}</code>
         </div>
       )}
       <WorkspaceNotice error={error} />
-      {(!bookCuration || draft.status !== 'pending') && (
+      {draft.status !== 'pending' && (
         <p className="muted">
           {draft.status === 'applied'
             ? draft.result?.application_mode === 'automatic'
@@ -353,7 +348,7 @@ function DraftDetail({
                   )
                 : draft.status === 'approved'
                   ? t('agentWorkbench.statusApproved')
-                  : t('agentWorkbench.statusPending')}
+                  : null}
         </p>
       )}
       {bookCuration &&
@@ -553,6 +548,13 @@ function DraftDetail({
           />
           <p className="muted">{t('agentWorkbench.lyricsNote')}</p>
         </div>
+      ) : draft.kind === 'album_metadata' ? (
+        <dl className="draft-description">
+          <dt>{t('agentWorkbench.tableCurrent')}</dt>
+          <dd>{format(draft.before?.description) || t('agentWorkbench.emptyValue')}</dd>
+          <dt>{t('agentWorkbench.tableSuggested')}</dt>
+          <dd>{format(draft.payload.description) || t('agentWorkbench.emptyValue')}</dd>
+        </dl>
       ) : (
         <table className="workspace-diff" data-kind={draft.kind}>
           <thead>
@@ -563,39 +565,33 @@ function DraftDetail({
             </tr>
           </thead>
           <tbody>
-            {Object.entries(
-              draft.kind === 'album_metadata'
-                ? { description: draft.payload.description }
-                : ((draft.payload.overrides || {}) as Record<string, unknown>),
-            ).map(([key, value]) => (
-              <tr key={key}>
-                <th>
-                  {draft.kind === 'album_metadata'
-                    ? t('albumEditor.fieldDescription')
-                    : fields[key] || key}
-                </th>
-                <td>
-                  {draft.before
-                    ? format(draft.before[key], t('agentWorkbench.emptyValue'))
-                    : original.value
-                      ? format(original.value.effective[key], t('agentWorkbench.emptyValue'))
-                      : t('agentWorkbench.readingMetadata')}
-                </td>
-                <td>
-                  {editing ? (
-                    <textarea
-                      aria-label={t('agentWorkbench.draftFieldAriaLabel', {
-                        field: fields[key] || key,
-                      })}
-                      value={values[key] || ''}
-                      onChange={(e) => setValues({ ...values, [key]: e.target.value })}
-                    />
-                  ) : (
-                    format(value, t('agentWorkbench.emptyValue'))
-                  )}
-                </td>
-              </tr>
-            ))}
+            {Object.entries((draft.payload.overrides || {}) as Record<string, unknown>).map(
+              ([key, value]) => (
+                <tr key={key}>
+                  <th>{fields[key] || key}</th>
+                  <td>
+                    {draft.before
+                      ? format(draft.before[key], t('agentWorkbench.emptyValue'))
+                      : original.value
+                        ? format(original.value.effective[key], t('agentWorkbench.emptyValue'))
+                        : t('agentWorkbench.readingMetadata')}
+                  </td>
+                  <td>
+                    {editing ? (
+                      <textarea
+                        aria-label={t('agentWorkbench.draftFieldAriaLabel', {
+                          field: fields[key] || key,
+                        })}
+                        value={values[key] || ''}
+                        onChange={(e) => setValues({ ...values, [key]: e.target.value })}
+                      />
+                    ) : (
+                      format(value, t('agentWorkbench.emptyValue'))
+                    )}
+                  </td>
+                </tr>
+              ),
+            )}
           </tbody>
         </table>
       )}
@@ -605,7 +601,6 @@ function DraftDetail({
         </p>
       )}
       {!bookCuration && draft.kind !== 'book_rule' && <DraftEvidence evidence={draft.evidence} />}
-      <DiagnosticId id={draft.trace_id} />
       {needsRuleRefresh && permitted && (
         <div className="workspace-actions">
           <button disabled={busy} onClick={() => void action('edit')}>
@@ -656,21 +651,19 @@ function DraftDetail({
               >
                 {busy ? t('agentWorkbench.applying') : t('agentWorkbench.acceptAndApply')}
               </button>
-              <button
-                disabled={busy || ((bookCuration || draft.kind === 'book_rule') && !permitted)}
-                onClick={() => void action('reject')}
-              >
+              <button disabled={busy || !permitted} onClick={() => void action('reject')}>
                 {t('agentWorkbench.rejectDraft')}
               </button>
             </>
           )}
         </div>
       )}
-      {!permitted && (
-        <p className="muted">
-          {t(bookCuration ? 'bookCuration.permission' : 'agentWorkbench.adminRequiredNote')}
-        </p>
-      )}
+      {!permitted &&
+        (draft.status === 'pending' || draft.status === 'approved' || draft.revertible) && (
+          <p role="alert">
+            {t(bookCuration ? 'bookCuration.permission' : 'agentWorkbench.adminRequiredNote')}
+          </p>
+        )}
       {Boolean(draft.result?.automatic_error) && (
         <p role="alert">
           {t('agentWorkbench.autoError', {
@@ -734,6 +727,19 @@ function DraftDetail({
         ) : (
           <p className="muted">{t('agentWorkbench.statusNotRevertible')}</p>
         ))}
+      <details key={draft.id} className="draft-technical">
+        <summary>{t('agentWorkbench.technicalDetails')}</summary>
+        <p>
+          {t('agentWorkbench.draftMeta', {
+            version: draft.version,
+            date: localDate(draft.updated_at),
+          })}
+        </p>
+        {draft.kind === 'album_metadata' && (
+          <code>{format(draft.before?.album_id || draft.payload.album_id)}</code>
+        )}
+        <DiagnosticId id={draft.trace_id} />
+      </details>
     </article>
   );
 }
@@ -938,6 +944,45 @@ export function Drafts({
   return (
     <section aria-label={t('agentWorkbench.pageAriaLabel')}>
       <div className="workspace-actions organize-toolbar">
+        {selected && (
+          <div className="draft-detail-nav">
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                ++queueSeq.current;
+                pendingEdgeSelection.current = null;
+                setQueueNotice('');
+                setQueueBusy(false);
+                setSelected(null);
+              }}
+            >
+              {t('agentWorkbench.backToList')}
+            </button>
+            {selectedIndex >= 0 && total > 1 && (
+              <div className="draft-detail-nav-controls">
+                <span className="draft-queue-position">
+                  {offset + selectedIndex + 1} / {total}
+                </span>
+                <button
+                  type="button"
+                  disabled={queueBusy || (offset === 0 && selectedIndex === 0)}
+                  onClick={() => stepDraft(-1)}
+                >
+                  {t('agentWorkbench.prevDraft')}
+                </button>
+                <button
+                  type="button"
+                  disabled={queueBusy || offset + selectedIndex + 1 >= total}
+                  onClick={() => stepDraft(1)}
+                >
+                  {t('agentWorkbench.nextDraft')}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <button
           className="text-button"
           onClick={() => {
@@ -997,42 +1042,6 @@ export function Drafts({
       )}
       {selected && (
         <>
-          <div className="draft-detail-nav">
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                ++queueSeq.current;
-                pendingEdgeSelection.current = null;
-                setQueueNotice('');
-                setQueueBusy(false);
-                setSelected(null);
-              }}
-            >
-              {t('agentWorkbench.backToList')}
-            </button>
-            {selectedIndex >= 0 && total > 0 && (
-              <div className="draft-detail-nav-controls">
-                <span className="draft-queue-position">
-                  {offset + selectedIndex + 1} / {total}
-                </span>
-                <button
-                  type="button"
-                  disabled={queueBusy || (offset === 0 && selectedIndex === 0)}
-                  onClick={() => stepDraft(-1)}
-                >
-                  {t('agentWorkbench.prevDraft')}
-                </button>
-                <button
-                  type="button"
-                  disabled={queueBusy || offset + selectedIndex + 1 >= total}
-                  onClick={() => stepDraft(1)}
-                >
-                  {t('agentWorkbench.nextDraft')}
-                </button>
-              </div>
-            )}
-          </div>
           {queueNotice && <WorkspaceNotice notice={queueNotice} />}
           <DraftDetail
             key={selected.id}

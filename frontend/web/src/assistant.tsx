@@ -552,9 +552,10 @@ export function Assistant({
                         key={prompt}
                         type="button"
                         className="prompt-pill"
-                        disabled={busy}
+                        disabled={busy || running || Boolean(content.trim())}
                         onClick={() => {
                           setContent(prompt);
+                          textarea.current?.focus();
                         }}
                       >
                         “{prompt}”

@@ -2776,6 +2776,7 @@
   overflow-wrap: anywhere;
 }
 .podcasts-actions .podcasts-action-btn {
+  transition-property: color, background-color, border-color;
   white-space: nowrap;
 }
 @media (761px <= width <= 980px) {
@@ -2783,8 +2784,19 @@
   .podcasts-actions {
     gap: 8px;
   }
+  .podcasts-actions .podcasts-refresh-label {
+    display: none;
+  }
+  .podcasts-header-title h1 {
+    white-space: nowrap;
+  }
   .podcasts-actions .podcasts-action-btn {
-    padding-inline: 10px;
+    padding: 4px 6px;
+    font-size: 12px;
+    line-height: 1.25;
+  }
+  .podcasts-header:not(:has(.podcast-back-btn)) .podcasts-actions {
+    gap: 4px;
   }
 }
 @media (max-width: 760px) {

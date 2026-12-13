@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
-import { login, section, test } from './helpers';
+import { captureExperience, login, section, test } from './helpers';
 
 const SHOTS_DIR = process.env.DRAFT_REVERT_SHOTS_DIR || '';
 const TRACE_HEX_BATCH = 'b'.repeat(32);
@@ -214,14 +214,25 @@ test('通知中心支持按运行分组一键撤销全部、单条撤销与 409 
   expect(batchPosts).toEqual([{ draft_ids: ['draft-b1', 'draft-b2'] }]);
   await expect(panel.getByRole('button', { name: '撤销全部', exact: true })).toHaveCount(0);
 
-  notices = notices.map((n) => ({ ...n, draft_kind: 'lyrics_batch', version: ++version }));
+  notices = notices.map((n) => ({
+    ...n,
+    summary: '整理《晴天》专辑歌词',
+    draft_kind: 'lyrics_batch',
+    version: ++version,
+  }));
   await page.reload();
   await section(page, '通知中心');
   await panel.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(panel).toContainText('将整批恢复为应用前的歌词状态');
+  await captureExperience(page, 'lyrics-revert');
   await panel.getByRole('button', { name: '取消', exact: true }).click();
   expect(singlePosts).toHaveLength(0);
-  notices = notices.map((n) => ({ ...n, draft_kind: 'metadata', version: ++version }));
+  notices = notices.map((n) => ({
+    ...n,
+    summary: '修正《晴天》演职员',
+    draft_kind: 'metadata',
+    version: ++version,
+  }));
   await page.reload();
   await section(page, '通知中心');
   await panel.getByRole('button', { name: '撤销', exact: true }).click();
@@ -382,6 +393,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
   await page.getByRole('button', { name: '查看草案 统一《叶惠美》专辑艺人', exact: true }).click();
   await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
   await expect(detail).toContainText('将整批恢复为应用前的资料（含连带封面）');
+  await captureExperience(page, 'draft-revert');
   await maybeShot(page, null, 'draft-batch-confirm-1360');
 
   await detail.getByRole('button', { name: '确认撤销', exact: true }).click();

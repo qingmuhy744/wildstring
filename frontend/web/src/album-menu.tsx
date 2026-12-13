@@ -1,5 +1,5 @@
 import { copyTextToClipboard } from './clipboard';
-import { useEffect, useRef } from 'react';
+import { useContextMenu } from './context-menu';
 import { useTranslation } from 'react-i18next';
 import type { Album } from './api';
 import { MUSIC_QUEUE_LIMIT } from './playback-state';
@@ -27,27 +27,7 @@ export function AlbumMenu({
   onNotice: (message: string) => void;
 }) {
   const { t } = useTranslation();
-  const menu = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      if (!menu.current?.contains(event.target as Node)) onClose();
-    };
-    const keyboard = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', keyboard);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', keyboard);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose]);
+  const menu = useContextMenu(onClose);
 
   // Prevent menu from overflowing right or bottom edge
   const left = Math.min(x, window.innerWidth - 220);

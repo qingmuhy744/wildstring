@@ -780,7 +780,13 @@ test('专辑简介草案比较原文、携带摘要应用并撤销', async ({ pa
     const target = detail.locator('.draft-album-target');
     await expect(target).toContainText(album.title);
     await expect(target).toContainText(album.artists.join(' / '));
-    await expect(target).toContainText(album.id);
+    const technical = detail.locator('.draft-technical');
+    await expect(technical.locator('code').first()).toBeHidden();
+    await technical.getByText('查看技术详情').click();
+    await expect(technical).toContainText(album.id);
+    await expect(technical.locator('code').first()).toBeVisible();
+    await captureExperience(page, 'technical');
+    await technical.getByText('查看技术详情').click();
     await expect(detail).toContainText('专辑简介草案');
     await expect(detail).toContainText(before);
     await expect(detail).toContainText('收录两首原声作品。');

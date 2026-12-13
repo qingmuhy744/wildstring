@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useContextMenu } from './context-menu';
 import { useTranslation } from 'react-i18next';
 import type { Playlist } from './api';
 import { Icon } from './icons';
@@ -25,37 +25,7 @@ export function PlaylistMenu({
   onFollow: () => void;
 }) {
   const { t } = useTranslation();
-  const menu = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    menu.current?.querySelector('button')?.focus();
-    const outside = (event: PointerEvent) => {
-      if (!menu.current?.contains(event.target as Node)) onClose();
-    };
-    const keyboard = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-      if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
-        event.preventDefault();
-        const buttons = [...(menu.current?.querySelectorAll('button') || [])];
-        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-        buttons[
-          (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
-        ]?.focus();
-      }
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', keyboard);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', keyboard);
-      window.removeEventListener('resize', onClose);
-      if (previous?.isConnected) previous.focus({ preventScroll: true });
-    };
-  }, [onClose]);
+  const menu = useContextMenu(onClose);
   return (
     <div
       className="playlist-context"

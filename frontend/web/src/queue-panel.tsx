@@ -1,6 +1,6 @@
 import { motion, useIsPresent } from 'motion/react';
 import { useOverlayMotion } from './overlay-motion';
-import { useId } from 'react';
+import { useId, useRef, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { artist } from './api';
 import type { CastController } from './cast';
@@ -25,6 +25,21 @@ export function QueuePanel({
   const overlay = useOverlayMotion({ x: 18 });
   const { t } = useTranslation();
   const instruction = useId();
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (embedded || !present) return;
+    const trigger = document.activeElement;
+    closeButton.current?.focus({ preventScroll: true });
+    return () => {
+      if (
+        trigger instanceof HTMLElement &&
+        trigger.isConnected &&
+        (document.activeElement === document.body ||
+          document.activeElement?.closest('.queue-panel'))
+      )
+        trigger.focus({ preventScroll: true });
+    };
+  }, [embedded, present]);
   const isPodcast = Boolean(player.current?.podcast_id) && !embedded && !cast?.activeTargetId;
   const casting = !!cast?.activeTargetId;
   const queue = casting ? (cast.remoteQueue?.tracks ?? player.queue) : player.queue;
@@ -44,6 +59,13 @@ export function QueuePanel({
   return (
     <motion.aside
       {...overlay}
+      onKeyDown={(event) => {
+        if (!embedded && event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      }}
       inert={!present}
       aria-hidden={!present || undefined}
       className={`queue-panel ${embedded ? 'embedded-queue' : ''}`}
@@ -62,7 +84,12 @@ export function QueuePanel({
             <small>{queue.length}</small>
           </h2>
         </div>
-        <button className="icon-button" onClick={onClose} aria-label={t('queuePanel.close')}>
+        <button
+          ref={closeButton}
+          className="icon-button"
+          onClick={onClose}
+          aria-label={t('queuePanel.close')}
+        >
           ×
         </button>
       </div>

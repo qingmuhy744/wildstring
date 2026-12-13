@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { login, section, test } from './helpers';
+import { captureExperience, login, section, test } from './helpers';
 
 for (const kind of ['intake', 'lyrics']) {
   test(`MCP ${kind} 草案展示具体差异、来源且接受即应用`, async ({ page }, info) => {
@@ -70,6 +70,8 @@ for (const kind of ['intake', 'lyrics']) {
     await expect(detail).toContainText(kind === 'intake' ? 'Rock/CD01/01.flac' : '双语逐字动态');
     await expect(detail).toContainText(kind === 'intake' ? '合成专辑' : '合成译文');
     expect(applications).toBe(0);
+    await expect(page.locator('.draft-detail-nav-controls')).toHaveCount(0);
+    await captureExperience(page, 'mcp-' + kind);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
