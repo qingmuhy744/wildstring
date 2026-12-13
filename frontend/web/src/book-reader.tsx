@@ -703,6 +703,44 @@ export function BookReader({
     );
   }
 
+  function annotationFields(
+    selected: Color,
+    onColor: (color: Color) => void,
+    note: string,
+    onNote: (note: string) => void,
+    autoFocus = false,
+  ) {
+    return (
+      <>
+        <div className="book-color-dots" role="radiogroup" aria-label={t('bookshelf.annotations')}>
+          {colors.map((color) => (
+            <button
+              type="button"
+              key={color}
+              className="book-color-dot"
+              data-color={color}
+              role="radio"
+              aria-checked={selected === color}
+              aria-label={t(`bookshelf.colors.${color}`)}
+              title={t(`bookshelf.colors.${color}`)}
+              onClick={() => onColor(color)}
+            />
+          ))}
+          {customColorPicker(selected, onColor)}
+        </div>
+        <textarea
+          aria-label={t('bookshelf.note')}
+          placeholder={t('bookshelf.notePlaceholder')}
+          rows={2}
+          autoFocus={autoFocus}
+          maxLength={4096}
+          value={note}
+          onChange={(event) => onNote(event.target.value)}
+        />
+      </>
+    );
+  }
+
   function jump({ spine_index, block_index, char_offset }: Anchor, persist = true) {
     const anchor = { spine_index, block_index, char_offset };
     pending.current = anchor;
@@ -1576,34 +1614,12 @@ export function BookReader({
                                   });
                                 }}
                               >
-                                <div
-                                  className="book-color-dots"
-                                  role="radiogroup"
-                                  aria-label={t('bookshelf.annotations')}
-                                >
-                                  {colors.map((color) => (
-                                    <button
-                                      type="button"
-                                      key={color}
-                                      className="book-color-dot"
-                                      data-color={color}
-                                      role="radio"
-                                      aria-checked={editingAnnColor === color}
-                                      aria-label={t(`bookshelf.colors.${color}`)}
-                                      title={t(`bookshelf.colors.${color}`)}
-                                      onClick={() => setEditingAnnColor(color)}
-                                    />
-                                  ))}
-                                  {customColorPicker(editingAnnColor, setEditingAnnColor)}
-                                </div>
-                                <textarea
-                                  aria-label={t('bookshelf.note')}
-                                  placeholder={t('bookshelf.notePlaceholder')}
-                                  rows={2}
-                                  maxLength={4096}
-                                  value={editingAnnNote}
-                                  onChange={(event) => setEditingAnnNote(event.target.value)}
-                                />
+                                {annotationFields(
+                                  editingAnnColor,
+                                  setEditingAnnColor,
+                                  editingAnnNote,
+                                  setEditingAnnNote,
+                                )}
                                 <div className="book-annotation-editor-actions">
                                   <button type="button" onClick={() => setEditingAnnId(null)}>
                                     {t('bookshelf.cancel')}
@@ -1732,35 +1748,7 @@ export function BookReader({
                   void annotate(draftColor, draftNote);
                 }}
               >
-                <div
-                  className="book-color-dots"
-                  role="radiogroup"
-                  aria-label={t('bookshelf.annotations')}
-                >
-                  {colors.map((color) => (
-                    <button
-                      type="button"
-                      key={color}
-                      className="book-color-dot"
-                      data-color={color}
-                      role="radio"
-                      aria-checked={draftColor === color}
-                      aria-label={t(`bookshelf.colors.${color}`)}
-                      title={t(`bookshelf.colors.${color}`)}
-                      onClick={() => setDraftColor(color)}
-                    />
-                  ))}
-                  {customColorPicker(draftColor, setDraftColor)}
-                </div>
-                <textarea
-                  aria-label={t('bookshelf.note')}
-                  placeholder={t('bookshelf.notePlaceholder')}
-                  rows={2}
-                  maxLength={4096}
-                  autoFocus
-                  value={draftNote}
-                  onChange={(event) => setDraftNote(event.target.value)}
-                />
+                {annotationFields(draftColor, setDraftColor, draftNote, setDraftNote, true)}
                 <div className="book-annotation-editor-actions">
                   <button
                     type="button"
@@ -1829,34 +1817,12 @@ export function BookReader({
                 );
               }}
             >
-              <div
-                className="book-color-dots"
-                role="radiogroup"
-                aria-label={t('bookshelf.annotations')}
-              >
-                {colors.map((color) => (
-                  <button
-                    type="button"
-                    key={color}
-                    className="book-color-dot"
-                    data-color={color}
-                    role="radio"
-                    aria-checked={editingAnnColor === color}
-                    aria-label={t(`bookshelf.colors.${color}`)}
-                    title={t(`bookshelf.colors.${color}`)}
-                    onClick={() => setEditingAnnColor(color)}
-                  />
-                ))}
-                {customColorPicker(editingAnnColor, setEditingAnnColor)}
-              </div>
-              <textarea
-                aria-label={t('bookshelf.note')}
-                placeholder={t('bookshelf.notePlaceholder')}
-                rows={2}
-                maxLength={4096}
-                value={editingAnnNote}
-                onChange={(event) => setEditingAnnNote(event.target.value)}
-              />
+              {annotationFields(
+                editingAnnColor,
+                setEditingAnnColor,
+                editingAnnNote,
+                setEditingAnnNote,
+              )}
               <div className="book-annotation-editor-actions">
                 <button
                   type="button"

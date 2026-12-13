@@ -38,9 +38,12 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def _conflict_error(conflicts: list[dict]) -> HTTPException:
+    unique: dict[tuple[str, str], dict] = {}
+    for item in conflicts:
+        unique.setdefault((item["object_id"], item["reason"]), item)
     return HTTPException(
         409,
-        detail={"code": "draft_revert_conflict", "conflicts": conflicts},
+        detail={"code": "draft_revert_conflict", "conflicts": list(unique.values())},
     )
 
 
@@ -624,14 +627,7 @@ def _revert_one_in_tx(
             connection, selections, library_id, snapshot["targets"], alias, conflicts
         )
         if conflicts:
-            seen: set[tuple[str, str]] = set()
-            deduped = []
-            for item in conflicts:
-                key = (item["object_id"], item["reason"])
-                if key not in seen:
-                    seen.add(key)
-                    deduped.append(item)
-            raise _conflict_error(deduped)
+            raise _conflict_error(conflicts)
         reverted = _restore_cover_targets(
             connection, snapshot["targets"], cover_versions, alias, bump_metadata=True
         )
@@ -693,14 +689,7 @@ def _revert_one_in_tx(
                     conflicts,
                 )
         if conflicts:
-            seen: set[tuple[str, str]] = set()
-            deduped = []
-            for item in conflicts:
-                key = (item["object_id"], item["reason"])
-                if key not in seen:
-                    seen.add(key)
-                    deduped.append(item)
-            raise _conflict_error(deduped)
+            raise _conflict_error(conflicts)
 
         editor = MetadataEditor(repo)
         origins = {}
@@ -777,14 +766,7 @@ def _revert_one_in_tx(
             elif physical is not None:
                 physical_by_track[item["track_id"]] = physical
         if conflicts:
-            seen_conflicts: set[tuple[str, str]] = set()
-            deduped_conflicts = []
-            for item in conflicts:
-                key = (item["object_id"], item["reason"])
-                if key not in seen_conflicts:
-                    seen_conflicts.add(key)
-                    deduped_conflicts.append(item)
-            raise _conflict_error(deduped_conflicts)
+            raise _conflict_error(conflicts)
         if file_changed:
             raise HTTPException(409, "lyrics_file_changed")
         for item in snapshot["items"]:

@@ -479,4 +479,15 @@ def test_music_default_flag_and_alias_are_rejected(tmp_path):
         )
 
     with pytest.raises(local_env.LocalEnvError, match="Unknown music library"):
-        local_env._resolve_music_ids(["default"], {"Music": "lib-1"})
+        local_env._resolve_library_ids("music", ["default"], {"Music": "lib-1"})
+
+
+@pytest.mark.parametrize("kind", ["music", "book"])
+def test_resolve_library_grants(kind):
+    resolve = local_env._resolve_library_ids
+    libraries = {"A": "1", "B": "2"}
+    assert resolve(kind, None, libraries) is None
+    assert resolve(kind, [], libraries) == []
+    assert resolve(kind, [" B ", "A", "B"], libraries) == ["2", "1"]
+    with pytest.raises(local_env.LocalEnvError, match=f"Unknown {kind} library"):
+        resolve(kind, ["missing"], libraries)

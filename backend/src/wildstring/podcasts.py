@@ -1945,13 +1945,6 @@ class PodcastManager:
                     except OSError:
                         continue
 
-        def human_size(n: int) -> str:
-            for unit in ["B", "KB", "MB", "GB", "TB"]:
-                if n < 1024.0:
-                    return f"{n:.1f} {unit}"
-                n /= 1024.0
-            return f"{n:.1f} PB"
-
         return {
             "podcast_id": podcast_id,
             "podcast_title": podcast_title,
@@ -1960,7 +1953,7 @@ class PodcastManager:
             "total_episodes": ep_rows["total"] or 0,
             "downloaded_episodes": ep_rows["downloaded"] or 0,
             "disk_usage_bytes": total_bytes,
-            "disk_usage_human": human_size(total_bytes),
+            "disk_usage_human": format_bytes_human(total_bytes),
         }
 
     def clean_downloaded_files(self, podcast_id: str) -> dict[str, Any]:

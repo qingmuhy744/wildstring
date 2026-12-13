@@ -191,6 +191,13 @@ def _parse_lyric_bundle_bytes(data: bytes) -> dict | None:
     return result
 
 
+def find_track_entry(tracks: list, media_hash: str) -> dict | None:
+    for item in tracks:
+        if isinstance(item, dict) and item.get("sha256") == media_hash:
+            return item
+    return None
+
+
 def read_music_sidecar_lyrics(
     database,
     root: Path,
@@ -210,14 +217,7 @@ def read_music_sidecar_lyrics(
         )
     except OSError:
         return None
-    entry = next(
-        (
-            item
-            for item in manifest["tracks"]
-            if isinstance(item, dict) and item.get("sha256") == media_hash
-        ),
-        None,
-    )
+    entry = find_track_entry(manifest["tracks"], media_hash)
     if entry is None:
         return None
     bundle_rel = Path("lyrics") / f"{media_hash}.json"

@@ -83,6 +83,7 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     "import-folder-dialog": ["import-folder.spec.ts"],
     "folder-picker": ["music-libraries.spec.ts", "bookshelf.spec.ts"],
     "user-library-access": ["music-libraries.spec.ts"],
+    "single-track-sources": ["source-selection.spec.ts"],
     "metadata-editor": [
         "management.spec.ts",
         "metadata-refresh.spec.ts",

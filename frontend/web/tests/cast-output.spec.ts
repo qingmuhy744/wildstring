@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
-import { expect, type Page, type Route } from '@playwright/test';
+import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import type {
   CastCommandPayload,
   CastDevice,
@@ -1805,6 +1805,39 @@ for (const queued of [false, true]) {
 test.describe('播客投放书签', () => {
   test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', '需要隔离播客夹具');
 
+  async function resetLocalEpisode(page: Page, episodeId: string) {
+    const path = `/api/v1/podcasts/episodes/${episodeId}/progress`;
+    const existing = await (await page.request.get(path)).json();
+    const response = await page.request.put(path, {
+      headers: { 'X-Wildstring-Client': 'web' },
+      data: {
+        session_id: crypto.randomUUID(),
+        device_id: 'cast-test-reset',
+        base_version: existing.version,
+        sequence: 1,
+        position_seconds: 0,
+        duration_seconds: 1800,
+        event: 'stop',
+        intent: 'restart',
+      },
+    });
+    expect(response.ok()).toBe(true);
+  }
+
+  // A late local write would overwrite the simulated bookmark from the other device.
+  async function pauseLocalEpisode(page: Page, compact: Locator, episodeId = 'radio-6') {
+    const progress = () =>
+      page.evaluate((id) => {
+        const key = Object.keys(localStorage).find(
+          (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':' + id),
+        );
+        return key ? JSON.parse(localStorage.getItem(key)!) : null;
+      }, episodeId);
+    await expect.poll(progress).toMatchObject({ permission_pending: false });
+    await compact.getByRole('button', { name: '暂停', exact: true }).click();
+    await expect.poll(progress).toMatchObject({ event: 'pause', dirty: false });
+  }
+
   async function setup(page: Page, size = 2) {
     const fixture = await openCastFixture(page);
     const { trigger, speaker, compact, state } = fixture;
@@ -1839,6 +1872,8 @@ test.describe('播客投放书签', () => {
       });
     }
     await login(page);
+    // A previous test may have left only a few seconds on the short fixture clip.
+    await resetLocalEpisode(page, 'radio-6');
     await podcastCatalog(page);
     if (size)
       await page.getByRole('button', { name: '▶ 播放待播 (' + size + ')', exact: true }).click();
@@ -1847,7 +1882,8 @@ test.describe('播客投放书签', () => {
       await page.locator('.episode-play-btn').first().click();
     }
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
+    await pauseLocalEpisode(page, compact);
+
     const bookmark = (id: string, position: number) => ({
       episode_id: id,
       version: 12,
@@ -2503,18 +2539,7 @@ test.describe('播客投放书签', () => {
     await podcastCatalog(page);
     await page.getByRole('button', { name: '▶ 播放待播 (1)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const key = Object.keys(localStorage).find(
-            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-5'),
-          );
-          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
-          return rec?.event === 'pause' && rec.dirty === false;
-        }),
-      )
-      .toBe(true);
+    await pauseLocalEpisode(page, compact, 'radio-5');
 
     await section(page, '全部歌曲');
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲' }).click();
@@ -2997,38 +3022,12 @@ test.describe('播客投放书签', () => {
     });
 
     await login(page);
-    const existing = await (
-      await page.request.get('/api/v1/podcasts/episodes/radio-6/progress')
-    ).json();
-    await page.request.put('/api/v1/podcasts/episodes/radio-6/progress', {
-      headers: { 'X-Wildstring-Client': 'web' },
-      data: {
-        session_id: crypto.randomUUID(),
-        device_id: 'p104-reset',
-        base_version: existing.version,
-        sequence: 1,
-        position_seconds: 0,
-        duration_seconds: 1800,
-        event: 'stop',
-        intent: 'restart',
-      },
-    });
+    await resetLocalEpisode(page, 'radio-6');
     await podcastCatalog(page);
     await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
     await page.locator('.episode-play-btn').first().click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const key = Object.keys(localStorage).find(
-            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
-          );
-          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
-          return rec?.event === 'pause' && rec.dirty === false;
-        }),
-      )
-      .toBe(true);
+    await pauseLocalEpisode(page, compact);
     expect((await audio(page)).time).toBeLessThan(2);
 
     const remote = new Map([
@@ -3144,37 +3143,11 @@ test.describe('播客投放书签', () => {
     });
 
     await login(page);
-    const existing = await (
-      await page.request.get('/api/v1/podcasts/episodes/radio-5/progress')
-    ).json();
-    await page.request.put('/api/v1/podcasts/episodes/radio-5/progress', {
-      headers: { 'X-Wildstring-Client': 'web' },
-      data: {
-        session_id: crypto.randomUUID(),
-        device_id: 'p201-reset',
-        base_version: existing.version,
-        sequence: 1,
-        position_seconds: 0,
-        duration_seconds: 1800,
-        event: 'stop',
-        intent: 'restart',
-      },
-    });
+    await resetLocalEpisode(page, 'radio-5');
     await podcastCatalog(page);
     await page.getByRole('button', { name: '▶ 播放待播 (1)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const key = Object.keys(localStorage).find(
-            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-5'),
-          );
-          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
-          return rec?.event === 'pause' && rec.dirty === false;
-        }),
-      )
-      .toBe(true);
+    await pauseLocalEpisode(page, compact, 'radio-5');
 
     await section(page, '全部歌曲');
     await page.getByRole('button', { name: '歌曲操作 晴天测试曲' }).click();
@@ -3298,38 +3271,12 @@ test.describe('播客投放书签', () => {
     });
 
     await login(page);
-    const existing = await (
-      await page.request.get('/api/v1/podcasts/episodes/radio-6/progress')
-    ).json();
-    await page.request.put('/api/v1/podcasts/episodes/radio-6/progress', {
-      headers: { 'X-Wildstring-Client': 'web' },
-      data: {
-        session_id: crypto.randomUUID(),
-        device_id: 'p202-reset',
-        base_version: existing.version,
-        sequence: 1,
-        position_seconds: 0,
-        duration_seconds: 1800,
-        event: 'stop',
-        intent: 'restart',
-      },
-    });
+    await resetLocalEpisode(page, 'radio-6');
     await podcastCatalog(page);
     await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
     await page.locator('.episode-play-btn').first().click();
     await expect.poll(async () => (await audio(page)).paused).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const key = Object.keys(localStorage).find(
-            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
-          );
-          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
-          return rec?.event === 'pause' && rec.dirty === false;
-        }),
-      )
-      .toBe(true);
+    await pauseLocalEpisode(page, compact);
 
     const remote = new Map([
       [
@@ -3720,7 +3667,7 @@ test.describe('播客投放书签', () => {
         .getByRole('button', { name: `▶ 播放待播 (${initialIds.length})`, exact: true })
         .click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-      await compact.getByRole('button', { name: '暂停', exact: true }).click();
+      await pauseLocalEpisode(page, compact);
 
       const bookmark = (id: string, position: number) => ({
         episode_id: id,
@@ -4107,7 +4054,7 @@ test.describe('播客投放书签', () => {
       await podcastCatalog(page);
       await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-      await compact.getByRole('button', { name: '暂停', exact: true }).click();
+      await pauseLocalEpisode(page, compact);
 
       const bookmark = (id: string, position: number, completed = false) => ({
         episode_id: id,
@@ -4230,7 +4177,7 @@ test.describe('播客投放书签', () => {
     await podcastCatalog(page);
     await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
+    await pauseLocalEpisode(page, compact);
 
     const bookmark = (id: string, position: number) => ({
       episode_id: id,
@@ -4381,7 +4328,7 @@ test.describe('播客投放书签', () => {
     await podcastCatalog(page);
     await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
+    await pauseLocalEpisode(page, compact);
 
     const bookmark = (id: string, position: number) => ({
       episode_id: id,
@@ -4946,7 +4893,7 @@ test.describe('播客投放书签', () => {
     await podcastCatalog(page);
     await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
+    await pauseLocalEpisode(page, compact);
 
     const bookmark = (id: string, position: number) => ({
       episode_id: id,
@@ -5094,7 +5041,7 @@ test.describe('播客投放书签', () => {
       await podcastCatalog(page);
       await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-      await compact.getByRole('button', { name: '暂停', exact: true }).click();
+      await pauseLocalEpisode(page, compact);
 
       const bookmark = (id: string, position: number) => ({
         episode_id: id,
@@ -5308,18 +5255,7 @@ test.describe('播客投放书签', () => {
       await podcastCatalog(page);
       await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
       await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-      await compact.getByRole('button', { name: '暂停', exact: true }).click();
-      await expect
-        .poll(() =>
-          page.evaluate(() => {
-            const key = Object.keys(localStorage).find(
-              (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
-            );
-            const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
-            return !!rec && !rec.permission_pending && !rec.dirty;
-          }),
-        )
-        .toBe(true);
+      await pauseLocalEpisode(page, compact);
 
       const bookmark = (id: string, position: number) => ({
         episode_id: id,
@@ -5875,18 +5811,7 @@ test.describe('播客投放书签', () => {
     await podcastCatalog(page);
     await page.getByRole('button', { name: '▶ 播放待播 (3)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const key = Object.keys(localStorage).find(
-            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
-          );
-          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
-          return !!rec && !rec.permission_pending && !rec.dirty;
-        }),
-      )
-      .toBe(true);
+    await pauseLocalEpisode(page, compact);
 
     const bookmark = (id: string, position: number) => ({
       episode_id: id,
@@ -6057,18 +5982,7 @@ test.describe('播客投放书签', () => {
     await podcastCatalog(page);
     await page.getByRole('button', { name: '▶ 播放待播 (4)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const key = Object.keys(localStorage).find(
-            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
-          );
-          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
-          return !!rec && !rec.permission_pending && !rec.dirty;
-        }),
-      )
-      .toBe(true);
+    await pauseLocalEpisode(page, compact);
 
     const bookmark = (id: string, position: number, completed = false) => ({
       episode_id: id,
@@ -6255,18 +6169,7 @@ test.describe('播客投放书签', () => {
     await podcastCatalog(page);
     await page.getByRole('button', { name: '▶ 播放待播 (4)', exact: true }).click();
     await expect.poll(async () => (await audio(page)).paused, { timeout: 30000 }).toBe(false);
-    await compact.getByRole('button', { name: '暂停', exact: true }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const key = Object.keys(localStorage).find(
-            (k) => k.startsWith('wildstring:podcast-progress:') && k.endsWith(':radio-6'),
-          );
-          const rec = key ? JSON.parse(localStorage.getItem(key)!) : null;
-          return !!rec && !rec.permission_pending && !rec.dirty;
-        }),
-      )
-      .toBe(true);
+    await pauseLocalEpisode(page, compact);
 
     const bookmark = (id: string, position: number, completed = false) => ({
       episode_id: id,

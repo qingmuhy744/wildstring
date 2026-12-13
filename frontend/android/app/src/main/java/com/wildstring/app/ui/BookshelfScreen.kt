@@ -79,6 +79,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -618,67 +619,23 @@ internal fun BookshelfScreen(
                         }
                     }
 
-                    var fmtMenu by remember { mutableStateOf(false) }
-                    val fmtLabel = when (formatFilter) {
-                        "ebook" -> stringResource(R.string.books_ebook)
-                        "audiobook" -> stringResource(R.string.books_audiobook)
-                        else -> stringResource(R.string.books_all_formats)
-                    }
-                    Box {
-                        ShelfFilter(
-                            label = fmtLabel,
-                            selected = formatFilter != "all",
-                            onClick = { fmtMenu = true },
-                            trailingIcon = Icons.Default.ArrowDropDown,
-                        )
-                        DropdownMenu(fmtMenu, { fmtMenu = false }) {
-                            listOf(
-                                "all" to R.string.books_all_formats,
-                                "ebook" to R.string.books_ebook,
-                                "audiobook" to R.string.books_audiobook,
-                            ).forEach { (key, res) ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(res)) },
-                                    trailingIcon = if (formatFilter == key) {
-                                        { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                                    } else null,
-                                    onClick = { fmtMenu = false; formatFilter = key },
-                                )
-                            }
-                        }
-                    }
-
-                    var stMenu by remember { mutableStateOf(false) }
-                    val stLabel = when (statusFilter) {
-                        "in_progress" -> stringResource(R.string.books_status_in_progress)
-                        "unread" -> stringResource(R.string.books_status_unread)
-                        "finished" -> stringResource(R.string.books_status_finished)
-                        else -> stringResource(R.string.books_all_statuses)
-                    }
-                    Box {
-                        ShelfFilter(
-                            label = stLabel,
-                            selected = statusFilter != "all",
-                            onClick = { stMenu = true },
-                            trailingIcon = Icons.Default.ArrowDropDown,
-                        )
-                        DropdownMenu(stMenu, { stMenu = false }) {
-                            listOf(
-                                "all" to R.string.books_all_statuses,
-                                "in_progress" to R.string.books_status_in_progress,
-                                "unread" to R.string.books_status_unread,
-                                "finished" to R.string.books_status_finished,
-                            ).forEach { (key, res) ->
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(res)) },
-                                    trailingIcon = if (statusFilter == key) {
-                                        { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
-                                    } else null,
-                                    onClick = { stMenu = false; statusFilter = key },
-                                )
-                            }
-                        }
-                    }
+                    StaticShelfFilter(
+                        formatFilter,
+                        listOf(
+                            "all" to R.string.books_all_formats,
+                            "ebook" to R.string.books_ebook,
+                            "audiobook" to R.string.books_audiobook,
+                        ),
+                    ) { formatFilter = it }
+                    StaticShelfFilter(
+                        statusFilter,
+                        listOf(
+                            "all" to R.string.books_all_statuses,
+                            "in_progress" to R.string.books_status_in_progress,
+                            "unread" to R.string.books_status_unread,
+                            "finished" to R.string.books_status_finished,
+                        ),
+                    ) { statusFilter = it }
 
                     if (seriesOptions.isNotEmpty()) {
                         var seriesMenu by remember { mutableStateOf(false) }
@@ -936,6 +893,32 @@ internal fun BookshelfScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StaticShelfFilter(value: String, choices: List<Pair<String, Int>>, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val current = choices.firstOrNull { it.first == value } ?: choices.first()
+    Box {
+        BookChoicePill(
+            label = stringResource(current.second),
+            selected = current.first != "all",
+            onClick = { expanded = true },
+            modifier = Modifier.widthIn(max = 200.dp).semantics { role = Role.Button },
+            trailingIcon = Icons.Default.ArrowDropDown,
+        )
+        DropdownMenu(expanded, { expanded = false }) {
+            choices.forEach { (key, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    trailingIcon = if (current.first == key) {
+                        { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
+                    } else null,
+                    onClick = { expanded = false; onSelect(key) },
+                )
             }
         }
     }

@@ -137,6 +137,29 @@ export async function sendCastCommand(
   });
 }
 
+function withOptimisticAudio(
+  snapshot: CastSnapshot,
+  device: CastDevice,
+  change: { volume: number } | { muted: boolean },
+): CastSnapshot {
+  const current = snapshot.states[device.target_id] ?? {
+    node_id: device.node_id,
+    device_id: device.id,
+    target_id: device.target_id,
+    state: 'stopped',
+    track_id: null,
+    position_ms: 0,
+    duration_ms: null,
+    volume: 25,
+    muted: false,
+    error: null,
+  };
+  return {
+    ...snapshot,
+    states: { ...snapshot.states, [device.target_id]: { ...current, ...change } },
+  };
+}
+
 function availableDevice(snapshot: CastSnapshot, targetId: string | null) {
   const device = snapshot.devices.find((item) => item.target_id === targetId);
   return device && snapshot.nodes.some((node) => node.id === device.node_id && node.online)
@@ -1811,29 +1834,7 @@ export function useCast(userId: string, player: Player) {
     async (volumePct: number) => {
       if (!activeDevice) return;
       const clamped = Math.max(0, Math.min(100, Math.round(volumePct)));
-      setSnapshot((prev) => {
-        const existing = prev.states[activeDevice.target_id];
-        return {
-          ...prev,
-          states: {
-            ...prev.states,
-            [activeDevice.target_id]: existing
-              ? { ...existing, volume: clamped }
-              : {
-                  node_id: activeDevice.node_id,
-                  device_id: activeDevice.id,
-                  target_id: activeDevice.target_id,
-                  state: 'stopped',
-                  track_id: null,
-                  position_ms: 0,
-                  duration_ms: null,
-                  volume: clamped,
-                  muted: false,
-                  error: null,
-                },
-          },
-        };
-      });
+      setSnapshot((prev) => withOptimisticAudio(prev, activeDevice, { volume: clamped }));
       await dispatchFor({
         node_id: activeDevice.node_id,
         device_id: activeDevice.id,
@@ -1847,29 +1848,7 @@ export function useCast(userId: string, player: Player) {
   const setRemoteMute = useCallback(
     async (muted: boolean) => {
       if (!activeDevice) return;
-      setSnapshot((prev) => {
-        const existing = prev.states[activeDevice.target_id];
-        return {
-          ...prev,
-          states: {
-            ...prev.states,
-            [activeDevice.target_id]: existing
-              ? { ...existing, muted }
-              : {
-                  node_id: activeDevice.node_id,
-                  device_id: activeDevice.id,
-                  target_id: activeDevice.target_id,
-                  state: 'stopped',
-                  track_id: null,
-                  position_ms: 0,
-                  duration_ms: null,
-                  volume: 25,
-                  muted,
-                  error: null,
-                },
-          },
-        };
-      });
+      setSnapshot((prev) => withOptimisticAudio(prev, activeDevice, { muted }));
       await dispatchFor({
         node_id: activeDevice.node_id,
         device_id: activeDevice.id,
