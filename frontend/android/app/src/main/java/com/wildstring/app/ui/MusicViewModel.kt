@@ -1129,13 +1129,15 @@ class MusicViewModel @Inject constructor(
         }
     }
     fun dismissHandoff() { mutable.value.handoff?.let { sharing.pauseOffered(it); sharing.seen(it.version) }; mutable.update { it.copy(handoff = null) } }
-    suspend fun acceptHandoff() {
-        val offer = mutable.value.handoff ?: return
+    suspend fun acceptHandoff(): Unit = withContext(Dispatchers.Main.immediate) {
+        val offer = mutable.value.handoff ?: return@withContext
         val owner = repository.session.cacheScope(); requireOwner(owner)
+        val epoch = sharedHandoffEpoch
         val saved = repository.api().sharedPlayback(RequestOwner(owner)); requireOwner(owner)
         if (!saved.isRecentPausedHandoff() || offer.pauseEvent() != saved.pauseEvent()) {
-            mutable.update { it.copy(handoff = null) }; return
+            mutable.update { it.copy(handoff = null) }; return@withContext
         }
+        check(epoch == sharedHandoffEpoch && controller?.playWhenReady != true) { AppLanguage.string(R.string.vm_local_playback_changed) }
         mutable.update { it.copy(handoff = saved) }
         resumeShared(saved, requirePausedHandoff = true)
         mutable.update { it.copy(handoff = null) }

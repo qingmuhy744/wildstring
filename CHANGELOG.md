@@ -22,7 +22,7 @@
 
 - **小爱／DLNA 恢复、AirPlay 2 容错与投放并发竞态闭环** · DLNA 发现新增 `upnp:rootdevice` 与 `ssdp:all` 探针、按服务类型前缀兼容版本并优先局域网接口避开 VPN 网卡，起播读回真实音量与静音状态；针对小爱 S12 等设备暂停后上报 `STOPPED`／`NO_MEDIA_PRESENT` 保留租约与非零位置，恢复或 `Play` 超时／失败时快速重装当前流并定位；观测到回拖时重置结尾水位线避免误判自然结束，播客或混排边界自然结束上报 `stop_reason="ended"` 经进度确认后再显式切集。服务端 Cast Hub 按设备串行化命令并丢弃已停止的待发 `play_queue`，AirPlay 2 在持续 RTP 发送失败时及时报错；Web、Android 与直连 DLNA 补齐在途切歌、定位、停止、删队、重排、旧服务端 `404` 兼容与并发抢占竞态修复。
 - **电子书选词高亮与每日推荐刷新体验** · 修复并加固 Android 电子书阅读器长按选词、句柄拖拽与高亮批注保留；Web 与 Android 清理每日推荐生成并发 `409 recommendation_generation_in_progress` 冲突提示（Web 改用可消除 Toast 并在载入后自动关闭，Android 将日推状态提升至 ViewModel 跨页面保活并恢复下拉刷新）；修复 Web 窄侧栏底部按钮文字异常换行。
-- **Android 队列编辑代次、Cover 动效与登录竞态修复** · 从 `MusicViewModel.localPlaybackEpoch` 移除 `+ cast.queueEditRevision` 并拆出独立的 `sharedHandoffEpoch` 供跨设备接续 `checkSharedPlayback()`／`resumeShared()` 校验，既避免 `addToQueue()` 结束触发 `cast.onQueueEdited()` 误使并发 `playCollection()` 失效，也防止在途入队完成时被自动或手动接续覆盖；为 Cover AGSL 仪器测试补充系统动画缩放控制与 `0.0` 减动效停帧校验，并在多处仪器测试等待 `vm.connect()` 返回的 `Job` 完成以消除会话竞态。
+- **Android 队列编辑代次、Cover 动效与登录竞态修复** · 从 `MusicViewModel.localPlaybackEpoch` 移除 `+ cast.queueEditRevision` 并拆出独立的 `sharedHandoffEpoch` 供跨设备接续 `checkSharedPlayback()`、`acceptHandoff()` 与 `resumeShared()` 校验，既避免 `addToQueue()` 结束触发 `cast.onQueueEdited()` 误使并发 `playCollection()` 失效，也防止在途入队完成时被自动或手动接续覆盖；为 Cover AGSL 仪器测试补充系统动画缩放控制与 `0.0` 减动效停帧校验，并在多处仪器测试等待 `vm.connect()` 返回的 `Job` 完成以消除会话竞态。
 
 ## [0.9.0-alpha.14]
 

@@ -83,6 +83,7 @@ class MobileCompletionTest {
         val releasePlaylistDetails = CountDownLatch(1)
         var snapshot = """{"version":0,"device_id":"","track_ids":[],"index":0,"position_ms":0,"mode":"sequential","updated_at":null,"playback_state":"unknown","paused_at":null,"handoff_supported":true,"handoff_eligible":false}"""
         @Volatile var resumeAfterSnapshot: String? = null
+        val latchTimedOut = AtomicBoolean(false)
         @Volatile var playbackStateRequested: CountDownLatch? = null
         @Volatile var releasePlaybackStateGet: CountDownLatch? = null
         fun holdNextPlaybackStateGet(): Pair<CountDownLatch, CountDownLatch> {
@@ -147,7 +148,7 @@ class MobileCompletionTest {
                                 playbackStateRequested = null
                                 releasePlaybackStateGet = null
                                 requested.countDown()
-                                release.await(8, TimeUnit.SECONDS)
+                                if (!release.await(8, TimeUnit.SECONDS)) latchTimedOut.set(true)
                             }
                         }
                         val response = json(snapshot)
@@ -238,7 +239,7 @@ class MobileCompletionTest {
                             trackRequested = null
                             releaseTrackGet = null
                             requested.countDown()
-                            release.await(8, TimeUnit.SECONDS)
+                            if (!release.await(8, TimeUnit.SECONDS)) latchTimedOut.set(true)
                         }
                         return json(track(path.substringAfterLast('-').toInt()))
                     }
@@ -894,11 +895,13 @@ class MobileCompletionTest {
             val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val holderThreads = mutableListOf<Thread>()
             val downloadReleases = mutableListOf<CountDownLatch>()
+            val downloadsHoldTimedOut = AtomicBoolean(false)
             var activeGetRelease: CountDownLatch? = null
             try {
                 val first = gson.fromJson(fixture.track(0), Track::class.java)
                 val second = gson.fromJson(fixture.track(2), Track::class.java)
                 val third = gson.fromJson(fixture.track(3), Track::class.java)
+                val fourth = gson.fromJson(fixture.track(4), Track::class.java)
                 compose.runOnIdle {
                     vm.observeProgress(false)
                     vm.play(listOf(first), autoplay = false)
@@ -919,7 +922,7 @@ class MobileCompletionTest {
                 val holder1 = Thread {
                     synchronized(vm.repository.downloads) {
                         locked1.countDown()
-                        releaseDownloads1.await(8, TimeUnit.SECONDS)
+                        if (!releaseDownloads1.await(8, TimeUnit.SECONDS)) downloadsHoldTimedOut.set(true)
                     }
                 }.also { holderThreads += it }
                 holder1.start()
@@ -948,7 +951,7 @@ class MobileCompletionTest {
                 val holder2 = Thread {
                     synchronized(vm.repository.downloads) {
                         locked2.countDown()
-                        releaseDownloads2.await(8, TimeUnit.SECONDS)
+                        if (!releaseDownloads2.await(8, TimeUnit.SECONDS)) downloadsHoldTimedOut.set(true)
                     }
                 }.also { holderThreads += it }
                 holder2.start()
@@ -975,6 +978,45 @@ class MobileCompletionTest {
                     compose.runOnIdle { vm.state.value.queue.map { it.trackId } },
                 )
                 assertEquals("completion-0", compose.runOnIdle { vm.state.value.current?.id })
+
+                // Case 3: acceptHandoff() captures sharedHandoffEpoch before its initial sharedPlayback() request, so an in-flight enqueue completing before resumeShared() must abort manual handoff.
+                compose.runOnIdle { vm.syncMode("ask") }
+                fixture.snapshot = remotePause(51, at = recentAt(2), ids = listOf("completion-1"), index = 0, position = 2500)
+                runBlocking { withContext(Dispatchers.Main) { vm.checkSharedPlayback() } }
+                compose.waitUntil(5_000) { compose.runOnIdle { vm.state.value.handoff?.version == 51 } }
+                val locked3 = CountDownLatch(1)
+                val releaseDownloads3 = CountDownLatch(1).also { downloadReleases += it }
+                val holder3 = Thread {
+                    synchronized(vm.repository.downloads) {
+                        locked3.countDown()
+                        if (!releaseDownloads3.await(8, TimeUnit.SECONDS)) downloadsHoldTimedOut.set(true)
+                    }
+                }.also { holderThreads += it }
+                holder3.start()
+                assertTrue(locked3.await(5, TimeUnit.SECONDS))
+                val added3 = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+                compose.runOnIdle { vm.addToQueue(fourth) { added3.set(it) } }
+                val (requested3, releaseGet3) = fixture.holdNextPlaybackStateGet()
+                activeGetRelease = releaseGet3
+                val acceptFailure = testScope.async(Dispatchers.Main) {
+                    runCatching { vm.acceptHandoff() }.exceptionOrNull()
+                }
+                assertTrue(requested3.await(5, TimeUnit.SECONDS))
+                releaseDownloads3.countDown()
+                holder3.join(5_000)
+                compose.waitUntil(10_000) { compose.runOnIdle { added3.get() == true } }
+                releaseGet3.countDown()
+                val failure3 = runBlocking { withTimeout(10_000) { acceptFailure.await() } }
+                assertTrue("Expected IllegalStateException, got $failure3", failure3 is IllegalStateException)
+                assertTrue(failure3!!.message.orEmpty().contains(uiString(R.string.vm_local_playback_changed)))
+                compose.waitForIdle()
+                assertEquals(
+                    listOf("completion-0", "completion-2", "completion-3", "completion-4"),
+                    compose.runOnIdle { vm.state.value.queue.map { it.trackId } },
+                )
+                assertEquals("completion-0", compose.runOnIdle { vm.state.value.current?.id })
+                assertFalse("downloads hold latch timed out", downloadsHoldTimedOut.get())
+                assertFalse("MockWebServer hold latch timed out", fixture.latchTimedOut.get())
             } finally {
                 activeGetRelease?.countDown()
                 downloadReleases.forEach { it.countDown() }
