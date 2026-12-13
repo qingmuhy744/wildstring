@@ -305,10 +305,15 @@ private fun CastUiState.withActivePlayback(
         activeState?.trackId != playback.trackId ||
             (playback.queueIndex != null && activeState.queueIndex != null && activeState.queueIndex != playback.queueIndex)
         )
-    val explicitZero = (explicitSeekMs == 0L || (confirmedZeroTrackId != null && confirmedZeroTrackId == playback?.trackId)) &&
-        playback?.trackId == activeState?.trackId
-    val clearExplicitZero = playback?.trackId == null ||
-        playback.trackId != activeState?.trackId ||
+    val playbackTrackId = playback?.trackId
+    val sameZeroTrack = playbackTrackId != null && (
+        playbackTrackId == activeState?.trackId ||
+            (activeState?.trackId == null && confirmedZeroTrackId == playbackTrackId)
+        )
+    val explicitZero = sameZeroTrack &&
+        (explicitSeekMs == 0L || confirmedZeroTrackId == playbackTrackId)
+    val clearExplicitZero = playback == null ||
+        !sameZeroTrack ||
         playback.state == "stopped" ||
         playback.state == "error" ||
         (explicitSeekMs == 0L && playback.positionMs > 0L)
@@ -2035,11 +2040,16 @@ class CastCoordinator(
                     val latest = mutable.value
                     val latestState = latest.activeState
                     val activeTrack = latest.activeQueue?.let { it.tracks.getOrNull(it.index) }
-                    val matchesExpected = (expectedTrackId == null ||
-                        (latestState?.trackId == expectedTrackId && (activeTrack == null || activeTrack.id == expectedTrackId))) &&
-                        (expectedSessionId == null || latest.podcastSessionId == expectedSessionId)
+                    val latestTrackId = latestState?.trackId ?: activeTrack?.id ?: latest.recoveryState?.trackId
+                    val matchesExpected = (expectedTrackId == null || (
+                        (latestState?.trackId == null || latestState.trackId == expectedTrackId) &&
+                            (activeTrack == null || activeTrack.id == expectedTrackId) &&
+                            latestTrackId == expectedTrackId
+                        )) && (expectedSessionId == null || latest.podcastSessionId == expectedSessionId)
                     if (!matchesExpected) return@withLock
-                    val sameEpisode = latestState?.trackId != null && (expectedTrackId == null || latestState.trackId == expectedTrackId)
+                    val sameEpisode = latestState?.trackId != null &&
+                        (expectedTrackId == null || latestState.trackId == expectedTrackId)
+                    val confirmedTrackId = latestTrackId
                     val episodeId = podcastEpisodeId(latestState?.trackId) ?: activeTrack?.podcastEpisodeId
                     if (sameEpisode && latestState.state == "paused" && episodeId != null) {
                         pausedSeekMs = clamped
@@ -2060,11 +2070,25 @@ class CastCoordinator(
                             )
                         }
                     } else {
+                        if (target is ActiveCastTarget.Bridge && confirmedTrackId != null) {
+                            synchronized(stopLock) {
+                                val existing = latestTargetStates[target.targetKey]
+                                if (existing != null && existing.awaitingConfirmation && existing.state.trackId == confirmedTrackId) {
+                                    latestTargetStates[target.targetKey] = existing.copy(
+                                        revision = ++stateRevision,
+                                        state = existing.state.copy(positionMs = clamped),
+                                    )
+                                }
+                            }
+                        }
                         finishBusy(busyToken) { cur ->
                             if (cur.activeTarget?.targetKey != target.targetKey) cur
                             else cur.copy(
+                                recoveryState = if (confirmedTrackId != null && cur.recoveryState?.trackId == confirmedTrackId) {
+                                    cur.recoveryState.copy(positionMs = clamped)
+                                } else cur.recoveryState,
                                 explicitSeekMs = clamped,
-                                confirmedZeroTrackId = if (clamped == 0L && sameEpisode) latestState.trackId else null,
+                                confirmedZeroTrackId = if (clamped == 0L && confirmedTrackId != null) confirmedTrackId else null,
                                 explicitStop = false,
                                 stopPending = false,
                             )
