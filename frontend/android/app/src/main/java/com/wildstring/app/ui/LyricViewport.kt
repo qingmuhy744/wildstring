@@ -18,9 +18,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -45,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Constraints
+import com.wildstring.app.data.LyricLine
 import com.wildstring.app.data.LyricSize
 import com.wildstring.app.data.Lyrics
 import com.wildstring.app.data.formatTime
@@ -53,6 +56,26 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal fun activeLyricIndex(lyrics: Lyrics, positionMs: Long): Int =
+    if (lyrics.kind == "synced") lyrics.lines.indexOfLast { (it.timeMs ?: Long.MAX_VALUE) <= positionMs } else -1
+
+internal fun nextLyricUpdateDelayMs(lyrics: Lyrics, positionMs: Long, wordSweepAllowed: Boolean): Long? {
+    if (lyrics.kind != "synced" || lyrics.lines.isEmpty()) return null
+    val activeIndex = activeLyricIndex(lyrics, positionMs)
+    val activeWords = lyrics.lines.getOrNull(activeIndex)?.words?.takeIf { it.isNotEmpty() }
+    val nextLineStart = lyrics.lines.mapNotNull { it.timeMs }.filter { it > positionMs }.minOrNull()
+    if (wordSweepAllowed && activeWords != null) {
+        val sweepStart = activeWords.minOf { it.startMs }
+        val sweepEnd = activeWords.maxOf { it.endMs }
+        if (positionMs in sweepStart until sweepEnd) return 16L
+        if (positionMs < sweepStart) {
+            val nextTarget = if (nextLineStart != null) minOf(sweepStart, nextLineStart) else sweepStart
+            return (nextTarget - positionMs).coerceAtLeast(16L)
+        }
+    }
+    return nextLineStart?.let { (it - positionMs).coerceAtLeast(16L) }
+}
 
 /**
  * Browsing only moves the viewport. The explicit preview button is the only seek action.
@@ -76,26 +99,34 @@ import kotlin.math.roundToInt
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val smoothPosition = remember(lyrics) { mutableLongStateOf(position) }
+    val smoothBase = remember(lyrics) { mutableLongStateOf(position) }
     val clock by rememberUpdatedState(playbackClock)
-    LaunchedEffect(lyrics, playing, position) {
-        if (!playing) {
-            smoothPosition.longValue = position
-            return@LaunchedEffect
-        }
+    val wordSweepAllowed = playbackMotionAllowed()
+    LaunchedEffect(lyrics, playing, position, wordSweepAllowed) {
+        smoothBase.longValue = position
         smoothPosition.longValue = position
+        if (!playing || lyrics.kind != "synced" || lines.isEmpty()) return@LaunchedEffect
         val anchor = clock()
         while (isActive) {
-            smoothPosition.longValue = position + (clock() - anchor).coerceAtLeast(0)
-            delay(16)
+            val current = position + (clock() - anchor).coerceAtLeast(0L)
+            if (smoothPosition.longValue != current) smoothPosition.longValue = current
+            val waitMs = nextLyricUpdateDelayMs(lyrics, current, wordSweepAllowed) ?: break
+            delay(waitMs)
+            val after = position + (clock() - anchor).coerceAtLeast(0L)
+            if (after <= current) break
         }
     }
-    val renderPosition = if (playing) smoothPosition.longValue else position
     val scale = lyricSize.scale
     val mainStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = (22 * scale).sp, lineHeight = (34 * scale).sp,
         fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
     val secondaryStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = (15 * scale).sp, lineHeight = (23 * scale).sp,
         textAlign = TextAlign.Center)
-    val active = if (lyrics.kind == "synced") lines.indexOfLast { (it.timeMs ?: Long.MAX_VALUE) <= renderPosition } else -1
+    val active by remember(lyrics, playing, position) {
+        derivedStateOf {
+            val current = if (playing && smoothBase.longValue == position) smoothPosition.longValue else position
+            activeLyricIndex(lyrics, current)
+        }
+    }
     val toggleVisualsLabel = stringResource(R.string.lyric_vp_toggle_lyrics_animation)
     val viewArtworkLabel = stringResource(R.string.lyric_vp_view_artwork)
     val selectLineTimeLabel = stringResource(R.string.lyric_vp_select_line_time)
@@ -271,14 +302,6 @@ import kotlin.math.roundToInt
                 val highlighted = active == index
                 Column(Modifier.fillMaxWidth().testTag("lyric-row-$index").padding(horizontal = 40.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val text = buildAnnotatedString {
-                        if (line.words.isNullOrEmpty() || !highlighted) append(line.text.ifBlank { "♪" })
-                        else line.words.forEach { word ->
-                            val progress = ((renderPosition - word.startMs).toFloat() / (word.endMs - word.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
-                            val color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.tertiary, progress)
-                            withStyle(SpanStyle(color = color)) { append(word.text) }
-                        }
-                    }
                     val selectLine = { onBlank(); Unit }
                     val selection = if (line.timeMs != null) Modifier.combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -288,7 +311,17 @@ import kotlin.math.roundToInt
                     val translation = line.translation?.takeIf { showTranslation && it.isNotBlank() }
                     val originalColor = if (lyrics.kind == "plain" || highlighted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                     val secondaryColor = if (highlighted) MaterialTheme.colorScheme.onSurface.copy(alpha = .8f) else MaterialTheme.colorScheme.onSurfaceVariant
-                    Text(text, Modifier.testTag("lyric-line-$index").then(selection), style = mainStyle, color = originalColor)
+                    LyricLineText(
+                        line = line,
+                        highlighted = highlighted,
+                        playing = playing,
+                        position = position,
+                        smoothBase = smoothBase,
+                        smoothPosition = smoothPosition,
+                        style = mainStyle,
+                        color = originalColor,
+                        modifier = Modifier.testTag("lyric-line-$index").then(selection),
+                    )
                     if (translation != null)
                         Text(translation, Modifier.testTag("lyric-translation-$index").then(selection), style = secondaryStyle,
                             color = secondaryColor)
@@ -312,4 +345,34 @@ import kotlin.math.roundToInt
         }
         }
     }
+}
+
+@Composable
+private fun LyricLineText(
+    line: LyricLine,
+    highlighted: Boolean,
+    playing: Boolean,
+    position: Long,
+    smoothBase: LongState,
+    smoothPosition: LongState,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier,
+) {
+    val words = line.words
+    if (words.isNullOrEmpty() || !highlighted) {
+        Text(line.text.ifBlank { "♪" }, modifier, style = style, color = color)
+        return
+    }
+    val renderPosition = if (playing && smoothBase.longValue == position) smoothPosition.longValue else position
+    val baseColor = MaterialTheme.colorScheme.onSurface
+    val accentColor = MaterialTheme.colorScheme.tertiary
+    val text = buildAnnotatedString {
+        words.forEach { word ->
+            val progress = ((renderPosition - word.startMs).toFloat() / (word.endMs - word.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
+            val wordColor = androidx.compose.ui.graphics.lerp(baseColor, accentColor, progress)
+            withStyle(SpanStyle(color = wordColor)) { append(word.text) }
+        }
+    }
+    Text(text, modifier, style = style, color = color)
 }

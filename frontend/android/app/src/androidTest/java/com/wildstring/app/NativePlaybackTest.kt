@@ -650,7 +650,7 @@ class NativePlaybackTest {
             assertEquals("UI actions should not trigger audio rebuffering: ${playbackEvents.toList()}", 0, buffers.get())
             assertEquals("UI actions should not cause AudioTrack underruns", underrunsBefore, vm.playbackHealth.audioUnderruns.get())
         } finally {
-            compose.runOnIdle { player.removeListener(listener); player.pause() }
+            runCatching { onAndroidMainUntil(5_000) { player.removeListener(listener); player.pause() } }
         }
     }
 
