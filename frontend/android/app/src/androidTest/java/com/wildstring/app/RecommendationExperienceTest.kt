@@ -339,10 +339,13 @@ class RecommendationExperienceTest {
                 compose.waitForIdle()
                 compose.onNodeWithTag("album-description").assertIsDisplayed()
             } finally {
-                compose.mainClock.autoAdvance = true
-                shell("settings put global animator_duration_scale $originalScale")
-                compose.waitUntil(5_000) { ValueAnimator.areAnimatorsEnabled() == ((originalScale.toFloatOrNull() ?: 1f) > 0f) }
-                cleanup(vm)
+                try {
+                    compose.mainClock.autoAdvance = true
+                    shell("settings put global animator_duration_scale $originalScale")
+                    compose.waitUntil(5_000) { ValueAnimator.areAnimatorsEnabled() == ((originalScale.toFloatOrNull() ?: 1f) > 0f) }
+                } finally {
+                    cleanup(vm)
+                }
             }
         }
     }

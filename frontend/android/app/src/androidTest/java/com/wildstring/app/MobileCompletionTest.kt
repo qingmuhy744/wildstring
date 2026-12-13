@@ -83,6 +83,24 @@ class MobileCompletionTest {
         val releasePlaylistDetails = CountDownLatch(1)
         var snapshot = """{"version":0,"device_id":"","track_ids":[],"index":0,"position_ms":0,"mode":"sequential","updated_at":null,"playback_state":"unknown","paused_at":null,"handoff_supported":true,"handoff_eligible":false}"""
         @Volatile var resumeAfterSnapshot: String? = null
+        @Volatile var playbackStateRequested: CountDownLatch? = null
+        @Volatile var releasePlaybackStateGet: CountDownLatch? = null
+        fun holdNextPlaybackStateGet(): Pair<CountDownLatch, CountDownLatch> {
+            val requested = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            playbackStateRequested = requested
+            releasePlaybackStateGet = release
+            return requested to release
+        }
+        @Volatile var trackRequested: CountDownLatch? = null
+        @Volatile var releaseTrackGet: CountDownLatch? = null
+        fun holdNextTrackGet(): Pair<CountDownLatch, CountDownLatch> {
+            val requested = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            trackRequested = requested
+            releaseTrackGet = release
+            return requested to release
+        }
         var importSettings = """{"version":1,"enabled":false,"interval_seconds":60,"stable_seconds":120,"download_policy":{"wait_for_album":true,"partial_suffixes":[".part",".tmp"]}}"""
         var lyrics = "第一句\n第二句"
         val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
@@ -122,6 +140,16 @@ class MobileCompletionTest {
                             else body.add("paused_at", com.google.gson.JsonNull.INSTANCE)
                             body.addProperty("handoff_eligible", paused && body.getAsJsonArray("track_ids").size() > 0)
                             snapshot = body.toString() }
+                        if (request.method == "GET") {
+                            val requested = playbackStateRequested
+                            val release = releasePlaybackStateGet
+                            if (requested != null && release != null) {
+                                playbackStateRequested = null
+                                releasePlaybackStateGet = null
+                                requested.countDown()
+                                release.await(8, TimeUnit.SECONDS)
+                            }
+                        }
                         val response = json(snapshot)
                         if (request.method == "GET") resumeAfterSnapshot?.let { snapshot = it; resumeAfterSnapshot = null }
                         return response
@@ -203,13 +231,23 @@ class MobileCompletionTest {
                         }
                         return json(manual)
                     }
-                    if (Regex(".*/completion-\\d+$").matches(path)) return json(track(path.substringAfterLast('-').toInt()))
+                    if (Regex(".*/completion-\\d+$").matches(path)) {
+                        val requested = trackRequested
+                        val release = releaseTrackGet
+                        if (requested != null && release != null) {
+                            trackRequested = null
+                            releaseTrackGet = null
+                            requested.countDown()
+                            release.await(8, TimeUnit.SECONDS)
+                        }
+                        return json(track(path.substringAfterLast('-').toInt()))
+                    }
                     return MockResponse().setResponseCode(404)
                 }
             }
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         }
-        override fun close() { releasePlaylistDetails.countDown(); server.close() }
+        override fun close() { releasePlaybackStateGet?.countDown(); releaseTrackGet?.countDown(); releasePlaylistDetails.countDown(); server.close() }
     }
     private fun connect(fixture: Fixture): MusicViewModel {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
@@ -847,6 +885,104 @@ class MobileCompletionTest {
                 assertEquals(writes, fixture.mutations.count { it.first.endsWith("/playback/state") })
                 assertEquals("paused", gson.fromJson(fixture.snapshot, SharedPlayback::class.java).playbackState)
             } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun automaticHandoffDoesNotOverwriteQueueAdditionCompletedInFlight() {
+        Fixture(10).use { fixture ->
+            val vm = connect(fixture)
+            val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val holderThreads = mutableListOf<Thread>()
+            val downloadReleases = mutableListOf<CountDownLatch>()
+            var activeGetRelease: CountDownLatch? = null
+            try {
+                val first = gson.fromJson(fixture.track(0), Track::class.java)
+                val second = gson.fromJson(fixture.track(2), Track::class.java)
+                val third = gson.fromJson(fixture.track(3), Track::class.java)
+                compose.runOnIdle {
+                    vm.observeProgress(false)
+                    vm.play(listOf(first), autoplay = false)
+                }
+                compose.waitUntil(10_000) {
+                    compose.runOnIdle {
+                        vm.state.value.current?.id == first.id &&
+                            vm.state.value.queue.map { it.trackId } == listOf(first.id) &&
+                            vm.controller?.let { !it.playWhenReady && !it.isPlaying } == true
+                    }
+                }
+                fixture.snapshot = remotePause(50, ids = listOf("completion-1"), index = 0, position = 2500)
+                compose.runOnIdle { vm.syncMode("auto") }
+
+                // Case 1: checkSharedPlayback() captures sharedHandoffEpoch while enqueueTracks() holds downloads IO.
+                val locked1 = CountDownLatch(1)
+                val releaseDownloads1 = CountDownLatch(1).also { downloadReleases += it }
+                val holder1 = Thread {
+                    synchronized(vm.repository.downloads) {
+                        locked1.countDown()
+                        releaseDownloads1.await(8, TimeUnit.SECONDS)
+                    }
+                }.also { holderThreads += it }
+                holder1.start()
+                assertTrue(locked1.await(5, TimeUnit.SECONDS))
+                val added1 = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+                compose.runOnIdle { vm.addToQueue(second) { added1.set(it) } }
+                val (requested1, releaseGet1) = fixture.holdNextPlaybackStateGet()
+                activeGetRelease = releaseGet1
+                val handoffJob = testScope.launch(Dispatchers.Main) { vm.checkSharedPlayback() }
+                assertTrue(requested1.await(5, TimeUnit.SECONDS))
+                releaseDownloads1.countDown()
+                holder1.join(5_000)
+                compose.waitUntil(10_000) { compose.runOnIdle { added1.get() == true } }
+                releaseGet1.countDown()
+                runBlocking { withTimeout(10_000) { handoffJob.join() } }
+                compose.waitForIdle()
+                assertEquals(
+                    listOf("completion-0", "completion-2"),
+                    compose.runOnIdle { vm.state.value.queue.map { it.trackId } },
+                )
+                assertEquals("completion-0", compose.runOnIdle { vm.state.value.current?.id })
+
+                // Case 2: resumeShared() captures sharedHandoffEpoch before track fetch, so an in-flight enqueue completing during track lookup must abort handoff.
+                val locked2 = CountDownLatch(1)
+                val releaseDownloads2 = CountDownLatch(1).also { downloadReleases += it }
+                val holder2 = Thread {
+                    synchronized(vm.repository.downloads) {
+                        locked2.countDown()
+                        releaseDownloads2.await(8, TimeUnit.SECONDS)
+                    }
+                }.also { holderThreads += it }
+                holder2.start()
+                assertTrue(locked2.await(5, TimeUnit.SECONDS))
+                val added2 = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+                compose.runOnIdle { vm.addToQueue(third) { added2.set(it) } }
+                val (requested2, releaseGet2) = fixture.holdNextTrackGet()
+                activeGetRelease = releaseGet2
+                val savedSnapshot = gson.fromJson(fixture.snapshot, SharedPlayback::class.java)
+                val resumeFailure = testScope.async(Dispatchers.Main) {
+                    runCatching { vm.resumeShared(savedSnapshot, requirePausedHandoff = true) }.exceptionOrNull()
+                }
+                assertTrue(requested2.await(5, TimeUnit.SECONDS))
+                releaseDownloads2.countDown()
+                holder2.join(5_000)
+                compose.waitUntil(10_000) { compose.runOnIdle { added2.get() == true } }
+                releaseGet2.countDown()
+                val failure = runBlocking { withTimeout(10_000) { resumeFailure.await() } }
+                assertTrue("Expected IllegalStateException, got $failure", failure is IllegalStateException)
+                assertTrue(failure!!.message.orEmpty().contains(uiString(R.string.vm_local_playback_changed)))
+                compose.waitForIdle()
+                assertEquals(
+                    listOf("completion-0", "completion-2", "completion-3"),
+                    compose.runOnIdle { vm.state.value.queue.map { it.trackId } },
+                )
+                assertEquals("completion-0", compose.runOnIdle { vm.state.value.current?.id })
+            } finally {
+                activeGetRelease?.countDown()
+                downloadReleases.forEach { it.countDown() }
+                holderThreads.forEach { it.join(2_000) }
+                testScope.cancel()
+                vm.sharing.mode("off")
+                cleanup(vm)
+            }
         }
     }
 }
