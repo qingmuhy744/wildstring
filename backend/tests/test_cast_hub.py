@@ -1543,7 +1543,8 @@ def test_cast_audiobook_chapters_media_and_grants(
         with hub.database.connect(write=True) as db:
             db.execute("DELETE FROM book_library_access WHERE user_id=?", (user,))
         assert node.get(cover).status_code == node.get(stream).status_code == 404
-        assert alice.delete(f"{nodes}/{own['node']['id']}", headers=HEADERS).status_code == 204
+        revoked = alice.delete(f"{nodes}/{own['node']['id']}", headers=HEADERS)
+        assert revoked.status_code == 204
         assert admin.get(cover, headers=auth).status_code == node.head(stream).status_code == 401
         (root / "one.mp3").unlink()
         with pytest.raises(HTTPException) as exc:
