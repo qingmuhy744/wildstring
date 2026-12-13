@@ -1237,7 +1237,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Box(if (!queue) Modifier.clearAndSetSemantics {} else Modifier) {
-                        QueuePanel(vm, state, Modifier.fillMaxWidth(), onClose = { queue = false })
+                        QueuePanel(vm, playerState, Modifier.fillMaxWidth(), onClose = { queue = false })
                     }
                 }
             }
@@ -1311,7 +1311,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         }
                         QueuePanel(
                             vm = vm,
-                            state = state,
+                            state = playerState,
                             modifier = Modifier.fillMaxWidth(),
                             headerModifier = queueDismissModifier,
                             onClose = { queue = false },

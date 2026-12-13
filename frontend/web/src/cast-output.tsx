@@ -8,7 +8,13 @@ function protocolLabel(protocol: CastDevice['protocol'], t: (k: string) => strin
   return protocol === 'airplay2' ? t('cast.protocolAirPlay2') : t('cast.protocolDlna');
 }
 
-export function CastOutputControl({ cast }: { cast?: CastController }) {
+export function CastOutputControl({
+  cast,
+  fullscreen = false,
+}: {
+  cast?: CastController;
+  fullscreen?: boolean;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const titleId = useId();
@@ -23,6 +29,7 @@ export function CastOutputControl({ cast }: { cast?: CastController }) {
 
   useEffect(() => {
     if (!open) return;
+    if (fullscreen) popoverRef.current?.querySelector('button')?.focus({ preventScroll: true });
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (wrapRef.current?.contains(target) || popoverRef.current?.contains(target)) {
@@ -32,6 +39,7 @@ export function CastOutputControl({ cast }: { cast?: CastController }) {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        wrapRef.current?.querySelector('button')?.focus({ preventScroll: true });
         setOpen(false);
       }
     };
@@ -41,7 +49,7 @@ export function CastOutputControl({ cast }: { cast?: CastController }) {
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
+  }, [open, fullscreen]);
 
   const groupedNodes = useMemo(() => {
     if (!cast) return [] as Array<{ node: CastNode; devices: CastDevice[] }>;
@@ -74,15 +82,29 @@ export function CastOutputControl({ cast }: { cast?: CastController }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-pressed={isRemote}
-        aria-label={t('cast.outputAria')}
+        aria-label={
+          fullscreen && isRemote
+            ? t('cast.castingTo', { name: cast.activeDevice?.name ?? t('cast.deviceOfflineShort') })
+            : t('cast.outputAria')
+        }
         title={
           cast.activeDevice
             ? t('cast.castingTo', { name: cast.activeDevice.name })
             : t('cast.outputTitle')
         }
-        data-testid="cast-output-trigger"
+        data-testid={fullscreen ? 'fullscreen-cast-output' : 'cast-output-trigger'}
       >
         <Icon name="cast" />
+        {fullscreen && (
+          <>
+            <span>
+              {isRemote
+                ? (cast.activeDevice?.name ?? t('cast.deviceOfflineShort'))
+                : t('cast.thisBrowser')}
+            </span>
+            <Icon name="down" />
+          </>
+        )}
       </button>
 
       {open &&
@@ -100,7 +122,10 @@ export function CastOutputControl({ cast }: { cast?: CastController }) {
               <button
                 type="button"
                 className="cast-popover-close"
-                onClick={() => setOpen(false)}
+                onClick={() => {
+                  setOpen(false);
+                  wrapRef.current?.querySelector('button')?.focus({ preventScroll: true });
+                }}
                 aria-label={t('cast.close')}
               >
                 <Icon name="close" />
@@ -243,7 +268,7 @@ export function CastOutputControl({ cast }: { cast?: CastController }) {
               </div>
             )}
           </div>,
-          document.body,
+          (fullscreen && wrapRef.current?.closest('.fullscreen-player')) || document.body,
         )}
     </div>
   );

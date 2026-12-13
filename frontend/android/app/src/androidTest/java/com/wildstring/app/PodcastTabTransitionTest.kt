@@ -6,9 +6,13 @@ import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -186,6 +190,55 @@ class PodcastTabTransitionTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         return recorded
+    }
+
+    @Test fun timedArticleScrollsOnlyOnRequestAndRespectsReducedMotion() {
+        val timed = "00:00 开场\n" + "手动浏览的段落\n".repeat(60) + "1:02:03 结语"
+        val description = mutableStateOf(timed)
+        val position = mutableLongStateOf(0L)
+        val motion = mutableStateOf(true)
+        compose.runOnIdle {
+            compose.activity.setContent {
+                MaterialTheme(colorScheme = classicLightColors) {
+                    PodcastArticleViewport(rememberScrollState(), motion.value) { body, onBounds ->
+                        PodcastArticleText(description.value, body, 7200_000, { position.longValue }, onBounds) {
+                            fail("Returning to the paragraph must not seek audio")
+                        }
+                    }
+                }
+            }
+        }
+        fun offset() = compose.onNodeWithTag("podcast-article").fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        compose.onNodeWithTag("podcast-jump-section").assertDoesNotExist()
+        compose.runOnIdle { position.longValue = 3723_000L }
+        compose.onNodeWithTag("podcast-jump-section").assertIsDisplayed()
+        assertEquals(0f, offset(), 1f)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("podcast-jump-section").performClick()
+        val offsets = List(25) { compose.mainClock.advanceTimeByFrame(); offset() }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("podcast-jump-section").assertDoesNotExist()
+        assertTrue(offsets.last() > 0f)
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            val problems = MotionAssertions.continuousCurve("article scroll", listOf(0f) + offsets) +
+                MotionAssertions.staysPut("landed article", offsets.takeLast(5))
+            assertTrue(problems.joinToString("\n") + offsets, problems.isEmpty())
+        }
+
+        compose.runOnIdle { position.longValue = 0L; motion.value = false }
+        assertEquals(offsets.last(), offset(), 1f)
+        compose.onNodeWithTag("podcast-jump-section").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("podcast-jump-section").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(0f, offset(), 1f)
+        compose.mainClock.autoAdvance = true
+
+        compose.runOnIdle { position.longValue = 3723_000L }
+        compose.onNodeWithTag("podcast-jump-section").assertIsDisplayed()
+        compose.runOnIdle { description.value = "无时间码的文章\n".repeat(65) }
+        compose.onNodeWithTag("podcast-jump-section").assertDoesNotExist()
     }
 
     @Test fun coverToArticleMovesAsOneContinuousCurve() = withPlayer(animations = true) {

@@ -106,10 +106,12 @@ internal fun PodcastQueuePanel(
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val cloud by vm.podcastCloud.collectAsState()
+    val followsQueue = vm.followsPodcastQueue
+    val current = state.current
     val feedback = LocalTactileFeedback.current
-    LaunchedEffect(Unit) {
-        vm.refreshPodcastCloud()
-        vm.refreshPodcastAutoPreview()
+    LaunchedEffect(Unit) { vm.refreshPodcastCloud() }
+    LaunchedEffect(current?.podcastEpisodeId, followsQueue) {
+        if (!followsQueue) vm.refreshPodcastAutoPreview()
     }
     Column(modifier.fillMaxWidth().testTag("podcast-player-queue")) {
         Row(
@@ -117,17 +119,37 @@ internal fun PodcastQueuePanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = stringResource(R.string.q_panel_queue_title, cloud.queueRows.size),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.pod_player_queue_label),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val source = when {
+                    current?.podcastEpisodeId == null -> null
+                    followsQueue -> stringResource(R.string.pod_player_following_queue)
+                    !current.album.isNullOrBlank() -> stringResource(R.string.pod_player_following_show, current.album)
+                    else -> null
+                }
+                if (source != null) Text(
+                    source, Modifier.testTag("podcast-queue-source"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (onClose != null) {
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = stringResource(R.string.q_panel_close))
                 }
             }
         }
+        if (cloud.queueRows.isNotEmpty()) Text(
+            stringResource(R.string.q_panel_queue_title, cloud.queueRows.size),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.titleSmall,
+        )
         if (cloud.queueFull) PodcastQueueFullNote(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         PodcastQueueRows(
             rows = cloud.queueRows,
@@ -149,7 +171,7 @@ internal fun PodcastQueuePanel(
                 )
             },
             footer = {
-                if (cloud.autoPreview.isNotEmpty()) {
+                if (!followsQueue && cloud.autoPreview.isNotEmpty()) {
                     Text(
                         text = stringResource(R.string.q_panel_auto_continue),
                         style = MaterialTheme.typography.titleSmall,
@@ -353,7 +375,7 @@ internal fun PodcastQueueRows(
                         handleTag = "podcast-queue-handle-${row.episodeId}",
                         onHandlePositioned = { handle -> coordinates?.takeIf { it.isAttached && handle.isAttached }?.let { handles[row.episodeId] = it.localBoundingBoxOf(handle, clipBounds = false) } },
                         dragLabel = resources.getString(R.string.queue_drag_named, row.title),
-                        positionLabel = resources.getString(R.string.queue_position, index + 1, rows.size),
+                        positionLabel = resources.getString(R.string.podcast_queue_position, index + 1, rows.size),
                         onMoveUp = if (index > 0) ({ feedback(TactileKind.Tap); reorder(ordered.toMutableList().apply { add(index - 1, removeAt(index)) }) }) else null,
                         onMoveDown = if (index < ordered.lastIndex) ({ feedback(TactileKind.Tap); reorder(ordered.toMutableList().apply { add(index + 1, removeAt(index)) }) }) else null,
                         onRemove = if (!current) ({ removeNow.value(row); offerUndo(row, index) }) else null,

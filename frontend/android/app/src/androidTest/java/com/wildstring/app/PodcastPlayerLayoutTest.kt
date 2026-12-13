@@ -45,7 +45,7 @@ class PodcastPlayerLayoutTest {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val episode = PodcastEpisode(
             "layout-episode", "layout-show", "layout-guid", "把时间留给声音：一次长途旅行的记录",
-            description = (1..35).joinToString("") { "<p>第 $it 段。在路上听见城市与远方的故事，慢慢整理沿途的观察。本期从日常生活出发，聊一聊声音、旅行，以及那些值得记住的片刻。</p>" },
+            description = (0..34).joinToString("") { "<p>${it.toString().padStart(2, '0')}:00 在路上听见城市与远方的故事，慢慢整理沿途的观察。本期从日常生活出发，聊一聊声音、旅行，以及那些值得记住的片刻。</p>" },
             audioUrl = "https://example.invalid/synthetic.mp3", durationSeconds = 2345, pubDate = "2026-11-12",
         )
         val show = PodcastSummary("layout-show", "合成声音档案", feedUrl = "https://example.invalid/feed", author = "合成主播", followed = true)
@@ -108,14 +108,22 @@ class PodcastPlayerLayoutTest {
                     val root = compose.onNodeWithTag("podcast-player").fetchSemanticsNode().boundsInRoot
                     val article = compose.onNodeWithTag("podcast-article-surface").fetchSemanticsNode().boundsInRoot
                     assertTrue("Reading surface must retain page margins", article.left > root.left && article.right < root.right)
+                    compose.onNodeWithTag("podcast-jump-section").assertDoesNotExist()
                     capture("podcast-article-$suffix")
                     compose.onNodeWithTag("podcast-article").performTouchInput { swipeUp() }
                     val scroll = compose.onNodeWithTag("podcast-article").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
                     assertTrue(scroll > 0f)
+                    compose.onNodeWithTag("podcast-jump-section").assertIsDisplayed()
+                        .assertTextEquals(uiString(R.string.pod_player_jump_section))
+                    capture("podcast-jump-$suffix")
                     compose.onNodeWithTag("podcast-cover-tab").performClick()
                     compose.onNodeWithTag("podcast-article-tab").performClick()
                     val restored = compose.onNodeWithTag("podcast-article").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
                     assertEquals(scroll, restored, 1f)
+                    compose.onNodeWithTag("podcast-jump-section").performClick()
+                    compose.onNodeWithTag("podcast-jump-section").assertDoesNotExist()
+                    val returned = compose.onNodeWithTag("podcast-article").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+                    assertTrue("Return scrolls back to the first paragraph", returned < scroll)
                 }
                 compose.runOnIdle { vm.settings.interfaceAnimations(false) }
                 compose.onNodeWithTag("podcast-cover-tab").performClick()

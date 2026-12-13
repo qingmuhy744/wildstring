@@ -1022,6 +1022,9 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
   await page.getByRole('button', { name: '← 返回电台列表' }).click();
   await page.getByRole('button', { name: '▶ 播放待播列表 (1)', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source).toContain('/episodes/radio-1/stream');
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await expect(page.getByText('顺着待播列表播放')).toBeVisible();
+  await expect(page.locator('.programme-settings')).toHaveCount(0);
   const secondDuration = await audioDuration(page);
   await page
     .getByRole('slider', { name: '播放进度', exact: true })
@@ -1178,7 +1181,7 @@ for (const lateRead of [false, true]) {
   });
 }
 
-test('单集行快捷待播切换、统一待播列表一键播放及底栏队列续播预览', async ({ page }, info) => {
+test('单集行快捷待播切换、统一待播列表一键播放及底栏播放来源', async ({ page }, info) => {
   await login(page);
   await podcastCatalog(page);
   // Clear the remote queue. Episode 4 is added from the row later, in list order.
@@ -1286,11 +1289,11 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏队�
   await expect(page.locator('.lyrics-toggle')).toHaveCount(0);
   await page.getByRole('button', { name: '暂停', exact: true }).click();
 
-  // 4. Open bottom-right QueuePanel: shows manual queue + 自动续播 preview
-  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
-  const queuePanel = page.getByRole('complementary', { name: '播放队列', exact: true });
+  // 4. The cloud line must not offer the show continuation.
+  await page.getByRole('button', { name: '接下来播放', exact: true }).last().click();
+  const queuePanel = page.getByRole('complementary', { name: '接下来播放', exact: true });
   await expect(queuePanel).toBeVisible();
-  await expect(queuePanel.getByRole('group', { name: '自动续播' })).toBeVisible();
+  await expect(queuePanel.getByRole('group', { name: '自动续播' })).toHaveCount(0);
   await queuePanel.screenshot({
     path: `../../artifacts/podcast-queue-panel-${info.project.name}.png`,
   });
@@ -1670,3 +1673,36 @@ test('761px 播客页头含待播项时保持居中，读取单集失败不提�
   await captureExperience(page, 'queue-error');
   await expect(play).toBeEnabled();
 });
+
+for (const timed of [true, false]) {
+  test(`文章${timed ? '按时间码高亮，手动滚动后只由读者决定返回' : '无时间码时不显示返回按钮'}`, async ({
+    page,
+  }) => {
+    await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.episodes[0].description =
+        (timed ? '<p>00:02 片头</p><p>0:00:06 正文</p>' : '') + '<p>冬日午后的散步</p>'.repeat(40);
+      await route.fulfill({ response, json });
+    });
+    await openRadio(page);
+    const reader = page.locator('.newspaper-reader');
+    const current = reader.locator('[aria-current="time"]');
+    const jump = page.getByRole('button', { name: '回到当前段落' });
+    const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
+    await tuner.fill('3');
+    if (timed) await expect(current).toHaveText('00:02 片头');
+    await reader.evaluate((el) => (el.scrollTop = 720));
+    await tuner.fill('7');
+    if (timed) {
+      await expect(current).toHaveText('0:00:06 正文');
+      await expect(jump).toBeVisible();
+      expect(await reader.evaluate((el) => el.scrollTop)).toBe(720);
+      await jump.click();
+      await expect(current).toBeInViewport();
+      await tuner.fill('1');
+    }
+    await expect(current).toHaveCount(0);
+    await expect(jump).toHaveCount(0);
+  });
+}

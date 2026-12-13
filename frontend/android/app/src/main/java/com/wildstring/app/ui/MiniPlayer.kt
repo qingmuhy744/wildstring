@@ -211,7 +211,8 @@ import androidx.compose.ui.unit.sp
                         }
                     }
                     IconButton(tactile(onQueue), Modifier.testTag("mini-player-queue")) {
-                        Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.play_queue), tint = colors.onSurfaceVariant)
+                        val label = if (track?.isPodcast == true) R.string.pod_player_queue_label else R.string.play_queue
+                        Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(label), tint = colors.onSurfaceVariant)
                     }
                 }
                 MiniPlayerProgress(

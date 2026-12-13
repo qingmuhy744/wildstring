@@ -812,11 +812,20 @@
   flex: none;
 }
 .programme-heading-main {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
+  display: grid;
   min-width: 0;
-  flex: 1 0 auto;
+  align-items: baseline;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  flex: 1 1 190px;
+}
+.programme-source {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--paper-muted);
+  font-size: 12px;
 }
 .print-kicker {
   display: block;
@@ -1212,7 +1221,7 @@
   margin: auto;
   padding: 24px 38px 20px;
   color: var(--paper-ink);
-  grid-template-columns: minmax(100px, 1fr) minmax(286px, 560px) minmax(200px, 1fr);
+  grid-template-columns: minmax(128px, 1fr) minmax(286px, 560px) minmax(200px, 1fr);
   gap: 24px;
 }
 .fullscreen-player[data-player-kind='podcast'] .fullscreen-options {
@@ -1539,4 +1548,27 @@
   color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.newspaper-body [aria-current='time'],
+.article-return {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-radius: 6px;
+  color: var(--paper-ink);
+}
+.newspaper-body [data-timecode] {
+  font-variant-numeric: tabular-nums;
+}
+.newspaper-footer {
+  align-items: center;
+  min-height: 42px;
+}
+.article-return {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.article-return:hover {
+  color: var(--accent-text);
 }

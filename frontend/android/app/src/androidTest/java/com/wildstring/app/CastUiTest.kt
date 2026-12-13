@@ -10,6 +10,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -35,6 +38,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
@@ -125,7 +129,8 @@ class CastUiTest {
                 assertTrue(command.trackIds == fixture.tracks.map { it.id } && command.startIndex == 1 && command.positionMs == 3_000L)
                 compose.onNodeWithTag("cast-sheet-close").performClick()
                 compose.onNodeWithTag("podcast-speed").assertIsNotEnabled()
-                compose.onNodeWithTag("podcast-cast-status").assertIsDisplayed().assertTextContains(fixture.speaker.name, substring = true)
+                compose.onNodeWithTag("podcast-cast-status").assertIsDisplayed().assertHasClickAction()
+                    .assertHeightIsAtLeast(48.dp).assertTextContains(fixture.speaker.name, substring = true)
                 compose.waitForIdle()
                 auditShot("podcast-cast")
                 fixture.playback = fixture.playback.copy(positionMs = 7_000)
@@ -135,7 +140,11 @@ class CastUiTest {
                 compose.waitUntil(10_000) { fixture.writes.any { (id, write) ->
                     id == "episode-1" && write.event == "pause" && write.positionSeconds == 7L
                 } }
-                compose.onNodeWithTag("player-cast-button").performClick()
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    captureScreenshot("podcast-cast-$theme.png")
+                }
+                compose.onNodeWithTag("podcast-cast-status").performClick()
                 compose.onNodeWithTag("cast-option-local").performScrollTo().performClick()
                 compose.waitUntil(10_000) { !vm.cast.state.value.isCasting && vm.position.value == 7_000L }
                 compose.onNodeWithTag("cast-sheet-close").performClick()
@@ -147,6 +156,47 @@ class CastUiTest {
             } finally {
                 compose.runOnIdle {
                     vm.cast.reset()
+                    vm.settings.appearance("system")
+                    vm.controller?.clearMediaItems()
+                    vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun podcastQueueShowsTheCommittedPlaybackSource() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        PodcastCastFixture().use { fixture ->
+            try {
+                val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
+                compose.waitUntil(20_000) {
+                    login.isCompleted && vm.state.value.connected && compose.runOnIdle { vm.controller != null }
+                }
+                val first = fixture.tracks.first()
+                // The very same episode is in the cloud queue even when following the show.
+                compose.runOnIdle { vm.play(fixture.tracks, index = 0, autoplay = false) }
+                compose.waitUntil(15_000) { vm.state.value.current?.id == first.id }
+                compose.onNodeWithTag("mini-player-queue")
+                    .assertContentDescriptionEquals(uiString(R.string.pod_player_queue_label)).performClick()
+                compose.waitUntil(10_000) { vm.podcastCloud.value.queueRows.isNotEmpty() }
+                compose.onNodeWithText(uiString(R.string.q_panel_queue_title, 1)).assertIsDisplayed()
+                fun checkSource(label: String, source: String) {
+                    compose.onNodeWithTag("podcast-queue-source").assertIsDisplayed().assertTextContains(label)
+                    for (theme in listOf("light", "dark")) {
+                        compose.runOnIdle { vm.settings.appearance(theme) }
+                        captureScreenshot("podcast-queue-$source-$theme.png")
+                    }
+                }
+                checkSource(uiString(R.string.pod_player_following_show, checkNotNull(first.album)), "show")
+                compose.onNode(hasText(first.title) and hasAnyAncestor(hasTestTag("podcast-player-queue"))).performClick()
+                compose.waitUntil(10_000) { compose.runOnIdle { vm.followsPodcastQueue } }
+                compose.runOnIdle { vm.controller?.pause() }
+                checkSource(uiString(R.string.pod_player_following_queue), "cloud")
+                compose.onNodeWithText(uiString(R.string.q_panel_auto_continue)).assertDoesNotExist()
+                assertTrue("Preview and queue playback must not write the cloud queue", fixture.queueWrites == 0)
+            } finally {
+                compose.runOnIdle {
                     vm.settings.appearance("system")
                     vm.controller?.clearMediaItems()
                     vm.repository.session.invalidate()

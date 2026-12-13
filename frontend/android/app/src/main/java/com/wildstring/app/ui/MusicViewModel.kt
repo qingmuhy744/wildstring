@@ -269,6 +269,7 @@ class MusicViewModel @Inject constructor(
         },
     )
     val podcastCloud = podcastQueues.state
+    internal val followsPodcastQueue get() = podcastQueues.followsQueue()
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {

@@ -15,6 +15,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { api, time, type Lyrics, type Track } from './api';
 import type { CastController } from './cast';
+import { CastOutputControl } from './cast-output';
 import { Icon } from './icons';
 import { Cover, coverUrl } from './cover';
 import { playbackPosition, usePlaybackPosition, type PlaybackPosition } from './playback-state';
@@ -178,6 +179,7 @@ export function NowPlaying({
       if (document.querySelector('dialog[open]') || trackMenu.current?.matches(':popover-open'))
         return;
       if (event.key === 'Escape') {
+        if (dialog.current?.querySelector('.cast-output-popover')) return;
         event.preventDefault();
         if (queueOpenRef.current) {
           setQueueOpen(false);
@@ -516,10 +518,9 @@ export function NowPlaying({
         <footer className="fullscreen-controls">
           <div className="fullscreen-quality">
             {current && <span className="format">{current.format.toUpperCase()}</span>}
+            {active && <CastOutputControl cast={cast} fullscreen />}
             <span>
-              {casting
-                ? cast.activeDevice?.name || t('cast.deviceOfflineShort')
-                : player.playbackLabel}
+              {!casting && player.playbackLabel}
               {queueIndex >= 0 && (
                 <small>
                   {t('nowPlaying.trackProgress', {
