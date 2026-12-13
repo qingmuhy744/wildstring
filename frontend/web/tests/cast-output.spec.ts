@@ -490,6 +490,21 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     await page.keyboard.press('Escape');
     await expect(fullscreen).not.toBeVisible();
     const compact = page.locator('.player');
+    await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+    for (const [action, label] of [
+      ['resume', '暂停'],
+      ['pause', '播放'],
+    ]) {
+      await page.keyboard.press('Space');
+      await expect
+        .poll(() => mockNode.commands.at(-1))
+        .toMatchObject({
+          action,
+          device_id: 'dlna:xiaoai-7972',
+        });
+      await expect(compact.getByRole('button', { name: label, exact: true })).toBeVisible();
+      expect((await audio(page)).paused).toBe(true);
+    }
     const favorite = compact.getByRole('button', {
       name: `喜欢 ${secondTrack.title}`,
       exact: true,

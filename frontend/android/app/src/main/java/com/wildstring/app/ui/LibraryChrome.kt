@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
     unread: Int = 0,
     notifications: (() -> Unit)? = null,
     assistant: (() -> Unit)? = null,
+    openSearch: (() -> Unit)? = null,
 ) {
     val title: @Composable () -> Unit = {
         if (LocalAndroidLayoutMode.current != AndroidLayoutMode.Pad ||
@@ -43,6 +44,11 @@ import androidx.compose.ui.unit.dp
         )
     }
     val actions: @Composable RowScope.() -> Unit = {
+        openSearch?.let { open ->
+            IconButton(open, Modifier.testTag("music-open-search")) {
+                Icon(Icons.Default.Search, stringResource(R.string.search_music))
+            }
+        }
         assistant?.let { open ->
             TextButton(open, Modifier.heightIn(min = 48.dp).testTag("nav-assistant")) {
                 Text(stringResource(R.string.nav_assistant), maxLines = 1)

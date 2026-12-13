@@ -1,0 +1,161 @@
+html:has(.desktop-dialog[open]) {
+  overflow: hidden;
+}
+.desktop-dialog {
+  width: min(700px, 94vw);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+.desktop-dialog::backdrop {
+  background: rgb(24 22 20 / 42%);
+}
+.desktop-content {
+  display: flex;
+  flex-direction: column;
+  max-height: 82vh;
+}
+.desktop-content > header,
+.desktop-content > footer,
+.shortcut-help dl > div,
+.desktop-content > [role='alert'] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.desktop-content > header,
+.shortcut-help dl > div:not(:last-child) {
+  border-bottom: 1px solid var(--border);
+}
+.desktop-content h2 {
+  font: 600 24px var(--font-display);
+  margin: 0;
+}
+.desktop-content > header,
+.shortcut-help dl > div {
+  justify-content: space-between;
+}
+.desktop-content > [role='alert'] {
+  color: var(--danger);
+  flex-wrap: wrap;
+}
+.desktop-content > [role='status'] {
+  color: var(--muted);
+  padding: 24px;
+  margin: 0;
+}
+.desktop-content > footer {
+  color: var(--muted);
+  font-size: 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+}
+.desktop-dialog kbd,
+.sidebar kbd {
+  font: 12px var(--font-mono);
+  white-space: nowrap;
+}
+.desktop-dialog kbd {
+  color: var(--text);
+}
+.shortcut-help {
+  width: min(440px, 94vw);
+}
+.shortcut-help dl {
+  margin: 0;
+  overflow: auto;
+}
+.shortcut-help kbd {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.command-search header input {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface-input);
+  font-size: 16px;
+  border-radius: 10px;
+  padding: 12px;
+}
+#command-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#command-results:not(:empty) {
+  padding: 0 12px 12px;
+}
+.command-result,
+.command-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.command-result {
+  padding: 4px 8px;
+  border-radius: 10px;
+}
+.command-result[aria-selected='true'] {
+  background: var(--nav-active);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.command-result:not([aria-selected='true']):hover {
+  background: var(--bg-hover);
+}
+.command-result > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.command-open {
+  width: 100%;
+  background: transparent;
+  border: none;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px;
+  text-align: left;
+}
+.command-open strong,
+.command-open small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.command-open small,
+.command-actions span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.command-actions span {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.command-actions button,
+.command-actions select {
+  font-size: 12px;
+  min-height: 32px;
+  padding: 4px 8px;
+  max-width: 144px;
+}
+.command-search h3 {
+  font-size: 13px;
+  margin: 16px 16px 6px;
+  color: var(--muted);
+}
+.continuous-content:focus:has([data-key-selected]) {
+  outline: none;
+}
+.desktop-content h2:focus-visible,
+.continuous-content:focus [data-key-selected] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+[data-browse-id] {
+  scroll-margin-block: 48px;
+}

@@ -1,4 +1,17 @@
 {
+  "commands": {
+    "search": "搜索音乐",
+    "help": "键盘快捷键",
+    "toggle": "播放或暂停",
+    "move": "向下或向上选择",
+    "open": "播放或打开",
+    "tracks": "歌曲",
+    "placeholder": "搜索歌曲、艺人、专辑或歌单",
+    "empty": "没有匹配的音乐，请换个关键词。",
+    "failed": "搜索失败，请检查连接后重试。",
+    "denied": "无权搜索此曲库，请联系曲库所有者。",
+    "select": "选择"
+  },
   "editRecovery": {
     "replaceCandidateFields": "应用此候选会替换同一字段的未保存修改。继续应用？",
     "loadingFolders": "正在读取文件夹…",

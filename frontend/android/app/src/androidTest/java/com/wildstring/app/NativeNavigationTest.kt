@@ -100,6 +100,16 @@ class NativeNavigationTest {
                         compose.runOnIdle { vm.settings.appearance(theme) }
                         compose.onNodeWithTag("discovery-page").performScrollToIndex(0)
                         capture("discovery-$name-$theme.png")
+                        if (name == "phone") {
+                            compose.onNodeWithTag("nav-library").performClick()
+                            val open = compose.onNodeWithTag("music-open-search")
+                            open.assertIsDisplayed().assertContentDescriptionEquals(uiString(R.string.search_music))
+                            capture("music-$theme.png")
+                            open.performClick()
+                            compose.onNodeWithTag("catalog-search").assertIsDisplayed().assertIsFocused()
+                            capture("search-$theme.png")
+                            compose.onNodeWithTag("catalog-search").performImeAction()
+                        }
                     }
                 }
                 compose.runOnIdle { vm.settings.appearance("light") }
