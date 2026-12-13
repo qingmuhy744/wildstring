@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -13,6 +14,11 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.wildstring.app.cast.ActiveCastTarget
+import com.wildstring.app.cast.CastCoordinator
+import com.wildstring.app.cast.CastUiState
+import com.wildstring.app.data.castChapter
 import com.wildstring.app.R
 import com.wildstring.app.data.AccountPreferences
 import com.wildstring.app.data.BookAlignment
@@ -58,6 +64,8 @@ data class BookPlaybackState(
     val error: String? = null,
     val syncConflict: Boolean = false,
     val beforeAlignment: BookAudioPosition? = null,
+    val casting: Boolean = false,
+    val canSeek: Boolean = true,
 ) {
     val activeChapter: BookAudioChapter? get() = chapters.getOrNull(index)
 }
@@ -87,6 +95,7 @@ internal interface BookMediaTransport {
     fun seekTo(mediaItemIndex: Int, positionMs: Long)
     fun requestSleepMinutes(onResult: (Int) -> Unit)
     fun setSleepMinutes(minutes: Int)
+    fun detachForCast() = pause()
     fun stopAndClear()
     fun release()
 }
@@ -198,6 +207,10 @@ private class MediaControllerBookTransport(private val context: Context) : BookM
         )
     }
 
+    override fun detachForCast() {
+        controller?.sendCustomCommand(SessionCommand(BookPlaybackService.DETACH_CAST, Bundle.EMPTY), Bundle.EMPTY)
+    }
+
     override fun stopAndClear() {
         val c = controller
         val oldFuture = controllerFuture
@@ -246,6 +259,7 @@ internal class BookPlaybackController(
     private val onPlayStarted: () -> Unit,
     private val onSessionCleared: () -> Unit,
     private val transport: BookMediaTransport = MediaControllerBookTransport(context),
+    private val cast: CastCoordinator? = null,
 ) {
     private val gson = Gson()
     private fun seriesAutoplayPrefs() = AccountPreferences.forAccount(
@@ -272,6 +286,11 @@ internal class BookPlaybackController(
     private var sleepTick = 0
     private var loadEpoch = 0L
     private var endedBookEpoch = -1L
+    private var listeningSync: BookSync? = null
+    private var castJob: Job? = null
+    private var castSleepEndMs = 0L
+    private var lastCastSaveMs = 0L
+    private var endedChapterId: String? = null
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -329,9 +348,23 @@ internal class BookPlaybackController(
             }
         }
 
+        castJob = cast?.let { coordinator ->
+            scope.launch { coordinator.state.collect(::syncFromCast) }
+        }
         pollJob = scope.launch {
             while (isActive) {
-                syncFromController()
+                if (state.value.casting) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (state.value.playing && now - lastCastSaveMs >= 10_000L) saveCastPosition()
+                    if (castSleepEndMs > 0L) {
+                        val remaining = ((castSleepEndMs - now).coerceAtLeast(0L) + 59_999L) / 60_000L
+                        mutableState.update { it.copy(sleepMinutes = remaining.toInt()) }
+                        if (remaining == 0L) {
+                            castSleepEndMs = 0L
+                            pause()
+                        }
+                    }
+                } else syncFromController()
                 delay(350)
             }
         }
@@ -351,7 +384,7 @@ internal class BookPlaybackController(
     }
 
     private fun syncFromController(reconcileService: Boolean = false) {
-        if (!transport.isConnected) return
+        if (state.value.casting || !transport.isConnected) return
         val item = transport.currentMediaItem
         val extras = item?.mediaMetadata?.extras
         val itemBookId = extras?.getString("bookId")
@@ -412,7 +445,7 @@ internal class BookPlaybackController(
 
     private fun refreshSleepStatus() {
         transport.requestSleepMinutes { mins ->
-            mutableState.update { if (it.book != null) it.copy(sleepMinutes = mins) else it }
+            mutableState.update { if (it.book != null && !it.casting) it.copy(sleepMinutes = mins) else it }
         }
     }
 
@@ -428,7 +461,13 @@ internal class BookPlaybackController(
                 val summary = repository.api().book(bookId)
                 val chapters = loadChapters(summary.id, owner)
                 if (epoch != loadEpoch || profile != repository.session.cacheScope()) return@launch
-                preparedItems = buildMediaItems(summary, profile, chapters, 0, "resume")
+                val extras = transport.currentMediaItem?.mediaMetadata?.extras
+                val token = extras?.getString("syncToken") ?: java.util.UUID.randomUUID().toString()
+                val sync = repository.listeningSync(token) {
+                    BookSync(repository, bookId, "listening", extras?.getInt("baseVersion"))
+                }
+                listeningSync = sync
+                preparedItems = buildMediaItems(summary, profile, chapters, sync.currentVersion(), "resume", token)
                 val activeIdx = transport.currentMediaItemIndex.coerceIn(0, chapters.lastIndex.coerceAtLeast(0))
                 mutableState.value = BookPlaybackState(
                     book = summary,
@@ -471,7 +510,7 @@ internal class BookPlaybackController(
         chapters: List<BookAudioChapter>,
         baseVersion: Int,
         intent: String,
-        syncToken: String = java.util.UUID.randomUUID().toString(),
+        syncToken: String,
     ): List<MediaItem> {
         val coverUri = if (book.hasCover) Uri.parse(repository.url("api", "v1", "books", book.id, "cover")) else null
         return chapters.map { entry ->
@@ -511,6 +550,13 @@ internal class BookPlaybackController(
     ) {
         if (!book.hasAudiobook) return
         val current = mutableState.value
+        if (autoplay && !current.casting && cast?.state?.value?.isCasting == true) {
+            scope.launch {
+                cast.selectLocal().join()
+                if (!cast.state.value.isCasting) open(book, autoplay, targetChapterIndex, forceReload, alignment)
+            }
+            return
+        }
         if (
             !forceReload &&
             !current.syncConflict &&
@@ -576,11 +622,14 @@ internal class BookPlaybackController(
                     abs(it - (if (checkpoint.speed > 0f) checkpoint.speed else 1f))
                 } ?: 1f
 
-                val items = buildMediaItems(book, profile, chapters, sync.currentVersion(), intent)
+                val token = java.util.UUID.randomUUID().toString()
+                listeningSync = repository.listeningSync(token) { sync }
+                val items = buildMediaItems(book, profile, chapters, sync.currentVersion(), intent, token)
                 preparedItems = items
                 mutablePositionMs.value = startPosMs
 
-                val shouldAttach = forceReload || autoplay || !t.isPlaying
+                val remote = cast?.state?.value?.activeTarget?.takeIf { current.casting }
+                val shouldAttach = remote == null && (forceReload || autoplay || !t.isPlaying)
                 if (shouldAttach) {
                     t.setMediaItems(items, startIndex, startPosMs)
                     t.setPlaybackSpeed(resolvedSpeed)
@@ -599,6 +648,8 @@ internal class BookPlaybackController(
                     buffering = false,
                     loading = false,
                     attached = shouldAttach,
+                    casting = remote != null,
+                    sleepMinutes = if (remote != null) current.sleepMinutes else 0,
                     speed = resolvedSpeed,
                     seriesAutoplay = savedSeriesAutoplay(),
                     syncConflict = sync.conflict || repository.bookSyncConflict.value == book.id,
@@ -608,7 +659,7 @@ internal class BookPlaybackController(
                         else -> BookAudioPosition(checkpoint.chapter, checkpoint.position)
                     },
                 )
-                refreshSleepStatus()
+                if (remote != null) playOnSpeaker(remote, autoplay) else refreshSleepStatus()
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: Exception) {
@@ -619,6 +670,122 @@ internal class BookPlaybackController(
                 }
             }
         }
+    }
+
+    fun selectOutput(target: ActiveCastTarget) {
+        if (state.value.loading || state.value.activeChapter == null) return
+        if (state.value.casting && cast?.state?.value?.activeTarget?.targetKey == target.targetKey) return
+        if (!state.value.casting) {
+            syncFromController()
+            val autoplay = state.value.playing || transport.playWhenReady
+            castSleepEndMs = if (state.value.sleepMinutes > 0) SystemClock.elapsedRealtime() + state.value.sleepMinutes * 60_000L else 0L
+            mutableState.update { it.copy(casting = true, attached = false) }
+            transport.detachForCast()
+            playOnSpeaker(target, autoplay)
+        } else {
+            playOnSpeaker(target, state.value.playing)
+        }
+    }
+
+    private fun playOnSpeaker(target: ActiveCastTarget, autoplay: Boolean) {
+        onPlayStarted()
+        val current = state.value
+        val chapter = current.activeChapter ?: return
+        val track = current.book?.castChapter(chapter) ?: return
+        endedChapterId = null
+        val canSeek = target !is ActiveCastTarget.Bridge || target.device.capabilities.canSeek
+        mutableState.update { it.copy(casting = true, canSeek = canSeek, playing = autoplay, buffering = autoplay, error = null) }
+        cast?.playBook(target, track, mutablePositionMs.value, autoplay)
+    }
+
+    private fun syncFromCast(remote: CastUiState) {
+        val current = state.value
+        if (!current.casting || remote.busy) return
+        val target = remote.activeTarget
+        val canSeek = target !is ActiveCastTarget.Bridge || target.device.capabilities.canSeek
+        if (current.canSeek != canSeek) mutableState.update { it.copy(canSeek = canSeek) }
+        val chapter = current.activeChapter ?: return
+        val id = "book_ch_${current.book?.id}_${chapter.index}"
+        if (remote.errorCode != null && remote.activeState?.trackId != id) {
+            mutableState.update { it.copy(playing = false, buffering = false) }
+            return
+        }
+        val report = remote.activeState?.takeIf { it.trackId == id && remote.bookTrack?.id == id } ?: return
+        val position = report.positionMs.coerceIn(0L, chapter.resolvedDurationMs)
+        val playing = report.state == "playing" || report.state == "buffering"
+        val changed = mutablePositionMs.value != position || current.playing != playing
+        mutablePositionMs.value = position
+        mutableState.update { it.copy(playing = playing, buffering = report.state == "buffering") }
+        if (report.state == "stopped" && report.stopReason == "ended") {
+            if (endedChapterId == id) return
+            endedChapterId = id
+            mutablePositionMs.value = chapter.resolvedDurationMs
+            val next = current.chapters.nextAudioChapter(current.index)
+            if (next != null) {
+                saveCastPosition()
+                selectChapter(next.index, autoplay = true)
+            } else saveCastPosition(completed = true)
+        } else if ((changed && (!playing || remote.explicitSeekMs == position)) || (current.buffering && report.state == "playing")) {
+            saveCastPosition()
+        }
+    }
+
+    private fun saveCastPosition(completed: Boolean = false) {
+        val sync = listeningSync ?: return
+        val current = state.value
+        val chapter = current.activeChapter ?: return
+        if (current.syncConflict) return
+        val fields = JsonObject().apply {
+            addProperty("chapter_index", chapter.index)
+            addProperty("chapter_position_ms", mutablePositionMs.value)
+            addProperty("playback_rate", 1f)
+            addProperty("completed", completed)
+        }
+        lastCastSaveMs = SystemClock.elapsedRealtime()
+        scope.launch {
+            try {
+                sync.save(fields)
+                if (completed && !sync.conflict && listeningSync === sync && state.value.casting &&
+                    state.value.index == chapter.index && !state.value.playing) {
+                    maybeContinueSeries()
+                }
+            } catch (_: IOException) {
+                // BookSync has retained the offline checkpoint.
+            } catch (cause: retrofit2.HttpException) {
+                if (cause.code() != 409 && listeningSync === sync) mutableState.update { it.copy(error = friendlyError(cause)) }
+            }
+        }
+    }
+
+    fun selectLocal() {
+        val coordinator = cast ?: return
+        val current = state.value
+        if (!current.casting) return
+        val position = mutablePositionMs.value
+        val epoch = loadEpoch
+        saveCastPosition()
+        scope.launch {
+            coordinator.selectLocal().join()
+            if (coordinator.state.value.isCasting || epoch != loadEpoch) return@launch
+            val t = awaitTransport() ?: return@launch
+            mutablePositionMs.value = position
+            t.setMediaItems(preparedItems, current.index, position)
+            t.setPlaybackSpeed(current.speed)
+            t.setSleepMinutes(current.sleepMinutes)
+            castSleepEndMs = 0L
+            mutableState.update { it.copy(casting = false, attached = true, canSeek = true, playing = current.playing, buffering = false) }
+            if (current.playing) {
+                t.prepare()
+                t.play()
+            } else t.pause()
+        }
+    }
+
+    fun leaveForMusic() {
+        if (!state.value.casting) return pause()
+        saveCastPosition()
+        castSleepEndMs = 0L
+        mutableState.update { it.copy(casting = false, canSeek = true, playing = false, buffering = false, sleepMinutes = 0) }
     }
 
     fun reloadFromServer(autoplay: Boolean? = null) {
@@ -643,8 +810,23 @@ internal class BookPlaybackController(
             open(book, autoplay = true)
             return
         }
-        val activeBookId = transport.currentMediaItem?.mediaMetadata?.extras?.getString("bookId")
-        val attached = activeBookId == book.id
+        if (!s.casting && cast?.state?.value?.isCasting == true) {
+            open(book, autoplay = true)
+            return
+        }
+        if (s.casting) {
+            val target = cast?.state?.value?.activeTarget ?: return
+            val chapter = s.activeChapter ?: return
+            if (s.playing) pause()
+            else if (cast.state.value.activeState?.state == "paused") {
+                cast.setPlaying(true, listOf(book.castChapter(chapter)), 0, mutablePositionMs.value)
+            } else {
+                if (mutablePositionMs.value >= s.durationMs) mutablePositionMs.value = 0L
+                playOnSpeaker(target, true)
+            }
+            return
+        }
+        val attached = transport.currentMediaItem?.mediaMetadata?.extras?.getString("bookId") == book.id
         if (attached && (transport.isPlaying || transport.playWhenReady)) {
             transport.pause()
         } else {
@@ -667,7 +849,7 @@ internal class BookPlaybackController(
             selectChapter(next.index, current.playing)
         } else if (current.index < current.chapters.lastIndex) {
             val chapter = current.activeChapter ?: return
-            transport.pause()
+            pause()
             seekTo(chapter.resolvedDurationMs)
         }
     }
@@ -689,6 +871,13 @@ internal class BookPlaybackController(
         val book = s.book ?: return
         val chapter = s.chapters.getOrNull(chapterIndex) ?: return
         val position = positionMs.coerceIn(0L, chapter.resolvedDurationMs)
+        if (s.casting) {
+            val target = cast?.state?.value?.activeTarget ?: return
+            mutablePositionMs.value = position
+            mutableState.update { it.copy(index = chapterIndex, beforeAlignment = beforeAlignment, durationMs = chapter.resolvedDurationMs) }
+            playOnSpeaker(target, autoplay)
+            return
+        }
         val activeBookId = transport.currentMediaItem?.mediaMetadata?.extras?.getString("bookId")
         val attached = activeBookId == book.id
         if (autoplay) onPlayStarted()
@@ -725,6 +914,10 @@ internal class BookPlaybackController(
         val book = s.book ?: return
         val duration = s.durationMs.takeIf { it > 0L } ?: s.activeChapter?.resolvedDurationMs ?: Long.MAX_VALUE
         val target = positionMs.coerceIn(0L, duration)
+        if (s.casting) {
+            if (s.canSeek) cast?.seek(target)
+            return
+        }
         mutablePositionMs.value = target
         val activeBookId = transport.currentMediaItem?.mediaMetadata?.extras?.getString("bookId")
         if (activeBookId == book.id) {
@@ -740,7 +933,7 @@ internal class BookPlaybackController(
     }
 
     fun setSpeed(rate: Float) {
-        if (!transport.isConnected) return
+        if (state.value.casting || !transport.isConnected) return
         val s = mutableState.value
         val book = s.book ?: return
         if (transport.currentMediaItem?.mediaMetadata?.extras?.getString("bookId") == book.id) {
@@ -763,9 +956,9 @@ internal class BookPlaybackController(
     private fun maybeContinueSeries() {
         val current = mutableState.value
         val finished = current.book ?: return
-        if (!current.seriesAutoplay || endedBookEpoch == loadEpoch || transport.playerError != null) return
+        if (!current.seriesAutoplay || endedBookEpoch == loadEpoch || (!current.casting && transport.playerError != null)) return
         if (finished.seriesName.isNullOrBlank() || finished.seriesIndex == null) return
-        val currentIndex = transport.currentMediaItemIndex
+        val currentIndex = if (current.casting) current.index else transport.currentMediaItemIndex
         if (current.chapters.isEmpty() || current.chapters.nextAudioChapter(currentIndex) != null) return
 
         val activeEpoch = loadEpoch
@@ -805,7 +998,9 @@ internal class BookPlaybackController(
     fun setSleep(minutes: Int) {
         if (!transport.isConnected) return
         val clamped = minutes.coerceIn(0, 60)
-        transport.setSleepMinutes(clamped)
+        if (state.value.casting) {
+            castSleepEndMs = if (clamped > 0) SystemClock.elapsedRealtime() + clamped * 60_000L else 0L
+        } else transport.setSleepMinutes(clamped)
         mutableState.update { it.copy(sleepMinutes = clamped) }
     }
 
@@ -826,6 +1021,10 @@ internal class BookPlaybackController(
     }
 
     fun pause() {
+        if (state.value.casting) {
+            if (state.value.playing) cast?.pauseRemote()
+            return
+        }
         if (!transport.isConnected) return
         val book = mutableState.value.book ?: return
         if (transport.currentMediaItem?.mediaMetadata?.extras?.getString("bookId") == book.id && (transport.isPlaying || transport.playWhenReady)) {
@@ -835,6 +1034,12 @@ internal class BookPlaybackController(
     }
 
     fun stopAndClose() {
+        if (state.value.casting) {
+            saveCastPosition()
+            cast?.selectLocal()
+        }
+        listeningSync = null
+        castSleepEndMs = 0L
         loadEpoch++
         endedBookEpoch = -1L
         continueJob?.cancel()
@@ -847,6 +1052,7 @@ internal class BookPlaybackController(
     }
 
     fun release() {
+        castJob?.cancel()
         profileJob?.cancel()
         conflictJob?.cancel()
         pollJob?.cancel()

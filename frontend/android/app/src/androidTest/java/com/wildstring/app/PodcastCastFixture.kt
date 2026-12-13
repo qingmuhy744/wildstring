@@ -62,6 +62,11 @@ internal class PodcastCastFixture : Dispatcher(), AutoCloseable {
                 commands.add(command)
                 json(CastCommandResponse(true, commands.size.toLong()))
             }
+            path.endsWith("/books/cast_book/audiobook") -> json(BookAudioManifest(12_000L, listOf(
+                BookAudioChapter(0, 0, 0L, 6_000L, title = "第一章 · 山路"),
+                BookAudioChapter(1, 0, 6_000L, 12_000L, title = "第二章 · 松林"),
+            )))
+            path.endsWith("/books/cast_book/listening-progress") -> json(BookCheckpoint(chapter = 0, position = 2_000L, version = 1))
             path.endsWith("/resume-mode") -> json(PodcastResumeMode("auto"))
             path.endsWith("/podcasts") -> json(listOf(show))
             path.endsWith("/podcasts/${show.id}") -> json(PodcastDetail(show, episodes))

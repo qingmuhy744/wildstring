@@ -20,6 +20,8 @@ MEDIA_TYPES = {
     "flac": "audio/flac",
     "m4a": "audio/mp4",
     "m4b": "audio/mp4",
+    "aac": "audio/mp4",
+    "wav": "audio/wav",
     "ogg": "audio/ogg",
     "opus": "audio/ogg",
     "epub": "application/epub+zip",

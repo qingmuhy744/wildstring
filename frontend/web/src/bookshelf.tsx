@@ -1,3 +1,4 @@
+import { Toaster } from 'sonner';
 import type { AssistantContext, OpenDrafts } from './agent-api';
 import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -1532,6 +1533,12 @@ export function Bookshelf({
           closeReader();
         }}
       >
+        <Toaster
+          id="book-reader"
+          position="top-right"
+          duration={2600}
+          toastOptions={{ className: 'feedback-toast' }}
+        />
         <BookReader
           key={selected.id}
           book={selected}

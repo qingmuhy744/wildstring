@@ -6809,3 +6809,223 @@ for (const podcast of [false, true]) {
     }
   });
 }
+
+test('有声书按章交接、定位、跳过隐藏章、系列连播和进度冲突', async ({ page }) => {
+  const { node, deviceA, state, trigger, popover, speaker, local, compact } =
+    await openCastFixture(page);
+  const commands: CastCommandPayload[] = [];
+  const saves: {
+    chapter_index: number;
+    chapter_position_ms: number;
+    completed: boolean;
+    playback_rate: number;
+  }[] = [];
+  const first = {
+    id: 'rain_book_1',
+    title: '海上夜航 · 第一卷',
+    library_id: 'cast-books',
+    metadata_version: 1,
+    series_name: '海上夜航',
+    series_index: 1,
+    narrators: ['林晓'],
+    has_ebook: false,
+    has_audiobook: true,
+    audiobook_summary: { chapter_count: 3, total_duration_ms: 180000 },
+  };
+  const second = { ...first, id: 'rain_book_2', title: '海上夜航 · 第二卷', series_index: 2 };
+  const chapters = ['雨夜来信', '片花', '长街回声'].map((title, index) => ({
+    chapter_index: index,
+    title,
+    duration_ms: 60000,
+    file_index: 0,
+    start_file_ms: 2000,
+    end_file_ms: 62000,
+    start_book_ms: 60000 * index,
+    hidden: index === 1,
+  }));
+  await page.route('**/api/v1/book-libraries', (route) =>
+    route.fulfill({ json: { items: [{ id: first.library_id, name: '听书' }] } }),
+  );
+  await page.route('**/api/v1/books?*', (route) =>
+    route.fulfill({ json: { items: [first, second], total: 2, has_more: false } }),
+  );
+  await page.route('**/api/v1/books/' + first.id, (route) => route.fulfill({ json: first }));
+  await page.route('**/api/v1/books/*/audiobook', (route) =>
+    route.fulfill({ json: { chapters, files: [], total_duration_ms: 180000 } }),
+  );
+  await page.route('**/api/v1/books/*/audiobook/files/*/stream', (route) =>
+    route.fulfill({
+      path: path.resolve(import.meta.dirname, '../../../tests/fixtures/audio/playback.mp3'),
+      contentType: 'audio/mpeg',
+      headers: { 'Accept-Ranges': 'bytes' },
+    }),
+  );
+  let conflict = false;
+  await page.route('**/api/v1/books/*/listening-progress', (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { version: 0 } });
+    const save = route.request().postDataJSON();
+    saves.push(save);
+    return conflict
+      ? route.fulfill({ status: 409, json: { detail: { code: 'book_progress_conflict' } } })
+      : route.fulfill({ json: { ...save, version: saves.length, updated_at: 1 } });
+  });
+  await page.route('**/api/v1/cast/commands', (route) => {
+    const command = route.request().postDataJSON() as CastCommandPayload;
+    commands.push(command);
+    return route.fulfill({ json: { ok: true, command_id: commands.length } });
+  });
+  const report = (
+    id: string,
+    index: number,
+    position_ms: number,
+    status: CastPlaybackState['state'],
+    ended = false,
+  ) =>
+    sendCastState(page, {
+      ...state,
+      track_id: `book_ch_${id}_${index}`,
+      position_ms,
+      duration_ms: 60000,
+      state: status,
+      stop_reason: ended ? 'ended' : null,
+    });
+  await page.clock.install();
+  await login(page);
+  await section(page, '书架');
+  await page
+    .locator('.bookshelf-grid')
+    .getByRole('button', { name: /海上夜航 · 第一卷/ })
+    .click();
+  await page.getByRole('button', { name: '收听', exact: true }).click();
+  const media = page.locator('audio[src*="/audiobook/files/"]');
+  const progress = compact.getByRole('slider', { name: '播放进度' });
+  const play = compact.getByRole('button', { name: '播放', exact: true });
+  const pause = compact.getByRole('button', { name: '暂停', exact: true });
+  await pause.click();
+  await compact.getByRole('combobox', { name: '播放倍速' }).selectOption('1.5');
+  await progress.fill('3.5');
+  await expect
+    .poll(() => media.evaluate((el: HTMLAudioElement) => el.currentTime))
+    .toBeCloseTo(5.5);
+  await trigger.click();
+  await speaker.click();
+  await expect
+    .poll(() => commands[0])
+    .toMatchObject({
+      action: 'play_queue',
+      track_ids: [`book_ch_${first.id}_0`],
+      start_index: 0,
+      position_ms: 3500,
+    });
+  await expect.poll(() => commands[1]?.action).toBe('pause');
+  await expect(play).toBeVisible();
+  await expect(media).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(popover).not.toBeVisible();
+  await report(first.id, 0, 22000, 'playing');
+  await expect(progress).toHaveValue('22');
+  await compact.getByRole('button', { name: /后退15秒/ }).click();
+  await expect.poll(() => commands.at(-1)).toMatchObject({ action: 'seek', position_ms: 7000 });
+  await report(first.id, 0, 7000, 'playing');
+  await compact.getByRole('button', { name: /前进30秒/ }).click();
+  await expect.poll(() => commands.at(-1)).toMatchObject({ action: 'seek', position_ms: 37000 });
+  await pause.click();
+  await expect.poll(() => commands.at(-1)?.action).toBe('pause');
+  await expect(play).toBeVisible();
+  await progress.fill('4');
+  await expect.poll(() => commands.at(-1)).toMatchObject({ action: 'seek', position_ms: 4000 });
+  await expect
+    .poll(() => saves.at(-1))
+    .toMatchObject({ chapter_index: 0, chapter_position_ms: 4000, playback_rate: 1 });
+  const speed = compact.getByRole('button', { name: /播放倍速 1×/ });
+  await speed.click();
+  await expect(page.getByText('投放时仅支持 1×，切回本机可调速。')).toBeVisible();
+  if (SHOTS_DIR) {
+    for (const width of [1360, 980]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({
+          path: `${SHOTS_DIR}/book-cast-${width}-${theme}.png`,
+          animations: 'disabled',
+        });
+      }
+    }
+    await page.setViewportSize({ width: 1360, height: 900 });
+  }
+  await play.click();
+  await expect.poll(() => commands.at(-1)?.action).toBe('resume');
+  await expect(pause).toBeVisible();
+  await compact.getByRole('button', { name: '睡眠定时设置' }).click();
+  await compact.getByRole('combobox', { name: '睡眠定时', exact: true }).selectOption('15');
+  await page.clock.fastForward(901000);
+  await expect.poll(() => commands.at(-1)?.action).toBe('pause');
+  await report(first.id, 0, 4000, 'paused');
+  await expect(play).toBeVisible();
+  await trigger.click();
+  await local.click();
+  await expect.poll(() => commands.at(-1)?.action).toBe('stop');
+  await expect
+    .poll(() =>
+      media.evaluate((el: HTMLAudioElement) => [el.currentTime, el.playbackRate, el.paused]),
+    )
+    .toEqual([6, 1.5, true]);
+  await play.click();
+  await trigger.click();
+  await speaker.click();
+  await page.keyboard.press('Escape');
+  await expect(speed).toBeVisible();
+  await expect(pause).toBeVisible();
+  deviceA.capabilities.can_seek = false;
+  await page.evaluate(
+    ({ node, device, state }) =>
+      window.dispatchEvent(
+        new CustomEvent('test-sse-devices', {
+          detail: {
+            nodes: [node],
+            devices: [device],
+            states: { [device.target_id]: state },
+          },
+        }),
+      ),
+    {
+      node,
+      device: deviceA,
+      state: { ...state, track_id: `book_ch_${first.id}_0`, state: 'playing' },
+    },
+  );
+  await expect(progress).toBeDisabled();
+  await progress.dispatchEvent('pointerdown');
+  await expect(page.getByText('当前设备不支持跳转。')).toBeVisible();
+  await expect(compact.getByRole('button', { name: /后退15秒/ })).toBeDisabled();
+  await report(first.id, 0, 60000, 'stopped');
+  await expect(play).toBeVisible();
+  expect(commands.at(-1)?.track_ids).toEqual([`book_ch_${first.id}_0`]);
+  await report(first.id, 0, 60000, 'stopped', true);
+  await expect.poll(() => commands.at(-1)?.track_ids).toEqual([`book_ch_${first.id}_2`]);
+  await expect(compact).toContainText('长街回声');
+  await report(first.id, 0, 60000, 'stopped', true);
+  await report(first.id, 2, 60000, 'stopped', true);
+  await expect.poll(() => commands.at(-1)?.track_ids).toEqual([`book_ch_${second.id}_0`]);
+  expect(saves).toContainEqual(
+    expect.objectContaining({ chapter_index: 2, chapter_position_ms: 60000, completed: true }),
+  );
+  await compact.getByRole('button', { name: '下一章' }).click();
+  await expect.poll(() => commands.at(-1)?.track_ids).toEqual([`book_ch_${second.id}_2`]);
+  conflict = true;
+  await report(second.id, 2, 8000, 'paused');
+  await expect(compact.getByRole('alert')).toContainText('另一台设备更新了进度');
+  const count = saves.length;
+  await report(second.id, 2, 60000, 'stopped', true);
+  await expect(progress).toHaveValue('60');
+  expect(saves).toHaveLength(count);
+  await play.click();
+  await expect(pause).toBeVisible();
+  await section(page, '全部歌曲');
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await expect(compact).not.toHaveClass(/book-player-bar/);
+  await expect.poll(() => commands.at(-1)?.track_ids?.[0]).toMatch(/^(?!book_ch_).+/);
+  expect(
+    commands.filter((command) => command.track_ids?.[0] === `book_ch_${first.id}_2`),
+  ).toHaveLength(1);
+});

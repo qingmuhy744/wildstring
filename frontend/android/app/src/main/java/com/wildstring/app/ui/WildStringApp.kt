@@ -1171,6 +1171,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     bookState = bookState,
                     wide = wideEnough && bookHeight >= wideMinHeight,
                     chaptersSheetOpen = bookChaptersOpen,
+                    onCast = { castSheetOpen = true },
                     onChaptersSheetChange = { bookChaptersOpen = it },
                     onDismiss = { bookExpanded = false; bookChaptersOpen = false },
                     onOpenBook = { bookId ->
@@ -1326,6 +1327,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             CastOutputSheet(
                 vm = vm,
                 floating = wide && !compact,
+                bookOutput = destination == "book-player",
                 onDismiss = { castSheetOpen = false },
             )
         }

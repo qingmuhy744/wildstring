@@ -1222,6 +1222,7 @@
     "revokeNode": "撤销",
     "confirmRevoke": "确认撤销",
     "cancel": "取消",
+    "noSeek": "当前设备不支持跳转。",
     "fixedSpeed": "投放时仅支持 1×，切回本机可调速。"
   },
   "errors": {

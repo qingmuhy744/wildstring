@@ -45,7 +45,13 @@ pub fn parse_upnp_duration(raw: &str) -> Option<u64> {
     {
         return None;
     }
-    let clean = trimmed.split('.').next().unwrap_or(trimmed);
+    let (clean, fraction) = trimmed.split_once('.').unwrap_or((trimmed, ""));
+    let millis = fraction
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .zip([100, 10, 1])
+        .map(|(digit, weight)| u64::from(digit - b'0') * weight)
+        .sum::<u64>();
     let parts: Vec<&str> = clean.split(':').collect();
     let secs = match parts.as_slice() {
         [h, m, s] => {
@@ -64,7 +70,7 @@ pub fn parse_upnp_duration(raw: &str) -> Option<u64> {
         [s] => s.parse().ok()?,
         _ => return None,
     };
-    Some(secs.saturating_mul(1000))
+    Some(secs.saturating_mul(1000).saturating_add(millis))
 }
 
 pub fn build_didl_lite(meta: &DidlMetadata) -> String {

@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -123,6 +124,7 @@ internal fun BookAudioPlayerScreen(
     bookState: BookPlaybackState,
     wide: Boolean,
     chaptersSheetOpen: Boolean,
+    onCast: () -> Unit,
     onChaptersSheetChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onOpenBook: (String) -> Unit,
@@ -171,6 +173,7 @@ internal fun BookAudioPlayerScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                CastHeaderButton(vm, onCast)
                 IconButton(
                     tactile { sleepDialog = true },
                     Modifier.semantics { selected = bookState.sleepMinutes > 0 },
@@ -217,6 +220,7 @@ internal fun BookAudioPlayerScreen(
                             compactArt = false,
                             speedMenuOpen = speedMenuOpen,
                             onSpeedMenuChange = { speedMenuOpen = it },
+                            onCast = onCast,
                             onOpenBook = onOpenBook,
                             onOpenChapters = null,
                         )
@@ -253,6 +257,7 @@ internal fun BookAudioPlayerScreen(
                             compactArt = compactArt,
                             speedMenuOpen = speedMenuOpen,
                             onSpeedMenuChange = { speedMenuOpen = it },
+                            onCast = onCast,
                             onOpenBook = onOpenBook,
                             onOpenChapters = { onChaptersSheetChange(true) },
                         )
@@ -343,12 +348,15 @@ private fun BookPlayerControlsPane(
     compactArt: Boolean,
     speedMenuOpen: Boolean,
     onSpeedMenuChange: (Boolean) -> Unit,
+    onCast: () -> Unit,
     onOpenBook: (String) -> Unit,
     onOpenChapters: (() -> Unit)?,
 ) {
     val feedback = LocalTactileFeedback.current
     var scrubMs by remember(book.id, bookState.index) { mutableStateOf<Float?>(null) }
+    val context = LocalContext.current
     val activeChapter = bookState.activeChapter
+    val previousChapter = bookState.chapters.lastOrNull { it.index < bookState.index && !it.hidden }
     val coverHeight = if (compactArt) 144.dp else 210.dp
     val coverWidth = (coverHeight.value * 0.72f).dp
 
@@ -399,7 +407,10 @@ private fun BookPlayerControlsPane(
         }
     }
 
-    Spacer(Modifier.height(14.dp))
+    if (bookState.casting) {
+        val cast by vm.cast.state.collectAsStateWithLifecycle()
+        CastDevicePill(cast, "book-cast-status", onCast)
+    } else Spacer(Modifier.height(14.dp))
 
     Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
         val displayPos = scrubMs?.toLong() ?: positionMs
@@ -415,7 +426,7 @@ private fun BookPlayerControlsPane(
                 scrubMs = null
             },
             valueRange = 0f..maxRange,
-            enabled = durationMs > 0L && !bookState.loading,
+            enabled = durationMs > 0L && !bookState.loading && bookState.canSeek,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
@@ -445,11 +456,11 @@ private fun BookPlayerControlsPane(
         PlaybackSkipButton(
             rewind = true,
             onClick = tactile { vm.bookPlayback.seekBy(-15_000L) },
-            enabled = activeChapter != null && !bookState.loading,
+            enabled = activeChapter != null && !bookState.loading && bookState.canSeek,
         )
         IconButton(
-            onClick = tactile { vm.bookPlayback.selectChapter((bookState.index - 1).coerceAtLeast(0), bookState.playing) },
-            enabled = bookState.chapters.isNotEmpty() && bookState.index > 0 && !bookState.loading,
+            onClick = tactile { previousChapter?.let { vm.bookPlayback.selectChapter(it.index, bookState.playing) } },
+            enabled = previousChapter != null && !bookState.loading,
         ) {
             Icon(Icons.Default.SkipPrevious, stringResource(R.string.books_prev_chapter), Modifier.size(30.dp))
         }
@@ -485,7 +496,7 @@ private fun BookPlayerControlsPane(
         PlaybackSkipButton(
             rewind = false,
             onClick = tactile { vm.bookPlayback.seekBy(30_000L) },
-            enabled = activeChapter != null && !bookState.loading,
+            enabled = activeChapter != null && !bookState.loading && bookState.canSeek,
         )
     }
 
@@ -498,18 +509,21 @@ private fun BookPlayerControlsPane(
     ) {
         Box {
             OutlinedButton(
-                onClick = { onSpeedMenuChange(true) },
+                onClick = {
+                    if (bookState.casting) android.widget.Toast.makeText(context, R.string.cast_fixed_speed, android.widget.Toast.LENGTH_SHORT).show()
+                    else onSpeedMenuChange(true)
+                },
                 shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = 48.dp).alpha(if (bookState.casting) 0.68f else 1f).testTag("book-audio-speed"),
             ) {
                 Icon(Icons.Default.Speed, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    "${bookState.speed}×",
+                    if (bookState.casting) "1×" else "${bookState.speed}×",
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 )
             }
-            DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { onSpeedMenuChange(false) }) {
+            DropdownMenu(expanded = speedMenuOpen && !bookState.casting, onDismissRequest = { onSpeedMenuChange(false) }) {
                 BOOK_PLAYBACK_RATES.forEach { rate ->
                     DropdownMenuItem(
                         text = { Text("${rate}×", style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")) },

@@ -64,7 +64,7 @@ impl ReportSequence {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueTrack {
     pub track_id: String,
     pub title: String,
@@ -78,6 +78,12 @@ pub struct QueueTrack {
     pub mime_type: Option<String>,
     #[serde(default)]
     pub cover_url: Option<String>,
+    #[serde(default)]
+    pub stream_path: Option<String>,
+    #[serde(default)]
+    pub clip_start_ms: Option<u64>,
+    #[serde(default)]
+    pub clip_end_ms: Option<u64>,
 }
 
 impl QueueTrack {
@@ -85,12 +91,34 @@ impl QueueTrack {
         self.track_id.starts_with("podcast_ep_")
     }
 
-    /// Podcast completion and the next starting position belong to the client.
+    pub fn is_audiobook(&self) -> bool {
+        self.track_id.starts_with("book_ch_")
+    }
+
+    pub fn is_client_managed(&self) -> bool {
+        self.is_podcast() || self.is_audiobook()
+    }
+
+    pub fn file_position_ms(&self, position_ms: u64) -> u64 {
+        self.clip_start_ms
+            .unwrap_or_default()
+            .saturating_add(position_ms)
+            .min(self.clip_end_ms.unwrap_or(u64::MAX))
+    }
+
+    pub fn relative_position_ms(&self, file_ms: u64) -> u64 {
+        file_ms
+            .min(self.clip_end_ms.unwrap_or(u64::MAX))
+            .saturating_sub(self.clip_start_ms.unwrap_or_default())
+    }
+
+    /// Chapter and episode completion and the next starting position belong to the client.
     pub fn automatic_next(queue: &[Self], current: usize) -> Option<usize> {
         let current_track = queue.get(current)?;
         let next_index = current + 1;
         let next_track = queue.get(next_index)?;
-        (!current_track.is_podcast() && !next_track.is_podcast()).then_some(next_index)
+        (!current_track.is_client_managed() && !next_track.is_client_managed())
+            .then_some(next_index)
     }
 }
 

@@ -365,7 +365,9 @@ fn nested_device_xml_and_didl_escaping_work() {
     );
 
     assert_eq!(format_upnp_duration(3_723_000), "1:02:03");
-    assert_eq!(parse_upnp_duration("1:02:03.500"), Some(3_723_000));
+    assert_eq!(parse_upnp_duration("1:02:03.500"), Some(3_723_500));
+    assert_eq!(parse_upnp_duration("1:02:03.5"), Some(3_723_500));
+    assert_eq!(parse_upnp_duration("1:02:03.0019"), Some(3_723_001));
     assert_eq!(parse_upnp_duration("NOT_IMPLEMENTED"), None);
     assert_eq!(
         parse_protocol_info_codecs(
@@ -491,7 +493,7 @@ async fn end_to_end_dlna_client_and_playback_controller_with_mock_speaker() {
                         album: "Album".into(),
                         duration_ms: Some(120_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                     QueueTrack {
                         track_id: "t2".into(),
@@ -500,7 +502,7 @@ async fn end_to_end_dlna_client_and_playback_controller_with_mock_speaker() {
                         album: "Album".into(),
                         duration_ms: Some(90_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                 ],
                 start_index: 0,
@@ -741,6 +743,17 @@ async fn fixture_controller(
     let upstream_app = Router::new()
         .route("/api/v1/tracks/{track}/stream", get(fixture_stream))
         .route(
+            "/api/v1/books/a_b/audiobook/files/{track}/stream",
+            get(fixture_stream),
+        )
+        .route(
+            "/api/v1/books/a_b/cover",
+            get(|headers: HeaderMap| async move {
+                assert_eq!(headers[header::AUTHORIZATION], "Bearer cast_node_secret");
+                ([(header::CONTENT_TYPE, "image/jpeg")], "book art")
+            }),
+        )
+        .route(
             "/api/v1/podcasts/episodes/{track}/stream",
             get(fixture_stream),
         )
@@ -784,7 +797,7 @@ fn play_fixture_tracks(ids: &[&str]) -> CommandAction {
                 album: "Album".into(),
                 duration_ms: Some(15_000),
                 mime_type: None,
-                cover_url: None,
+                ..QueueTrack::default()
             })
             .collect(),
         start_index: 0,
@@ -1187,7 +1200,7 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
                         album: "Album".into(),
                         duration_ms: Some(15_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                     QueueTrack {
                         track_id: "t2".into(),
@@ -1196,7 +1209,7 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
                         album: "Album".into(),
                         duration_ms: Some(15_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                 ],
                 start_index: 0,
@@ -1939,7 +1952,7 @@ async fn xiaoai_loop_wraparound_advances_queue_and_stops_after_last_track() {
                         album: "Album".into(),
                         duration_ms: Some(7_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                     QueueTrack {
                         track_id: "t2".into(),
@@ -1948,7 +1961,7 @@ async fn xiaoai_loop_wraparound_advances_queue_and_stops_after_last_track() {
                         album: "Album".into(),
                         duration_ms: Some(5_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                 ],
                 start_index: 0,
@@ -2074,7 +2087,7 @@ async fn set_next_uri_failure_is_cached_per_device() {
                         album: "B".into(),
                         duration_ms: Some(180_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                     QueueTrack {
                         track_id: "t2".into(),
@@ -2083,7 +2096,7 @@ async fn set_next_uri_failure_is_cached_per_device() {
                         album: "B".into(),
                         duration_ms: Some(180_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                     QueueTrack {
                         track_id: "t3".into(),
@@ -2092,7 +2105,7 @@ async fn set_next_uri_failure_is_cached_per_device() {
                         album: "B".into(),
                         duration_ms: Some(180_000),
                         mime_type: Some("audio/mpeg".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     },
                 ],
                 start_index: 0,
@@ -2421,7 +2434,7 @@ async fn backward_seek_resets_end_watermark_before_stop() {
             album: "Show".into(),
             duration_ms: Some(1_800_000),
             mime_type: None,
-            cover_url: None,
+            ..QueueTrack::default()
         }];
         fixture_command(
             &controller,
@@ -2491,7 +2504,7 @@ async fn backward_seek_resets_end_watermark_before_stop() {
                     album: "Show".into(),
                     duration_ms: Some(1_800_000),
                     mime_type: None,
-                    cover_url: None,
+                    ..QueueTrack::default()
                 }],
                 start_index: 0,
                 position_ms: None,
@@ -2543,7 +2556,7 @@ async fn backward_seek_resets_end_watermark_before_stop() {
                     album: "Show".into(),
                     duration_ms: Some(1_800_000),
                     mime_type: None,
-                    cover_url: None,
+                    ..QueueTrack::default()
                 }],
                 start_index: 0,
                 position_ms: None,
@@ -2592,7 +2605,7 @@ async fn backward_seek_resets_end_watermark_before_stop() {
                     album: "Show".into(),
                     duration_ms: Some(1_800_000),
                     mime_type: None,
-                    cover_url: None,
+                    ..QueueTrack::default()
                 }],
                 start_index: 0,
                 position_ms: None,
@@ -2687,4 +2700,123 @@ async fn mixed_music_to_podcast_queue_stops_for_client_without_preload_or_auto_a
         assert!(cache.get("dlna:track:podcast_ep_ep1").is_none());
         assert!(controller.poll_states().await.is_empty());
     }
+}
+
+#[tokio::test]
+async fn chapter_positions_are_relative_and_clip_end_stops_without_preload_or_advance() {
+    let speaker = Arc::new(Mutex::new(MockRendererState {
+        pause_reports_stopped: true,
+        ..Default::default()
+    }));
+    let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1, false).unwrap();
+    let (controller, proxy, ids) = fixture_controller(
+        &cache,
+        std::slice::from_ref(&speaker),
+        HashMap::from([
+            ("2", Bytes::from_static(b"book file")),
+            ("music", Bytes::from_static(b"song")),
+        ]),
+    )
+    .await;
+    let id = &ids[0];
+    let chapter = QueueTrack {
+        track_id: "book_ch_a_b_5".into(),
+        title: "Chapter".into(),
+        duration_ms: Some(10_000),
+        stream_path: Some("/api/v1/books/a_b/audiobook/files/2/stream".into()),
+        cover_url: Some("/api/v1/books/a_b/cover".into()),
+        clip_start_ms: Some(10_000),
+        clip_end_ms: Some(20_000),
+        ..Default::default()
+    };
+    let music = QueueTrack {
+        track_id: "music".into(),
+        title: "Music".into(),
+        ..Default::default()
+    };
+    let play = |start_index, position_ms| CommandAction::PlayQueue {
+        tracks: vec![music.clone(), chapter.clone(), music.clone()],
+        start_index,
+        position_ms,
+    };
+    let command = |action| ServerCommand {
+        command_id: 1,
+        device_id: id.clone(),
+        action,
+    };
+    fixture_command(&controller, id, play(0, None)).await;
+    assert!(speaker.lock().unwrap().next_uri.is_empty());
+    fixture_command(&controller, id, play(1, None)).await;
+    let (stream_url, cover_url) = {
+        let state = speaker.lock().unwrap();
+        assert_eq!(state.rel_time, "0:00:10");
+        assert!(state.next_uri.is_empty());
+        let (_, body) = state
+            .calls
+            .iter()
+            .rev()
+            .find(|(act, _)| act == "SetAVTransportURI")
+            .unwrap();
+        assert!(!body.contains("cast_node_secret") && !body.contains("/api/v1/"));
+        let didl = xml_tag_text(body, "CurrentURIMetaData").unwrap();
+        (
+            state.current_uri.clone(),
+            xml_tag_text(&didl, "albumArtURI").unwrap(),
+        )
+    };
+    let http = reqwest::Client::new();
+    assert_fixture_audio(&http, &stream_url, b"book file").await;
+    assert_fixture_audio(&http, &cover_url, b"book art").await;
+    let sought = controller
+        .execute_command(command(CommandAction::Seek { position_ms: 3_000 }))
+        .await
+        .unwrap();
+    assert!(matches!(
+        sought.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            position_ms: 3_000,
+            ..
+        }]
+    ));
+    assert_eq!(speaker.lock().unwrap().rel_time, "0:00:13");
+    speaker.lock().unwrap().rel_time = "0:00:14".into();
+    fixture_command(&controller, id, CommandAction::Pause).await;
+    assert!(matches!(
+        controller.poll_states().await.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Paused,
+            position_ms: 4_000,
+            duration_ms: Some(10_000),
+            ..
+        }]
+    ));
+    fixture_command(&controller, id, CommandAction::Resume).await;
+    assert_eq!(speaker.lock().unwrap().rel_time, "0:00:14");
+    speaker.lock().unwrap().rel_time = "0:00:19.499".into();
+    assert!(matches!(
+        controller.poll_states().await.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Playing,
+            position_ms: 9_499,
+            duration_ms: Some(10_000),
+            ..
+        }]
+    ));
+    speaker.lock().unwrap().rel_time = "0:00:19.500".into();
+    let updates = controller.poll_states().await;
+    assert!(
+        matches!(updates.as_slice(), [NodeMessage::PlaybackStateUpdate {
+        state: PlaybackState::Stopped, position_ms: 10_000, duration_ms: Some(10_000), track_id: Some(track),
+        stop_reason: Some(reason), queue_index: None, ..
+    }] if track == "book_ch_a_b_5" && reason == "ended")
+    );
+    assert_eq!(speaker.lock().unwrap().calls.last().unwrap().0, "Stop");
+    assert_eq!(proxy.active_sessions(), 0);
+    assert!(controller.poll_states().await.is_empty());
+    assert_eq!(
+        http.get(&stream_url).send().await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    fixture_command(&controller, id, play(1, Some(5_000))).await;
+    assert_eq!(speaker.lock().unwrap().rel_time, "0:00:15");
 }

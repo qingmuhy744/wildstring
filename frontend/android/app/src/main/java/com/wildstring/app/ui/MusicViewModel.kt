@@ -294,6 +294,7 @@ class MusicViewModel @Inject constructor(
     init {
         bookPlayback = BookPlaybackController(
             repository = repository,
+            cast = cast,
             scope = viewModelScope,
             context = context,
             onPlayStarted = {
@@ -317,7 +318,7 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch {
             cast.state.mapNotNull { st ->
                 val playback = st.activeState?.takeIf { it.trackId != null }
-                if (st.isCasting && playback != null) Triple(playback, st.activeQueue, st.lastTransitionAutomatic) else null
+                if (st.isCasting && st.bookTrack == null && playback != null) Triple(playback, st.activeQueue, st.lastTransitionAutomatic) else null
             }.map { (playback, queue, automatic) ->
                 Triple(playback.trackId, queue?.reported(playback), automatic)
             }.distinctUntilChanged().collect { (remoteTrackId, queue, automatic) ->
@@ -379,7 +380,7 @@ class MusicViewModel @Inject constructor(
             fun requireSelection() { if (generation != authGeneration || selection != repository.session.requestState()?.selection) throw CancellationException(AppLanguage.string(R.string.vm_server_changed)) }
             val saved = repository.cachedCatalog(CatalogQuery())
                 ?: repository.cachedCatalog(CatalogQuery(tab = "library", kind = "albums", title = AppLanguage.string(R.string.vm_title_library)))
-                ?: repository.downloads.entries.value.filter { it.state == "complete" }.map { it.track }.takeIf { it.isNotEmpty() }?.let { CatalogPage(tracks = it, total = it.size) }
+                ?: repository.downloads.entries.value.filter { it.state == "complete" && it.track.bookClip == null }.map { it.track }.takeIf { it.isNotEmpty() }?.let { CatalogPage(tracks = it, total = it.size) }
             requireSelection()
             if (saved != null && repository.session.cacheScope() != null) {
                 mutable.update { it.withWindow(CatalogWindow(mapOf(0 to saved))).copy(connected = true, offline = true, contentKey = query().key) }
@@ -1293,7 +1294,7 @@ class MusicViewModel @Inject constructor(
         val tracks = tracks.filter { it.isAvailable }
         require(tracks.size <= 5000) { AppLanguage.string(R.string.vm_queue_limit_exceeded) }
         if (autoplay) {
-            bookPlayback.pause()
+            bookPlayback.leaveForMusic()
             mutable.update { it.copy(bookBarActive = false) }
         }
         // Media3 transports bundle lists with a retriever; smaller additions also bound each transaction.
@@ -1557,7 +1558,11 @@ class MusicViewModel @Inject constructor(
         queueSnapshot.map { it.entryId },
     )
 
-    fun selectCastLocal() = cast.selectLocalWithQueue(::currentCastQueue) { queue, positionMs ->
+    fun selectCastLocal() {
+        if (bookPlayback.state.value.casting) bookPlayback.selectLocal() else restoreMusicOutput()
+    }
+
+    private fun restoreMusicOutput() = cast.selectLocalWithQueue(::currentCastQueue) { queue, positionMs ->
         val c = controller
         val entryId = queue.entryIds.getOrNull(queue.index)
         if (c != null && entryId != null && restorePausedCastPosition(c, entryId, positionMs)) {

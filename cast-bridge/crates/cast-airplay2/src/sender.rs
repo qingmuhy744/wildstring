@@ -943,7 +943,7 @@ mod tests {
                         album: String::new(),
                         duration_ms: Some(4_000),
                         mime_type: Some("audio/wav".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     }],
                     start_index: 0,
                     position_ms: Some(1_000),
@@ -1013,7 +1013,7 @@ mod tests {
                             album: String::new(),
                             duration_ms: Some(4_000),
                             mime_type: Some("audio/wav".into()),
-                            cover_url: None,
+                            ..QueueTrack::default()
                         },
                         QueueTrack {
                             track_id: "m2".into(),
@@ -1022,7 +1022,7 @@ mod tests {
                             album: String::new(),
                             duration_ms: Some(4_000),
                             mime_type: Some("audio/wav".into()),
-                            cover_url: None,
+                            ..QueueTrack::default()
                         },
                     ],
                     start_index: 0,
@@ -1083,6 +1083,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chapter_stream_decodes_only_the_remaining_clip_and_hands_back_at_eof() {
+        let wav = Bytes::from(build_pcm_wav_bytes(
+            TARGET_SAMPLE_RATE,
+            TARGET_CHANNELS,
+            2_000,
+        ));
+        let app = Router::new().route(
+            "/api/v1/books/b_1/audiobook/files/2/stream",
+            get(move |req: axum::extract::Request| {
+                assert_eq!(req.headers()["authorization"], "Bearer cast_node_secret");
+                assert!(req.uri().query().is_none());
+                let audio = wav.clone();
+                async move { ([("content-type", "audio/wav")], audio) }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = WildStringClient::new(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "cast_node_secret",
+        )
+        .unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (rtsp_addr, rtsp_task) = spawn_closing_rtsp_listener().await;
+        let sender = Arc::new(PipelineTestSender::new(
+            rtsp_addr,
+            [RtpSendBehavior::AlwaysOk],
+        ));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024 * 1024, false).unwrap();
+        let controller =
+            AirPlayPlaybackController::new(sender.clone(), cache.clone(), Some(upstream));
+        let device_id = controller
+            .update_devices(vec![AirPlayDevice::direct("127.0.0.1", 7000, None)])
+            .await
+            .remove(0)
+            .id;
+        let chapter = QueueTrack {
+            track_id: "book_ch_b_1_5".into(),
+            title: "Chapter".into(),
+            duration_ms: Some(300),
+            stream_path: Some("/api/v1/books/b_1/audiobook/files/2/stream".into()),
+            clip_start_ms: Some(1_000),
+            clip_end_ms: Some(1_300),
+            ..QueueTrack::default()
+        };
+        let started = controller
+            .execute_command(ServerCommand {
+                command_id: 1,
+                device_id: device_id.clone(),
+                action: CommandAction::PlayQueue {
+                    tracks: vec![chapter.clone(), chapter],
+                    start_index: 0,
+                    position_ms: Some(100),
+                },
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            started.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Playing,
+                position_ms: 100,
+                duration_ms: Some(300),
+                ..
+            }]
+        ));
+        let updates = poll_until_terminal(&controller, Duration::from_secs(3)).await;
+        for update in &updates {
+            assert!(matches!(
+                update,
+                NodeMessage::PlaybackStateUpdate {
+                    position_ms: 100..=300,
+                    duration_ms: Some(300),
+                    ..
+                }
+            ));
+        }
+        assert!(
+            matches!(updates.last().unwrap(), NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Stopped, stop_reason: Some(reason), queue_index: None,
+            track_id: Some(id), position_ms: 300, error: None, ..
+        } if reason == "ended" && id == "book_ch_b_1_5")
+        );
+        assert_eq!(cache.current_bytes(), 0);
+        let stats = sender.stats.lock().unwrap();
+        assert_eq!(stats.len(), 1);
+        let expected = (TARGET_SAMPLE_RATE / 5).div_ceil(crate::audio::FRAMES_PER_PACKET);
+        assert_eq!(
+            stats[0].succeeded.load(Ordering::Acquire),
+            u64::from(expected)
+        );
+        server.abort();
+        rtsp_task.abort();
+    }
+
+    #[tokio::test]
     async fn transient_rtp_send_error_recovers_to_ended_in_controller() {
         let wav_bytes = Bytes::from(build_pcm_wav_bytes(
             TARGET_SAMPLE_RATE,
@@ -1134,7 +1229,7 @@ mod tests {
                         album: String::new(),
                         duration_ms: Some(200),
                         mime_type: Some("audio/wav".into()),
-                        cover_url: None,
+                        ..QueueTrack::default()
                     }],
                     start_index: 0,
                     position_ms: None,

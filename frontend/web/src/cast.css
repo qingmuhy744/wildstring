@@ -4,6 +4,26 @@
   align-items: center;
 }
 
+.player-options .volume[data-remote] {
+  width: auto;
+}
+
+.cast-fixed-rate {
+  min-width: 3rem;
+  min-height: 32px;
+  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  background: transparent;
+  color: var(--muted);
+}
+
+.cast-fixed-rate,
+.book-player-bar .podcast-skip[aria-disabled='true'],
+.book-audio .book-skip-pill[aria-disabled='true'],
+.book-audio-scrubber:disabled {
+  opacity: 0.65;
+}
+
 .cast-output-trigger {
   display: inline-flex;
   align-items: center;

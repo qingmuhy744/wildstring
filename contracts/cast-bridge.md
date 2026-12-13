@@ -8,7 +8,7 @@
 
 ## 队列与媒体权限
 
-控制端通过登录会话提交 `POST /api/v1/cast/commands`。音乐使用原曲目 ID，播客使用 `podcast_ep_<episode_id>`。两类 ID 可混排，允许重复。以下示例从第二项的 6 秒处开始。
+控制端通过登录会话提交 `POST /api/v1/cast/commands`。音乐使用原曲目 ID，播客使用 `podcast_ep_<episode_id>`。有声书使用 `book_ch_<book_id>_<chapter_index>`，按最后一个下划线分隔书目 ID 和非负十进制章号。三类 ID 可混排，允许重复。以下示例从第二项的 6 秒处开始。
 
 ```json
 {
@@ -25,7 +25,9 @@
 - 节点收到的 `tracks[]` 与状态中的 `track_id` 保留前缀。单集使用单集标题、作者（缺省取节目名）、节目名作为 `title`、`artist`、`album`。`duration_ms` 为毫秒，`mime_type` 优先取缓存路径后缀，再看音频 URL 路径，未知时为 `audio/mpeg`。不下发源地址或本地文件路径。
 - Bridge 用节点 Bearer 读取 `GET/HEAD /api/v1/podcasts/episodes/{episode_id}/stream?proxy=1&cache=1`。已保存文件优先，未命中时服务端代理音频并转发 Range，保留上游 206、416 和 Content-Range。节点请求即使遗漏 proxy 也不跳转到 RSS 源。cache 仅对 GET 申请播放缓存，遵守账号缓存开关和网络策略，未传网络类型时按 unknown 处理。播客不附加音乐转码参数，AirPlay 2 仍受原始编码支持与缓存容量限制。
 - 播客 `cover_url` 为 `/api/v1/podcasts/{podcast_id}/cover`，无封面时为 null。音乐为 `/api/v1/tracks/{track_id}/cover`，缺省时 Bridge 仍尝试同曲目封面。封面只用 GET。Bridge 只接受对应类型的同源相对路径，保留配置的服务端部署子路径，拒绝外链、转义、路径穿越、查询串和片段。音箱只接收 Bridge 临时地址，封面不可用不阻断音频。
-- 音乐和播客媒体路由优先验证显式 Bearer，按节点所属账号逐请求校验权限。无效或撤销的令牌返回 401 `authentication_required`，越权媒体返回 404。节点令牌不授权读取节目目录、单集详情、进度或执行保存。个人关联与管理员全服目录权限沿用普通播放规则。
+- 有声书按节点所有者的 `books:read` 与所属书库授权解析。书、章或音轨不存在、文件不可用或无权点播时，整条队列返回 404 `track_not_found`。章节名和作者列表分别回退到书名，专辑为书名，时长为章长。允许显式点播隐藏章。
+- `QueueTrack` 的可选字段 `stream_path` 指向 `/api/v1/books/{book_id}/audiobook/files/{file_index}/stream`（GET / HEAD），有封面时 `cover_url` 指向 `/api/v1/books/{book_id}/cover`（GET）。桥逐段核对同源路径、条目中的书目 ID 和十进制文件序号。单文件多章或章节只覆盖部分文件时，另传可选的 `clip_start_ms` 和 `clip_end_ms`，分别为文件内起点和排他终点。命令与状态位置均相对章首，桥和直连端仅在设备定位和读取时转换为文件位置。
+- 音乐、播客和有声书媒体路由优先验证显式 Bearer，按节点所属账号逐请求校验权限。无效或撤销的令牌返回 401 `authentication_required`，越权媒体返回 404。节点令牌不授权读取书目、章节列表、节目目录、单集详情、进度或执行保存。个人关联与管理员全服目录权限沿用普通播放规则。
 
 ## 设备与控制
 
@@ -42,12 +44,16 @@
 
 - 自动选网卡时优先使用局域网接口，降低隧道接口的优先级，显式指定接口仍优先。每轮 SSDP 发送 MediaRenderer:1、AVTransport:1、`upnp:rootdevice` 和 `ssdp:all`，按 LOCATION 去重。描述按 AVTransport、RenderingControl、ConnectionManager 服务类型前缀匹配版本，忽略没有 AVTransport 控制地址的应答。
 - `play_queue` 起播后，有 RenderingControl 时在命令剩余时间内并行读取一次 GetVolume、GetMute，最多等 750 ms。成功的字段写入首次回报，单项失败不影响另一项或起播。
-- 控制端暂停后，渲染器报告 STOPPED 或 NO_MEDIA_PRESENT 仍按暂停回报，保留当前播放租约和非零位置。恢复时直接重设当前 URI 并 Play，位置大于零再 Seek。其他状态先尝试 Play，失败或 3 秒内无响应也执行上述重装，整条命令共用原有预算。若已显式停止并释放租约，则从保留的队列项重新取流。`resume` 重装与 `play_queue` 共用初始定位规则。Play 成功后由控制器结算剩余预算，Seek 超时或失败仍上报 `playing` 并返回相应的 `dlna_initial_seek_timeout` 或 `dlna_initial_seek_failed`。控制端应以播放状态核对实际位置，避免重复起播。
+- 暂停前用最多 750 ms 补读一次正位置。控制端暂停期间，PAUSED_PLAYBACK、TRANSITIONING、STOPPED 和 NO_MEDIA_PRESENT 的零位置都不会清除断点或释放播放租约。正常播放中的 TRANSITIONING 零值也不覆盖断点。
+- 快速恢复先用最多 1 秒探测传输状态。已停止或媒体丢失时重设 URI 再 Play，其他状态先尝试 Play，失败或 3 秒内无响应也重装。显式 Stop 已释放租约时从保留的队列项重新取流。直接 Play 成功时，若目标至少 3 秒且确认 PLAYING 后文件位置不超过 2 秒，则恢复断点。
+- 重装、起播与纠正断点共用定位逻辑。在命令预算内最多等 2.5 秒确认 PLAYING，再按文件位置 Seek。目标至少 3 秒时短暂等待后核对位置。Seek 被拒或仍在前 2 秒时最多重试一次。定位最终失败或超时才清零并上报 `dlna_initial_seek_failed` 或 `dlna_initial_seek_timeout`，保持播放租约。
 
-### 自然结束与播客续播
+### 自然结束与客户端续播
+
+- 有声书与播客均由客户端管理。当前或相邻下一条为 `book_ch_` 时禁止预载和自动切歌。DLNA 在播放到文件章尾前 500 ms 时停止，AirPlay 2 在解码到章尾时结束。自然结束释放租约并回报当前章节的 `state="stopped"`、`stop_reason="ended"` 和章长位置。客户端按[书架规则](bookshelf.md#有声书章节与音轨)保存章内进度、跳过隐藏章，显式发送下一章或下一册的 `play_queue`。
 
 - 当前条目或队列下一条目为 `podcast_ep_` 前缀的单集（含 `Music -> Podcast` 混排边界）时，DLNA 和 AirPlay 2 都不预载或自动切到后继条目。当前条目自然结束后停在当前 `track_id`，以 `stop_reason="ended"` 通知控制端并释放流租约，由控制端读取最新播客书签后显式下发 `play_queue` 等命令。相邻两条均为音乐（`Music -> Music`）时，沿用原有预载和自动切歌行为。
-- 自然结束并停播时，`playback_state_update` 携带 `state="stopped"`、`stop_reason="ended"`，省略 `queue_index`。保留结束位置，已知有效时长时取 `duration_ms`，否则保留实际到达的位置。AirPlay 2 以解码器正常到达音源末尾 EOF 为准；发生不可恢复的解码或 I/O 异常时按 `state="error"` 上报，不补齐完整时长且省略 `stop_reason`。DLNA 识别接近末尾后循环回零，或从播放转为 STOPPED／NO_MEDIA_PRESENT 且最近有效位置已到已知时长的最后 4 秒；观测到明显回拖时重置结尾水位，不沿用历史最大位置误判自然结束。中途停止、无法确认结束或手动 Stop 时省略 `stop_reason`。
+- 自然结束并停播时，`playback_state_update` 携带 `state="stopped"`、`stop_reason="ended"`，省略 `queue_index`。保留结束位置，已知有效时长时取 `duration_ms`，否则保留实际到达的位置。AirPlay 2 以解码器正常到达音源末尾 EOF 或指定章尾为准；发生不可恢复的解码或 I/O 异常时按 `state="error"` 上报，不补齐完整时长且省略 `stop_reason`。DLNA 识别接近末尾后循环回零，或从播放转为 STOPPED／NO_MEDIA_PRESENT 且最近有效位置已到已知时长的最后 4 秒；观测到明显回拖时重置结尾水位，不沿用历史最大位置误判自然结束。中途停止、无法确认结束或手动 Stop 时省略 `stop_reason`。
 - Hub 在 REST 快照和 `cast.state` 中仅为 `stopped` 转发 `stop_reason="ended"`，字段缺失、为空、未知或状态不匹配时返回 `null`。控制端仅对匹配当前单集会话的自然结束提交 `ended`，按[单集进度契约](podcast-progress.md)取得本次完成确认后才可移除待播、读取下一集书签并显式发令。失权、未确认或旧节点缺少结束原因时不得推定完成。
 
 ## 账号事件流

@@ -3,6 +3,28 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { CastController, CastDevice, CastNode } from './cast';
 import { Icon } from './icons';
+import { toast } from 'sonner';
+
+export function castHint(control: Element, message: string) {
+  toast(<span role="status">{message}</span>, {
+    id: message,
+    toasterId: control.closest('.book-reader-layout') ? 'book-reader' : undefined,
+  });
+}
+
+export function CastFixedRate({ label }: { label: string }) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      className="cast-fixed-rate tnum"
+      aria-label={`${label} 1×`}
+      onClick={(event) => castHint(event.currentTarget, t('cast.fixedSpeed'))}
+    >
+      1×
+    </button>
+  );
+}
 
 function protocolLabel(protocol: CastDevice['protocol'], t: (k: string) => string): string {
   return protocol === 'airplay2' ? t('cast.protocolAirPlay2') : t('cast.protocolDlna');
@@ -268,7 +290,9 @@ export function CastOutputControl({
               </div>
             )}
           </div>,
-          (fullscreen && wrapRef.current?.closest('.fullscreen-player')) || document.body,
+          wrapRef.current?.closest('dialog[open]') ||
+            (fullscreen && wrapRef.current?.closest('.fullscreen-player')) ||
+            document.body,
         )}
     </div>
   );

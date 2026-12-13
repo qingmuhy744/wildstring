@@ -88,6 +88,7 @@ class BookPlaybackService : MediaSessionService() {
                                 .add(SessionCommand(SLEEP, Bundle.EMPTY))
                                 .add(SessionCommand(SLEEP_STATUS, Bundle.EMPTY))
                                 .add(SessionCommand(STOP_CLEAR, Bundle.EMPTY))
+                                .add(SessionCommand(DETACH_CAST, Bundle.EMPTY))
                                 .build())
                             .build()
                         controller.isTrusted -> MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
@@ -139,6 +140,10 @@ class BookPlaybackService : MediaSessionService() {
                         return Futures.immediateFuture(
                             SessionResult(SessionResult.RESULT_SUCCESS, Bundle().apply { putInt("minutes", remainingMin) }),
                         )
+                    }
+                    if (customCommand.customAction == DETACH_CAST) {
+                        clearSessionPlayback()
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                     }
                     if (customCommand.customAction == STOP_CLEAR) {
                         save(player.currentMediaItem, player.currentPosition)
@@ -297,7 +302,9 @@ class BookPlaybackService : MediaSessionService() {
                 if (key.first != repository.session.cacheScope()) return@withLock
                 try {
                     if (checkpointKey != key || checkpointToken != syncToken) {
-                        val sync = BookSync(repository, key.second, "listening", initialVersion, initialIntent)
+                        val sync = if (syncToken != null) repository.listeningSync(syncToken) {
+                            BookSync(repository, key.second, "listening", initialVersion, initialIntent)
+                        } else BookSync(repository, key.second, "listening", initialVersion, initialIntent)
                         if (initialVersion == null) sync.load()
                         checkpoint = sync
                         checkpointKey = key
@@ -330,5 +337,6 @@ class BookPlaybackService : MediaSessionService() {
         const val SLEEP = "wildstring.book.sleep"
         const val SLEEP_STATUS = "wildstring.book.sleep.status"
         const val STOP_CLEAR = "wildstring.book.stop"
+        const val DETACH_CAST = "wildstring.book.cast"
     }
 }

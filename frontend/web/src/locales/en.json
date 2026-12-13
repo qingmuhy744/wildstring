@@ -1222,6 +1222,7 @@
     "revokeNode": "Revoke",
     "confirmRevoke": "Confirm revoke",
     "cancel": "Cancel",
+    "noSeek": "Seeking is unavailable on this device.",
     "fixedSpeed": "Casting at 1×. Switch to this device to change speed."
   },
   "errors": {

@@ -19,9 +19,13 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from wildstring.auth import Auth, token_hash
+from wildstring.books.access import book_record
 from wildstring.database import Database
+from wildstring.library.fs import open_source
 from wildstring.library.repository import LibraryRepository
 from wildstring.library.scope import library_context
+from wildstring.library.streaming import MEDIA_TYPES
+from wildstring.permissions import scopes_for
 from wildstring.podcast_resources import AUDIO_MIME_TYPES
 from wildstring.podcasts import PodcastManager
 
@@ -460,11 +464,76 @@ class CastHub:
             else None,
         }
 
+    def _resolve_book_chapter(self, user_id: str, track_id: str) -> dict[str, Any]:
+        parts = track_id.removeprefix("book_ch_").rsplit("_", 1)
+        if len(parts) != 2 or not parts[0] or not parts[1].isascii() or not parts[1].isdigit():
+            raise HTTPException(404, "track_not_found")
+        book_id, index = parts
+        with self.database.connect(scoped=False) as db:
+            user = db.execute(
+                "SELECT id,profile FROM users WHERE id=? AND enabled=1", (user_id,)
+            ).fetchone()
+            if user is None or "books:read" not in scopes_for(user):
+                raise HTTPException(404, "track_not_found")
+            try:
+                book = book_record(db, book_id, user)
+            except HTTPException as exc:
+                raise HTTPException(404, "track_not_found") from exc
+            # Hidden chapters can be played explicitly. Only continuous playback skips them.
+            chapter = db.execute(
+                """SELECT c.*, f.duration_ms AS file_duration_ms, f.codec, f.managed_path,
+                          f.relative_name, EXISTS (
+                            SELECT 1 FROM book_audiobook_chapters other
+                            WHERE other.book_id=c.book_id AND other.file_index=c.file_index
+                              AND other.chapter_index!=c.chapter_index
+                          ) AS shared_file
+                   FROM book_audiobook_chapters c JOIN book_audiobook_files f
+                   USING (book_id, file_index) WHERE c.book_id=? AND c.chapter_index=?""",
+                (book_id, index),
+            ).fetchone()
+            if chapter is None:
+                raise HTTPException(404, "track_not_found")
+            file_index = chapter["file_index"]
+            if book["storage_backend"] == "gdrive":
+                if not db.execute(
+                    """SELECT 1 FROM remote_media_objects WHERE entity_kind='book_audiobook_file'
+                       AND entity_id=? AND library_id=? AND available=1""",
+                    (f"{book_id}:{file_index}", book["library_id"]),
+                ).fetchone():
+                    raise HTTPException(404, "track_not_found")
+            else:
+                try:
+                    with open_source(Path(book["managed_root"]), Path(chapter["managed_path"])):
+                        pass
+                except OSError as exc:
+                    raise HTTPException(404, "track_not_found") from exc
+
+        base = f"/api/v1/books/{book_id}"
+        suffix = Path(chapter["relative_name"]).suffix.lower().lstrip(".")
+        codec = (chapter["codec"] or "").lower()
+        track = {
+            "track_id": track_id,
+            "title": chapter["title"] or book["title"],
+            "artist": ", ".join(json.loads(book["authors_json"])) or book["title"],
+            "album": book["title"],
+            "duration_ms": chapter["duration_ms"],
+            "mime_type": MEDIA_TYPES.get(suffix, MEDIA_TYPES.get(codec, "audio/mpeg")),
+            "cover_url": f"{base}/cover" if book["cover_path"] else None,
+            "stream_path": f"{base}/audiobook/files/{file_index}/stream",
+        }
+        start, end = chapter["start_file_ms"], chapter["end_file_ms"]
+        if start > 0 or end < chapter["file_duration_ms"] or chapter["shared_file"]:
+            track.update(clip_start_ms=start, clip_end_ms=end)
+        return track
+
     def _resolve_queue_tracks(self, user_id: str, track_ids: list[str]) -> list[dict[str, Any]]:
         scoped_repo = self.repository.for_user(user_id)
         resolved: list[dict[str, Any]] = []
         with library_context(user_id, None):
             for track_id in track_ids:
+                if track_id.startswith("book_ch_"):
+                    resolved.append(self._resolve_book_chapter(user_id, track_id))
+                    continue
                 if track_id.startswith("podcast_ep_"):
                     resolved.append(self._resolve_episode(user_id, track_id))
                     continue
