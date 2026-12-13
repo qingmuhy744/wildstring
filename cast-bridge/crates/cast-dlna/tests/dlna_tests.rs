@@ -29,11 +29,14 @@ struct MockRendererState {
         Arc<tokio::sync::Notify>,
         Arc<tokio::sync::Notify>,
     )>,
+    timeout_action: Option<(&'static str, u64)>,
     next_uri_fails: bool,
     next_uri_fault_code: Option<String>,
     pause_reports_stopped: bool,
     reject_play_once: bool,
-    reject_seek_once: bool,
+    reject_seeks: usize,
+    ignore_seeks: usize,
+    transitioning_polls: usize,
     transport_state: String,
     track_duration: Option<String>,
     current_uri: String,
@@ -109,6 +112,22 @@ async fn mock_soap(
         .unwrap_or("Unknown")
         .to_string();
 
+    // Advance only after a real loopback request arrives. A globally paused
+    // Tokio clock can expire reqwest's connect timeout before TCP connects.
+    let skip = {
+        let mut guard = state.lock().unwrap();
+        if guard.timeout_action.is_some_and(|(name, _)| name == action) {
+            guard.timeout_action.take()
+        } else {
+            None
+        }
+    };
+    if let Some((_, millis)) = skip {
+        tokio::time::pause();
+        tokio::time::advance(tokio::time::Duration::from_millis(millis)).await;
+        tokio::time::resume();
+        return std::future::pending().await;
+    }
     let stall = {
         let mut guard = state.lock().unwrap();
         if guard
@@ -183,20 +202,32 @@ async fn mock_soap(
             guard.transport_state = "STOPPED".to_string();
             ("urn:schemas-upnp-org:service:AVTransport:1", String::new())
         }
-        "Seek" if std::mem::take(&mut guard.reject_seek_once) => {
+        "Seek" if guard.reject_seeks > 0 => {
+            guard.reject_seeks -= 1;
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         "Seek" => {
-            guard.rel_time = xml_tag_text(&body, "Target").unwrap_or_default();
+            if guard.ignore_seeks > 0 {
+                guard.ignore_seeks -= 1;
+            } else {
+                guard.rel_time = xml_tag_text(&body, "Target").unwrap_or_default();
+            }
             ("urn:schemas-upnp-org:service:AVTransport:1", String::new())
         }
-        "GetTransportInfo" => (
-            "urn:schemas-upnp-org:service:AVTransport:1",
-            format!(
-                "<CurrentTransportState>{}</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>",
-                guard.transport_state
-            ),
-        ),
+        "GetTransportInfo" => {
+            let state = if guard.transport_state == "PLAYING" && guard.transitioning_polls > 0 {
+                guard.transitioning_polls -= 1;
+                "TRANSITIONING"
+            } else {
+                &guard.transport_state
+            };
+            (
+                "urn:schemas-upnp-org:service:AVTransport:1",
+                format!(
+                    "<CurrentTransportState>{state}</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed>"
+                ),
+            )
+        }
         "GetPositionInfo" => {
             let dur = guard.track_duration.as_deref().unwrap_or("0:03:20");
             (
@@ -1279,7 +1310,13 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["SetAVTransportURI", "Play", "Seek"]
+        [
+            "SetAVTransportURI",
+            "Play",
+            "GetTransportInfo",
+            "Seek",
+            "GetPositionInfo"
+        ]
     );
     assert_eq!(speaker.rel_time, "0:00:06");
     assert_eq!(speaker.current_uri, current_uri);
@@ -1288,8 +1325,226 @@ async fn xiaoai_pause_reporting_stopped_preserves_paused_state_and_resumes() {
 }
 
 #[tokio::test]
+async fn pause_samples_before_pause_and_transient_zero_does_not_clear_position() {
+    let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+    let (controller, proxy, id, mock_task, up_task) = setup_mock_controller(speaker.clone()).await;
+    fixture_command(&controller, &id, play_fixture_tracks(&["a"])).await;
+    {
+        let mut state = speaker.lock().unwrap();
+        state.calls.clear();
+        state.rel_time = "0:00:06".into();
+    }
+    fixture_command(&controller, &id, CommandAction::Pause).await;
+    {
+        let state = speaker.lock().unwrap();
+        assert_eq!(
+            state
+                .calls
+                .iter()
+                .map(|(act, _)| act.as_str())
+                .collect::<Vec<_>>(),
+            ["GetPositionInfo", "Pause"]
+        );
+    }
+    for transport in [
+        "PAUSED_PLAYBACK",
+        "TRANSITIONING",
+        "STOPPED",
+        "NO_MEDIA_PRESENT",
+    ] {
+        {
+            let mut state = speaker.lock().unwrap();
+            state.transport_state = transport.into();
+            state.rel_time = "0:00:00".into();
+        }
+        assert!(matches!(
+            controller.poll_states().await.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Paused,
+                position_ms: 6_000,
+                stop_reason: None,
+                ..
+            }]
+        ));
+        assert_eq!(proxy.active_sessions(), 1);
+    }
+    fixture_command(&controller, &id, CommandAction::Resume).await;
+    {
+        let mut state = speaker.lock().unwrap();
+        state.transport_state = "TRANSITIONING".into();
+        state.rel_time = "0:00:00".into();
+    }
+    assert!(matches!(
+        controller.poll_states().await.as_slice(),
+        [NodeMessage::PlaybackStateUpdate {
+            state: PlaybackState::Buffering,
+            position_ms: 6_000,
+            ..
+        }]
+    ));
+    for timeout in [None, Some(("GetPositionInfo", 751))] {
+        speaker.lock().unwrap().timeout_action = timeout;
+        let report = controller
+            .execute_command(ServerCommand {
+                command_id: 2,
+                device_id: id.clone(),
+                action: CommandAction::Pause,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            report.as_slice(),
+            [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Paused,
+                position_ms: 6_000,
+                ..
+            }]
+        ));
+    }
+    mock_task.abort();
+    up_task.abort();
+}
+
+#[tokio::test]
+async fn initial_seek_waits_for_playing_and_retries_rejected_or_ignored_seek_once() {
+    for (reject_seeks, ignore_seeks) in [(1, 0), (0, 1), (0, 2)] {
+        let speaker = Arc::new(Mutex::new(MockRendererState {
+            reject_seeks,
+            ignore_seeks,
+            transitioning_polls: 2,
+            rel_time: "0:00:00".into(),
+            ..Default::default()
+        }));
+        let (controller, proxy, id, mock_task, up_task) =
+            setup_mock_controller(speaker.clone()).await;
+        speaker.lock().unwrap().calls.clear();
+        let mut action = play_fixture_tracks(&["a"]);
+        if let CommandAction::PlayQueue { position_ms, .. } = &mut action {
+            *position_ms = Some(3_000);
+        }
+        let report = controller
+            .execute_command(ServerCommand {
+                device_id: id,
+                command_id: 1,
+                action,
+            })
+            .await
+            .unwrap();
+        let NodeMessage::PlaybackStateUpdate {
+            error,
+            position_ms,
+            state,
+            ..
+        } = &report[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(*state, PlaybackState::Playing);
+        assert_eq!(proxy.active_sessions(), 1);
+        if ignore_seeks == 2 {
+            assert_eq!(*position_ms, 0);
+            assert_eq!(error.as_deref(), Some("dlna_initial_seek_failed"));
+        } else {
+            assert_eq!(*position_ms, 3_000);
+            assert_eq!(*error, None);
+        }
+        let state = speaker.lock().unwrap();
+        let actions: Vec<_> = state
+            .calls
+            .iter()
+            .map(|(act, _)| act.as_str())
+            .filter(|act| !matches!(*act, "GetVolume" | "GetMute"))
+            .collect();
+        let mut expected = vec![
+            "SetAVTransportURI",
+            "Play",
+            "GetTransportInfo",
+            "GetTransportInfo",
+            "GetTransportInfo",
+            "Seek",
+        ];
+        if reject_seeks == 0 {
+            expected.push("GetPositionInfo");
+        }
+        expected.extend(["GetTransportInfo", "Seek", "GetPositionInfo"]);
+        assert_eq!(actions, expected);
+        mock_task.abort();
+        up_task.abort();
+    }
+}
+
+#[tokio::test]
+async fn expired_or_superseded_start_never_seeks() {
+    for superseded in [false, true] {
+        let speaker = Arc::new(Mutex::new(MockRendererState::default()));
+        let (controller, proxy, id, mock_task, up_task) =
+            setup_mock_controller(speaker.clone()).await;
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        if superseded {
+            speaker.lock().unwrap().stall =
+                Some(("GetTransportInfo", entered.clone(), release.clone()));
+        } else {
+            speaker.lock().unwrap().timeout_action = Some(("GetTransportInfo", 2_501));
+        }
+        let mut action = play_fixture_tracks(&["a"]);
+        if let CommandAction::PlayQueue { position_ms, .. } = &mut action {
+            *position_ms = Some(7_000);
+        }
+        let start = tokio::spawn({
+            let controller = controller.clone();
+            async move {
+                controller
+                    .execute_command(ServerCommand {
+                        device_id: id,
+                        command_id: 1,
+                        action,
+                    })
+                    .await
+            }
+        });
+        if superseded {
+            tokio::time::timeout(tokio::time::Duration::from_secs(2), entered.notified())
+                .await
+                .unwrap();
+            for _ in 0..3 {
+                controller.update_devices(Vec::new()).await;
+            }
+            release.notify_one();
+            assert_eq!(start.await.unwrap().unwrap_err(), "dlna_command_superseded");
+            assert_eq!(proxy.active_sessions(), 0);
+        } else {
+            assert!(
+                matches!(start.await.unwrap().unwrap().as_slice(), [NodeMessage::PlaybackStateUpdate {
+                state: PlaybackState::Playing, position_ms: 0, error: Some(e), ..
+            }] if e == "dlna_initial_seek_timeout")
+            );
+            assert_eq!(proxy.active_sessions(), 1);
+        }
+        assert!(speaker
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .all(|(act, _)| act != "Seek"));
+        mock_task.abort();
+        up_task.abort();
+    }
+}
+
+#[tokio::test]
 async fn resume_handles_play_rejection_timeout_and_lost_media() {
-    for scenario in ["paused", "rejected", "timeout", "no_media", "stopped"] {
+    for scenario in [
+        "paused",
+        "rejected",
+        "timeout",
+        "no_media",
+        "stopped",
+        "quick_stop",
+        "probe_timeout",
+        "position_timeout",
+        "reset",
+    ] {
         let speaker = Arc::new(Mutex::new(MockRendererState::default()));
         let (controller, _proxy, id, mock_task, up_task) =
             setup_mock_controller(speaker.clone()).await;
@@ -1307,14 +1562,30 @@ async fn resume_handles_play_rejection_timeout_and_lost_media() {
             state.transport_state = "NO_MEDIA_PRESENT".into();
             state.rel_time = "0:00:00".into();
         }
-        controller.poll_states().await;
-        let release = Arc::new(tokio::sync::Notify::new());
+        if scenario != "quick_stop" {
+            controller.poll_states().await;
+        }
         {
             let mut state = speaker.lock().unwrap();
             state.calls.clear();
+            if scenario == "quick_stop" {
+                state.transport_state = "STOPPED".into();
+                state.rel_time = "0:00:00".into();
+                state.transitioning_polls = 2;
+            }
+            if scenario == "probe_timeout" {
+                state.timeout_action = Some(("GetTransportInfo", 1_001));
+            }
+            if scenario == "position_timeout" {
+                state.timeout_action = Some(("GetPositionInfo", 751));
+            }
+            if scenario == "reset" {
+                state.rel_time = "0:00:02".into();
+                state.ignore_seeks = 1;
+            }
             state.reject_play_once = scenario == "rejected";
             if scenario == "timeout" {
-                state.stall = Some(("Play", Arc::default(), release.clone()));
+                state.timeout_action = Some(("Play", 3_001));
             }
         }
         let report = controller
@@ -1327,18 +1598,70 @@ async fn resume_handles_play_rejection_timeout_and_lost_media() {
             .unwrap();
         assert!(
             matches!(report.as_slice(), [NodeMessage::PlaybackStateUpdate {
-            position_ms, queue_index: Some(1), state: PlaybackState::Playing, ..
+            position_ms, queue_index: Some(1), state: PlaybackState::Playing, error: None, ..
         }] if *position_ms == if scenario == "stopped" { 0 } else { 4000 })
         );
         let state = speaker.lock().unwrap();
         let actions: Vec<_> = state.calls.iter().map(|(name, _)| name.as_str()).collect();
+        let reload = [
+            "SetAVTransportURI",
+            "Play",
+            "GetTransportInfo",
+            "Seek",
+            "GetPositionInfo",
+        ];
         match scenario {
             "stopped" => assert_eq!(actions, ["SetAVTransportURI", "Play"]),
-            "paused" => assert_eq!(actions, ["Play"]),
-            "rejected" => assert_eq!(actions, ["Play", "SetAVTransportURI", "Play", "Seek"]),
-            _ => assert_eq!(actions, ["SetAVTransportURI", "Play", "Seek"]),
+            "paused" => assert_eq!(
+                actions,
+                [
+                    "GetTransportInfo",
+                    "Play",
+                    "GetTransportInfo",
+                    "GetPositionInfo"
+                ]
+            ),
+            "rejected" => assert_eq!(
+                actions,
+                [&["GetTransportInfo", "Play"][..], &reload].concat()
+            ),
+            "timeout" => assert_eq!(actions, [&["GetTransportInfo"][..], &reload].concat()),
+            "probe_timeout" => assert_eq!(actions, ["Play", "GetTransportInfo", "GetPositionInfo"]),
+            "position_timeout" => {
+                assert_eq!(actions, ["GetTransportInfo", "Play", "GetTransportInfo"])
+            }
+            "quick_stop" => assert_eq!(
+                actions,
+                [
+                    "GetTransportInfo",
+                    "SetAVTransportURI",
+                    "Play",
+                    "GetTransportInfo",
+                    "GetTransportInfo",
+                    "GetTransportInfo",
+                    "Seek",
+                    "GetPositionInfo"
+                ]
+            ),
+            "reset" => {
+                assert_eq!(
+                    actions,
+                    [
+                        "GetTransportInfo",
+                        "Play",
+                        "GetTransportInfo",
+                        "GetPositionInfo",
+                        "Seek",
+                        "GetPositionInfo",
+                        "GetTransportInfo",
+                        "Seek",
+                        "GetPositionInfo"
+                    ]
+                );
+                assert_eq!(state.rel_time, "0:00:04");
+            }
+            _ => assert_eq!(actions, reload),
         }
-        release.notify_one();
         mock_task.abort();
         up_task.abort();
     }
@@ -1358,11 +1681,10 @@ async fn resume_seek_errors_report_partial_success_and_keep_the_stream() {
         fixture_command(&controller, &id, CommandAction::Seek { position_ms: 4_000 }).await;
         fixture_command(&controller, &id, CommandAction::Pause).await;
         controller.poll_states().await;
-        let release = Arc::new(tokio::sync::Notify::new());
         if expected == "dlna_initial_seek_failed" {
-            speaker.lock().unwrap().reject_seek_once = true;
+            speaker.lock().unwrap().reject_seeks = 2;
         } else {
-            speaker.lock().unwrap().stall = Some(("Seek", Arc::default(), release.clone()));
+            speaker.lock().unwrap().timeout_action = Some(("Seek", 1_001));
         }
         let reports = controller
             .execute_command_until(
@@ -1375,7 +1697,6 @@ async fn resume_seek_errors_report_partial_success_and_keep_the_stream() {
             )
             .await
             .unwrap();
-        release.notify_one();
         assert!(matches!(
             reports.as_slice(),
             [NodeMessage::PlaybackStateUpdate {
