@@ -443,9 +443,10 @@ class RecommendationExperienceTest {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
                 compose.onNodeWithTag("nav-assistant").performClick()
-                compose.waitUntil(10_000) { compose.onAllNodesWithText("撒野助手").fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText("撒野助手").assertIsDisplayed()
-                compose.onNodeWithText("把我很久没听的收藏整理成歌单", substring = true).assertExists()
+                val assistantTitle = uiString(R.string.agent_ws_assistant_title)
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(assistantTitle).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(assistantTitle).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.agent_ws_prompt_example_1), substring = true).assertExists()
             } finally { cleanup(vm) }
         }
     }
