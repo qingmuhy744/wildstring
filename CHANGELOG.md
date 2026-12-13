@@ -4,6 +4,20 @@
 
 ## [未发布]
 
+## [0.9.0-alpha.23]
+
+### Added
+
+- **全栈有声书 DLNA 与 Cast Bridge 投放** · 新增 `book_ch_<book_id>_<chapter_index>` 队列 ID 约定与可选 `stream_path`／`clip_start_ms`／`clip_end_ms` 字段；后端放行 Cast 节点令牌按账号 `books:read` 与书库授权访问有声书音频流和封面；Rust `cast-core`／`cast-dlna`／`cast-airplay2` 支持多章单文件 M4B 章界切片与客户端托管结束；Android（局域网 DLNA 直连优先本地已下载音轨 + Cast Bridge）与 Web 均在有声书播放器接入输出设备切换、章节交接、`listening-progress` 同步与 `409` 冲突提示、隐藏章跳过、系列自动连播及与音乐／播客抢占接管时的干净脱离（见[书架契约](contracts/bookshelf.md)与[投放桥契约](contracts/cast-bridge.md)）。
+
+### Changed
+
+- **全仓常驻提示清理与受限控件按需反馈** · 移除 Android 与 Web 播客／有声书投放界面常驻原速长句及全屏顶栏限制说明，改用紧凑设备胶囊与视觉置淡的 `1×` 点按轻提示；补齐播客增益、不支持跳转／音量／静音及含播客队列分享按钮的置淡态与按需轻提示；精简收听排行、库外推荐、发现页、播放队列、增益面板、播客缓存／去重回填、上传区与设置页的冗余引导段落，保留全部真实加载、空态、错误、权限、同步冲突与危险确认；Android Web 管理占位页与设置入口补齐打开网页与复制链接；按确认口径保留 Web 播客舞台复古广播报头并简化无简介空态为「这一集没有简介。」，保留登录页左侧品牌黑胶区并移除表单重复副标题，同步修正 Android 库外推荐缓存时间分隔空格。
+
+### Fixed
+
+- **DLNA 暂停后恢复从头（0:00）起播与慢设备就绪重寻址** · 修复 Android 直连 `DirectDlnaController` 与 Rust `cast-dlna` 在面对小爱音箱 S12 等暂停后跌回 `STOPPED` 或发送零位置回报的渲染器时丢失断点的问题：暂停前采样正位置、屏蔽暂停与过渡态零位置清零、快速恢复前主动探测传输状态并在裸 `Play` 静默回零时自动补回定位，按轮次独立就绪窗口等待 `PLAYING` 并在探针不可用或超时后仍尝试 `Seek` 及预算内重试；同步收口 `next`／`previous` 对单章有声书的拦截并补充双端确定性回归测试（见[投放桥契约](contracts/cast-bridge.md)）。
+
 ## [0.9.0-alpha.22]
 
 ### Added
