@@ -64,10 +64,6 @@ def server_origin(request: Request) -> str:
     return f"{scheme}://{netloc}{root_path}"
 
 
-def mcp_resource_uri(request: Request) -> str:
-    return f"{server_origin(request)}/mcp"
-
-
 def protected_resource_metadata_url(request: Request) -> str:
     return f"{server_origin(request)}/.well-known/oauth-protected-resource/mcp"
 

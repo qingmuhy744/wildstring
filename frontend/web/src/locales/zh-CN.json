@@ -3499,11 +3499,6 @@
     "cassette": "磁带",
     "cover": "封面",
     "label": "播放样式",
-    "onAir": "播出中",
-    "podcastCoverAria": "播客封面，点击查看大图",
-    "podcastCoverHelp": "点击或右键查看大封面",
-    "podcastFallback": "播客节目",
-    "standby": "待命",
     "trackCoverAria": "歌曲封面，长按或按回车查看大图",
     "trackCoverHelp": "右键或长按查看大封面",
     "vinyl": "黑胶"

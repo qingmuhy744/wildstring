@@ -25,11 +25,3 @@ export function splitMultiValue(input: string | null | undefined): string[] {
 
   return result;
 }
-
-/**
- * 将多值数组格式化为可读字符串（单行用 / 分隔，多行用换行分隔）
- */
-export function formatMultiValue(items: string[] | null | undefined, multiline = false): string {
-  if (!items || items.length === 0) return '';
-  return multiline ? items.join('\n') : items.join(' / ');
-}

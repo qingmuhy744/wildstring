@@ -268,8 +268,7 @@ export function NowPlaying({
             pointer: event.pointerId,
             blank: isBlank(event.target),
           };
-          const radio = event.target instanceof Element && event.target.closest('.visual-radio');
-          if (current && canPreview(event.target) && !radio) {
+          if (current && canPreview(event.target)) {
             holdTimer.current = setTimeout(() => {
               gesture.current.held = true;
               setArtwork(true);
@@ -305,8 +304,6 @@ export function NowPlaying({
         onContextMenu={(event) => {
           if (!canPreview(event.target)) return;
           event.preventDefault();
-          const radio = event.target instanceof Element && event.target.closest('.visual-radio');
-          if (radio && current) setArtwork(true);
         }}
         onClickCapture={(event) => {
           if (

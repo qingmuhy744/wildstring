@@ -3499,11 +3499,6 @@
     "cassette": "Cassette",
     "cover": "Cover",
     "label": "Player style",
-    "onAir": "ON AIR",
-    "podcastCoverAria": "Podcast cover, click to view full size",
-    "podcastCoverHelp": "Click or right-click to view full cover",
-    "podcastFallback": "Podcast show",
-    "standby": "STANDBY",
     "trackCoverAria": "Track cover, press and hold or press Enter to view full size",
     "trackCoverHelp": "Right-click or press and hold to view full cover",
     "vinyl": "Vinyl"

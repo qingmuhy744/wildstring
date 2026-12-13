@@ -335,25 +335,6 @@ internal fun LyricsSkeleton(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun ReviewSkeleton(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().testTag("review-skeleton"), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 840.dp).fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            SkeletonLine(Modifier.width(180.dp), .6f)
-            SkeletonLine(Modifier.width(300.dp), .9f)
-            repeat(5) {
-                Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SkeletonLine(widthFraction = .25f)
-                        SkeletonLine(widthFraction = .72f)
-                        SkeletonLine(widthFraction = .54f)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun AgentSkeleton(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize().testTag("agent-skeleton"), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 840.dp).fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

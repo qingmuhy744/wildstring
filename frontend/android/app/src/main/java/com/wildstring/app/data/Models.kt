@@ -246,13 +246,7 @@ data class MusicLibrarySource(val id: String, val root: String)
 data class MusicLibrary(val id: String, val name: String, val enabled: Boolean = true,
     val version: Int = 1,
     val sources: List<MusicLibrarySource>? = null, @SerializedName("managed_root") val managedRoot: String? = null)
-data class MusicLibraryCreate(val name: String, @SerializedName("source_roots") val sourceRoots: List<String>)
-data class MusicLibraryInput(val name: String, @SerializedName("source_roots") val sourceRoots: List<String>,
-    val version: Int, val enabled: Boolean = true)
-data class LibraryAccess(val version: Int, @SerializedName("library_ids") val libraryIds: List<String>)
 data class AccountList(val items: List<Account>)
-data class MusicLibraryJob(val kind: String, val full: Boolean = false,
-    @SerializedName("source_id") val sourceId: String = "all", val path: String = ".")
 data class PodcastFollow(val followed: Boolean)
 data class PodcastDownloadSettings(val version: Int = 1,
     @SerializedName("download_policy") val downloadPolicy: String = "none",

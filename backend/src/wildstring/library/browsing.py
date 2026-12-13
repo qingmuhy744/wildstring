@@ -1,6 +1,5 @@
 """Deterministic names and letter groups shared by SQL pages and browse indexes."""
 
-import sqlite3
 import string
 import unicodedata
 from functools import lru_cache
@@ -58,12 +57,3 @@ def track_browse_keys(
         "album_artist_sort": name_order(album_artists[0])[1] if album_artists else None,
         "track_artist_sort": name_order(artists[0] if artists else "")[1],
     }
-
-
-def configure_browse_queries(connection: sqlite3.Connection) -> None:
-    connection.create_function(
-        "browse_group", 1, lambda value: name_order(value)[0], deterministic=True
-    )
-    connection.create_function(
-        "browse_sort", 1, lambda value: name_order(value)[1], deterministic=True
-    )

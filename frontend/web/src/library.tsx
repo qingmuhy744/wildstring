@@ -1816,12 +1816,7 @@ export function Library({
                   void player.playPodcastEpisode(track, true, restart);
                   setNotice(t('library.playingPodcast', { title: track.title }));
                 }}
-                onPlayQueue={() => {
-                  void player.playPodcastQueue();
-                }}
-                onPlayQueuedEpisode={(episodeId) => {
-                  void player.playPodcastQueue(episodeId);
-                }}
+                onPlayQueue={player.playPodcastQueue}
                 onRemoveQueuedEpisode={(id) => {
                   player.removePodcastQueueEpisode(id);
                 }}
