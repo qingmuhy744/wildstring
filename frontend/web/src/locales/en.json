@@ -1,4 +1,17 @@
 {
+  "commands": {
+    "search": "Search music",
+    "help": "Keyboard shortcuts",
+    "toggle": "Play or pause",
+    "move": "Select next or previous",
+    "open": "Play or open",
+    "tracks": "Songs",
+    "placeholder": "Search songs, artists, albums or playlists",
+    "empty": "No matches. Try a different keyword.",
+    "failed": "Search failed. Check your connection and try again.",
+    "denied": "You do not have access. Contact the library owner.",
+    "select": "Select"
+  },
   "editRecovery": {
     "replaceCandidateFields": "Apply this match and replace unsaved changes to the same fields?",
     "loadingFolders": "Loading folders…",

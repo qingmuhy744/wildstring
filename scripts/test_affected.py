@@ -32,6 +32,16 @@ SPECIAL_WEB_ENVS = {spec: env for env, specs in SUITES.values() for spec in spec
 
 # Mapping from Web source file stems to primary Playwright specs
 WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
+    "command-search": ["command-search-shortcuts.spec.ts", "collections.spec.ts", "i18n.spec.ts"],
+    "shortcuts": [
+        "command-search-shortcuts.spec.ts",
+        "player-focus.spec.ts",
+        "bilingual-lyrics.spec.ts",
+        "lyric-gestures.spec.ts",
+        "metadata-review.spec.ts",
+        "bookshelf.spec.ts",
+        "desktop-help.spec.ts",
+    ],
     "row-menu": [
         "agent-platform.spec.ts",
         "library-lifecycle.spec.ts",

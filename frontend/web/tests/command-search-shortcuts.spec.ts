@@ -1,0 +1,227 @@
+import { expect } from '@playwright/test';
+import { audio, captureExperience, login, section, test } from './helpers';
+
+const headers = { 'X-Wildstring-Client': 'web' };
+test('全局搜索四类授权结果、回焦、空态与失败重试', async ({ page }) => {
+  await login(page);
+  const list = await (
+    await page.request.post('/api/v1/playlists', {
+      headers,
+      data: { name: '测试清单', kind: 'manual' },
+    })
+  ).json();
+  try {
+    await page.reload();
+    await page.locator('.track-row .track-title').first().click();
+    await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    const source = (await audio(page)).source;
+    const filter = page.locator('#search');
+    await filter.fill('晴天');
+    await filter.press('Enter');
+    await expect(page.locator('.track-row')).toHaveCount(1);
+    await filter.focus();
+    const before = await page.evaluate(() => scrollY);
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog', { name: '搜索音乐' });
+    const input = dialog.getByRole('combobox', { name: '搜索音乐' });
+    await expect(input).toBeFocused();
+    await input.fill('测试');
+    for (const label of ['歌曲', '艺人', '专辑', '歌单'])
+      await expect(dialog.getByRole('columnheader', { name: label, exact: true })).toBeVisible();
+    await expect(dialog.getByText('合成测试专辑', { exact: true })).toBeVisible();
+    const picker = dialog.locator('select').first();
+    await expect(picker.locator('option').filter({ hasText: list.name })).toHaveCount(1);
+    await expect(picker.locator('option').filter({ hasText: '我喜欢' })).toHaveCount(0);
+    await captureExperience(page, 'music-results');
+    expect((await audio(page)).source).toBe(source);
+    await input.press('ArrowUp');
+    await expect(dialog.locator('.command-result').last()).toHaveAttribute('aria-selected', 'true');
+    await input.press('ArrowDown');
+    await expect(input).toHaveAttribute('aria-activedescendant', 'match-0');
+    await input.fill('没有匹配的关键词000');
+    await expect(dialog.getByRole('status')).toContainText('没有匹配');
+    await captureExperience(page, 'music-empty');
+    await page.route('**/api/v1/artists?*', (route) => route.abort(), { times: 1 });
+    await input.fill('测试');
+    await expect(dialog.getByRole('alert')).toContainText('搜索失败');
+    await captureExperience(page, 'music-error');
+    await dialog.getByRole('button', { name: '重试加载' }).click();
+    await expect(dialog.locator('.command-result').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(filter).toBeFocused();
+    await expect(filter).toHaveValue('晴天');
+    await expect(page.locator('.track-row')).toHaveCount(1);
+    expect(await page.evaluate(() => scrollY)).toBe(before);
+    const trigger = page.locator('.command-trigger');
+    await trigger.click();
+    await page.mouse.click(8, 8);
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Meta+k');
+    await input.fill('测试清单');
+    await expect(dialog.locator('.command-result')).toHaveCount(1);
+    await input.press('Enter');
+    await expect(page.getByRole('heading', { name: list.name })).toBeVisible();
+  } finally {
+    await page.request.delete('/api/v1/playlists/' + list.id + '?version=' + list.version, {
+      headers,
+    });
+  }
+});
+
+test('浏览键、播放控制、下一首与快捷键帮助，输入和组合态不接管', async ({ page }) => {
+  await login(page);
+  const filter = page.locator('#search');
+  await filter.pressSequentially('jk ?');
+  await expect(filter).toHaveValue('jk ?');
+  await filter.fill('');
+  await filter.blur();
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ['j', 'k', 'Enter', ' ', '?'])
+      await page.locator('body').dispatchEvent('keydown', { key, ...init });
+  }
+  await expect(page.locator('[data-key-selected],dialog[open]')).toHaveCount(0);
+  const rows = page.locator('.track-row');
+  await page.keyboard.press('j');
+  await page.keyboard.press('j');
+  await expect(rows.nth(1)).toHaveAttribute('data-key-selected', '');
+  await page.keyboard.press('k');
+  await expect(rows.first()).toHaveAttribute('data-key-selected', '');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await page.keyboard.press('Space');
+  await expect.poll(async () => (await audio(page)).paused).toBe(true);
+  const source = (await audio(page)).source;
+  await page.keyboard.press('j');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: '键盘快捷键' })).toBeVisible();
+  await captureExperience(page, 'shortcuts');
+  await page.keyboard.press('?');
+  await expect(page.getByTestId('continuous-list')).toBeFocused();
+  await page.keyboard.press('Control+k');
+  const search = page.locator('.command-search input');
+  await search.fill('晴天');
+  await expect(page.locator('.command-result').first()).toBeVisible();
+  await search.press('Shift+Enter');
+  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+  await expect(page.locator('.queue-panel li')).toHaveCount(4);
+  await expect(page.locator('.queue-panel li').nth(1)).toContainText('晴天测试曲');
+  expect((await audio(page)).source).toBe(source);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.queue-panel')).toHaveCount(0);
+});
+
+test('逐行打点保留 Space', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: '歌曲操作 夜晚测试曲' }).click();
+  await page.getByRole('button', { name: '编辑歌曲信息' }).click();
+  const dialog = page.getByRole('dialog', { name: '编辑歌曲信息' });
+  await dialog.getByRole('button', { name: '歌词', exact: true }).click();
+  await dialog.getByLabel('歌词内容', { exact: true }).fill('第一句\n第二句');
+  await dialog.getByRole('button', { name: '逐行打点', exact: true }).click();
+  await dialog.getByRole('button', { name: '播放打点歌曲' }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await dialog.getByLabel('逐行打点工作区').press('Space');
+  await expect(dialog.getByLabel('第 1 句时间（秒）')).not.toHaveValue('');
+  expect((await audio(page)).paused).toBe(false);
+});
+
+test('阅读器内不触发音乐快捷键', async ({ page }) => {
+  await login(page);
+  const title = '键盘阅读' + Date.now();
+  const { id } = await (
+    await page.request.post('/api/v1/book-libraries', { headers, data: { name: title } })
+  ).json();
+  const uploaded = await page.request.post('/api/v1/books/upload', {
+    headers,
+    multipart: {
+      library_id: id,
+      file: {
+        name: title + '.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('第一章\n键盘测试正文。'),
+      },
+    },
+  });
+  expect(uploaded.status()).toBe(201);
+  await section(page, '书架');
+  await page.getByRole('combobox', { name: '书库', exact: true }).selectOption(id);
+  await page
+    .locator('.bookshelf-grid')
+    .getByRole('button', { name: new RegExp(title) })
+    .click();
+  await page.getByRole('button', { name: '阅读', exact: true }).click();
+  const reader = page.locator('.book-reader');
+  await expect(reader).toBeVisible();
+  for (const key of ['j', 'k', '?', ' ', 'Enter']) await reader.dispatchEvent('keydown', { key });
+  await expect(page.locator('.desktop-dialog,[data-key-selected]')).toHaveCount(0);
+  await expect(reader).toBeVisible();
+});
+
+test('长列表滚动位置、迟到的请求、失权与全屏打开专辑', async ({ page }) => {
+  await login(page);
+  const [song] = (await (await page.request.get('/api/v1/tracks')).json()).items;
+  await page.route('**/api/v1/tracks?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('q') !== '长列表') return route.continue();
+    return route.fulfill({
+      json: {
+        offset: 0,
+        total: 30,
+        limit: 50,
+        items: Array.from({ length: 30 }, (_, i) => ({ ...song, id: 'row-' + i })),
+      },
+    });
+  });
+  await page.locator('#search').fill('长列表');
+  await page.locator('#search').press('Enter');
+  await expect(page.locator('.track-row')).toHaveCount(30);
+  const trigger = page.locator('.track-row .track-title').nth(21);
+  await trigger.focus();
+  const y = await page.evaluate(() => scrollY);
+  expect(y).toBeGreaterThan(0);
+  await page.keyboard.press('Control+k');
+  const input = page.locator('.command-search input');
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    '**/api/v1/artists?*',
+    async (route) => {
+      await pending;
+      await route.fulfill({ json: { items: [{ id: 'stale', name: '过期结果', track_count: 1 }] } });
+    },
+    { times: 1 },
+  );
+  const requested = page.waitForRequest('**/api/v1/artists?*');
+  await input.fill('延迟');
+  await requested;
+  await expect(page.locator('.command-search [role=status]')).toHaveText('正在加载…');
+  await input.fill('夜晚');
+  await expect(page.locator('.command-result').first()).toContainText('夜晚测试曲');
+  release();
+  await page.mouse.move(4, 4);
+  await page.mouse.wheel(0, 300);
+  await page.route(
+    '**/api/v1/albums?*',
+    (route) => route.fulfill({ status: 403, json: { detail: 'forbidden' } }),
+    { times: 1 },
+  );
+  await input.fill('测试');
+  await expect(page.locator('.command-search [role=alert]')).toContainText('无权搜索');
+  await expect(page.locator('.command-search')).not.toContainText('过期结果');
+  await input.press('Escape');
+  await expect(trigger).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(y);
+  await page.keyboard.press('Control+k');
+  await input.fill('夜晚');
+  await expect(page.locator('.command-result').first()).toContainText('夜晚测试曲');
+  await input.press('Enter');
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await expect(page.locator('.fullscreen-player')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await input.fill('合成测试专辑');
+  await page.locator('.command-open').getByText('合成测试专辑', { exact: true }).click();
+  await expect(page.locator('.fullscreen-player')).toBeHidden();
+  await expect(page.getByRole('heading', { name: '合成测试专辑', exact: true })).toBeVisible();
+});

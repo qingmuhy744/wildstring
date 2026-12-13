@@ -1,3 +1,5 @@
+import { CommandSearch } from './command-search';
+import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
 import { AnimatePresence } from 'motion/react';
 import { Toaster, toast } from 'sonner';
 import { trackUnavailableReason } from './api';
@@ -391,7 +393,7 @@ export function Library({
       setNotificationsOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
       event.preventDefault();
       setNotificationsOpen(false);
       notificationTriggerRef.current?.focus();
@@ -1389,6 +1391,15 @@ export function Library({
         }
       : {}),
   };
+  const [panel, setPanel] = useState<'search' | 'help' | null>(null);
+  function playNext(track: Track) {
+    if (player.playNext(track)) setNotice(t('trackActions.playNextNotice', { title: track.title }));
+    else setNotice(t('trackActions.queueFull'));
+  }
+  useShortcuts(listRoot, setPanel, (id) => {
+    const track = page?.items.find((item) => item.id === id);
+    if (track) playNext(track);
+  });
   async function saveEditor(list: Playlist) {
     let selected = list;
     if (editor?.track && list.kind === 'manual') {
@@ -1511,9 +1522,46 @@ export function Library({
     album?.cover_track_id || selectedArtist?.cover_track_id || activePlaylist?.cover_track_id;
   return (
     <>
+      {panel === 'help' && <ShortcutHelp close={() => setPanel(null)} />}
+      {panel === 'search' && (
+        <CommandSearch
+          close={() => setPanel(null)}
+          operations={operations}
+          play={(track) => player.start([track], 0)}
+          next={playNext}
+          openCollection={(result) => {
+            setLyricsOpen(false);
+            setQueueOpen(false);
+            if (result.group === 'artists') openArtist(result.item);
+            else if (result.group === 'albums') {
+              rememberLocation();
+              switchView('albums', false);
+              setAlbum(result.item);
+            } else {
+              setManageOpen(false);
+              setAccountOpen(false);
+              openPlaylist(result.item);
+            }
+          }}
+        />
+      )}
       <div className="app-shell" inert={lyricsOpen} aria-hidden={lyricsOpen || undefined}>
         <aside className="sidebar">
           <Brand onClick={() => switchView('discover')} />
+          <button
+            className="nav-button command-trigger"
+            onClick={() => setPanel('search')}
+            aria-keyshortcuts="Control+k Meta+k"
+          >
+            <span className="nav-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6" />
+              </svg>
+            </span>
+            <span className="nav-label">{t('commands.search')}</span>
+            <kbd>{searchKey}</kbd>
+          </button>
           <nav aria-label={t('nav.main')} className="sidebar-navigation">
             <p className="sidebar-group-label">{t('nav.discoverGroup')}</p>
             {(['discover', 'podcasts', 'books'] as const).map(nav)}
@@ -2245,6 +2293,7 @@ export function Library({
             ) : (
               <div
                 ref={listRoot}
+                tabIndex={-1}
                 className={`continuous-content ${indexEnabled ? 'has-alphabet' : ''}`}
                 data-testid="continuous-list"
               >

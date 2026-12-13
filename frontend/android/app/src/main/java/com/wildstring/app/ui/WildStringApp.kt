@@ -53,6 +53,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
@@ -665,6 +667,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         )
     val savedPages = rememberSaveableStateHolder()
     val tabReselections = remember { MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
+    var focusSearch by remember { mutableStateOf(false) }
     var assistantReturnTab by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.tab) {
         if (state.tab != "assistant") assistantReturnTab = null
@@ -877,6 +880,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                     compact = true,
                                     unread = unread,
                                     notifications = { feature = "notifications" },
+                                    openSearch = if (state.tab == "library" && state.collection == null) ({
+                                        focusSearch = true
+                                        selectTab("search")
+                                        val restored = vm.state.value
+                                        if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
+                                    }) else null,
                                     assistant = if (!rail) ({ selectTab("assistant") }) else null,
                                 )
                             }
@@ -954,7 +963,15 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                 // Keep the editor outside query-keyed pages and discover/result branches.
                                 if (state.tab == "search" && state.collection == null && state.kind != "recent") {
                                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        CatalogSearch(state.query, modifier = if (rail) Modifier.widthIn(max = 1040.dp) else Modifier,
+                                        val requester = remember { FocusRequester() }
+                                        LaunchedEffect(focusSearch) {
+                                            if (focusSearch) {
+                                                requester.requestFocus()
+                                                focusSearch = false
+                                            }
+                                        }
+                                        CatalogSearch(state.query, modifier = Modifier.focusRequester(requester)
+                                            .then(if (rail) Modifier.widthIn(max = 1040.dp) else Modifier),
                                             horizontalPadding = if (rail) 20.dp else 16.dp, search = vm::search)
                                     }
                                 }
