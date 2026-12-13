@@ -3956,6 +3956,8 @@ class CastPodcastRegressionTest {
         val commands: Channel<CastCommandRequest>,
         val receivedCommands: CopyOnWriteArrayList<CastCommandRequest>,
         val writes: CopyOnWriteArrayList<Pair<String, PodcastProgressUpdate>>,
+        val serverProgress: ConcurrentHashMap<String, EpisodeProgress>,
+        val emittedCheckpoints: CopyOnWriteArrayList<CastPodcastCheckpoint>,
         private val playEntered: AtomicReference<CompletableDeferred<Unit>?>,
         private val playGate: AtomicReference<CompletableDeferred<Unit>?>,
         private val pendingGate: AtomicReference<CompletableDeferred<Unit>?>,
@@ -4005,7 +4007,10 @@ class CastPodcastRegressionTest {
         }
     }
 
-    private fun runPausedSeekSwitchFixture(block: suspend (PausedSeekSwitchEnv) -> Unit) = RegressionFixture().use { fixture ->
+    private fun runPausedSeekSwitchFixture(
+        epBInitialPositionSeconds: Long = 120L,
+        block: suspend (PausedSeekSwitchEnv) -> Unit,
+    ) = RegressionFixture().use { fixture ->
         runBlocking {
             val show1 = PodcastSummary("show-1", "Show 1", feedUrl = "https://example.invalid/feed1")
             val epA = PodcastEpisode("ep-a", show1.id, "ga", "Ep A", audioUrl = "https://example.invalid/a.mp3", durationSeconds = 1200)
@@ -4022,7 +4027,7 @@ class CastPodcastRegressionTest {
             val serverProgress = ConcurrentHashMap<String, EpisodeProgress>(
                 mapOf(
                     "ep-a" to EpisodeProgress("ep-a", 1, "other", "tablet", 1, 0, 1200),
-                    "ep-b" to EpisodeProgress("ep-b", 1, "other", "tablet", 1, 120, 1200),
+                    "ep-b" to EpisodeProgress("ep-b", 1, "other", "tablet", 1, epBInitialPositionSeconds, 1200),
                 ),
             )
             val playEntered = AtomicReference<CompletableDeferred<Unit>?>(null)
@@ -4122,8 +4127,10 @@ class CastPodcastRegressionTest {
                     onQueueMutated = { cast.onQueueEdited() },
                 )
             }
+            val emittedCheckpoints = CopyOnWriteArrayList<CastPodcastCheckpoint>()
             val collector = launch {
                 cast.state.castPodcastCheckpoints().collect { report ->
+                    emittedCheckpoints += report
                     if (report.sessionId != null && progress.sessionId(report.episodeId) == report.sessionId) {
                         progress.checkpoint(report.episodeId, report.positionMs, report.durationMs, report.event, force = report.force)
                     }
@@ -4140,6 +4147,8 @@ class CastPodcastRegressionTest {
                         commands = commands,
                         receivedCommands = receivedCommands,
                         writes = writes,
+                        serverProgress = serverProgress,
+                        emittedCheckpoints = emittedCheckpoints,
                         playEntered = playEntered,
                         playGate = playGate,
                         pendingGate = pendingGate,
@@ -4282,6 +4291,77 @@ class CastPodcastRegressionTest {
             assertTrue(env.writes.none { it.first == "ep-b" })
             assertEquals(sessionA, env.progress.sessionId("ep-a"))
             assertEquals(sessionA, env.cast.state.value.podcastSessionId)
+        }
+
+    @Test
+    fun explicitSeekToZeroBeforeFirstDeviceStateReportPreservesZeroAcrossFirstSse() =
+        runPausedSeekSwitchFixture(epBInitialPositionSeconds = 180L) { env ->
+            env.startPausedA()
+            env.writes.clear()
+            env.emittedCheckpoints.clear()
+
+            withTimeout(5_000) { withContext(Dispatchers.Main) { env.queueController.playFromQueue("ep-b") }.join() }
+            val playCmd = withTimeout(5_000) { env.commands.receive() }
+            assertEquals("play_queue", playCmd.action)
+            assertEquals(1, playCmd.startIndex)
+            assertEquals(180_000L, playCmd.positionMs)
+            assertEquals(env.epBTrack.id, playCmd.trackIds?.getOrNull(playCmd.startIndex ?: -1))
+
+            withTimeout(5_000) {
+                env.cast.state.first { !it.busy && it.activeQueue?.let { q -> q.tracks.getOrNull(q.index)?.id } == env.epBTrack.id }
+            }
+            assertNull(env.cast.state.value.activeState)
+            val sessionB = checkNotNull(env.progress.sessionId("ep-b"))
+            assertEquals(sessionB, env.cast.state.value.podcastSessionId)
+            withTimeout(5_000) {
+                while (env.writes.none { it.first == "ep-b" && it.second.event == "play" && it.second.positionSeconds == 180L }) {
+                    delay(20)
+                }
+            }
+            assertEquals(180L, env.serverProgress["ep-b"]?.positionSeconds)
+
+            withContext(Dispatchers.Main) { env.cast.seek(0L) }
+            val seekCmd = withTimeout(5_000) { env.commands.receive() }
+            assertEquals("seek", seekCmd.action)
+            assertEquals(0L, seekCmd.positionMs)
+            withTimeout(5_000) { env.cast.state.first { !it.busy } }
+
+            assertNull(env.cast.state.value.activeState)
+            assertEquals(0L, env.cast.state.value.explicitSeekMs)
+            assertEquals("podcast_ep_ep-b", env.cast.state.value.confirmedZeroTrackId)
+            withTimeout(5_000) {
+                while (env.writes.none { it.first == "ep-b" && it.second.event == "seek" && it.second.positionSeconds == 0L && it.second.sessionId == sessionB }) {
+                    delay(20)
+                }
+            }
+            assertTrue(env.writes.none { it.first == "ep-a" })
+            assertEquals(0L, env.serverProgress["ep-b"]?.positionSeconds)
+
+            env.cast.applyBridgeSnapshot(
+                CastSnapshot(
+                    listOf(node),
+                    listOf(deviceA),
+                    mapOf(deviceA.targetId to CastPlaybackState(node.id, deviceA.id, deviceA.targetId, "playing", env.epBTrack.id, 0L, 1_200_000L, queueIndex = 1)),
+                ),
+            )
+
+            withTimeout(5_000) { env.cast.state.first { it.activeState?.let { s -> s.trackId == env.epBTrack.id && s.state == "playing" } == true } }
+            assertEquals(0L, env.cast.state.value.activeState?.positionMs)
+            assertEquals(0L, env.cast.state.value.recoveryState?.positionMs)
+            assertEquals(0L, env.cast.state.value.explicitSeekMs)
+            assertEquals("podcast_ep_ep-b", env.cast.state.value.confirmedZeroTrackId)
+            withTimeout(5_000) {
+                while (env.emittedCheckpoints.none { it.episodeId == "ep-b" && it.positionMs == 0L && it.event == "seek" && it.sessionId == sessionB && it.force }) {
+                    delay(20)
+                }
+            }
+            assertEquals(0L, env.serverProgress["ep-b"]?.positionSeconds)
+            assertTrue(env.writes.none { it.first == "ep-a" })
+
+            var restoredPosition: Long? = null
+            env.cast.selectLocal { _, pos -> restoredPosition = pos }.join()
+            assertEquals("stop", withTimeout(5_000) { env.commands.receive() }.action)
+            assertEquals(0L, restoredPosition)
         }
 
     private fun episodeTrack(id: String, title: String, durationMs: Long): Track =

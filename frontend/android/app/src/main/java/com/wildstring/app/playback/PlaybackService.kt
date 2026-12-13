@@ -113,23 +113,24 @@ internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckp
             val duration = report.durationMs?.takeIf { it > 0L } ?: track.durationMs
             val ended = report.state == "stopped" && report.stopReason == "ended"
             val position = if (ended && duration > 0L) duration else report.positionMs
-            val explicitZero = position == 0L && cast.explicitSeekMs == 0L
+            val explicitSeekZero = position == 0L && cast.explicitSeekMs == 0L
+            val confirmedZero = explicitSeekZero || (position == 0L && cast.confirmedZeroTrackId == report.trackId)
             when {
                 ended && position > 0L -> CastPodcastCheckpoint(id, position, duration, "ended", cast.podcastSessionId, force = true)
                 report.state == "stopped" || report.state == "error" -> null
                 // A seek warning or a renderer's initial 0:00 is not a user rewind.
-                position == 0L && !explicitZero -> return@collect
+                position == 0L && !confirmedZero -> return@collect
                 else -> CastPodcastCheckpoint(
                     id,
                     position,
                     duration,
                     when {
                         report.state == "paused" -> "pause"
-                        explicitZero -> "seek"
+                        explicitSeekZero -> "seek"
                         else -> "progress"
                     },
                     cast.podcastSessionId,
-                    force = report.state == "paused" || explicitZero,
+                    force = report.state == "paused" || explicitSeekZero,
                 )
             }
         } else null
