@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.0-alpha.15](docs/releases/v0.9.0-alpha.15.md)** · Adds standalone album descriptions (Schema 76, portable sidecars, and MCP drafts), cross-client podcast casting with DLNA/AirPlay 2 recovery hardening, grouped e-book TOC navigation and text-selection preservation, daily recommendation conflict cleanup, Web overlay motion and progress/lyrics render isolation, plus refined Android music sheets, unified catalog toolbars, shared player transitions, Cover AGSL backdrops, and queue-edit epoch fixes. Pre-release only, with no change to stable updates.
+- **Pre-release [v0.9.0-alpha.16](docs/releases/v0.9.0-alpha.16.md)** · Scopes Web mobile fallback to sign-in and MCP OAuth 2.1, unifies Playwright special suites, removes unreachable legacy UI and dead code, and resolves 12 UX blockers across honest built-in catalog references, batch-revert confirmation, readable e-book progression and error/empty/denied states, Web sidebar and draft readability, context menu/queue focus restoration, cast timecode gating, podcast 761px header alignment, and Android offline summaries. Pre-release only, with no change to stable updates.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
