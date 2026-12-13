@@ -1551,6 +1551,8 @@ class CastPodcastRegressionTest {
                 }
             }
 
+            val localeManager = checkNotNull(fixture.context.getSystemService(android.app.LocaleManager::class.java))
+            val previousLocales = localeManager.applicationLocales
             val epA = episodeTrack("ep-a", "Ep A", 1_200_000L)
             val progress = PodcastProgress(fixture.context, fixture.repository)
             val cast = CastCoordinator(fixture.context, fixture.repository, this, progress) {}
@@ -1576,9 +1578,37 @@ class CastPodcastRegressionTest {
                 withContext(Dispatchers.Main) {}
                 assertEquals(AppLanguage.string(R.string.pod_prog_load_failed_retry), progress.message.value)
 
+                val secondPutEntered = CompletableDeferred<Unit>()
+                val secondPutGate = CompletableDeferred<Unit>()
+                putEntered.set(secondPutEntered)
+                putGate.set(secondPutGate)
+
+                progress.checkpoint("ep-a", 15_000L, 1_200_000L, "pause", force = true)
+                withTimeout(5_000) { secondPutEntered.await() }
+
+                withContext(Dispatchers.Main) { progress.completed() }
+                assertEquals(AppLanguage.string(R.string.podcast_already_completed), progress.message.value)
+
+                putEntered.set(null)
+                putGate.set(null)
+                secondPutGate.complete(Unit)
+
+                withTimeout(5_000) { progress.positions.first { it["ep-a"]?.positionSeconds == 15L } }
+                withContext(Dispatchers.Main) {}
+                assertEquals(AppLanguage.string(R.string.podcast_already_completed), progress.message.value)
+
+                localeManager.applicationLocales = android.os.LocaleList.forLanguageTags("zh")
                 withContext(Dispatchers.Main) { progress.syncProblem() }
-                assertEquals(AppLanguage.string(R.string.pod_prog_sync_failed_check_network), progress.message.value)
-                assertNotNull(progress.pageNotice.value)
+                val zhSyncMessage = AppLanguage.string(R.string.pod_prog_sync_failed_check_network)
+                assertEquals(zhSyncMessage, progress.message.value)
+                assertEquals(zhSyncMessage, progress.pageNotice.value?.message)
+
+                withContext(Dispatchers.Main) { progress.clearPageNotice() }
+                localeManager.applicationLocales = android.os.LocaleList.forLanguageTags("en")
+                val enSyncMessage = AppLanguage.string(R.string.pod_prog_sync_failed_check_network)
+                assertNotEquals(zhSyncMessage, enSyncMessage)
+                assertEquals(zhSyncMessage, progress.message.value)
+                assertNull(progress.pageNotice.value)
 
                 progress.checkpoint("ep-a", 30_000L, 1_200_000L, "pause", force = true)
                 withTimeout(5_000) { progress.positions.first { it["ep-a"]?.positionSeconds == 30L } }
@@ -1588,6 +1618,7 @@ class CastPodcastRegressionTest {
                 assertNull(progress.message.value)
                 assertNull(progress.pageNotice.value)
             } finally {
+                localeManager.applicationLocales = previousLocales
                 putGate.get()?.complete(Unit)
                 cast.close()
             }
@@ -1736,12 +1767,12 @@ class CastPodcastRegressionTest {
                         val id = path.substringBeforeLast('/').substringAfterLast('/')
                         if (request.method == "GET") return@respond json(fixture.gson.toJson(serverStates.getValue(id)))
                         val u = fixture.gson.fromJson(request.body.readUtf8(), PodcastProgressUpdate::class.java)
-                        writes += id to u
                         val cur = serverStates.getValue(id)
                         val tailAllowance = ((u.durationSeconds * 5) / 100).coerceIn(30L, 120L)
                         val completed = cur.completed || (u.event in listOf("pause", "stop", "ended") && u.positionSeconds >= u.durationSeconds - tailAllowance)
                         val next = EpisodeProgress(id, cur.version + 1, u.sessionId, u.deviceId, u.sequence, u.positionSeconds, u.durationSeconds, completed)
                         serverStates[id] = next
+                        writes += id to u
                         json(fixture.gson.toJson(next))
                     }
                     else -> MockResponse().setResponseCode(404)
@@ -1891,12 +1922,12 @@ class CastPodcastRegressionTest {
                         val id = path.substringBeforeLast('/').substringAfterLast('/')
                         if (request.method == "GET") return@respond json(fixture.gson.toJson(serverStates.getValue(id)))
                         val u = fixture.gson.fromJson(request.body.readUtf8(), PodcastProgressUpdate::class.java)
-                        writes += id to u
                         val cur = serverStates.getValue(id)
                         val tailAllowance = ((u.durationSeconds * 5) / 100).coerceIn(30L, 120L)
                         val completed = cur.completed || (u.event in listOf("pause", "stop", "ended") && u.positionSeconds >= u.durationSeconds - tailAllowance)
                         val next = EpisodeProgress(id, cur.version + 1, u.sessionId, u.deviceId, u.sequence, u.positionSeconds, u.durationSeconds, completed)
                         serverStates[id] = next
+                        writes += id to u
                         json(fixture.gson.toJson(next))
                     }
                     else -> MockResponse().setResponseCode(404)

@@ -155,6 +155,23 @@ class PodcastProgress @Inject constructor(
     private val mutablePageNotice = MutableStateFlow<PodcastPageNotice?>(null)
     val pageNotice = mutablePageNotice.asStateFlow()
     private var pageNoticeRevision = 0L
+    private val messageLock = Any()
+    private var messageIsSyncProblem = false
+    private fun setMessage(text: String?, syncProblem: Boolean = false) {
+        synchronized(messageLock) {
+            messageIsSyncProblem = text != null && syncProblem
+            mutableMessage.value = text
+        }
+    }
+    private fun clearSyncNotice() {
+        synchronized(messageLock) {
+            if (messageIsSyncProblem) {
+                messageIsSyncProblem = false
+                mutableMessage.value = null
+            }
+            mutablePageNotice.value = null
+        }
+    }
     private val mutableMode = MutableStateFlow(modeForOwner())
     val mode = mutableMode.asStateFlow()
     private val mutablePositions = MutableStateFlow<Map<String, EpisodeProgress>>(emptyMap())
@@ -163,7 +180,7 @@ class PodcastProgress @Inject constructor(
         scope.launch { repository.session.profiles.collect { owner ->
             yield()
             if (owner != repository.session.cacheScope()) return@collect
-            leave(); automaticNextId = null; answer?.complete(null); mutablePrompt.value = null; mutableMessage.value = null; mutablePageNotice.value = null
+            leave(); automaticNextId = null; answer?.complete(null); mutablePrompt.value = null; setMessage(null); clearPageNotice()
             mutablePositions.value = emptyMap()
             mutableMode.value = modeForOwner()
             refreshMode()
@@ -345,7 +362,7 @@ class PodcastProgress @Inject constructor(
         ownerValid(owner)
         if (!stillValid()) return null
         if (prepared.requireSameActive && active != prepared.expectedPreviousActive) return null
-        mutableMessage.value = null
+        setMessage(null)
         val sessionId = stateLock.withLock {
             ownerValid(owner)
             if (!stillValid()) return@withLock null
@@ -407,17 +424,23 @@ class PodcastProgress @Inject constructor(
             catch (_: Exception) { pageProblem(R.string.pod_prog_sync_failed_check_network) }
         }
     }
-    fun clearMessage() { mutableMessage.value = null }
-    fun completed() { mutableMessage.value = AppLanguage.string(R.string.podcast_already_completed) }
+    fun clearMessage() = setMessage(null)
+    fun completed() = setMessage(AppLanguage.string(R.string.podcast_already_completed))
     fun syncProblem() = pageProblem(R.string.pod_prog_sync_failed_check_network)
-    fun playbackProblem() { mutableMessage.value = AppLanguage.string(R.string.pod_prog_load_failed_retry) }
+    fun playbackProblem() = setMessage(AppLanguage.string(R.string.pod_prog_load_failed_retry))
 
     /** A failure the page must surface itself; informational messages stay in [message] only. */
     private fun pageProblem(resource: Int) {
-        mutableMessage.value = AppLanguage.string(resource)
-        mutablePageNotice.value = PodcastPageNotice(++pageNoticeRevision, AppLanguage.string(resource))
+        val text = AppLanguage.string(resource)
+        synchronized(messageLock) {
+            messageIsSyncProblem = true
+            mutableMessage.value = text
+            mutablePageNotice.value = PodcastPageNotice(++pageNoticeRevision, text)
+        }
     }
-    fun clearPageNotice() { mutablePageNotice.value = null }
+    fun clearPageNotice() {
+        synchronized(messageLock) { mutablePageNotice.value = null }
+    }
     fun retry() { scope.launch { flushAll(throttle = true) } }
     private suspend fun flushAll(throttle: Boolean = false) {
         val owner = repository.session.cacheScope() ?: return
@@ -447,17 +470,7 @@ class PodcastProgress @Inject constructor(
                 }
                 // A successful write answers any earlier "sync failed" notice, on the page as well,
                 // without clearing an unrelated playback-load or already-completed notice.
-                val syncNotice = mutablePageNotice.value?.message
-                val currentMessage = mutableMessage.value
-                if (currentMessage != null && (
-                        currentMessage == syncNotice ||
-                        currentMessage == AppLanguage.string(R.string.pod_prog_sync_failed_check_network) ||
-                        currentMessage == AppLanguage.string(R.string.pod_prog_server_update_required)
-                    )
-                ) {
-                    mutableMessage.value = null
-                }
-                mutablePageNotice.value = null
+                clearSyncNotice()
             } catch (error: CancellationException) { throw error }
             catch (error: HttpException) {
                 if (owner != repository.session.cacheScope()) return@withLock
@@ -502,7 +515,7 @@ class PodcastProgress @Inject constructor(
                     catch (error: CancellationException) { throw error }
                     catch (_: Exception) {
                         if (active == session && session.first == repository.session.cacheScope()) {
-                            mutableMessage.value = AppLanguage.string(R.string.pod_prog_sync_failed_check_network)
+                            setMessage(AppLanguage.string(R.string.pod_prog_sync_failed_check_network), syncProblem = true)
                         }
                         return@launch
                     }
