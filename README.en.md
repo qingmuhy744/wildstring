@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.0-alpha.19](docs/releases/v0.9.0-alpha.19.md)** · Carries forward unpublished [0.9.0-alpha.18](https://github.com/qingmuhy744/wildstring/blob/398a7d8decdd3f9e694c5bd9573a379d8ab20563/docs/releases/v0.9.0-alpha.18.md) with Web `Cmd/Ctrl + K` global command search, desktop keyboard shortcuts, Android music top-bar search button, local playback queue drag-and-drop and keyboard reordering, drag-to-sidebar playlist adding, and full-pagination manual playlist reordering, plus a fix for `LyricViewport` unconditional 16ms recomposition starvation during playback. Pre-release only, with no change to stable updates.
+- **Pre-release [v0.9.0-alpha.20](docs/releases/v0.9.0-alpha.20.md)** · Delivers inline playable playlist draft cards and removable track/album/playlist/book (explicitly chosen annotations only) context chips across Web and Android, Web task-scoped continuous draft review and group-scoped notification inspection/reversion, and Android Web review handoff links for complex draft kinds. Pre-release only, with no change to stable updates.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
