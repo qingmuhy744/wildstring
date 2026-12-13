@@ -508,7 +508,12 @@
   opacity: 0;
   cursor: pointer;
 }
-.retro-tuner-track input[type='range']:disabled {
+.retro-tuner:has(input[aria-disabled='true']),
+.retro-volume:has(input[aria-disabled='true']) {
+  opacity: 0.55;
+}
+.retro-knob input[type='range'][aria-disabled='true'],
+.retro-tuner-track input[type='range'][aria-disabled='true'] {
   cursor: default;
 }
 .retro-tuner:has(input:focus-visible) {
@@ -1248,7 +1253,10 @@
   ) {
   color: var(--paper-muted);
 }
-.fullscreen-player[data-player-kind='podcast'] .fullscreen-options .playback-rate-control select {
+.fullscreen-player[data-player-kind='podcast']
+  .fullscreen-options
+  .playback-rate-control
+  :is(select, .cast-fixed-rate) {
   min-height: 36px;
   padding: 7px 24px 7px 10px;
   border: 1px solid color-mix(in srgb, var(--paper-line) 78%, transparent);
@@ -1263,6 +1271,12 @@
   color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+.fullscreen-player[data-player-kind='podcast']
+  .fullscreen-options
+  .playback-rate-control
+  .cast-fixed-rate {
+  padding-inline: 12px;
 }
 .fullscreen-player[data-player-kind='podcast'] .fullscreen-options .playback-rate-control option {
   color: var(--paper-ink);
@@ -1314,7 +1328,7 @@
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-@media (min-width: 1000px) and (max-height: 820px) {
+@media (min-width: 761px) and (max-height: 820px) {
   .fullscreen-player[data-player-kind='podcast'] .fullscreen-header {
     padding-block: 12px 18px;
   }
@@ -1342,8 +1356,12 @@
   .podcast-device-column {
     gap: 16px;
   }
+  /* Scroll the heading with the episodes when the toolbar leaves less than one row. */
   .radio-programme {
-    min-height: 0;
+    overflow-y: auto;
+  }
+  .programme-list {
+    flex-shrink: 0;
   }
   .fullscreen-player[data-player-kind='podcast'] .fullscreen-controls {
     padding-block: 13px 12px;
@@ -1398,10 +1416,6 @@
   .fullscreen-player[data-player-kind='podcast'] .fullscreen-header {
     padding: 12px 18px 10px;
     grid-template-columns: 1fr auto;
-  }
-  .fullscreen-player[data-player-kind='podcast'] .fullscreen-header:has(.cast-speed-note) {
-    grid-template-columns: auto 1fr auto;
-    gap: 6px;
   }
   .fullscreen-player[data-player-kind='podcast'] .fullscreen-header .eyebrow {
     display: none;
@@ -1537,13 +1551,6 @@
   text-underline-offset: 3px;
 }
 
-.cast-speed-note {
-  color: var(--paper-muted);
-  font-size: 13px;
-  text-align: center;
-  max-width: 48vw;
-  text-wrap: balance;
-}
 .programme-track[aria-current='true'] strong {
   color: var(--accent-text);
   text-decoration: underline;

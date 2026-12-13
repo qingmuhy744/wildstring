@@ -407,6 +407,11 @@ class NativeNavigationTest {
                 capture("reference-phone-discovery-player.png")
                 compose.onNodeWithTag("mini-player-queue").performClick()
                 compose.onNodeWithTag("playback-queue").assertIsDisplayed()
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    capture("queue-$theme.png")
+                }
+                compose.runOnIdle { vm.settings.appearance("light") }
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
                 compose.onNodeWithTag("mini-player").assertIsDisplayed()

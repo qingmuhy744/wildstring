@@ -15,7 +15,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -128,7 +128,13 @@ class CastUiTest {
                 val command = fixture.commands.first { it.action == "play_queue" }
                 assertTrue(command.trackIds == fixture.tracks.map { it.id } && command.startIndex == 1 && command.positionMs == 3_000L)
                 compose.onNodeWithTag("cast-sheet-close").performClick()
-                compose.onNodeWithTag("podcast-speed").assertIsNotEnabled()
+                compose.onNodeWithTag("podcast-speed").assertIsEnabled().assertHasClickAction().assertTextContains("1×")
+                compose.onNodeWithText(uiString(R.string.cast_fixed_speed)).assertDoesNotExist()
+                compose.onNodeWithTag("podcast-controls-more").performClick()
+                compose.onNodeWithText(uiString(R.string.podcast_gain_title)).assertIsEnabled().performClick()
+                compose.onNodeWithTag("podcast-gain-slider").assertDoesNotExist()
+                captureScreenshot("podcast-cast-gain.png")
+                SystemClock.sleep(2_000)
                 compose.onNodeWithTag("podcast-cast-status").assertIsDisplayed().assertHasClickAction()
                     .assertHeightIsAtLeast(48.dp).assertTextContains(fixture.speaker.name, substring = true)
                 compose.waitForIdle()
@@ -143,6 +149,14 @@ class CastUiTest {
                 for (theme in listOf("light", "dark")) {
                     compose.runOnIdle { vm.settings.appearance(theme) }
                     captureScreenshot("podcast-cast-$theme.png")
+                }
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    compose.waitForIdle()
+                    compose.onNodeWithTag("podcast-speed").performClick()
+                    compose.onNodeWithText("1.25×").assertDoesNotExist()
+                    captureScreenshot("podcast-cast-speed-$theme.png")
+                    SystemClock.sleep(2_000) // System Toast spans activity and theme changes.
                 }
                 compose.onNodeWithTag("podcast-cast-status").performClick()
                 compose.onNodeWithTag("cast-option-local").performScrollTo().performClick()
@@ -193,8 +207,13 @@ class CastUiTest {
                 for (theme in listOf("light", "dark")) {
                     compose.runOnIdle { vm.settings.appearance(theme) }
                     captureScreenshot("book-cast-$theme.png")
+                }
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    compose.waitForIdle()
                     compose.onNodeWithTag("book-audio-speed").assertHasClickAction().assertTextContains("1×").performClick()
                     captureScreenshot("book-cast-speed-$theme.png")
+                    SystemClock.sleep(2_000) // System Toast spans activity and theme changes.
                     assertTrue(vm.bookPlayback.state.value.speed == 1f)
                 }
                 compose.onNodeWithTag("book-audio-play-toggle").performClick()

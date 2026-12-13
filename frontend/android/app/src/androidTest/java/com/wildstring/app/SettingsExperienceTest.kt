@@ -125,7 +125,11 @@ class SettingsExperienceTest {
                 compose.onNodeWithText(uiString(R.string.settings_assistant)).assertDoesNotExist()
                 compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
                 compose.onNodeWithTag("agent-tab-drafts").assertDoesNotExist()
-                capture("assistant-preferences-en.png")
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    capture("settings-assistant-$theme.png")
+                }
+                compose.runOnIdle { vm.settings.appearance("system") }
                 compose.onNodeWithTag("settings-back").performClick()
                 compose.onNodeWithTag("settings-back").performClick()
                 compose.onNodeWithTag("nav-assistant").performClick()

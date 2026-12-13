@@ -1,4 +1,5 @@
 import type { CastController } from './cast';
+import { restrictedRange } from './cast-output';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
@@ -39,10 +40,15 @@ function Radio({
   const buffering = cast ? cast.activeState?.state === 'buffering' : player.buffering;
   const live = cast ? cast.playing : player.playing && !buffering && !player.error;
   const wantsPlayback = cast ? live || buffering : player.wantsPlayback;
-  const volume = cast ? (cast.activeState?.volume ?? 25) / 100 : player.volume;
+  const unknownVolume = !!cast && cast.activeState?.volume == null;
+  const volume = cast
+    ? (cast.activeState?.volume ?? (cast.activeDevice?.capabilities.can_set_volume ? 25 : 0)) / 100
+    : player.volume;
   const duration = cast?.duration ?? player.duration;
   const position = usePlaybackPosition(cast?.position ?? player.position, active);
   const progress = duration > 0 ? position / duration : 0;
+  const restrictedSeek = !!cast && !cast.activeDevice?.capabilities.can_seek;
+  const restrictedVolume = !!cast && !cast.activeDevice?.capabilities.can_set_volume;
   const vu = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = vu.current;
@@ -149,7 +155,10 @@ function Radio({
       <div className="retro-tuner">
         <div className="retro-tuner-label" aria-hidden="true">
           <span>
-            FM <small className="retro-tuner-hint">{t('podcastStage.dragToSeek')}</small>
+            FM{' '}
+            {!restrictedSeek && (
+              <small className="retro-tuner-hint">{t('podcastStage.dragToSeek')}</small>
+            )}
           </span>
           <span>88</span>
           <span>92</span>
@@ -160,7 +169,10 @@ function Radio({
             108 <small>MHz</small>
           </span>
         </div>
-        <div className="retro-tuner-track" title={t('podcastStage.dragTrackToSeek')}>
+        <div
+          className="retro-tuner-track"
+          title={restrictedSeek ? undefined : t('podcastStage.dragTrackToSeek')}
+        >
           <i />
           <input
             type="range"
@@ -168,7 +180,8 @@ function Radio({
             min="0"
             max={duration || 1}
             step="1"
-            disabled={!duration || (!!cast && !cast.activeDevice?.capabilities.can_seek)}
+            disabled={!duration && !restrictedSeek}
+            {...restrictedRange(restrictedSeek && t('cast.noSeek'))}
             value={Math.min(position, duration || 0)}
             aria-valuetext={`${time(position)} / ${time(duration)}`}
             onChange={(event) =>
@@ -248,7 +261,7 @@ function Radio({
               max="1"
               step="0.01"
               value={volume}
-              disabled={!!cast && !cast.activeDevice?.capabilities.can_set_volume}
+              {...restrictedRange(restrictedVolume && t('cast.noVolume'))}
               aria-label={t('podcastStage.radioVolume')}
               onChange={(event) =>
                 cast
@@ -257,7 +270,9 @@ function Radio({
               }
             />
           </span>
-          <span className="retro-caption">{Math.round(volume * 100)}%</span>
+          <span className="retro-caption">
+            {unknownVolume ? '—' : `${Math.round(volume * 100)}%`}
+          </span>
         </label>
       </div>
       <div className="retro-footnote" aria-hidden="true">
@@ -684,9 +699,10 @@ export function PodcastStage({
           )}
           <span>
             {t('podcastStage.scrollRead', {
-              timecodeJump: track.description?.match(/\d+:\d{2}/)
-                ? t(canSeek ? 'podcastStage.timecodeJump' : 'podcastStage.seekUnsupported')
-                : '',
+              timecodeJump:
+                canSeek && track.description?.match(/\d+:\d{2}/)
+                  ? t('podcastStage.timecodeJump')
+                  : '',
             })}
           </span>
         </footer>

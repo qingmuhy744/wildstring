@@ -973,11 +973,9 @@
   "discover": {
     "ai": {
       "title": "说说你想听的",
-      "hint": "找歌，或生成一张歌单",
       "formLabel": "找歌或生成歌单",
       "placeholder": "来几首节奏舒缓的歌，或按心情/流派组成半小时歌单…",
       "connection": "这次找歌使用的连接",
-      "note": "点击后从真实本库候选中选歌。模型不可用时会说明降级，不切换其他付费连接；库外线索在“库外推荐”单独展示。",
       "generate": "生成候选",
       "busy": "正在找歌…",
       "previewAria": "歌单候选预览",
@@ -1107,7 +1105,6 @@
     "devices": {
       "title": "跨设备继续",
       "ariaLabel": "跨设备继续",
-      "description": "暂停时自动保存进度。仅对其他设备最近 30 分钟内的暂停显示一次轻提示；载入后保持暂停，旧记录仍可手动载入。",
       "sharedTitle": "账号共享进度",
       "noSharedProgress": "还没有共享的播放进度。",
       "progressSummary": "{{count}} 首队列 · 第 {{index}} 首 · {{time}} · {{mode}}",
@@ -1223,7 +1220,9 @@
     "confirmRevoke": "确认撤销",
     "cancel": "取消",
     "noSeek": "当前设备不支持跳转。",
-    "fixedSpeed": "投放时仅支持 1×，切回本机可调速。"
+    "fixedSpeed": "投放时仅支持 1×，切回本机可调速。",
+    "noVolume": "当前设备不支持调节音量。",
+    "noMute": "当前设备不支持静音。"
   },
   "errors": {
     "cast_node_offline": "投放节点已离线，请检查局域网节点连接。",
@@ -1570,8 +1569,6 @@
     "sourceLabelSimilar": "Last.fm 歌曲相似关系",
     "sourceLabelTags": "Last.fm 标签热门歌曲",
     "stale": " · 资料已过期，当前显示之前的结果",
-    "subtitle": "来自真实资料的收歌线索，留给你自己去找。这里的“新发现”也可能是一首老歌。",
-    "title": "还没收进来的声音。",
     "unmatchedSuffix": "；尚未与本库精确匹配",
     "wanted": "我想收 · {{count}}",
     "wantedOff": "想收这首",
@@ -2166,7 +2163,6 @@
     "setupTitle": "让音乐就位",
     "submit": "进入曲库 →",
     "submitting": "正在登录…",
-    "subtitle": "登录你的私人音乐空间。",
     "username": "账号",
     "usernamePlaceholder": "输入账号",
     "welcomeBack": "欢迎回来"
@@ -2870,7 +2866,6 @@
   },
   "musicUploader": {
     "clearList": "清空列表",
-    "description": "支持拖拽整个文件夹或音频文件，自动解析标签、排他去重并按规范整理入库。若无曲序标签将智能根据文件名提取。",
     "dropzoneFormats": "直传支持 FLAC、MP3、M4A 和伴随歌词。WAV 请通过来源目录导入。",
     "dropzonePrompt": "拖拽文件夹或音频文件到此处",
     "eyebrow": "上传音乐",
@@ -3966,7 +3961,8 @@
     "statusSummary": "共 {{total}} 个节目，已有 Apple 编号 {{withId}} 个，待检查 {{unchecked}} 个。",
     "verified": "已核实",
     "waitingRateLimit": "等待 Apple 频率限制…已检查 {{processed}} 个",
-    "willKeep": "将保留"
+    "willKeep": "将保留",
+    "backfillRules": "回填匹配规则"
   },
   "podcastInbox": {
     "actionIgnore": "关闭（仅关注）",
@@ -4283,7 +4279,7 @@
     "newspaperSloganLine1": "声音有故事",
     "newspaperSloganLine2": "收听无边界",
     "newspaperTitle": "撒野广播报",
-    "noDescriptionText": "这一集还没有文字简介。调好音量，听听声音里的故事。",
+    "noDescriptionText": "这一集没有简介。",
     "onAir": "正在播出",
     "orderAsc": "从旧到新",
     "orderDesc": "从新到旧",
@@ -4318,7 +4314,6 @@
     "useServerQueue": "使用服务器列表",
     "viewCoverLarge": "查看播客封面大图",
     "willPlayNext": "播完会接下一集",
-    "seekUnsupported": " · 当前设备不支持跳转",
     "followingShow": "顺着《{{show}}》播放",
     "followingQueue": "顺着待播列表播放",
     "jumpSection": "回到当前段落",
@@ -4339,7 +4334,7 @@
     "backToStationList": "← 返回电台列表",
     "backoffNote": "再次失败会逐步延长等待，最多等待 60 秒。",
     "browseAllEpisodes": "浏览全部单集",
-    "cacheDesc": "缓存任务在服务器后台执行，缓冲后即可播放，无需等整集下载完成。已有音频直接复用，播放触发的缓存会显示在「我的下载」中，并按服务器清理规则回收。",
+    "cacheDesc": "服务器复用已有音频。播放缓存可在「我的下载」中查看，并按服务器规则清理。",
     "cancel": "取消",
     "cardDownloadedTitle": "已在本地库保存 {{count}} 集",
     "cardMenuAria": "{{title}}的节目操作",
@@ -4409,7 +4404,7 @@
     "myDownloads": "我的下载",
     "myFollows": "我的关注",
     "networkAny": "允许所有网络",
-    "networkNote": "网页无法识别网络类型时，「仅 Wi-Fi」不会自动缓存。可以手动存入服务器，或选择允许所有网络。 保存到服务器不等于下载到手机离线。",
+    "networkNote": "无法识别当前网络，自动缓存已暂停。可手动保存，或选择「允许所有网络」。",
     "networkOff": "关闭自动缓存",
     "networkPolicy": "网络策略",
     "networkWifi": "仅 Wi‑Fi（推荐）",
@@ -4479,7 +4474,7 @@
     "serverDownloadsTitle": "已保存在服务器的单集",
     "serverLocation": "服务器保存位置",
     "serverSettingsSaved": "已更新《{{title}}》的服务器下载设置",
-    "serverStorageNote": "此处管理全服的共享下载与存储。个人自动下载请使用节目的「自动下载」；清理规则在「共享音频管理」配置。",
+    "serverStorageNote": "这里管理全服共享音频。个人自动下载在节目中设置，清理规则在「共享音频管理」中设置。",
     "serverUsage": "服务器占用",
     "settingsSaveFailed": "保存设置失败",
     "sortBy": "排序依据",
@@ -4515,7 +4510,9 @@
     "unknownCreator": "未知创作者",
     "unplayedCount": "{{count}} 未听",
     "unsave": "取消个人保存",
-    "unsavedNotice": "已取消个人保存，共享音频按服务器清理策略保留。"
+    "unsavedNotice": "已取消个人保存，共享音频按服务器清理策略保留。",
+    "cacheInfo": "播放缓存规则",
+    "serverStorageInfo": "下载和清理范围"
   },
   "providerDiagnostics": {
     "checkApi": "API 响应",
@@ -4708,7 +4705,7 @@
   "rankings": {
     "aria": "收听排行",
     "community": "大家常听",
-    "communityNote": "这是本站用户的汇总收听热度，不展示个人记录。",
+    "communityNote": "汇总本站用户的收听记录，不展示个人记录。",
     "emptyCommunity": "这段时间还没有可用的全站收听记录。",
     "emptyPersonal": "这段时间还没有收听记录，先放一首喜欢的歌。",
     "incomplete": "排行读取不完整，请刷新后重试。",
@@ -4723,7 +4720,6 @@
     "periodAll": "全部时间",
     "periodAria": "排行时间范围",
     "personal": "我常听",
-    "personalNote": "这是你在撒野听过的歌曲。",
     "play": "播放排行",
     "playAria": "播放排行 {{title}}",
     "plays": "播放次数",
@@ -4735,8 +4731,7 @@
     "reasonPersonalAll": "你的累计收听统计",
     "reasonPersonalPeriod": "你的近{{days}}天实际收听记录",
     "refreshAria": "刷新收听排行",
-    "scopeAria": "排行范围",
-    "title": "那些反复响起的。"
+    "scopeAria": "排行范围"
   },
   "recommendationTypes": {
     "sources": {

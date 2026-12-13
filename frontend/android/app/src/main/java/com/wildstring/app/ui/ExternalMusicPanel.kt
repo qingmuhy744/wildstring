@@ -75,14 +75,14 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
     LazyColumn(Modifier.fillMaxSize().testTag("external-music"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             back?.let { TextButton(it) { Text(stringResource(R.string.ext_music_back_daily_rec)) } }
+            if (back != null) Text(stringResource(R.string.discover_new_music), style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.ext_music_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                IconButton({ action.message = null; settings = true }, enabled = preferences != null, modifier = Modifier.testTag("external-music-settings")) { Icon(Icons.Default.Tune, stringResource(R.string.ext_music_settings_icon)) }
-            }
-            Text(stringResource(R.string.ext_music_description), style = MaterialTheme.typography.bodySmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ scope.launch { action.run { result = vm.repository.agentApi().refreshExternalMusic() } } }, enabled = !action.busy && preferences?.externalEnabled == true) { Text(if (action.busy) stringResource(R.string.ext_music_discovering) else stringResource(R.string.ext_music_refresh_batch)) }
                 FilterChip(wantedOnly, { wantedOnly = !wantedOnly }, label = { Text(stringResource(R.string.ext_music_want_to_listen)) })
+                Spacer(Modifier.weight(1f))
+                IconButton({ action.message = null; settings = true }, enabled = preferences != null, modifier = Modifier.testTag("external-music-settings")) {
+                    Icon(Icons.Default.Tune, stringResource(R.string.ext_music_settings_icon))
+                }
             }
             ActionStatus(action)
             result?.let { page ->

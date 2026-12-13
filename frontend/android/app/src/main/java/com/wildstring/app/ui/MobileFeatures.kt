@@ -113,8 +113,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                         "assistant" -> AgentWorkspace(vm, "chat", onOpenAction)
                         "notifications" -> SimpleNotificationsSheet(vm, onOpenAction)
                         "drafts" -> AgentDrafts(vm, initialBatchId)
-                        "connections", "management", "source-plugins", "lyric-scans" -> Text(stringResource(R.string.manage_on_web), Modifier.padding(24.dp))
-                        "suggestions" -> Text(stringResource(R.string.metadata_review_on_web), Modifier.padding(24.dp))
+                        "connections", "management", "source-plugins", "lyric-scans", "suggestions" -> WebManagement(vm)
                         "research" -> AgentResearch(vm)
                         "channels" -> AgentChannels(vm)
                         "daily" -> DailyPanel(vm, openPlayer = { onOpenAction("player", null) }, openQueue = { onOpenAction("queue", null) })
@@ -131,7 +130,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                             "metadata" -> track?.let { MetadataPanel(vm, it) }
                             "lyrics" -> track?.let { LyricsEditorPanel(vm, it) }
                             "album-edit" -> albumId?.let { AlbumMetadataPanel(vm, it, dismiss) }
-                            else -> Text(stringResource(R.string.manage_on_web), Modifier.padding(24.dp))
+                            else -> WebManagement(vm)
                         } else Text(stringResource(R.string.metadata_permission_needed), Modifier.padding(24.dp))
                     }
                 }

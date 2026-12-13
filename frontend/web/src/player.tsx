@@ -18,7 +18,7 @@ import {
 import { Cover } from './cover';
 import { PlaybackGlyph } from './playback-glyph';
 import { Icon } from './icons';
-import { CastOutputControl, CastFixedRate, castHint } from './cast-output';
+import { CastOutputControl, CastFixedRate, castHint, restrictedRange } from './cast-output';
 import type { CastController } from './cast';
 import { maybePlayRadioClick } from './radio-click';
 import { FavoriteButton, type Favorites } from './favorites';
@@ -2931,10 +2931,8 @@ function BookPlayerBarContent({
             max={durationSeconds || 1}
             step="0.1"
             value={Math.min(positionSeconds, durationSeconds || 0)}
-            disabled={!chapter || !session.canSeek}
-            onPointerDown={(event) =>
-              !session.canSeek && castHint(event.currentTarget, t('cast.noSeek'))
-            }
+            disabled={!chapter}
+            {...restrictedRange(!session.canSeek && t('cast.noSeek'))}
             onInput={(event) =>
               session.seekToChapterMs(Math.round(Number(event.currentTarget.value) * 1000))
             }
@@ -3236,6 +3234,7 @@ export function PodcastSkipButton({
 }) {
   const { t } = useTranslation();
   const amount = direction === 'backward' ? -seconds : seconds;
+  const restricted = !!cast?.activeTargetId && !cast.activeDevice?.capabilities.can_seek;
   return (
     <button
       className={`icon-button podcast-skip podcast-skip-${direction} ${
@@ -3246,16 +3245,14 @@ export function PodcastSkipButton({
         dir: direction === 'backward' ? t('playerPage.skipBackward') : t('playerPage.skipForward'),
         seconds,
       })}
-      onClick={() =>
-        cast?.activeTargetId
-          ? void cast.seekRemote(Math.min(cast.duration, cast.position.read() + amount))
-          : player.seek(player.playbackTime() + amount)
-      }
-      disabled={
-        cast?.activeTargetId
-          ? !cast.duration || !cast.activeDevice?.capabilities.can_seek
-          : !player.duration
-      }
+      aria-disabled={restricted || undefined}
+      onClick={(event) => {
+        if (restricted) castHint(event.currentTarget, t('cast.noSeek'));
+        else if (cast?.activeTargetId)
+          void cast.seekRemote(Math.min(cast.duration, cast.position.read() + amount));
+        else player.seek(player.playbackTime() + amount);
+      }}
+      disabled={cast?.activeTargetId ? !cast.duration && !restricted : !player.duration}
     >
       <PodcastSkipGlyph seconds={seconds} direction={direction} />
     </button>
@@ -3411,7 +3408,7 @@ function Timeline({
   const { t } = useTranslation();
   const position = usePlaybackPosition(cast?.position ?? player.position, active);
   const duration = cast?.duration ?? player.duration;
-  const canSeek = duration > 0 && (!cast || cast.activeDevice?.capabilities.can_seek);
+  const restricted = !!cast && !cast.activeDevice?.capabilities.can_seek;
   return (
     <div className="timeline">
       <time>{time(position)}</time>
@@ -3426,7 +3423,8 @@ function Timeline({
         max={duration || 1}
         step="0.1"
         value={Math.min(position, duration || 0)}
-        disabled={!canSeek}
+        disabled={!duration && !restricted}
+        {...restrictedRange(restricted && t('cast.noSeek'))}
         title={
           !hasTrack
             ? t('playerPage.selectMedia')
@@ -3458,8 +3456,15 @@ export function VolumeControl({ player, cast }: { player: Player; cast?: CastCon
         max="1"
         step="0.01"
         aria-label={label}
-        value={casting ? (cast.activeState?.volume ?? 25) / 100 : player.volume}
-        disabled={casting && !cast.activeDevice?.capabilities.can_set_volume}
+        value={
+          casting
+            ? (cast.activeState?.volume ??
+                (cast.activeDevice?.capabilities.can_set_volume ? 25 : 0)) / 100
+            : player.volume
+        }
+        {...restrictedRange(
+          casting && !cast.activeDevice?.capabilities.can_set_volume && t('cast.noVolume'),
+        )}
         onChange={(event) => {
           const value = Number(event.target.value);
           if (casting) void cast.setRemoteVolume(value * 100);
@@ -3529,21 +3534,23 @@ export function QualityControl({ player }: { player: Player }) {
 export function PlaybackRateControl({ player, casting }: { player: Player; casting?: boolean }) {
   const { t } = useTranslation();
   return (
-    <label className="playback-rate-control" title={casting ? t('cast.fixedSpeed') : undefined}>
+    <label className="playback-rate-control">
       <span>{t('playerPage.playbackRate')}</span>
-      <select
-        aria-label={t('playerPage.playbackRateAria')}
-        disabled={casting}
-        aria-description={casting ? t('cast.fixedSpeed') : undefined}
-        value={casting ? 1 : player.playbackRate}
-        onChange={(event) => player.setPlaybackRate(Number(event.target.value))}
-      >
-        {PLAYBACK_RATES.map((rate) => (
-          <option key={rate} value={rate}>
-            {rate}×
-          </option>
-        ))}
-      </select>
+      {casting ? (
+        <CastFixedRate label={t('playerPage.playbackRateAria')} />
+      ) : (
+        <select
+          aria-label={t('playerPage.playbackRateAria')}
+          value={player.playbackRate}
+          onChange={(event) => player.setPlaybackRate(Number(event.target.value))}
+        >
+          {PLAYBACK_RATES.map((rate) => (
+            <option key={rate} value={rate}>
+              {rate}×
+            </option>
+          ))}
+        </select>
+      )}
     </label>
   );
 }

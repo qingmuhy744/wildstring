@@ -607,9 +607,7 @@ export function Discover({
         <summary>
           <Icon name="assistant" />
           <span className="discovery-prompt-title">{t('discover.ai.title')}</span>
-          <span className="muted">
-            {t('discover.ai.hint')} <span aria-hidden="true">↗</span>
-          </span>
+          <Icon name="down" />
         </summary>
         <form onSubmit={discover}>
           <label>
@@ -640,7 +638,6 @@ export function Discover({
               onManage={onConnections}
             />
           )}
-          <p className="muted">{t('discover.ai.note')}</p>
           <button className="primary" disabled={!!busy || !prompt.trim()}>
             {busy === 'discover.ai.busy' ? t(busy) : t('discover.ai.generate')}
           </button>
@@ -957,7 +954,6 @@ export function Devices({ player, user }: { player: Player; user: User }) {
     player.current?.podcast_id ||
     player.queue.some((track) => episodeId(track.id) || track.podcast_id),
   );
-  const canShareMusicQueue = Boolean(player.current) && player.queue.length > 0 && !containsPodcast;
   const deviceId = useRef('');
   if (!deviceId.current) {
     const key = `wildstring:device:${user.id}`;
@@ -992,7 +988,6 @@ export function Devices({ player, user }: { player: Player; user: User }) {
   return (
     <section className="completion-page" aria-label={t('discoverPage.devices.ariaLabel')}>
       <h1>{t('discoverPage.devices.title')}</h1>
-      <p className="muted">{t('discoverPage.devices.description')}</p>
       <div className="management-card">
         <h2>{t('discoverPage.devices.sharedTitle')}</h2>
         <p>
@@ -1026,8 +1021,13 @@ export function Devices({ player, user }: { player: Player; user: User }) {
             {t('discoverPage.devices.readLatest')}
           </button>
           <button
-            disabled={!!busy || !snapshot || !canShareMusicQueue}
-            onClick={() =>
+            disabled={!!busy || !snapshot || !player.current || !player.queue.length}
+            className={containsPodcast ? 'share-restricted' : undefined}
+            onClick={() => {
+              if (containsPodcast) {
+                toast(t('organizeIntake.podcastShareHint'), { id: 'podcast-share-hint' });
+                return;
+              }
               void run(t('discoverPage.devices.sharing'), async () => {
                 const result = await api<SharedPlayback>('/playback/state', {
                   method: 'PUT',
@@ -1051,8 +1051,8 @@ export function Devices({ player, user }: { player: Player; user: User }) {
                 });
                 setSnapshot(result);
                 setMessage(t('discoverPage.devices.shareSuccess'));
-              })
-            }
+              });
+            }}
           >
             {t('discoverPage.devices.shareCurrent')}
           </button>
@@ -1082,7 +1082,6 @@ export function Devices({ player, user }: { player: Player; user: User }) {
             {t('discoverPage.devices.continueHere')}
           </button>
         </div>
-        {containsPodcast && <p className="muted">{t('organizeIntake.podcastShareHint')}</p>}
       </div>
       <p role="status">{busy || message}</p>
     </section>

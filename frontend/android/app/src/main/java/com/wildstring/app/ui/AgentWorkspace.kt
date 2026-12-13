@@ -70,7 +70,8 @@ internal fun albumDraftTarget(before: JsonObject, payload: JsonObject): String =
                     "chat" -> AgentChat(vm) { draft -> selected = draft; tab = "drafts" }
                     "notifications" -> AgentNotifications(vm, { type, id -> selected = id; tab = type }, onOpenAction)
                     "drafts" -> AgentDrafts(vm, selected)
-                    "tasks", "connections" -> Text(stringResource(R.string.agent_ws_web_manage_hint), Modifier.padding(24.dp))
+                    "tasks" -> WebManagement(vm, taskId = selected)
+                    "connections" -> WebManagement(vm)
                     "research" -> AgentResearch(vm)
                     else -> AgentChannels(vm)
                 }
@@ -464,15 +465,33 @@ private fun DraftRevertConfirmDialog(
     )
 }
 
-internal fun draftWebLink(endpoint: okhttp3.HttpUrl?, id: String): String? {
+internal fun draftWebLink(endpoint: okhttp3.HttpUrl?, id: String, task: Boolean = false): String? {
     if (endpoint == null || !id.matches(Regex("[A-Za-z0-9_-]{1,128}"))) return null
-    return endpoint.newBuilder().fragment("agent/drafts/$id").build().toString()
+    val section = if (task) "tasks" else "drafts"
+    return endpoint.newBuilder().fragment("agent/$section/$id").build().toString()
+}
+
+internal fun managementWebLink(endpoint: okhttp3.HttpUrl?) =
+    endpoint?.newBuilder()?.setQueryParameter("manage", "1")?.build()?.toString()
+
+@Composable
+internal fun WebManagement(vm: MusicViewModel, taskId: String? = null, compact: Boolean = false) {
+    val endpoint = vm.repository.session.endpoint
+    val uri = if (taskId == null) managementWebLink(endpoint) else draftWebLink(endpoint, taskId, task = true)
+    Column(Modifier.padding(horizontal = 16.dp, vertical = if (compact) 4.dp else 16.dp)) {
+        if (!compact) Text(stringResource(R.string.manage_on_web))
+        WebLinkActions(uri, R.string.manage_open_web)
+    }
 }
 
 @Composable
 private fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
-    if (draft.text("kind") !in setOf("metadata_batch", "lyrics_batch", "intake", "book_curation", "book_curation_batch", "book_rule")) return
-    val uri = draftWebLink(vm.repository.session.endpoint, draft.text("id"))
+    if (draft.text("kind") !in setOf("metadata", "metadata_batch", "cover", "lyrics", "lyrics_batch", "intake", "book_curation", "book_curation_batch", "book_rule")) return
+    WebLinkActions(draftWebLink(vm.repository.session.endpoint, draft.text("id")), R.string.review_web)
+}
+
+@Composable
+private fun WebLinkActions(uri: String?, openLabel: Int) {
     val browser = LocalUriHandler.current
     val context = androidx.compose.ui.platform.LocalContext.current
     var feedback by remember(uri) { mutableStateOf<Int?>(null) }
@@ -487,7 +506,7 @@ private fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
                 feedback = null
             } catch (_: IllegalArgumentException) { feedback = R.string.review_browser }
             catch (_: android.content.ActivityNotFoundException) { feedback = R.string.review_browser }
-        }) { Text(stringResource(R.string.review_web)) }
+        }) { Text(stringResource(openLabel)) }
         TextButton({
             context.getSystemService(android.content.ClipboardManager::class.java)
                 .setPrimaryClip(android.content.ClipData.newPlainText("WildString", uri))
@@ -540,7 +559,7 @@ private fun DraftWebActions(vm: MusicViewModel, draft: JsonObject) {
             title = { Text(draft.text("title")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.metadata_review_on_web))
+                    Text(stringResource(R.string.manage_on_web))
                     DraftWebActions(vm, draft)
                 }
             },

@@ -1,5 +1,13 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { login, podcastCatalog } from './helpers';
+import { captureExperience, login, podcastCatalog } from './helpers';
+
+test('登录卡片直接进入表单并保留品牌区', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible();
+  await expect(page.locator('.login-card h2 + form')).toBeVisible();
+  await expect(page.locator('.grooves')).toHaveCount(1);
+  await captureExperience(page, 'login', [1360, 900, 390]);
+});
 
 async function setTheme(page: Page, theme: 'light' | 'dark') {
   await page.evaluate((value) => {

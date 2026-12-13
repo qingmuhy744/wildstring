@@ -29,15 +29,16 @@ class SourceGainWorkspaceTest {
         var albumVersion = 0; var trackVersion = 0
         var gainSettings = JsonParser.parseString("""{"version":0,"mode":"off","preamp_db":0,"prevent_clipping":true}""").asJsonObject
         @Volatile var analysisStatus = "none"
+        @Volatile var albumTag: Double? = null
         @Volatile var cover = ByteArray(0)
         @Volatile var avatar: ByteArray? = null
         @Volatile var lyricJobStatus: String? = null
         @Volatile var lyricApplyBody: JsonObject? = null
         fun avatarVersion() = avatar?.let { java.security.MessageDigest.getInstance("SHA-256").digest(it).joinToString("") { b -> "%02x".format(b) } }
         fun json(text: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(text)
-        fun gain() = """{"track_id":"song-one","album_id":"album-one","factor":1,"requested_db":${album+track},"applied_db":${album+track},"limited":false,"peak_known":true,"settings":$gainSettings,"album":{"version":$albumVersion,"gain_db":$album},"track":{"version":$trackVersion,"gain_db":$track},"analysis":{"status":"$analysisStatus","error":null}}"""
-        init {
-            server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this@Fixture) {
+        fun gain() = """{"track_id":"song-one","album_id":"album-one","factor":1,"requested_db":${album+track},"applied_db":${album+track},"limited":false,"peak_known":true,"settings":$gainSettings,"tags":{"album_gain":$albumTag},"album":{"version":$albumVersion,"gain_db":$album},"track":{"version":$trackVersion,"gain_db":$track},"analysis":{"status":"$analysisStatus","error":null}}"""
+        private inner class FixtureDispatcher : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = synchronized(this@Fixture) {
                 val path = request.requestUrl!!.encodedPath
                 paths += request.method + " " + path
                 if (path == "/api/v1/tracks/song-one/cover") {
@@ -79,7 +80,10 @@ class SourceGainWorkspaceTest {
                     path.endsWith("/albums") || path.endsWith("/tracks") -> json("""{"items":[],"total":0,"limit":50,"offset":0}""")
                     else -> json("{}").setResponseCode(404)
                 }
-            } }
+            }
+        }
+        init {
+            server.dispatcher = FixtureDispatcher()
             server.start(java.net.InetAddress.getByName("127.0.0.1"),0)
         }
         override fun close() { server.close() }
@@ -105,9 +109,18 @@ class SourceGainWorkspaceTest {
             val vm = connect(fixture)
             compose.runOnUiThread { compose.activity.setContent { MaterialTheme { Surface { FeatureDialog(vm, "source-plugins") {} } } } }
             compose.onNodeWithText(uiString(R.string.manage_on_web)).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.manage_open_web)).assertHasClickAction()
+            compose.onNodeWithText(uiString(R.string.review_copy)).assertHasClickAction()
             compose.onNodeWithText("合成来源插件").assertDoesNotExist()
             assertFalse(fixture.paths.any { it.contains("/manage/source-plugins") })
             capture("source-plugins-web-guidance.png")
+            compose.onNodeWithText(uiString(R.string.review_copy)).performClick()
+            compose.onNodeWithText(uiString(R.string.review_copied)).assertExists()
+            val link = compose.runOnIdle {
+                val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard.primaryClip!!.getItemAt(0).text.toString()
+            }
+            assertEquals("http://127.0.0.1:${fixture.server.port}/?manage=1", link)
         }
     }
     @Test fun singleTrackOnlineLyricsSearchPreviewAndApply() {
@@ -175,6 +188,31 @@ class SourceGainWorkspaceTest {
             assertFalse(fixture.paths.any { it == "PUT /api/v1/playback/state" })
         }
     }
+    @Test fun albumFallbackOnlyAppearsWhenAlbumModeLacksAnAlbumGain() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            val track = Track("song-one", "合成摇滚", listOf("合成乐队"), "合成专辑", 12000, albumId = "album-one")
+            val generation = androidx.compose.runtime.mutableIntStateOf(0)
+            compose.runOnUiThread { compose.activity.setContent { MaterialTheme { Surface {
+                androidx.compose.runtime.key(generation.intValue) { PlaybackGainPanel(vm, track) }
+            } } } }
+            val hint = uiString(R.string.gain_panel_fallback_hint)
+            val albumLabel = uiString(R.string.gain_panel_album_gain_label)
+            fun awaitLoaded() = compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText(albumLabel) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            awaitLoaded()
+            compose.onNodeWithText(hint).assertDoesNotExist()
+            fixture.gainSettings.addProperty("mode", "album")
+            compose.runOnIdle { generation.intValue++ }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(hint).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(hint).performScrollTo().assertIsDisplayed()
+            fixture.albumTag = 0.0
+            compose.runOnIdle { generation.intValue++ }
+            awaitLoaded()
+            compose.onNodeWithText(hint).assertDoesNotExist()
+        }
+    }
     @Test fun automaticGainModePersistsWhenPanelIsReopened() {
         Fixture().use { fixture ->
             val vm = connect(fixture)
@@ -206,6 +244,8 @@ class SourceGainWorkspaceTest {
             val vm = connect(fixture)
             compose.runOnUiThread { compose.activity.setContent { MaterialTheme { Surface { FeatureDialog(vm, "lyric-scans", albumId = "album-one") {} } } } }
             compose.onNodeWithText(uiString(R.string.manage_on_web)).assertIsDisplayed()
+            compose.onNodeWithText(uiString(R.string.manage_open_web)).assertHasClickAction()
+            compose.onNodeWithText(uiString(R.string.review_copy)).assertHasClickAction()
             compose.onNodeWithTag("lyric-scans-panel").assertDoesNotExist()
             compose.onNodeWithText("开始后台扫描").assertDoesNotExist()
             assertFalse(fixture.paths.any { it.contains("/manage/lyric-scan") })

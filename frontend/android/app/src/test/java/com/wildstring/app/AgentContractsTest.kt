@@ -10,6 +10,9 @@ class AgentContractsTest {
     @Test fun reviewLinksUseTheActiveServerAndDeploymentPath() {
         val endpoint = ServerAddress.normalize("https://music.example.test/base")
         assertEquals("https://music.example.test/base/#agent/drafts/d-1", draftWebLink(endpoint, "d-1"))
+        assertEquals("https://music.example.test/base/#agent/tasks/t_2", draftWebLink(endpoint, "t_2", task = true))
+        assertEquals("https://music.example.test/base/?manage=1", managementWebLink(endpoint))
+        assertNull(managementWebLink(null))
         assertNull(draftWebLink(null, "d-1"))
         assertNull(draftWebLink(endpoint, "../other"))
     }

@@ -135,12 +135,7 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
   return (
     <section className="listening-rankings" aria-label={t('rankings.aria')}>
       <div className="discovery-heading">
-        <div>
-          <h2>{t('rankings.title')}</h2>
-          <p className="muted">
-            {scope === 'personal' ? t('rankings.personalNote') : t('rankings.communityNote')}
-          </p>
-        </div>
+        <h2>{t('rankings.aria')}</h2>
         <div className="toolbar-actions">
           <button disabled={!rows.length || playing} onClick={() => void play()}>
             <Icon name="playlist" />
@@ -162,7 +157,11 @@ export function ListeningRankings({ player, favorites }: { player: Player; favor
           <button aria-pressed={scope === 'personal'} onClick={() => setScope('personal')}>
             {t('rankings.personal')}
           </button>
-          <button aria-pressed={scope === 'community'} onClick={() => setScope('community')}>
+          <button
+            aria-description={t('rankings.communityNote')}
+            aria-pressed={scope === 'community'}
+            onClick={() => setScope('community')}
+          >
             {t('rankings.community')}
           </button>
         </div>

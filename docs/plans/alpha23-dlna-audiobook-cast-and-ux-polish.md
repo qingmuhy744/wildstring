@@ -1,4 +1,4 @@
-状态：已确认
+状态：已实施
 
 # DLNA 暂停恢复、有声书投放与界面精简
 
@@ -11,10 +11,10 @@
 ## 方案
 1. Android 直连与 Rust 桥在暂停前采样，恢复探测失载和位置回零，等待播放就绪并核验定位。
 2. 节点沿用书库授权，队列传递文件路径与章界。两端客户端负责章节和系列推进，桥只负责章内播放。
-3. 按审计清单移除重复说明，保留错误、权限、空态、同步冲突和危险操作确认。
+3. 按审计清单移除重复说明，保留错误、权限、空态、同步冲突和危险操作确认。Android 管理入口支持打开和复制管理地址，Web 按账号权限处理管理链接。广播报只改无简介提示，登录表单只删重复副标题。
 
 ## 验收（L3）
-更新 CastEngineTest、CastPodcastRegressionTest 和 dlna_tests 的 SOAP 顺序、定位与结束断言，更新 CastUiTest 和 cast-output.spec.ts 的倍速和提示断言。补充节点权限与路径校验、分章播放及客户端交接回归。执行仓库检查、Rust 测试与 Clippy、后端与浏览器全量、Android CI 和 API 35 零重试设备测试。只使用合成库，浅深主题截图留在 artifacts/alpha23。
+更新 CastEngineTest、CastPodcastRegressionTest 和 dlna_tests 的 SOAP 顺序、定位与结束断言，更新 CastUiTest 和 cast-output.spec.ts 的倍速和提示断言，RecommendationExperienceTest 改查排行隐私语义，i18n.spec.ts 改查排行与库外推荐标题。补充节点权限与路径校验、分章播放及客户端交接回归。执行仓库检查、Rust 测试与 Clippy、后端与浏览器全量、Android CI 和 API 35 零重试设备测试。只使用合成库，浅深主题截图留在 artifacts/alpha23。
 
 ## 风险与回滚
 设备可能吞掉定位，重试受原命令预算限制。旧桥不识别书目，需同步更新。按界面、章节投放、暂停恢复逆序回退，无需还原数据。

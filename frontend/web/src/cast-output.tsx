@@ -7,9 +7,43 @@ import { toast } from 'sonner';
 
 export function castHint(control: Element, message: string) {
   toast(<span role="status">{message}</span>, {
-    id: message,
+    id: 'cast-hint',
+    style: { width: 'fit-content', maxWidth: '100%' },
     toasterId: control.closest('.book-reader-layout') ? 'book-reader' : undefined,
   });
+}
+
+// Keep the range reachable by keyboard, while preventing native changes and remote commands.
+export function restrictedRange(
+  reason: string | false,
+): React.InputHTMLAttributes<HTMLInputElement> {
+  if (!reason) return {};
+  return {
+    'aria-disabled': true,
+    onPointerDown(event) {
+      event.preventDefault();
+      castHint(event.currentTarget, reason);
+    },
+    onKeyDown(event) {
+      if (
+        ![
+          'ArrowUp',
+          'ArrowDown',
+          'ArrowLeft',
+          'ArrowRight',
+          'Home',
+          'End',
+          'PageUp',
+          'PageDown',
+          'Enter',
+          ' ',
+        ].includes(event.key)
+      )
+        return;
+      event.preventDefault();
+      if (!event.repeat) castHint(event.currentTarget, reason);
+    },
+  };
 }
 
 export function CastFixedRate({ label }: { label: string }) {
@@ -92,7 +126,8 @@ export function CastOutputControl({
   if (!cast || !visible) return null;
 
   const isRemote = cast.activeTargetId !== null;
-  const activeVolume = cast.activeState?.volume ?? 25;
+  const activeVolume = cast.activeState?.volume;
+  const volumeUnavailable = !cast.activeDevice?.capabilities.can_set_volume;
   const activeMuted = !!cast.activeState?.muted;
 
   return (
@@ -264,7 +299,11 @@ export function CastOutputControl({
                 <div className="cast-remote-volume-row">
                   <label htmlFor="cast-volume-range">{t('cast.remoteVolume')}</label>
                   <span className="cast-volume-readout">
-                    {activeMuted ? t('cast.muted') : `${activeVolume}%`}
+                    {activeMuted
+                      ? t('cast.muted')
+                      : activeVolume == null
+                        ? '—'
+                        : `${activeVolume}%`}
                   </span>
                 </div>
                 <div className="cast-remote-volume-controls">
@@ -272,7 +311,12 @@ export function CastOutputControl({
                     type="button"
                     className={`cast-mute-button ${activeMuted ? 'active' : ''}`}
                     aria-pressed={activeMuted}
-                    onClick={() => void cast.setRemoteMute(!activeMuted)}
+                    aria-disabled={!cast.activeDevice.capabilities.can_mute}
+                    onClick={(event) => {
+                      if (cast.activeDevice?.capabilities.can_mute)
+                        void cast.setRemoteMute(!activeMuted);
+                      else castHint(event.currentTarget, t('cast.noMute'));
+                    }}
                   >
                     {activeMuted ? t('cast.unmute') : t('cast.mute')}
                   </button>
@@ -282,8 +326,9 @@ export function CastOutputControl({
                     min={0}
                     max={100}
                     step={1}
-                    value={activeVolume}
+                    value={activeVolume ?? (volumeUnavailable ? 0 : 25)}
                     aria-label={t('cast.remoteVolume')}
+                    {...restrictedRange(volumeUnavailable && t('cast.noVolume'))}
                     onChange={(event) => void cast.setRemoteVolume(Number(event.target.value))}
                   />
                 </div>

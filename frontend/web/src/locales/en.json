@@ -973,11 +973,9 @@
   "discover": {
     "ai": {
       "title": "Tell me what you want to hear",
-      "hint": "Find tracks, or build a playlist",
       "formLabel": "Find tracks or build a playlist",
       "placeholder": "A few mellow tracks, or a half-hour playlist by mood or genre…",
       "connection": "Connection for this search",
-      "note": "Picks come from real tracks in your library. If the model is unavailable, the app explains the fallback and never switches to another paid connection; outside suggestions live under Beyond your library.",
       "generate": "Generate picks",
       "busy": "Finding tracks…",
       "previewAria": "Playlist pick preview",
@@ -1107,7 +1105,6 @@
     "devices": {
       "title": "Continue Across Devices",
       "ariaLabel": "Continue across devices",
-      "description": "Progress is automatically saved when paused. A subtle prompt appears only for pauses within the last 30 minutes on other devices; remains paused upon loading, and older entries can still be loaded manually.",
       "sharedTitle": "Account Shared Progress",
       "noSharedProgress": "No shared playback progress yet.",
       "progressSummary": "{{count}} tracks in queue · track {{index}} · {{time}} · {{mode}}",
@@ -1223,7 +1220,9 @@
     "confirmRevoke": "Confirm revoke",
     "cancel": "Cancel",
     "noSeek": "Seeking is unavailable on this device.",
-    "fixedSpeed": "Casting at 1×. Switch to this device to change speed."
+    "fixedSpeed": "Casting at 1×. Switch to this device to change speed.",
+    "noVolume": "Volume control is unavailable on this device.",
+    "noMute": "Muting is unavailable on this device."
   },
   "errors": {
     "cast_node_offline": "Cast node is offline. Check the LAN node connection.",
@@ -1570,8 +1569,6 @@
     "sourceLabelSimilar": "Last.fm similar tracks",
     "sourceLabelTags": "Last.fm top tracks by tag",
     "stale": " · Source data expired; showing earlier results",
-    "subtitle": "Collecting clues from real sources, for you to track down. A “new find” can still be an old song.",
-    "title": "Sounds not on your shelves yet.",
     "unmatchedSuffix": "; not yet matched in your library",
     "wanted": "Want to collect · {{count}}",
     "wantedOff": "Want this",
@@ -2166,7 +2163,6 @@
     "setupTitle": "Let's get the music ready",
     "submit": "Open library →",
     "submitting": "Signing in…",
-    "subtitle": "Sign in to your private music space.",
     "username": "Username",
     "usernamePlaceholder": "Enter username",
     "welcomeBack": "Welcome back"
@@ -2870,7 +2866,6 @@
   },
   "musicUploader": {
     "clearList": "Clear list",
-    "description": "Drag and drop entire folders or audio files; tags are parsed automatically, deduplicated, and organized into the library according to conventions. Track numbers are intelligently inferred from filenames if missing.",
     "dropzoneFormats": "Upload FLAC, MP3, M4A and companion lyrics. Import WAV from a source folder.",
     "dropzonePrompt": "Drag and drop folders or audio files here",
     "eyebrow": "UPLOAD WORKSPACE",
@@ -3966,7 +3961,8 @@
     "statusSummary": "{{total}} shows in total, {{withId}} with Apple ID, {{unchecked}} pending check.",
     "verified": "Verified",
     "waitingRateLimit": "Waiting for Apple rate limit… checked {{processed}}",
-    "willKeep": "Will keep"
+    "willKeep": "Will keep",
+    "backfillRules": "Backfill matching rules"
   },
   "podcastInbox": {
     "actionIgnore": "Disabled (follow only)",
@@ -4283,7 +4279,7 @@
     "newspaperSloganLine1": "Stories in sound",
     "newspaperSloganLine2": "Listening without boundaries",
     "newspaperTitle": "WildString Radio Journal",
-    "noDescriptionText": "There is no text description for this episode yet. Adjust the volume and enjoy the stories in sound.",
+    "noDescriptionText": "No episode description.",
     "onAir": "On Air",
     "orderAsc": "Oldest first",
     "orderDesc": "Newest first",
@@ -4318,7 +4314,6 @@
     "useServerQueue": "Use server list",
     "viewCoverLarge": "View large podcast cover",
     "willPlayNext": "Next episode will play automatically",
-    "seekUnsupported": " · Seeking unavailable on this device",
     "followingShow": "Following \"{{show}}\"",
     "followingQueue": "Following Up Next queue",
     "jumpSection": "Jump to current section",
@@ -4339,7 +4334,7 @@
     "backToStationList": "← Back to station list",
     "backoffNote": "Each further failure waits longer, up to 60 seconds.",
     "browseAllEpisodes": "Browse all episodes",
-    "cacheDesc": "Caching runs on the server; play as soon as it buffers, no need to wait for the full download. Existing audio is reused. Playback-triggered caches appear in \"My downloads\" and are reclaimed per server cleanup rules.",
+    "cacheDesc": "The server reuses available audio. Find cached episodes in My downloads until the server clears them.",
     "cancel": "Cancel",
     "cardDownloadedTitle": "{{count}} episodes saved in your library",
     "cardMenuAria": "Actions for {{title}}",
@@ -4409,7 +4404,7 @@
     "myDownloads": "My downloads",
     "myFollows": "Following",
     "networkAny": "Allow all networks",
-    "networkNote": "When the browser can't detect the network type, \"Wi-Fi only\" won't auto-cache. Save episodes to the server manually, or allow all networks. Saving to the server doesn't download episodes to your phone for offline use.",
+    "networkNote": "Network type unknown. Auto-caching is paused. Save manually or allow all networks.",
     "networkOff": "Auto-cache off",
     "networkPolicy": "Network policy",
     "networkWifi": "Wi-Fi only (recommended)",
@@ -4479,7 +4474,7 @@
     "serverDownloadsTitle": "Episodes stored on the server",
     "serverLocation": "Server location",
     "serverSettingsSaved": "Server download settings updated for {{title}}",
-    "serverStorageNote": "This manages shared downloads and storage for the whole server. Use the show's \"Auto-download\" for personal auto-download; cleanup rules are configured in \"Shared audio management\".",
+    "serverStorageNote": "These settings cover shared server audio. Set auto-downloads per show and cleanup rules in Shared audio management.",
     "serverUsage": "Server usage",
     "settingsSaveFailed": "Couldn't save settings",
     "sortBy": "Sort by",
@@ -4515,7 +4510,9 @@
     "unknownCreator": "Unknown creator",
     "unplayedCount": "{{count}} unplayed",
     "unsave": "Remove personal save",
-    "unsavedNotice": "Personal save removed. Shared audio stays per server cleanup policy."
+    "unsavedNotice": "Personal save removed. Shared audio stays per server cleanup policy.",
+    "cacheInfo": "Playback cache rules",
+    "serverStorageInfo": "Download and cleanup scope"
   },
   "providerDiagnostics": {
     "checkApi": "API response",
@@ -4708,7 +4705,7 @@
   "rankings": {
     "aria": "Listening charts",
     "community": "Community repeats",
-    "communityNote": "Combined listening popularity across this server, without exposing individual history.",
+    "communityNote": "Combines listening across this server without showing individual histories.",
     "emptyCommunity": "No community listening history in this period.",
     "emptyPersonal": "No listening history in this period. Play something you like.",
     "incomplete": "The chart didn't load completely. Refresh and try again.",
@@ -4723,7 +4720,6 @@
     "periodAll": "All time",
     "periodAria": "Chart time range",
     "personal": "Your repeats",
-    "personalNote": "Tracks you've listened to on WildString.",
     "play": "Play chart",
     "playAria": "Play chart track {{title}}",
     "plays": "Play count",
@@ -4735,8 +4731,7 @@
     "reasonPersonalAll": "Your all-time listening",
     "reasonPersonalPeriod": "Your listening over the last {{days}} days",
     "refreshAria": "Refresh listening chart",
-    "scopeAria": "Chart scope",
-    "title": "The ones on repeat."
+    "scopeAria": "Chart scope"
   },
   "recommendationTypes": {
     "sources": {

@@ -218,10 +218,7 @@ export function ExternalRecommendations({
   return (
     <section className="external-recommendations" aria-label={t('external.aria')}>
       <div className="discovery-heading">
-        <div>
-          <h2>{t('external.title')}</h2>
-          <p className="muted">{t('external.subtitle')}</p>
-        </div>
+        <h2>{t('external.aria')}</h2>
         <div className="toolbar-actions">
           <button type="button" onClick={onPreferences}>
             {t('external.settings')}

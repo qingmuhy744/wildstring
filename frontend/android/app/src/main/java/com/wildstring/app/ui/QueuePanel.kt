@@ -468,10 +468,7 @@ internal fun QueueList(
     Box(modifier) {
     Column(Modifier.fillMaxWidth()) {
         Row(headerModifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.queue_drag_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (currentOffscreen) {
                 TextButton({
                     val idx = rows.indexOfFirst { it.entryId == currentEntry }

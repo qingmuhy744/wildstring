@@ -574,3 +574,7 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+.completion-page .share-restricted {
+  opacity: 0.65;
+}
