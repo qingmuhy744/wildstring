@@ -153,7 +153,21 @@ export function RowMenu({
                     .querySelector<HTMLButtonElement>('button:not(:disabled)')
                     ?.focus({ preventScroll: true });
               }}
-              finalFocus={() => opener.current ?? false}
+              finalFocus={() => {
+                const active = document.activeElement;
+                // Base UI treats a callback finalFocus as explicit and bypasses its
+                // "focus moved elsewhere" guard; never steal focus if another dialog,
+                // menu, or control already owns focus when the exit transition ends.
+                if (
+                  active &&
+                  active !== document.body &&
+                  active !== document.documentElement &&
+                  !menu.current?.contains(active)
+                ) {
+                  return false;
+                }
+                return opener.current ?? false;
+              }}
               aria-label={t('common.actions', { label })}
               className="row-action-menu"
             >
