@@ -54,15 +54,6 @@ def allowed_ids(connection, user_id):
     return set(visible_libraries(connection, user_id))
 
 
-def first_visible_library(connection, visible: set[str]) -> str | None:
-    if not visible:
-        return None
-    for (identity,) in connection.execute("SELECT id FROM libraries ORDER BY rowid"):
-        if identity in visible:
-            return identity
-    return None
-
-
 def resolved_context(database_path):
     context = current_library.get()
     if database_path is not None and context and context.database_path == database_path:

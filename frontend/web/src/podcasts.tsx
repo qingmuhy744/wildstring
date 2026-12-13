@@ -190,8 +190,7 @@ interface PodcastsProps {
   onNotice: (message: string) => void;
   onPlayTrack: (track: Track, restart?: boolean) => void;
   onQueueTrack: (track: Track, next: boolean) => void;
-  onPlayQueue?: () => void;
-  onPlayQueuedEpisode?: (episodeId: string) => void;
+  onPlayQueue: (episodeId?: string) => void | Promise<unknown>;
   onRemoveQueuedEpisode?: (episodeId: string) => void;
 }
 
@@ -243,7 +242,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   onPlayTrack,
   onQueueTrack,
   onPlayQueue,
-  onPlayQueuedEpisode,
   onRemoveQueuedEpisode,
 }) => {
   const queuedSet = useMemo(() => new Set(queuedEpisodeIds), [queuedEpisodeIds]);
@@ -1147,7 +1145,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               {canAddPodcast ? t('podcasts.addShow') : t('podcasts.searchShows')}
             </button>
           )}
-          {!showingDetail && queuedSet.size > 0 && onPlayQueue && (
+          {!showingDetail && queuedSet.size > 0 && (
             <button
               type="button"
               className="podcasts-action-btn"
@@ -2253,11 +2251,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             setShowInbox(false);
             returnToStationList();
           }}
-          onQueueTrack={onQueueTrack}
-          onPlayTrack={onPlayTrack}
           onPlayQueue={onPlayQueue}
-          onPlayQueuedEpisode={onPlayQueuedEpisode}
-          onRemoveQueuedEpisode={onRemoveQueuedEpisode}
         />
       )}
       {cleanupState && (

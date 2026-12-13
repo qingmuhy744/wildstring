@@ -836,15 +836,6 @@ class _CombinedQueueView:
         self._fast = fast
         self._slow = slow
 
-    def put(self, episode_id: str, *, priority: bool = False) -> None:
-        self._fast.put(episode_id, priority=priority)
-
-    def get(self, timeout: float = 1.0) -> str:
-        return self._fast.get(timeout=timeout)
-
-    def task_done(self) -> None:
-        self._fast.task_done()
-
     def qsize(self) -> int:
         return self._fast.qsize() + self._slow.qsize()
 

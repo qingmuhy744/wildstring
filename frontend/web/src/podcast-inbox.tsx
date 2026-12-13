@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, type Track } from './api';
+import { api } from './api';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
-import { podcastEpisodeToTrack } from './podcast-track';
 import {
   getPodcastQueue,
   getQueuePreferences,
@@ -200,19 +199,11 @@ interface UnifiedPendingRow {
 export function PodcastInboxDialog({
   onClose,
   onBrowse,
-  onQueueTrack,
-  onPlayTrack,
   onPlayQueue,
-  onPlayQueuedEpisode,
 }: {
   onClose: () => void;
   onBrowse: () => void;
-  onQueueTrack: (track: Track, next: boolean) => void | boolean | Promise<unknown>;
-  onPlayTrack?: (track: Track) => void | Promise<unknown>;
-  onPlayQueue?: () => void | Promise<unknown>;
-  /** Starts the synced queue at this episode. */
-  onPlayQueuedEpisode?: (episodeId: string) => void | Promise<unknown>;
-  onRemoveQueuedEpisode?: (episodeId: string) => void;
+  onPlayQueue: (episodeId?: string) => void | Promise<unknown>;
 }) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<'episodes' | 'rules'>('episodes');
@@ -342,17 +333,7 @@ export function PodcastInboxDialog({
       setProblem(t('podcastInbox.unreadableEpisodeHelp'));
       return;
     }
-    if (onPlayQueuedEpisode) {
-      await Promise.resolve(onPlayQueuedEpisode(item.episode_id));
-      onClose();
-      return;
-    }
-    const track = podcastEpisodeToTrack(item.episode, item.show);
-    if (onPlayTrack) {
-      await Promise.resolve(onPlayTrack(track));
-    } else {
-      await Promise.resolve(onQueueTrack(track, true));
-    }
+    await onPlayQueue(item.episode_id);
     onClose();
   }
 
@@ -462,22 +443,13 @@ export function PodcastInboxDialog({
   }
 
   async function playAllPending() {
-    const playable = rows.filter((entry) => entry.episode && entry.show);
-    if (!playable.length) {
+    if (!rows.some((entry) => entry.episode && entry.show)) {
       setProblem(t('podcastInbox.noPlayableEpisodes'));
       return;
     }
     try {
-      if (onPlayQueue) {
-        await Promise.resolve(onPlayQueue());
-        onClose();
-        return;
-      }
-      const first = playable[0];
-      if (onPlayTrack && first.episode && first.show) {
-        await Promise.resolve(onPlayTrack(podcastEpisodeToTrack(first.episode, first.show)));
-        onClose();
-      }
+      await onPlayQueue();
+      onClose();
     } catch {
       setProblem(t('podcastInbox.playQueueFailed'));
     }

@@ -5,7 +5,6 @@ import { api } from './api';
 import { ProviderPriority } from './metadata-refresh';
 import { ProviderNetworkTest } from './provider-diagnostics';
 import { SourcePlugins } from './source-plugins';
-import { MetadataReviewWorkbench } from './metadata-review';
 
 type Config = {
   version: number;
@@ -376,15 +375,4 @@ export function LastfmAccount() {
       )}
     </section>
   );
-}
-
-export function MetadataSuggestions({
-  id,
-  onApplied,
-}: {
-  id: string;
-  version: number;
-  onApplied: () => Promise<void>;
-}) {
-  return <MetadataReviewWorkbench initialTrackId={id} onApplied={onApplied} />;
 }

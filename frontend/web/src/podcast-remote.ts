@@ -186,15 +186,6 @@ export function saveShowDelivery(showId: string, action: NewEpisodeAction, autoL
   });
 }
 
-export async function removeQueuedEpisode(episodeId: string) {
-  const remote = await getPodcastQueue();
-  if (!remote.items.some((item) => item.episode_id === episodeId)) return remote;
-  return putPodcastQueue(
-    remote.version,
-    remote.items.filter((item) => item.episode_id !== episodeId),
-  );
-}
-
 export function isQueueConflict(error: unknown): error is ApiError {
   return (
     error instanceof ApiError && error.status === 409 && error.code === 'podcast_queue_conflict'

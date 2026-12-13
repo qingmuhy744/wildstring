@@ -6,12 +6,7 @@ import retrofit2.http.*
 
 interface Api {
     @GET("api/v1/libraries") suspend fun libraries(@Query("include_disabled") includeDisabled: Boolean = false): List<MusicLibrary>
-    @POST("api/v1/libraries") suspend fun createLibrary(@Body body: MusicLibraryCreate): MusicLibrary
-    @PUT("api/v1/libraries/{id}") suspend fun updateLibrary(@Path("id") id: String, @Body body: MusicLibraryInput): MusicLibrary
-    @GET("api/v1/libraries/access/{id}") suspend fun libraryAccess(@Path("id") userId: String): LibraryAccess
-    @PUT("api/v1/libraries/access/{id}") suspend fun updateLibraryAccess(@Path("id") userId: String, @Body body: LibraryAccess): LibraryAccess
     @GET("api/v1/manage/users") suspend fun users(): AccountList
-    @POST("api/v1/manage/jobs") suspend fun musicLibraryJob(@Query("library_id") id: String, @Body body: MusicLibraryJob): JsonObject
     @PUT("api/v1/podcasts/{id}/follow") suspend fun followPodcast(@Path("id") id: String, @Body body: PodcastFollow, @Tag owner: RequestOwner): PodcastFollow
     @POST suspend fun uploadAvatar(@Url url: String, @Body body: okhttp3.RequestBody, @Tag owner: RequestOwner): retrofit2.Response<JsonObject>
     @GET suspend fun agentGet(@Url url: String, @Tag owner: RequestOwner? = null): retrofit2.Response<JsonObject>

@@ -2,8 +2,6 @@
 package com.wildstring.app.ui
 
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -30,10 +27,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -44,7 +38,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.gson.JsonObject
@@ -102,7 +95,6 @@ private fun JsonObject.showTrace(): Boolean {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
-private fun taskLabel(status: String): String = mapOf("queued" to AppLanguage.string(R.string.agent_ws_task_status_queued), "running" to AppLanguage.string(R.string.agent_ws_task_status_running), "retry_wait" to AppLanguage.string(R.string.agent_ws_task_status_retry_wait), "paused_authorization" to AppLanguage.string(R.string.agent_ws_task_status_paused_authorization), "paused_budget" to AppLanguage.string(R.string.agent_ws_task_status_paused_budget), "cancel_requested" to AppLanguage.string(R.string.agent_ws_task_status_cancel_requested), "cancelled" to AppLanguage.string(R.string.agent_ws_task_status_cancelled), "succeeded" to AppLanguage.string(R.string.agent_ws_task_status_succeeded), "partial" to AppLanguage.string(R.string.agent_ws_task_status_partial), "failed" to AppLanguage.string(R.string.agent_ws_task_status_failed), "interrupted" to AppLanguage.string(R.string.agent_ws_task_status_interrupted))[status] ?: status
 private fun draftLabel(status: String): String = mapOf("pending" to AppLanguage.string(R.string.agent_ws_draft_status_pending), "approved" to AppLanguage.string(R.string.agent_ws_draft_status_approved), "applied" to AppLanguage.string(R.string.agent_ws_draft_status_applied), "rejected" to AppLanguage.string(R.string.agent_ws_draft_status_rejected), "reverted" to AppLanguage.string(R.string.agent_ws_draft_status_reverted))[status] ?: status
 private fun localAgentTime(value: String): String = runCatching { Instant.parse(value).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrDefault(value)
 
@@ -1334,204 +1326,6 @@ internal fun connectionBudget(connection: JsonObject): String {
     return AppLanguage.string(R.string.agent_ws_budget_daily, scope, connection.number("daily_call_budget")) + used?.let { AppLanguage.string(R.string.agent_ws_budget_used, it) }.orEmpty()
 }
 
-@Composable private fun AgentTasks(vm: MusicViewModel, selectedId: String?) {
-    var tasks by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var schedules by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var selected by remember { mutableStateOf<JsonObject?>(null) }; var create by remember { mutableStateOf(false) }; var scheduling by remember { mutableStateOf(false) }
-    val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
-    suspend fun load() { tasks = vm.agent.all("tasks"); schedules = vm.agent.all("schedules"); selectedId?.let { selected = vm.agent.request("tasks/$it") } }
-    LaunchedEffect(Unit) { action.run { load() }; if (action.message == AppLanguage.string(R.string.completed) || action.message == "\u5df2\u5b8c\u6210") action.message = null }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(5000)
-            if (tasks.any { it.text("status") in listOf("queued", "running", "cancel_requested", "retry_wait") }) {
-                action.run { load() }; if (action.message == AppLanguage.string(R.string.completed) || action.message == "\u5df2\u5b8c\u6210") action.message = null
-            }
-        }
-    }
-    LazyColumn(Modifier.fillMaxSize().testTag("agent-tasks"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) { FilledTonalButton({ create = true }) { Icon(Icons.AutoMirrored.Filled.FactCheck, null); Text(stringResource(R.string.agent_ws_start_inspection)) }; Spacer(Modifier.weight(1f)); IconButton({ scope.launch { action.run { load() } } }, enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_inspection)) } }
-            Text(stringResource(R.string.agent_ws_inspection_hint), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
-            ActionStatus(action)
-        }
-        if (action.busy && tasks.isEmpty()) item { AgentSkeleton(Modifier.height(420.dp)) }
-        items(tasks, key = { it.text("id") }) { task -> AgentCard {
-            Text(stringResource(R.string.agent_ws_task_card_title, taskLabel(task.text("status")), inspectionStage(task.text("stage"), task.text("status"))), fontWeight = FontWeight.Medium)
-            Text(localAgentTime(task.text("created_at")), style = MaterialTheme.typography.labelSmall); AgentCounts(task); AgentTrace(task)
-            TextButton({ scope.launch { action.run { selected = vm.agent.request("tasks/${task.text("id")}") } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_details_and_recovery)) }
-        } }
-        if (tasks.isEmpty() && !action.busy && action.message == null) item { AgentEmpty(stringResource(R.string.agent_ws_empty_inspections)) }
-        item { Row(verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_scheduled_inspection), Modifier.weight(1f), fontWeight = FontWeight.Medium); TextButton({ scheduling = true }) { Text(stringResource(R.string.agent_ws_new_schedule)) } } }
-        items(schedules, key = { "schedule-${it.text("id")}" }) { schedule -> AgentScheduleCard(vm, schedule) { scope.launch { action.run { load() } } } }
-    }
-    if (create || scheduling) AgentInspectionForm(vm, scheduling, { create = false; scheduling = false }) { scope.launch { action.run { load() } } }
-    selected?.let { task ->
-        val status = task.text("status")
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text(stringResource(R.string.agent_ws_inspection_task_title, taskLabel(status))) }, text = {
-            Column(Modifier.testTag("inspection-task-detail").heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.agent_ws_stage_label, inspectionStage(task.text("stage"), status))); AgentCounts(task)
-                task.text("error_code").takeIf { it.isNotBlank() }?.let { Text(agentError(502, it, null), color = MaterialTheme.colorScheme.error) }
-                task.objects("results").forEach { result ->
-                    if (result.text("analysis").isNotBlank()) {
-                        Text(if (result.flag("ai_skipped")) stringResource(R.string.agent_ws_rule_check_desc) else stringResource(R.string.agent_ws_ai_analysis_result), fontWeight = FontWeight.Medium)
-                        Text(localizeInspectionAnalysis(result.text("analysis")))
-                    } else {
-                        Text(result.text("title"), fontWeight = FontWeight.Medium)
-                        result.objects("findings").forEach { finding -> Text(localizeInspectionFinding(finding), style = MaterialTheme.typography.bodySmall) }
-                        Text(result.getAsJsonArray("issues")?.joinToString(" · ") { issue -> mapOf("missing_artist" to AppLanguage.string(R.string.agent_ws_issue_missing_artist), "missing_title" to AppLanguage.string(R.string.agent_ws_issue_missing_title), "missing_album" to AppLanguage.string(R.string.agent_ws_issue_missing_album), "missing_cover" to AppLanguage.string(R.string.agent_ws_issue_missing_cover), "missing_lyrics" to AppLanguage.string(R.string.agent_ws_issue_missing_lyrics), "missing_track_number" to AppLanguage.string(R.string.agent_ws_issue_missing_track_number), "track_number_conflict" to AppLanguage.string(R.string.agent_ws_issue_track_number_conflict), "track_number_out_of_range" to AppLanguage.string(R.string.agent_ws_issue_track_number_out_of_range), "disc_number_out_of_range" to AppLanguage.string(R.string.agent_ws_issue_disc_number_out_of_range), "missing_disc_number" to AppLanguage.string(R.string.agent_ws_issue_missing_disc_number), "same_title_versions" to AppLanguage.string(R.string.agent_ws_issue_same_title_versions), "possible_duplicate_recording" to AppLanguage.string(R.string.agent_ws_issue_possible_duplicate_recording), "possible_multidisc_split" to AppLanguage.string(R.string.agent_ws_issue_possible_multidisc_split), "possible_album_split" to AppLanguage.string(R.string.agent_ws_issue_possible_album_split), "inspection_context_limited" to AppLanguage.string(R.string.agent_ws_issue_inspection_context_limited), "metadata_conflict" to AppLanguage.string(R.string.agent_ws_issue_metadata_conflict), "object_version_changed" to AppLanguage.string(R.string.agent_ws_issue_object_version_changed))[issue.asString] ?: issue.asString }.orEmpty(), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                AgentTrace(task); if (action.message != AppLanguage.string(R.string.completed) && action.message != "\u5df2\u5b8c\u6210") ActionStatus(action)
-            }
-        }, confirmButton = { Row {
-            if (status in listOf("queued", "running", "retry_wait", "paused_authorization", "paused_budget")) TextButton({ scope.launch { action.run { selected = vm.agent.request("tasks/${task.text("id")}/cancel", "POST"); tasks = vm.agent.all("tasks") } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_request_cancel)) }
-            if (status in listOf("paused_authorization", "paused_budget", "failed", "interrupted", "partial")) TextButton({ scope.launch { action.run { selected = vm.agent.request("tasks/${task.text("id")}/resume", "POST"); tasks = vm.agent.all("tasks") } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_resume_inspection)) }
-            TextButton({ scope.launch { action.run { selected = vm.agent.request("tasks/${task.text("id")}") } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_refresh)) }
-        } }, dismissButton = { TextButton({ selected = null }) { Text(stringResource(R.string.agent_ws_close)) } })
-    }
-}
-@Composable private fun AgentCounts(task: JsonObject) {
-    task.getAsJsonObject("counts")?.entrySet()?.takeIf { it.isNotEmpty() }?.let { counts ->
-        Text(counts.joinToString(" · ") { (name, value) -> "${mapOf("processed" to AppLanguage.string(R.string.agent_ws_count_checked), "checked" to AppLanguage.string(R.string.agent_ws_count_checked), "total" to AppLanguage.string(R.string.agent_ws_count_total), "issues" to AppLanguage.string(R.string.agent_ws_count_issues), "drafts" to AppLanguage.string(R.string.agent_ws_count_drafts), "failed" to AppLanguage.string(R.string.agent_ws_count_failed), "skipped" to AppLanguage.string(R.string.agent_ws_count_skipped), "calls" to AppLanguage.string(R.string.agent_ws_count_calls))[name] ?: name} ${displayValue(value)}" }, style = MaterialTheme.typography.bodySmall)
-    }
-}
-@Composable private fun AgentInspectionForm(vm: MusicViewModel, schedule: Boolean, dismiss: () -> Unit, submitted: () -> Unit) {
-    val defaultInspectionName = stringResource(R.string.agent_ws_default_schedule_name)
-    var name by remember { mutableStateOf(defaultInspectionName) }; var maxTracks by remember { mutableStateOf("500") }; var ai by remember { mutableStateOf(false) }
-    var maxCalls by remember { mutableStateOf("4") }; var connection by remember { mutableStateOf<String?>(null) }; var hours by remember { mutableStateOf("24") }
-    var timezone by remember { mutableStateOf(java.util.TimeZone.getDefault().id) }; var enabled by remember { mutableStateOf(false) }; var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { action.run { connections = vm.agent.all("connections") }; if (action.message == AppLanguage.string(R.string.completed) || action.message == "\u5df2\u5b8c\u6210") action.message = null }
-    val available = connections.filter { it.flag("enabled") && (!schedule || it.flag("background_allowed")) }
-    val selectedAvailable = available.any { it.text("id") == connection }
-    AlertDialog(onDismissRequest = { if (!action.busy) dismiss() }, title = { Text(if (schedule) stringResource(R.string.agent_ws_form_title_scheduled) else stringResource(R.string.agent_ws_form_title_start)) }, text = {
-        Column(Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (schedule) OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.agent_ws_schedule_name_label)) }, singleLine = true)
-            OutlinedTextField(maxTracks, { maxTracks = it.filter(Char::isDigit) }, label = { Text(stringResource(R.string.agent_ws_max_tracks_label)) }, singleLine = true)
-            Row(Modifier.fillMaxWidth().clickable { ai = !ai }, verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_use_ai_analysis), Modifier.weight(1f)); Switch(ai, { ai = it }, modifier = Modifier.testTag("inspection-use-ai")) }
-            if (ai) {
-                AgentConnectionChoice(available, connection, !action.busy, emptyLabel = stringResource(R.string.agent_ws_select_ai_connection)) { connection = it }
-                if (!selectedAvailable && !action.busy) Text(
-                    if (available.isEmpty()) {
-                        if (schedule) stringResource(R.string.agent_ws_no_schedule_connection)
-                        else stringResource(R.string.agent_ws_no_inspection_connection)
-                    } else stringResource(R.string.agent_ws_select_inspection_connection),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                OutlinedTextField(maxCalls, { maxCalls = it.filter(Char::isDigit) }, label = { Text(stringResource(R.string.agent_ws_max_calls_label)) }, singleLine = true)
-                Text(if (schedule) stringResource(R.string.agent_ws_schedule_ai_budget_notice) else stringResource(R.string.agent_ws_manual_ai_budget_notice), style = MaterialTheme.typography.bodySmall)
-            }
-            if (schedule) {
-                OutlinedTextField(hours, { hours = it.filter(Char::isDigit) }, label = { Text(stringResource(R.string.agent_ws_interval_hours_label)) }, singleLine = true)
-                OutlinedTextField(timezone, { timezone = it }, label = { Text(stringResource(R.string.agent_ws_timezone_label)) }, singleLine = true)
-                Row(Modifier.fillMaxWidth().clickable { enabled = !enabled }, verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_enable_schedule), Modifier.weight(1f)); Switch(enabled, { enabled = it }) }
-            }
-            Text(stringResource(R.string.agent_ws_policy_music_file_hint), style = MaterialTheme.typography.bodySmall)
-            ActionStatus(action)
-        }
-    }, confirmButton = { TextButton({ scope.launch { action.run {
-        val parameters = jsonBody("max_tracks" to (maxTracks.toIntOrNull() ?: 0), "use_ai" to ai, "max_calls" to if (ai) maxCalls.toIntOrNull() ?: 0 else 0, "connection_id" to if (ai) connection else null)
-        if (schedule) vm.agent.request("schedules", "POST", jsonBody("name" to name, "enabled" to enabled, "interval_hours" to (hours.toIntOrNull() ?: 0), "timezone" to timezone, "parameters" to parameters)) else vm.agent.request("tasks", "POST", parameters)
-        submitted(); dismiss(); vm.agent.refreshInbox()
-    } } }, enabled = !action.busy && (maxTracks.toIntOrNull() ?: 0) in 1..5000 && (!ai || (selectedAvailable && (maxCalls.toIntOrNull() ?: 0) in 1..100))) { Text(if (schedule) stringResource(R.string.agent_ws_save_schedule) else stringResource(R.string.agent_ws_start)) } }, dismissButton = { TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_cancel)) } })
-}
-@Composable private fun AgentScheduleCard(vm: MusicViewModel, initial: JsonObject, refresh: () -> Unit) {
-    var schedule by remember(initial) { mutableStateOf(initial) }; var deleting by remember { mutableStateOf(false) }
-    val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
-    AgentCard {
-        Row(verticalAlignment = Alignment.CenterVertically) { Text(schedule.text("name"), Modifier.weight(1f), fontWeight = FontWeight.Medium)
-            Switch(schedule.flag("enabled"), { enabled -> scope.launch { action.run { schedule = vm.agent.request("schedules/${schedule.text("id")}", "PATCH", jsonBody("version" to schedule.number("version"), "enabled" to enabled)); refresh() } } }, enabled = !action.busy) }
-        Text(stringResource(R.string.agent_ws_every_n_hours, schedule.number("interval_hours"), schedule.text("timezone")), style = MaterialTheme.typography.bodySmall)
-        if (schedule.flag("enabled")) Text(stringResource(R.string.agent_ws_next_run_at, localAgentTime(schedule.text("next_run_at"))), style = MaterialTheme.typography.bodySmall)
-        TextButton({ deleting = true }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_delete_schedule)) }; ActionStatus(action)
-    }
-    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text(stringResource(R.string.agent_ws_delete_schedule_title)) }, text = { Text(stringResource(R.string.agent_ws_delete_schedule_confirm, schedule.text("name"))) }, confirmButton = { TextButton({ scope.launch { action.run { vm.agent.request("schedules/${schedule.text("id")}", "DELETE"); deleting = false; refresh() } } }, enabled = !action.busy, destructive = true) { Text(stringResource(R.string.agent_ws_delete)) } }, dismissButton = { TextButton({ deleting = false }) { Text(stringResource(R.string.agent_ws_cancel)) } })
-}
-
-@Composable internal fun AgentConnections(vm: MusicViewModel) {
-    var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var editing by remember { mutableStateOf<JsonObject?>(null) }; var creating by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<JsonObject?>(null) }
-    val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
-    suspend fun load() { connections = vm.agent.all("connections") }
-    LaunchedEffect(Unit) { action.run { load() }; if (action.message == AppLanguage.string(R.string.completed) || action.message == "\u5df2\u5b8c\u6210") action.message = null }
-    LazyColumn(Modifier.fillMaxSize().testTag("agent-connections"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { var expanded by remember { mutableStateOf(false) }; AgentCard {
-            TextButton({ expanded = !expanded }) { Text(if (expanded) stringResource(R.string.agent_ws_collapse_curation) else stringResource(R.string.agent_ws_expand_curation)) }
-            if (expanded) AgentApplicationPolicy(vm)
-        } }
-        item { Row(verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_your_connections), Modifier.weight(1f), fontWeight = FontWeight.Medium); TextButton({ creating = true }) { Text(stringResource(R.string.agent_ws_add_connection)) }; IconButton({ scope.launch { action.run { load() } } }, enabled = !action.busy) { Icon(Icons.Default.Refresh, stringResource(R.string.agent_ws_refresh_connections)) } }; ActionStatus(action) }
-        item { Text(stringResource(R.string.agent_ws_connections_security_hint), style = MaterialTheme.typography.bodySmall) }
-        if (action.busy && connections.isEmpty()) item { AgentSkeleton(Modifier.height(420.dp)) }
-        items(connections, key = { it.text("id") }) { connection -> AgentCard {
-            Text(connection.text("name"), fontWeight = FontWeight.Medium); Text("${connection.text("model")} · ${if (connection.text("scope") == "instance") stringResource(R.string.agent_ws_scope_instance) else stringResource(R.string.agent_ws_scope_personal)}")
-            Text(connection.text("base_url"), style = MaterialTheme.typography.bodySmall)
-            Text(stringResource(R.string.agent_ws_connection_status_budget, if (connection.flag("enabled")) stringResource(R.string.agent_ws_enabled) else stringResource(R.string.agent_ws_disabled), connection.number("daily_call_budget")), style = MaterialTheme.typography.bodySmall)
-            connection.getAsJsonObject("capabilities")?.let { caps -> caps.entrySet().forEach { (name, value) -> Text(stringResource(R.string.agent_ws_field_key_value, fieldName(name), displayValue(value)), style = MaterialTheme.typography.bodySmall) } }
-            Row {
-                TextButton({ scope.launch { action.run {
-                    val result = vm.agent.request("connections/${connection.text("id")}/test", "POST")
-                    action.message = AppLanguage.string(R.string.agent_ws_test_result_prefix, result.entrySet().joinToString(" · ") { (name, value) -> "${fieldName(name)} ${displayValue(value)}" }); load()
-                } } }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_test_capabilities)) }
-                if (!connection.flag("read_only")) {
-                    TextButton({ editing = connection }) { Text(stringResource(R.string.agent_ws_edit)) }
-                    TextButton({ deleting = connection }) { Text(stringResource(R.string.agent_ws_delete)) }
-                } else Text(stringResource(R.string.agent_ws_readonly), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
-            }
-        } }
-        if (connections.isEmpty() && !action.busy && action.message == null) item { AgentEmpty(stringResource(R.string.agent_ws_empty_connections)) }
-    }
-    if (creating || editing != null) AgentConnectionForm(vm, editing, { creating = false; editing = null }) { scope.launch { action.run { load() } } }
-    deleting?.let { connection -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text(stringResource(R.string.agent_ws_delete_connection_title)) }, text = { Text(stringResource(R.string.agent_ws_delete_connection_confirm, connection.text("name"))) }, confirmButton = { TextButton({ scope.launch { action.run { vm.agent.request("connections/${connection.text("id")}", "DELETE"); deleting = null; load() } } }, enabled = !action.busy, destructive = true) { Text(stringResource(R.string.agent_ws_delete)) } }, dismissButton = { TextButton({ deleting = null }) { Text(stringResource(R.string.agent_ws_cancel)) } }) }
-}
-
-@Composable private fun AgentConnectionForm(vm: MusicViewModel, original: JsonObject?, dismiss: () -> Unit, saved: () -> Unit) {
-    var protocol by remember { mutableStateOf(original?.text("protocol")?.ifBlank { "chat_completions" } ?: "chat_completions") }
-    var provider by remember { mutableStateOf(original?.text("provider")?.ifBlank { "generic" } ?: "generic") }
-    var effort by remember { mutableStateOf(if (original == null) "low" else original.text("reasoning_effort").ifBlank { "auto" }) }
-    var outputLimit by remember { mutableStateOf((original?.number("max_output_tokens", 2048) ?: 8192).toString()) }
-    var nativeSearch by remember { mutableStateOf(original?.flag("native_search") ?: false) }
-    var streamOutput by remember { mutableStateOf(original?.get("stream_output")?.asBoolean ?: true) }
-    val defaultConnName = stringResource(R.string.agent_ws_default_connection_name)
-    var name by remember { mutableStateOf(original?.text("name") ?: defaultConnName) }; var base by remember { mutableStateOf(original?.text("base_url") ?: "") }
-    var model by remember { mutableStateOf(original?.text("model") ?: "") }; var secret by remember { mutableStateOf("") }; var timeout by remember { mutableStateOf((original?.number("timeout") ?: 90).toString()) }
-    var budget by remember { mutableStateOf((original?.number("daily_call_budget") ?: 100).toString()) }; var enabled by remember { mutableStateOf(original?.flag("enabled") ?: true) }
-    var background by remember { mutableStateOf(original?.flag("background_allowed") ?: false) }; var instance by remember { mutableStateOf(original?.text("scope") == "instance") }; var shared by remember { mutableStateOf(original?.flag("shared") ?: false) }
-    val account by vm.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope(); val action = remember { FeatureAction() }; val admin = account.account?.isOwner == true
-    AlertDialog(onDismissRequest = { if (!action.busy) dismiss() }, title = { Text(if (original == null) stringResource(R.string.agent_ws_add_connection_title) else stringResource(R.string.agent_ws_edit_connection_title)) }, text = {
-        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.agent_ws_name_label)) }, singleLine = true)
-            ResearchChoice(stringResource(R.string.agent_ws_api_protocol), protocol, listOf("chat_completions" to "Chat Completions", "responses" to "Responses", "gemini" to stringResource(R.string.agent_ws_protocol_gemini))) { protocol = it; if (it == "gemini") provider = "gemini"; nativeSearch = false }
-            ResearchChoice(stringResource(R.string.agent_ws_provider), provider, listOf("generic" to stringResource(R.string.agent_ws_provider_generic), "openai" to "OpenAI", "deepseek" to "DeepSeek", "qwen" to stringResource(R.string.agent_ws_provider_qwen), "gemini" to stringResource(R.string.agent_ws_provider_gemini))) { provider = it; if (protocol == "gemini" && it != "gemini") protocol = "chat_completions"; nativeSearch = false }
-            OutlinedTextField(base, { base = it }, label = { Text(stringResource(R.string.agent_ws_base_url_label)) }, singleLine = true)
-            OutlinedTextField(model, { model = it }, label = { Text(stringResource(R.string.agent_ws_model_label)) }, singleLine = true)
-            OutlinedTextField(secret, { secret = it }, label = { Text(if (original?.flag("has_api_key") == true) stringResource(R.string.agent_ws_api_key_keep) else stringResource(R.string.agent_ws_api_key)) }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-            OutlinedTextField(timeout, { timeout = it.filter(Char::isDigit) }, label = { Text(stringResource(R.string.agent_ws_timeout_seconds_label)) }, singleLine = true)
-            OutlinedTextField(budget, { budget = it.filter(Char::isDigit) }, label = { Text(stringResource(R.string.agent_ws_daily_budget_label)) }, singleLine = true)
-            ResearchChoice(stringResource(R.string.agent_ws_reasoning_effort), effort, listOf("auto" to stringResource(R.string.agent_ws_reasoning_effort_auto), "none" to "none", "low" to "low", "medium" to "medium", "high" to "high", "max" to "max", "xhigh" to "xhigh")) { effort = it }
-            OutlinedTextField(outputLimit, { outputLimit = it.filter(Char::isDigit) }, label = { Text(stringResource(R.string.agent_ws_max_output_tokens_label)) }, singleLine = true)
-            if ((protocol == "responses" && provider in listOf("openai", "deepseek", "qwen")) || (protocol == "gemini" && provider == "gemini")) { Row(Modifier.fillMaxWidth().clickable { nativeSearch = !nativeSearch }, verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_native_web_search), Modifier.weight(1f)); Switch(nativeSearch, { nativeSearch = it }) }; Text(stringResource(R.string.agent_ws_native_search_billing_hint), style = MaterialTheme.typography.bodySmall) }
-            Row(Modifier.fillMaxWidth().clickable { streamOutput = !streamOutput }, verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_stream_output), Modifier.weight(1f)); Switch(streamOutput, { streamOutput = it }) }
-            Text(stringResource(R.string.agent_ws_stream_output_hint), style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth().clickable { enabled = !enabled }, verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_enable_connection), Modifier.weight(1f)); Switch(enabled, { enabled = it }) }
-            Row(Modifier.fillMaxWidth().clickable { background = !background }, verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_allow_auto_inspection), Modifier.weight(1f)); Switch(background, { background = it }) }
-            Text(stringResource(R.string.agent_ws_allow_auto_inspection_hint), style = MaterialTheme.typography.bodySmall)
-            if (admin && original == null) Row(Modifier.fillMaxWidth().clickable { instance = !instance }, verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_instance_connection), Modifier.weight(1f)); Switch(instance, { instance = it }) }
-            if (admin && instance) Row(Modifier.fillMaxWidth().clickable { shared = !shared }, verticalAlignment = Alignment.CenterVertically) { Text(stringResource(R.string.agent_ws_share_with_others), Modifier.weight(1f)); Switch(shared, { shared = it }) }
-            Text(stringResource(R.string.agent_ws_connection_test_notice), style = MaterialTheme.typography.bodySmall)
-            ActionStatus(action)
-        }
-    }, confirmButton = { TextButton({ scope.launch { action.run {
-        val body = jsonBody("name" to name, "base_url" to base.trim(), "model" to model.trim(), "timeout" to (timeout.toIntOrNull() ?: 0), "daily_call_budget" to (budget.toIntOrNull() ?: 0), "enabled" to enabled, "background_allowed" to background)
-        body.addProperty("protocol", protocol); body.addProperty("provider", provider); body.addProperty("reasoning_effort", effort); body.addProperty("max_output_tokens", outputLimit.toIntOrNull() ?: 0); body.addProperty("native_search", nativeSearch); body.addProperty("stream_output", streamOutput)
-        if (original == null) body.addProperty("scope", if (instance) "instance" else "personal") else body.addProperty("version", original.number("version"))
-        if (admin && instance) body.addProperty("shared", shared)
-        if (secret.isNotBlank()) body.addProperty("api_key", secret)
-        vm.agent.request(if (original == null) "connections" else "connections/${original.text("id")}", if (original == null) "POST" else "PATCH", body)
-        secret = ""; saved(); dismiss()
-    } } }, enabled = !action.busy && name.isNotBlank() && base.isNotBlank() && model.isNotBlank()) { Text(stringResource(R.string.agent_ws_save)) } }, dismissButton = { TextButton({ secret = ""; dismiss() }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_cancel)) } })
-}
-
 @Composable internal fun AgentChannels(vm: MusicViewModel) {
     var targets by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var deliveries by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var preferences by remember { mutableStateOf<JsonObject?>(null) }; var edit by remember { mutableStateOf(false) }; var add by remember { mutableStateOf(false) }
@@ -1670,33 +1464,4 @@ internal fun localizeNoticeActionLabel(label: String): String = when (label) {
     "查看扫描结果" -> AppLanguage.string(R.string.agent_ws_notice_action_lyric_scan)
     "查看候选" -> AppLanguage.string(R.string.agent_ws_notice_action_candidates)
     else -> label
-}
-
-internal fun localizeInspectionAnalysis(analysis: String): String {
-    if (analysis == "本次仅执行确定性规则检查，未调用外部 AI 模型。") {
-        return AppLanguage.string(R.string.agent_ws_analysis_rules_only)
-    }
-    Regex("^已通过整理工具查看 (\\d+) 项候选，生成 (\\d+) 份待确认草案。$").matchEntire(analysis)?.let { m ->
-        return AppLanguage.string(R.string.agent_ws_analysis_tool_progress, m.groupValues[1].toInt(), m.groupValues[2].toInt())
-    }
-    return analysis
-}
-
-internal fun localizeInspectionFinding(finding: JsonObject): String = when (finding.text("code")) {
-    "missing_artist" -> AppLanguage.string(R.string.agent_ws_finding_missing_artist)
-    "missing_title" -> AppLanguage.string(R.string.agent_ws_finding_missing_title)
-    "missing_album" -> AppLanguage.string(R.string.agent_ws_finding_missing_album)
-    "missing_cover" -> AppLanguage.string(R.string.agent_ws_finding_missing_cover)
-    "missing_lyrics" -> AppLanguage.string(R.string.agent_ws_finding_missing_lyrics)
-    "missing_track_number" -> AppLanguage.string(R.string.agent_ws_finding_missing_track_number)
-    "track_number_out_of_range" -> AppLanguage.string(R.string.agent_ws_finding_track_number_out_of_range)
-    "disc_number_out_of_range" -> AppLanguage.string(R.string.agent_ws_finding_disc_number_out_of_range)
-    "track_number_conflict" -> AppLanguage.string(R.string.agent_ws_finding_track_number_conflict)
-    "missing_disc_number" -> AppLanguage.string(R.string.agent_ws_finding_missing_disc_number)
-    "possible_multidisc_split" -> AppLanguage.string(R.string.agent_ws_finding_possible_multidisc_split)
-    "possible_album_split" -> AppLanguage.string(R.string.agent_ws_finding_possible_album_split)
-    "same_title_versions" -> AppLanguage.string(R.string.agent_ws_finding_same_title_versions)
-    "possible_duplicate_recording" -> AppLanguage.string(R.string.agent_ws_finding_possible_duplicate_recording)
-    "inspection_context_limited" -> AppLanguage.string(R.string.agent_ws_finding_inspection_context_limited)
-    else -> finding.text("summary")
 }
