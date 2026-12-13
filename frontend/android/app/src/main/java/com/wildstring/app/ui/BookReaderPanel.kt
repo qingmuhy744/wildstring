@@ -12,6 +12,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,14 +26,54 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.R
+
+@Composable
+internal fun ReaderJumpNotice(
+    message: String,
+    action: String,
+    previousTitle: String? = null,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag("book-reader-jump-notice"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            TextButton(
+                onClick = onAction,
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier.semantics { if (previousTitle != null) stateDescription = previousTitle }
+                    .testTag("book-reader-jump-action"),
+            ) {
+                Text(action, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
+            }
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.testTag("book-reader-jump-close")) {
+            Icon(Icons.Default.Close, stringResource(R.string.books_close))
+        }
+    }
+}
+
+internal val pinnedPanelWidth = 320.dp
 
 @Composable
 internal fun BoxScope.BookReaderPanel(
@@ -39,9 +82,16 @@ internal fun BoxScope.BookReaderPanel(
     animate: Boolean,
     title: String,
     close: () -> Unit,
+    pinned: Boolean = false,
+    onPin: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val closeButton: @Composable () -> Unit = {
+        if (onPin != null) {
+            IconToggleButton(checked = pinned, onCheckedChange = { onPin() }, modifier = Modifier.testTag("book-reader-pin")) {
+                Icon(Icons.Default.PushPin, stringResource(if (pinned) R.string.books_unpin_panel else R.string.books_pin_panel))
+            }
+        }
         TextButton(onClick = close) { Text(stringResource(R.string.books_close)) }
     }
     if (!wide) {
@@ -49,16 +99,17 @@ internal fun BoxScope.BookReaderPanel(
         return
     }
     val progress = readerRevealProgress(visible, animate, "book-reader-panel")
-    if (!visible && progress <= 0.001f) return
+    if (!visible && (pinned || progress <= 0.001f)) return
 
-    BackHandler(visible, close)
+    BackHandler(visible && !pinned, close)
     val travel = with(LocalDensity.current) { 20.dp.toPx() }
     Box(Modifier.matchParentSize()) {
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.2f * progress))
+        if (!pinned) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.2f * progress))
             .then(if (visible) Modifier.pointerInput(close) { detectTapGestures { close() } } else Modifier))
         Surface(
-            Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 24.dp)
-                .width(360.dp).heightIn(max = 520.dp)
+            Modifier.align(Alignment.TopEnd)
+                .then(if (pinned) Modifier.width(pinnedPanelWidth).fillMaxHeight()
+                    else Modifier.padding(top = 24.dp, end = 24.dp).width(360.dp).heightIn(max = 520.dp))
                 .graphicsLayer { alpha = progress; translationX = (1f - progress) * travel }
                 .testTag("book-reader-panel"),
             shape = MaterialTheme.shapes.large,

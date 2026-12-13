@@ -130,16 +130,18 @@ function chapterKey(title: string | null) {
   );
 }
 
-export function matchingChapter<T extends { title: string }>(
+export function matchingChapter<T extends AudioChapter | EbookChapter>(
   chapters: T[],
   sourceTitle: string | null,
   sourceIndex: number,
 ) {
   const title = chapterKey(sourceTitle);
-  return (
-    (title ? chapters.find((chapter) => chapterKey(chapter.title) === title) : null) ??
-    chapters[sourceIndex]
+  const exact = title && chapters.find((chapter) => chapterKey(chapter.title) === title);
+  if (exact) return { method: 'title', chapter: exact } as const;
+  const chapter = chapters.find(
+    (item) => ('chapter_index' in item ? item.chapter_index : item.spine_index) === sourceIndex,
   );
+  return { method: chapter ? 'index' : 'ratio', chapter } as const;
 }
 
 export function alignmentAvailable(
@@ -158,6 +160,7 @@ export function alignmentAvailable(
 export function BookAlignmentNotice({
   source,
   progress,
+  method,
   onAlign,
   onDismiss,
   disabled,
@@ -165,6 +168,7 @@ export function BookAlignmentNotice({
 }: {
   source: 'reading' | 'listening';
   progress: CarrierProgress;
+  method: 'title' | 'index' | 'ratio';
   onAlign: () => void;
   onDismiss: () => void;
   disabled?: boolean;
@@ -181,12 +185,51 @@ export function BookAlignmentNotice({
       </span>
       <div className="book-align-actions">
         <button type="button" onClick={onAlign} disabled={disabled}>
-          {t('bookshelf.alignJump')}
+          {method === 'ratio'
+            ? t('bookshelf.alignRatio', { percent: Math.round(progress.overall_ratio * 100) })
+            : method === 'index'
+              ? t('bookshelf.alignIndex')
+              : t(source === 'reading' ? 'bookshelf.alignToAudio' : 'bookshelf.alignToText')}
         </button>
         <button type="button" onClick={onDismiss}>
           {dismissLabel ?? t('bookshelf.alignIgnore')}
         </button>
       </div>
+    </div>
+  );
+}
+
+export function BookJumpNotice({
+  chapter,
+  previousTitle,
+  alignment,
+  onReturn,
+  onDismiss,
+}: {
+  chapter: string;
+  previousTitle?: string;
+  alignment: boolean;
+  onReturn: () => void;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="book-jump-notice">
+      <span role="status" title={chapter}>
+        {t('bookshelf.jumpedTo', { chapter })}
+      </span>
+      <span aria-hidden="true">·</span>
+      <button type="button" title={previousTitle} onClick={onReturn}>
+        {t(alignment ? 'bookshelf.undoAlignment' : 'bookshelf.returnToReading')}
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={t('common.close')}
+        onClick={onDismiss}
+      >
+        <Icon name="close" />
+      </button>
     </div>
   );
 }
@@ -633,6 +676,12 @@ export function BookReader({
   const [totalChars, setTotalChars] = useState(0);
   const [alignmentDismissed, dismissAlignment] = useState(false);
   const alignmentRequest = useRef<AbortController | null>(null);
+  const [returnSpot, setReturnSpot] = useState<{
+    anchor: Anchor;
+    title: string;
+    destination: string;
+    alignment: boolean;
+  } | null>(null);
   const [manifestState, setManifestState] = useState<ReaderLoad>('loading');
   const [notesState, setNotesState] = useState<ReaderLoad>('loading');
   const [notesAttempt, retryNotes] = useState(0);
@@ -751,9 +800,10 @@ export function BookReader({
 
   function jump({ spine_index, block_index, char_offset }: Anchor, persist = true) {
     const anchor = { spine_index, block_index, char_offset };
+    alignmentRequest.current?.abort();
     pending.current = anchor;
+    setSpine(anchor.spine_index);
     if (anchor.spine_index === loadedSpine) restore(anchor);
-    else setSpine(anchor.spine_index);
     if (persist) {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = 0;
@@ -867,12 +917,43 @@ export function BookReader({
     return () => request.abort();
   }, [prefix, spine, chapterAttempt]);
 
+  function jumpWithReturn(anchor: Anchor, alignment = false) {
+    const previous = pending.current ?? visible.current;
+    const chapterTitle = (index: number) =>
+      chapters.find((item) => item.spine_index === index)?.title ||
+      t('bookshelf.chapterAt', { number: index + 1 });
+    setReturnSpot({
+      anchor: previous,
+      title: chapterTitle(previous.spine_index),
+      destination: chapterTitle(anchor.spine_index),
+      alignment,
+    });
+    dismissAlignment(true);
+    jump(anchor);
+    if (!alignment) dismissPanel();
+  }
+
+  const readable = chapters.filter(
+    (chapter) =>
+      !chapter.is_group &&
+      chapter.block_count !== 0 &&
+      chapter.spine_index <= (lastSpine ?? Infinity),
+  );
+  const audioProgress = book.listening_progress;
+  const readingMatch =
+    !alignmentDismissed &&
+    book.has_audiobook &&
+    audioProgress &&
+    alignmentAvailable(audioProgress, book.reading_progress) &&
+    matchingChapter(readable, audioProgress.chapter_title, audioProgress.chapter_index);
+
   async function alignReading(progress: NonNullable<Book['listening_progress']>) {
-    const match = matchingChapter(chapters, progress.chapter_title, progress.chapter_index);
+    if (!readingMatch) return;
+    const match = readingMatch.chapter;
     const target = Math.floor(progress.overall_ratio * totalChars);
     const chapter =
       match ??
-      chapters.find((_, index) => (chapters[index + 1]?.start_global_char ?? Infinity) > target);
+      readable.find((_, index) => (readable[index + 1]?.start_global_char ?? Infinity) > target);
     if (!chapter) return;
     const anchor = { spine_index: chapter.spine_index, block_index: 0, char_offset: 0 };
     const offset = match ? 0 : target - chapter.start_global_char;
@@ -899,8 +980,7 @@ export function BookReader({
         return;
       }
     }
-    jump(anchor);
-    dismissAlignment(true);
+    jumpWithReturn(anchor, true);
   }
 
   function restore(anchor: Anchor) {
@@ -1265,12 +1345,6 @@ export function BookReader({
   const spineAnnotations = annotations.filter((ann) => ann.spine_index === spine);
   const noteCount = marks.length + annotations.length;
   const contents = ebookContents(chapters);
-  const readable = chapters.filter(
-    (chapter) =>
-      !chapter.is_group &&
-      chapter.block_count !== 0 &&
-      chapter.spine_index <= (lastSpine ?? Infinity),
-  );
   const position = readable.findIndex((chapter) => chapter.spine_index === spine);
   const previousSpine = readable
     .filter((chapter) => chapter.spine_index < spine)
@@ -1425,23 +1499,36 @@ export function BookReader({
           </div>
         </div>
       </header>
-      {!alignmentDismissed &&
-        book.listening_progress &&
-        book.has_audiobook &&
-        alignmentAvailable(book.listening_progress, book.reading_progress) && (
-          <div className="book-reader-rail book-reader-alignment">
-            <BookAlignmentNotice
-              source="listening"
-              progress={book.listening_progress}
-              disabled={!chapters.length || !checkpoint.ready || Boolean(checkpoint.error)}
-              onAlign={() => void alignReading(book.listening_progress!)}
-              onDismiss={() => {
-                alignmentRequest.current?.abort();
-                dismissAlignment(true);
-              }}
-            />
-          </div>
-        )}
+      {readingMatch && (
+        <div className="book-reader-rail book-reader-alignment">
+          <BookAlignmentNotice
+            source="listening"
+            progress={audioProgress}
+            method={readingMatch.method}
+            disabled={!readable.length || !checkpoint.ready || Boolean(checkpoint.error)}
+            onAlign={() => void alignReading(audioProgress)}
+            onDismiss={() => {
+              alignmentRequest.current?.abort();
+              dismissAlignment(true);
+            }}
+          />
+        </div>
+      )}
+      {returnSpot && (
+        <div className="book-reader-rail">
+          <BookJumpNotice
+            chapter={returnSpot.destination}
+            previousTitle={returnSpot.title}
+            alignment={returnSpot.alignment}
+            onReturn={() => {
+              jump(returnSpot.anchor);
+              setReturnSpot(null);
+              scroll.current?.focus({ preventScroll: true });
+            }}
+            onDismiss={() => setReturnSpot(null)}
+          />
+        </div>
+      )}
       {listening && audioSession && (
         <div className="book-reader-panel-wrap book-reader-audio-wrap">
           <div className="book-reader-rail">
@@ -1492,14 +1579,13 @@ export function BookReader({
                               ? 'true'
                               : undefined
                           }
-                          onClick={() => {
-                            jump({
+                          onClick={() =>
+                            jumpWithReturn({
                               spine_index: chapter.target_spine_index ?? chapter.spine_index,
                               block_index: 0,
                               char_offset: 0,
-                            });
-                            dismissPanel();
-                          }}
+                            })
+                          }
                         >
                           <span className="book-chapter-name">{chapter.title}</span>
                           {chapter.is_group && (
@@ -1559,10 +1645,7 @@ export function BookReader({
                             <button
                               type="button"
                               className="book-bookmark-quote"
-                              onClick={() => {
-                                jump(mark);
-                                dismissPanel();
-                              }}
+                              onClick={() => jumpWithReturn(mark)}
                             >
                               {mark.excerpt || t('bookshelf.bookmark')}
                             </button>
@@ -1596,14 +1679,13 @@ export function BookReader({
                               <button
                                 type="button"
                                 className="book-annotation-quote"
-                                onClick={() => {
-                                  jump({
+                                onClick={() =>
+                                  jumpWithReturn({
                                     spine_index: annotation.spine_index,
                                     block_index: annotation.start_block_index,
                                     char_offset: annotation.start_char_offset,
-                                  });
-                                  dismissPanel();
-                                }}
+                                  })
+                                }
                               >
                                 {annotation.selected_text}
                               </button>
@@ -1720,10 +1802,7 @@ export function BookReader({
                           <button
                             type="button"
                             className="book-bookmark-quote"
-                            onClick={() => {
-                              jump(match);
-                              dismissPanel();
-                            }}
+                            onClick={() => jumpWithReturn(match)}
                           >
                             {match.excerpt}
                           </button>
@@ -2069,7 +2148,7 @@ export function audioRemainingMs(chapters: AudioChapter[], index: number, positi
 
 interface AudioAlignment {
   position: number;
-  onSaved?: () => void;
+  onAligned?: (previous: Listening) => void;
 }
 
 export interface BookAudioSession {
@@ -2149,7 +2228,9 @@ export function useBookAudioSession({
   const sessionBookId = useRef<string | null>(null);
   const continuing = useRef(false);
   const pendingChapter = useRef<number | null>(null);
-  const alignment = useRef<(AudioAlignment & { bookId: string; index: number }) | null>(null);
+  const alignment = useRef<
+    (AudioAlignment & { bookId: string; index: number; previous?: Listening }) | null
+  >(null);
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
   const prevElsewhere = useRef(activeElsewhere);
@@ -2163,7 +2244,11 @@ export function useBookAudioSession({
   const checkpoint = useCheckpoint<Listening>(
     prefix ? `${prefix}/listening-progress` : '',
     (value) => {
-      if (!touched.current && pendingChapter.current === null) {
+      const target = alignment.current;
+      if (target?.onAligned && target.bookId === book?.id) {
+        target.previous = value;
+        setRate(value.playback_rate);
+      } else if (!touched.current && pendingChapter.current === null) {
         restore.current = value.version ? value.chapter_position_ms : 0;
         setIndex((previous) => (value.version ? value.chapter_index : previous));
         if (value.version) setRate(value.playback_rate);
@@ -2211,7 +2296,9 @@ export function useBookAudioSession({
     checkpoint.save(
       { chapter_index: target.index, chapter_position_ms: target.position, playback_rate: rate },
       false,
-      target.onSaved,
+      () => {
+        if (target.previous) target.onAligned?.(target.previous);
+      },
     );
   }, [book?.id, current?.chapter_index, checkpoint, rate]);
 
@@ -2387,9 +2474,6 @@ export function useBookAudioSession({
       align?: AudioAlignment,
       recordPrevious = true,
     ) => {
-      if (targetChapterIndex !== undefined && align) {
-        alignment.current = { bookId: nextBook.id, index: targetChapterIndex, ...align };
-      }
       if (autoplayNow) onPlay();
       if (book?.id === nextBook.id) {
         sessionBookId.current = nextBook.id;
@@ -2400,6 +2484,18 @@ export function useBookAudioSession({
           restartAudio((revision) => revision + 1);
         }
         if (targetChapterIndex !== undefined && chapters?.[targetChapterIndex]) {
+          const previous = {
+            chapter_index: index,
+            chapter_position_ms: positionMs,
+            playback_rate: rate,
+          };
+          if (align)
+            alignment.current = {
+              bookId: nextBook.id,
+              index: targetChapterIndex,
+              previous,
+              ...align,
+            };
           choose(
             targetChapterIndex,
             autoplayNow || Boolean(align && playing),
@@ -2411,7 +2507,7 @@ export function useBookAudioSession({
             checkpoint.save(
               { chapter_index: index, chapter_position_ms: align.position, playback_rate: rate },
               false,
-              align.onSaved,
+              () => align.onAligned?.(previous),
             );
           }
         } else if (autoplayNow && audio.current) {
@@ -2447,7 +2543,19 @@ export function useBookAudioSession({
       setError('');
       setBook(nextBook);
     },
-    [book?.id, chapters, checkpoint, choose, index, onPlay, playAudio, playing, rate, save],
+    [
+      book?.id,
+      chapters,
+      checkpoint,
+      choose,
+      index,
+      onPlay,
+      playAudio,
+      playing,
+      positionMs,
+      rate,
+      save,
+    ],
   );
 
   const seekBy = useCallback(

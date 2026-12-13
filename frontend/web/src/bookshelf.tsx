@@ -22,6 +22,7 @@ import { BookIntakeQueue } from './book-intake';
 import {
   alignmentAvailable,
   BookAlignmentNotice,
+  BookJumpNotice,
   BookReader,
   ebookContents,
   matchingChapter,
@@ -112,6 +113,34 @@ function progressLabel(
   if (progressStatus === 'finished') return t('bookshelf.finished');
   if (progressStatus === 'in_progress') return t('bookshelf.inProgress');
   return t('bookshelf.unread');
+}
+
+function CardProgress({ book }: { book: Book }) {
+  const { t } = useTranslation();
+  const { reading_progress: reading, listening_progress: listening } = book;
+  return (
+    <>
+      {reading && (
+        <small className="book-card-progress" title={reading.chapter_title ?? undefined}>
+          <span>
+            {t('bookshelf.readTo', {
+              chapter: reading.chapter_title || `${Math.round(reading.overall_ratio * 100)}%`,
+            })}
+          </span>
+        </small>
+      )}
+      {listening && (
+        <small className="book-card-progress" title={listening.chapter_title ?? undefined}>
+          <span>
+            {t('bookshelf.listenTo', {
+              chapter: listening.chapter_title || `${Math.round(listening.overall_ratio * 100)}%`,
+            })}
+          </span>
+          {listening.chapter_title && <span> · {time(listening.chapter_position_ms / 1000)}</span>}
+        </small>
+      )}
+    </>
+  );
 }
 
 const coreMetadata = [
@@ -379,6 +408,12 @@ export function Bookshelf({
   const [reading, setReading] = useState(false);
   const [initialSpine, setInitialSpine] = useState<number | null>(null);
   const [alignmentPrompt, setAlignmentPrompt] = useState('');
+  const [audioReturn, setAudioReturn] = useState<{
+    bookId: string;
+    index: number;
+    position: number;
+    destination: string;
+  } | null>(null);
   const [listening, setListening] = useState(false);
   const [audioManifest, setAudioManifest] = useState<AudioManifest | null>(null);
   const [audioError, setAudioError] = useState(false);
@@ -588,6 +623,7 @@ export function Bookshelf({
 
   useEffect(() => {
     setAudioManifest(null);
+    setAudioReturn(null);
     setAudioError(false);
     setEbookChapters(null);
     setEditingChapters(false);
@@ -1564,7 +1600,14 @@ export function Bookshelf({
     readingProgress &&
     alignmentAvailable(readingProgress, savedListeningProgress);
 
-  const showAudioAlignment = canAlignAudio && alignmentPrompt === selected?.id;
+  const alignableChapters =
+    canAlignAudio && alignmentPrompt === selected?.id
+      ? (audioChapters ?? []).filter((chapter) => !chapter.hidden)
+      : null;
+  const audioMatch =
+    alignableChapters &&
+    readingProgress &&
+    matchingChapter(alignableChapters, readingProgress.chapter_title, readingProgress.spine_index);
   const listeningPrimary = Boolean(
     selected?.has_audiobook &&
     (!selected.has_ebook || selected.resume_kind === 'listening' || isSelectedPlaying),
@@ -1587,25 +1630,41 @@ export function Bookshelf({
   }
 
   function alignAudio() {
-    if (!selected || !readingProgress || !audioChapters?.length) return;
-    const match = matchingChapter(
-      audioChapters,
-      readingProgress.chapter_title,
-      readingProgress.spine_index,
-    );
+    if (!selected || !readingProgress || !audioChapters?.length || !audioMatch) return;
+    const match = audioMatch.chapter;
     const last = audioChapters[audioChapters.length - 1];
     const position = Math.round(
       readingProgress.overall_ratio * (last.start_book_ms + last.duration_ms),
     );
     const chapter =
       match ??
-      audioChapters.find(
-        (_, index) => (audioChapters[index + 1]?.start_book_ms ?? Infinity) > position,
+      alignableChapters.find(
+        (_, index) => (alignableChapters[index + 1]?.start_book_ms ?? Infinity) > position,
       );
     if (!chapter) return;
-    const offset = match ? 0 : Math.min(chapter.duration_ms, position - chapter.start_book_ms);
-    audioSession.open(selected, false, chapter.chapter_index, { position: offset });
+    const offset = match
+      ? 0
+      : Math.max(0, Math.min(chapter.duration_ms, position - chapter.start_book_ms));
+    audioSession.open(selected, false, chapter.chapter_index, {
+      position: offset,
+      onAligned: (previous) =>
+        setAudioReturn({
+          bookId: selected.id,
+          index: previous.chapter_index,
+          position: previous.chapter_position_ms,
+          destination: chapter.title,
+        }),
+    });
     setAlignmentPrompt('');
+  }
+
+  function resumeBook(book: Book, kind: 'reading' | 'listening') {
+    changeBook(book);
+    if (kind === 'reading') enterReading(book, book.reading_progress?.completed ? 0 : null);
+    else {
+      audioSession.open(book, true, book.listening_progress?.completed ? 0 : undefined);
+      setListening(true);
+    }
   }
 
   const readAction = selected?.has_ebook ? (
@@ -1633,7 +1692,7 @@ export function Bookshelf({
       className={listeningPrimary ? 'primary' : undefined}
       aria-pressed={isSelectedPlaying}
       onClick={() => {
-        if (canAlignAudio && !isSelectedAudioLoaded) setAlignmentPrompt(selected.id);
+        if (canAlignAudio && !isSelectedPlaying) setAlignmentPrompt(selected.id);
         else playBook(selected);
       }}
     >
@@ -1649,15 +1708,37 @@ export function Bookshelf({
     </button>
   ) : null;
 
-  const pairableBooks = selected
-    ? (pairCandidates ?? visible).filter(
-        (book) =>
-          book.id !== selected.id &&
-          book.library_id === selected.library_id &&
-          book.has_ebook !== selected.has_ebook &&
-          book.has_audiobook !== selected.has_audiobook,
-      )
-    : [];
+  const pairableBooks =
+    showBookEdit && selected
+      ? (pairCandidates ?? visible).filter(
+          (book) =>
+            book.id !== selected.id &&
+            book.library_id === selected.library_id &&
+            book.has_ebook !== selected.has_ebook &&
+            book.has_audiobook !== selected.has_audiobook,
+        )
+      : [];
+
+  const pairLabels = pairableBooks.map((book) => {
+    const audio = book.audiobook_summary;
+    const ebook = book.ebook_summary;
+    return [
+      book.title,
+      book.subtitle,
+      book.authors?.join(' / ') || t('bookshelf.unknownAuthor'),
+      book.has_audiobook ? t('bookshelf.audiobook') : t('bookshelf.ebook'),
+      ebook?.format.toUpperCase(),
+      ebook && t('bookshelf.chapterCount', { count: ebook.chapter_count }),
+      audio && time(audio.total_duration_ms / 1000),
+      book.narrators?.length &&
+        t('bookshelf.credit', {
+          role: t('bookshelf.field.narrators'),
+          names: book.narrators.join(' / '),
+        }),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  });
 
   const ebookToc = ebookChapters && ebookContents(ebookChapters);
   const showAudioChapters = Boolean(
@@ -1860,14 +1941,29 @@ export function Bookshelf({
                   )}
                 </ul>
               )}
-              {showAudioAlignment && (
+              {audioReturn?.bookId === selected.id && isSelectedAudioLoaded && (
+                <BookJumpNotice
+                  chapter={audioReturn.destination}
+                  previousTitle={audioChapters?.[audioReturn.index]?.title}
+                  alignment
+                  onReturn={() => {
+                    audioSession.open(selected, false, audioReturn.index, {
+                      position: audioReturn.position,
+                    });
+                    setAudioReturn(null);
+                  }}
+                  onDismiss={() => setAudioReturn(null)}
+                />
+              )}
+              {audioMatch && (
                 <BookAlignmentNotice
                   source="reading"
+                  method={audioMatch.method}
                   progress={readingProgress}
                   onAlign={alignAudio}
                   onDismiss={() => playBook(selected)}
                   dismissLabel={t('bookshelf.keepListeningPosition')}
-                  disabled={!audioChapters?.length}
+                  disabled={!alignableChapters.length}
                 />
               )}
             </div>
@@ -2277,11 +2373,16 @@ export function Bookshelf({
                                   : 'bookshelf.selectAudiobookToMerge',
                               )}
                             </option>
-                            {pairableBooks.map((book) => (
-                              <option key={book.id} value={book.id}>
-                                {book.title}
-                              </option>
-                            ))}
+                            {pairableBooks.map((book, index) => {
+                              const label = pairLabels[index];
+                              return (
+                                <option key={book.id} value={book.id}>
+                                  {pairLabels.indexOf(label) === pairLabels.lastIndexOf(label)
+                                    ? label
+                                    : `${label} · #${book.id.slice(-6)}`}
+                                </option>
+                              );
+                            })}
                           </select>
                           <button type="submit" disabled={pending}>
                             {t('bookshelf.pairAction')}
@@ -2443,14 +2544,7 @@ export function Bookshelf({
                   : 'bookshelf.resumeListening',
                 { title: resume.title },
               )}
-              onClick={() => {
-                changeBook(resume);
-                if (resume.resume_kind === 'reading') enterReading(resume);
-                else {
-                  audioSession.open(resume, true);
-                  setListening(true);
-                }
-              }}
+              onClick={() => resumeBook(resume, resume.resume_kind!)}
             >
               {t(
                 resume.resume_kind === 'reading'
@@ -2797,17 +2891,55 @@ export function Bookshelf({
                               {book.authors.join(' · ')}
                             </span>
                           )}
-                          <small>
-                            {[
-                              book.has_ebook && t('bookshelf.ebook'),
-                              book.has_audiobook && t('bookshelf.audiobook'),
-                              progressLabel(t, book.progress_status),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </small>
+                          {book.resume_kind ? (
+                            <CardProgress book={book} />
+                          ) : (
+                            <small>
+                              {[
+                                book.has_ebook && t('bookshelf.ebook'),
+                                book.has_audiobook && t('bookshelf.audiobook'),
+                                progressLabel(t, book.progress_status),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </small>
+                          )}
                         </div>
                       </button>
+                      {!selecting && book.resume_kind && (
+                        <div
+                          className="bookshelf-card-actions"
+                          role="group"
+                          aria-label={book.title}
+                        >
+                          {book.reading_progress && (
+                            <button
+                              type="button"
+                              className={book.resume_kind === 'reading' ? 'primary' : undefined}
+                              onClick={() => resumeBook(book, 'reading')}
+                            >
+                              {t(
+                                book.reading_progress.completed
+                                  ? 'bookshelf.readAgain'
+                                  : 'bookshelf.continueReading',
+                              )}
+                            </button>
+                          )}
+                          {book.listening_progress && (
+                            <button
+                              type="button"
+                              className={book.resume_kind === 'listening' ? 'primary' : undefined}
+                              onClick={() => resumeBook(book, 'listening')}
+                            >
+                              {t(
+                                book.listening_progress.completed
+                                  ? 'bookshelf.listenAgain'
+                                  : 'bookshelf.continueListening',
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {!selecting && bookActions(book, 'card')}
                     </li>
                   ),

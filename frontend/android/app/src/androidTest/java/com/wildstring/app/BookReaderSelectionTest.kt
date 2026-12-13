@@ -25,7 +25,7 @@ import org.junit.Test
 class BookReaderSelectionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    private val line = "River light crossed the old bridge."
+    private val line = "River light crossed the old bridge"
     private val body = compose.onNode(hasText(line) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection))
     private val toolbar = compose.onNodeWithTag("book-selection-toolbar")
 
@@ -80,7 +80,15 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$appearance").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("nav-books").performClick()
                 val book = compose.onNodeWithTag("book-card-river")
-                compose.waitUntil(10_000) { book.isDisplayed() }
+                compose.waitUntil(10_000) { compose.onNodeWithTag("book-card-paired").isDisplayed() }
+                compose.onNodeWithText(uiString(R.string.books_read_to, "第一章 旧桥"), useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.books_listened_to, "第二章 · 12:36"), useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithTag("book-card-resume-paired").assertTextEquals(uiString(R.string.books_continue_listening_action))
+                    .assertHeightIsAtLeast(48.dp)
+                compose.onNodeWithTag("book-card-resume-paired-secondary").assertTextEquals(uiString(R.string.books_continue_reading_action))
+                    .assertHeightIsAtLeast(48.dp)
+                auditShot("bookshelf")
+                compose.onNodeWithTag("books-grid").performScrollToIndex(2)
                 compose.onNodeWithTag("books-upload-button").assertIsDisplayed()
                 compose.onNodeWithTag("series-card-resume-河畔故事").assertIsDisplayed()
                     .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
@@ -89,8 +97,8 @@ class BookReaderSelectionTest {
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(status) }
                 assertEquals(1, status.single().lineCount)
                 assertTrue(!status.single().isLineEllipsized(0))
-                auditShot("bookshelf")
                 compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("books-grid").performScrollToIndex(1)
                 book.performClick()
                 val failure = compose.onNodeWithText(uiString(R.string.books_contents_failed))
                 compose.waitUntil(10_000) { failure.isDisplayed() }
@@ -129,8 +137,18 @@ class BookReaderSelectionTest {
                 compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
                 compose.onNodeWithText("第一季").assertIsDisplayed()
                 auditShot("reader-contents")
+                compose.onNodeWithText("第二卷 渡口").performScrollTo().performClick()
+                compose.waitUntil(10_000) { compose.onNodeWithText("After the river").isDisplayed() }
+                compose.onNodeWithText(uiString(R.string.books_jump_destination, "第二卷 渡口")).assertIsDisplayed()
+                auditShot("reader-jump-back")
+                compose.onNodeWithText(uiString(R.string.books_jump_return)).performClick()
+                compose.waitUntil(10_000) { body.isDisplayed() }
+                compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
+                center.assertTextEquals("2 / 3")
+                compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
                 compose.onNodeWithText("第一季").performClick()
                 compose.waitUntil(5_000) { !compose.onNodeWithTag("book-reader-panel").isDisplayed() }
+                compose.onNodeWithTag("book-reader-jump-close").performClick()
                 selectWord()
                 dragEndHandle()
                 auditShot("reader-selection")
@@ -141,6 +159,16 @@ class BookReaderSelectionTest {
                 toolbar.assertDoesNotExist()
                 assertTrue(range().collapsed)
                 compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
+
+                val layouts = mutableListOf<TextLayoutResult>()
+                body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val lastLetter = layouts.single().getBoundingBox(line.lastIndex).center
+                body.performTouchInput { longClick(lastLetter) }
+                compose.waitUntil(5_000) { toolbar.isDisplayed() && range().max == line.length }
+                auditShot("reader-selection-end")
+                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+                toolbar.assertDoesNotExist()
+                checkInset()
 
                 compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 compose.onNodeWithText(uiString(R.string.books_scroll)).performClick()
@@ -170,6 +198,10 @@ class BookReaderSelectionTest {
     private fun fixture() = object : Dispatcher() {
         val firstContents = java.util.concurrent.atomic.AtomicBoolean(true)
         val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
+        val paired = """{"id":"paired","title":"河岸来信","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
+            "progress_status":"in_progress","resume_kind":"listening",
+            "reading_progress":{"spine_index":3,"chapter_title":"第一章 旧桥","overall_ratio":0.24,"updated_at":100},
+            "listening_progress":{"chapter_index":4,"chapter_title":"第二章","chapter_position_ms":756000,"overall_ratio":0.56,"updated_at":200}}"""
         val book = """{"id":"river","title":"沿河而行","library_id":"fiction","authors":["林川"],"has_ebook":true}"""
         val series = """{"id":"dawn","title":"河畔故事 · 清晨","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_ebook":true,"progress_status":"in_progress","resume_kind":"reading"}"""
         val audio = """{"id":"night","title":"河畔故事 · 夜","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_audiobook":true}"""
@@ -180,7 +212,7 @@ class BookReaderSelectionTest {
                 path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"owner"}}""")
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
-                path.endsWith("/books") -> json("""{"items":[$book,$series,$audio],"total":3}""")
+                path.endsWith("/books") -> json("""{"items":[$paired,$book,$series,$audio],"total":4}""")
                 path.endsWith("/books/river") -> json(book)
                 path.endsWith("/book-libraries") -> json("""{"items":[{"id":"fiction","name":"文集","storage_mode":"copy"}]}""")
                 path.endsWith("/ebook/manifest") && firstContents.getAndSet(false) -> json("{}").setResponseCode(503)

@@ -254,6 +254,50 @@
   background: var(--surface);
   border-color: var(--border);
 }
+.bookshelf-grid > li:has(.bookshelf-card-actions) {
+  display: flex;
+  flex-direction: column;
+}
+.bookshelf-grid button[data-book-id]:has(+ .bookshelf-card-actions) {
+  flex: 1;
+  height: auto;
+  padding-block-end: 0.5rem;
+  border-block-end: 0;
+  border-radius: 12px 12px 0 0;
+}
+.bookshelf-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0 0.75rem 0.75rem;
+  border: 1px solid var(--border);
+  border-block-start: 0;
+  border-radius: 0 0 12px 12px;
+  background: var(--surface);
+}
+.bookshelf-card-actions button {
+  min-block-size: 1.875rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.book-card-progress {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.book-card-progress > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.book-card-progress > :nth-child(2) {
+  flex: none;
+  font-family: var(--font-mono);
+}
+.bookshelf-grid button[data-book-id]:hover + .bookshelf-card-actions,
 .bookshelf-grid button[data-book-id]:hover {
   background: var(--bg-hover);
 }
@@ -456,8 +500,14 @@
   align-items: center;
   gap: 0.5rem;
 }
+.book-edit-inline-form,
+.book-edit-inline-form select {
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
 .book-edit-inline-form select {
   flex: 1 1 12rem;
+  text-overflow: ellipsis;
 }
 .book-edit-row-actions {
   display: flex;
@@ -1249,6 +1299,32 @@
 }
 .bookshelf .workspace-empty {
   text-wrap: balance;
+}
+.book-jump-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  padding-block: 0.25rem;
+}
+.book-jump-notice [role='status'] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bookshelf .book-jump-notice button,
+.book-reader-layout .book-reader .book-jump-notice button {
+  flex: none;
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent-text);
+  padding-inline: 0.375rem;
+}
+.book-jump-notice button:hover {
+  text-decoration: underline;
 }
 .book-align-notice {
   display: flex;

@@ -51,6 +51,7 @@ data class BookCarrierProgress(
     @SerializedName("chapter_index") val chapterIndex: Int? = null,
     @SerializedName("chapter_position_ms") val chapterPositionMs: Long = 0,
     @SerializedName("updated_at") val updatedAt: Double = 0.0,
+    @SerializedName("spine_index") val spineIndex: Int? = null,
 )
 data class BookLibrary(
     val id: String,
@@ -110,6 +111,7 @@ data class BookChapter(
     @SerializedName("is_group") val isGroup: Boolean = false,
     @SerializedName("target_spine_index") val targetSpineIndex: Int? = null,
     @SerializedName("block_count") val blockCount: Int? = null,
+    @SerializedName("start_global_char") val startGlobalChar: Int = 0,
 ) {
     val contentsTarget: Int get() = if (isGroup) targetSpineIndex ?: index else index
 }
@@ -119,6 +121,7 @@ data class BookManifest(
     val sha256: String,
     @SerializedName("content_revision") val contentRevision: String? = null,
     @SerializedName("last_readable_spine_index") val lastReadableSpineIndex: Int? = null,
+    @SerializedName("total_chars") val totalChars: Int = 0,
 ) {
     val cacheKey: String get() = if (contentRevision == null) sha256 else "$sha256:$contentRevision"
 
@@ -241,6 +244,7 @@ internal fun BookSummary.withSavedProgress(progress: SavedBookProgress, chapterT
         overallRatio = if (reading) saved.overallRatio else if (total > 0) (saved.bookPosition.toDouble() / total).coerceIn(0.0, 1.0) else 0.0,
         completed = saved.completed,
         chapterIndex = saved.chapter.takeUnless { reading },
+        spineIndex = saved.spine.takeIf { reading },
         chapterPositionMs = saved.position,
         updatedAt = saved.updatedAt,
     )

@@ -1,0 +1,15 @@
+<resources>
+    <string name="books_read_to">读至 %1$s</string>
+    <string name="books_listened_to">听至 %1$s</string>
+    <string name="books_read_again">重新阅读</string>
+    <string name="books_listen_again">重新收听</string>
+    <string name="books_align_listen">从对应章节开始收听</string>
+    <string name="books_align_read">从对应章节继续阅读</string>
+    <string name="books_align_nearby">尝试跳到相近章节</string>
+    <string name="books_align_ratio">跳到约 %1$d%% 的位置</string>
+    <string name="books_align_return">返回原位置</string>
+    <string name="books_jump_destination">已跳到 %1$s</string>
+    <string name="books_jump_return">返回刚才的位置</string>
+    <string name="books_pin_panel">固定侧栏</string>
+    <string name="books_unpin_panel">取消固定侧栏</string>
+</resources>
