@@ -59,6 +59,9 @@ test('重复歌曲的队列手柄一次落位、焦点与当前播放身份稳�
   await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
   const rows = page.locator('.queue-panel li');
   await expect(rows).toHaveCount(3);
+  await expect(page.locator('.queue-heading .dialog-close')).toHaveCSS('width', '44px');
+  await expect(rows.first().locator('button:disabled').first()).toHaveCSS('opacity', '1');
+  await captureExperience(page, 'queue-open');
   const grip = rows.first().locator('.reorder-grip');
   const identity = await grip.elementHandle();
   await captureDrag(page, 'queue-drag', () => drag(page, grip, rows.last(), true));

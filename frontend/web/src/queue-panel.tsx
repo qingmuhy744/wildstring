@@ -1,3 +1,4 @@
+import { Icon } from './icons';
 import { ReorderHandle } from './reorder-handle';
 import { motion, useIsPresent } from 'motion/react';
 import { useOverlayMotion } from './overlay-motion';
@@ -106,11 +107,11 @@ export function QueuePanel({
         </div>
         <button
           ref={closeButton}
-          className="icon-button"
+          className="dialog-close"
           onClick={onClose}
           aria-label={t('queuePanel.close')}
         >
-          ×
+          <Icon name="close" />
         </button>
       </div>
       <p className="sr-only" id={instruction}>
@@ -192,7 +193,7 @@ export function QueuePanel({
                       onClick={() => player.remove(i)}
                       aria-label={t('queuePanel.removeIndex', { index: i + 1 })}
                     >
-                      ×
+                      <Icon name="close" />
                     </button>
                   </>
                 )}
@@ -277,7 +278,7 @@ export function QueuePanel({
                     })}
                     title={t('queuePanel.dismissPreviewTitle')}
                   >
-                    ×
+                    <Icon name="close" />
                   </button>
                 </div>
               ))}

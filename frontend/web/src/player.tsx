@@ -3314,9 +3314,6 @@ export function PlaybackControls({
                       : 'sequential'
               }
             />
-            <span className="playback-mode-label" aria-hidden="true">
-              {modeNames[player.mode]}
-            </span>
           </button>
         )}
         <button

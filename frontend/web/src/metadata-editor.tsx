@@ -452,17 +452,7 @@ export function MetadataEditor({
             <>
               <p className="muted">{t('metadataEditor.noticeEffective')}</p>
               {fillNotice && (
-                <div
-                  style={{
-                    background: 'rgba(144, 238, 144, 0.15)',
-                    border: '1px solid rgba(144, 238, 144, 0.4)',
-                    color: '#98fb98',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    fontSize: '12px',
-                    margin: '8px 0',
-                  }}
-                >
+                <div className="metadata-fill-notice" role="status">
                   ✓ {fillNotice}
                 </div>
               )}
@@ -735,7 +725,6 @@ export function MetadataEditor({
           </button>
           {(!preview || !latest) && (
             <button
-              className="text-button"
               disabled={formBusy || recovery?.kind === 'unchecked'}
               onClick={() => {
                 setOverridden([]);

@@ -206,6 +206,7 @@ test('系统明暗实时切换、手动优先和记忆', async ({ page }, info) 
 });
 
 test('全屏毛玻璃来自封面颜色、切歌更新及无封面回退', async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem('wildstring-playback-style', 'cover'));
   await login(page);
   const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items as {
     id: string;
@@ -238,7 +239,18 @@ test('全屏毛玻璃来自封面颜色、切歌更新及无封面回退', async
   await expect(dialog.locator('.fullscreen-cover img')).toHaveCount(0);
   await expect
     .poll(async () => dialog.evaluate((node) => node.style.getPropertyValue('--cover-primary')))
-    .toBe('#35373f');
+    .toBe('#2a2622');
+  await expect(dialog).toHaveAttribute('data-music-style', 'cover');
+  await expect(dialog.locator('.player-atmosphere')).toHaveCount(0);
+  await expect(dialog).toHaveCSS('--cover-accent', 'rgb(33, 30, 27)');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await page.screenshot({
+      path: info.outputPath('no-cover-' + theme + '.png'),
+      animations: 'disabled',
+    });
+  }
 });
 
 test('转码设置可保存、刷新和清理，旧版本不会覆盖', async ({ page }, info) => {
