@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.23](docs/releases/v0.9.0-alpha.23.md)** · 承接 [v0.9.0-alpha.22](docs/releases/v0.9.0-alpha.22.md)，修复小爱 S12 等 DLNA 渲染器暂停恢复从头起播，补齐后端、Rust Cast Bridge、Android 直连与 Web 全栈有声书投放（含多章 M4B 切片、隐藏章跳过、系列连播与进度同步），并全仓清理播客／有声书投放常驻说明与各页冗余提示文案、改为置淡控件与按需轻提示。仅通过 Pre-release 渠道分发，不影响稳定版更新。
+- **预发布 [v0.9.0-alpha.24](docs/releases/v0.9.0-alpha.24.md)** · 承接 [v0.9.0-alpha.23](docs/releases/v0.9.0-alpha.23.md)，聚焦 Web 与 Android 全站 UI/UX 规范审计与可读性修复（无后端及数据库变更，与 `0.9.0-alpha.23` 后端完全兼容）：Web 统一全屏暖碳色板、播客危险与下载按钮浅深主题对比度、统一焦点环与经典滚动条底部播放栏对齐、队列抽屉与全屏 Toast 避让、播客详情与单集弹窗、投屏焦点与三态及单 Tab 命令搜索；Android 补齐次级控件 48dp 触控区、暖棕磁带墨色与暖碳／暖纸无封面回退、已听完剧集与「封面｜文章」≥4.5:1 对比度、播客文章 3dp 段落高亮与行边界裁切、投屏键盘避让与固定音量底栏及队列拖拽排序编号修复；同步对齐 `DESIGN.md` 中文品牌「撒野」与现行尺寸规范。仅通过 Pre-release 渠道分发，不影响稳定版更新。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 
