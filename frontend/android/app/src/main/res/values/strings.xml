@@ -1848,6 +1848,7 @@
     <string name="books_select_ebook_merge">Choose an ebook in this library…</string>
     <string name="books_select_audiobook_merge">Choose an audiobook in this library…</string>
     <string name="books_pair_action">Merge into one book</string>
+    <string name="books_chapter_actions">Chapter actions for %1$s</string>
     <string name="books_edit_chapter">Edit chapter title</string>
     <string name="books_chapter_title_label">Chapter title</string>
     <string name="books_all_libraries">All libraries</string>

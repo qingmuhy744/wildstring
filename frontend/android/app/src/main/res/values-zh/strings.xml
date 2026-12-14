@@ -1856,6 +1856,7 @@
     <string name="books_select_ebook_merge">选择同书库的电子书合并…</string>
     <string name="books_select_audiobook_merge">选择同书库的有声书合并…</string>
     <string name="books_pair_action">合并为一本书</string>
+    <string name="books_chapter_actions">%1$s 的章节操作</string>
     <string name="books_edit_chapter">校对章名</string>
     <string name="books_chapter_title_label">章节标题</string>
     <string name="books_all_libraries">全部书库</string>
