@@ -98,6 +98,31 @@ class BookReaderSelectionTest {
                 assertEquals(1, status.single().lineCount)
                 assertTrue(!status.single().isLineEllipsized(0))
                 compose.onNodeWithTag("books-group-series-toggle").performScrollTo().assertIsDisplayed()
+                val statusChipBounds = compose.onNodeWithText(uiString(R.string.books_all_statuses)).getBoundsInRoot()
+                val seriesChipBounds = compose.onNodeWithTag("books-series-filter").getBoundsInRoot()
+                val groupChipBounds = compose.onNodeWithTag("books-group-series-toggle").getBoundsInRoot()
+                val statusChipHeight = (statusChipBounds.bottom - statusChipBounds.top).value
+                val seriesChipHeight = (seriesChipBounds.bottom - seriesChipBounds.top).value
+                val groupChipHeight = (groupChipBounds.bottom - groupChipBounds.top).value
+                assertTrue(statusChipHeight >= 48f)
+                assertTrue(seriesChipHeight >= 48f)
+                assertTrue(groupChipHeight >= 48f)
+                assertEquals(statusChipHeight, seriesChipHeight, 1f)
+                assertEquals(statusChipHeight, groupChipHeight, 1f)
+                assertEquals(statusChipBounds.top.value, seriesChipBounds.top.value, 1f)
+                assertEquals(statusChipBounds.top.value, groupChipBounds.top.value, 1f)
+                assertEquals(statusChipBounds.bottom.value, seriesChipBounds.bottom.value, 1f)
+                assertEquals(statusChipBounds.bottom.value, groupChipBounds.bottom.value, 1f)
+                fun chipFontSize(labelRes: Int): Float {
+                    val result = mutableListOf<TextLayoutResult>()
+                    compose.onNodeWithText(uiString(labelRes), useUnmergedTree = true)
+                        .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+                    return result.single().layoutInput.style.fontSize.value
+                }
+                val expectedChipFontSize = chipFontSize(R.string.books_all_statuses)
+                assertEquals(expectedChipFontSize, chipFontSize(R.string.books_all_series), 0.1f)
+                assertEquals(expectedChipFontSize, chipFontSize(R.string.books_group_series_toggle), 0.1f)
+                auditShot("bookshelf-filters")
                 compose.onNodeWithTag("books-grid").performScrollToIndex(1)
                 book.performClick()
                 val failure = compose.onNodeWithText(uiString(R.string.books_contents_failed))
