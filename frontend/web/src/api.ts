@@ -294,6 +294,7 @@ export interface AlbumMetadataTrack {
 }
 
 export interface AlbumMetadataRecord {
+  cover_version: string;
   album_metadata_version?: number;
   album_id: string;
   membership: string;

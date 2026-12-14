@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, NetworkError, type AlbumMetadataRecord } from './api';
+import { EditHistory } from './edit-history';
 import { DefaultArtwork } from './default-artwork';
 import { Icon } from './icons';
 import { DialogCloseButton } from './dialog-close';
@@ -71,6 +72,8 @@ export function AlbumEditor({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [record, setRecord] = useState<AlbumMetadataRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [history, setHistory] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [recovery, setRecovery] = useState<Recovery<AlbumMetadataRecord | null>>();
@@ -129,7 +132,7 @@ export function AlbumEditor({
     return () => {
       active = false;
     };
-  }, [albumId, initialTitle]);
+  }, [albumId, initialTitle, revision]);
 
   function loadRecord(data: AlbumMetadataRecord) {
     const values = valuesFrom(data, initialTitle);
@@ -208,20 +211,6 @@ export function AlbumEditor({
 
   async function closeEditor() {
     if (saving) return;
-    const changed =
-      newCoverFile ||
-      coverDeleted ||
-      (!savedAlbumId &&
-        record &&
-        (title !== (record.primary_title || initialTitle || '') ||
-          albumArtists !== record.primary_artists.join(', ') ||
-          releaseDate !== (record.release_date || '') ||
-          originalDate !== (record.original_date || '') ||
-          genres !== (record.genres?.join(', ') || '') ||
-          label !== (record.label || '') ||
-          catalogNumber !== (record.catalog_number || '') ||
-          discTotal !== (record.disc_total || record.discs?.length || 1) ||
-          description !== (record.description || '')));
     if (changed && !window.confirm(t('common.discardUnsavedChanges'))) return;
     if (savedAlbumId) {
       setSaving(true);
@@ -261,6 +250,12 @@ export function AlbumEditor({
     }),
   ) as Values;
   const tracksChangedInDraft = Object.keys(overrides).length > 0;
+  const changed =
+    !!newCoverFile ||
+    coverDeleted ||
+    (!savedAlbumId &&
+      !!record &&
+      (tracksChangedInDraft || description !== originalValues?.description));
   const latest = recovery?.kind === 'conflict' ? recovery.latest : undefined;
   const changes =
     record && latest !== undefined ? trackChanges(record.tracks, latest?.tracks ?? []) : undefined;
@@ -517,7 +512,35 @@ export function AlbumEditor({
       </div>
 
       <div className="scroll-dialog-body">
-        {loading ? (
+        <nav className="management-tabs" aria-label={t('editHistory.albumTabs')}>
+          <button disabled={saving} aria-pressed={!history} onClick={() => setHistory(false)}>
+            {t('editHistory.albumInfo')}
+          </button>
+          <button
+            disabled={saving || loading || !record || !!savedAlbumId || !!coverScope}
+            aria-pressed={history}
+            onClick={() => setHistory(true)}
+          >
+            {t('editHistory.title')}
+          </button>
+        </nav>
+        {history && record ? (
+          <EditHistory
+            album={record}
+            dirty={changed || !!recovery}
+            busy={saving}
+            setBusy={setSaving}
+            onReload={() => {
+              setHistory(false);
+              setRecord(null);
+              setRevision((value) => value + 1);
+            }}
+            onRestored={async () => {
+              await onSaved(albumId);
+              onClose();
+            }}
+          />
+        ) : loading ? (
           <div style={{ padding: '40px 0', textAlign: 'center' }} className="muted" role="status">
             {t('albumEditor.loading')}
           </div>
@@ -812,7 +835,7 @@ export function AlbumEditor({
             </div>
           )
         )}
-        {recovery && (
+        {!history && recovery && (
           <RecoveryPanel
             busy={saving}
             onCheck={checkAgain}
@@ -898,49 +921,51 @@ export function AlbumEditor({
           </RecoveryPanel>
         )}
       </div>
-      <div
-        className={`editor-footer scroll-dialog-footer${coverScope !== undefined ? ' album-cover-scope' : ''}`}
-      >
-        {(coverRetry || coverReadOnly || coverScope?.kind === 'confirm') && (
-          <p role="status" className="album-cover-retry">
-            {coverReadOnly
-              ? t('editRecovery.coverSplit')
-              : coverScope?.kind === 'confirm'
-                ? t(
-                    coverScope.changed
-                      ? 'editRecovery.coverMembershipChanged'
-                      : 'editRecovery.coverExpanded',
-                  )
-                : t('editRecovery.metadataSaved')}
-          </p>
-        )}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <button type="button" className="text-button" disabled={saving} onClick={closeEditor}>
-          {coverReadOnly ? t('common.close') : t('albumEditor.cancel')}
-        </button>
-        {!recovery && !coverReadOnly && (
-          <button
-            type="button"
-            className="primary"
-            disabled={saving || !record}
-            onClick={() => record && void save(record)}
-          >
-            {saving
-              ? t('albumEditor.saving')
-              : coverScope?.kind === 'confirm'
-                ? t('editRecovery.applyCoverToAll', { count: coverScope.count })
-                : coverScope?.kind === 'recheck'
-                  ? t('editRecovery.check')
-                  : coverRetry
-                    ? t('editRecovery.coverRetry')
-                    : t('albumEditor.save')}
+      {!history && (
+        <div
+          className={`editor-footer scroll-dialog-footer${coverScope !== undefined ? ' album-cover-scope' : ''}`}
+        >
+          {(coverRetry || coverReadOnly || coverScope?.kind === 'confirm') && (
+            <p role="status" className="album-cover-retry">
+              {coverReadOnly
+                ? t('editRecovery.coverSplit')
+                : coverScope?.kind === 'confirm'
+                  ? t(
+                      coverScope.changed
+                        ? 'editRecovery.coverMembershipChanged'
+                        : 'editRecovery.coverExpanded',
+                    )
+                  : t('editRecovery.metadataSaved')}
+            </p>
+          )}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="button" className="text-button" disabled={saving} onClick={closeEditor}>
+            {coverReadOnly ? t('common.close') : t('albumEditor.cancel')}
           </button>
-        )}
-      </div>
+          {!recovery && !coverReadOnly && (
+            <button
+              type="button"
+              className="primary"
+              disabled={saving || !record}
+              onClick={() => record && void save(record)}
+            >
+              {saving
+                ? t('albumEditor.saving')
+                : coverScope?.kind === 'confirm'
+                  ? t('editRecovery.applyCoverToAll', { count: coverScope.count })
+                  : coverScope?.kind === 'recheck'
+                    ? t('editRecovery.check')
+                    : coverRetry
+                      ? t('editRecovery.coverRetry')
+                      : t('albumEditor.save')}
+            </button>
+          )}
+        </div>
+      )}
     </dialog>
   );
 }
