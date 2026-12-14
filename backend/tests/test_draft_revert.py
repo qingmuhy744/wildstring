@@ -415,7 +415,7 @@ def test_revert_cover_absent_present_and_missing_snapshot(
             )
 
 
-def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
+def test_revert_lyrics_existed_false_true_file_changed_and_mcp_revert(
     settings, authenticated_client, monkeypatch
 ):
     monkeypatch.setattr(Providers, "start", lambda self: None)
@@ -498,12 +498,35 @@ def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
             "lyr-b",
         )
 
-        # MCP cannot revert lyrics drafts (403 draft_revert_session_required)
-        mcp_res = tool(api, token, "revert_draft", {"draft_id": da["id"], "version": da["version"]})
-        assert (
-            mcp_res.status_code == 403
-            and mcp_res.json()["detail"] == "draft_revert_session_required"
+        # MCP allows reverting single-track lyrics within 7 days
+        assert da["mcp_revertible"] is True
+        old_stamp = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+        with service.database.connect(write=True) as db:
+            snap_raw, orig_updated = db.execute(
+                "SELECT revert_values, updated_at FROM agent_drafts WHERE id=?", (da["id"],)
+            ).fetchone()
+            snap = json.loads(snap_raw)
+            orig_applied = snap["applied_at"]
+            snap["applied_at"] = old_stamp
+            db.execute(
+                "UPDATE agent_drafts SET revert_values=?, updated_at=? WHERE id=?",
+                (json.dumps(snap), old_stamp, da["id"]),
+            )
+        expired_draft = result(api, token, "get_draft", {"draft_id": da["id"]})
+        assert expired_draft["revertible"] is True and expired_draft["mcp_revertible"] is False
+        mcp_expired = tool(
+            api, token, "revert_draft", {"draft_id": da["id"], "version": da["version"]}
         )
+        assert (
+            mcp_expired.status_code == 409
+            and mcp_expired.json()["detail"] == "draft_revert_window_expired"
+        )
+        with service.database.connect(write=True) as db:
+            snap["applied_at"] = orig_applied
+            db.execute(
+                "UPDATE agent_drafts SET revert_values=?, updated_at=? WHERE id=?",
+                (json.dumps(snap), orig_updated, da["id"]),
+            )
 
         # Session revert on B restores prior user text & bumps version
         rev_b = api.post(
@@ -516,9 +539,16 @@ def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
         assert b_after["override"] == "[00:01.00]Original B"
         assert b_after["version"] == 4
 
-        # Modifying underlying audio lyrics triggers 409 lyrics_file_changed
+        # Modifying underlying audio lyrics triggers 409 lyrics_file_changed on both MCP and session revert
         put_lyrics(path_a, "[00:05.00]Modified source file")
         scan_library(settings)
+        mcp_file_changed = tool(
+            api, token, "revert_draft", {"draft_id": da["id"], "version": da["version"]}
+        )
+        assert (
+            mcp_file_changed.status_code == 409
+            and mcp_file_changed.json()["detail"] == "lyrics_file_changed"
+        )
         file_changed = api.post(
             BASE + f"/drafts/{da['id']}/revert",
             headers=HEADERS,
@@ -559,19 +589,18 @@ def test_revert_lyrics_existed_false_true_file_changed_and_mcp_blocked(
             ),
             "lyr-c",
         )
-        rev_c = api.post(
-            BASE + f"/drafts/{dc['id']}/revert",
-            headers=HEADERS,
-            json={"version": dc["version"]},
+        mcp_rev_c = tool(
+            api, token, "revert_draft", {"draft_id": dc["id"], "version": dc["version"]}
         )
-        assert rev_c.status_code == 200, rev_c.text
+        assert mcp_rev_c.status_code == 200, mcp_rev_c.text
+        rev_c_data = mcp_rev_c.json()["result"]
+        assert rev_c_data["status"] == "reverted"
+        assert rev_c_data["revertible"] is False and rev_c_data["mcp_revertible"] is False
         c_after = le.read(tc["id"])
         assert c_after["version"] == 3
         assert c_after["override"] is None
-        assert (
-            result(api, token, "get_lyrics_quality", {"track_id": tc["id"]})["quality"]["level"]
-            == 0
-        )
+        c_quality = result(api, token, "get_lyrics_quality", {"track_id": tc["id"]})
+        assert c_quality["quality"]["level"] == 0
         assert path_c.exists()
 
 

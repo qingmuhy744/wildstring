@@ -582,3 +582,166 @@ def test_owner_tool_catalog_budget(settings, authenticated_client):
         assert len(tools) == 66
         assert size(catalog) < 62_398 + 1024
         assert size(schema) < 15_580 + 1024
+
+
+def test_native_http_decodes_json_string_structured_arguments_and_guides_lazy_errors(
+    settings, authenticated_client
+):
+    import json
+
+    music(settings, "Lazy-HTTP-MCP.flac", ["合成艺人"], [], album="合成专辑")
+    scan_library(settings)
+    with authenticated_client(settings) as api:
+        saved = credential(
+            api,
+            ["library:read", "library:manage", "personal:write", "drafts:write", "drafts:apply"],
+        )
+        token = saved["token"]
+        catalog = rpc(api, token, "tools/list").json()["result"]["tools"]
+        draft_schema = next(item for item in catalog if item["name"] == "create_draft")[
+            "inputSchema"
+        ]
+        assert draft_schema["properties"]["payload"]["type"] == "object"
+        assert draft_schema["properties"]["evidence"]["type"] == "array"
+
+        tracks_res = rpc(api, token, "tools/call", {"name": "search_tracks", "arguments": {}})
+        assert tracks_res.status_code == 200
+        track = tracks_res.json()["result"]["structuredContent"]["result"]["items"][0]
+
+        inspect_res = rpc(
+            api,
+            token,
+            "tools/call",
+            {
+                "name": "inspect_library",
+                "arguments": {"track_ids": json.dumps([track["id"]])},
+            },
+        )
+        assert inspect_res.status_code == 200
+        inspect_body = inspect_res.json()["result"]
+        assert not inspect_body.get("isError")
+        assert len(inspect_body["structuredContent"]["result"]["items"]) == 1
+
+        lock_res = rpc(
+            api,
+            token,
+            "tools/call",
+            {
+                "name": "set_album_release_lock",
+                "arguments": {
+                    "album_id": track["album_id"],
+                    "provider": "musicbrainz",
+                    "release_id": "rel-1",
+                    "snapshot": json.dumps({"release_title": "Edition A"}),
+                },
+            },
+        )
+        assert lock_res.status_code == 200
+        lock_body = lock_res.json()["result"]
+        assert not lock_body.get("isError")
+        assert lock_body["structuredContent"]["result"]["snapshot"] == {
+            "release_title": "Edition A"
+        }
+
+        gain_res = rpc(
+            api,
+            token,
+            "tools/call",
+            {
+                "name": "adjust_gain",
+                "arguments": {
+                    "track_id": track["id"],
+                    "adjustment": json.dumps({"scope": "track", "gain_db": -1.5, "version": 0}),
+                },
+            },
+        )
+        assert gain_res.status_code == 200
+        gain_body = gain_res.json()["result"]
+        assert not gain_body.get("isError")
+        assert gain_body["structuredContent"]["result"]["track"]["gain_db"] == -1.5
+
+        literal_title = '{"literal": true}'
+        draft_res = rpc(
+            api,
+            token,
+            "tools/call",
+            {
+                "name": "create_draft",
+                "arguments": {
+                    "kind": "metadata",
+                    "title": literal_title,
+                    "payload": json.dumps(
+                        {
+                            "track_id": track["id"],
+                            "metadata_version": 1,
+                            "overrides": {"tags": ["lazy-json"]},
+                        }
+                    ),
+                    "evidence": json.dumps([{"source": "archive", "summary": "verified"}]),
+                    "summary": False,
+                },
+            },
+        )
+        assert draft_res.status_code == 200
+        draft_body = draft_res.json()["result"]
+        assert not draft_body.get("isError"), draft_body
+        created = draft_body["structuredContent"]["result"]
+        assert created["title"] == literal_title
+        assert created["payload"]["overrides"]["tags"] == ["lazy-json"]
+        assert created["evidence"] == [{"source": "archive", "summary": "verified", "url": None}]
+
+        corrupted = rpc(
+            api,
+            token,
+            "tools/call",
+            {
+                "name": "create_draft",
+                "arguments": {
+                    "kind": "metadata",
+                    "title": "Corrupted lazy call",
+                    "payload": True,
+                    "evidence": [True],
+                },
+            },
+        )
+        assert corrupted.status_code == 200
+        corrupted_body = corrupted.json()["result"]
+        assert corrupted_body["isError"]
+        assert corrupted_body["structuredContent"]["error"] == "agent_invalid_input"
+        assert any(
+            "JSON-encoded" in issue["message"]
+            for issue in corrupted_body["structuredContent"]["issues"]
+        )
+
+        for bad_payload in ("{broken", "[1, 2]"):
+            malformed = rpc(
+                api,
+                token,
+                "tools/call",
+                {
+                    "name": "create_draft",
+                    "arguments": {
+                        "kind": "metadata",
+                        "title": "Malformed json string",
+                        "payload": bad_payload,
+                    },
+                },
+            )
+            assert malformed.status_code == 200
+            malformed_body = malformed.json()["result"]
+            assert malformed_body["isError"]
+            assert malformed_body["structuredContent"]["error"] == "agent_invalid_input"
+            assert malformed_body["structuredContent"]["issues"][0]["field"] == "payload"
+            assert malformed_body["structuredContent"]["issues"][0]["type"] == "object_type"
+
+        rest_rejected = api.post(
+            "/api/v1/agent/drafts",
+            headers=HEADERS,
+            json={
+                "kind": "metadata",
+                "title": "REST stays strict",
+                "payload": json.dumps({"track_id": track["id"], "metadata_version": 1}),
+            },
+        )
+        assert rest_rejected.status_code == 422
+        assert rest_rejected.json()["detail"][0]["type"] == "dict_type"

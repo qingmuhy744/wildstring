@@ -30,7 +30,7 @@ REVERTIBLE_KINDS = frozenset(
     {"metadata", "album_metadata", "metadata_batch", "lyrics", "lyrics_batch", "cover", "playlist"}
 )
 MCP_REVERTIBLE_KINDS = frozenset(
-    {"metadata", "album_metadata", "metadata_batch", "cover", "playlist"}
+    {"metadata", "album_metadata", "metadata_batch", "lyrics", "cover", "playlist"}
 )
 _BOOK_KINDS = frozenset({"book_curation", "book_curation_batch", "book_rule"})
 MCP_REVERT_WINDOW = timedelta(days=7)

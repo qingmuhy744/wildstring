@@ -25,6 +25,6 @@
 - `POST /api/v1/agent/drafts/{id}/accept`：仅登录会话，传当前 `version`、稳定的 `idempotency_key`；封面、专辑简介、专辑批量信息、批量歌词与书目整理还需 `preview_digest`。
 - `POST /api/v1/agent/drafts/{id}/revert`：仅登录会话，传当前 `version`，原子撤销单条可逆已应用草案；目标变化返回 409（含 `conflicts`）。
 - `POST /api/v1/agent/drafts/revert-batch`：仅登录会话，传 1–50 个 `draft_ids`，按单事务逆序全成全败撤销。
-- MCP `get_application_policy` 只读；`create_draft` 可能直接返回 applied，调用者须读实际状态。`apply_draft` 可消费人工批准或当前自动授权，但不允许 rejected 草案，不接受伪造的批准或设置字段；`revert_draft` 仅限具备 `drafts:apply` 与对应权限的 7 天内本人可逆非歌词草案，不回传内部回滚快照。
+- MCP `get_application_policy` 只读；`create_draft` 可能直接返回 applied，调用者须读实际状态。`apply_draft` 可消费人工批准或当前自动授权，但不允许 rejected 草案，不接受伪造的批准或设置字段；`revert_draft` 仅限具备 `drafts:apply` 与对应权限的 7 天内本人可逆白名单草案（不含 `lyrics_batch`），不回传内部回滚快照。
 
 设置保存在账号偏好 JSON。模型调用与来源查询频率沿用原设置，授权自动应用本身不会启动整库抓取或调用模型。

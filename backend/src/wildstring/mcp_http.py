@@ -11,7 +11,13 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from wildstring.mcp_bridge import BridgeError, BridgeProtocol
+from wildstring.agent_common import tool_definition
+from wildstring.mcp_bridge import (
+    BridgeError,
+    BridgeProtocol,
+    augment_lazy_wrapper_error,
+    decode_mcp_arguments,
+)
 from wildstring.mcp_oauth import _normalized_authority, protected_resource_metadata_url
 
 
@@ -51,20 +57,24 @@ class LocalBridge(BridgeProtocol):
         )
 
     def call_tool_sync(self, name, arguments, context=None):
+        schema = {}
+        raw_args = {} if arguments is None else arguments
         try:
             actor, authenticated = self._resolve_actor(context)
             if not re.fullmatch(r"[a-z_]{1,80}", name) or not self.platform.tool_allowed(
                 actor, name
             ):
                 raise BridgeError("unknown_or_forbidden_tool")
+            schema = (tool_definition(name) or {}).get("input_schema", {})
+            decoded = decode_mcp_arguments(schema, raw_args)
             result = self.platform.execute_tool(
-                actor, name, arguments or {}, request_authenticated=authenticated
+                actor, name, decoded, request_authenticated=authenticated
             )
             trace = getattr(context.request.state, "trace_id", None) or uuid4().hex
             self.platform.log("agent.tool.executed", actor, trace_id=trace, tool=name)
             return {"result": result, "trace_id": trace}
         except HTTPException as error:
-            raise self._bridge_error(error) from None
+            raise augment_lazy_wrapper_error(self._bridge_error(error), schema, raw_args) from None
 
     def request(self, path, payload=None, context=None):
         if path.startswith("/tools/"):
