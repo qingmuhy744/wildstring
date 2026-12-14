@@ -123,6 +123,30 @@ test('浏览键、播放控制、下一首与快捷键帮助，输入和组合�
   expect((await audio(page)).source).toBe(source);
   await page.keyboard.press('Escape');
   await expect(page.locator('.queue-panel')).toHaveCount(0);
+
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '˚',
+        code: 'KeyK',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(page.getByRole('dialog', { name: '搜索音乐' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: '搜索音乐' })).toHaveCount(0);
+
+  await page.locator('.notification-entry').click();
+  await expect(page.locator('#notification-popover')).toBeVisible();
+  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+  await expect(page.locator('.notification-popover-wrap')).toBeHidden();
+  await expect(page.locator('#notification-popover')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.queue-panel')).toHaveCount(0);
+  await expect(page.locator('#notification-popover')).toHaveCount(0);
 });
 
 test('逐行打点保留 Space', async ({ page }) => {

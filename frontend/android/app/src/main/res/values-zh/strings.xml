@@ -639,6 +639,7 @@
     <string name="agent_pol_kind_lyrics">歌词</string>
     <string name="agent_pol_kind_metadata">单曲信息</string>
     <string name="agent_pol_kind_album_metadata">专辑简介</string>
+    <string name="agent_pol_kind_book_curation">书目整理</string>
     <string name="agent_album_target">目标专辑 %1$s</string>
     <string name="agent_pol_kind_metadata_batch">专辑批量信息</string>
     <string name="agent_pol_kind_playlist">我的歌单</string>

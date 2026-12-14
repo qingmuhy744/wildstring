@@ -155,6 +155,34 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
   ];
   await emit('run.finished', { status: run.status, conversation }, true);
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  for (const theme of ['light', 'dark'] as const) {
+    const metrics = await page.evaluate((nextTheme) => {
+      const root = document.documentElement;
+      const previous = root.dataset.theme ?? '';
+      root.dataset.theme = nextTheme;
+      const button = document.querySelector('.assistant-steps-toggle');
+      if (!(button instanceof HTMLElement)) {
+        if (previous) root.dataset.theme = previous;
+        else delete root.dataset.theme;
+        return null;
+      }
+      const styles = getComputedStyle(button);
+      const measured = {
+        borderTopWidth: styles.borderTopWidth,
+        borderRightWidth: styles.borderRightWidth,
+        paddingLeft: parseFloat(styles.paddingLeft),
+        paddingRight: parseFloat(styles.paddingRight),
+      };
+      if (previous) root.dataset.theme = previous;
+      else delete root.dataset.theme;
+      return measured;
+    }, theme);
+    expect(metrics).not.toBeNull();
+    expect(metrics!.borderTopWidth).toBe('0px');
+    expect(metrics!.borderRightWidth).toBe('0px');
+    expect(metrics!.paddingLeft).toBeGreaterThanOrEqual(6);
+    expect(metrics!.paddingRight).toBeGreaterThanOrEqual(6);
+  }
   await capture('collapsed');
   await page.reload();
   await section(page, '助手');
