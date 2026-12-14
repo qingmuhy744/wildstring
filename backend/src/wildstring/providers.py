@@ -1811,7 +1811,11 @@ class Providers:
             with self.database.connect(write=True) as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 result = selections.save_in_transaction(
-                    connection, CoverSelection.model_validate(payload)
+                    connection,
+                    CoverSelection.model_validate(payload),
+                    user_id=user["id"],
+                    source="provider",
+                    source_ref=identity,
                 )
             refresh_music_tracks(self.repository, result["track_ids"])
             return {"applied": True}

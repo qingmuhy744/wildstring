@@ -1344,6 +1344,9 @@ class Core:
                         album_id,
                         payload["description"],
                         payload["metadata_version"],
+                        user_id=actor.user_id,
+                        source="agent_draft",
+                        source_ref=identity,
                     )
                     result = {"album_id": album_id, "metadata_version": saved["version"]}
                     revert_snapshot = {

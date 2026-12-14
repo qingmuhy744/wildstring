@@ -12,6 +12,7 @@ from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field
 
 from wildstring.diagnostics import record_event
+from wildstring.library.artwork_references import cleanup_artwork, referenced_artwork
 from wildstring.library.folders import (
     FolderCreate,
     browse_folders,
@@ -343,6 +344,7 @@ class LibraryCatalog:
                             "DELETE FROM library_remote_storage WHERE collection='music' AND library_id=?",
                             (identity,),
                         )
+                    artwork = referenced_artwork(db, library_id=identity)
                     db.execute(
                         "DELETE FROM edit_history WHERE library_id=?",
                         (identity,),
@@ -394,6 +396,7 @@ class LibraryCatalog:
                     )
                     db.execute("DELETE FROM libraries WHERE id=?", (identity,))
                     db.execute("UPDATE library_access_versions SET version=version+1")
+                cleanup_artwork(self.database, artwork)
                 with suppress(FileNotFoundError):
                     shutil.rmtree(removal_target)
         except Timeout:

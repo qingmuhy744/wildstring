@@ -379,7 +379,7 @@ def test_library_fingerprint_handles_large_mtime_ns_without_overflow(settings):
         database.close()
 
 
-def test_cover_revert_helpers_deduplicate_shared_album_filename(monkeypatch):
+def test_cover_revert_helpers_deduplicate_shared_album_filename():
     from types import SimpleNamespace
 
     from wildstring import agent_revert
@@ -401,17 +401,8 @@ def test_cover_revert_helpers_deduplicate_shared_album_filename(monkeypatch):
                 }
             )
 
-    ensured: list[str] = []
-    monkeypatch.setattr(
-        agent_revert,
-        "_ensure_cover_blob",
-        lambda repo, selections, path, filename: ensured.append(filename),
-    )
-    snaps = agent_revert._capture_cover_targets(
-        FakeConn(), SimpleNamespace(), SimpleNamespace(), "lib1", targets
-    )
+    snaps = agent_revert._capture_cover_targets(FakeConn(), "lib1", targets)
     assert len(snaps) == 5
-    assert ensured == [shared_sha]
 
     checked: list[str] = []
     selections = SimpleNamespace(image=lambda filename: checked.append(filename))

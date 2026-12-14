@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 import time
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -18,8 +14,7 @@ from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import PlaylistPayload
 from wildstring.agent_music_models import LyricsBatchPayload, LyricsPayload
 from wildstring.library import album_metadata
-from wildstring.library.artwork import CoverSelection, CoverSelections
-from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
+from wildstring.library.artwork import CoverChoice, CoverSelection, CoverSelections
 from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
 from wildstring.library.lyric_edits import LyricsEditor
 from wildstring.library.playlists import PlaylistStore
@@ -34,7 +29,6 @@ MCP_REVERTIBLE_KINDS = frozenset(
 )
 _BOOK_KINDS = frozenset({"book_curation", "book_curation_batch", "book_rule"})
 MCP_REVERT_WINDOW = timedelta(days=7)
-_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def _conflict_error(conflicts: list[dict]) -> HTTPException:
@@ -258,38 +252,17 @@ def apply_lyrics_batch(
     return result, {"kind": "lyrics_batch", "scan_id": body.scan_id, "items": pre_snaps}
 
 
-def _ensure_cover_blob(
-    repo, selections: CoverSelections, track_path: str | None, filename: str | None
-) -> None:
-    """Persist verified sidecar cover bytes into central artwork before replacement overwrites them."""
-    if not filename or not _SHA256_RE.fullmatch(filename):
-        return
-    target_file = selections.folder / filename
-    with suppress(OSError):
-        with target_file.open("rb") as stream:
-            raw_bytes = stream.read(MAX_COVER_BYTES + 1)
-        if len(raw_bytes) <= MAX_COVER_BYTES and hashlib.sha256(raw_bytes).hexdigest() == filename:
-            return
-    if track_path:
-        data = TrackAssets(repo)._sidecar_cover_bytes(Path(track_path), filename)
-        if data is not None and hashlib.sha256(data).hexdigest() == filename:
-            selections.store(data)
-
-
 def _capture_cover_targets(
     connection,
-    repo,
-    selections: CoverSelections,
     library_id: str,
     targets,
     *,
     metadata_items_ids: frozenset[str] = frozenset(),
 ) -> list[dict]:
     snapshots = []
-    ensured_files: set[str] = set()
     for target in targets:
         row = connection.execute(
-            "SELECT t.path, t.has_cover, m.version, a.filename, a.source_url, a.mode "
+            "SELECT t.has_cover, a.filename, a.source_url, a.mode "
             "FROM tracks t JOIN track_metadata m ON m.track_id=t.id "
             "LEFT JOIN artwork_choices a ON a.track_id=t.id "
             "WHERE t.id=? AND t.library_id=?",
@@ -297,10 +270,6 @@ def _capture_cover_targets(
         ).fetchone()
         if row is None:
             raise HTTPException(404, "track_not_found")
-        filename = row["filename"]
-        if filename is not None and filename not in ensured_files:
-            _ensure_cover_blob(repo, selections, row["path"], filename)
-            ensured_files.add(filename)
         snapshots.append(
             {
                 "track_id": target.track_id,
@@ -326,10 +295,10 @@ def apply_curation(
     if kind == "cover":
         body = validate(CoverSelection, payload)
         cover_plan = selections.validate_in_transaction(connection, body)
-        cover_targets = _capture_cover_targets(
-            connection, repo, selections, library_id, cover_plan[1]
+        cover_targets = _capture_cover_targets(connection, library_id, cover_plan[1])
+        result = apply_fn(
+            service, actor, connection, kind, payload, cover_plan=cover_plan, source_ref=draft_id
         )
-        result = apply_fn(service, actor, connection, kind, payload, cover_plan=cover_plan)
         return result, {"kind": "cover", "targets": cover_targets}
     body = validate(MetadataBatch, payload)
     item_snaps = []
@@ -362,8 +331,6 @@ def apply_curation(
         cover_plan = selections.validate_in_transaction(connection, body.cover_snapshot)
         cover_targets = _capture_cover_targets(
             connection,
-            repo,
-            selections,
             library_id,
             cover_plan[1],
             metadata_items_ids=frozenset(item.track_id for item in body.items),
@@ -456,35 +423,36 @@ def _restore_cover_targets(
     physical_versions: dict[str, int],
     alias: dict[tuple[str, str], tuple[int, int]],
     *,
-    bump_metadata: bool = True,
+    selections: CoverSelections,
+    user_id: str,
+    draft_id: str,
 ) -> list[str]:
-    reverted_ids: list[str] = []
+    choices = {}
+    metadata_changed = set()
     for target in targets:
         track_id = target["track_id"]
-        if target["had_choice"]:
-            connection.execute(
-                "INSERT INTO artwork_choices(track_id,filename,source_url,mode) VALUES (?,?,?,?) "
-                "ON CONFLICT(track_id) DO UPDATE SET filename=excluded.filename,"
-                "source_url=excluded.source_url,mode=excluded.mode,version=artwork_choices.version+1",
-                (track_id, target["filename"], target["source_url"], target["mode"] or "chosen"),
-            )
-        else:
-            connection.execute("DELETE FROM artwork_choices WHERE track_id=?", (track_id,))
-        connection.execute(
-            "UPDATE tracks SET has_cover=? WHERE id=?",
-            (1 if target["before_has_cover"] else 0, track_id),
+        choices[track_id] = CoverChoice(
+            target["filename"] if target["had_choice"] else None,
+            target["source_url"],
+            target["mode"] or "chosen",
+            target["before_has_cover"],
         )
-        if bump_metadata and not target.get("metadata_reverted_by_items"):
-            connection.execute(
-                "UPDATE track_metadata SET version=version+1 WHERE track_id=?",
-                (track_id,),
-            )
+        if target.get("metadata_reverted_by_items"):
+            metadata_changed.add(track_id)
+        else:
             alias[("track_metadata", track_id)] = (
                 target["before_version"],
                 physical_versions[track_id] + 1,
             )
-        reverted_ids.append(track_id)
-    return reverted_ids
+    selections.apply(
+        connection,
+        choices,
+        user_id=user_id,
+        source="agent_revert",
+        source_ref=draft_id,
+        metadata_changed=metadata_changed,
+    )
+    return list(choices)
 
 
 def _validate_and_check_lyric_item(
@@ -590,7 +558,14 @@ def _revert_one_in_tx(
         if conflict:
             raise _conflict_error([conflict])
         saved = album_metadata.save(
-            connection, library_id, album_id, snapshot["before_description"], physical
+            connection,
+            library_id,
+            album_id,
+            snapshot["before_description"],
+            physical,
+            user_id=actor.user_id,
+            source="agent_revert",
+            source_ref=raw["id"],
         )
         alias[(kind, album_id)] = (snapshot["before_version"], saved["version"])
         audited_ids.append(album_id)
@@ -643,7 +618,13 @@ def _revert_one_in_tx(
         if conflicts:
             raise _conflict_error(conflicts)
         reverted = _restore_cover_targets(
-            connection, snapshot["targets"], cover_versions, alias, bump_metadata=True
+            connection,
+            snapshot["targets"],
+            cover_versions,
+            alias,
+            selections=selections,
+            user_id=actor.user_id,
+            draft_id=raw["id"],
         )
         audited_ids.extend(reverted)
         music_refresh_ids.extend(reverted)
@@ -730,7 +711,13 @@ def _revert_one_in_tx(
         album_metadata.finish_moves(connection, library_id, origins)
         if cover_info:
             reverted_cover_ids = _restore_cover_targets(
-                connection, cover_info["targets"], cover_versions, alias, bump_metadata=True
+                connection,
+                cover_info["targets"],
+                cover_versions,
+                alias,
+                selections=selections,
+                user_id=actor.user_id,
+                draft_id=raw["id"],
             )
             music_refresh_ids.extend(reverted_cover_ids)
             child_id = cover_info["cover_draft_id"]

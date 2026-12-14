@@ -307,6 +307,12 @@ def test_revert_metadata_batch_and_linked_cover_child_draft(
         child_after = api.get(BASE + f"/drafts/{cover['id']}", headers=HEADERS).json()
         assert child_after["status"] == "reverted"
         assert child_after["reverted_at"] is not None
+        album_id = api.get("/api/v1/albums").json()["items"][0]["id"]
+        history = api.get(f"/api/v1/manage/albums/{album_id}/history?kind=cover").json()["items"]
+        assert [e["source"] for e in history] == ["agent_revert", "agent_draft"]
+        assert all(
+            e["source_ref"] == parent["id"] and e["summary"]["tracks_updated"] == 2 for e in history
+        )
         editor = MetadataEditor(service.repository)
         for item in items:
             assert editor.read(item["id"])["overrides"] == {}
@@ -1283,9 +1289,9 @@ def test_uploaded_cover_and_sidecar_retention_through_revert(
         assert up.status_code == 200, up.text
         orig_sha = up.json()["image_sha256"]
         artwork_dir = settings.data_dir / "artwork"
-        # Sidecar export already cleaned up the uploaded blob in central artwork/.
+        # Simulate a legacy upload whose only remaining copy is the portable sidecar.
         assert (settings.library_dir / "Artist/Album/.wildstring/cover.jpg").is_file()
-        assert not (artwork_dir / orig_sha).exists()
+        (artwork_dir / orig_sha).unlink()
 
         providers = api.app.state.providers
         assert enable(api, auto_new=False).status_code == 200
@@ -1345,6 +1351,10 @@ def test_uploaded_cover_and_sidecar_retention_through_revert(
             ).fetchone()
             assert row["filename"] == orig_sha
             assert row["source_url"] == "upload"
+
+        history = api.get(f"/api/v1/manage/albums/{album_id}/history?kind=cover").json()["items"]
+        assert [e["source"] for e in history] == ["agent_revert", "agent_draft", "manual"]
+        assert history[0]["source_ref"] == history[1]["source_ref"] == applied_cover["id"]
 
         # Case 2: metadata_batch with linked cover replacing uploaded/sidecar cover
         providers.enqueue([track["id"]])

@@ -3,6 +3,9 @@
 import hashlib
 import json
 import os
+from collections import defaultdict
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -10,6 +13,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from wildstring.library.assets import MAX_COVER_BYTES, TrackAssets
+from wildstring.library.edit_history import record_change
+from wildstring.library.sidecar_io import read_asset
 
 
 class CoverTarget(BaseModel):
@@ -46,12 +51,139 @@ class CoverSelection(CoverProposal):
     candidate_key: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
-class CoverSelections:
-    def __init__(self, providers):
-        self.providers = providers
-        self.repository = providers.repository
-        self.database = self.repository.database
+@dataclass(frozen=True)
+class CoverChoice:
+    filename: str | None
+    source_url: str | None = None
+    mode: str = "chosen"
+    has_cover: bool = True
+
+
+class CoverStore:
+    def __init__(self, repository):
+        self.repository = repository
+        self.database = repository.database
         self.folder = self.database.path.parent / "artwork"
+        self.assets = TrackAssets(repository)
+
+    def store(self, data):
+        key = hashlib.sha256(data).hexdigest()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=self.folder, delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+                temporary.replace(self.folder / key)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return key
+
+    def image(self, key, size=768):
+        import re
+
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
+            raise HTTPException(422, "invalid_cover_snapshot")
+        data = read_asset(self.folder, Path(key), MAX_COVER_BYTES)
+        if data is None or hashlib.sha256(data).hexdigest() != key:
+            raise HTTPException(409, "cover_snapshot_unavailable")
+        thumbnail = self.assets.thumbnail(data, size)
+        if thumbnail is None:
+            raise HTTPException(409, "cover_snapshot_unavailable")
+        return data, thumbnail
+
+    def preserve(self, path, filename):
+        # Prior to cover history, exported uploads could live only in the portable sidecar.
+        data = read_asset(self.folder, Path(filename), MAX_COVER_BYTES)
+        if data is not None and hashlib.sha256(data).hexdigest() == filename:
+            return
+        data = self.assets._sidecar_cover_bytes(Path(path), filename)
+        if data is not None:
+            self.store(data)
+
+    def local_choice(self, track_id):
+        with suppress(HTTPException):
+            return CoverChoice(None, has_cover=self.assets.local_cover(track_id, 96) is not None)
+        return CoverChoice(None, has_cover=False)
+
+    def apply(
+        self,
+        connection,
+        choices: dict[str, CoverChoice],
+        *,
+        user_id: str,
+        source: str,
+        source_ref: str | None = None,
+        metadata_changed=frozenset(),
+    ):
+        """Apply validated choices and record just their changes, grouped by effective album."""
+        if not choices:
+            return
+        library_id = self.repository.library_id(connection=connection)
+        rows = connection.execute(
+            """SELECT t.id,t.path,t.album_id,a.filename
+               FROM tracks t LEFT JOIN artwork_choices a ON a.track_id=t.id
+               WHERE t.library_id=? AND t.id IN (SELECT value FROM json_each(?))
+               ORDER BY t.id""",
+            (library_id, json.dumps(list(choices))),
+        ).fetchall()
+        if len(rows) != len(choices):
+            raise HTTPException(404, "track_not_found")
+        changes = defaultdict(dict)
+        preserved = set()
+        for row in rows:
+            tid = row["id"]
+            choice = choices[tid]
+            previous = row["filename"]
+            if previous != choice.filename:
+                if previous and previous not in preserved:
+                    self.preserve(row["path"], previous)
+                    preserved.add(previous)
+                changes[row["album_id"]][tid] = previous
+            if choice.filename:
+                connection.execute(
+                    """INSERT INTO artwork_choices(track_id,filename,source_url,mode)
+                       VALUES (?,?,?,?) ON CONFLICT(track_id) DO UPDATE SET
+                       filename=excluded.filename,source_url=excluded.source_url,
+                       mode=excluded.mode,version=artwork_choices.version+1""",
+                    (tid, choice.filename, choice.source_url, choice.mode),
+                )
+            else:
+                connection.execute("DELETE FROM artwork_choices WHERE track_id=?", (tid,))
+            connection.execute("UPDATE tracks SET has_cover=? WHERE id=?", (choice.has_cover, tid))
+            if tid not in metadata_changed:
+                connection.execute(
+                    "UPDATE track_metadata SET version=version+1 WHERE track_id=?", (tid,)
+                )
+        for album_id, previous_keys in changes.items():
+            record_change(
+                connection,
+                library_id=library_id,
+                object_kind="cover",
+                object_id=album_id,
+                user_id=user_id,
+                source=source,
+                source_ref=source_ref,
+                before_snapshot={
+                    "tracks": [
+                        {"track_id": tid, "filename": key} for tid, key in previous_keys.items()
+                    ]
+                },
+                after_snapshot={
+                    "tracks": [
+                        {"track_id": tid, "filename": choices[tid].filename}
+                        for tid in previous_keys
+                    ]
+                },
+                summary={"tracks_updated": len(previous_keys)},
+            )
+
+
+class CoverSelections(CoverStore):
+    def __init__(self, providers):
+        super().__init__(providers.repository)
+        self.providers = providers
 
     def candidate(self, connection, identity, version=None):
         row = connection.execute(
@@ -109,37 +241,6 @@ class CoverSelections:
             ).encode()
         ).hexdigest()
 
-    def store(self, data):
-        key = hashlib.sha256(data).hexdigest()
-        self.folder.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(dir=self.folder, delete=False) as stream:
-            temporary = Path(stream.name)
-            try:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-                temporary.replace(self.folder / key)
-            finally:
-                temporary.unlink(missing_ok=True)
-        return key
-
-    def image(self, key, size=768):
-        import re
-
-        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
-            raise HTTPException(422, "invalid_cover_snapshot")
-        try:
-            with (self.folder / key).open("rb") as stream:
-                data = stream.read(MAX_COVER_BYTES + 1)
-        except OSError:
-            raise HTTPException(409, "cover_snapshot_unavailable") from None
-        if len(data) > MAX_COVER_BYTES or hashlib.sha256(data).hexdigest() != key:
-            raise HTTPException(409, "cover_snapshot_unavailable")
-        thumbnail = TrackAssets(self.repository).thumbnail(data, size)
-        if thumbnail is None:
-            raise HTTPException(409, "cover_snapshot_unavailable")
-        return data, thumbnail
-
     def _resolve_targets(self, connection, album: str, targets: list[CoverTarget]) -> list[dict]:
         records = []
         for item in targets:
@@ -188,7 +289,7 @@ class CoverSelections:
                     connection, body.source_track_id, body.source_metadata_version
                 )
                 self.reuse_targets(connection, body, source)
-            raw = TrackAssets(self.repository).raw_cover(source["id"])
+            raw = self.assets.raw_cover(source["id"])
             if raw is None:
                 raise HTTPException(409, "source_track_has_no_cover")
             actual_sha = hashlib.sha256(raw).hexdigest()
@@ -278,7 +379,7 @@ class CoverSelections:
             source = self.source_track(
                 connection, body.source_track_id, body.source_metadata_version
             )
-            raw = TrackAssets(self.repository).raw_cover(source["id"])
+            raw = self.assets.raw_cover(source["id"])
             if (
                 raw is None
                 or self.source_key(
@@ -297,25 +398,27 @@ class CoverSelections:
         targets, _ = self.targets(connection, body, row)
         return row, targets
 
-    def save_in_transaction(self, connection, body):
-        row, targets = self.validate_in_transaction(connection, body)
-        return self.persist_in_transaction(connection, body, row, targets)
-
-    def persist_in_transaction(self, connection, body, row, targets, metadata_changed=frozenset()):
+    def save_in_transaction(
+        self,
+        connection,
+        body,
+        *,
+        user_id,
+        source,
+        source_ref,
+        cover_plan=None,
+        metadata_changed=frozenset(),
+    ):
+        row, targets = cover_plan or self.validate_in_transaction(connection, body)
         cover_url = row["cover_url"] if row is not None else None
-        for target in targets:
-            connection.execute(
-                "INSERT INTO artwork_choices(track_id,filename,source_url,mode) VALUES (?,?,?,'chosen') "
-                "ON CONFLICT(track_id) DO UPDATE SET filename=excluded.filename,source_url=excluded.source_url,"
-                "mode='chosen',version=artwork_choices.version+1",
-                (target.track_id, body.image_sha256, cover_url),
-            )
-            connection.execute("UPDATE tracks SET has_cover=1 WHERE id=?", (target.track_id,))
-            if target.track_id not in metadata_changed:
-                connection.execute(
-                    "UPDATE track_metadata SET version=version+1 WHERE track_id=?",
-                    (target.track_id,),
-                )
+        self.apply(
+            connection,
+            {target.track_id: CoverChoice(body.image_sha256, cover_url) for target in targets},
+            user_id=user_id,
+            source=source,
+            source_ref=source_ref,
+            metadata_changed=metadata_changed,
+        )
         if row is None:
             return {
                 "track_id": targets[0].track_id,

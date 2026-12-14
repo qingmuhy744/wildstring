@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
+from wildstring.library.edit_history import MAX_VERSIONS_PER_OBJECT, record_change
+
 MAX_DESCRIPTION = 8000
 
 
@@ -75,13 +77,40 @@ def _upsert(connection, library_id, album_id, description, version):
     )
 
 
-def save(connection, library_id, album_id, description, expected_version=None):
+def save(
+    connection,
+    library_id,
+    album_id,
+    description,
+    expected_version=None,
+    *,
+    user_id="admin",
+    source="manual",
+    source_ref=None,
+):
     if not connection.in_transaction:
         connection.execute("BEGIN IMMEDIATE")
     current = check(connection, library_id, album_id, expected_version)
     description = normalize_description(description)
     version = current["version"] + 1
     _upsert(connection, library_id, album_id, description, version)
+    record_change(
+        connection,
+        library_id=library_id,
+        object_kind="album_metadata",
+        object_id=album_id,
+        user_id=user_id,
+        source=source,
+        source_ref=source_ref,
+        before_version=current["version"],
+        after_version=version,
+        before_snapshot={"description": current["description"]},
+        after_snapshot={"description": description},
+        summary={
+            "before_preview": current["description"][:120],
+            "after_preview": description[:120],
+        },
+    )
     return {"description": description, "version": version}
 
 
@@ -93,11 +122,30 @@ def transfer(connection, library_id, old_album_id, new_album_id):
     ):
         return False
     source = read(connection, library_id, old_album_id)
+    target = read(connection, library_id, new_album_id)
+    if not target["description"]:
+        # Even an album without a description can have covers or a past clear operation.
+        changed = connection.execute(
+            """UPDATE edit_history SET object_id=? WHERE library_id=? AND object_id=?
+               AND object_kind IN ('album_metadata','cover')""",
+            (new_album_id, library_id, old_album_id),
+        )
+        if changed.rowcount:
+            connection.execute(
+                """DELETE FROM edit_history WHERE id IN (
+                     SELECT id FROM (
+                       SELECT id, row_number() OVER (
+                         PARTITION BY object_kind ORDER BY created_at DESC,id DESC
+                       ) AS position FROM edit_history WHERE library_id=? AND object_id=?
+                         AND object_kind IN ('album_metadata','cover')
+                     ) WHERE position>?
+                   )""",
+                (library_id, new_album_id, MAX_VERSIONS_PER_OBJECT),
+            )
     if not source["description"]:
         # Advance even an untouched v0 watermark so stale v0 drafts cannot apply after re-creation.
         _upsert(connection, library_id, old_album_id, "", source["version"] + 1)
         return False
-    target = read(connection, library_id, new_album_id)
     if target["description"]:
         return False
     _upsert(

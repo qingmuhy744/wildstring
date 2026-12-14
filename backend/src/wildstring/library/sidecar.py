@@ -16,6 +16,8 @@ from pydantic import ValidationError
 
 from wildstring.books.ebooks import normalized_image
 from wildstring.library import album_metadata
+from wildstring.library.artwork import CoverChoice, CoverStore
+from wildstring.library.artwork_references import cleanup_artwork
 from wildstring.library.assets import TrackAssets
 from wildstring.library.edits import Overrides, apply_effective
 from wildstring.library.fs import open_source
@@ -276,36 +278,6 @@ def _bundle_has_rich_data(bundle: dict) -> bool:
     )
 
 
-def _cleanup_artwork_blobs(
-    database, candidate_keys: set[str], exported_track_ids: set[str]
-) -> None:
-    for key in candidate_keys:
-        if not _SHA256_RE.fullmatch(key):
-            continue
-        with database.connect(scoped=False) as db:
-            rows = db.execute(
-                "SELECT track_id, source_url FROM artwork_choices WHERE filename=?",
-                (key,),
-            ).fetchall()
-            if any(
-                row["track_id"] not in exported_track_ids
-                or row["source_url"] not in {"upload", "wildstring-sidecar"}
-                for row in rows
-            ):
-                continue
-            pending = db.execute(
-                "SELECT 1 FROM agent_drafts WHERE ("
-                "(kind='cover' AND status IN ('pending','approved','preview') AND json_extract(payload, '$.image_sha256')=?) "
-                "OR (kind='metadata_batch' AND status IN ('pending','approved','preview') AND json_extract(payload, '$.cover_snapshot.image_sha256')=?) "
-                "OR (kind IN ('cover','metadata_batch') AND status='applied' AND revert_values IS NOT NULL AND instr(revert_values, ?) > 0)"
-                ") LIMIT 1",
-                (key, key, key),
-            ).fetchone()
-            if pending is not None:
-                continue
-        _unlink_asset(database.path.parent, Path("artwork") / key)
-
-
 def _export_track_cover(
     database,
     root: Path,
@@ -376,7 +348,7 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
         keep_lyrics: set[str] = set()
         keep_covers: set[str] = set()
         album_locks: set[str] = set()
-        track_covers: list[tuple[dict, str, bytes | None, bool, str | None]] = []
+        track_covers: list[tuple[dict, str, bytes | None, bool]] = []
         for row in tracks:
             try:
                 media_hash = _track_sha256(
@@ -460,24 +432,22 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
                 empty_folders,
                 (previous_hashes or {}).get(row["path"], ()),
             )
-            track_covers.append((entry, media_hash, cover_bytes, is_custom, cleanup_key))
+            if is_custom and cover_bytes:
+                exported_track_ids.add(row["id"])
+                if cleanup_key:
+                    cleanup_artwork_keys.add(cleanup_key)
+            track_covers.append((entry, media_hash, cover_bytes, is_custom))
             values.append(entry)
 
         _cleanup_stale_subdir(root, folder, "lyrics", keep_lyrics)
         if values:
             album_cover = next(
-                (cb for _, _, cb, is_custom, _ in track_covers if is_custom and cb),
-                next((cb for _, _, cb, _, _ in track_covers if cb), None),
+                (cb for _, _, cb, is_custom in track_covers if is_custom and cb),
+                next((cb for _, _, cb, _ in track_covers if cb), None),
             )
             album_cover_sha = hashlib.sha256(album_cover).hexdigest() if album_cover else None
-            for idx, (entry, media_hash, cover_bytes, is_custom, cleanup_key) in enumerate(
-                track_covers
-            ):
-                row_id = tracks[idx]["id"]
+            for entry, media_hash, cover_bytes, is_custom in track_covers:
                 if is_custom and cover_bytes:
-                    exported_track_ids.add(row_id)
-                    if cleanup_key:
-                        cleanup_artwork_keys.add(cleanup_key)
                     track_sha = hashlib.sha256(cover_bytes).hexdigest()
                     if track_sha != album_cover_sha:
                         cov_rel = Path("covers") / f"{media_hash}.jpg"
@@ -506,8 +476,7 @@ def export_music(database, root, library_id, folders=None, *, previous_hashes=No
                 "DELETE FROM music_sidecar_states WHERE library_id=? AND folder=?",
                 (library_id, folder.as_posix()),
             )
-    if cleanup_artwork_keys:
-        _cleanup_artwork_blobs(database, cleanup_artwork_keys, exported_track_ids)
+    cleanup_artwork(database, cleanup_artwork_keys, exported_tracks=exported_track_ids)
     return published
 
 
@@ -633,14 +602,8 @@ def restore_music_track(
         source_root, folder, manifest, entry, media_hash, reencode=external_source
     )
     bundle_json = json.dumps(bundle, ensure_ascii=False) if bundle is not None else None
-    has_local_cover = None
-    if not jpeg and sync_unlocked:
-        assets = TrackAssets(LibraryRepository(database, library_root, fixed=True))
-        with suppress(HTTPException):
-            has_local_cover = 1 if assets.local_cover(row["id"], 96) is not None else 0
-    if jpeg and external_source:
-        key = hashlib.sha256(jpeg).hexdigest()
-        write_asset(database.path.parent, Path("artwork") / key, jpeg)
+    covers = CoverStore(LibraryRepository(database, library_root, fixed=True))
+    key = hashlib.sha256(jpeg).hexdigest() if jpeg else None
 
     from wildstring.library.edit_history import (
         record_metadata_change,
@@ -682,7 +645,9 @@ def restore_music_track(
                 "SELECT album_id FROM tracks WHERE id=?", (row["id"],)
             ).fetchone()[0]
             if not album_metadata.read(db, library_id, album_id)["version"]:
-                album_metadata.save(db, library_id, album_id, description, 0)
+                album_metadata.save(
+                    db, library_id, album_id, description, 0, user_id="system", source="sidecar"
+                )
 
         locked_row = db.execute(
             "SELECT locked FROM lyric_locks WHERE track_id=?", (row["id"],)
@@ -719,29 +684,23 @@ def restore_music_track(
             "SELECT filename, source_url FROM artwork_choices WHERE track_id=?",
             (row["id"],),
         ).fetchone()
-        if jpeg:
-            key = hashlib.sha256(jpeg).hexdigest()
-            if existing_art is None:
-                db.execute(
-                    """INSERT INTO artwork_choices(track_id,filename,source_url,mode)
-                       VALUES (?,?,'wildstring-sidecar','chosen')""",
-                    (row["id"], key),
-                )
-                db.execute("UPDATE tracks SET has_cover=1 WHERE id=?", (row["id"],))
-            elif (
-                sync_unlocked
-                and existing_art["source_url"] == "wildstring-sidecar"
-                and existing_art["filename"] != key
-            ):
-                db.execute(
-                    "UPDATE artwork_choices SET filename=?,version=version+1 WHERE track_id=?",
-                    (key, row["id"]),
-                )
-                db.execute("UPDATE tracks SET has_cover=1 WHERE id=?", (row["id"],))
-        elif sync_unlocked and existing_art and existing_art["source_url"] == "wildstring-sidecar":
-            db.execute("DELETE FROM artwork_choices WHERE track_id=?", (row["id"],))
-            db.execute(
-                "UPDATE tracks SET has_cover=? WHERE id=?", (has_local_cover or 0, row["id"])
+        if (existing_art is None and key) or (
+            existing_art
+            and sync_unlocked
+            and existing_art["source_url"] == "wildstring-sidecar"
+            and existing_art["filename"] != key
+        ):
+            if key:
+                write_asset(database.path.parent, Path("artwork") / key, jpeg)
+                choice = CoverChoice(key, "wildstring-sidecar")
+            else:
+                choice = covers.local_choice(row["id"])
+            covers.apply(
+                db,
+                {row["id"]: choice},
+                user_id="system",
+                source="sidecar",
+                metadata_changed={row["id"]} if effective != overrides else (),
             )
 
     if external_source:
@@ -793,33 +752,24 @@ def save_sidecar_state(database, library_id: str, folder: Path, mtime_ns: int, s
 
 
 def clear_removed_sidecar(database, root: Path, library_id: str, folder: Path) -> None:
-    assets = TrackAssets(LibraryRepository(database, root, fixed=True))
-    with database.connect(scoped=False) as db:
-        tracks = db.execute(
-            """SELECT t.id, t.path, a.source_url FROM tracks t
-               LEFT JOIN artwork_choices a ON a.track_id=t.id
-               WHERE t.library_id=? AND t.status='available'""",
-            (library_id,),
-        ).fetchall()
-    folder_tracks = [row for row in tracks if album_folder(Path(row["path"])) == folder]
-    has_local: dict[str, int] = {}
-    for row in folder_tracks:
-        if row["source_url"] == "wildstring-sidecar":
-            has_local[row["id"]] = 0
-            with suppress(HTTPException):
-                has_local[row["id"]] = 1 if assets.local_cover(row["id"], 96) is not None else 0
+    covers = CoverStore(LibraryRepository(database, root, fixed=True))
     with database.connect(write=True) as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
             "DELETE FROM music_sidecar_states WHERE library_id=? AND folder=?",
             (library_id, folder.as_posix()),
         )
-        for tid, local_flag in has_local.items():
-            db.execute(
-                "DELETE FROM artwork_choices WHERE track_id=? AND source_url='wildstring-sidecar'",
-                (tid,),
-            )
-            db.execute("UPDATE tracks SET has_cover=? WHERE id=?", (local_flag, tid))
+        tracks = db.execute(
+            """SELECT t.id,t.path FROM tracks t JOIN artwork_choices a ON a.track_id=t.id
+               WHERE t.library_id=? AND t.status='available' AND a.source_url='wildstring-sidecar'""",
+            (library_id,),
+        )
+        choices = {
+            row["id"]: covers.local_choice(row["id"])
+            for row in tracks
+            if album_folder(Path(row["path"])) == folder
+        }
+        covers.apply(db, choices, user_id="system", source="sidecar")
 
 
 def export_books(database, root, library_id, book_id=None, *, connection=None):
