@@ -589,7 +589,7 @@ internal fun BookshelfScreen(
 
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("books-filters"),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (bookLibraries.size > 1) {
@@ -905,11 +905,10 @@ private fun StaticShelfFilter(value: String, choices: List<Pair<String, Int>>, o
     var expanded by remember { mutableStateOf(false) }
     val current = choices.firstOrNull { it.first == value } ?: choices.first()
     Box {
-        BookChoicePill(
+        ShelfFilter(
             label = stringResource(current.second),
             selected = current.first != "all",
             onClick = { expanded = true },
-            modifier = Modifier.widthIn(max = 200.dp).semantics { role = Role.Button },
             trailingIcon = Icons.Default.ArrowDropDown,
         )
         DropdownMenu(expanded, { expanded = false }) {
@@ -934,31 +933,13 @@ private fun ShelfFilter(
     trailingIcon: ImageVector?,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp, maxWidth = 200.dp)
-            .semantics { this.selected = selected }
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            Modifier.background(if (selected) colors.secondaryContainer else colors.surfaceContainerLow, CircleShape)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                label,
-                Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            trailingIcon?.let { Icon(it, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant) }
-        }
-    }
+    BookChoicePill(
+        label = label,
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.widthIn(min = 48.dp, max = 200.dp).semantics { role = Role.Button },
+        trailingIcon = trailingIcon,
+    )
 }
 
 @Composable
@@ -2650,6 +2631,7 @@ internal fun BookChoicePill(
         }
         Text(
             label,
+            Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = textColor,
