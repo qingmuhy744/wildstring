@@ -41,6 +41,7 @@ from wildstring.library.sidecar import (
     refresh_music_tracks,
     write_asset,
 )
+from wildstring.library.track_history import track_history_routes
 from wildstring.recommendations import DAY_ZONE, Recommendations
 from wildstring.server_settings import ServerSettings
 from wildstring.task_notifications import management_result
@@ -132,13 +133,6 @@ class SourcePathRequest(BaseModel):
     @classmethod
     def valid_path(cls, value: str) -> str:
         return validate_folder(value) if value != "." else "."
-
-
-class TrackHistoryRestore(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    target: Literal["before", "after"] = "before"
-    version: int = Field(ge=1, strict=True)
-    file_version: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class Management:
@@ -1869,59 +1863,5 @@ def management_router(service, auth):
         refresh_music_track(service.repository, track_id)
         return result
 
-    @router.get("/tracks/{track_id}/history")
-    def track_history(
-        track_id: str,
-        kind: Annotated[Literal["track_metadata", "track_lyrics"] | None, Query()] = None,
-        limit: Annotated[int, Query(ge=1, le=100)] = 20,
-        offset: Annotated[int, Query(ge=0)] = 0,
-    ):
-        from wildstring.library.edit_history import TRACK_OBJECT_KINDS, list_history
-
-        editor.read(track_id)
-        kinds = (kind,) if kind is not None else TRACK_OBJECT_KINDS
-        return list_history(
-            service.database,
-            service.repository.library_id(),
-            object_kinds=kinds,
-            object_id=track_id,
-            limit=limit,
-            offset=offset,
-        )
-
-    @router.get("/tracks/{track_id}/history/{entry_id}")
-    def track_history_detail(track_id: str, entry_id: str):
-        from wildstring.library.edit_history import TRACK_OBJECT_KINDS, get_history_entry
-
-        editor.read(track_id)
-        return get_history_entry(
-            service.database,
-            service.repository.library_id(),
-            object_kinds=TRACK_OBJECT_KINDS,
-            object_id=track_id,
-            entry_id=entry_id,
-        )
-
-    @router.post(
-        "/tracks/{track_id}/history/{entry_id}/restore",
-        dependencies=[Depends(auth.require_client)],
-    )
-    def restore_track_history_entry(
-        track_id: str,
-        entry_id: str,
-        body: TrackHistoryRestore,
-        user: Annotated[dict, Depends(auth.require_session)],
-    ):
-        from wildstring.library.edit_history import restore_track_history
-
-        return restore_track_history(
-            service.repository,
-            track_id=track_id,
-            entry_id=entry_id,
-            target=body.target,
-            version=body.version,
-            file_version=body.file_version,
-            user=user,
-        )
-
+    track_history_routes(router, auth, editor, lyrics)
     return router
