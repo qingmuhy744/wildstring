@@ -36,6 +36,15 @@ Web 手工编辑固定开窗快照。收到 `metadata_version_conflict` 或保�
 
 首批预览和保存只更新数据库；编辑当前歌曲仅刷新播放器显示，不重新设置音频源。导入源原件始终只读；托管副本已支持显式单曲重组织，音频内嵌标签写回仍未实现。已增加独立保存的歌词编辑与网页逐行打点，见 [歌词编辑接口](lyrics-editing.md)。批量数据库编辑、专辑封面上传与来源候选已实现，见下节及 [元数据来源](metadata-providers.md)。
 
+### 单曲历史版本
+
+从 schema 77 开始，曲目资料与歌词分开记录每次实际变化。旧的 `metadata_history` 不迁入。人工编辑、导入修正、文件夹和专辑批量编辑、候选应用、歌词扫描与恢复、侧车同步、重绑、草案应用与撤回都在同一写事务中留存修改前后状态。纯文件观测值变化不生成覆盖历史。
+
+- `GET /tracks/{id}/history` 需要 `library:inspect` 和当前库授权。可按 `kind=track_metadata|track_lyrics` 过滤，支持 `limit`（默认 20，范围 1–100）和 `offset`。返回 `{items,total,limit,offset}`，按时间倒序列出来源、操作者、版本号和摘要。
+- `GET /tracks/{id}/history/{entry_id}` 另返回 `before_snapshot` 和 `after_snapshot`。资料保存完整 `overrides`，歌词保存 `text`、候选选择与便携时间轴。歌词的空字符串与 null 含义见[歌词编辑](lyrics-editing.md)。不匹配的库、曲目或条目返回 404。
+- `POST /tracks/{id}/history/{entry_id}/restore` 要求客户端请求头与对应的 `metadata:write` 或 `lyrics:write` 权限。提交 `{target,version}`，其中 `target` 取 `before`（默认）或 `after`，`version` 是当前编辑版本，歌词还须提供当前 `file_version`。冲突返回 409。返回 `{restored,object_kind,track_id,record}`，其中 `record` 为最新编辑记录。
+- 恢复仅替换所选类型的覆盖，仍以当前文件作为底层观测值。恢复产生的变化也记为一次编辑，可再选该条的修改前状态重做。每曲每类最多保留 20 条，超过 180 天的记录由后台回收。不写入导入源。
+
 ## 批量、封面与文件重组织
 
 以下路径均位于 `/api/v1/manage`，写入需 `metadata:write` 与客户端标识：

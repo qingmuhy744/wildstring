@@ -172,6 +172,7 @@ def apply(
     payload,
     *,
     observed_versions: dict[str, str] | None = None,
+    source_ref: str | None = None,
 ):
     from wildstring.agent_common import validate
 
@@ -210,6 +211,9 @@ def apply(
                 require_version=True,
                 file_version=file_version,
                 track_summary=track,
+                user_id=actor.user_id,
+                source="agent_draft",
+                source_ref=source_ref,
             )
             track_ids.append(applied["track_id"])
             versions[applied["track_id"]] = applied["version"]
@@ -228,4 +232,7 @@ def apply(
         LyricChoice(**body.model_dump(exclude={"candidate_id"})),
         require_version=True,
         file_version=file_version,
+        user_id=actor.user_id,
+        source="agent_draft",
+        source_ref=source_ref,
     )

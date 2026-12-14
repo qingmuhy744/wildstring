@@ -1,16 +1,18 @@
 # 歌词编辑与网页逐行打点
 
-管理员在“编辑歌曲信息 → 歌词”独立编辑和保存歌词，普通用户读取共享的生效结果。歌词只保存数据库覆盖，不写入音频标签或同名歌词文件，并与歌曲基本信息分别保存。
+拥有歌词编辑权限的用户在“编辑歌曲信息 → 歌词”独立编辑和保存歌词，普通用户读取共享的生效结果。歌词只保存数据库覆盖，不写入音频标签或同名歌词文件，并与歌曲基本信息分别保存。
 
 ## 接口
 
-下列接口要求管理员会话，写请求和预览要求 `X-Wildstring-Client: web|android|ios|macos`。
+下列接口要求有库授权和检查权限的登录会话，写请求和预览要求 `X-Wildstring-Client: web|android|ios|macos`。
 
 - `GET /api/v1/manage/tracks/{id}/lyrics`：返回 `{track_id,version,file_version,override,observed,observed_text,effective,text}`。
 - `POST /api/v1/manage/tracks/{id}/lyrics/preview`：提交 `{text:string|null}`，使用正式解析器返回 `{kind,source,lines}`，不保存。
 - `PUT /api/v1/manage/tracks/{id}/lyrics`：提交 `{version,file_version,text}`，返回更新后的编辑记录。
 
 `text:null` 恢复文件歌词，`text:""` 明确不显示歌词，其余为纯文本或 LRC。`override` 为保存的原文或 null，`observed_text` 为从当前文件歌词整理出的可编辑文本。`version` 从 1 开始；并发保存、托管音频或已解析文件歌词变化导致 409 `lyrics_version_conflict`，不会覆盖其他人的新结果。
+
+保存和恢复版本均要求 `lyrics:write`。查询历史与恢复快照见[单曲历史版本](library-management.md#单曲历史版本)。
 
 Web 保存响应丢失时先只读核对。仅当文件签名相同、覆盖文本或恢复文件歌词的意图相符时视为已保存。读取失败时可重新检查。歌词和时间轴整体保存，冲突面板区分服务器改词与音频文件签名变化。只读预览服务器歌词后可以回到原文本或打轴模式，保留时间、选中行和撤销历史。显式覆盖保存使用核对后的版本和文件签名，恢复文件歌词前显示当前文件歌词。放弃草稿需确认。
 

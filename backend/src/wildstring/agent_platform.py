@@ -1358,24 +1358,24 @@ class Core:
                     from wildstring.agent_curation import apply
 
                     result, revert_snapshot = agent_revert.apply_curation(
-                        self, actor, connection, record["kind"], payload, apply
+                        self, actor, connection, record["kind"], payload, apply, draft_id=identity
                     )
                 elif record["kind"] in {"intake", "lyrics", "lyrics_batch"}:
                     from wildstring.agent_music_drafts import apply
 
                     if record["kind"] == "lyrics":
                         result, revert_snapshot = agent_revert.apply_lyrics(
-                            self, actor, connection, payload, apply
+                            self, actor, connection, payload, apply, draft_id=identity
                         )
                     elif record["kind"] == "lyrics_batch":
                         result, revert_snapshot = agent_revert.apply_lyrics_batch(
-                            self, actor, connection, payload, apply
+                            self, actor, connection, payload, apply, draft_id=identity
                         )
                     else:
                         result = apply(self, actor, connection, record["kind"], payload)
                 else:
                     result, revert_snapshot = agent_revert.apply_metadata(
-                        self, actor, connection, payload
+                        self, actor, connection, payload, draft_id=identity
                     )
                 result["application_mode"] = "automatic" if automatic else "manual"
                 if automatic:

@@ -16,7 +16,7 @@ from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
 from wildstring.server_timing import TimedConnection, TimedReader, current_timing, measure_sqlite
 from wildstring.sqlite_reads import Reader, read_pool
 
-SCHEMA_VERSION = 76
+SCHEMA_VERSION = 77
 PODCAST_SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS podcasts (
@@ -958,6 +958,35 @@ class Database:
                     CREATE INDEX IF NOT EXISTS album_metadata_library
                         ON album_metadata(library_id, updated_at);
                     PRAGMA user_version = 76;
+                    COMMIT;
+                """)
+            if current < 77:
+                connection.executescript("""
+                    BEGIN IMMEDIATE;
+                    DROP TABLE IF EXISTS metadata_history;
+                    CREATE INDEX IF NOT EXISTS suggestions_job ON metadata_suggestions(job_id);
+                    CREATE TABLE IF NOT EXISTS edit_history (
+                        id TEXT PRIMARY KEY,
+                        library_id TEXT NOT NULL,
+                        object_kind TEXT NOT NULL CHECK(object_kind IN ('track_metadata','track_lyrics','album_metadata','cover')),
+                        object_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        source_ref TEXT,
+                        before_version INTEGER,
+                        after_version INTEGER,
+                        before_snapshot TEXT NOT NULL,
+                        after_snapshot TEXT NOT NULL,
+                        summary TEXT NOT NULL DEFAULT '{}',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS edit_history_object
+                        ON edit_history(library_id, object_kind, object_id, created_at DESC, id DESC);
+                    CREATE INDEX IF NOT EXISTS edit_history_created
+                        ON edit_history(created_at);
+                    CREATE INDEX IF NOT EXISTS edit_history_library_kind
+                        ON edit_history(library_id, object_kind, created_at);
+                    PRAGMA user_version = 77;
                     COMMIT;
                 """)
             connection.execute(

@@ -78,7 +78,9 @@ class LyricsEditor:
         observed, _ = self.observed(track_id)
         return parse_lyrics(body.text, "user") if body.text is not None else observed
 
-    def save(self, track_id, body):
+    def save(self, track_id, body, *, user_id="admin", source="manual", source_ref=None):
+        from wildstring.library.edit_history import write_lyrics
+
         with self.repository.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
             _, signature = self.observed(track_id)
@@ -104,14 +106,17 @@ class LyricsEditor:
                     if lyric_text(existing_bundle) == body.text:
                         keep_bundle = True
 
-            cand_val = row["selected_candidate"] if (keep_candidate and row) else None
-            bundle_val = (
-                row["portable_bundle"] if ((keep_candidate or keep_bundle) and row) else None
-            )
-            connection.execute(
-                "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) VALUES (?,?,?,?,?) "
-                "ON CONFLICT(track_id) DO UPDATE SET text=excluded.text,version=excluded.version,"
-                "selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle",
-                (track_id, body.text, body.version + 1, cand_val, bundle_val),
+            write_lyrics(
+                connection,
+                library_id=self.repository.library_id(connection=connection),
+                track_id=track_id,
+                user_id=user_id,
+                source=source,
+                source_ref=source_ref,
+                previous=row,
+                version=body.version + 1,
+                text=body.text,
+                selected_candidate=row["selected_candidate"] if keep_candidate else None,
+                portable_bundle=row["portable_bundle"] if keep_candidate or keep_bundle else None,
             )
         return self.read(track_id)

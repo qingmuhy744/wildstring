@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from wildstring.library.conversion import convert
 from wildstring.library.cue import parse_cue
 from wildstring.library.download_policy import DownloadPolicy, album_directory, partial, pending
+from wildstring.library.edit_history import record_metadata_change
 from wildstring.library.edits import BASE_FIELDS, FIELDS, Overrides, apply_effective
 from wildstring.library.import_files import (
     HardlinkError,
@@ -897,13 +898,25 @@ class Intake:
                     if not output["overrides"] or output.get("applied"):
                         continue
                     row = connection.execute(
-                        "SELECT t.id,m.overrides FROM tracks t JOIN track_metadata m ON m.track_id=t.id WHERE t.library_id=? AND t.path=?",
+                        "SELECT t.id,m.version,m.overrides FROM tracks t JOIN track_metadata m ON m.track_id=t.id WHERE t.library_id=? AND t.path=?",
                         (self.repository.library_id(), output["path"]),
                     ).fetchone()
                     if row and not json.loads(row["overrides"]):
                         connection.execute(
                             "UPDATE track_metadata SET overrides=?,version=version+1 WHERE track_id=?",
                             (json.dumps(output["overrides"], ensure_ascii=False), row["id"]),
+                        )
+                        record_metadata_change(
+                            connection,
+                            library_id=self.repository.library_id(),
+                            track_id=row["id"],
+                            user_id="system",
+                            source="intake",
+                            source_ref=item["id"],
+                            before_overrides={},
+                            after_overrides=output["overrides"],
+                            before_version=row["version"],
+                            after_version=row["version"] + 1,
                         )
                         apply_effective(connection, row["id"])
                         updated.append(row["id"])
