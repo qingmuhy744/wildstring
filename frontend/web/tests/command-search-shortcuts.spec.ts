@@ -159,6 +159,7 @@ test('逐行打点保留 Space', async ({ page }) => {
   await dialog.getByRole('button', { name: '逐行打点', exact: true }).click();
   await dialog.getByRole('button', { name: '播放打点歌曲' }).click();
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await expect(dialog.getByRole('button', { name: '下一句（空格）', exact: true })).toBeEnabled();
   await dialog.getByLabel('逐行打点工作区').press('Space');
   await expect(dialog.getByLabel('第 1 句时间（秒）')).not.toHaveValue('');
   expect((await audio(page)).paused).toBe(false);
