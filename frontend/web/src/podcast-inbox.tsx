@@ -1,7 +1,9 @@
 import type { Player } from './player';
+import { Menu } from '@base-ui/react/menu';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
+import { Icon } from './icons';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
 import {
   getPodcastQueue,
@@ -64,9 +66,15 @@ function ActionSelect({
   );
 }
 
-export function PodcastDeliverySelect({ showId }: { showId: string }) {
+export function PodcastFollowMenu({
+  showId,
+  onAutoDownload,
+}: {
+  showId: string;
+  onAutoDownload: () => void;
+}) {
   const { t } = useTranslation();
-  const [action, setAction] = useState<NewEpisodeAction>('queue_last');
+  const [action, setAction] = useState<NewEpisodeAction | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [reloadKey, setReloadKey] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -78,7 +86,7 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
       .then((prefs) => {
         if (controller.signal.aborted) return;
         const show = prefs.shows[showId];
-        setAction(normalizeDeliveryAction(show?.action ?? prefs.default_action));
+        setAction(show?.action ?? prefs.default_action);
         setStatus('ready');
       })
       .catch(() => {
@@ -88,7 +96,7 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
   }, [showId, reloadKey]);
 
   async function save(nextAction: NewEpisodeAction) {
-    if (saving) return;
+    if (saving || nextAction === action) return;
     const previous = action;
     setSaving(true);
     setAction(nextAction);
@@ -104,20 +112,59 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
   }
 
   return (
-    <div className="podcast-delivery" aria-busy={status === 'loading' || saving}>
-      {status === 'loading' ? (
-        <p role="status">{t('podcastInbox.readingDelivery')}</p>
-      ) : (
-        <ActionSelect
-          label={t('podcastInbox.deliveryLabel')}
-          value={action}
-          disabled={saving}
-          onChange={(value) => void save(value)}
-        />
-      )}
+    <>
+      <Menu.Root modal={false}>
+        <Menu.Trigger
+          className="podcast-follow-btn"
+          aria-busy={status === 'loading' || saving}
+          disabled={status === 'loading'}
+        >
+          {action === 'queue_last'
+            ? t('podcastInbox.followingLast')
+            : action === 'queue_next'
+              ? t('podcastInbox.followingNext')
+              : t('podcastInbox.followedStatus')}
+          <Icon name="down" />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner
+            className="menu-positioner"
+            align="start"
+            sideOffset={4}
+            collisionPadding={8}
+          >
+            <Menu.Popup
+              className="row-action-menu podcast-follow-menu"
+              aria-label={t('podcastInbox.followedStatus')}
+            >
+              {action && (
+                <Menu.RadioGroup
+                  aria-label={t('podcastInbox.deliveryLabel')}
+                  value={action}
+                  onValueChange={save}
+                  disabled={saving}
+                >
+                  <div className="podcast-rule-heading">{t('podcastInbox.deliveryLabel')}</div>
+                  {ACTION_KEYS.map((item) => (
+                    <Menu.RadioItem key={item.value} value={item.value} closeOnClick>
+                      {item.value === 'ignore'
+                        ? t('podcastInbox.followOnly')
+                        : t(`podcastInbox.${item.key}`)}
+                      <Menu.RadioItemIndicator aria-hidden="true">✓</Menu.RadioItemIndicator>
+                    </Menu.RadioItem>
+                  ))}
+                </Menu.RadioGroup>
+              )}
+              <Menu.Item nativeButton render={<button type="button" />} onClick={onAutoDownload}>
+                {t('podcasts.autoDownload')}
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
       {status === 'error' && (
-        <p className="podcast-settings-error" role="alert">
-          {t('podcastInbox.saveDeliveryFailed')}
+        <p className="podcast-settings-error podcast-rule-error" role="alert">
+          {action ? t('podcastInbox.saveDeliveryFailed') : t('podcastInbox.readDeliveryFailed')}
           <button
             type="button"
             disabled={saving}
@@ -127,7 +174,7 @@ export function PodcastDeliverySelect({ showId }: { showId: string }) {
           </button>
         </p>
       )}
-    </div>
+    </>
   );
 }
 

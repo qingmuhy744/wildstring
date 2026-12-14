@@ -195,7 +195,9 @@ test('预览不落库，确认后带 itunes_id 添加并打开节目', async ({ 
   await preview.getByRole('button', { name: '添加并关注' }).click();
   await expect(panel).toHaveCount(0);
   expect(created).toEqual({ feed_url: fireside.feed_url, itunes_id: '1183662640' });
-  await expect(page.locator('.podcast-meta-card h3')).toHaveText('午后广播测试');
+  await expect(page.locator('.podcast-meta-card').getByRole('heading', { level: 1 })).toHaveText(
+    '午后广播测试',
+  );
 });
 
 test('粘贴 RSS 地址时直接预览，不调用目录搜索', async ({ page }) => {

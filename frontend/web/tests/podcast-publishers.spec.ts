@@ -29,7 +29,9 @@ async function open(page: Page, id: string, title: string) {
   const response = await loaded;
   expect(response.ok()).toBe(true);
   await response.finished();
-  await expect(page.locator('.podcast-meta-card h3')).toHaveText(title);
+  await expect(page.locator('.podcast-meta-card').getByRole('heading', { level: 1 })).toHaveText(
+    title,
+  );
   await expect(page.locator('.podcasts-loading')).toHaveCount(0);
 }
 

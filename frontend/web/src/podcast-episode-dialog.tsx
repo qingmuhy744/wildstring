@@ -118,10 +118,10 @@ export function PodcastEpisodeDialog({
               ? t('podcastEpisodeDialog.downloadExtension', { extension: extension.toUpperCase() })
               : t('podcastEpisodeDialog.downloadAudio')}
           </a>
-          <span>{t('podcastEpisodeDialog.saveToDevice')}</span>
           {onToggleFavorite && (
             <button
               type="button"
+              aria-pressed={isFavorited}
               className={`episode-favorite-btn${isFavorited ? ' active' : ''}`}
               onClick={onToggleFavorite}
               title={
