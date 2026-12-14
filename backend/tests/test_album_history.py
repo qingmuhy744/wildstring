@@ -107,7 +107,8 @@ def test_cover_history_rename_preview_missing_file_and_split(settings, authentic
         with patch.object(
             CoverStore, "preserve", autospec=True, side_effect=CoverStore.preserve
         ) as keep:
-            assert api.delete(path + "/cover", headers=HEADERS).is_success
+            deleted = api.delete(path + "/cover", headers=HEADERS)
+            assert deleted.is_success, deleted.text
             assert keep.call_count == 1
         removed = group()
         assert not removed["has_custom_cover"]
@@ -174,12 +175,14 @@ def test_artwork_shared_between_libraries_until_last_history_is_gone(
         # Exported uploads can be discarded only once there are no versions or drafts.
         export_music(database, settings.library_dir, first)
         assert blob.exists()
-        assert upload(api, ids[second]) == shared
+        duplicate = upload(api, ids[second])
+        assert duplicate == shared
         os.utime(blob, (1, 1))
         unique = upload(api, ids[first], "green")
         old = settings.data_dir / "artwork" / unique
         os.utime(old, (1, 1))
-        assert api.delete(f"/api/v1/manage/albums/{ids[second]}/cover", headers=HEADERS).is_success
+        deleted = api.delete(f"/api/v1/manage/albums/{ids[second]}/cover", headers=HEADERS)
+        assert deleted.is_success, deleted.text
         with database.connect() as db:
             removed = [r[0] for r in db.execute("SELECT id FROM edit_history")]
             assert referenced_artwork(db) == {shared, unique}
@@ -187,7 +190,8 @@ def test_artwork_shared_between_libraries_until_last_history_is_gone(
         deleted = api.delete(f"/api/v1/libraries/{first}", headers=HEADERS)
         assert deleted.status_code == 204, deleted.text
         assert blob.exists() and not old.exists()
-        assert api.delete(f"/api/v1/libraries/{second}", headers=HEADERS).status_code == 204
+        deleted = api.delete(f"/api/v1/libraries/{second}", headers=HEADERS)
+        assert deleted.status_code == 204, deleted.text
         assert not blob.exists()
 
 

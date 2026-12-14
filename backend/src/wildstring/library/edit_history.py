@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -253,81 +252,3 @@ def get_history_entry(
     if row is None:
         raise HTTPException(404, "history_entry_not_found")
     return _format_entry(row, include_snapshots=True)
-
-
-def restore_track_history(
-    repository,
-    *,
-    track_id: str,
-    entry_id: str,
-    target: Literal["before", "after"],
-    version: int,
-    file_version: str | None,
-    user: dict,
-) -> dict:
-    """Restore track metadata or lyrics from a history snapshot as a new edit."""
-    from wildstring.library.edits import MetadataEditor, MetadataUpdate, Overrides
-    from wildstring.library.lyric_edits import LyricsEditor
-    from wildstring.library.sidecar import refresh_music_track
-    from wildstring.permissions import require_scope
-
-    library_id = repository.library_id()
-    entry = get_history_entry(
-        repository.database,
-        library_id,
-        object_kinds=TRACK_OBJECT_KINDS,
-        object_id=track_id,
-        entry_id=entry_id,
-    )
-    snapshot = entry["before_snapshot"] if target == "before" else entry["after_snapshot"]
-    if entry["object_kind"] == "track_metadata":
-        require_scope(user, "metadata:write")
-        overrides = Overrides.model_validate(snapshot.get("overrides", {}))
-        record = MetadataEditor(repository).save(
-            track_id,
-            MetadataUpdate(version=version, overrides=overrides),
-            user_id=user["id"],
-            source="restore",
-            source_ref=entry_id,
-        )
-        refresh_music_track(repository, track_id)
-        return {
-            "restored": True,
-            "object_kind": "track_metadata",
-            "track_id": track_id,
-            "record": record,
-        }
-
-    require_scope(user, "lyrics:write")
-    if file_version is None:
-        raise HTTPException(422, "invalid_file_version")
-
-    lyrics_editor = LyricsEditor(repository)
-    with repository.database.connect(write=True) as connection:
-        connection.execute("BEGIN IMMEDIATE")
-        _, signature = lyrics_editor.observed(track_id)
-        row = connection.execute(
-            "SELECT version, text, selected_candidate, portable_bundle FROM track_lyrics WHERE track_id=?",
-            (track_id,),
-        ).fetchone()
-        current_ver = row["version"] if row else 1
-        if signature != file_version or current_ver != version:
-            raise HTTPException(409, "lyrics_version_conflict")
-        write_lyrics(
-            connection,
-            library_id=library_id,
-            track_id=track_id,
-            user_id=user["id"],
-            source="restore",
-            source_ref=entry_id,
-            previous=row,
-            version=version + 1,
-            **snapshot,
-        )
-    refresh_music_track(repository, track_id)
-    return {
-        "restored": True,
-        "object_kind": "track_lyrics",
-        "track_id": track_id,
-        "record": lyrics_editor.read(track_id),
-    }
