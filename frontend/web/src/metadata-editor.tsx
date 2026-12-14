@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, NetworkError, type Track } from './api';
 import { OnlineMetadataMatcher } from './online-metadata-matcher';
 import { TrackFileInfoDialog } from './track-file-info-dialog';
+import { EditHistory } from './edit-history';
 import { LyricsEditor } from './lyrics-editor';
 import { splitMultiValue } from './metadata-parser';
 import type { Player } from './player';
@@ -109,7 +110,8 @@ export function MetadataEditor({
   const getLabel = (key: keyof MetadataFields) => t(labelKeys[key]);
   const dialog = useRef<HTMLDialogElement>(null);
   const scrollBody = useRef<HTMLDivElement>(null);
-  const [tab, setTab] = useState<'metadata' | 'lyrics' | 'online'>('metadata');
+  const [tab, setTab] = useState<'metadata' | 'lyrics' | 'history'>('metadata');
+  const [lyricsRevision, setLyricsRevision] = useState(0);
   const request = useRef<AbortController | null>(null);
   const [record, setRecord] = useState<MetadataRecord | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -391,13 +393,13 @@ export function MetadataEditor({
       load();
   }
   const next = record ? { ...record.observed, ...overrides } : null;
+  const metadataChanged =
+    record &&
+    (fields.some((key) => values[key] !== display(record.effective[key])) ||
+      overridden.length !== Object.keys(record.overrides).length ||
+      overridden.some((key) => !Object.hasOwn(record.overrides, key)));
   function closeEditor() {
     if (busy || lyricsState.busy) return;
-    const metadataChanged =
-      record &&
-      (fields.some((key) => values[key] !== display(record.effective[key])) ||
-        overridden.length !== Object.keys(record.overrides).length ||
-        overridden.some((key) => !Object.hasOwn(record.overrides, key)));
     if (
       (!metadataChanged && !lyricsState.dirty) ||
       window.confirm(t('common.discardUnsavedChanges'))
@@ -430,7 +432,7 @@ export function MetadataEditor({
       <div className="scroll-dialog-body" ref={scrollBody}>
         <nav className="management-tabs" aria-label={t('metadataEditor.tabsAria')}>
           <button
-            disabled={lyricsState.busy}
+            disabled={formBusy || lyricsState.busy}
             aria-pressed={tab === 'metadata'}
             onClick={() => setTab('metadata')}
           >
@@ -443,7 +445,40 @@ export function MetadataEditor({
           >
             {t('metadataEditor.tabLyrics')}
           </button>
+          <button
+            disabled={formBusy || lyricsState.busy || !record}
+            aria-pressed={tab === 'history'}
+            onClick={() => setTab('history')}
+          >
+            {t('editHistory.title')}
+          </button>
         </nav>
+        {tab === 'history' && record && (
+          <EditHistory
+            track={record}
+            label={(key) => getLabel(key as keyof MetadataFields)}
+            dirty={!!metadataChanged || !!recovery || lyricsState.dirty}
+            busy={busy}
+            setBusy={setBusy}
+            onReload={() => {
+              setTab('metadata');
+              setLyricsRevision((revision) => revision + 1);
+              load();
+            }}
+            onRestored={async (kind) => {
+              if (kind === 'track_lyrics') {
+                window.dispatchEvent(
+                  new CustomEvent('wildstring:lyrics-updated', { detail: track.id }),
+                );
+                setLyricsRevision((revision) => revision + 1);
+                setTab('lyrics');
+              } else {
+                await onSaved(track.id);
+                onClose();
+              }
+            }}
+          />
+        )}
         <div
           hidden={tab !== 'metadata' || (!!latest && preview)}
           inert={formBusy || recovery?.kind === 'unchecked'}
@@ -697,7 +732,7 @@ export function MetadataEditor({
           )}
         </div>
         <LyricsEditor
-          key={track.id}
+          key={`${track.id}:${lyricsRevision}`}
           track={track}
           player={player}
           active={tab === 'lyrics'}

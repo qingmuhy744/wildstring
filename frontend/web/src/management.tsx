@@ -119,6 +119,92 @@ function bytes(value: number | null) {
   if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
   return `${(value / 1024 ** 3).toFixed(1)} GB`;
 }
+type CleanupReport = {
+  preview: boolean;
+  counts: Record<string, number>;
+  artwork_bytes: number;
+};
+
+function HistoryCleanup() {
+  const { t } = useTranslation();
+  const [report, setReport] = useState<CleanupReport>();
+  const [busy, setBusy] = useState<'preview' | 'cleanup'>();
+  const [error, setError] = useState('');
+  const empty = report && Object.values(report.counts).every((count) => !count);
+
+  async function run(preview: boolean) {
+    if (!preview && !window.confirm(t('historyCleanup.confirm'))) return;
+    setBusy(preview ? 'preview' : 'cleanup');
+    setError('');
+    try {
+      setReport(
+        await api<CleanupReport>('/manage/history/cleanup', {
+          method: 'POST',
+          body: JSON.stringify({ preview }),
+        }),
+      );
+    } catch (reason) {
+      setReport(undefined);
+      setError(reason instanceof Error ? reason.message : t('common.actionError'));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return (
+    <section className="management-card history-cleanup" aria-label={t('historyCleanup.title')}>
+      <h2>{t('historyCleanup.title')}</h2>
+      <p className="muted">{t('historyCleanup.note')}</p>
+      {report && !busy && (
+        <>
+          <p role="status">
+            {t(
+              !report.preview
+                ? 'historyCleanup.done'
+                : empty
+                  ? 'historyCleanup.empty'
+                  : 'historyCleanup.previewed',
+            )}
+          </p>
+          {!empty && (
+            <dl>
+              {Object.entries(report.counts).map(([category, count]) => (
+                <div key={category}>
+                  <dt>{t(`historyCleanup.items.${category}`)}</dt>
+                  <dd>
+                    {count.toLocaleString()}
+                    {category === 'artwork' && ` · ${bytes(report.artwork_bytes)}`}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
+      )}
+      {busy && (
+        <p role="status">
+          {t(busy === 'preview' ? 'historyCleanup.previewing' : 'historyCleanup.cleaning')}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="history-cleanup-actions">
+        <button disabled={!!busy} onClick={() => void run(true)}>
+          {t('historyCleanup.preview')}
+        </button>
+        {report?.preview && !empty && (
+          <button className="danger-text" disabled={!!busy} onClick={() => void run(false)}>
+            {t('historyCleanup.execute')}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function timestamp(value: string | null) {
   return value ? new Date(value).toLocaleString() : '—';
 }
@@ -988,6 +1074,7 @@ export function Management({
                         {t('management.deployNotePeriod')}
                       </p>
                     </section>
+                    <HistoryCleanup />
                   </>
                 )}
               </>
