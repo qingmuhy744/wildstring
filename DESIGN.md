@@ -1,8 +1,8 @@
-# DESIGN.md — WildString (野弦)
+# DESIGN.md — WildString (撒野)
 
 ## 1. Product Overview & Brand Identity
 
-- **Product Name**: WildString (野弦)
+- **Product Name**: WildString (撒野)
 - **Tagline**: 个人声音档案 (Personal Sound Archive)
 - **Category**: AI-native, self-hosted music & podcast player across Web and Android (native macOS and iOS clients are temporarily archived).
 - **Core Value**: A calm, personal, archival listening space for a user's own music collection and subscribed podcasts, paired with a grounded AI music assistant for natural-language track discovery, playlist curation, and metadata organization.
@@ -108,7 +108,7 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 ### Font Stacks
 - **Editorial Display (`--font-display`)**:
   `"Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "Iowan Old Style", "Newsreader", Georgia, serif`
-  - Used for: Brand title (`野弦`), page headers (`24px–28px`, medium weight), daily recommendation hero title (`今天，听点喜欢的`), fullscreen song/podcast titles, and podcast broadsheet articles.
+  - Used for: Brand title (`撒野`), page headers (`24px–28px`, medium weight), daily recommendation hero title (`今天，听点喜欢的`), fullscreen song/podcast titles, and podcast broadsheet articles.
 - **UI & Catalog Sans (`--font-sans`)**:
   `-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Inter", system-ui, sans-serif`
   - Used for: Navigation, track lists, buttons, chips, form controls, and settings.
@@ -131,7 +131,7 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 ### 5.1 Desktop & Web Shell (Three-Zone + Bottom Bar)
 - **Window Minimum**: `1100px × 720px`
 - **Left Sidebar (`228px–240px` fixed)**:
-  - Top brand header (`waveform` badge + `野弦` serif title + `个人声音档案` subtitle).
+  - Top brand header (`waveform` badge + `撒野` serif title + `个人声音档案` subtitle).
   - Grouped navigation:
     - Primary: `首页`, `搜索`
     - `曲库`: `全部歌曲`, `专辑`, `艺人`, `歌单`, `我喜欢` (with count badge)
@@ -143,7 +143,7 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 - **Right Inspector & Queue Overlay**:
   - **Right Inspector Drawer (`336px` collapsible)**: Displays synchronized **Lyrics (`歌词`)** alongside the current catalog page without leaving it.
   - **Playback Queue (`播放队列`)**: Opens from the bottom transport bar as a dismissible overlay without shifting or resizing the catalog page behind it (on Web, a fixed right overlay panel over a dismissible scrim).
-- **Bottom Transport Bar (`84px` height, `background: var(--surface)`, `1px` top border)**:
+- **Bottom Transport Bar (`112px` height, `background: var(--surface)`, `1px` top border)**:
   - **Left (`26%`, max `330px`)**: `48×48` rounded artwork (`6px` radius), track/episode title, clickable artist/show subtitle, favorite heart icon.
   - **Center (`max-width: 560px`)**:
     - Music mode: `Shuffle`, `Previous`, `Play/Pause` (`38×38` `--accent` circle), `Next`, `Repeat`.
@@ -299,7 +299,7 @@ Acceptance for any change to a transition: record the animated edges per frame a
 - Cassette is one of the music player styles alongside Cover and Vinyl; Vinyl stays the default, and an explicit style choice is preserved. The switch lives in the player `⋯` menu and the appearance settings.
 - The body is drawn at a `1 : 0.62` width-to-height ratio with corner radii of `6%` width and `10%` height. The shell runs `#6F7860` → `#39422E` → `#192015`, carries at most `12%` warm-white sheen from the upper left, a `1.2dp` bevel (lit top-left, dark bottom-right) and a contact shadow to the lower right, matching the vinyl light direction.
 - The window sits at `14.2%` of the width and `46.5%` of the height, spans `71.6%` × `34.5%`, and is seated in a `16dp` rounded well. Four screws at `1.7%` of the width radius sit in the corners; a trapezoid head plate spans `28%–72%` of the width at `83%` of the height with one slim head opening and two alignment holes.
-- The label paper runs `#ECE2CB` → `#E6D9BE` under a `1.2%`-of-width accent rule. At `≥180dp` show the brand line `野弦 / WILDSTRING`; the title always shows. The second line puts `DISC n · TRACK nn` in Caveat handwriting on the left and the artist, right-aligned, on the right; a missing artist stays blank rather than reading "unknown". Two `1dp` rules at `22%` ink separate the lines. Type scales with the cassette width and clamps: brand `6–9sp`, title `9–17sp`, note `9–15sp`.
+- The label paper runs `#ECE2CB` → `#E6D9BE` under a `1.2%`-of-width accent rule. At `≥180dp` show the brand line `撒野 / WILDSTRING`; the title always shows. The second line puts `DISC n · TRACK nn` in Caveat handwriting on the left and the artist, right-aligned, on the right; a missing artist stays blank rather than reading "unknown". Two `1dp` rules at `22%` ink separate the lines. Type scales with the cassette width and clamps: brand `6–9sp`, title `9–17sp`, note `9–15sp`.
 - Tape packs use radii of `0.30–0.46` of the window height and conserve tape area (square interpolation between the two radii), so the supply pack shrinks as the take-up pack grows. Tape speed is constant, so angular speed is inversely proportional to the radius (reference `0.388` of the window height); angles accumulate instead of sharing one phase, so a changing radius never jumps. The two strands are outer tangents of the packs, offset by half the tape width and joined by a short fading arc where the outer layer peels off.
 - Seeking winds both packs in the seek direction: a `0.9s` extra spin that eases out (at most `1.1×`). Pause and reduced motion stop it.
 - Portrait pins the cassette to the top and crops the square canvas to the `1 : 0.62` body. Below it sits a fixed-height lyric frame; the loading skeleton, synced lyrics and the empty state share that frame so the cassette, title and controls never move when lyrics arrive or a track changes.
