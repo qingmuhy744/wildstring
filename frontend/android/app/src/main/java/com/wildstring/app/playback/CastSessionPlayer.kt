@@ -11,6 +11,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.Util
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.wildstring.app.AppLanguage
+import com.wildstring.app.R
 import com.wildstring.app.cast.CastCoordinator
 import com.wildstring.app.cast.CastUiState
 import com.wildstring.app.cast.ActiveCastTarget
@@ -86,9 +88,11 @@ internal class CastSessionPlayer(
         if (index != null) {
             projected.setCurrentMediaItemIndex(index)
         } else if (remoteId != null && remote.state != "stopped") {
-            val track = castState.remoteTrack?.takeIf { it.id == remoteId } ?: trackById(remoteId)
+            val chapter = remoteId.startsWith("book_ch_")
+            val track = if (chapter) castState.bookTrack?.takeIf { it.id == remoteId }
+                else castState.remoteTrack?.takeIf { it.id == remoteId } ?: trackById(remoteId)
             val metadata = MediaMetadata.Builder()
-                .setTitle(track?.title ?: remoteId)
+                .setTitle(track?.title ?: if (chapter) AppLanguage.string(R.string.books_audiobook) else remoteId)
                 .setArtist(track?.artist)
                 .setAlbumTitle(track?.album)
                 .setDurationMs((remote.durationMs ?: track?.durationMs)?.takeIf { it > 0 })

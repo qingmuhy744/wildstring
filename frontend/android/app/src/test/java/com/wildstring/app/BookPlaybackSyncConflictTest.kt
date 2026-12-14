@@ -686,7 +686,17 @@ class BookPlaybackSyncConflictTest {
                     }
 
                     attach()
-                    withContext(Dispatchers.Main) { vm.selectCastBridge(other).join() }
+                    withContext(Dispatchers.Main) {
+                        val session = CastSessionPlayer(player, CastSessionBinding(), { true }) { null }
+                        session.updateCastState(cast.state.value)
+                        assertEquals(chapterId, session.currentMediaItem?.mediaId)
+                        assertEquals("Chapter", session.mediaMetadata.title)
+                        assertEquals("Book", session.mediaMetadata.albumTitle)
+                        assertEquals("Author", session.mediaMetadata.artist)
+                        session.updateCastState(cast.state.value.copy(activeQueue = null))
+                        assertEquals(AppLanguage.string(R.string.books_audiobook), session.mediaMetadata.title)
+                        vm.selectCastBridge(other).join()
+                    }
                     detached()
                     assertEquals("stop", commands.last().action)
                     assertEquals(other.targetId, cast.state.value.activeTarget?.targetKey)

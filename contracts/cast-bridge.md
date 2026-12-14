@@ -51,6 +51,7 @@
 ### 自然结束与客户端续播
 
 - 有声书与播客均由客户端管理。当前或相邻下一条为 `book_ch_` 时禁止预载和自动切歌。DLNA 在播放到文件章尾前 500 ms 时停止，AirPlay 2 在解码到章尾时结束。自然结束释放租约并回报当前章节的 `state="stopped"`、`stop_reason="ended"` 和章长位置。客户端按[书架规则](bookshelf.md#有声书章节与音轨)保存章内进度、跳过隐藏章，显式发送下一章或下一册的 `play_queue`。
+- Android 系统媒体会话按当前章节 ID 匹配投放队列，用章节名、作者、书名填充标题、艺术家和专辑。缺少匹配章节时显示本地化的「有声书」，内部 ID 仅用于识别条目。
 
 - 当前条目或队列下一条目为 `podcast_ep_` 前缀的单集（含 `Music -> Podcast` 混排边界）时，DLNA 和 AirPlay 2 都不预载或自动切到后继条目。当前条目自然结束后停在当前 `track_id`，以 `stop_reason="ended"` 通知控制端并释放流租约，由控制端读取最新播客书签后显式下发 `play_queue` 等命令。相邻两条均为音乐（`Music -> Music`）时，沿用原有预载和自动切歌行为。
 - 自然结束并停播时，`playback_state_update` 携带 `state="stopped"`、`stop_reason="ended"`，省略 `queue_index`。保留结束位置，已知有效时长时取 `duration_ms`，否则保留实际到达的位置。AirPlay 2 以解码器正常到达音源末尾 EOF 或指定章尾为准；发生不可恢复的解码或 I/O 异常时按 `state="error"` 上报，不补齐完整时长且省略 `stop_reason`。DLNA 识别接近末尾后循环回零，或从播放转为 STOPPED／NO_MEDIA_PRESENT 且最近有效位置已到已知时长的最后 4 秒；观测到明显回拖时重置结尾水位，不沿用历史最大位置误判自然结束。中途停止、无法确认结束或手动 Stop 时省略 `stop_reason`。
