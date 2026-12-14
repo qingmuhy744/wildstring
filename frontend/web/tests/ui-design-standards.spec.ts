@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { captureExperience, login, podcastCatalog } from './helpers';
+import { captureExperience, expectContrast, login, podcastCatalog } from './helpers';
 
 test('登录卡片直接进入表单并保留品牌区', async ({ page }) => {
   await page.goto('/');
@@ -121,62 +121,6 @@ async function expectEmptyPlayerControls(page: Page, isMobile: boolean, info: Te
   if (!isMobile) await page.mouse.move(1, 1);
 }
 
-async function expectContrast(label: Locator) {
-  await expect(label).toBeVisible();
-  const ratio = await label.evaluate(async (element) => {
-    function rgba(color: string) {
-      const channels = color.match(/-?[\d.]+/g)!.map(Number);
-      const scale = color.startsWith('color(srgb') ? 255 : 1;
-      return [...channels.slice(0, 3).map((value) => value * scale), channels[3] ?? 1];
-    }
-    function over(color: number[], background: number[]) {
-      return color.slice(0, 3).map((value, index) => {
-        return value * color[3] + background[index] * (1 - color[3]);
-      });
-    }
-    function luminance(rgb: number[]) {
-      const linear = rgb.map((channel) => {
-        const value = channel / 255;
-        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      });
-      return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
-    }
-
-    const surfaces: Element[] = [];
-    for (let surface: Element | null = element; surface; surface = surface.parentElement) {
-      surfaces.push(surface);
-    }
-    await Promise.allSettled(
-      surfaces.flatMap((surface) =>
-        surface
-          .getAnimations()
-          .filter(
-            (animation) =>
-              animation instanceof CSSTransition &&
-              ['color', 'background-color'].includes(animation.transitionProperty),
-          )
-          .map((animation) => animation.finished),
-      ),
-    );
-
-    // These checks use flat backgrounds, composited from the nearest opaque surface.
-    const layers: number[][] = [];
-    for (const surface of surfaces) {
-      const style = getComputedStyle(surface);
-      if (style.backgroundImage !== 'none') throw new Error('Expected a flat background');
-      const color = rgba(style.backgroundColor);
-      layers.unshift(color);
-      if (color[3] === 1) break;
-    }
-    if (layers[0][3] !== 1) throw new Error('Expected an opaque background behind the label');
-    const background = layers.reduce((behind, color) => over(color, behind));
-    const ink = luminance(over(rgba(getComputedStyle(element).color), background));
-    const surface = luminance(background);
-    return (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05);
-  });
-  expect(ratio, `contrast for ${await label.innerText()}`).toBeGreaterThanOrEqual(4.5);
-}
-
 test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({ page, isMobile }, info) => {
   if (isMobile) await page.setViewportSize({ width: 390, height: 900 });
   await login(page);
@@ -197,6 +141,18 @@ test('曲库和播放栏显示可辨认的功能文字与当前曲目', async ({
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectBottomPlayButton(page, isMobile);
+    await expect(player).toHaveCSS('background-color', await tokenColor(player, '--surface'));
+    await expect(player).toHaveCSS('border-top-color', await tokenColor(player, '--border'));
+    expect(await player.evaluate((bar) => bar.getBoundingClientRect().right)).toBe(
+      await page.evaluate(() => document.documentElement.clientWidth),
+    );
+    const centers = await player.locator('.transport-buttons svg').evaluateAll((icons) =>
+      icons.map((icon) => {
+        const box = icon.getBoundingClientRect();
+        return box.y + box.height / 2;
+      }),
+    );
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
     await expectReadableText(table.getByRole('columnheader', { name: '歌曲 / 艺人' }), 11);
     await expectReadableText(player.locator('.timeline time').first(), 11);
     await expectReadableText(player.getByRole('button', { name: '播放队列' }).locator('small'), 11);
@@ -284,7 +240,12 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectContrast(page.locator('.podcast-meta-author'));
-    await expectContrast(page.locator('.unplayed-tag'));
+    const sort = page.locator('.podcast-sort-control');
+    const before = await sort.boundingBox();
+    await page.locator('.podcast-search-input').focus();
+    await expect(page.locator('.podcast-search-input')).toHaveCSS('transition-duration', '0s');
+    expect(await sort.boundingBox()).toEqual(before);
+    await expectContrast(page.locator('.podcast-available'));
     await expectContrast(page.locator('.ep-download-badge').first());
     await expectContrast(page.getByRole('button', { name: '全部', exact: true }));
     await page.screenshot({
@@ -309,6 +270,9 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
     await setTheme(page, theme);
     await expectReadableText(page.getByText('已暂停', { exact: true }), 12);
     await expectReadableText(page.locator('.retro-time small'), 11);
+    await expectReadableText(page.locator('.retro-tuner-label').getByText('MHz'), 11);
+    const radioPlay = page.locator('.fullscreen-controls .play-button');
+    await expect(radioPlay).toHaveCSS('background-color', await tokenColor(radioPlay, '--accent'));
     await expectReadableText(page.locator('.retro-volume .retro-caption').last(), 11);
     await expectReadableText(page.getByText('跳过已听完', { exact: true }), 12);
     await expectReadableText(page.locator('.newspaper-edition span').last(), 12);

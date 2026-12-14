@@ -16,7 +16,7 @@ import { renderPodcastDescription } from './podcast-description';
 function date(value?: string | null) {
   const parsed = Date.parse(value || '');
   return Number.isFinite(parsed)
-    ? new Intl.DateTimeFormat(i18n.language === 'zh' ? 'zh-CN' : 'en-US', {
+    ? new Intl.DateTimeFormat(i18n.language, {
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
@@ -456,7 +456,6 @@ function Upcoming({ player }: { player: Player }) {
         {preview.length > 0 && (
           <section aria-label={t('podcastStage.autoContinuationSectionAria')}>
             <h3>{t('podcastStage.autoContinuationHeading')}</h3>
-            {!queued.length && <p>{t('podcastStage.willPlayNext')}</p>}
             <ol>
               {preview.map((track, i) => (
                 <li key={`${track.id}-${i}`}>
@@ -479,7 +478,6 @@ function Upcoming({ player }: { player: Player }) {
                   >
                     <strong>{track.title}</strong>
                     <span>
-                      {t('podcastStage.autoContinuationTrackPrefix')}
                       {time(track.duration_ms / 1000)}
                       {track.podcast_position_seconds
                         ? t('podcastStage.listenedProgress', {

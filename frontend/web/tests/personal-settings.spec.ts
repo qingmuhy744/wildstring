@@ -60,7 +60,8 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
     });
     await podcastCatalog(page);
     await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-    await page.getByRole('button', { name: '自动下载', exact: true }).click();
+    await page.getByRole('button', { name: /^已关注/ }).click();
+    await page.getByRole('menuitem', { name: '自动下载', exact: true }).click();
     let dialog = page.getByRole('dialog', { name: '自动下载设置', exact: true });
     await dialog.getByRole('radio', { name: '最新 5 集', exact: true }).check();
     await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
@@ -80,8 +81,12 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
     await section(other, '播客');
     await expect(other.getByRole('button', { name: '本服节目', exact: true })).toHaveCount(0);
     await other.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-    await expect(other.getByRole('button', { name: '服务器下载设置' })).toHaveCount(0);
-    await other.getByRole('button', { name: '自动下载', exact: true }).click();
+    await other.getByRole('button', { name: '午后广播测试的更多操作', exact: true }).click();
+    await expect(other.getByRole('menuitem', { name: '取消关注' })).toBeVisible();
+    await expect(other.getByRole('menuitem', { name: '存储与下载设置…' })).toHaveCount(0);
+    await other.keyboard.press('Escape');
+    await other.getByRole('button', { name: /^已关注/ }).click();
+    await other.getByRole('menuitem', { name: '自动下载', exact: true }).click();
     dialog = other.getByRole('dialog', { name: '自动下载设置', exact: true });
     await expect(dialog.getByRole('radio', { name: '关闭自动下载', exact: true })).toBeChecked();
     await dialog.getByRole('radio', { name: '最新 3 集', exact: true }).check();
@@ -98,7 +103,8 @@ test('两个账号分别设置同一节目的自动下载，普通用户只有�
     expect(
       await (await other.request.get('/api/v1/podcasts/radio-test/download-settings')).json(),
     ).toMatchObject({ download_policy: 'latest_3', retention_policy: 'delete_after_played' });
-    await other.getByRole('button', { name: '自动下载', exact: true }).click();
+    await other.getByRole('button', { name: /^已关注/ }).click();
+    await other.getByRole('menuitem', { name: '自动下载', exact: true }).click();
     await expect(dialog.getByRole('radio', { name: '最新 3 集', exact: true })).toBeChecked();
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
     await other.getByRole('button', { name: /^我的下载/ }).click();

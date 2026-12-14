@@ -251,6 +251,10 @@ export async function captureExperience(page: Page, name: string, widths = [1360
             .click();
         }
       }
+      if (name.startsWith('cast-nodes-'))
+        await page
+          .getByTestId('cast-nodes-settings')
+          .evaluate((el) => el.scrollIntoView({ block: 'center' }));
       if (name === 'draft-revert')
         await page
           .locator('.workspace-confirm')
@@ -268,4 +272,60 @@ export async function captureExperience(page: Page, name: string, widths = [1360
   }
   await page.setViewportSize(initial);
   await page.emulateMedia({ colorScheme: null });
+}
+
+export async function expectContrast(label: Locator) {
+  await expect(label).toBeVisible();
+  const ratio = await label.evaluate(async (element) => {
+    function rgba(color: string) {
+      const channels = color.match(/-?[\d.]+/g)!.map(Number);
+      const scale = color.startsWith('color(srgb') ? 255 : 1;
+      return [...channels.slice(0, 3).map((value) => value * scale), channels[3] ?? 1];
+    }
+    function over(color: number[], background: number[]) {
+      return color.slice(0, 3).map((value, index) => {
+        return value * color[3] + background[index] * (1 - color[3]);
+      });
+    }
+    function luminance(rgb: number[]) {
+      const linear = rgb.map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+    }
+
+    const surfaces: Element[] = [];
+    for (let surface: Element | null = element; surface; surface = surface.parentElement) {
+      surfaces.push(surface);
+    }
+    await Promise.allSettled(
+      surfaces.flatMap((surface) =>
+        surface
+          .getAnimations()
+          .filter(
+            (animation) =>
+              animation instanceof CSSTransition &&
+              ['color', 'background-color'].includes(animation.transitionProperty),
+          )
+          .map((animation) => animation.finished),
+      ),
+    );
+
+    // These checks use flat backgrounds, composited from the nearest opaque surface.
+    const layers: number[][] = [];
+    for (const surface of surfaces) {
+      const style = getComputedStyle(surface);
+      if (style.backgroundImage !== 'none') throw new Error('Expected a flat background');
+      const color = rgba(style.backgroundColor);
+      layers.unshift(color);
+      if (color[3] === 1) break;
+    }
+    if (layers[0][3] !== 1) throw new Error('Expected an opaque background behind the label');
+    const background = layers.reduce((behind, color) => over(color, behind));
+    const ink = luminance(over(rgba(getComputedStyle(element).color), background));
+    const surface = luminance(background);
+    return (Math.max(ink, surface) + 0.05) / (Math.min(ink, surface) + 0.05);
+  });
+  expect(ratio, `contrast for ${await label.innerText()}`).toBeGreaterThanOrEqual(4.5);
 }

@@ -233,7 +233,8 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     await page.keyboard.press('Escape');
   }
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-  await page.getByRole('button', { name: '存储与下载设置…', exact: true }).click();
+  await page.getByRole('button', { name: '午后广播测试的更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '存储与下载设置…', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '下载与存储', exact: true });
   await expect(dialog.getByText('已下载单集', { exact: true })).toBeVisible();
   for (const theme of ['light', 'dark']) {
@@ -269,7 +270,8 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     retry_backoff_base: 10,
   });
   await expect(dialog).toHaveCount(0);
-  await page.getByRole('button', { name: '存储与下载设置…', exact: true }).click();
+  await page.getByRole('button', { name: '午后广播测试的更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '存储与下载设置…', exact: true }).click();
   await expect(dialog.getByRole('radio')).toHaveCount(0);
   await dialog.getByText('下载速度与重试', { exact: true }).click();
   await expect(dialog.getByRole('checkbox', { name: /平缓下载/ })).toBeChecked();
@@ -592,7 +594,7 @@ test('昼夜主题、真实调谐和音量、时间码跳转、断点进度与�
     );
     for (const [index, label] of labels.entries()) {
       expect(Math.abs(label.y - labels[0].y)).toBeLessThan(0.5);
-      if (index) expect(label.x).toBeGreaterThanOrEqual(labels[index - 1].right);
+      if (index) expect(label.x - labels[index - 1].right).toBeGreaterThanOrEqual(3);
     }
   };
   for (const theme of ['light', 'dark']) {
@@ -1233,7 +1235,9 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏播�
   await page.reload();
   await podcastCatalog(page);
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-  await expect(page.locator('.podcast-meta-card').getByLabel('新集自动待播')).toBeVisible();
+  await page.getByRole('button', { name: /^已关注/ }).click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /全部单集/ }).click();
 
   const row = (number: number) =>
@@ -1376,13 +1380,12 @@ test('待播仅把移动的单集转为手动，单节目分发保存失败恢�
   await captureThemes(page, dialog, info, 'audit-inbox');
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-  const showRule = page
-    .locator('.podcast-meta-card')
-    .getByRole('combobox', { name: '新集自动待播' });
-  await expect(showRule).toHaveValue('queue_last');
-  await showRule.selectOption('ignore');
+  const showRule = page.getByRole('button', { name: '已关注 · 队尾' });
+  await showRule.click();
+  await expect(page.getByRole('menuitemradio', { name: '自动加到队尾' })).toBeChecked();
+  await page.getByRole('menuitemradio', { name: '仅关注' }).click();
   await expect(page.locator('.podcast-meta-card').getByRole('alert')).toBeVisible();
-  await expect(showRule).toHaveValue('queue_last');
+  await expect(showRule).toBeVisible();
 });
 
 test('共享音频翻页请求期间锁住按钮，失败后保留原页并允许重试', async ({ page, isMobile }, info) => {

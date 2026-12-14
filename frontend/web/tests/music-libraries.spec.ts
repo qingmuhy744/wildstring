@@ -619,7 +619,13 @@ test('管理员可切换普通用户添加 RSS，普通用户只添加并关注'
   const search = page.getByRole('region', { name: '搜索或添加节目', exact: true });
   await search.getByLabel('节目名称或 RSS 地址', { exact: true }).fill(detail.podcast.feed_url);
   await search.getByRole('button', { name: '添加并关注', exact: true }).click();
-  await expect(page.getByRole('button', { name: '取消关注', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^已关注/ })).toBeVisible();
+  await page
+    .getByRole('button', { name: `${detail.podcast.title}的更多操作`, exact: true })
+    .click();
+  await expect(page.getByRole('menuitem', { name: '取消关注', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '存储与下载设置…' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: '自动下载设置', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '共享音频管理', exact: true })).toHaveCount(0);
   await expect(page.getByRole('search')).toHaveCount(0);

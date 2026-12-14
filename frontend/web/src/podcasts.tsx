@@ -10,7 +10,7 @@ import { copyTextToClipboard } from './clipboard';
 import { PodcastDownloadDialog } from './podcast-download-settings';
 import { localizeTaskError } from './podcast-downloads';
 import { PodcastCleanupCandidatesDialog, type Cleanup } from './podcast-resources';
-import { PodcastDeliverySelect, PodcastInboxDialog, PodcastQueueDefaults } from './podcast-inbox';
+import { PodcastFollowMenu, PodcastInboxDialog, PodcastQueueDefaults } from './podcast-inbox';
 import { useCanAddPodcast } from './podcast-catalog-settings';
 import { OPML_EXPORT_URL, PodcastOpmlImportDialog } from './podcast-opml';
 import {
@@ -20,7 +20,7 @@ import {
 } from './podcast-search';
 import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
-import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useState, useRef, useMemo } from 'react';
 import { setEpisodeCompleted, type EpisodeProgress } from './podcast-progress';
 import { api, ApiError, localizedErrorCodeMessage, podcastNetwork, type Track } from './api';
 import { Icon } from './icons';
@@ -83,6 +83,7 @@ export interface PodcastEpisode {
   season_number: number | null;
   created_at: string;
   position_seconds: number;
+  last_listened_at?: string | null;
   completed: boolean;
   favorite?: boolean;
   favorited?: boolean;
@@ -229,6 +230,45 @@ interface ContextMenuState {
   podcast: PodcastSummary;
 }
 
+function ShowDescription({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const description = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const node = description.current!;
+    if (expanded) return;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+
+  return (
+    <div className="podcast-meta-summary">
+      <div
+        id="podcast-description"
+        ref={description}
+        className={expanded ? 'podcast-meta-desc' : 'podcast-meta-desc clamped'}
+        inert={clipped && !expanded}
+      >
+        {renderPodcastDescription(text)}
+      </div>
+      {clipped && (
+        <button
+          type="button"
+          aria-controls="podcast-description"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? t('podcasts.collapseDescription') : t('podcasts.expandDescription')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export const PodcastsPage: React.FC<PodcastsProps> = ({
   userId,
   canEditPublishers = false,
@@ -246,7 +286,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   onRemoveQueuedEpisode,
 }) => {
   const queuedSet = useMemo(() => new Set(queuedEpisodeIds), [queuedEpisodeIds]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const formatEpisodeDate = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(i18n.language, { dateStyle: 'long' });
+    return (value: string) => {
+      const time = safeParseDate(value);
+      return time ? formatter.format(time) : '';
+    };
+  }, [i18n.language]);
   const [podcasts, setPodcasts] = useState<PodcastSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPodcast, setSelectedPodcast] = useState<PodcastSummary | null>(null);
@@ -328,6 +375,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             ? {
                 ...episode,
                 position_seconds: progress.position_seconds,
+                last_listened_at: progress.updated_at,
                 completed: progress.completed,
               }
             : episode,
@@ -430,6 +478,21 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   };
   const currentSortOrderLabel = sortOrderLabels[sortField][sortOrder];
   const nextSortOrderLabel = sortOrderLabels[sortField][sortOrder === 'desc' ? 'asc' : 'desc'];
+
+  const nextEpisode = useMemo(() => {
+    const episodes = selectedDetail?.episodes ?? [];
+    // The detail API returns newest first, independent of the local list sort and filters.
+    let resume: PodcastEpisode | undefined;
+    for (const episode of episodes) {
+      if (episode.completed || !episode.position_seconds) continue;
+      if (
+        !resume ||
+        safeParseDate(episode.last_listened_at) > safeParseDate(resume.last_listened_at)
+      )
+        resume = episode;
+    }
+    return resume ?? episodes.find((episode) => !episode.completed) ?? episodes[0];
+  }, [selectedDetail?.episodes]);
 
   const displayedEpisodes = useMemo(() => {
     if (!selectedDetail?.episodes) return [];
@@ -621,6 +684,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         item.id === podcast.id ? { ...item, followed: result.followed } : item;
       setPodcasts((items) => items.map(update));
       setSelectedPodcast((item) => item && update(item));
+      setSelectedDetail((item) => item && { ...item, podcast: update(item.podcast) });
       setPublisherView((value) => value && { ...value, podcasts: value.podcasts.map(update) });
       invalidatePodcastDiscoverCache();
       showNotice(result.followed ? t('podcasts.followed') : t('podcasts.unfollowed'));
@@ -687,6 +751,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       });
       if (inDetail && seq === detailRequestSeqRef.current) {
         setSelectedDetail(detail);
+        setSelectedPodcast(detail.podcast);
         setDetailError(null);
       }
       showNotice(t('podcasts.refreshDone'));
@@ -1292,97 +1357,118 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         />
       ) : selectedPodcast ? (
         <div className="podcast-detail-view">
-          <div className="podcast-meta-card">
-            <div className="podcast-meta-cover">
+          <header className="podcast-meta-card">
+            <div className="podcast-meta-cover" aria-hidden="true">
               {selectedPodcast.cover_url ? (
-                <img src={selectedPodcast.cover_url} alt={selectedPodcast.title} />
+                <img src={selectedPodcast.cover_url} alt="" />
               ) : (
-                <div className="podcast-cover-placeholder">
-                  <Icon name="podcast" />
-                </div>
+                <Icon name="podcast" />
               )}
             </div>
             <div className="podcast-meta-info">
-              <div className="podcast-meta-top">
-                <div className="podcast-meta-heading">
-                  <h3>{selectedPodcast.title}</h3>
-                  <div className="podcast-meta-subline">
-                    <p className="podcast-meta-author">
-                      {selectedPodcast.author || t('podcasts.unknownAuthor')}
-                    </p>
-                    <PublisherAffiliation
-                      podcast={selectedPodcast}
-                      canEdit={canEditPublishers}
-                      onOpen={(publisher) => void openPublisher(publisher)}
-                      onSaved={publisherSaved}
-                    />
-                  </div>
-                </div>
-                <div className="podcast-meta-actions">
-                  {selectedPodcast.followed && (
-                    <button
-                      type="button"
-                      className="podcast-refresh-btn"
-                      onClick={() => setPersonalDownload(selectedPodcast)}
-                    >
-                      {t('podcasts.autoDownload')}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="podcast-refresh-btn"
-                    disabled={followBusy === selectedPodcast.id}
-                    onClick={() => void toggleFollow(selectedPodcast)}
-                  >
-                    {selectedPodcast.followed ? t('podcasts.unfollow') : t('podcasts.follow')}
-                  </button>
-                </div>
+              <h1>{selectedPodcast.title}</h1>
+              <div className="podcast-meta-subline">
+                <p className="podcast-meta-author">
+                  {selectedPodcast.author || t('podcasts.unknownAuthor')}
+                </p>
+                <PublisherAffiliation
+                  podcast={selectedPodcast}
+                  canEdit={canEditPublishers}
+                  onOpen={(publisher) => void openPublisher(publisher)}
+                  onSaved={publisherSaved}
+                />
               </div>
-              <div className="podcast-meta-desc">
-                {renderPodcastDescription(selectedPodcast.description) ||
-                  t('podcasts.noDescription')}
-              </div>
-              <div className="podcast-meta-footer">
-                <div className="podcast-meta-stats">
-                  <span>
-                    {t('podcasts.totalEpisodes', { count: selectedPodcast.total_episodes })}
-                  </span>
-                  {selectedPodcast.downloaded_episodes > 0 && (
-                    <span className="ep-download-badge">
-                      {t('podcasts.downloadedEpisodesBadge', {
-                        count: selectedPodcast.downloaded_episodes,
+              <div className="podcast-meta-stats">
+                {t('podcasts.totalEpisodes', { count: selectedPodcast.total_episodes })}
+                {selectedPodcast.unplayed_episodes > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="podcast-available">
+                      {t('podcasts.availableEpisodes', {
+                        count: selectedPodcast.unplayed_episodes,
                       })}
                     </span>
-                  )}
-                  {selectedPodcast.unplayed_episodes > 0 && (
-                    <span className="unplayed-tag">
-                      {t('podcasts.unplayedCount', { count: selectedPodcast.unplayed_episodes })}
-                    </span>
-                  )}
-                </div>
-                {canManageSources && (
-                  <div className="podcast-meta-footer-actions">
-                    <button
-                      type="button"
-                      className="podcast-refresh-btn"
-                      disabled={detailLoading}
-                      onClick={() => handleRefreshPodcast(selectedPodcast.id)}
-                    >
-                      {detailLoading ? t('podcasts.syncing') : t('podcasts.syncNow')}
-                    </button>
-                    <button
-                      type="button"
-                      className="podcast-refresh-btn"
-                      onClick={() => handleOpenSettings(selectedPodcast)}
-                    >
-                      {t('podcasts.storageSettings')}
-                    </button>
-                  </div>
+                  </>
                 )}
               </div>
-              <PodcastDeliverySelect key={selectedPodcast.id} showId={selectedPodcast.id} />
             </div>
-          </div>
+            <RowMenu
+              className="podcast-meta-actions"
+              label={selectedPodcast.title}
+              actions={[
+                {
+                  label: t('podcasts.shareShow'),
+                  icon: 'podcast',
+                  run: async () => {
+                    const url = new URL('/', location.origin);
+                    url.searchParams.set('view', 'podcasts');
+                    url.searchParams.set('show', selectedPodcast.id);
+                    const copied = await copyTextToClipboard(url.href);
+                    showNotice(t(copied ? 'podcasts.showLinkCopied' : 'podcasts.copyLinkFailed'));
+                  },
+                },
+                ...(canManageSources
+                  ? [
+                      {
+                        label: detailLoading ? t('podcasts.syncing') : t('podcasts.syncNow'),
+                        icon: 'refresh' as const,
+                        disabled: detailLoading,
+                        run: () => void handleRefreshPodcast(selectedPodcast.id),
+                      },
+                      {
+                        label: t('podcasts.storageSettings'),
+                        icon: 'settings' as const,
+                        run: () => handleOpenSettings(selectedPodcast),
+                      },
+                    ]
+                  : []),
+                ...(selectedPodcast.followed
+                  ? [
+                      {
+                        label: t('podcasts.unfollow'),
+                        icon: 'remove' as const,
+                        danger: true,
+                        disabled: followBusy === selectedPodcast.id,
+                        run: () => void toggleFollow(selectedPodcast),
+                      },
+                    ]
+                  : []),
+              ]}
+            >
+              {nextEpisode && (
+                <button
+                  type="button"
+                  className="podcast-show-play"
+                  title={nextEpisode.title}
+                  onClick={() => playEpisode(nextEpisode, selectedPodcast)}
+                >
+                  <Icon name="play" />
+                  {!nextEpisode.completed && nextEpisode.position_seconds > 0
+                    ? t('podcasts.continueListening')
+                    : t('podcasts.playLatest')}
+                </button>
+              )}
+              {selectedPodcast.followed ? (
+                <PodcastFollowMenu
+                  key={selectedPodcast.id}
+                  showId={selectedPodcast.id}
+                  onAutoDownload={() => setPersonalDownload(selectedPodcast)}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="podcast-follow-btn"
+                  disabled={followBusy === selectedPodcast.id}
+                  onClick={() => void toggleFollow(selectedPodcast)}
+                >
+                  {t('podcasts.follow')}
+                </button>
+              )}
+            </RowMenu>
+            {selectedPodcast.description && (
+              <ShowDescription key={selectedPodcast.id} text={selectedPodcast.description} />
+            )}
+          </header>
 
           <div className="podcast-episodes-section">
             {detailFailure}
@@ -1617,7 +1703,9 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                         {ep.title}
                       </button>
                       <div className="episode-sub-meta">
-                        {ep.pub_date && <span className="ep-date">{ep.pub_date.slice(0, 16)}</span>}
+                        {ep.pub_date && (
+                          <span className="ep-date">{formatEpisodeDate(ep.pub_date)}</span>
+                        )}
                         {ep.duration_seconds > 0 && (
                           <span className="ep-duration">{formatDuration(ep.duration_seconds)}</span>
                         )}
@@ -2243,13 +2331,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         <PodcastEpisodeDialog
           episode={selectedEpisode}
           podcast={selectedPodcast}
-          date={
-            safeParseDate(selectedEpisode.pub_date)
-              ? new Intl.DateTimeFormat(document.documentElement.lang, {
-                  dateStyle: 'long',
-                }).format(safeParseDate(selectedEpisode.pub_date))
-              : ''
-          }
+          date={formatEpisodeDate(selectedEpisode.pub_date)}
           duration={formatDuration(selectedEpisode.duration_seconds)}
           onClose={() => setSelectedEpisode(null)}
           onPlay={() => {
