@@ -175,4 +175,5 @@ make docker-down
 - 构建代理使用 `.env` 中的 `DOCKER_HTTP_PROXY` 与 `DOCKER_HTTPS_PROXY`，地址必须能从 Docker 构建环境访问，不要使用容器内的 `127.0.0.1` 指向宿主机代理。
 - 播客 RSS、封面和音频默认只连接公网地址。fake-ip DNS 与显式放行开关的边界见 [远程播客访问](../contracts/storage-and-podcast-resources.md#远程播客访问)。
 - SQLite 使用 WAL。备份须使用 SQLite backup API 获取一致快照，不能在运行时只复制主数据库文件而遗漏 WAL。当前 schema 以 `backend/src/wildstring/database.py` 的 `SCHEMA_VERSION` 为准，旧版本不能自动降级打开较新数据库。
+- 过期草案、扫描流水、通知、编辑版本和孤立封面由服务端定期清理。所有者可在管理中心「服务器状态」预览及执行，详见[历史记录与空间清理](../contracts/history-retention.md)。
 - TLS 反向代理须用 `WILDSTRING_TRUSTED_PROXIES` 明确配置可信代理地址或网段，不要额外启用 Uvicorn 的代理头处理。账号、Cookie 与访问策略见 [账号与访问](../contracts/users-and-access.md)。

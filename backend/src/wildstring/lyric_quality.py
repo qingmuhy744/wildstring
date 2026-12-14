@@ -1,5 +1,7 @@
 """Describe actual timing/language coverage, never infer quality from file suffixes."""
 
+from itertools import pairwise
+
 from wildstring.library.online_lyrics import display_lyrics
 
 LABELS = ("无歌词", "静态歌词", "逐行动态", "双语逐行动态", "逐字动态", "双语逐字动态")
@@ -13,7 +15,8 @@ def quality(value):
     words = sum(bool(line.get("words")) for line in lines) / max(1, count)
     translated = sum(bool(line.get("translation")) for line in lines) / max(1, count)
     starts = [line["time_ms"] for line in lines if line.get("time_ms") is not None]
-    synced = value["kind"] == "synced" and timed >= 0.8 and starts == sorted(starts)
+    monotonic = all(a <= b for a, b in pairwise(starts))
+    synced = value["kind"] == "synced" and timed >= 0.8 and monotonic
     word_timed, bilingual = synced and words >= 0.8, synced and translated >= 0.8
     level = (
         (5 if bilingual else 4)
@@ -27,6 +30,8 @@ def quality(value):
         "label": LABELS[level],
         "word_timed": word_timed,
         "bilingual": bilingual,
+        "timeline_monotonic": monotonic if starts else None,
+        "timed_coverage": round(timed, 3),
         "word_coverage": round(words, 3),
         "translation_coverage": round(translated, 3),
         "lines": count,

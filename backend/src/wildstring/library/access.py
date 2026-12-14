@@ -44,6 +44,7 @@ EXEMPT_PREFIXES = (
 )
 EXACT_EXEMPT_PATHS = frozenset(
     {
+        "/api/v1/manage/history/cleanup",
         "/api/v1/manage/providers",
         "/api/v1/manage/providers/network-test",
         "/api/v1/manage/providers/sources",

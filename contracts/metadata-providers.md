@@ -18,6 +18,8 @@
 | PUT /lastfm | `{version, scrobble, now_playing}`，当前用户同步偏好，默认关闭 |
 | DELETE /lastfm | 断开当前账号、删除本地会话凭据、取消待发；不会撤销 Last.fm 上已有记录 |
 
+已结束的查询任务、候选及审阅记录遵循[历史保留规则](history-retention.md#保留规则)。当前版本仍可处理的待决候选与未决草案引用的候选继续保留。
+
 代理模式 `environment` 默认、`custom` 或 `direct`。手动地址支持 `http://[user:password@]host:port`；留空字段不变，改为直连可停止使用。环境支持大小写 HTTP_PROXY / HTTPS_PROXY、ALL_PROXY 回退及 NO_PROXY。仅 HTTP 代理端点；HTTPS 目标通过 CONNECT。代理错误只回传固定错误码。
 
 0.2.3：`priority` 必须是包含 `musicbrainz`、`lastfm` 各一次的数组，默认顺序为 MusicBrainz 在前。AcoustID 是录音识别步骤，启用它必须同时启用 MusicBrainz、配置应用 Key 且 fpcalc 可用。公开设置新增 `acoustid_configured`、`fingerprint_available`，均为只读状态。

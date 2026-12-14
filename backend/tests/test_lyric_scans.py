@@ -264,6 +264,14 @@ def test_quality_uses_actual_coverage_and_never_loses_existing_capabilities():
         {"kind": "plain", "lines": [{"text": "synthetic", "time_ms": None}], "format": "krc"}
     )
     assert plain["level"] == 1
+    assert plain["timed_coverage"] == 0 and plain["timeline_monotonic"] is None
+    uneven = quality(
+        {
+            "kind": "synced",
+            "lines": [{"text": "test", "time_ms": t} for t in (100, None, 80, 80)],
+        }
+    )
+    assert uneven["timed_coverage"] == 0.75 and uneven["timeline_monotonic"] is False
     words = quality(
         {
             "kind": "synced",

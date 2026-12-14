@@ -330,7 +330,7 @@ DEFINITIONS = {
     ),
     "get_library_task": ("管理员读取导入或扫描任务计数", "library:manage", True, Task),
     "get_lyrics_quality": (
-        "读取歌词实际时间轴、双语覆盖、版本及前20行；无歌词仍可播放",
+        "读取歌词时间轴单调性、时间戳与双语覆盖率、版本及首尾各5行",
         "library:read",
         True,
         Track,
