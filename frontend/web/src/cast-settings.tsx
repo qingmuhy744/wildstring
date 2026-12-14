@@ -48,13 +48,11 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
 
   async function handleCreate(event: FormEvent) {
     event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
     setCreating(true);
     setError('');
     setCopyStatus('');
     try {
-      const created = await createCastNode(trimmed);
+      const created = await createCastNode(name.trim());
       setRevealed(created);
       setName('');
       await loadNodes();
@@ -101,18 +99,27 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
     >
       <h2>{t('cast.settingsHeading')}</h2>
 
-      <form className="cast-settings-form" onSubmit={handleCreate}>
+      <form
+        className="cast-settings-form"
+        aria-label={t('cast.createNode')}
+        onSubmit={handleCreate}
+      >
         <input
           type="text"
           value={name}
+          required
+          pattern=".*\S.*"
           maxLength={64}
           onChange={(event) => setName(event.target.value)}
           placeholder={t('cast.nodeNamePlaceholder')}
           aria-label={t('cast.nodeNameLabel')}
         />
-        <button type="submit" className="primary" disabled={creating || !name.trim()}>
+        <button type="submit" className="primary" disabled={creating}>
           {creating ? t('cast.creatingNode') : t('cast.createNode')}
         </button>
+        {!loading && !error && !revealed && displayedNodes.length === 0 && (
+          <p className="muted">{t('cast.noNodes')}</p>
+        )}
       </form>
 
       {revealed && (
@@ -159,13 +166,17 @@ export function CastNodesSettings({ cast }: { cast?: CastController }) {
         </div>
       )}
 
-      {loading && displayedNodes.length === 0 ? (
-        <p role="status" className="about-status">
-          {t('cast.loadingNodes')}
-        </p>
-      ) : displayedNodes.length === 0 ? (
-        <p className="muted">{t('cast.noNodes')}</p>
-      ) : (
+      {loading && displayedNodes.length === 0 && (
+        <div role="status" className="cast-node-row cast-node-skeleton">
+          <span className="sr-only">{t('cast.loadingNodes')}</span>
+          <span className="cast-node-meta" aria-hidden="true">
+            <span className="cast-status-pill" />
+            <span className="cast-node-details" />
+          </span>
+          <span className="cast-node-actions" aria-hidden="true" />
+        </div>
+      )}
+      {displayedNodes.length > 0 && (
         <div className="cast-node-list">
           {displayedNodes.map((node) => (
             <div key={node.id} className="cast-node-row" data-testid={`cast-node-row-${node.name}`}>

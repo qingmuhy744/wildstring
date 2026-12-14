@@ -178,6 +178,22 @@ export function CommandSearch({
                 className="command-result"
                 aria-selected={i === index}
                 id={'match-' + i}
+                onFocus={() => setIndex(i)}
+                onKeyDown={(e) => {
+                  if (!track || e.altKey || e.ctrlKey || e.metaKey) return;
+                  if (e.key === 'Enter' && e.shiftKey && e.target instanceof HTMLButtonElement) {
+                    e.preventDefault();
+                    choose(row, true);
+                    return;
+                  }
+                  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                  e.preventDefault();
+                  const actions = Array.from(
+                    e.currentTarget.querySelectorAll<HTMLElement>('button, select:enabled'),
+                  );
+                  const start = actions.findIndex((action) => action === e.target);
+                  actions[start + (e.key === 'ArrowRight' ? 1 : -1)]?.focus();
+                }}
               >
                 <div role="gridcell">
                   <button className="command-open" onClick={() => choose(row)}>
@@ -188,8 +204,11 @@ export function CommandSearch({
                 {track && (
                   <div role="gridcell" className="command-actions">
                     <span>{time(track.duration_ms / 1000)}</span>
-                    <button onClick={() => choose(row, true)}>{t('trackActions.playNext')}</button>
+                    <button tabIndex={-1} onClick={() => choose(row, true)}>
+                      {t('trackActions.playNext')}
+                    </button>
                     <select
+                      tabIndex={-1}
                       aria-label={t('trackActions.addToPlaylistAria', { title })}
                       value=""
                       disabled={!operations.playlists.length}
@@ -224,6 +243,8 @@ export function CommandSearch({
       <footer>
         <kbd>↑ ↓</kbd>
         {t('commands.select')}
+        <kbd>← →</kbd>
+        {t('trackActions.moreOperations')}
         <kbd>Enter</kbd>
         {t('commands.open')}
         <kbd>Shift + Enter</kbd>

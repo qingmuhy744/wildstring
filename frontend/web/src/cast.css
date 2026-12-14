@@ -89,9 +89,9 @@
 .cast-popover-close {
   display: inline-grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
   padding: 0;
   border-radius: 50%;
   border: 1px solid var(--border);
@@ -340,6 +340,11 @@
   flex: 1 1 200px;
 }
 
+.cast-settings-form .muted {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .cast-settings-form .primary {
   border-radius: 999px;
   padding: 10px 18px;
@@ -445,6 +450,28 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.cast-node-skeleton .cast-node-meta {
+  width: min(100%, 14rem);
+}
+
+.cast-node-skeleton .cast-status-pill,
+.cast-node-skeleton .cast-node-details,
+.cast-node-skeleton .cast-node-actions {
+  background: var(--border);
+  border-radius: 6px;
+  height: 1lh;
+}
+
+.cast-node-skeleton .cast-status-pill {
+  width: 65%;
+  height: calc(1lh + 6px);
+}
+
+.cast-node-skeleton .cast-node-actions {
+  width: 4rem;
+  height: 2.5rem;
 }
 
 .cast-danger-button {
