@@ -15,6 +15,7 @@ from wildstring.auth import Auth
 from wildstring.database import Database
 from wildstring.library.repository import LibraryRepository
 from wildstring.library.scanner import scan_library
+from wildstring.retention import cleanup_history
 
 BASE = "/api/v1/agent"
 
@@ -684,7 +685,7 @@ def test_notification_retention_expires_cursor_and_preserves_pending(agent):
     pending = next(item for item in before["items"] if item["draft_id"] == draft["id"])
     with service.database.connect(write=True) as connection:
         connection.execute("UPDATE agent_notifications SET created_at='2000-01-01'")
-    service.cleanup_notifications()
+    cleanup_history(service.database, preview=False)
     after = service.notifications(actor)
     assert len(after["items"]) == 1 and after["items"][0]["id"] == pending["id"]
     assert (
@@ -1090,7 +1091,7 @@ def test_empty_inbox_after_retention_has_usable_new_cursor(agent):
         service.emit(connection, "admin", "task.completed", "only-old", "旧", "过期")
         connection.execute("UPDATE agent_notifications SET created_at='2000-01-01'")
     old = service.notifications(actor)
-    service.cleanup_notifications()
+    cleanup_history(service.database, preview=False)
     assert (
         client.get(BASE + "/notifications", params={"cursor": old["next_cursor"]}).status_code
         == 410

@@ -3,7 +3,7 @@
 import json
 import re
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -228,7 +228,7 @@ class Notifications:
             user_profile = user_row["profile"] if user_row else ""
             is_en = bool(user_row and user_row["language"] == "en")
             visible = """n.user_id=?
-                AND (d.id IS NULL OR CASE
+                AND (e.draft_id IS NULL OR (d.id IS NOT NULL AND CASE
                     WHEN d.kind='book_rule' AND ? NOT IN ('owner','librarian') THEN 0
                     WHEN d.kind IN ('book_curation','book_curation_batch','book_rule') THEN
                         COALESCE(json_array_length(CASE WHEN d.library_id IS NULL
@@ -248,9 +248,9 @@ class Notifications:
                     )
                     WHEN d.kind='playlist' AND d.library_id IS NULL THEN 1
                     ELSE library_visible(d.library_id)
-                END)
+                END))
                 AND COALESCE((SELECT library_visible(t.library_id) FROM agent_tasks t WHERE t.id=e.task_id),
-                    (SELECT library_visible(j.library_id) FROM admin_jobs j WHERE j.id=e.task_id),1)"""
+                    (SELECT library_visible(j.library_id) FROM admin_jobs j WHERE j.id=e.task_id),e.task_id IS NULL)"""
             base = (
                 " FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id "
                 "LEFT JOIN agent_drafts d ON d.id=e.draft_id WHERE " + visible
@@ -736,33 +736,6 @@ class Notifications:
             return False
         local = datetime.now(ZoneInfo(preferences.get("timezone", "UTC"))).strftime("%H:%M")
         return start <= local < end if start < end else local >= start or local < end
-
-    def cleanup_notifications(self):
-        cutoff = (datetime.now(UTC) - timedelta(days=30)).isoformat()
-        with self.database.connect(write=True) as connection:
-            # Pending proposals and unresolved failure notifications are retained.
-            rows = connection.execute(
-                "SELECT n.id,n.user_id FROM agent_notifications n JOIN agent_events e ON e.id=n.event_id LEFT JOIN agent_drafts d ON d.id=e.draft_id LEFT JOIN agent_tasks t ON t.id=e.task_id WHERE n.created_at<? AND (d.id IS NULL OR d.status IN ('applied','rejected','reverted')) AND (e.severity='info' OR t.status IN ('succeeded','cancelled'))",
-                (cutoff,),
-            ).fetchall()
-            connection.executemany(
-                "DELETE FROM agent_notifications WHERE id=?", [(row["id"],) for row in rows]
-            )
-            for row in rows:
-                connection.execute(
-                    "DELETE FROM agent_notification_changes WHERE notification_id=?", (row["id"],)
-                )
-            for user_id in {row["user_id"] for row in rows}:
-                # A retention boundary advances the cursor even when the inbox is now empty.
-                # Every older client must reload, so locally cached expired items disappear.
-                boundary = connection.execute(
-                    "INSERT INTO agent_notification_changes(notification_id,user_id) VALUES (?,?)",
-                    ("retention-" + uuid4().hex, user_id),
-                ).lastrowid
-                connection.execute(
-                    "INSERT INTO agent_inbox_state(user_id,expired_through) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET expired_through=excluded.expired_through",
-                    (user_id, boundary),
-                )
 
 
 class TelegramFailure(Exception):

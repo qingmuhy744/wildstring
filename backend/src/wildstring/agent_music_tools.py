@@ -288,14 +288,18 @@ def execute(service, actor, name, arguments):
         actor.require("library:read")
         record = LyricsEditor(service.repository_for(actor)).read(body.track_id)
         effective = display_lyrics(record["effective"])
+        lines = effective["lines"]
+        omitted = max(0, len(lines) - 10)
+        excerpt = lines[:5] + lines[-5:] if omitted else lines
         return {
             "track_id": body.track_id,
             "version": record["version"],
             "file_version": record["file_version"],
             "quality": quality(record["effective"]),
             "source": effective.get("source"),
-            "lines": preview(record["effective"]),
-            "truncated": len(effective["lines"]) > 20,
+            "lines": preview({"lines": excerpt}),
+            "omitted_middle_lines": omitted,
+            "truncated": omitted > 0,
         }
     if name == "get_lyric_candidates":
         result = sources.results(body.track_id)

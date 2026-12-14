@@ -42,6 +42,7 @@ from wildstring.podcast_search import PodcastSearch
 from wildstring.podcasts import PodcastManager, podcast_router
 from wildstring.providers import Providers
 from wildstring.request_privacy import CallbackPrivacy, install_callback_filter
+from wildstring.retention import retention_router
 from wildstring.server_settings import ConnectionSecurity, ServerSettings
 from wildstring.server_timing import ServerTiming
 from wildstring.site_access import HostAllowlist, SiteAccess
@@ -269,6 +270,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(catalog_gaps_router(database, auth))
 
     app.include_router(diagnostics_router(diagnostics, auth, database))
+    app.include_router(retention_router(database, auth))
     app.state.cast_hub = cast_hub
     app.include_router(cast_hub.router())
 

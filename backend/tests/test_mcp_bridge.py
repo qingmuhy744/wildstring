@@ -318,7 +318,9 @@ def test_bridge_server_advertises_inline_icons():
 
 
 @pytest.mark.parametrize("transport", ["stdio", "http"])
-def test_album_metadata_draft_transports(settings, authenticated_client, transport):
+def test_music_lyrics_quality_and_album_metadata_draft_transports(
+    settings, authenticated_client, transport
+):
     from test_mcp_http import credential, rpc
     from test_multiple_libraries import listener
     from test_personal_library import HEADERS, music
@@ -327,8 +329,16 @@ def test_album_metadata_draft_transports(settings, authenticated_client, transpo
 
     for n in (1, 2):
         music(settings, f"disc/{n}.flac", ["Singer"], ["Band"], number=n)
+    (settings.library_dir / "disc/1.lrc").write_text(
+        "\n".join(f"[00:{i:02d}.00]line-{i}" for i in range(30))
+    )
     scan_library(settings)
     with authenticated_client(settings) as api:
+        track_id = next(
+            t["id"]
+            for t in api.get("/api/v1/tracks").json()["items"]
+            if t["title"] == "disc/1.flac"
+        )
         album = api.get("/api/v1/albums").json()["items"][0]
         aid = album["id"]
         source = settings.library_dir.parent / "other-source"
@@ -362,6 +372,7 @@ def test_album_metadata_draft_transports(settings, authenticated_client, transpo
                 return data["result"]
 
             if restricted:
+                await call("get_lyrics_quality", {"track_id": track_id}, "track_not_found")
                 await call("get_album_tracks", {"album_id": aid}, "track_not_found")
                 await call(
                     "create_draft",
@@ -382,6 +393,18 @@ def test_album_metadata_draft_transports(settings, authenticated_client, transpo
                 if client
                 else rpc(api, token, "tools/list").json()["result"]["tools"]
             )
+            lyrics = next(t for t in tools if t["name"] == "get_lyrics_quality")
+            assert lyrics["inputSchema"]["required"] == ["track_id"]
+            assert lyrics["annotations"]["readOnlyHint"] is True
+            bad = await call("get_lyrics_quality", {"track_id": ""}, "agent_invalid_input")
+            assert bad["issues"]
+            info = await call("get_lyrics_quality", {"track_id": track_id})
+            assert info["truncated"] and info["omitted_middle_lines"] == 20
+            assert [line["text"] for line in info["lines"]] == [
+                f"line-{n}" for n in (*range(5), *range(25, 30))
+            ]
+            assert info["quality"]["timed_coverage"] == 1
+            assert info["quality"]["timeline_monotonic"] is True
             schema = next(t for t in tools if t["name"] == "create_draft")["inputSchema"]
             branch = next(
                 v["properties"]["payload"]
