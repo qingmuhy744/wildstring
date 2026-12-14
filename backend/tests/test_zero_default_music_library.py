@@ -313,16 +313,21 @@ def test_delete_music_library_guards_and_full_cleanup(settings, authenticated_cl
         )
         assert reenabled.status_code == 200 and reenabled.json()["enabled"] is True
 
-        # Create related records across metadata_history, playlists, recommendations, drafts, tasks, intake.
+        # Create related records across edit_history, playlists, recommendations, drafts, tasks, intake.
         track = client.get("/api/v1/tracks").json()["items"][0]
-        assert (
-            client.put(
-                f"/api/v1/manage/tracks/{track['id']}/metadata",
-                headers=HEADERS,
-                json={"version": 1, "overrides": {"title": "改名曲目"}},
-            ).status_code
-            == 200
+        edited = client.put(
+            f"/api/v1/manage/tracks/{track['id']}/metadata",
+            headers=HEADERS,
+            json={"version": 1, "overrides": {"title": "改名曲目"}},
         )
+        assert edited.status_code == 200
+        with Database(settings.data_dir).connect() as db:
+            assert (
+                db.execute(
+                    "SELECT count(*) FROM edit_history WHERE library_id=?", (legacy_id,)
+                ).fetchone()[0]
+                == 1
+            )
         playlist = client.post(
             "/api/v1/playlists", headers=HEADERS, json={"name": "保留个人歌单"}
         ).json()
@@ -430,7 +435,7 @@ def test_delete_music_library_guards_and_full_cleanup(settings, authenticated_cl
             )
             assert db.execute("SELECT count(*) FROM intake_items").fetchone()[0] == 0
             assert db.execute("SELECT count(*) FROM imported_files").fetchone()[0] == 0
-            assert db.execute("SELECT count(*) FROM metadata_history").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM edit_history").fetchone()[0] == 0
 
 
 def test_schema67_to_68_upgrade_preserves_legacy_state_and_deduplicates_favorites(settings):

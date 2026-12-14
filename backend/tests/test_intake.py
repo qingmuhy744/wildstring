@@ -128,6 +128,12 @@ def test_review_snapshot_approval_and_rescan_preserve_identity(settings):
     with intake.database.connect() as db:
         saved = db.execute("SELECT overrides FROM track_metadata WHERE track_id=?", (track["id"],))
         assert json.loads(saved.fetchone()[0]) == overrides
+        history = db.execute(
+            "SELECT source_ref,after_snapshot FROM edit_history WHERE object_id=? AND source='intake'",
+            (track["id"],),
+        ).fetchone()
+        assert history["source_ref"] == item["id"]
+        assert json.loads(history["after_snapshot"]) == {"overrides": overrides}
     scan_library(settings, full=True)
     assert intake.repository.tracks()["items"][0]["id"] == track["id"]
     assert intake.repository.tracks()["items"][0]["title"] == "新歌"

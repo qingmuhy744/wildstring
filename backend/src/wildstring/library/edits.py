@@ -3,7 +3,7 @@
 import json
 import re
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -295,10 +295,17 @@ class MetadataEditor:
             "effective": observed | overrides,
         }
 
-    def save(self, track_id, body, *, user_id="admin", source="manual"):
+    def save(self, track_id, body, *, user_id="admin", source="manual", source_ref=None):
         with self.repository.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            self.save_in_transaction(connection, track_id, body, user_id=user_id, source=source)
+            self.save_in_transaction(
+                connection,
+                track_id,
+                body,
+                user_id=user_id,
+                source=source,
+                source_ref=source_ref,
+            )
         return self.read(track_id)
 
     def save_in_transaction(
@@ -309,14 +316,18 @@ class MetadataEditor:
         *,
         user_id="admin",
         source="manual",
+        source_ref=None,
         merge=False,
         origins=None,
     ):
         """Validate and write under a caller-owned transaction (e.g. proposal application)."""
+        from wildstring.library.edit_history import record_metadata_change
+
+        library_id = self.repository.library_id(connection=connection)
         row = connection.execute(
             """SELECT m.version,m.overrides FROM track_metadata m JOIN tracks t
             ON t.id=m.track_id WHERE t.id=? AND t.library_id=?""",
-            (track_id, self.repository.library_id()),
+            (track_id, library_id),
         ).fetchone()
         if row is None:
             raise HTTPException(404, "track_not_found")
@@ -326,9 +337,17 @@ class MetadataEditor:
         after = body.overrides.model_dump(exclude_unset=True)
         if merge:
             after = before | after
-        connection.execute(
-            "INSERT INTO metadata_history(id,track_id,user_id,before_values,after_version,created_at) VALUES (?,?,?,?,?,datetime('now'))",
-            (uuid4().hex, track_id, user_id, row["overrides"], body.version + 1),
+        record_metadata_change(
+            connection,
+            library_id=library_id,
+            track_id=track_id,
+            user_id=user_id,
+            source=source,
+            source_ref=source_ref,
+            before_overrides=before,
+            after_overrides=after,
+            before_version=body.version,
+            after_version=body.version + 1,
         )
         connection.execute(
             "UPDATE track_metadata SET overrides=?, version=version+1 WHERE track_id=?",

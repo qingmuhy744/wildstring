@@ -119,7 +119,9 @@ def apply_playlist(service, connection, actor, payload: dict) -> tuple[dict, dic
     return result, before_snapshot
 
 
-def apply_metadata(service, actor, connection, payload: dict) -> tuple[dict, dict]:
+def apply_metadata(
+    service, actor, connection, payload: dict, *, draft_id: str | None = None
+) -> tuple[dict, dict]:
     existing = connection.execute(
         "SELECT version, overrides FROM track_metadata WHERE track_id=?",
         (payload["track_id"],),
@@ -139,6 +141,7 @@ def apply_metadata(service, actor, connection, payload: dict) -> tuple[dict, dic
         update,
         user_id=actor.user_id,
         source="agent_draft",
+        source_ref=draft_id,
     )
     result = {
         "track_id": payload["track_id"],
@@ -154,7 +157,9 @@ def apply_metadata(service, actor, connection, payload: dict) -> tuple[dict, dic
     return result, snapshot
 
 
-def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[dict, dict]:
+def apply_lyrics(
+    service, actor, connection, payload: dict, apply_fn, *, draft_id: str | None = None
+) -> tuple[dict, dict]:
     body = validate(LyricsPayload, payload)
     row = connection.execute(
         "SELECT track_id FROM lyric_candidates WHERE id=?", (body.candidate_id,)
@@ -176,6 +181,7 @@ def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[d
         "lyrics",
         payload,
         observed_versions={track_id: file_version},
+        source_ref=draft_id,
     )
     snapshot = {
         "kind": "lyrics",
@@ -191,7 +197,9 @@ def apply_lyrics(service, actor, connection, payload: dict, apply_fn) -> tuple[d
     return result, snapshot
 
 
-def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> tuple[dict, dict]:
+def apply_lyrics_batch(
+    service, actor, connection, payload: dict, apply_fn, *, draft_id: str | None = None
+) -> tuple[dict, dict]:
     body = validate(LyricsBatchPayload, payload)
     repo = service.repository_for(actor)
     library_id = repo.library_id()
@@ -242,6 +250,7 @@ def apply_lyrics_batch(service, actor, connection, payload: dict, apply_fn) -> t
         "lyrics_batch",
         payload,
         observed_versions=observed_versions,
+        source_ref=draft_id,
     )
     versions = result["versions"]
     for snap in pre_snaps:
@@ -309,7 +318,7 @@ def _capture_cover_targets(
 
 
 def apply_curation(
-    service, actor, connection, kind: str, payload: dict, apply_fn
+    service, actor, connection, kind: str, payload: dict, apply_fn, *, draft_id: str | None = None
 ) -> tuple[dict, dict]:
     selections = CoverSelections(service.providers)
     repo = service.repository_for(actor)
@@ -364,7 +373,9 @@ def apply_curation(
             "cover_draft_version": child["version"],
             "targets": cover_targets,
         }
-    result = apply_fn(service, actor, connection, kind, payload, cover_plan=cover_plan)
+    result = apply_fn(
+        service, actor, connection, kind, payload, cover_plan=cover_plan, source_ref=draft_id
+    )
     return result, {"kind": "metadata_batch", "items": item_snaps, "cover": cover_snap}
 
 
@@ -520,29 +531,31 @@ def _restore_lyric_item(
     item: dict,
     physical: int,
     alias: dict[tuple[str, str], tuple[int, int]],
+    *,
+    library_id: str,
+    user_id: str,
+    draft_id: str,
 ) -> None:
+    from wildstring.library.edit_history import write_lyrics
+
     track_id = item["track_id"]
-    if item["existed"]:
-        connection.execute(
-            "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) "
-            "VALUES (?,?,?,?,?) ON CONFLICT(track_id) DO UPDATE SET "
-            "text=excluded.text,version=excluded.version,"
-            "selected_candidate=excluded.selected_candidate,portable_bundle=excluded.portable_bundle",
-            (
-                track_id,
-                item["text"],
-                physical + 1,
-                item["selected_candidate"],
-                item["portable_bundle"],
-            ),
-        )
-    else:
-        connection.execute(
-            "INSERT INTO track_lyrics(track_id,text,version,selected_candidate,portable_bundle) "
-            "VALUES (?,NULL,?,NULL,NULL) ON CONFLICT(track_id) DO UPDATE SET "
-            "text=NULL,version=excluded.version,selected_candidate=NULL,portable_bundle=NULL",
-            (track_id, physical + 1),
-        )
+    prev_row = connection.execute(
+        "SELECT version, text, selected_candidate, portable_bundle FROM track_lyrics WHERE track_id=?",
+        (track_id,),
+    ).fetchone()
+    write_lyrics(
+        connection,
+        library_id=library_id,
+        track_id=track_id,
+        user_id=user_id,
+        source="agent_revert",
+        source_ref=draft_id,
+        previous=prev_row,
+        version=physical + 1,
+        text=item["text"],
+        selected_candidate=item["selected_candidate"],
+        portable_bundle=item["portable_bundle"],
+    )
     alias[("track_lyrics", track_id)] = (item["before_version"], physical + 1)
 
 
@@ -614,6 +627,7 @@ def _revert_one_in_tx(
             ),
             user_id=actor.user_id,
             source="agent_revert",
+            source_ref=raw["id"],
             merge=False,
         )
         alias[("track_metadata", track_id)] = (snapshot["before_version"], physical + 1)
@@ -705,6 +719,7 @@ def _revert_one_in_tx(
                 ),
                 user_id=actor.user_id,
                 source="agent_revert",
+                source_ref=raw["id"],
                 merge=False,
                 origins=origins,
             )
@@ -749,7 +764,15 @@ def _revert_one_in_tx(
             raise _conflict_error(conflicts)
         if file_changed or physical is None:
             raise HTTPException(409, "lyrics_file_changed")
-        _restore_lyric_item(connection, snapshot, physical, alias)
+        _restore_lyric_item(
+            connection,
+            snapshot,
+            physical,
+            alias,
+            library_id=library_id,
+            user_id=actor.user_id,
+            draft_id=raw["id"],
+        )
         audited_ids.append(snapshot["track_id"])
         music_refresh_ids.append(snapshot["track_id"])
 
@@ -771,7 +794,15 @@ def _revert_one_in_tx(
             raise HTTPException(409, "lyrics_file_changed")
         for item in snapshot["items"]:
             track_id = item["track_id"]
-            _restore_lyric_item(connection, item, physical_by_track[track_id], alias)
+            _restore_lyric_item(
+                connection,
+                item,
+                physical_by_track[track_id],
+                alias,
+                library_id=library_id,
+                user_id=actor.user_id,
+                draft_id=raw["id"],
+            )
             connection.execute(
                 "UPDATE lyric_scan_items SET status='restored',updated_at=? WHERE id=? AND status='applied'",
                 (time.time(), item["item_id"]),

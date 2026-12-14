@@ -642,10 +642,15 @@ def restore_music_track(
         key = hashlib.sha256(jpeg).hexdigest()
         write_asset(database.path.parent, Path("artwork") / key, jpeg)
 
+    from wildstring.library.edit_history import (
+        record_metadata_change,
+        write_lyrics,
+    )
+
     with database.connect(write=True) as db:
         db.execute("BEGIN IMMEDIATE")
         latest = db.execute(
-            "SELECT m.overrides FROM track_metadata m WHERE m.track_id=?",
+            "SELECT m.version, m.overrides FROM track_metadata m WHERE m.track_id=?",
             (row["id"],),
         ).fetchone()
         if latest is None:
@@ -657,6 +662,17 @@ def restore_music_track(
             db.execute(
                 "UPDATE track_metadata SET overrides=?,version=version+1 WHERE track_id=?",
                 (json.dumps(effective, ensure_ascii=False), row["id"]),
+            )
+            record_metadata_change(
+                db,
+                library_id=library_id,
+                track_id=row["id"],
+                user_id="system",
+                source="sidecar",
+                before_overrides=overrides,
+                after_overrides=effective,
+                before_version=latest["version"],
+                after_version=latest["version"] + 1,
             )
             apply_effective(db, row["id"], origins=origins)
 
@@ -672,33 +688,32 @@ def restore_music_track(
             "SELECT locked FROM lyric_locks WHERE track_id=?", (row["id"],)
         ).fetchone()
         existing_lyric = db.execute(
-            "SELECT text, selected_candidate, portable_bundle FROM track_lyrics WHERE track_id=?",
+            "SELECT version, text, selected_candidate, portable_bundle FROM track_lyrics WHERE track_id=?",
             (row["id"],),
         ).fetchone()
+        has_sidecar = lyric is not None or bundle_json is not None
         if existing_lyric is None:
-            if lyric is not None or bundle_json is not None:
-                db.execute(
-                    "INSERT INTO track_lyrics(track_id,text,portable_bundle) VALUES (?,?,?)",
-                    (row["id"], lyric, bundle_json),
-                )
-        elif sync_unlocked and not (locked_row and locked_row[0]):
-            if lyric is not None or bundle_json is not None:
-                if (existing_lyric["text"], existing_lyric["portable_bundle"]) != (
-                    lyric,
-                    bundle_json,
-                ):
-                    db.execute(
-                        "UPDATE track_lyrics SET text=?,portable_bundle=?,selected_candidate=NULL,version=version+1 "
-                        "WHERE track_id=?",
-                        (lyric, bundle_json, row["id"]),
-                    )
-            elif existing_lyric["selected_candidate"] is None and (
-                existing_lyric["text"] is not None or existing_lyric["portable_bundle"] is not None
-            ):
-                db.execute(
-                    "UPDATE track_lyrics SET text=NULL,portable_bundle=NULL,version=version+1 WHERE track_id=?",
-                    (row["id"],),
-                )
+            update_lyrics = has_sidecar
+        else:
+            update_lyrics = (
+                sync_unlocked
+                and not (locked_row and locked_row[0])
+                and (has_sidecar or existing_lyric["selected_candidate"] is None)
+                and (existing_lyric["text"], existing_lyric["portable_bundle"])
+                != (lyric, bundle_json)
+            )
+        if update_lyrics:
+            write_lyrics(
+                db,
+                library_id=library_id,
+                track_id=row["id"],
+                user_id="system",
+                source="sidecar",
+                previous=existing_lyric,
+                version=(existing_lyric["version"] if existing_lyric else 1) + 1,
+                text=lyric,
+                portable_bundle=bundle_json,
+            )
 
         existing_art = db.execute(
             "SELECT filename, source_url FROM artwork_choices WHERE track_id=?",

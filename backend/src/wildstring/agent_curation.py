@@ -172,7 +172,7 @@ def check(service, actor, kind, payload):
     return selected, snapshot
 
 
-def apply(service, actor, connection, kind, payload, *, cover_plan=None):
+def apply(service, actor, connection, kind, payload, *, cover_plan=None, source_ref=None):
     from wildstring.agent_common import validate
 
     actor.require("library:manage", admin=True)
@@ -210,6 +210,7 @@ def apply(service, actor, connection, kind, payload, *, cover_plan=None):
             ),
             user_id=actor.user_id,
             source="agent_draft",
+            source_ref=source_ref,
             origins=origins,
         )
         if item.source_suggestion_id:

@@ -344,7 +344,7 @@ class LibraryCatalog:
                             (identity,),
                         )
                     db.execute(
-                        "DELETE FROM metadata_history WHERE track_id IN (SELECT id FROM tracks WHERE library_id=?)",
+                        "DELETE FROM edit_history WHERE library_id=?",
                         (identity,),
                     )
                     db.execute(

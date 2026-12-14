@@ -91,6 +91,7 @@ def test_upgrade_draft_creation_fingerprint_preserves_legacy_drafts(settings, ve
     monkeypatch.setattr(database, "connect", lambda **kwargs: nullcontext(memory))
     with memory as db:
         db.execute("DROP TABLE album_metadata")
+        db.execute("DROP TABLE edit_history")
         creation_key = "legacy-create" if version >= 74 else None
         db.execute(
             """INSERT INTO agent_drafts
@@ -109,7 +110,8 @@ def test_upgrade_draft_creation_fingerprint_preserves_legacy_drafts(settings, ve
 
     database.initialize()
     with database.connect(write=True) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 76
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("SELECT count(*) FROM edit_history").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM album_metadata").fetchone()[0] == 0
         assert "album_metadata_library" in {
             row[1] for row in db.execute("PRAGMA index_list(album_metadata)")

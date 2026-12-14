@@ -1770,6 +1770,7 @@ class Providers:
                 MetadataUpdate(version=body.version, overrides=Overrides.model_validate(values)),
                 user_id=user["id"],
                 source=row["provider"] + ":" + row["source_url"],
+                source_ref=identity,
             )
             with self.database.connect(write=True) as connection:
                 connection.execute(

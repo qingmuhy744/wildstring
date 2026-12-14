@@ -864,7 +864,7 @@ def test_real_v16_migration_preserves_library_people_accounts_and_credentials(ag
     preserved = (
         "tracks",
         "track_metadata",
-        "metadata_history",
+        "edit_history",
         "track_credits",
         "people",
         "users",

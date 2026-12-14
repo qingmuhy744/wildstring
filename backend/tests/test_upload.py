@@ -216,6 +216,7 @@ def test_configure_temp_dir(tmp_path, monkeypatch):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     explicit_tmp = tmp_path / "explicit" / ".tmp"
+    monkeypatch.setattr(tempfile, "tempdir", None)
     monkeypatch.setenv("TMPDIR", str(explicit_tmp))
     _configure_temp_dir(data_dir)
     assert explicit_tmp.is_dir()
