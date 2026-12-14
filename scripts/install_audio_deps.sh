@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install the audio tools CI needs (ffmpeg, fpcalc) without depending on a
 # single apt-get update succeeding: skip when present, install offline from
-# the cached .deb archives when possible, and retry the network path.
+# cached .deb archives via apt-get (never force-unpacking incompatible debs),
+# and retry the network path.
 set -euo pipefail
 
 CACHE_DIR="${APT_ARCHIVE_CACHE:-$HOME/.cache/apt-archives}"
@@ -34,11 +35,6 @@ if compgen -G "$CACHE_DIR/*.deb" >/dev/null; then
   if sudo apt-get install -y --no-install-recommends --no-download "${PACKAGES[@]}" && have_tools; then
     echo "Installed audio tools offline from the apt archive cache."
     save_cache
-    exit 0
-  fi
-  # The image's package lists may not match the cached versions; dpkg needs no lists.
-  if sudo dpkg -i --skip-same-version "$CACHE_DIR"/*.deb && have_tools; then
-    echo "Installed audio tools from the cached .deb archives with dpkg."
     exit 0
   fi
   echo "Offline install from cache was incomplete; falling back to the network."
