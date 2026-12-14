@@ -65,7 +65,7 @@ internal data class Atmosphere(val image: ImageBitmap, val tint: Color)
     val surface = MaterialTheme.colorScheme.background
     val atmosphere = artworkAtmosphere(vm, track)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(if (dark) Color(0xFF343F31) else Color(0xFFE7EBDD), surface))))
+        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(if (dark) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow, surface))))
         Crossfade(atmosphere, animationSpec = tween(420), label = "cover-atmosphere") { art ->
             if (art != null) Box(Modifier.fillMaxSize().then(if (includeTestTag) Modifier.testTag("artwork-atmosphere") else Modifier)) {
                 val alpha = if (dark) .40f else .30f

@@ -78,7 +78,7 @@
     <string name="podcast_queue_unified_title">待播列表</string>
     <string name="podcast_pending_episodes_title">待播单集</string>
     <string name="podcast_play_all">播放全部</string>
-    <string name="podcast_filter_favorites">收藏</string>
+    <string name="podcast_filter_favorites">已收藏</string>
     <string name="podcast_mark_completed">标为已听完</string>
     <string name="podcast_mark_unplayed">标为未听</string>
     <string name="podcast_favorite_episode">单集收藏</string>
@@ -1348,7 +1348,6 @@
     <string name="pod_scr_episode_fallback">单集</string>
     <string name="pod_scr_episodes_count">%1$d 集</string>
     <string name="pod_scr_episodes_fallback">单集列表</string>
-    <string name="pod_scr_episodes_header">单集列表 (%1$d)</string>
     <string name="pod_scr_explore">探索</string>
     <string name="pod_scr_explore_and_add">探索与添加</string>
     <string name="pod_scr_explore_or_add">探索或添加节目</string>

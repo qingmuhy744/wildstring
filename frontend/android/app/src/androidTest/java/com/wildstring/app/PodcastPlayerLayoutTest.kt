@@ -102,6 +102,9 @@ class PodcastPlayerLayoutTest {
                     compose.onNodeWithTag("podcast-controls-full").assertIsDisplayed()
                     compose.onNodeWithTag("podcast-rewind").assertContentDescriptionEquals(uiString(R.string.pod_player_rewind_15))
                     compose.onNodeWithTag("podcast-forward").assertContentDescriptionEquals(uiString(R.string.pod_player_forward_30))
+                    for (tag in listOf("podcast-speed", "podcast-next-queue")) {
+                        compose.onNodeWithTag(tag).assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+                    }
                     capture("podcast-cover-$suffix")
                     compose.onNodeWithTag("podcast-article-tab").performClick()
                     compose.onNodeWithTag("podcast-controls-compact").assertIsDisplayed()

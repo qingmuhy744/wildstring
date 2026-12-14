@@ -1348,7 +1348,6 @@
     <string name="pod_scr_episode_fallback">Episode</string>
     <string name="pod_scr_episodes_count">%1$d episodes</string>
     <string name="pod_scr_episodes_fallback">Episodes</string>
-    <string name="pod_scr_episodes_header">Episodes (%1$d)</string>
     <string name="pod_scr_explore">Explore</string>
     <string name="pod_scr_explore_and_add">Explore &amp; add</string>
     <string name="pod_scr_explore_or_add">Explore or add shows</string>
@@ -1400,7 +1399,7 @@
     <string name="pod_scr_continue_listening">Resume listening</string>
     <string name="pod_scr_play_latest">Play latest episode</string>
     <string name="pod_scr_share_show">Share show</string>
-    <string name="pod_scr_filter_unplayed">Unplayed</string>
+    <string name="pod_scr_filter_unplayed">Unfinished</string>
     <string name="pod_scr_remaining_minutes">%1$d min left</string>
     <string name="pod_scr_unsaved_shared_retained">Personal save removed; shared audio is retained by server policy</string>
     <string name="q_panel_add_to_queue">Add to queue</string>

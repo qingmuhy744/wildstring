@@ -129,8 +129,8 @@ internal fun PodcastPlayerScreen(
                 }
                 // Wide screens keep the pill hidden; the left and right weight(1f) slots centre nothing there.
                 if (!wide) Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 ) {
                     Row(
                         modifier = Modifier.padding(3.dp),
@@ -184,7 +184,7 @@ internal fun PodcastPlayerScreen(
                             .then(if (wide) Modifier.widthIn(max = 760.dp).fillMaxWidth() else Modifier.fillMaxWidth())
                             .testTag("podcast-article-surface"),
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = .94f),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
                         PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
                             Text(
@@ -499,10 +499,9 @@ private fun PodcastModeTab(
     selected: Boolean,
     label: String,
     tag: String,
-    muted: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.surface.copy(alpha = 0.92f) else Color.Transparent
+    val bg = if (selected) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent
     val fg = when {
         selected -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -510,7 +509,7 @@ private fun PodcastModeTab(
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(15.dp))
+            .clip(CircleShape)
             .background(bg)
             .clickable(onClick = onClick)
             .semantics {
@@ -727,16 +726,16 @@ private fun PodcastPlayerControls(
                 ) {
                     Box {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .testTag("podcast-speed")
-                                .alpha(if (cast.isCasting) 0.68f else 1f)
+                                .clip(CircleShape)
                                 .clickable(role = Role.Button, onClick = tactile {
                                     if (cast.isCasting) android.widget.Toast.makeText(context, R.string.cast_fixed_speed, android.widget.Toast.LENGTH_SHORT).show()
                                     else speedMenu = true
-                                }),
+                                })
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("podcast-speed"),
                         ) {
                             Text(
                                 text = if (cast.isCasting) "1×" else "${speed}×",
@@ -744,7 +743,7 @@ private fun PodcastPlayerControls(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = if (!cast.isCasting && speed != 1f) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.wrapContentSize().padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
                         DropdownMenu(speedMenu, { speedMenu = false }) {
@@ -761,14 +760,15 @@ private fun PodcastPlayerControls(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = tactile(onQueue)),
+                            .clip(CircleShape)
+                            .clickable(onClick = tactile(onQueue))
+                            .heightIn(min = 48.dp).testTag("podcast-next-queue"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.wrapContentSize().padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {

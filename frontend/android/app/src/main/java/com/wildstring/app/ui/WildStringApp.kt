@@ -1215,7 +1215,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         if (queue) Modifier.pointerInput(Unit) { detectTapGestures { queue = false } }
                         else Modifier
                     )
-                    .safeDrawingPadding(),
+                    .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)),
             ) {
                 Surface(
                     Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 24.dp)
