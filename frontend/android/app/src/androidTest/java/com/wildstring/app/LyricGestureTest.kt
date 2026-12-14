@@ -105,6 +105,7 @@ class LyricGestureTest {
         show(synced = false)
         compose.onNodeWithTag("lyric-scroll").performTouchInput { swipeUp(durationMillis = 450) }
         compose.onNodeWithTag("lyric-seek-confirm").assertDoesNotExist()
+        compose.onNodeWithTag("lyric-resume-follow").assertDoesNotExist()
         compose.runOnIdle { assertTrue(seeks.isEmpty()); assertEquals(0, toggles) }
     }
 
