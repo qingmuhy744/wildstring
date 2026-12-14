@@ -2665,10 +2665,11 @@ export function Library({
         />
       </div>
       <Toaster
-        position={cast.activeTargetId || lyricsOpen ? 'top-right' : 'bottom-center'}
+        position={lyricsOpen ? 'top-center' : cast.activeTargetId ? 'top-right' : 'bottom-center'}
+        visibleToasts={1}
         duration={2600}
-        offset={{ top: 94, bottom: 132 }}
-        mobileOffset={{ top: 100, bottom: 192 }}
+        offset={{ top: lyricsOpen ? 12 : 94, bottom: 132 }}
+        mobileOffset={{ top: lyricsOpen ? 12 : 100, bottom: 192 }}
         toastOptions={{ className: 'feedback-toast' }}
       />
       <AnimatePresence>

@@ -508,7 +508,7 @@ export function MusicLibraryManager({ onOpenLibrary }: { onOpenLibrary: (id: str
                 rows={4}
                 disabled={formLocked}
               />
-              <fieldset disabled={formLocked}>
+              <fieldset className="watch-folders" disabled={formLocked}>
                 <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
                 {parsedSources.map((root, index) => (
                   <label className="music-library-grant-option" key={`${root}:${index}`}>

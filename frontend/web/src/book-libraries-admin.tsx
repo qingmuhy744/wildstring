@@ -778,7 +778,7 @@ export function BookLibraryManager({
                 disabled={formLocked}
               />
               {parsedSources.length > 0 && (
-                <fieldset disabled={formLocked}>
+                <fieldset className="watch-folders" disabled={formLocked}>
                   <legend>{t('musicLibraries.watchFoldersLegend')}</legend>
                   {parsedSources.map((root, index) => (
                     <label className="music-library-grant-option" key={`${root}:${index}`}>

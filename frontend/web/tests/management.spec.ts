@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, login, manageTab, leaveSettings, test } from './helpers';
+import { audio, captureExperience, login, manageTab, leaveSettings, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function manage(page: Page, mobile: boolean) {
@@ -88,6 +88,7 @@ test('元数据预览、版本冲突、重扫保留、撤销与当前音频连�
     await page.getByRole('button', { name: '歌曲操作 夜晚测试曲', exact: true }).click();
     await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
+    await captureExperience(page, 'metadata-editor');
     await dialog.getByLabel('歌名', { exact: true }).fill(edited);
     await dialog.getByLabel('歌曲艺人', { exact: true }).fill('AC/DC\n撒野整理测试');
     await dialog.getByLabel('曲号', { exact: true }).fill('12');

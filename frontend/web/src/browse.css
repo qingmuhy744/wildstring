@@ -52,11 +52,13 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--muted);
+  color: var(--text);
   min-width: 0;
 }
 .alphabet-rail button:disabled {
-  opacity: 0.28;
+  opacity: 1;
+  font-weight: 400;
+  color: var(--muted);
   pointer-events: none;
 }
 .browse-error {

@@ -318,13 +318,13 @@ export function NowPlaying({
         }}
         style={
           {
-            '--cover-primary': colors?.[0] || '#35373f',
-            '--cover-accent': colors?.[1] || '#262a31',
+            '--cover-primary': colors?.[0] || '#2a2622',
+            '--cover-accent': colors?.[1] || '#211e1b',
             display: active ? undefined : 'none',
           } as CSSProperties
         }
       >
-        {current && (isPodcast || style !== 'vinyl') && (
+        {current && colors && !isPodcast && style !== 'vinyl' && (
           <div
             className="player-atmosphere"
             style={{ backgroundImage: `url("${coverUrl(current.id, 768, current.cover_url)}")` }}
