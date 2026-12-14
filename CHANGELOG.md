@@ -4,6 +4,16 @@
 
 ## [未发布]
 
+## [0.9.0-alpha.25]
+
+### Changed
+
+- **MCP 协议边界懒加载兼容与单曲歌词 7 天可逆对齐** · 在 stdio `mcp_bridge` 与 Streamable HTTP `/mcp` 两条传输通道的协议边界，针对 `inputSchema` 声明顶层 `object` 或 `array`（且不含 `string`）的参数自动解码单层 JSON 编码字符串（上限 128 KiB），并在客户端包装层把嵌套参数损坏为 `bool`/`null` 时补充提示，不改动公开 `inputSchema`、字符串字段或 REST `/drafts` 严格校验；同步将单曲 `lyrics` 草案纳入 `MCP_REVERTIBLE_KINDS`（7 天可逆并保留 `409 lyrics_file_changed` 校验）以对称匹配账号自动应用授权，批量 `lyrics_batch` 继续保留为人工确认与站内撤销（见[Agent 平台与 MCP 契约](contracts/agent-platform.md)）。
+
+### Fixed
+
+- **Web 助手步骤边框、快捷指令与通知队列联动，以及 Android 书架筛选胶囊与政策译名** · 移除 Web 助手浅色主题 `.assistant-steps-toggle` 紧缩灰框并统一内边距与悬停表面，打开通知队列条目时自动收起通知浮层，全局 `Cmd/Ctrl + K` 补充 `e.code === 'KeyK'` 兜底（兼容非拉丁或异常布局事件）；补全 Android 整理策略 `book_curation`（`书目整理` / `Book curation`）显示标签，并将书架 `ShelfFilter` 与 `StaticShelfFilter` 统一到 `BookChoicePill`（48dp 高度、1dp 描边、8dp 行距及长名称省略保护）；同步移除 `scripts/install_audio_deps.sh` 中导致 Ubuntu 26.04 runner 依赖破损的缓存 `.deb` `dpkg -i` 强制解包回退路径。
+
 ## [0.9.0-alpha.24]
 
 ### Changed
