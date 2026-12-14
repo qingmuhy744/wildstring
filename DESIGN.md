@@ -186,6 +186,7 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 - Android Phone 复用顶栏标题配 88dp 封面。Pad 用 120dp 封面与 26sp Serif 标题，顶栏只留导航和操作。元信息与简介沿用相同层级。
 - 音乐目录 `ALPHABET_RAIL_WIDTH = 28dp`、`gap = 4dp`，去掉左竖线，与 16dp 网格左缘协调。索引从排序区下方开始，拖动热区按 §5.2 向空白处扩展，不盖住卡片或排序按钮。
 - 书架搜索与上传等高 56dp，Phone 上传用 56×56dp 图标按钮。紧凑筛选单行横滚。阅读器安全区内 `contentTopInset = 56dp + 16dp`，章节底栏等宽三栏，中栏保持居中，长标题截断。
+- Android 有声书播放器的倍速、系列连播和章节入口排成一行。空间不足时保留倍速数字，系列连播和章节可改用带无障碍名称的图标。章节校对入口放在书架详情的行尾菜单里。
 
 ### 5.4 Boundary State Patterns
 
@@ -280,7 +281,8 @@ Acceptance for any change to a transition: record the animated edges per frame a
 
 ### 6.6 Lyrics View (`歌词`)
 - **Only the current line is emphasized** (see §2, item 3): played and upcoming lines share one muted color; word-level karaoke tinting is confined to the active line, never accumulated on lines already sung.
-- **Android bilingual lyrics**: place the source line first, followed by its translation and optional romanization as quieter secondary lines. Keep `4dp` within a line group and `28dp` between groups; the current group's secondary lines gain a gentle emphasis. Place language toggles in a stable toolbar above the scrolling viewport, without obscuring lyrics.
+- **Android bilingual lyrics** use a centered medium-weight source line at `17sp` with `24sp` line height. Translations and optional romanization follow at regular `14sp` with `20sp` line height. Scale both sizes and line heights with the lyric preference. Keep `4dp` within a group and `28dp` between groups. The current group's secondary lines gain a gentle emphasis.
+- Balance long lines and keep the same wraps for playback, word highlighting and seek preview. Synced lyrics reserve equal side gutters of at least `48dp`, wide enough for the timestamp plus `8dp`. Plain lyrics use `12dp` on each side. Language controls stay above the scroll area.
 - **Position is content-driven**: the current line centers only within the scrollable range (`clamp(lineCenter − H/2, 0, maxScroll)`); short lyrics are centered as a block and never scroll; the first lines start from the top.
 - **Follow recovery is shared across pointer types**: 2 s after manual browsing stops while playing; paused playback suspends the timer. Pointer-specific behavior is limited to line taps and seek confirmation.
 - Cross-platform rules and per-platform implementation status: [`contracts/lyric-view.md`](contracts/lyric-view.md).
