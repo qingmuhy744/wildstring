@@ -107,12 +107,15 @@ def test_official_stdio_discovery_call_resource_prompt_and_revocation():
                 usage = await client.read_resource("wildstring://usage")
                 assert "manual mode requires" in usage.contents[0].text
                 assert "automatic mode applies only" in usage.contents[0].text
+                assert "excluding batch lyrics" in usage.contents[0].text
+                assert "JSON-encoded" in usage.contents[0].text
                 assert "Tools cannot change" in usage.contents[0].text
                 prompts = await client.list_prompts()
                 assert prompts.prompts[0].name == "inspect-library"
                 prompt = await client.get_prompt("inspect-library")
                 assert "get_application_policy" in prompt.messages[0].content.text
                 assert "submit_inspection(scope='library')" in prompt.messages[0].content.text
+                assert "excluding batch lyrics" in prompt.messages[0].content.text
 
         asyncio.run(exercise())
         assert len(calls) == 2 and all("token" not in body for body in calls)
@@ -503,3 +506,87 @@ def test_album_metadata_draft_transports(settings, authenticated_client, transpo
                     asyncio.run(stdio(params, restricted))
             else:
                 asyncio.run(exercise(restricted=restricted))
+
+
+def test_stdio_bridge_decodes_json_strings_and_guides_lazy_corruption(
+    settings, authenticated_client
+):
+    from test_personal_library import HEADERS, music
+
+    from wildstring.library.scanner import scan_library
+    from wildstring.mcp_bridge import (
+        MAX_MCP_JSON_STRING_BYTES,
+        decode_mcp_arguments,
+    )
+
+    schema = {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "payload": {"type": "object"},
+            "evidence": {"type": "array"},
+        },
+    }
+    assert decode_mcp_arguments(
+        schema, {"title": '{"keep": true}', "payload": '{"a": 1}', "evidence": "[]"}
+    ) == {"title": '{"keep": true}', "payload": {"a": 1}, "evidence": []}
+
+    for bad in ("{not-json", "[1, 2]", "{" + " " * (MAX_MCP_JSON_STRING_BYTES + 1) + "}"):
+        with pytest.raises(BridgeError) as exc:
+            decode_mcp_arguments(schema, {"payload": bad})
+        assert str(exc.value) == "agent_invalid_input"
+        assert exc.value.issues and exc.value.issues[0]["field"] == "payload"
+
+    music(settings, "Stdio-Lazy.flac", ["合成艺人"], [], album="合成专辑")
+    scan_library(settings)
+    with authenticated_client(settings) as api:
+        created = api.post(
+            "/api/v1/agent/credentials",
+            headers=HEADERS,
+            json={"name": "Stdio lazy test", "scopes": ["library:read", "drafts:write"]},
+        )
+        assert created.status_code == 200
+        token = created.json()["token"]
+        track = api.get("/api/v1/tracks").json()["items"][0]
+
+        async def exercise(params):
+            async with Client(params) as client:
+                literal_title = '{"keep": "literal"}'
+                ok = await client.call_tool(
+                    "create_draft",
+                    {
+                        "kind": "metadata",
+                        "title": literal_title,
+                        "payload": json.dumps(
+                            {
+                                "track_id": track["id"],
+                                "metadata_version": 1,
+                                "overrides": {"tags": ["stdio-json"]},
+                            }
+                        ),
+                        "evidence": json.dumps([{"source": "local", "summary": "verified"}]),
+                        "summary": False,
+                    },
+                )
+                assert not ok.is_error, ok.content
+                draft = ok.structured_content["result"]
+                assert draft["title"] == literal_title
+                assert draft["payload"]["overrides"]["tags"] == ["stdio-json"]
+
+                bad = await client.call_tool(
+                    "create_draft",
+                    {
+                        "kind": "metadata",
+                        "title": "Corrupted",
+                        "payload": True,
+                        "evidence": [True],
+                    },
+                )
+                assert bad.is_error
+                assert bad.structured_content["error"] == "agent_invalid_input"
+                assert any(
+                    "JSON-encoded" in issue["message"] for issue in bad.structured_content["issues"]
+                )
+
+        with backend_bridge(api, token) as params:
+            asyncio.run(exercise(params))

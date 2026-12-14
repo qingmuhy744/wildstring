@@ -2327,23 +2327,59 @@ def test_schema_hides_cover_snapshot_structured_issues_annotations_and_mcp_rever
                 "UPDATE agent_drafts SET revert_values=?, updated_at=? WHERE id=?",
                 (json.dumps(snap), old_stamp, expired_meta["id"]),
             )
-            # Applied lyrics draft keeps session revertible=True, but mcp_revertible=False.
+            # Batch lyrics stay session-only (mcp_revertible=False), whereas fresh single-track lyrics are MCP-revertible.
             db.execute(
                 "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,status,revert_values) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     "lyrics-session-only-1",
                     "admin",
                     snap_row[1],
+                    "lyrics_batch",
+                    "Applied Lyrics Batch",
+                    json.dumps({"scan_id": "scan-1", "items": []}),
+                    "[]",
+                    "{}",
+                    old_stamp,
+                    datetime.now(UTC).isoformat(),
+                    "trace-lyrics-batch-1",
+                    "applied",
+                    json.dumps({"applied_at": datetime.now(UTC).isoformat()}),
+                ),
+            )
+            db.execute(
+                "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,status,revert_values) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    "lyrics-mcp-fresh-1",
+                    "admin",
+                    snap_row[1],
                     "lyrics",
-                    "Applied Lyrics",
+                    "Applied Fresh Lyrics",
                     json.dumps({"candidate_id": "c1", "version": 1, "file_version": 1}),
                     "[]",
                     "{}",
                     old_stamp,
                     datetime.now(UTC).isoformat(),
-                    "trace-lyrics-1",
+                    "trace-lyrics-fresh-1",
                     "applied",
                     json.dumps({"applied_at": datetime.now(UTC).isoformat()}),
+                ),
+            )
+            db.execute(
+                "INSERT INTO agent_drafts(id,user_id,library_id,kind,title,payload,evidence,before_values,created_at,updated_at,trace_id,status,revert_values) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    "lyrics-mcp-expired-1",
+                    "admin",
+                    snap_row[1],
+                    "lyrics",
+                    "Applied Expired Lyrics",
+                    json.dumps({"candidate_id": "c2", "version": 1, "file_version": 1}),
+                    "[]",
+                    "{}",
+                    old_stamp,
+                    old_stamp,
+                    "trace-lyrics-expired-1",
+                    "applied",
+                    json.dumps({"applied_at": old_stamp}),
                 ),
             )
 
@@ -2355,17 +2391,21 @@ def test_schema_hides_cover_snapshot_structured_issues_annotations_and_mcp_rever
         assert by_id_summary[expired_meta["id"]]["mcp_revertible"] is False
         assert by_id_summary["lyrics-session-only-1"]["revertible"] is True
         assert by_id_summary["lyrics-session-only-1"]["mcp_revertible"] is False
+        assert by_id_summary["lyrics-mcp-fresh-1"]["revertible"] is True
+        assert by_id_summary["lyrics-mcp-fresh-1"]["mcp_revertible"] is True
+        assert by_id_summary["lyrics-mcp-expired-1"]["revertible"] is True
+        assert by_id_summary["lyrics-mcp-expired-1"]["mcp_revertible"] is False
 
-        assert (
-            result(api, full_tok, "get_draft", {"draft_id": expired_meta["id"]})["mcp_revertible"]
-            is False
+        expired_detail = result(api, full_tok, "get_draft", {"draft_id": expired_meta["id"]})
+        assert expired_detail["mcp_revertible"] is False
+        batch_detail = result(api, full_tok, "get_draft", {"draft_id": "lyrics-session-only-1"})
+        assert batch_detail["mcp_revertible"] is False
+        fresh_lyrics_detail = result(api, full_tok, "get_draft", {"draft_id": "lyrics-mcp-fresh-1"})
+        assert fresh_lyrics_detail["mcp_revertible"] is True
+        expired_lyrics_detail = result(
+            api, full_tok, "get_draft", {"draft_id": "lyrics-mcp-expired-1"}
         )
-        assert (
-            result(api, full_tok, "get_draft", {"draft_id": "lyrics-session-only-1"})[
-                "mcp_revertible"
-            ]
-            is False
-        )
+        assert expired_lyrics_detail["mcp_revertible"] is False
 
 
 def test_create_draft_idempotency_key_migration_retry_and_conflict(
