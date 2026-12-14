@@ -71,7 +71,7 @@ class AgentWorkspaceTest {
                 }
                 if (path == "/api/v1/agent/application-policy") {
                     if (request.method == "PUT") { assertEquals(applicationVersion.toLong(), body.number("version")); applicationMode = body.text("mode"); applicationKinds = body.getAsJsonArray("kinds").map { it.asString }.toSet(); applicationVersion++ }
-                    return@synchronized json(jsonBody("mode" to applicationMode, "kinds" to jsonStrings(applicationKinds.toList()), "version" to applicationVersion, "allowed_kinds" to jsonStrings(listOf("playlist", "cover"))).toString()).setBodyDelay(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    return@synchronized json(jsonBody("mode" to applicationMode, "kinds" to jsonStrings(applicationKinds.toList()), "version" to applicationVersion, "allowed_kinds" to jsonStrings(listOf("playlist", "cover", "book_curation"))).toString()).setBodyDelay(500, java.util.concurrent.TimeUnit.MILLISECONDS)
                 }
                 if (path == "/api/v1/agent/search-settings") {
                     if (request.method == "PUT") searchEnabled = body.flag("enabled")

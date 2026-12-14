@@ -99,7 +99,7 @@ export function useShortcuts(
         return;
       const help = document.querySelector('.shortcut-help[open]');
       if (e.ctrlKey || e.metaKey) {
-        if (!help && key === 'k' && !e.shiftKey) {
+        if (!help && (key === 'k' || e.code === 'KeyK') && !e.shiftKey) {
           e.preventDefault();
           open('search');
         }

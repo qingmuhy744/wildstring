@@ -2647,6 +2647,7 @@ export function Library({
           onQueue={() => {
             setQueueOpen(!queueOpen);
             setLyricsOpen(false);
+            setNotificationsOpen(false);
           }}
           onLyrics={() => {
             setLyricsOpen(!lyricsOpen);

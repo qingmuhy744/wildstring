@@ -130,4 +130,21 @@ class AgentContractsTest {
         assertTrue(singleMetaSummary.any { it.contains("晴天") })
         assertTrue(singleMetaSummary.any { it.contains("艺人") })
     }
+
+    @Test fun applicationPolicyLabelsCoverAllAutoApplicableKinds() {
+        val expected = mapOf(
+            "playlist" to R.string.agent_pol_kind_playlist,
+            "metadata" to R.string.agent_pol_kind_metadata,
+            "album_metadata" to R.string.agent_pol_kind_album_metadata,
+            "metadata_batch" to R.string.agent_pol_kind_metadata_batch,
+            "cover" to R.string.agent_pol_kind_cover,
+            "lyrics" to R.string.agent_pol_kind_lyrics,
+            "intake" to R.string.agent_pol_kind_intake,
+            "book_curation" to R.string.agent_pol_kind_book_curation,
+        )
+        expected.forEach { (kind, resId) ->
+            assertEquals(resId, applicationPolicyKindLabelRes(kind))
+        }
+        assertNull(applicationPolicyKindLabelRes("unknown_kind"))
+    }
 }
