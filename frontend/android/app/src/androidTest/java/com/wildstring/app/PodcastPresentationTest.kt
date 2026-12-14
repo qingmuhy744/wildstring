@@ -202,7 +202,14 @@ class PodcastPresentationTest {
         }
         compose.runOnIdle { f.completed.value = true }
         compose.onNodeWithTag("podcast-episode-progress-${f.episode.id}").assertDoesNotExist()
+        compose.onNodeWithText(label(R.string.pod_scr_completed), useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithContentDescription(label(R.string.pod_scr_play_episode_desc)).onFirst()
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("podcast-episode-actions-${f.episode.id}")
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         capture("presentation-row-completed")
+        compose.runOnIdle { f.dark.value = false }
+        capture("presentation-row-completed-light")
     }
 
     @Test fun coverGesturesKeepHorizontalTabsAndPullDownDismissal(): Unit = Fixture().use { f ->

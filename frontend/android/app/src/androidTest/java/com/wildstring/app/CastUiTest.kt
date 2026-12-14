@@ -570,12 +570,17 @@ class CastUiTest {
                 }
                 compose.onNodeWithText(uiString(R.string.cast_initial_seek_failed)).performScrollTo().assertIsDisplayed()
                 compose.runOnIdle { vm.settings.appearance("dark") }
+                compose.waitUntil(10_000) {
+                    compose.onAllNodesWithTag("cast-volume-slider").fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag("cast-mute-button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                compose.onNodeWithTag("cast-volume-slider").assertIsDisplayed()
                 captureScreenshot("cast-phone-dark-output-sheet.png")
                 compose.runOnIdle { vm.settings.appearance("light") }
                 captureScreenshot("cast-phone-light-output-sheet.png")
 
-                compose.onNodeWithTag("cast-volume-readout").performScrollTo().assertIsDisplayed()
-                compose.onNodeWithTag("cast-volume-slider").performScrollTo().performTouchInput {
+                compose.onNodeWithTag("cast-volume-readout").assertIsDisplayed()
+                compose.onNodeWithTag("cast-volume-slider").performTouchInput {
                     val y = centerY
                     down(Offset(width * 0.25f, y))
                     moveTo(Offset(width * 0.42f, y), delayMillis = 80)
@@ -694,7 +699,7 @@ class CastUiTest {
                     compose.onAllNodesWithTag("cast-nodes-dialog").fetchSemanticsNodes().isNotEmpty() &&
                         compose.onAllNodesWithTag("cast-node-row-客厅路由").fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.onNodeWithTag("cast-node-name-input").performTextReplacement("Living Room's \$Speaker")
+                compose.onNodeWithTag("cast-node-name-input").performClick().performTextReplacement("Living Room's \$Speaker")
                 compose.onNodeWithTag("cast-node-create-button").performClick()
 
                 compose.waitUntil(10_000) {
@@ -706,6 +711,8 @@ class CastUiTest {
                     .assertTextContains("--name 'Living Room'\\''s \$Speaker' --interface br-lan --config /etc/wildstring-cast/config.toml", substring = true)
 
                 compose.runOnIdle { vm.settings.appearance("dark") }
+                compose.onNodeWithText(uiString(R.string.cast_copy_token)).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+                compose.onNodeWithText(uiString(R.string.cast_copy_pair_command)).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
                 captureScreenshot("cast-phone-dark-settings-nodes.png")
 
                 compose.runOnIdle { vm.settings.appearance("light") }

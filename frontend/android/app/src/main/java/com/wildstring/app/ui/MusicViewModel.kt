@@ -1794,6 +1794,8 @@ class MusicViewModel @Inject constructor(
             if (toIndex in 0 until c.mediaItemCount && from != toIndex) {
                 c.moveMediaItem(from, toIndex)
                 rebuildQueue()
+                // Publish the new order before the drag preview is released.
+                mutable.update { it.copy(queue = queueSnapshot) }
                 bumpQueueEditEpoch()
             }
         }

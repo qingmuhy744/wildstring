@@ -4295,7 +4295,7 @@ private fun BookCompanionAudioBar(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
-                modifier = Modifier.size(40.dp).focusProperties { canFocus = false }.testTag("book-reader-audio-play"),
+                modifier = Modifier.size(48.dp).focusProperties { canFocus = false }.testTag("book-reader-audio-play"),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     if (loading || delayed(buffering, 300)) {
@@ -4323,7 +4323,7 @@ private fun BookCompanionAudioBar(
             )
             IconButton(
                 onClick = onHide,
-                modifier = Modifier.size(40.dp).focusProperties { canFocus = false }.testTag("book-reader-audio-hide"),
+                modifier = Modifier.size(48.dp).focusProperties { canFocus = false }.testTag("book-reader-audio-hide"),
             ) {
                 Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.books_hide_companion_audio), tint = subtitleColor)
             }

@@ -4,11 +4,10 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
-import android.text.Spannable
+import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.method.LinkMovementMethod
-import android.text.style.BackgroundColorSpan
 import android.text.style.ClickableSpan
 import android.text.style.URLSpan
 import android.view.View
@@ -23,6 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -83,10 +85,12 @@ internal fun Spanned.podcastSections(): List<PodcastTimestamp> {
 internal fun PodcastArticleViewport(
     scroll: ScrollState,
     motionAllowed: Boolean,
-    content: @Composable (Modifier, (IntRange?) -> Unit) -> Unit,
+    content: @Composable (Modifier, (Layout?, IntRange?) -> Unit) -> Unit,
 ) {
     var viewportY by remember { mutableIntStateOf(0) }
     var textY by remember { mutableIntStateOf(0) }
+    var textLayout by remember { mutableStateOf<Layout?>(null) }
+    val accent = MaterialTheme.colorScheme.primary
     var section by remember { mutableStateOf<IntRange?>(null) }
     val scope = rememberCoroutineScope()
     val outside by remember(scroll) {
@@ -96,21 +100,42 @@ internal fun PodcastArticleViewport(
             scroll.viewportSize > 0 && (lines.last < top || lines.first >= top + scroll.viewportSize)
         }
     }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { viewportY = it.positionInRoot().y.roundToInt() }) {
+    Box(Modifier.fillMaxSize().padding(16.dp).onGloballyPositioned { viewportY = it.positionInRoot().y.roundToInt() }) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(scroll, overscrollEffect = null)
-                .padding(horizontal = 16.dp, vertical = 14.dp).testTag("podcast-article"),
+            Modifier.fillMaxSize().drawWithContent {
+                // Stop at the last complete line, including after a resize or a section jump.
+                val layout = textLayout
+                val top = scroll.value - textY
+                val edge = size.height.roundToInt() - if (outside) 64.dp.roundToPx() else 0
+                val bottom = top + edge
+                val cut = if (layout != null && bottom in 1 until layout.height) {
+                    bottom - layout.getLineTop(layout.getLineForVertical(bottom))
+                } else 0
+                clipRect(bottom = (edge - cut).coerceAtLeast(0).toFloat()) { this@drawWithContent.drawContent() }
+            }.verticalScroll(scroll, overscrollEffect = null).testTag("podcast-article"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val body = Modifier.fillMaxWidth().onGloballyPositioned {
                 // Use content coordinates, so a scroll alone never changes the target.
                 textY = it.positionInRoot().y.roundToInt() - viewportY + scroll.value
+            }.drawWithContent {
+                section?.let {
+                    val x = 1.5.dp.toPx()
+                    drawLine(accent, Offset(x, it.first.toFloat()), Offset(x, it.last + 1f), 3.dp.toPx())
+                }
+                drawContent()
+            }.padding(start = 10.dp)
+            content(body) { layout, lines ->
+                textLayout = layout
+                section = lines
             }
-            content(body) { section = it }
         }
         if (outside) FilledTonalButton(
             onClick = tactile {
-                val target = textY + (section?.first ?: 0) - scroll.viewportSize / 4
+                val first = section?.first ?: 0
+                // Keep the title visible when returning to the opening paragraph.
+                val target = if (first == 0 && textY < scroll.viewportSize) 0
+                    else textY + first - scroll.viewportSize / 4
                 scope.launch {
                     if (motionAllowed) scroll.animateScrollTo(target.coerceIn(0, scroll.maxValue), tween(240))
                     else scroll.scrollTo(target)
@@ -125,7 +150,7 @@ internal fun PodcastArticleViewport(
 @Composable
 internal fun PodcastArticleText(
     raw: String, modifier: Modifier = Modifier, durationMs: Long = 0,
-    positionMs: () -> Long = { -1L }, onSectionBounds: ((IntRange?) -> Unit)? = null,
+    positionMs: () -> Long = { -1L }, onSectionBounds: ((Layout?, IntRange?) -> Unit)? = null,
     onSeek: ((Long) -> Unit)? = null,
 ) {
     val latestSeek = rememberUpdatedState(onSeek)
@@ -143,16 +168,15 @@ internal fun PodcastArticleText(
     }
     val foreground = MaterialTheme.colorScheme.onSurface.toArgb()
     val link = MaterialTheme.colorScheme.tertiary.toArgb()
-    val tint = MaterialTheme.colorScheme.primary.copy(alpha = .14f).toArgb()
-    val highlight = remember(text, tint) { BackgroundColorSpan(tint) }
     if (onSectionBounds != null) DisposableEffect(Unit) {
-        onDispose { onSectionBounds(null) }
+        onDispose { onSectionBounds(null, null) }
     }
     // Leave space to read the final line under the floating return action.
-    val body = if (sections.isEmpty()) modifier else modifier.padding(bottom = 56.dp)
+    val body = if (sections.isEmpty()) modifier else modifier.padding(bottom = 64.dp)
     AndroidView(modifier = body, factory = { context ->
         TextView(context).apply {
             textSize = 17f
+            fontFeatureSettings = "tnum"
             typeface = Typeface.create("serif", Typeface.NORMAL)
             setLineSpacing(0f, 1.4f)
             setPadding(0, 0, 0, 0)
@@ -161,20 +185,16 @@ internal fun PodcastArticleText(
             linksClickable = true
         }
     }, update = { view ->
-        if (view.tag !== highlight) {
+        if (view.tag !== text) {
             view.setText(text, TextView.BufferType.SPANNABLE)
-            view.tag = highlight
+            view.tag = text
         }
         view.setTextColor(foreground)
         view.setLinkTextColor(link)
-        // Change only the background span at a boundary. Keep selection, links and scroll intact.
         val range = active
-        val displayed = view.text as Spannable
-        if (range == null) displayed.removeSpan(highlight)
-        else displayed.setSpan(highlight, range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         if (onSectionBounds != null) view.doOnLayout {
             val layout = view.layout ?: return@doOnLayout
-            onSectionBounds(range?.let {
+            onSectionBounds(layout, range?.let {
                 layout.getLineTop(layout.getLineForOffset(it.start)) until
                     layout.getLineBottom(layout.getLineForOffset(it.end - 1))
             })

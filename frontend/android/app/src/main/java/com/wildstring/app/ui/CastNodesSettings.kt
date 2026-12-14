@@ -8,7 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -112,6 +115,7 @@ internal fun CastNodesDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         val view = LocalView.current
+        val focus = LocalFocusManager.current
         val darkBars = LocalDarkAppearance.current
         LaunchedEffect(view, darkBars) {
             (view.parent as? DialogWindowProvider)?.window?.let { window ->
@@ -127,7 +131,7 @@ internal fun CastNodesDialog(
             modifier = Modifier.fillMaxSize().testTag("cast-nodes-dialog"),
             color = colors.surfaceContainerLow,
         ) {
-            Box(Modifier.fillMaxSize().statusBarsPadding()) {
+            Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                 SettingsPage(
                     back = dismiss,
                     snackbarHost = { SnackbarHost(snackbar) },
@@ -136,7 +140,7 @@ internal fun CastNodesDialog(
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp),
-                        color = colors.surface,
+                        color = colors.surfaceContainer,
                     ) {
                         Column(
                             Modifier.fillMaxWidth().padding(16.dp),
@@ -155,6 +159,7 @@ internal fun CastNodesDialog(
                             onClick = {
                                 val trimmed = nameInput.trim()
                                 if (trimmed.isEmpty() || creating) return@Button
+                                focus.clearFocus()
                                 creating = true
                                 error = null
                                 scope.launch {
@@ -172,10 +177,14 @@ internal fun CastNodesDialog(
                                     }
                                 }
                             },
-                            enabled = !creating && nameInput.trim().isNotEmpty(),
+                            enabled = !creating && nameInput.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                disabledContainerColor = colors.surfaceContainerHighest,
+                                disabledContentColor = colors.onSurfaceVariant,
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 48.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("cast-node-create-button"),
                         ) {
                             Text(stringResource(if (creating) R.string.cast_creating_node else R.string.cast_create_node))
@@ -243,7 +252,7 @@ internal fun CastNodesDialog(
                                                 clipboard.setText(AnnotatedString(item.token))
                                                 scope.launch { snackbar.showSnackbar(resources.getString(R.string.cast_copied_token)) }
                                             },
-                                            modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp),
                                         ) {
                                             Text(stringResource(R.string.cast_copy_token))
                                         }
@@ -252,7 +261,7 @@ internal fun CastNodesDialog(
                                                 clipboard.setText(AnnotatedString(pairCommand))
                                                 scope.launch { snackbar.showSnackbar(resources.getString(R.string.cast_copied_pair_command)) }
                                             },
-                                            modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp),
                                         ) {
                                             Text(stringResource(R.string.cast_copy_pair_command))
                                         }
@@ -403,6 +412,7 @@ private fun CastNodeRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (confirming) {
                         TextButton(
+                            modifier = Modifier.heightIn(min = 48.dp),
                             onClick = onConfirmRevoke,
                             enabled = !revoking,
                             destructive = true,
@@ -410,6 +420,7 @@ private fun CastNodeRow(
                             Text(stringResource(R.string.cast_confirm_revoke))
                         }
                         TextButton(
+                            modifier = Modifier.heightIn(min = 48.dp),
                             onClick = onCancelRevoke,
                             enabled = !revoking,
                         ) {
@@ -417,6 +428,7 @@ private fun CastNodeRow(
                         }
                     } else {
                         TextButton(
+                            modifier = Modifier.heightIn(min = 48.dp),
                             onClick = onRequestRevoke,
                             destructive = true,
                         ) {

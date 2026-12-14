@@ -211,7 +211,7 @@ private fun MetadataLink(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val color = if (header) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    val color = if (enabled) MaterialTheme.colorScheme.tertiary else if (header) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
     val maxLines = if (header) 1 else Int.MAX_VALUE
     if (!enabled) {
         Text(value, modifier.padding(vertical = 6.dp), color = color, style = MaterialTheme.typography.bodyMedium,
@@ -222,6 +222,6 @@ private fun MetadataLink(
         Text(value, Modifier.weight(1f, fill = false), color = color, style = MaterialTheme.typography.bodyMedium,
             maxLines = maxLines, overflow = TextOverflow.Ellipsis)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            tint = color)
     }
 }

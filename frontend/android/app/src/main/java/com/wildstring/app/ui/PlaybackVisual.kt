@@ -184,7 +184,7 @@ internal val playbackStyles: List<Pair<String, String>>
                                 Spacer(Modifier.height(side * .01f))
                                 Box(Modifier.fillMaxWidth().height(1.dp).background(rule))
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    val ink = Color(0xFF3C4A6B)
+                                    val ink = Color(0xFF4A3B2E)
                                     Text(cassetteLabelNote(track), fontFamily = CassetteHandwriting, fontSize = noteSize, color = ink, maxLines = 1)
                                     // The note is short; the artist fills the rest of the line. A missing artist stays blank rather than reading "unknown".
                                     if (track.artist.isNotBlank()) Text(track.artist, Modifier.weight(1f).padding(start = side * .02f), fontSize = noteSize * .85f, color = ink,

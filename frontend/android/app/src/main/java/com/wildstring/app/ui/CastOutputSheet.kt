@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -134,9 +133,8 @@ internal fun CastOutputSheet(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 24.dp, bottom = 24.dp)
+                    .padding(end = 24.dp, top = 24.dp, bottom = 24.dp)
                     .width(380.dp)
-                    .heightIn(max = 580.dp)
                     .testTag("cast-output-panel")
                     .pointerInput(Unit) { detectTapGestures {} },
                 shape = RoundedCornerShape(16.dp),
@@ -185,6 +183,25 @@ private fun CastOutputContent(
     onRefreshAll: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CastDeviceList(vm, castState, bookOutput, onRefreshAll, onDismiss, Modifier.weight(1f, fill = false))
+        if (castState.isCasting) {
+            HorizontalDivider(color = colors.outlineVariant)
+            RemoteVolumePanel(vm = vm, castState = castState)
+        }
+    }
+}
+
+@Composable
+private fun CastDeviceList(
+    vm: MusicViewModel,
+    castState: CastUiState,
+    bookOutput: Boolean,
+    onRefreshAll: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val onlineNodes = remember(castState.nodes) { castState.nodes.filter { it.online } }
@@ -355,13 +372,6 @@ private fun CastOutputContent(
                 }
             }
         }
-
-        if (castState.isCasting) {
-            HorizontalDivider(color = colors.outlineVariant)
-            RemoteVolumePanel(vm = vm, castState = castState)
-        }
-
-        Spacer(Modifier.height(4.dp))
     }
 }
 

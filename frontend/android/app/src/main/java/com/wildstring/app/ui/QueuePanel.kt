@@ -195,7 +195,7 @@ internal fun PodcastQueuePanel(
                                     onClick = { feedback(TactileKind.Tap); vm.addPodcastEpisodeToQueue(item.episode, item.summary, next = false) },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.heightIn(min = 32.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) { Text(stringResource(R.string.q_panel_add_to_queue), style = MaterialTheme.typography.labelMedium) }
                             }
                         }
@@ -408,6 +408,7 @@ internal fun QueueList(
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val drag = remember(list) { QueueDragState(list) { row: QueueRow -> row.entryId } }
+    val ordered = drag.order ?: rows
     val ids = remember(rows) { rows.map { it.entryId } }
     val currentRows by rememberUpdatedState(rows)
     val move by rememberUpdatedState(onMove)
@@ -473,10 +474,10 @@ internal fun QueueList(
                 TextButton({
                     val idx = rows.indexOfFirst { it.entryId == currentEntry }
                     if (idx >= 0) scope.launch { list.animateScrollToItem((idx - 1).coerceAtLeast(0)) }
-                }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.queue_locate_current), fontSize = 12.sp) }
+                }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.queue_locate_current), fontSize = 12.sp) }
             }
             if (onClear != null && rows.isNotEmpty()) {
-                TextButton(onClear, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.testTag("queue-clear")) {
+                TextButton(onClear, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("queue-clear")) {
                     Text(stringResource(R.string.clear), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -525,7 +526,7 @@ internal fun QueueList(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            itemsIndexed(drag.order ?: rows, key = { _, row -> row.entryId }) { index, row ->
+            itemsIndexed(ordered, key = { _, row -> row.entryId }) { index, row ->
                 val active = drag.entryId == row.entryId
                 val current = row.entryId == currentEntry
                 val canSwipe = onSwipeRemove != null && allowRemove && !current && !active
@@ -656,7 +657,11 @@ private fun QueueChromeRow(
     ) {
         Box(Modifier.padding(start = 12.dp).width(28.dp), contentAlignment = Alignment.Center) {
             if (current) PlaybackIndicator(playing, buffering)
-            else Text((index + 1).toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+            else Text(
+                (index + 1).toString(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            )
         }
         Column(Modifier.weight(1f).clickable(enabled = playEnabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onPlay).padding(vertical = 12.dp, horizontal = 8.dp)) {
             Text(title, color = if (current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)

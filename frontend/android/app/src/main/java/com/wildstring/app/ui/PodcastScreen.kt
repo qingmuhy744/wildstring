@@ -31,7 +31,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -660,7 +662,7 @@ private fun PodcastUnifiedQueueSheet(
                                                     onClick = { menuOpen = true },
                                                     shape = RoundedCornerShape(8.dp),
                                                     contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
-                                                    modifier = Modifier.width(100.dp).height(36.dp),
+                                                    modifier = Modifier.width(100.dp).heightIn(min = 48.dp),
                                                 ) {
                                                     Text(stringResource(actionLabelRes), fontSize = 13.sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
                                                     Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -670,7 +672,7 @@ private fun PodcastUnifiedQueueSheet(
                                                     onClick = { menuOpen = true },
                                                     shape = RoundedCornerShape(8.dp),
                                                     contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
-                                                    modifier = Modifier.width(100.dp).height(36.dp),
+                                                    modifier = Modifier.width(100.dp).heightIn(min = 48.dp),
                                                 ) {
                                                     Text(stringResource(actionLabelRes), fontSize = 13.sp, maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                                                     Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -985,7 +987,7 @@ private fun PodcastCardItem(
                 Box {
                     IconButton(
                         onClick = { showMenu = true },
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             Icons.Default.MoreVert,
@@ -1199,7 +1201,15 @@ private fun PodcastDetailView(
                                 val episodeTotal = podcast.totalEpisodes.coerceAtLeast(detail?.episodes?.size ?: 0)
                                 if (episodeTotal > 0 || podcast.unplayedEpisodes > 0) {
                                     Text(
-                                        text = stringResource(R.string.pod_scr_total_episodes, episodeTotal) + if (podcast.unplayedEpisodes > 0) " · " + stringResource(R.string.pod_scr_unplayed_episodes, podcast.unplayedEpisodes) else "",
+                                        text = buildAnnotatedString {
+                                            append(stringResource(R.string.pod_scr_total_episodes, episodeTotal))
+                                            if (podcast.unplayedEpisodes > 0) {
+                                                append(" · ")
+                                                withStyle(SpanStyle(color = MaterialTheme.colorScheme.tertiary)) {
+                                                    append(stringResource(R.string.pod_scr_unplayed_episodes, podcast.unplayedEpisodes))
+                                                }
+                                            }
+                                        },
                                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -1296,9 +1306,23 @@ private fun PodcastDetailView(
                             .padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FilterChip(episodeScope == "all", { episodeScope = "all" }, label = { Text(stringResource(R.string.pod_scr_filter_all), maxLines = 1, softWrap = false) })
-                        FilterChip(episodeScope == "favorite", { episodeScope = "favorite" }, label = { Text(stringResource(R.string.podcast_filter_favorites), maxLines = 1, softWrap = false) })
-                        FilterChip(episodeScope == "unplayed", { episodeScope = "unplayed" }, label = { Text(stringResource(R.string.pod_scr_filter_unplayed), maxLines = 1, softWrap = false) })
+                        val colors = MaterialTheme.colorScheme
+                        for ((scope, label) in listOf(
+                            "all" to R.string.pod_scr_filter_all,
+                            "unplayed" to R.string.pod_scr_filter_unplayed,
+                            "favorite" to R.string.podcast_filter_favorites,
+                        )) {
+                            FilterChip(
+                                selected = episodeScope == scope,
+                                onClick = { episodeScope = scope },
+                                label = { Text(stringResource(label), maxLines = 1, softWrap = false) },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colors.onSurface,
+                                    selectedLabelColor = colors.surface,
+                                ),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(12.dp))
 
@@ -1310,7 +1334,7 @@ private fun PodcastDetailView(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = stringResource(R.string.pod_scr_episodes_header, sortedEpisodes.size),
+                            text = stringResource(R.string.pod_scr_episodes_fallback),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -1424,8 +1448,7 @@ internal fun EpisodeRowItem(
             .fillMaxWidth()
             .testTag("podcast-episode-${episode.id}")
             .combinedClickable(onClick = { details = true }, onLongClick = { showMenu = true }, onLongClickLabel = stringResource(R.string.pod_scr_episode_actions))
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .alpha(if (episode.completed) 0.62f else 1f),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         shape = RoundedCornerShape(12.dp),
         color = if (isActive) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceContainerLow,
         border = if (isActive) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
@@ -1439,7 +1462,7 @@ internal fun EpisodeRowItem(
             ) {
                 FilledIconButton(
                     onClick = tactile(onPlay),
-                    modifier = Modifier.size(38.dp),
+                    modifier = Modifier.size(48.dp),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = if (episode.completed) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer,
@@ -1449,11 +1472,11 @@ internal fun EpisodeRowItem(
                     Icon(
                         Icons.Default.PlayArrow,
                         contentDescription = stringResource(R.string.pod_scr_play_episode_desc),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(20.dp).offset(x = 1.dp),
                     )
                 }
 
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(6.dp))
 
                 Text(
                     text = episode.title,
@@ -1470,7 +1493,7 @@ internal fun EpisodeRowItem(
                 Box {
                     IconButton(
                         onClick = { showMenu = true },
-                        modifier = Modifier.size(32.dp).testTag("podcast-episode-actions-${episode.id}"),
+                        modifier = Modifier.size(48.dp).testTag("podcast-episode-actions-${episode.id}"),
                     ) {
                         Icon(
                             Icons.Default.MoreVert,
@@ -1532,7 +1555,7 @@ internal fun EpisodeRowItem(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 50.dp, top = 6.dp),
+                    .padding(start = 54.dp, top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1542,8 +1565,33 @@ internal fun EpisodeRowItem(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                    val emphasis = if (episode.completed) muted else MaterialTheme.colorScheme.tertiary
+                    val separator = if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad) "·  " else ""
+                    val statusPrefix = if (shortDate.isBlank() && durationText.isBlank()) "" else separator
+                    if (shortDate.isNotBlank()) {
+                        Text(
+                            text = shortDate,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    if (durationText.isNotBlank()) {
+                        Text(
+                            text = if (shortDate.isBlank()) durationText else separator + durationText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = emphasis,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                     if (episode.completed) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (statusPrefix.isNotEmpty()) {
+                                Text(statusPrefix, style = MaterialTheme.typography.bodySmall, color = muted)
+                            }
                             Icon(
                                 Icons.Default.Check,
                                 contentDescription = null,
@@ -1560,37 +1608,31 @@ internal fun EpisodeRowItem(
                             )
                         }
                     }
+                    if (!episode.completed && episode.positionSeconds > 0) {
+                        Text(
+                            text = statusPrefix + stringResource(
+                                R.string.pod_scr_remaining_minutes,
+                                ((episode.durationSeconds - episode.positionSeconds + 59) / 60).coerceAtLeast(1),
+                            ),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.tertiary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                     if (isFavorite) {
                         Icon(
                             Icons.Default.Favorite,
                             contentDescription = stringResource(R.string.pod_scr_favorite_desc),
                             modifier = Modifier.size(13.dp),
-                            tint = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (shortDate.isNotBlank()) {
-                        Text(
-                            text = shortDate,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (durationText.isNotBlank()) {
-                        Text(
-                            text = durationText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.tertiary,
-                            maxLines = 1,
-                            softWrap = false,
+                            tint = if (episode.completed) muted else MaterialTheme.colorScheme.error,
                         )
                     }
                     if (episode.resourceSaved || episode.resourceAutomatic) {
                         Text(
                             text = if (episode.resourceSaved) stringResource(R.string.pod_scr_saved) else stringResource(R.string.pod_scr_auto_saved),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.tertiary,
+                            color = emphasis,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -1599,15 +1641,6 @@ internal fun EpisodeRowItem(
                             text = stringResource(R.string.pod_scr_playback_cached),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                    if (!episode.completed && episode.positionSeconds > 0) {
-                        Text(
-                            text = stringResource(R.string.pod_scr_remaining_minutes, ((episode.durationSeconds - episode.positionSeconds + 59) / 60).coerceAtLeast(1)),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.tertiary,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -1637,7 +1670,7 @@ internal fun EpisodeRowItem(
             if (episode.positionSeconds > 0 && !episode.completed && episode.durationSeconds > 0) {
                 LinearProgressIndicator(
                     progress = { (episode.positionSeconds.toFloat() / episode.durationSeconds).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().padding(start = 50.dp, top = 8.dp).height(3.dp).testTag("podcast-episode-progress-${episode.id}"),
+                    modifier = Modifier.fillMaxWidth().padding(start = 54.dp, top = 8.dp).height(3.dp).testTag("podcast-episode-progress-${episode.id}"),
                     color = MaterialTheme.colorScheme.tertiary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     gapSize = 0.dp,
