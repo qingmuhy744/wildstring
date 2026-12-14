@@ -258,6 +258,45 @@ async function setTheme(page: Page, theme: 'light' | 'dark') {
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 }
 
+test('投放节点加载、失败重试与空态生成入口', async ({ page }) => {
+  await login(page);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/v1/cast/nodes', (route) => route.fulfill({ json: { items: [] } }));
+  await page.route(
+    '**/api/v1/cast/nodes',
+    async (route) => {
+      await pending;
+      await route.fulfill({ status: 503, json: { detail: '无法读取投放节点，请重试。' } });
+    },
+    { times: 1 },
+  );
+  const settings = await personalSettings(page, 'playback');
+  const card = settings.getByRole('region', { name: '投放节点' });
+  const form = card.getByRole('form', { name: '生成配对凭据' });
+  try {
+    await expect(card.getByRole('status')).toContainText('正在读取投放节点');
+    await card.scrollIntoViewIfNeeded();
+    await captureExperience(page, 'cast-nodes-loading');
+  } finally {
+    release();
+  }
+  const alert = card.getByRole('alert');
+  await expect(alert).toBeVisible();
+  await expect(form).not.toContainText('尚未配对投放节点');
+  await captureExperience(page, 'cast-nodes-error');
+  await alert.getByRole('button', { name: '重试' }).click();
+  await expect(form).toContainText('尚未配对投放节点');
+  await captureExperience(page, 'cast-nodes-empty');
+  const create = form.getByRole('button', { name: '生成配对凭据' });
+  const name = form.getByRole('textbox', { name: '节点名称' });
+  await create.click();
+  await expect(name).toBeFocused();
+  await name.fill('   ');
+  await create.click();
+  await expect(name).toBeFocused();
+});
+
 test('投放节点配对、SSE 实时发现、输出切换与远程音量控制', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop', 'Runs in desktop browser project');
   test.setTimeout(60_000);
@@ -878,8 +917,17 @@ test('首次连接和重连补读投放快照，允许切离已经消失的设�
   releaseInitial();
   holdSnapshot = undefined;
   await expect(trigger).toBeVisible();
+  await trigger.press('Enter');
+  const popover = page.getByRole('dialog', { name: '播放输出' });
+  const close = popover.getByRole('button', { name: '关闭' });
+  await expect(close).toBeFocused();
+  await captureExperience(page, 'cast-bar-focus');
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await trigger.press('Enter');
+  await close.click();
+  await expect(trigger).toBeFocused();
   await trigger.click();
-  const popover = page.getByTestId('cast-output-popover');
   const first = popover.getByRole('button', { name: /合成音箱 A/ });
   await expect(first).toBeVisible();
   const search = page.getByRole('searchbox', { name: '搜索曲库' });
@@ -6802,7 +6850,8 @@ for (const podcast of [false, true]) {
       top = await scroll();
       expect(top).toBeGreaterThan(0);
     }
-    await output.click();
+    await output.press('Enter');
+    await expect(popover.getByRole('button', { name: '关闭' })).toBeFocused();
     await expect(speaker).toBeVisible();
     await speaker.click();
     await expect.poll(() => commands[0]?.action).toBe('play_queue');

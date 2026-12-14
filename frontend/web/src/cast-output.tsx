@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { CastController, CastDevice, CastNode } from './cast';
@@ -83,20 +83,25 @@ export function CastOutputControl({
     if (!visible) setOpen(false);
   }, [visible]);
 
+  const close = useCallback(() => {
+    setOpen(false);
+    wrapRef.current?.querySelector('button')?.focus({ preventScroll: true });
+  }, []);
+
   useEffect(() => {
     if (!open) return;
-    if (fullscreen) popoverRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    popoverRef.current?.querySelector('button')?.focus({ preventScroll: true });
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (wrapRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
       }
-      setOpen(false);
+      close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        wrapRef.current?.querySelector('button')?.focus({ preventScroll: true });
-        setOpen(false);
+        event.preventDefault();
+        close();
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -105,7 +110,7 @@ export function CastOutputControl({
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, fullscreen]);
+  }, [open, close]);
 
   const groupedNodes = useMemo(() => {
     if (!cast) return [] as Array<{ node: CastNode; devices: CastDevice[] }>;
@@ -179,10 +184,7 @@ export function CastOutputControl({
               <button
                 type="button"
                 className="cast-popover-close"
-                onClick={() => {
-                  setOpen(false);
-                  wrapRef.current?.querySelector('button')?.focus({ preventScroll: true });
-                }}
+                onClick={close}
                 aria-label={t('cast.close')}
               >
                 <Icon name="close" />
