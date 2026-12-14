@@ -1099,7 +1099,6 @@
     <string name="lyric_vp_jump_to_time">Jump to %1$s</string>
     <string name="lyric_vp_resume_follow">Back to current line</string>
     <string name="lyric_vp_romanization">Romanization</string>
-    <string name="lyric_vp_select_line_time">Select lyric timestamp</string>
     <string name="lyric_vp_toggle_lyrics_animation">Toggle lyrics and visualizer</string>
     <string name="lyric_vp_translation">Translation</string>
     <string name="lyric_vp_view_artwork">View cover art</string>

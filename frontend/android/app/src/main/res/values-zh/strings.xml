@@ -1099,7 +1099,6 @@
     <string name="lyric_vp_jump_to_time">跳转到 %1$s</string>
     <string name="lyric_vp_resume_follow">回到当前歌词</string>
     <string name="lyric_vp_romanization">音译</string>
-    <string name="lyric_vp_select_line_time">选择歌词时间</string>
     <string name="lyric_vp_toggle_lyrics_animation">切换歌词与播放动画</string>
     <string name="lyric_vp_translation">译文</string>
     <string name="lyric_vp_view_artwork">查看大封面</string>
