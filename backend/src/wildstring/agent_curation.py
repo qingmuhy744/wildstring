@@ -178,10 +178,14 @@ def apply(service, actor, connection, kind, payload, *, cover_plan=None, source_
     actor.require("library:manage", admin=True)
     if kind == "cover":
         body = validate(CoverSelection, payload)
-        selections = CoverSelections(service.providers)
-        if cover_plan is not None:
-            return selections.persist_in_transaction(connection, body, *cover_plan)
-        return selections.save_in_transaction(connection, body)
+        return CoverSelections(service.providers).save_in_transaction(
+            connection,
+            body,
+            cover_plan=cover_plan,
+            user_id=actor.user_id,
+            source="agent_draft",
+            source_ref=source_ref,
+        )
     body = _resolve_batch(validate(MetadataBatch, payload))
     records(service, body, connection)  # Check the whole selection before writing any row.
     if body.cover_draft_id and cover_plan is None:
@@ -221,8 +225,14 @@ def apply(service, actor, connection, kind, payload, *, cover_plan=None, source_
     album_metadata.finish_moves(connection, service.library_id, origins)
     versions = {item.track_id: item.metadata_version + 1 for item in body.items}
     if cover_plan:
-        cover_result = CoverSelections(service.providers).persist_in_transaction(
-            connection, body.cover_snapshot, *cover_plan, metadata_changed=frozenset(versions)
+        cover_result = CoverSelections(service.providers).save_in_transaction(
+            connection,
+            body.cover_snapshot,
+            cover_plan=cover_plan,
+            metadata_changed=frozenset(versions),
+            user_id=actor.user_id,
+            source="agent_draft",
+            source_ref=source_ref,
         )
         versions.update({target.track_id: target.metadata_version + 1 for target in cover_plan[1]})
         connection.execute(

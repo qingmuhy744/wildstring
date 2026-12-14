@@ -228,6 +228,8 @@ def test_import_restores_album_from_hash_bound_group_and_preserves_source(
         assert detail(api, album["id"])["description"] == "Album note"
         group = api.get(MANAGE, params={"album_id": album["id"]}).json()
         assert group["tracks"][0]["metadata"]["description"] == "Track note"
+        history = api.get(f"/api/v1/manage/albums/{album['id']}/history").json()["items"]
+        assert [(e["object_kind"], e["source"]) for e in history] == [("album_metadata", "sidecar")]
     assert manifest.read_text() == raw
     assert hashlib.sha256(path.read_bytes()).hexdigest() == sha
 
@@ -290,6 +292,9 @@ def test_album_draft_auto_application_revert_and_drift(settings, authenticated_c
 
         reverted = result(api, token, "revert_draft", apply(1))
         assert reverted["status"] == "reverted" and detail(api, aid)["description"] == "original"
+        history = api.get(f"/api/v1/manage/albums/{aid}/history").json()["items"]
+        assert [e["source"] for e in history] == ["agent_revert", "agent_draft", "manual"]
+        assert history[0]["source_ref"] == history[1]["source_ref"] == reverted["id"]
         undo = apply(3)
         assert edit(
             api, aid, album_description="human correction", album_metadata_version=4

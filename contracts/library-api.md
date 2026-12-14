@@ -1,6 +1,6 @@
 # 曲库 API v1
 
-当前接口读取托管曲库，为只读，所有接口均需已登录的管理员或普通用户会话；未登录返回 401。部署默认仅绑定宿主机回环地址。认证与串流接口见 [播放与登录](playback-auth-api.md)；管理操作另见 [曲库管理](library-management.md)。
+下表中的浏览与扫描查询接口只读，管理员和普通用户登录后均可使用。未登录返回 401。专辑编辑历史使用单独的管理权限。部署默认仅绑定宿主机回环地址。认证与串流接口见 [播放与登录](playback-auth-api.md)；管理操作另见 [曲库管理](library-management.md)。
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
@@ -20,6 +20,16 @@
 专辑列表、艺人专辑列表与详情按同一范围的成员曲目聚合。每页一次批量读取成员。`release_date` 取最小非空日期，缺失为 null。`label` 忽略空值，非空厂牌规范化后一致才返回，否则为 `""`。`genres`、`tags` 为字符串数组，缺失为 `[]`。按 NFKC、大小写折叠及空白归一化去重，按归一化键稳定排序，展示保留代表值。
 
 仅详情带独立的 `description` 和 `metadata_version`，无记录时分别为 `""`、`0`。清空后版本仍递增。列表不带简介。曲目说明及版本与此无关。编辑见[曲库管理](library-management.md)。
+
+### 专辑编辑历史
+
+管理端在可访问且有可用曲目的专辑上查询历史，需要 `library:inspect`。以下路径均相对 `/api/v1/manage/albums/{album_id}/history`。恢复还需要 `metadata:write` 和 `X-Wildstring-Client` 请求头。历史条数与保存期限见[清理规则](history-retention.md#保留规则)。
+
+- `GET` 可用 `kind=album_metadata|cover` 筛选，默认合并两类。按时间倒序返回分页摘要，`limit` 默认为 20，范围为 1–100，`offset` 从 0 开始。摘要含操作者、时间、来源、关联 ID 及简介预览或封面变更曲数。
+- `GET /{entry_id}` 补充 `before_snapshot`、`after_snapshot`。简介快照为 `{description}`，封面快照为 `{tracks:[{track_id,filename}]}`。只记录自定义封面发生变化的曲目，`filename` 为内容的 SHA-256，null 表示使用本地默认封面。整张专辑改名迁移时，历史按[简介迁移规则](library-management.md)随专辑转移，未曾填写简介的专辑也可迁移封面历史。
+- `GET /{entry_id}/cover?target=before|after&track_id=…` 返回对应的 JPEG 缩略图。省略曲目 ID 时返回该侧第一张自定义封面，无匹配图返回 404。
+- `POST /{entry_id}/restore` 请求体包含 `target`（`before` 或 `after`，默认 `before`）以及当前版本。简介传 `version`，取自 `GET /api/v1/manage/metadata/albums?album_id=…` 的 `album_metadata_version`。封面传同一响应的 `cover_version`，它由可用成员、各曲目的资料版本和封面哈希生成。版本冲突、快照中的曲目已离开专辑或封面文件缺失、校验失败时返回 409，整次操作回滚。
+- 恢复仅覆盖对应简介或快照列出的曲目封面，刷新便携侧车，返回 `{restored:true,object_kind,album_id}`。实际变更写入新历史，`source=restore` 且 `source_ref` 指向被恢复的记录，可再次恢复该次操作前的内容。原有音频和传统目录封面文件不随历史恢复而改写。
 
 ## 名称排序与字母定位
 
