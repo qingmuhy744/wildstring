@@ -307,6 +307,18 @@ export class PodcastProgressStore {
       return;
     if (!Number.isFinite(position) || position < 0) return;
     const seconds = Math.floor(position);
+    // An earlier checkpoint can still own the upload slot when playback resumes.
+    // Coalesce heartbeats into the queued play until that play has been sent.
+    const sending = this.sending.get(id);
+    if (
+      event === 'progress' &&
+      !force &&
+      record.event === 'play' &&
+      record.dirty &&
+      sending &&
+      sending.record !== record
+    )
+      event = 'play';
     if (
       record.event === 'ended' &&
       seconds === record.position_seconds &&
