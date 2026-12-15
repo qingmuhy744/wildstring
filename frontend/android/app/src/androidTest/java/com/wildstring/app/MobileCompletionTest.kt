@@ -69,6 +69,9 @@ class MobileCompletionTest {
         val disconnected = AtomicBoolean(false)
         val requests = ConcurrentLinkedQueue<String>()
         val mutations = ConcurrentLinkedQueue<Pair<String, String>>()
+        val handoffEvents = ConcurrentLinkedQueue<String>()
+        @Volatile var hiddenChapter = false
+        @Volatile var bookStatus = 200
         val slow = AtomicBoolean(false)
         val showSuggestions = AtomicBoolean(false)
         val failLyrics = AtomicBoolean(false)
@@ -133,6 +136,32 @@ class MobileCompletionTest {
                         return json(importSettings)
                     }
                     if (path.endsWith("/auth/logout")) return MockResponse().setResponseCode(204)
+                    if (path.endsWith("/podcasts/queue")) return json("""{"version":2,"items":[{"episode_id":"ep"},{"episode_id":"next"}]}""")
+                    if (path.endsWith("/podcasts/series") || path.endsWith("/episodes/ep") || path.endsWith("/episodes/next")) {
+                        val show = PodcastSummary("series", "合成节目", feedUrl = "https://example.invalid/feed")
+                        val episode = PodcastEpisode("ep", show.id, "guid", "待播单集", audioUrl = "https://example.invalid/test.mp3", durationSeconds = 12)
+                        val next = episode.copy(id = "next", title = "后续单集")
+                        return json(Gson().toJson(when {
+                            path.endsWith("/series") -> PodcastDetail(show, listOf(episode, next))
+                            path.endsWith("/next") -> next
+                            else -> episode
+                        }))
+                    }
+                    if (path.endsWith("/books/book")) return json("""{"id":"book","title":"合成有声书","has_audiobook":true,"library_id":"lib"}""").setResponseCode(bookStatus)
+                    if (path.endsWith("/books/book/audiobook")) return json("""{"chapters":[
+                        {"chapter_index":0,"file_index":0,"title":"开篇","start_file_ms":0,"end_file_ms":3000},
+                        {"chapter_index":1,"file_index":0,"title":"第二章","start_file_ms":3000,"end_file_ms":12000,"hidden":$hiddenChapter}]}""")
+                    if (path.endsWith("/episodes/ep/progress") || path.endsWith("/books/book/listening-progress")) {
+                        if (request.method == "PUT") {
+                            val payload = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                            handoffEvents.add(request.getHeader("X-Wildstring-Handoff").orEmpty() + ":" + payload.text("event"))
+                            payload.addProperty("episode_id", "ep")
+                            payload.addProperty("version", 2 + handoffEvents.size)
+                            return json(payload.toString())
+                        }
+                        if (path.endsWith("/listening-progress")) return json("""{"version":2,"chapter_index":1,"chapter_position_ms":2000,"playback_rate":1.5}""")
+                        return json("""{"episode_id":"ep","version":2,"device_id":"web","session_id":"remote-session","position_seconds":3,"duration_seconds":12}""")
+                    }
                     if (path.endsWith("/playback/state")) {
                         if (request.method == "PUT") { val body = JsonParser.parseString(request.body.readUtf8()).asJsonObject; assertFalse(body.has("updated_at")); if (body["version"].asInt != JsonParser.parseString(snapshot).asJsonObject["version"].asInt) return json("""{"detail":"playback_version_conflict"}""").setResponseCode(409); body.addProperty("version", body["version"].asInt + 1); body.addProperty("updated_at", java.time.Instant.now().toString()); body.addProperty("handoff_supported", true)
                             val previous = JsonParser.parseString(snapshot).asJsonObject
@@ -786,6 +815,116 @@ class MobileCompletionTest {
         }
         compose.onNodeWithTag("playback-handoff-notice").assertIsDisplayed()
         compose.onNodeWithText(uiString(R.string.load)).assertIsEnabled()
+    }
+
+    @Test fun podcastHandoffKeepsQueueAndShowDistinctUntilExplicitPlay() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            val pause = LongFormHandoff("podcast", "ep", "web", recentAt(), 2, "合成节目", "待播单集", 3000, source = "queue")
+            fun poll(event: LongFormHandoff) {
+                fixture.snapshot = gson.toJson(SharedPlayback(longForm = event, handoffSupported = true))
+                runBlocking { vm.checkSharedPlayback() }
+            }
+            try {
+                compose.runOnIdle { vm.observeProgress(false); vm.syncMode("ask") }
+                poll(pause.copy(deviceId = vm.podcastProgress.deviceId()))
+                assertNull(vm.state.value.handoff)
+                poll(pause)
+                compose.waitUntil(5000) { compose.onNodeWithText(pause.subtitle).isDisplayed() }
+                compose.onNodeWithText(pause.title).assertIsDisplayed()
+                compose.mainClock.advanceTimeBy(400)
+                capture("handoff-podcast.png")
+                fixture.headCode.set(404)
+                assertTrue(runCatching { runBlocking { vm.acceptHandoff() } }.exceptionOrNull() is retrofit2.HttpException)
+                assertTrue(vm.state.value.queue.isEmpty())
+                fixture.headCode.set(200)
+                compose.onNodeWithText(uiString(R.string.load)).performClick()
+                compose.waitUntil(10_000) { vm.state.value.handoff == null && vm.state.value.queue.size == 2 }
+                compose.runOnIdle {
+                    assertEquals("ep", vm.state.value.current?.podcastEpisodeId)
+                    assertTrue(vm.followsPodcastQueue)
+                    assertFalse(vm.controller!!.playWhenReady)
+                    assertEquals(3000L, vm.controller!!.currentPosition)
+                }
+                poll(pause.copy(positionMs = 2000, version = 3))
+                assertNull(vm.state.value.handoff)
+                assertTrue(fixture.handoffEvents.isEmpty())
+                compose.runOnIdle { vm.toggle() }
+                compose.waitUntil(10_000) { vm.state.value.playing && "queue:play" in fixture.handoffEvents }
+                compose.runOnIdle { vm.toggle() }
+                compose.waitUntil(10_000) { "queue:pause" in fixture.handoffEvents }
+                val writes = fixture.handoffEvents.size
+                compose.runOnIdle { vm.syncMode("auto") }
+                poll(pause.copy(source = "show", pausedAt = recentAt(2)))
+                compose.runOnIdle {
+                    assertFalse(vm.followsPodcastQueue)
+                    assertFalse(vm.controller!!.playWhenReady)
+                    assertEquals(3000L, vm.controller!!.currentPosition)
+                }
+                assertEquals(writes, fixture.handoffEvents.size)
+                compose.runOnIdle { vm.syncMode("off"); vm.toggle() }
+                compose.waitUntil(10_000) { "off:play" in fixture.handoffEvents }
+                assertFalse(fixture.mutations.any { it.first.endsWith("/playback/state") || it.first.endsWith("/podcasts/queue") })
+            } finally { cleanup(vm) }
+        }
+    }
+
+    @Test fun audiobookHandoffRechecksVersionAccessAndChapterBeforeReplacingLocalPlayback() {
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            val pause = LongFormHandoff("audiobook", "book", "web", recentAt(), 2, "合成有声书", "第二章", 2000,
+                chapterIndex = 1, playbackRate = 1.5f)
+            fun snapshot(event: LongFormHandoff) = gson.toJson(SharedPlayback(longForm = event, handoffSupported = true))
+            try {
+                compose.runOnIdle { vm.observeProgress(false); vm.syncMode("ask") }
+                fixture.snapshot = snapshot(pause.copy(deviceId = vm.repository.bookDeviceId()))
+                runBlocking { vm.checkSharedPlayback() }
+                assertNull(vm.state.value.handoff)
+                fixture.snapshot = snapshot(pause)
+                runBlocking { vm.checkSharedPlayback() }
+                compose.waitUntil(5000) { compose.onNodeWithText(pause.subtitle).isDisplayed() }
+                compose.onNodeWithText(pause.title).assertIsDisplayed()
+                compose.mainClock.advanceTimeBy(400)
+                capture("handoff-audiobook.png")
+                fixture.bookStatus = 403
+                assertTrue(runCatching { runBlocking { vm.acceptHandoff() } }.exceptionOrNull() is retrofit2.HttpException)
+                fixture.bookStatus = 200
+                fixture.headCode.set(404)
+                assertTrue(runCatching { runBlocking { vm.acceptHandoff() } }.exceptionOrNull() is retrofit2.HttpException)
+                fixture.headCode.set(200)
+                fixture.hiddenChapter = true
+                assertTrue(runCatching { runBlocking { vm.acceptHandoff() } }.exceptionOrNull() is java.io.IOException)
+                fixture.hiddenChapter = false
+                fixture.resumeAfterSnapshot = snapshot(pause.copy(version = 3, positionMs = 4000))
+                assertTrue(runCatching { runBlocking { vm.acceptHandoff() } }.exceptionOrNull() is java.io.IOException)
+                assertNull(vm.bookPlayback.state.value.book)
+                fixture.snapshot = snapshot(pause)
+                runBlocking { vm.acceptHandoff() }
+                compose.waitUntil(10_000) { vm.bookPlayback.state.value.attached && vm.state.value.bookBarActive }
+                compose.runOnIdle {
+                    val state = vm.bookPlayback.state.value
+                    assertEquals("book", state.book?.id)
+                    assertEquals(1, state.index)
+                    assertEquals(2000L, vm.bookPlayback.positionMs.value)
+                    assertEquals(1.5f, state.speed)
+                    assertFalse(state.playing)
+                    assertTrue(vm.state.value.queue.isEmpty())
+                }
+                assertTrue(fixture.handoffEvents.isEmpty())
+                compose.runOnIdle { vm.bookPlayback.togglePlay() }
+                compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing && "playing:" in fixture.handoffEvents }
+                fixture.snapshot = remotePause(50)
+                runBlocking { vm.checkSharedPlayback() }
+                assertNull(vm.state.value.handoff)
+                compose.runOnIdle { vm.bookPlayback.pause() }
+                compose.waitUntil(10_000) { "paused:" in fixture.handoffEvents }
+                compose.runOnIdle { vm.bookPlayback.seekTo(1000) }
+                compose.waitUntil(10_000) { "seek:" in fixture.handoffEvents }
+            } finally {
+                compose.runOnIdle { vm.bookPlayback.stopAndClose() }
+                cleanup(vm)
+            }
+        }
     }
 
     @Test fun crossDevicePromptRestoresPausedAndPausePublishesWithoutManualClaim() {

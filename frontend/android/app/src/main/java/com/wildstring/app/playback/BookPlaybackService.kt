@@ -27,6 +27,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.google.gson.JsonObject
 import com.wildstring.app.MainActivity
 import com.wildstring.app.data.BookSync
+import com.wildstring.app.data.PlaybackSharing
 import com.wildstring.app.data.Repository
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.concurrent.Executors
@@ -41,6 +42,7 @@ import kotlinx.coroutines.sync.withLock
 @OptIn(UnstableApi::class)
 class BookPlaybackService : MediaSessionService() {
     @Inject lateinit var repository: Repository
+    @Inject lateinit var sharing: PlaybackSharing
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaSession
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -49,7 +51,7 @@ class BookPlaybackService : MediaSessionService() {
     private var checkpointKey: Pair<String, String>? = null
     private var checkpointToken: String? = null
     private var checkpoint: BookSync? = null
-    private var started: Pair<String, String>? = null
+    private var startedToken: String? = null
     private var sleep: Job? = null
     private var sleepEndElapsedMs: Long = 0L
 
@@ -176,8 +178,16 @@ class BookPlaybackService : MediaSessionService() {
             .build()
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) started = identity(player.currentMediaItem)
-                save(player.currentMediaItem, player.currentPosition)
+                if (isPlaying) {
+                    startedToken = player.currentMediaItem?.mediaMetadata?.extras?.getString("syncToken")
+                    save(player.currentMediaItem, player.currentPosition, event = "playing")
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && player.playbackState != Player.STATE_ENDED) {
+                    save(player.currentMediaItem, player.currentPosition, event = "paused")
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -217,7 +227,7 @@ class BookPlaybackService : MediaSessionService() {
         work.launch {
             while (isActive) {
                 delay(10_000)
-                if (player.isPlaying) save(player.currentMediaItem, player.currentPosition)
+                if (player.isPlaying) save(player.currentMediaItem, player.currentPosition, event = "playing")
             }
         }
         work.launch {
@@ -262,7 +272,7 @@ class BookPlaybackService : MediaSessionService() {
     }
 
     private fun clearSessionPlayback() {
-        started = null
+        startedToken = null
         checkpoint = null
         checkpointKey = null
         checkpointToken = null
@@ -284,10 +294,13 @@ class BookPlaybackService : MediaSessionService() {
         return owner to book
     }
 
-    private fun save(item: MediaItem?, position: Long, completed: Boolean = false) {
+    private fun save(item: MediaItem?, position: Long, completed: Boolean = false, event: String = "seek") {
         val key = identity(item) ?: return
-        if (key != started || key.first != repository.session.cacheScope()) return
+        if (key.first != repository.session.cacheScope()) return
         val extras = item?.mediaMetadata?.extras ?: return
+        val syncToken = extras.getString("syncToken") ?: return
+        if (syncToken != startedToken) return
+        val handoff = sharing.handoffHeader(if (completed) "ended" else event)
         val fields = JsonObject().apply {
             addProperty("chapter_index", extras.getInt("chapter"))
             addProperty("chapter_position_ms", position.coerceIn(0, extras.getLong("duration")))
@@ -296,21 +309,20 @@ class BookPlaybackService : MediaSessionService() {
         }
         val initialVersion = extras.getInt("baseVersion", -1).takeIf { it >= 0 }
         val initialIntent = extras.getString("intent") ?: "resume"
-        val syncToken = extras.getString("syncToken")
         work.launch {
             progressLock.withLock {
                 if (key.first != repository.session.cacheScope()) return@withLock
                 try {
                     if (checkpointKey != key || checkpointToken != syncToken) {
-                        val sync = if (syncToken != null) repository.listeningSync(syncToken) {
+                        val sync = repository.listeningSync(syncToken) {
                             BookSync(repository, key.second, "listening", initialVersion, initialIntent)
-                        } else BookSync(repository, key.second, "listening", initialVersion, initialIntent)
+                        }
                         if (initialVersion == null) sync.load()
                         checkpoint = sync
                         checkpointKey = key
                         checkpointToken = syncToken
                     }
-                    checkpoint?.save(fields)
+                    checkpoint?.save(fields, handoff)
                 } catch (cause: CancellationException) {
                     throw cause
                 } catch (_: Exception) {

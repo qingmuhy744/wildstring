@@ -14,7 +14,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.compose.LocalActivity
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
@@ -62,9 +61,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -260,7 +257,7 @@ fun WildStringApp(model: MusicViewModel) {
                     }
                 } }
                 if (state.connected) UpdatePrompt()
-                LaunchedEffect(state.playing, state.handoff?.version) {
+                LaunchedEffect(state.playing, state.handoff?.pauseEvent()) {
                     if (state.playing && state.current != null && state.handoff != null) model.dismissHandoff()
                 }
                 AnimatedVisibility(
@@ -285,8 +282,7 @@ fun WildStringApp(model: MusicViewModel) {
                         ) { it / 2 },
                 ) {
                     state.handoff?.let { saved ->
-                        val action = remember(saved.version) { FeatureAction() }; val scope = rememberCoroutineScope()
-                        val countdown = remember(saved.version) { Animatable(1f) }
+                        val action = remember(saved.pauseEvent()) { FeatureAction() }; val scope = rememberCoroutineScope()
                         val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         val isTablet = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
                         val bookState by model.bookPlayback.state.collectAsStateWithLifecycle()
@@ -313,12 +309,20 @@ fun WildStringApp(model: MusicViewModel) {
                                 ) {
                                     Icon(Icons.Default.Devices, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                     Column(Modifier.weight(1f)) {
-                                        Text(stringResource(R.string.handoff_available), style = MaterialTheme.typography.labelLarge)
+                                        val longForm = saved.longForm
+                                        Text(longForm?.title ?: stringResource(R.string.handoff_available),
+                                            style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if (longForm != null) {
+                                            Text(longForm.subtitle, style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
                                         Text(
-                                            stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
+                                            if (longForm != null) stringResource(R.string.handoff_long_position, formatTime(longForm.positionMs))
+                                            else stringResource(R.string.handoff_position, saved.index + 1, saved.trackIds.size, formatTime(saved.positionMs)),
                                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                        ActionStatus(action)
                                     }
                                     Button(
                                         onClick = { scope.launch { action.run { model.acceptHandoff() } } },
@@ -328,37 +332,9 @@ fun WildStringApp(model: MusicViewModel) {
                                     ) {
                                         Text(stringResource(R.string.load), style = MaterialTheme.typography.labelMedium)
                                     }
-                                    Box(
-                                        modifier = Modifier.size(28.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                        val progressColor = MaterialTheme.colorScheme.primary
-                                        Canvas(Modifier.fillMaxSize().padding(2.dp)) {
-                                            val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
-                                            drawCircle(color = trackColor, style = stroke)
-                                            if (countdown.value > 0.002f) {
-                                                drawArc(
-                                                    color = progressColor,
-                                                    startAngle = -90f,
-                                                    sweepAngle = 360f * countdown.value,
-                                                    useCenter = false,
-                                                    style = stroke,
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = model::dismissHandoff,
-                                            enabled = !action.busy,
-                                            modifier = Modifier.fillMaxSize(),
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = stringResource(R.string.close),
-                                                modifier = Modifier.size(13.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
+                                    IconButton(onClick = model::dismissHandoff, enabled = !action.busy) {
+                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close),
+                                            modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }

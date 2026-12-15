@@ -7,12 +7,13 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from wildstring.books.access import book_record
 from wildstring.library.fs import open_source
 from wildstring.permissions import dependency
+from wildstring.playback_state import record_pause
 
 Index = Annotated[int, Field(strict=True, ge=0)]
 BOOK_PROGRESS_FIELDS = """
@@ -267,7 +268,7 @@ def router(database, auth, settings=None):
             (book_id, spine, block, block),
         ).fetchone()
 
-    def update(book_id, user, body, kind):
+    def update(book_id, user, body, kind, handoff=None):
         table = f"book_{kind}_progress"
         with database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -375,6 +376,8 @@ def router(database, auth, settings=None):
                     ON CONFLICT(user_id,book_id) DO UPDATE SET {assignments}""",  # nosec B608
                 (user["id"], book_id, *fields.values()),
             )
+            if handoff and not completed:
+                record_pause(db, user["id"], "audiobook", book_id, body, fields["version"], handoff)
             return {"book_id": book_id, **fields}
 
     @router.delete("/books/{book_id}/progress", dependencies=client, status_code=204)
@@ -408,8 +411,15 @@ def router(database, auth, settings=None):
         return get(book_id, user, "listening")
 
     @router.put("/books/{book_id}/listening-progress", dependencies=client)
-    def save_listening(book_id: str, body: Listening, user: write):
-        return update(book_id, user, body, "listening")
+    def save_listening(
+        book_id: str,
+        body: Listening,
+        user: write,
+        x_wildstring_handoff: Annotated[
+            Literal["paused", "playing", "seek", "ended", "off"] | None, Header()
+        ] = None,
+    ):
+        return update(book_id, user, body, "listening", x_wildstring_handoff)
 
     def items(table, book_id, user):
         with database.connect(scoped=False) as db:

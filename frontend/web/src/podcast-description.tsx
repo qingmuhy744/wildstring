@@ -19,6 +19,7 @@ const ALLOWED_TAGS = new Set([
 
 type DescriptionOptions = {
   duration?: number;
+  timeline?: Map<number, string>;
   onTimecode?: (seconds: number) => void;
 };
 
@@ -59,6 +60,9 @@ export function renderPodcastDescription(
       if (!codes.length) return value;
       const nodes: React.ReactNode[] = [value.slice(0, codes[0].index)];
       codes.forEach(({ label, start, index }, i) => {
+        const detail = value.slice(index + label.length, codes[i + 1]?.index);
+        if (options.timeline && !options.timeline.get(start))
+          options.timeline.set(start, detail.split('\n')[0].trim());
         const code = options.onTimecode ? (
           <button
             type="button"
@@ -71,12 +75,13 @@ export function renderPodcastDescription(
         ) : (
           label
         );
-        nodes.push(
+        const section = (
           <span key={`${key}-time-${index}`} data-timecode={start}>
             {code}
-            {value.slice(index + label.length, codes[i + 1]?.index)}
-          </span>,
+            {detail}
+          </span>
         );
+        nodes.push(section);
       });
       return nodes;
     };

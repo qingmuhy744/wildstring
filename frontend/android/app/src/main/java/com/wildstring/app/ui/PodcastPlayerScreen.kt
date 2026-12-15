@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -71,6 +70,8 @@ import kotlin.math.roundToInt
 import com.wildstring.app.data.friendlyError
 import kotlinx.coroutines.CancellationException
 
+private enum class PodcastPage { Cover, Notes, Transcript }
+
 private enum class PodcastTransportIcon { Buffering, Pause, Play }
 
 @Composable
@@ -83,7 +84,9 @@ internal fun PodcastPlayerScreen(
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
     val sleep by vm.sleep.state.collectAsStateWithLifecycle()
-    var article by rememberSaveable(track.id) { mutableStateOf(false) }
+    var page by rememberSaveable(track.id) { mutableStateOf(PodcastPage.Cover) }
+    val article = page != PodcastPage.Cover
+    val transcript = page == PodcastPage.Transcript
     var preview by rememberSaveable(track.id) { mutableStateOf(false) }
     var episode by remember(track.id, state.serverSelection) { mutableStateOf<PodcastEpisode?>(null) }
     var loading by remember(track.id) { mutableStateOf(true) }
@@ -124,7 +127,7 @@ internal fun PodcastPlayerScreen(
                         }
                         if (onCast != null) CastHeaderButton(vm, onCast)
                     }
-                    if (wide) Spacer(Modifier) else Surface(
+                    Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     ) {
@@ -133,23 +136,23 @@ internal fun PodcastPlayerScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            PodcastModeTab(
+                            if (!wide) PodcastModeTab(
                                 selected = !article,
                                 label = stringResource(R.string.pod_player_tab_cover),
                                 tag = "podcast-cover-tab",
-                                onClick = tactile { article = false },
+                                onClick = tactile { page = PodcastPage.Cover },
                             )
                             PodcastModeTab(
-                                selected = article,
+                                selected = !transcript && (article || wide),
                                 label = stringResource(R.string.pod_player_tab_article),
                                 tag = "podcast-article-tab",
-                                onClick = tactile { article = true },
+                                onClick = tactile { page = PodcastPage.Notes },
                             )
                             PodcastModeTab(
-                                selected = false,
+                                selected = transcript,
                                 label = stringResource(R.string.pod_player_tab_transcript),
                                 tag = "podcast-transcript-tab",
-                                onClick = null,
+                                onClick = tactile { page = PodcastPage.Transcript },
                             )
                         }
                     }
@@ -201,7 +204,14 @@ internal fun PodcastPlayerScreen(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
-                        PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
+                        if (transcript) {
+                            val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
+                            key(owner, track.id) {
+                                PodcastTranscript(vm, owner, track.id, episode?.description.orEmpty(), duration, wide) {
+                                    page = PodcastPage.Notes
+                                }
+                            }
+                        } else PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
                             Text(
                                 track.title,
                                 style = MaterialTheme.typography.titleLarge,
@@ -270,7 +280,7 @@ internal fun PodcastPlayerScreen(
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(20.dp))
                                 .combinedClickable(
-                                    onClick = tactile { article = true },
+                                    onClick = tactile { page = PodcastPage.Notes },
                                     onLongClick = { preview = true },
                                 ),
                         )
@@ -348,9 +358,8 @@ internal fun PodcastPlayerScreen(
             }
             val tabSwipeModifier = Modifier.podcastTabSwipe(
                 enabled = !wide,
-                article = article,
-                onSwitchToArticle = { article = true; feedback(TactileKind.Tap) },
-                onSwitchToCover = { article = false; feedback(TactileKind.Tap) },
+                page = page,
+                onSwitch = { page = it; feedback(TactileKind.Tap) },
             )
             if (wide) Row(
                 Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp),
@@ -467,16 +476,12 @@ private fun PodcastShowName(
     )
 }
 
-/**
- * Horizontal swipe switches only between Cover and Article (never into AI Notes),
- * while ignoring touches near screen edges so Android's system back gesture stays untouched.
- */
+/** Leave edge gestures to Android and move one tab per horizontal swipe. */
 private fun Modifier.podcastTabSwipe(
     enabled: Boolean,
-    article: Boolean,
-    onSwitchToArticle: () -> Unit,
-    onSwitchToCover: () -> Unit,
-): Modifier = if (!enabled) this else pointerInput(article) {
+    page: PodcastPage,
+    onSwitch: (PodcastPage) -> Unit,
+): Modifier = if (!enabled) this else pointerInput(page) {
     val edgeGuardPx = 28.dp.toPx()
     val thresholdPx = 56.dp.toPx()
     var distance = 0f
@@ -488,16 +493,16 @@ private fun Modifier.podcastTabSwipe(
         },
         onHorizontalDrag = { change, amount ->
             if (!active) return@detectHorizontalDragGestures
-            // Only accumulate drags in the valid direction: left on Cover -> Article, right on Article -> Cover.
-            if ((!article && distance + amount <= 0f) || (article && distance + amount >= 0f)) {
+            val next = distance + amount
+            if ((next <= 0f && page != PodcastPage.Transcript) || (next >= 0f && page != PodcastPage.Cover)) {
                 distance += amount
                 change.consume()
             }
         },
         onDragEnd = {
             if (active) {
-                if (!article && distance <= -thresholdPx) onSwitchToArticle()
-                else if (article && distance >= thresholdPx) onSwitchToCover()
+                if (distance <= -thresholdPx) onSwitch(PodcastPage.entries[page.ordinal + 1])
+                else if (distance >= thresholdPx) onSwitch(PodcastPage.entries[page.ordinal - 1])
             }
             active = false
             distance = 0f
@@ -514,11 +519,10 @@ private fun PodcastModeTab(
     selected: Boolean,
     label: String,
     tag: String,
-    onClick: (() -> Unit)?,
+    onClick: () -> Unit,
 ) {
     val bg = if (selected) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent
     val fg = when {
-        onClick == null -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         selected -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -527,7 +531,7 @@ private fun PodcastModeTab(
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(CircleShape)
             .background(bg)
-            .then(if (onClick == null) Modifier.semantics { disabled() } else Modifier.clickable(onClick = onClick))
+            .clickable(onClick = onClick)
             .semantics {
                 role = Role.Tab
                 this.selected = selected

@@ -27,6 +27,8 @@ import com.wildstring.app.data.BookAudiobookChapterEntity
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.nextAudioChapter
 import com.wildstring.app.data.BookSync
+import com.wildstring.app.data.LongFormHandoff
+import com.wildstring.app.data.RequestOwner
 import com.wildstring.app.data.Repository
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.selectNextSeriesAudiobook
@@ -285,6 +287,10 @@ internal class BookPlaybackController(
     private var continueJob: Job? = null
     private var sleepTick = 0
     private var loadEpoch = 0L
+    private var playbackRevision = 0L
+    internal val handoffEpoch get() = loadEpoch + playbackRevision
+    internal val idleForHandoff get() = !state.value.run { playing || buffering || loading || casting } &&
+        !transport.isPlaying && !transport.playWhenReady && !(transport.hasActiveSession && !transport.isConnected)
     private var endedBookEpoch = -1L
     private var listeningSync: BookSync? = null
     private var castJob: Job? = null
@@ -294,6 +300,10 @@ internal class BookPlaybackController(
     private var endedChapterId: String? = null
 
     private val listener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) playbackRevision++
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) onPlayStarted()
             syncFromController()
@@ -540,6 +550,38 @@ internal class BookPlaybackController(
                 )
                 .build()
         }
+    }
+
+    /** Read online only. BookSync.load() can retry an offline write or fall back to a cached chapter. */
+    suspend fun loadHandoff(offer: LongFormHandoff, profile: String, recheck: suspend () -> Unit) {
+        val api = repository.api()
+        val book = api.book(offer.contentId)
+        val chapters = api.bookAudio(book.id).chapters
+        val checkpoint = api.bookProgress(book.id, "listening", RequestOwner(profile))
+        val chapter = chapters.getOrNull(checkpoint.chapter)
+        if (!book.hasAudiobook || chapter == null || chapter.hidden || chapter.index != offer.chapterIndex ||
+            checkpoint.completed || checkpoint.version.toLong() != offer.version ||
+            checkpoint.position !in 0L..chapter.resolvedDurationMs) {
+            throw IOException(context.getString(R.string.vm_other_device_updated))
+        }
+        api.checkStream(repository.url("api", "v1", "books", book.id, "audiobook", "files", chapter.fileIndex.toString(), "stream"), RequestOwner(profile))
+        val t = awaitTransport() ?: throw IOException(context.getString(R.string.vm_player_not_connected))
+        val token = java.util.UUID.randomUUID().toString()
+        val items = buildMediaItems(book, profile, chapters, checkpoint.version, "resume", token)
+        recheck()
+        loadEpoch++
+        endedBookEpoch = -1L
+        continueJob?.cancel()
+        listeningSync = repository.listeningSync(token) { BookSync(repository, book.id, "listening", checkpoint.version) }
+        preparedItems = items
+        t.setMediaItems(items, checkpoint.chapter, checkpoint.position)
+        t.setPlaybackSpeed(checkpoint.speed)
+        mutablePositionMs.value = checkpoint.position
+        mutableState.value = BookPlaybackState(
+            book = book, chapters = chapters, index = checkpoint.chapter, durationMs = chapter.resolvedDurationMs,
+            attached = true, speed = checkpoint.speed, seriesAutoplay = savedSeriesAutoplay(),
+        )
+        refreshSleepStatus()
     }
 
     fun open(

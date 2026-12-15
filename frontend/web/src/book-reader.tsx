@@ -13,6 +13,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
 import { Icon } from './icons';
+import { playbackSyncMode } from './sync-mode';
 import type { CastController, CastDevice } from './cast';
 import { CastFixedRate, CastOutputControl, castHint, restrictedRange } from './cast-output';
 import { usePlaybackPosition } from './playback-state';
@@ -333,7 +334,7 @@ function key(): string {
   return `ws-${Array.from(bytes, (part) => part.toString(16).padStart(8, '0')).join('')}`;
 }
 
-function deviceId() {
+export function bookDeviceId() {
   const saved = localStorage.getItem('wildstring:book-device');
   if (saved) return saved;
   const id = key();
@@ -347,6 +348,7 @@ function useCheckpoint<T>(
   initialIntent: 'resume' | 'restart' = 'resume',
   revision = 0,
   onCommit?: (value: T & Checkpoint) => void,
+  initialCheckpoint?: T & Checkpoint,
 ) {
   const [error, setError] = useState<{
     kind: 'load' | 'save' | 'conflict';
@@ -385,7 +387,11 @@ function useCheckpoint<T>(
       return;
     }
     const controller = new AbortController();
-    void api<T & Checkpoint>(path, { signal: controller.signal })
+    const read =
+      initialCheckpoint && !attempt
+        ? Promise.resolve(initialCheckpoint)
+        : api<T & Checkpoint>(path, { signal: controller.signal });
+    void read
       .then((value) => {
         if (controller.signal.aborted) return;
         active.version = value.version;
@@ -402,7 +408,7 @@ function useCheckpoint<T>(
     return () => controller.abort();
   }, [path, initialIntent, requestKey, attempt]);
   const save = useCallback(
-    (fields: T, completed = false, onSaved?: () => void): Promise<boolean> => {
+    (fields: T, completed = false, onSaved?: () => void, handoff?: string): Promise<boolean> => {
       const current = session.current;
       if (!path || !current.ready || current.blocked) return Promise.resolve(false);
       const onCommit = commit.current;
@@ -413,12 +419,13 @@ function useCheckpoint<T>(
         if (current.blocked) return false;
         try {
           const value = await api<T & Checkpoint>(path, {
+            headers: handoff ? { 'X-Wildstring-Handoff': handoff } : undefined,
             method: 'PUT',
             body: JSON.stringify({
               ...fields,
               completed,
               session_id: current.id,
-              device_id: deviceId(),
+              device_id: bookDeviceId(),
               base_version: current.version,
               sequence,
               intent,
@@ -2162,7 +2169,10 @@ interface AudioAlignment {
   onAligned?: (previous: Listening) => void;
 }
 
+export type BookHandoff = { book: Book; manifest: AudioManifest; progress: Listening & Checkpoint };
 export interface BookAudioSession {
+  restorePaused: (saved: BookHandoff) => void;
+  pendingPlay: () => boolean;
   cast: CastController;
   canSeek: boolean;
   book: Book | null;
@@ -2228,6 +2238,7 @@ export function useBookAudioSession({
 }): BookAudioSession {
   const audio = useRef<HTMLAudioElement>(null);
   const [book, setBook] = useState<Book | null>(null);
+  const [handoff, setHandoff] = useState<(BookHandoff & { revision: number }) | null>(null);
   const [savedProgress, setSavedProgress] = useState<BookAudioSession['savedProgress']>(null);
   const [chapters, setChapters] = useState<AudioChapter[] | null>(null);
   const [index, setIndex] = useState(0);
@@ -2322,6 +2333,7 @@ export function useBookAudioSession({
         },
       });
     },
+    handoff?.revision === restartRevision ? handoff.progress : undefined,
   );
 
   useEffect(() => {
@@ -2376,6 +2388,7 @@ export function useBookAudioSession({
     setPlaying(false);
     setTimer(0);
     setManualStart(false);
+    setHandoff(null);
     setBook(null);
     setSavedProgress(null);
     setChapters(null);
@@ -2397,8 +2410,12 @@ export function useBookAudioSession({
       return;
     }
     const request = new AbortController();
-    void api<AudioManifest>(prefix + '/audiobook', { signal: request.signal })
+    const manifest = handoff
+      ? Promise.resolve(handoff.manifest)
+      : api<AudioManifest>(prefix + '/audiobook', { signal: request.signal });
+    void manifest
       .then((value) => {
+        if (request.signal.aborted) return;
         setChapters(value.chapters);
         if (pendingChapter.current !== null && value.chapters?.[pendingChapter.current]) {
           restore.current =
@@ -2416,7 +2433,7 @@ export function useBookAudioSession({
         if (!request.signal.aborted) setError(cause.message);
       });
     return () => request.abort();
-  }, [prefix]);
+  }, [prefix, handoff]);
 
   useEffect(() => {
     if (audio.current) audio.current.playbackRate = rate;
@@ -2431,7 +2448,7 @@ export function useBookAudioSession({
       ? Math.max(0, Math.round(audio.current.currentTime * 1000 - current.start_file_ms))
       : positionMs;
 
-  const save = (completed = false, ms = readPosition()): Promise<boolean> => {
+  const save = (completed = false, ms = readPosition(), event = 'seek'): Promise<boolean> => {
     if (!current || !touched.current || sessionBookId.current !== book?.id)
       return Promise.resolve(false);
     return checkpoint.save(
@@ -2441,6 +2458,8 @@ export function useBookAudioSession({
         playback_rate: playbackRate,
       },
       completed,
+      undefined,
+      casting || playbackSyncMode(userId) === 'off' ? 'off' : completed ? 'ended' : event,
     );
   };
 
@@ -2488,6 +2507,7 @@ export function useBookAudioSession({
     setIndex(0);
     setError('');
     setTimer(0);
+    setHandoff(null);
     setBook(null);
     setChapters(null);
   };
@@ -2578,9 +2598,10 @@ export function useBookAudioSession({
     targetChapterIndex?: number,
     align?: AudioAlignment,
     recordPrevious = true,
+    paused?: BookHandoff,
   ) => {
     if (autoplayNow) onPlay();
-    if (book?.id === nextBook.id) {
+    if (!paused && book?.id === nextBook.id) {
       sessionBookId.current = nextBook.id;
       const restarting =
         autoplayNow && targetChapterIndex === 0 && nextBook.listening_progress?.completed;
@@ -2649,7 +2670,13 @@ export function useBookAudioSession({
     setIndex(0);
     setPositionMs(0);
     setError('');
+    setHandoff(paused ? { ...paused, revision: restartRevision + 1 } : null);
     setBook(nextBook);
+    if (paused) {
+      setTimer(0);
+      restartAudio((revision) => revision + 1);
+      setStreamRevision((revision) => revision + 1);
+    }
   };
 
   const seekToChapterMs = (chapterMs: number) => {
@@ -2825,6 +2852,8 @@ export function useBookAudioSession({
       : error || checkpoint.error?.message || cast.error,
     audio,
     open,
+    pendingPlay: () => autoplay.current || audio.current?.paused === false,
+    restorePaused: (saved) => open(saved.book, false, undefined, undefined, false, saved),
     close: () => close(),
     discard: () => close(false),
     choose,
@@ -2865,12 +2894,14 @@ export function useBookAudioSession({
         if (sessionBookId.current !== book?.id) return;
         touched.current = true;
         setPlaying(true);
+        lastSavedAt.current = Date.now();
+        void save(false, readPosition(), 'playing');
         onPlay();
       },
       onPause: () => {
         if (sessionBookId.current !== book?.id) return;
         setPlaying(false);
-        void save();
+        void save(false, readPosition(), audio.current?.ended ? 'ended' : 'paused');
       },
       onSeeked: () => {
         if (sessionBookId.current !== book?.id) return;

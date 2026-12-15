@@ -1167,3 +1167,45 @@ test('冲突后标记已听完显式接管，后续拖动仍保留完成状态',
   expect((await state(page)).session_id).toBe(marked.session_id);
   expect((await state(page)).completed).toBe(true);
 });
+
+test('节目暂停跨设备载入只读，主动播放后接手并发布新暂停', async ({ page }, info) => {
+  await login(page, { automaticSync: true });
+  const old = await state(page);
+  const remote = await page.request.put(path, {
+    headers: { 'X-Wildstring-Client': 'web', 'X-Wildstring-Handoff': 'show' },
+    data: {
+      session_id: crypto.randomUUID(),
+      device_id: 'phone',
+      base_version: old.version,
+      sequence: 1,
+      position_seconds: 4,
+      duration_seconds: 25,
+      event: 'pause',
+      intent: 'restart',
+    },
+  });
+  expect(remote.ok()).toBeTruthy();
+  const pause = await remote.json();
+  await page.reload();
+  const notice = page.getByRole('region', { name: '跨设备接续', exact: true });
+  await expect(notice).toContainText('午后广播测试');
+  await expect(notice).toContainText('0:04');
+  await captureThemes(page, notice, info, 'episode-handoff');
+  await notice.getByRole('button', { name: '载入进度' }).click();
+  await expect(notice).toHaveCount(0);
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(4, 1);
+  expect((await audio(page)).paused).toBe(true);
+  expect((await state(page)).version).toBe(pause.version);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByRole('button', { name: '播放', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await expect.poll(async () => (await state(page)).session_id).not.toBe(pause.session_id);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  await expect
+    .poll(async () => (await (await page.request.get('/api/v1/playback/state')).json()).long_form)
+    .toMatchObject({
+      kind: 'podcast',
+      source: 'show',
+      device_id: await page.evaluate(() => localStorage.getItem('wildstring:device:admin')),
+    });
+});

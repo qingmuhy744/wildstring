@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from wildstring.library.repository import now
+from wildstring.playback_state import record_pause
 from wildstring.podcast_access import admit, require_episode
 
 # Five percent of the episode, never less than 30 seconds and never more than
@@ -84,7 +85,7 @@ def get_progress(database, user_id, episode_id):
         return state(connection, user_id, episode_id)
 
 
-def save_progress(manager, user_id, episode_id, body: ProgressWrite):
+def save_progress(manager, user_id, episode_id, body: ProgressWrite, source=None):
     with manager.database.connect(write=True) as connection:
         connection.execute("BEGIN IMMEDIATE")
         current = state(connection, user_id, episode_id)
@@ -132,6 +133,10 @@ def save_progress(manager, user_id, episode_id, body: ProgressWrite):
             ),
         )
         result = state(connection, user_id, episode_id)
+        if source in ("queue", "show") and not result.completed:
+            record_pause(
+                connection, user_id, "podcast", episode_id, body, result.version, body.event, source
+            )
     if current.completed != result.completed:
         manager.auto_downloads.reconcile(user_id, podcast_id)
     return result

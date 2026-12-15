@@ -502,3 +502,44 @@ def test_episode_views_expose_current_account_last_listened_time(episode_client)
     episode_detail = client.get(f"/api/v1/podcasts/episodes/{episode}")
     assert episode_detail.status_code == 200
     assert episode_detail.json()["last_listened_at"] == saved["updated_at"]
+
+
+def test_long_form_pause_follows_accepted_bookmark_only(episode_client, monkeypatch):
+    client, episode, _ = episode_client
+    clock = ["2026-12-15T08:00:00+00:00"]
+    monkeypatch.setattr("wildstring.playback_state.now", lambda: clock[0])
+
+    def save(sequence, event, source="queue"):
+        headers = HEADERS | ({"X-Wildstring-Handoff": source} if source else {})
+        response = client.put(
+            f"/api/v1/podcasts/episodes/{episode}/progress",
+            headers=headers,
+            json={
+                "session_id": "handoff-session-a",
+                "device_id": "A",
+                "base_version": 0,
+                "sequence": sequence,
+                "position_seconds": sequence * 10,
+                "duration_seconds": 3600,
+                "event": event,
+            },
+        )
+        assert response.status_code == 200
+        return client.get("/api/v1/playback/state").json().get("long_form")
+
+    assert not save(1, "seek")
+    first = save(2, "pause")
+    assert first["title"] == "Test podcast" and first["subtitle"] == "One episode"
+    assert first["source"] == "queue" and first["content_id"] == episode
+    clock[0] = "2026-12-15T08:23:00+00:00"
+    moved = save(3, "seek")
+    assert moved["position_ms"] == 30000 and moved["version"] == 3
+    assert save(4, "pause")["paused_at"] == first["paused_at"]
+    clock[0] = "2026-12-15T08:31:00+00:00"
+    assert not save(5, "pause")
+    assert not save(6, "play")
+    assert save(7, "pause", "show")["source"] == "show"
+    assert not save(8, "play")
+    assert not save(9, "pause", "off")
+    assert save(10, "pause")
+    assert not save(11, "pause", None)

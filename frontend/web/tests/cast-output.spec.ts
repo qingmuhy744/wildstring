@@ -10,6 +10,7 @@ import type {
 } from '../src/cast';
 import {
   captureExperience,
+  captureThemes,
   audio,
   leaveSettings,
   login,
@@ -6752,7 +6753,7 @@ test('R11 P1-01c 音乐队列裸 next 返回 502 失败后仍向原曲 M1 下发
   }
 });
 
-test('不支持定位的投放设备保留时间码文本，禁止文章跳转', async ({ page }) => {
+test('不支持定位的投放设备保留时间码文本，禁止文章跳转', async ({ page }, info) => {
   test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', '需要隔离播客夹具');
   const { deviceA, trigger, speaker, state } = await openCastFixture(page);
   deviceA.capabilities.can_seek = false;
@@ -6794,6 +6795,7 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   await volume.click({ force: true });
   await expect(page.getByText('当前设备不支持调节音量。')).toBeVisible();
   await page.keyboard.press('Escape');
+  await captureThemes(page, page.locator('.player'), info, 'cast-restricted-volume');
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   await expect(page.locator('.newspaper-body')).toContainText('00:05');
   await expect(page.locator('.podcast-timecode')).toHaveCount(0);

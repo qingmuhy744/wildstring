@@ -527,7 +527,7 @@ internal class BookSync(
         }
     }
 
-    suspend fun save(value: JsonObject) {
+    suspend fun save(value: JsonObject, handoff: String? = null) {
         mutex.withLock {
             if (blocked || profile != repository.session.cacheScope()) return
             val intent = pendingIntent
@@ -540,7 +540,7 @@ internal class BookSync(
                 addProperty("intent", intent)
             }
             try {
-                val saved = repository.api().saveBookProgress(id, kind, payload, RequestOwner(profile))
+                val saved = repository.api().saveBookProgress(id, kind, payload, RequestOwner(profile), handoff)
                 version = saved.version
                 conflict = false
                 if (owner != null) {

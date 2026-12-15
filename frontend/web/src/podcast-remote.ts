@@ -216,14 +216,19 @@ export function saveQueueDefaults(action: NewEpisodeAction, followed: PodcastSum
   });
 }
 
-export async function resolveQueuedTracks(items: RemoteQueueItem[]): Promise<Track[]> {
+export async function resolveQueuedTracks(
+  items: RemoteQueueItem[],
+  signal?: AbortSignal,
+): Promise<Track[]> {
   const tracks: Track[] = [];
   for (const item of items) {
     const episode = await api<PodcastEpisode>(
       `/podcasts/episodes/${encodeURIComponent(item.episode_id)}`,
+      { signal },
     );
     const detail = await api<{ podcast: PodcastSummary }>(
       `/podcasts/${encodeURIComponent(episode.podcast_id)}`,
+      { signal },
     );
     const track = podcastEpisodeToTrack(episode, detail.podcast);
     track.podcast_queue_origin = item.origin;

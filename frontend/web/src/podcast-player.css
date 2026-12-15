@@ -1089,17 +1089,137 @@
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 0;
   border-bottom: 1px solid color-mix(in srgb, var(--paper-line) 70%, transparent);
   color: var(--paper-muted);
   font-size: 12px;
   letter-spacing: 0.06em;
   line-height: 1.5;
+  align-items: center;
+  padding-block: 2px;
 }
-.newspaper-edition span:first-child {
-  overflow: hidden;
+.newspaper-modes {
+  display: flex;
+  gap: 12px;
+  flex: none;
+}
+.newspaper-edition .newspaper-modes button {
+  min-height: 40px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+  color: var(--paper-muted);
+}
+.newspaper-edition .newspaper-modes button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--paper-ink);
+  font-weight: 600;
+}
+.pinned-episode {
+  flex: 1;
   text-overflow: ellipsis;
+  overflow: hidden;
   white-space: nowrap;
+}
+.newspaper-edition .favorite-button {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+.newspaper-reader.is-transcript {
+  margin-top: 12px;
+}
+.is-transcript .newspaper-episode-title {
+  margin-block: 8px;
+}
+.is-transcript .newspaper-byline {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+}
+.episode-transcript {
+  font: 15px/1.65 var(--font-sans, sans-serif);
+  color: var(--paper-ink);
+}
+.transcript-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-block: 6px;
+  background: var(--paper);
+}
+.transcript-toolbar strong {
+  margin-right: auto;
+}
+.transcript-toolbar button {
+  min-height: 36px;
+  padding-inline: 10px;
+  color: var(--paper-ink);
+  font-size: 13px;
+}
+.transcript-toolbar button[aria-pressed='true'] {
+  background: var(--accent-tint);
+  color: var(--accent-text);
+}
+.episode-transcript .transcript-help {
+  font-size: 13px;
+  color: var(--paper-muted);
+  margin-block: 4px 16px;
+}
+.episode-transcript .transcript-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.episode-transcript .transcript-lines li {
+  border-top: 1px solid color-mix(in srgb, var(--paper-line) 60%, transparent);
+  border-radius: 0;
+}
+.episode-transcript .transcript-lines li[aria-current='time'] {
+  box-shadow: inset 3px 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.episode-transcript .transcript-lines li button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 7ch minmax(5ch, 16%) minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  padding: 12px;
+}
+.episode-transcript .notes-timeline li button {
+  grid-template-columns: 7ch minmax(0, 1fr);
+}
+.transcript-lines time {
+  display: block;
+  color: var(--paper-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.transcript-lines [aria-current='time'] time:first-child,
+.transcript-author {
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.transcript-lines button span:last-child {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.episode-transcript .transcript-lines li button:hover:enabled {
+  background: color-mix(in srgb, var(--paper-ink) 5%, transparent);
 }
 .newspaper-edition span:last-child {
   flex: none;

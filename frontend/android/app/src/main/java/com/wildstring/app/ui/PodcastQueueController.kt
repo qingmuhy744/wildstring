@@ -287,6 +287,23 @@ class PodcastQueueController(
     fun followsQueue(): Boolean = playbackContext?.let { it == PodcastPlaybackContext.QUEUE }
         ?: (player()?.currentMediaItem?.mediaMetadata?.extras?.getBoolean("podcast_queue_context") == true)
 
+    internal val preparingPlayback get() = playRequest?.isActive == true
+
+    internal suspend fun handoffTracks(id: String, fromQueue: Boolean): List<Track> {
+        val episode = repository.podcastEpisode(id)
+        val detail = repository.podcastDetail(episode.podcastId)
+        if (!fromQueue) return showTracks(episode, detail.podcast, detail)
+        val items = repository.podcastQueue().items
+        if (items.none { it.episodeId == id }) return emptyList()
+        return resolveTracks(items, episode to detail.podcast)
+    }
+
+    internal fun handoffLoaded(fromQueue: Boolean) {
+        playbackContext = if (fromQueue) PodcastPlaybackContext.QUEUE else PodcastPlaybackContext.SHOW
+        prepareAdvance()
+        if (fromQueue) refresh()
+    }
+
     fun enqueue(episode: PodcastEpisode, next: Boolean) = work.launch {
         try { enqueueNow(episode.id, next) }
         catch (error: CancellationException) { throw error }
@@ -543,15 +560,18 @@ class PodcastQueueController(
             return
         }
         val detail = repository.cachedPodcastDetail(podcast.id) ?: runCatching { repository.podcastDetail(podcast.id) }.getOrNull()
-        val lineup = if (detail == null) listOf(episode) else podcastShowLineup(episode, detail, preferenceFor(podcast.id), positions())
-        val summary = detail?.podcast ?: podcast
-        val tracks = withContext(Dispatchers.IO) {
-            lineup.map { item -> repository.rememberPodcastEpisode(if (item.id == episode.id) episode else item, summary) }
-        }
+        val tracks = showTracks(episode, detail?.podcast ?: podcast, detail)
         currentCoroutineContext().ensureActive()
         requireOwner(owner)
         val index = tracks.indexOfFirst { podcastEpisodeId(it.id) == episode.id }.coerceAtLeast(0)
-        play(tracks.ifEmpty { listOf(repository.rememberPodcastEpisode(episode, summary)) }, index, positionMs, true, PodcastPlaybackContext.SHOW)
+        play(tracks, index, positionMs, true, PodcastPlaybackContext.SHOW)
+    }
+
+    private suspend fun showTracks(episode: PodcastEpisode, podcast: PodcastSummary, detail: PodcastDetail?): List<Track> {
+        val lineup = if (detail == null) listOf(episode) else podcastShowLineup(episode, detail, preferenceFor(podcast.id), positions())
+        return withContext(Dispatchers.IO) {
+            lineup.map { repository.rememberPodcastEpisode(it, podcast) }
+        }
     }
 
     /** Pending list and play-all. Starts at [startEpisodeId] when that episode is queued. */

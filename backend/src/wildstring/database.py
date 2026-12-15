@@ -16,7 +16,7 @@ from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
 from wildstring.server_timing import TimedConnection, TimedReader, current_timing, measure_sqlite
 from wildstring.sqlite_reads import Reader, read_pool
 
-SCHEMA_VERSION = 77
+SCHEMA_VERSION = 78
 PODCAST_SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS podcasts (
@@ -987,6 +987,18 @@ class Database:
                     CREATE INDEX IF NOT EXISTS edit_history_library_kind
                         ON edit_history(library_id, object_kind, created_at);
                     PRAGMA user_version = 77;
+                    COMMIT;
+                """)
+            if current < 78:
+                connection.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS long_form_pauses (
+                        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                        kind TEXT NOT NULL, content_id TEXT NOT NULL, device_id TEXT NOT NULL,
+                        session_id TEXT NOT NULL, version INTEGER NOT NULL,
+                        paused_at TEXT NOT NULL, source TEXT
+                    );
+                    PRAGMA user_version = 78;
                     COMMIT;
                 """)
             connection.execute(

@@ -55,6 +55,23 @@ class MobileContractsTest {
         assertFalse(pause.writeBody(includePlaybackState = false).has("playback_state"))
         assertFalse(SharedPlayback(version = 10, deviceId = "old", trackIds = listOf("a")).isRecentPausedHandoff())
     }
+    @Test fun longFormPauseUsesItsOwnDeviceAndVersionAndNeverLeaksIntoMusicWrites() {
+        val state = gson.fromJson("""{"version":42,"device_id":"music-device","track_ids":["song"],
+            "handoff_eligible":false,"long_form":{"kind":"podcast","device_id":"pod-device","content_id":"ep",
+            "paused_at":"2026-12-15T10:00:00Z","version":2,"position_ms":26000,"title":"Show",
+            "subtitle":"Episode","source":"queue","chapter_index":null,"playback_rate":1.0}}""", SharedPlayback::class.java)
+        val episode = requireNotNull(state.longForm)
+        assertTrue(state.canOfferHandoff("music-device", 42, null))
+        assertFalse(state.canOfferHandoff("pod-device", 0, null))
+        val rewind = state.copy(longForm = episode.copy(version = 3, positionMs = 1000))
+        assertFalse(rewind.canOfferHandoff("phone", 0, state.pauseEvent()))
+        assertFalse(state.writeBody().has("long_form"))
+        val book = episode.copy(kind = "audiobook", chapterIndex = 2, playbackRate = 1.5f, source = null)
+        assertTrue(state.copy(longForm = book).canOfferHandoff("phone", 42, state.pauseEvent()))
+        assertFalse(state.copy(longForm = book.copy(chapterIndex = null)).isRecentPausedHandoff())
+        assertFalse(state.copy(longForm = episode.copy(source = null)).isRecentPausedHandoff())
+        assertFalse(state.copy(longForm = episode.copy(kind = "unknown")).isRecentPausedHandoff())
+    }
     @Test fun sharedSnapshotWriteExcludesReadOnlyTimestampAndKeepsDuplicates() {
         val snapshot = SharedPlayback(version = 4, deviceId = "device", trackIds = listOf("a", "a"), index = 1, positionMs = 1000, mode = "repeat_all")
         val json = networkGson().toJsonTree(snapshot.writeBody()).asJsonObject

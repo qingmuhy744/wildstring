@@ -117,7 +117,7 @@ class PodcastTabTransitionTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
         ).use { it.readBytes().toString(Charsets.UTF_8) }
 
-    private fun withPlayer(animations: Boolean, systemScale: String = "1.0", body: () -> Unit) {
+    private fun withPlayer(animations: Boolean, systemScale: String = "1.0", wide: Boolean = false, body: () -> Unit) {
         val resolver = compose.activity.contentResolver
         val originalScale = runCatching {
             Settings.Global.getString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE)
@@ -162,7 +162,9 @@ class PodcastTabTransitionTest {
                 compose.activity.setContent {
                     MaterialTheme(colorScheme = classicLightColors) {
                         Surface(Modifier.fillMaxSize()) {
-                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                            // The cover switch exists only on narrow windows, including split-screen on Pad.
+                            val bounds = if (wide) Modifier else Modifier.widthIn(max = 420.dp)
+                            BoxWithConstraints(Modifier.wrapContentWidth().then(bounds).fillMaxSize()) {
                                 PodcastPlayerScreen(vm, MusicState(current = track, duration = track.durationMs), wide = maxWidth >= 840.dp, dragEnabled = true,
                                     onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {})
                             }
@@ -281,7 +283,7 @@ class PodcastTabTransitionTest {
         assertTrue("With system reduced motion the layout must land at once\n" + table(frames), intermediate.isEmpty())
     }
 
-    @Test fun wideWindowShowsCoverArticleAndFullControlsTogether() = withPlayer(animations = true) {
+    @Test fun wideWindowShowsCoverArticleAndFullControlsTogether() = withPlayer(animations = true, wide = true) {
         val width = compose.activity.resources.displayMetrics.run { widthPixels / density }
         assumeTrue("Needs a window of at least 840dp; this one is %.0fdp".format(width), width >= 840f)
         compose.waitForIdle()

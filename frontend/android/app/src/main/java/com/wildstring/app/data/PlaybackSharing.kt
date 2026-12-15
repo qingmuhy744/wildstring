@@ -35,14 +35,19 @@ class PlaybackSharing @Inject constructor(@ApplicationContext private val contex
     private val preferenceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     init { preferenceScope.launch { repository.session.profiles.collect { mutableMode.value = savedMode(); automaticOwner = null } } }
     val mode = mutableMode.asStateFlow()
+    fun handoffHeader(event: String) = if (mode.value == "off") "off" else event
     @Volatile private var automaticOwner: String? = null
     @Volatile private var automaticGeneration = 0L
     fun mode(value: String) { require(value in listOf("off", "ask", "auto")); personalPrefs.edit().putString("sync_mode", value).apply(); mutableMode.value = value; if (value == "off") automaticOwner = null }
     fun localPlaybackStarted() { automaticOwner = repository.session.cacheScope(); automaticGeneration++ }
     fun seen(version: Int) { repository.session.cacheScope()?.let { prefs.edit().putInt("seen:$it", maxOf(prefs.getInt("seen:$it", 0), version)).apply() } }
     fun lastSeen(): Int = repository.session.cacheScope()?.let { prefs.getInt("seen:$it", 0) } ?: 0
-    fun lastOfferedPause(): String? = repository.session.cacheScope()?.let { prefs.getString("offered-pause:$it", null) }
-    fun pauseOffered(snapshot: SharedPlayback) { repository.session.cacheScope()?.let { owner -> snapshot.pauseEvent()?.let { prefs.edit().putString("offered-pause:$owner", it).apply() } } }
+    fun lastOfferedPause(kind: String? = null): String? = repository.session.storageScope()?.let { prefs.getString("offered-pause:$it:${kind ?: "music"}", null) }
+    fun pauseOffered(snapshot: SharedPlayback) {
+        val owner = repository.session.storageScope() ?: return
+        val event = snapshot.pauseEvent() ?: return
+        prefs.edit().putString("offered-pause:$owner:${snapshot.longForm?.kind ?: "music"}", event).apply()
+    }
     suspend fun acceptRemote(version: Int) = lock.withLock { automaticOwner = null; enabled = false; revision = version; seen(version) }
     suspend fun publish(snapshot: SharedPlayback, claim: Boolean = false, claimVersion: Int? = null, force: Boolean = false): SharedPlayback? = lock.withLock {
         if (snapshot.trackIds.any { podcastEpisodeId(it) != null }) return@withLock null
@@ -51,7 +56,7 @@ class PlaybackSharing @Inject constructor(@ApplicationContext private val contex
         if (!claim && (mutableMode.value == "off" || automaticOwner != profile)) return@withLock null
         val generation = automaticGeneration
         val automaticClaim = automaticOwner == profile && (!enabled || claimedGeneration != generation)
-        val content = snapshot.copy(version = 0, deviceId = "", updatedAt = null, pausedAt = null, handoffSupported = false, handoffEligible = false)
+        val content = snapshot.copy(version = 0, deviceId = "", updatedAt = null, pausedAt = null, handoffSupported = false, handoffEligible = false, longForm = null)
         if (!claim && !automaticClaim && content == lastSnapshot) return@withLock null
         if (claim || automaticClaim) {
             val remote = repository.api().sharedPlayback(RequestOwner(profile))

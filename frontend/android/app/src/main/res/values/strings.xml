@@ -34,7 +34,7 @@
     <string name="handoff_off">Off</string>
     <string name="handoff_auto">Auto resume</string>
     <string name="handoff_hint">Gentle prompt</string>
-    <string name="settings_music_handoff">Music handoff</string>
+    <string name="settings_music_handoff">Music, podcasts and audiobooks</string>
     <string name="settings_podcast_resume">Podcast episode resume</string>
     <string name="podcast_resume_auto_value">Resume from the last position</string>
     <string name="podcast_resume_restart_value">Always start over</string>
@@ -365,6 +365,7 @@
     <string name="http_warning_message">Your password, listening history and audio will be sent without encryption. Only use a network you trust. Public HTTP is also allowed after you confirm this risk.</string>
     <string name="http_warning_confirm">I understand, continue</string>
     <string name="handoff_position">Song %1$d/%2$d · %3$s</string>
+    <string name="handoff_long_position">Paused at %1$s on another device</string>
     <string name="artist_count">Artists: %1$d</string>
     <string name="album_count">Albums: %1$d</string>
     <string name="open_artist_named">Go to artist · %1$s</string>
@@ -472,7 +473,7 @@
     <string name="handoff_ask_option">Gentle prompt (default) · Resume a pause from another device</string>
     <string name="handoff_auto_option">Automatic · Load when opening the app and stay paused</string>
     <string name="handoff_off_option">Prompts off · Load manually below</string>
-    <string name="handoff_manual">Sync the queue manually</string>
+    <string name="handoff_manual">Sync the music queue manually</string>
     <string name="handoff_manual_hint">Load older sessions or upload the current queue here when switching devices.</string>
     <string name="handoff_empty">No shared playback yet</string>
     <string name="handoff_this_device">Last synced from this device</string>
@@ -1291,6 +1292,20 @@
     <string name="pod_player_saved_article">Showing saved show notes.</string>
     <string name="pod_player_sleep_timer">Sleep timer</string>
     <string name="pod_player_tab_article">Notes</string>
+    <string name="pod_transcript_empty">No transcript for this episode</string>
+    <string name="pod_transcript_reason">Open a MOSS segments.json export temporarily on this device. The file stays on your device.</string>
+    <string name="pod_transcript_open">Open transcript</string>
+    <string name="pod_transcript_close">Close transcript</string>
+    <string name="pod_transcript_follow">Back to current line</string>
+    <string name="pod_transcript_following">Follow</string>
+    <string name="pod_transcript_speakers">Speakers · %1$d</string>
+    <string name="pod_transcript_too_large">This file exceeds 5 MiB. Choose a smaller transcript.</string>
+    <string name="pod_transcript_permission">Access denied. Select the file again and allow read access.</string>
+    <string name="pod_transcript_unreadable">Couldn’t read the file. Check that it’s available and select it again.</string>
+    <string name="pod_transcript_invalid">Empty or invalid transcript. Choose a segments.json file exported by MOSS.</string>
+    <string name="pod_transcript_notes">View show notes</string>
+    <string name="pod_transcript_timeline">Show notes timeline</string>
+    <string name="pod_transcript_no_timeline">There are no timestamps in these notes.</string>
     <string name="pod_player_tab_transcript">Transcript</string>
     <string name="pod_player_tab_cover">Cover</string>
     <string name="pod_prog_conflict_resolution_notice">Another device updated this episode’s progress. This device’s progress is not syncing to the server.</string>

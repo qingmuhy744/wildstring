@@ -7,7 +7,9 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from wildstring.books.access import book_record
 from wildstring.library.repository import now
+from wildstring.podcast_access import require_episode
 
 HANDOFF_MAX_AGE_SECONDS = 30 * 60
 
@@ -69,7 +71,75 @@ def available_tracks(repository, connection, identities):
     return found
 
 
-def get_state(repository):
+def record_pause(db, user_id, kind, content_id, body, version, event, source=None):
+    # One pointer per account. A newer checkpoint automatically invalidates it,
+    # except for seeks or repeated pauses in the original session.
+    if event not in ("pause", "paused", "seek"):
+        return
+    updated = db.execute(
+        """UPDATE long_form_pauses SET version=?, source=?
+           WHERE user_id=? AND kind=? AND content_id=? AND device_id=? AND session_id=? AND version=?""",
+        (version, source, user_id, kind, content_id, body.device_id, body.session_id, version - 1),
+    )
+    if not updated.rowcount and event != "seek":
+        db.execute(
+            """INSERT OR REPLACE INTO long_form_pauses
+               (user_id,kind,content_id,device_id,session_id,version,paused_at,source)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (user_id, kind, content_id, body.device_id, body.session_id, version, now(), source),
+        )
+
+
+def long_form_pause(db, user, music_pause):
+    pause = db.execute("SELECT * FROM long_form_pauses WHERE user_id=?", (user["id"],)).fetchone()
+    if not pause or (music_pause and music_pause >= pause["paused_at"]):
+        return None
+    if not handoff_details("paused", pause["paused_at"], has_tracks=True, at=now())[
+        "handoff_eligible"
+    ]:
+        return None
+    identity = pause["content_id"]
+    podcast = pause["kind"] == "podcast"
+    try:
+        if podcast:
+            require_episode(db, user["id"], identity)
+        else:
+            book = book_record(db, identity, user)
+            if not book["has_audiobook"]:
+                return None
+    except HTTPException as error:
+        if error.status_code == 404:
+            return None
+        raise
+    if podcast:
+        row = db.execute(
+            """SELECT p.title,e.title AS subtitle,g.position_seconds*1000 AS position_ms,
+                      NULL AS chapter_index,1.0 AS playback_rate
+               FROM podcast_progress g JOIN podcast_episodes e ON e.id=g.episode_id
+               JOIN podcasts p ON p.id=e.podcast_id
+               WHERE g.user_id=:user_id AND g.episode_id=:content_id AND g.completed=0
+                 AND g.version=:version AND g.session_id=:session_id AND g.device_id=:device_id""",
+            dict(pause),
+        ).fetchone()
+    else:
+        row = db.execute(
+            """SELECT b.title,c.title AS subtitle,g.chapter_position_ms AS position_ms,
+                      g.chapter_index,g.playback_rate
+               FROM book_listening_progress g JOIN books b ON b.id=g.book_id
+               JOIN book_audiobook_chapters c ON c.book_id=b.id AND c.chapter_index=g.chapter_index
+               WHERE g.user_id=:user_id AND g.book_id=:content_id AND g.completed=0 AND c.hidden=0
+                 AND g.version=:version AND g.session_id=:session_id AND g.device_id=:device_id""",
+            dict(pause),
+        ).fetchone()
+    if row is None:
+        return None
+    return dict(row) | {
+        key: pause[key]
+        for key in ("kind", "content_id", "device_id", "version", "paused_at", "source")
+    }
+
+
+def get_state(repository, user):
     initial = {
         "version": 0,
         "device_id": "",
@@ -84,6 +154,9 @@ def get_state(repository):
             "SELECT * FROM playback_states WHERE user_id=?",
             (repository.database.user_id,),
         ).fetchone()
+        long_form = long_form_pause(connection, user, row["paused_at"] if row else None)
+        if long_form:
+            initial["long_form"] = long_form
         if not row:
             return initial
         identities = json.loads(row["track_ids"])
@@ -94,18 +167,25 @@ def get_state(repository):
     before = sum(identity in available for identity in identities[:original_index])
     index = min(before, max(0, len(filtered) - 1))
     same = bool(identities and identities[original_index] in available)
-    return {
-        "version": row["version"],
-        "device_id": row["device_id"],
-        "track_ids": filtered,
-        "index": index,
-        "position_ms": min(row["position_ms"], available.get(filtered[index], 0))
-        if same and filtered
-        else 0,
-        "mode": row["mode"],
-        "updated_at": row["updated_at"],
-    } | handoff_details(
-        row["playback_state"], row["paused_at"], has_tracks=bool(filtered), at=now()
+    return (
+        {
+            "version": row["version"],
+            "device_id": row["device_id"],
+            "track_ids": filtered,
+            "index": index,
+            "position_ms": min(row["position_ms"], available.get(filtered[index], 0))
+            if same and filtered
+            else 0,
+            "mode": row["mode"],
+            "updated_at": row["updated_at"],
+        }
+        | handoff_details(
+            row["playback_state"],
+            row["paused_at"],
+            has_tracks=bool(filtered) and not long_form,
+            at=now(),
+        )
+        | ({"long_form": long_form} if long_form else {})
     )
 
 

@@ -237,11 +237,11 @@
 }
 @media (min-width: 761px) {
   .player {
-    grid-template-columns: minmax(170px, 1fr) minmax(240px, 1.3fr) max-content;
+    grid-template-columns: minmax(120px, 1fr) minmax(240px, 1.3fr) max-content;
   }
   .player-options {
     flex-wrap: wrap;
-    max-width: calc(100vw - 540px);
+    max-width: 600px;
     gap: 2px 8px;
   }
   .player-options .quality-control {
@@ -257,10 +257,10 @@
 }
 @media (min-width: 761px) and (max-width: 1100px) {
   .player {
-    grid-template-columns: minmax(120px, 1fr) minmax(240px, 1.3fr) max-content;
+    padding-block: 10px;
   }
   .player .player-options {
-    max-width: min(320px, calc(100vw - 440px));
+    max-width: 320px;
     row-gap: 2px;
   }
   .player .play-state {
@@ -426,6 +426,7 @@
   margin: 12px 0;
 }
 .device-resume-notice {
+  overflow-wrap: anywhere;
   position: fixed;
   z-index: 900;
   right: 20px;

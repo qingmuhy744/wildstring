@@ -25,7 +25,7 @@ from uuid import uuid4
 
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -3131,7 +3131,8 @@ def podcast_router(
         episode_id: str,
         payload: ProgressWrite,
         user: Annotated[dict, Depends(auth.require_session)],
+        x_wildstring_handoff: Annotated[Literal["queue", "show", "off"] | None, Header()] = None,
     ):
-        return save_progress(manager, user["id"], episode_id, payload)
+        return save_progress(manager, user["id"], episode_id, payload, x_wildstring_handoff)
 
     return router

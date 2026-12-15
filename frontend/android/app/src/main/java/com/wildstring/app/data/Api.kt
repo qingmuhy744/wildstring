@@ -24,6 +24,7 @@ interface Api {
     @PUT suspend fun reorderPlaylist(@Url url: String, @Body body: AddTracks): Playlist
     @GET("api/v1/listening/summary") suspend fun listeningSummary(): ListeningSummary
     @GET("api/v1/playback/state") suspend fun sharedPlayback(@Tag owner: RequestOwner? = null): SharedPlayback
+    @HEAD suspend fun checkStream(@Url url: String, @Tag owner: RequestOwner)
     @PUT("api/v1/playback/state") suspend fun saveSharedPlayback(@Body body: JsonObject, @Tag owner: RequestOwner? = null): SharedPlayback
     @GET("api/v1/recommendations/daily/cached") suspend fun existingDaily(@Tag owner: RequestOwner): retrofit2.Response<DailyRecommendations>
     @GET("api/v1/recommendations/daily") suspend fun daily(@Tag policy: AgentRequestPolicy? = AgentRequestPolicy()): DailyRecommendations
@@ -115,6 +116,7 @@ interface Api {
     ): BookCheckpoint
     @PUT("api/v1/books/{id}/{kind}-progress") suspend fun saveBookProgress(
         @Path("id") id: String, @Path("kind") kind: String, @Body body: JsonObject, @Tag owner: RequestOwner,
+        @Header("X-Wildstring-Handoff") handoff: String? = null,
     ): BookCheckpoint
     @GET("api/v1/books/{id}/bookmarks") suspend fun bookBookmarks(@Path("id") id: String): BookItems<JsonObject>
     @POST("api/v1/books/{id}/bookmarks") suspend fun addBookBookmark(
@@ -156,7 +158,10 @@ interface Api {
     @GET("api/v1/podcasts/resume-mode") suspend fun podcastResumeMode(@Tag owner: RequestOwner): PodcastResumeMode
     @PUT("api/v1/podcasts/resume-mode") suspend fun updatePodcastResumeMode(@Body body: PodcastResumeMode, @Tag owner: RequestOwner): PodcastResumeMode
     @GET("api/v1/podcasts/episodes/{id}/progress") suspend fun podcastProgress(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeProgress
-    @PUT("api/v1/podcasts/episodes/{id}/progress") suspend fun updatePodcastProgress(@Path("id") id: String, @Body body: PodcastProgressUpdate, @Tag owner: RequestOwner): EpisodeProgress
+    @PUT("api/v1/podcasts/episodes/{id}/progress") suspend fun updatePodcastProgress(
+        @Path("id") id: String, @Body body: PodcastProgressUpdate, @Tag owner: RequestOwner,
+        @Header("X-Wildstring-Handoff") handoff: String? = null,
+    ): EpisodeProgress
     @GET("api/v1/podcasts/{id}/download-settings") suspend fun podcastDownloadSettings(@Path("id") id: String, @Tag owner: RequestOwner): PodcastDownloadSettings
     @PUT("api/v1/podcasts/{id}/download-settings") suspend fun updatePodcastDownloadSettings(@Path("id") id: String, @Body body: PodcastDownloadSettingsUpdate, @Tag owner: RequestOwner): PodcastDownloadSettings
     @PUT("api/v1/podcasts/{id}/settings") suspend fun updatePodcastServerSettings(@Path("id") id: String, @Body body: PodcastServerSettingsUpdate, @Tag owner: RequestOwner): PodcastDetail
