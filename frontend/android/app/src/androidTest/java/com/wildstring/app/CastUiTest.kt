@@ -50,6 +50,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.wildstring.app.cast.ActiveCastTarget
+import com.wildstring.app.cast.DirectDlnaDiscovery
+import com.wildstring.app.cast.DlnaDevice
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.CastCapabilities
 import com.wildstring.app.data.CastCommandRequest
@@ -64,6 +67,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.launch
 import okhttp3.mockwebserver.Dispatcher
@@ -73,6 +77,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -173,6 +178,95 @@ class CastUiTest {
                     vm.settings.appearance("system")
                     vm.controller?.clearMediaItems()
                     vm.repository.session.invalidate()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun directBookResumeFailureKeepsTheBookmarkForPlayButtonRetry() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue("Direct DLNA requires Wi-Fi or Ethernet", DirectDlnaDiscovery.findLanIpv4(context) != null)
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val rejectSeek = AtomicBoolean(false)
+        val targets = CopyOnWriteArrayList<String>()
+        MockWebServer().use { speaker ->
+            speaker.dispatcher = object : Dispatcher() {
+                @Volatile var state = "STOPPED"
+                @Volatile var time = "0:00:00"
+
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val action = request.getHeader("SOAPACTION")!!.substringAfter('#').trimEnd('"')
+                    when (action) {
+                        "Play" -> state = "PLAYING"
+                        "Pause", "Stop" -> {
+                            state = "STOPPED"
+                            time = "0:00:00"
+                        }
+                        "Seek" -> {
+                            val target = request.body.readUtf8().substringAfter("<Target>").substringBefore("</Target>")
+                            targets.add(target)
+                            if (rejectSeek.get()) return MockResponse().setResponseCode(500)
+                            time = target
+                        }
+                    }
+                    val result = when (action) {
+                        "GetTransportInfo" -> "<CurrentTransportState>$state</CurrentTransportState>"
+                        "GetPositionInfo" -> "<RelTime>$time</RelTime>"
+                        else -> ""
+                    }
+                    return MockResponse().setBody("<Envelope><Body><${action}Response>$result</${action}Response></Body></Envelope>")
+                }
+            }
+            speaker.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val device = DlnaDevice(
+                "uuid:test", "dlna:test", "客厅音箱", "", "", "",
+                speaker.url("/").toString(), "127.0.0.1", speaker.port,
+                speaker.url("/control").toString(), null, null,
+            )
+            PodcastCastFixture(bookPositionMs = 4_000L).use { fixture ->
+                try {
+                    val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
+                    compose.waitUntil(20_000) {
+                        login.isCompleted && vm.state.value.connected && compose.runOnIdle { vm.controller != null }
+                    }
+                    compose.runOnIdle {
+                        vm.bookPlayback.open(BookSummary(
+                            "cast_book", "山野录音手记", null, listOf("林晓"), "fixture-books", false, true,
+                        ), autoplay = false)
+                    }
+                    compose.waitUntil(10_000) { vm.bookPlayback.positionMs.value == 4_000L }
+                    compose.onNodeWithTag("book-mini-player-open").performClick()
+                    compose.runOnIdle {
+                        vm.cast.applyLocalDiscovery(listOf(device))
+                        vm.bookPlayback.selectOutput(ActiveCastTarget.LocalDlna(device))
+                    }
+                    compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "paused" && !vm.cast.state.value.busy }
+                    rejectSeek.set(true)
+                    compose.onNodeWithTag("book-audio-play-toggle").performClick()
+                    compose.waitUntil(10_000) { vm.cast.state.value.activeState?.error == "dlna_book_seek_failed" && !vm.cast.state.value.busy }
+                    compose.onNodeWithText(uiString(R.string.cast_book_seek_failed)).assertIsDisplayed()
+                    assertFalse(vm.bookPlayback.state.value.playing)
+                    val retry = compose.onNodeWithTag("book-audio-play-toggle").fetchSemanticsNode()
+                    assertTrue("Retry must be fully visible", retry.boundsInRoot.height >= retry.size.height - 1f)
+                    assertTrue(vm.bookPlayback.positionMs.value == 4_000L)
+                    for (theme in listOf("light", "dark")) {
+                        compose.runOnIdle { vm.settings.appearance(theme) }
+                        compose.waitForIdle()
+                        captureScreenshot("book-direct-retry-$theme.png")
+                    }
+                    rejectSeek.set(false)
+                    compose.onNodeWithTag("book-audio-play-toggle").performClick()
+                    compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
+                    assertTrue(targets.last() == "0:00:04")
+                    assertTrue(vm.bookPlayback.positionMs.value == 4_000L && vm.cast.state.value.error == null)
+                } finally {
+                    compose.runOnIdle {
+                        vm.bookPlayback.stopAndClose()
+                        vm.cast.reset()
+                        vm.settings.appearance("system")
+                        vm.repository.session.invalidate()
+                    }
                 }
             }
         }

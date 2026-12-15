@@ -75,12 +75,14 @@ import com.wildstring.app.data.CastNode
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
+internal val CastDevicePillMinHeight = 48.dp
+
 @Composable
 internal fun CastDevicePill(cast: CastUiState, tag: String, onCast: () -> Unit) {
     val target = cast.activeTarget ?: return
     val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.heightIn(min = 48.dp).testTag(tag).clickable(
+        Modifier.heightIn(min = CastDevicePillMinHeight).testTag(tag).clickable(
             role = Role.Button,
             onClickLabel = stringResource(R.string.cast_output_aria),
             onClick = tactile(onCast),

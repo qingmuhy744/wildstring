@@ -589,7 +589,7 @@ class CastEngineTest {
             assertEquals(18_000L, restored.positionMs)
             assertNull(restored.error)
             assertEquals(
-                listOf("GetTransportInfo", "SetAVTransportURI", "Play", "GetTransportInfo", "Seek", "GetPositionInfo"),
+                listOf("GetTransportInfo", "Play", "GetTransportInfo", "GetPositionInfo", "Seek", "GetPositionInfo"),
                 renderer.actions.toList(),
             )
             assertEquals("0:00:18", renderer.seekTargets.single())
@@ -606,7 +606,7 @@ class CastEngineTest {
             renderer.transitions = 2
             assertNull(controller.resume(device).error)
             assertEquals(
-                listOf("SetAVTransportURI", "Play", "GetTransportInfo", "GetTransportInfo", "GetTransportInfo", "Seek", "GetPositionInfo"),
+                listOf("SetAVTransportURI", "Seek", "Play", "GetTransportInfo", "GetTransportInfo", "GetTransportInfo", "GetPositionInfo"),
                 renderer.actions.toList(),
             )
             renderer.transportState = "TRANSITIONING"
@@ -650,7 +650,7 @@ class CastEngineTest {
             assertNull(recovered.error)
             assertEquals(13_000L, recovered.positionMs)
             assertEquals(
-                listOf("SetAVTransportURI", "Play", "GetTransportInfo", "GetTransportInfo", "GetTransportInfo", "Seek",
+                listOf("SetAVTransportURI", "Seek", "Play", "GetTransportInfo", "GetTransportInfo",
                     "GetTransportInfo", "Seek", "GetPositionInfo"),
                 renderer.actions.toList(),
             )
@@ -961,11 +961,111 @@ class CastEngineTest {
         }
     }
 
+    private val middleChapter = Track("book_ch_test_id_3", "Middle", listOf("Author"), "Book", 30_000L,
+        bookClip = BookCastClip("test_id", 2, 90_000L, 120_000L))
+
+    @Test
+    fun bookPausedAsStoppedKeepsTheOriginalStreamWhenPlayResumesInPlace() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.seekSucceeds = true
+            speaker.playTracks(listOf(middleChapter), 5_000L)
+            speaker.elapsed = "0:01:53"
+            assertEquals(23_000L, speaker.controller.pause(speaker.device).positionMs)
+            speaker.transportState = "STOPPED"
+            speaker.elapsed = "0:00:00"
+            assertEquals(23_000L, speaker.controller.pollOnce(speaker.device)?.positionMs)
+            speaker.elapsed = "0:01:54"
+            speaker.actions.clear()
+            val restored = speaker.controller.resume(speaker.device)
+            assertNull(restored.error)
+            assertEquals(23_000L, restored.positionMs)
+            assertEquals(listOf("Play", "GetTransportInfo", "GetPositionInfo"), speaker.actions.toList())
+            assertEquals(1, speaker.currentUrls.size)
+        }
+    }
+
+    @Test
+    fun bookResumeRepairsWrongFilePositionAndWaitsForDelayedSeek() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.seekSucceeds = true
+            speaker.playTracks(listOf(middleChapter), 5_000L)
+            speaker.elapsed = "0:01:53"
+            speaker.controller.pause(speaker.device)
+            speaker.transportState = "PAUSED_PLAYBACK"
+            speaker.seekTargets.clear()
+            speaker.positionReports.addAll(listOf("0:00:04", "0:00:00", "0:00:01", "0:00:04", "0:01:54"))
+            val restored = speaker.controller.resume(speaker.device)
+            assertNull(restored.error)
+            assertEquals(23_000L, restored.positionMs)
+            assertEquals(listOf("0:01:53"), speaker.seekTargets.toList())
+            assertTrue(speaker.positionReports.isEmpty())
+        }
+    }
+
+    @Test
+    fun bookFailedResumeStopsWrongAudioAndRetainsChapterOffsetForRetry() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.seekSucceeds = true
+            speaker.playTracks(listOf(middleChapter), 5_000L)
+            speaker.elapsed = "0:01:53"
+            speaker.controller.pause(speaker.device)
+            speaker.transportState = "STOPPED"
+            speaker.ignoredSeeks = 2
+            speaker.elapsed = "0:00:04"
+            val result = speaker.controller.resume(speaker.device)
+            assertEquals("dlna_book_seek_failed", result.error)
+            assertEquals("stopped", result.state)
+            assertNull(result.stopReason)
+            assertEquals(23_000L, result.positionMs)
+            assertEquals("Stop", speaker.actions.last())
+            assertNull(speaker.controller.pollOnce(speaker.device))
+            assertEquals(404, speaker.streamStatus(speaker.currentUrls.last()))
+            val retry = speaker.playTracks(listOf(middleChapter), result.positionMs)
+            assertNull(retry.error)
+            assertEquals("0:01:53", speaker.seekTargets.last())
+        }
+    }
+
+    @Test
+    fun bookRejectedInitialSeekDoesNotPublishZeroOrAdvanceTheChapter() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            val started = speaker.playTracks(listOf(middleChapter), 17_000L)
+            assertEquals("dlna_book_seek_failed", started.error)
+            assertEquals("stopped", started.state)
+            assertNull(started.stopReason)
+            assertEquals(middleChapter.id, started.trackId)
+            assertEquals(17_000L, started.positionMs)
+            assertEquals("Stop", speaker.actions.last())
+            assertNull(speaker.controller.pollOnce(speaker.device))
+        }
+    }
+
+    @Test
+    fun podcastRetriesIgnoredPreSeekAfterPlay() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.seekSucceeds = true
+            speaker.ignoredSeeks = 1
+            val started = speaker.play("podcast_ep_one", positionMs = 48_000L)
+            assertNull(started.error)
+            assertEquals(listOf("0:00:48", "0:00:48"), speaker.seekTargets.toList())
+            assertTrue(speaker.actions.indexOf("Play") in 1 until speaker.actions.lastIndexOf("Seek"))
+        }
+    }
+
+    @Test
+    fun podcastCanStartAtTheBookmarkBeforePlay() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.seekSucceeds = true
+            val started = speaker.play("podcast_ep_one", positionMs = 48_000L)
+            assertNull(started.error)
+            assertEquals(listOf("SetAVTransportURI", "Seek", "Play", "GetTransportInfo", "GetPositionInfo"), speaker.actions.toList())
+            assertEquals("0:00:48", speaker.seekTargets.single())
+        }
+    }
     @Test
     fun bookSeeksInFileButReportsOnlyTheChapterAndStopsBeforeFollowingAudio() = runBlocking {
         DelayedRenderer().use { renderer ->
-            val chapter = Track("book_ch_test_id_3", "Middle", listOf("Author"), "Book", 30_000L,
-                bookClip = BookCastClip("test_id", 2, 90_000L, 120_000L))
+            val chapter = middleChapter
             val music = Track("music", "Music", listOf("Artist"), null, 180_000)
             renderer.seekSucceeds = true
             val controller = renderer.controller

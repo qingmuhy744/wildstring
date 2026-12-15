@@ -10,7 +10,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 
-internal class PodcastCastFixture : Dispatcher(), AutoCloseable {
+internal class PodcastCastFixture(private val bookPositionMs: Long = 2_000L) : Dispatcher(), AutoCloseable {
     private val gson = Gson()
     private val server = MockWebServer()
     private val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
@@ -66,7 +66,7 @@ internal class PodcastCastFixture : Dispatcher(), AutoCloseable {
                 BookAudioChapter(0, 0, 0L, 6_000L, title = "第一章 · 山路"),
                 BookAudioChapter(1, 0, 6_000L, 12_000L, title = "第二章 · 松林"),
             )))
-            path.endsWith("/books/cast_book/listening-progress") -> json(BookCheckpoint(chapter = 0, position = 2_000L, version = 1))
+            path.endsWith("/books/cast_book/listening-progress") -> json(BookCheckpoint(chapter = 0, position = bookPositionMs, version = 1))
             path.endsWith("/resume-mode") -> json(PodcastResumeMode("auto"))
             path.endsWith("/podcasts") -> json(listOf(show))
             path.endsWith("/podcasts/${show.id}") -> json(PodcastDetail(show, episodes))

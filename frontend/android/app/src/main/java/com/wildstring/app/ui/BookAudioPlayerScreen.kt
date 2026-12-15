@@ -192,7 +192,8 @@ internal fun BookAudioPlayerScreen(
                         },
                     )
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val coverHeight = (maxHeight * .47f).coerceIn(132.dp, 380.dp)
+                        val castHeight = if (bookState.casting) CastDevicePillMinHeight else 0.dp
+                        val coverHeight = (maxHeight * .47f - castHeight).coerceIn(132.dp, 380.dp)
                         Column(
                             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
                             horizontalAlignment = Alignment.CenterHorizontally,
