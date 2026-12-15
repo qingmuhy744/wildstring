@@ -27,6 +27,7 @@ import com.wildstring.app.data.CastDevice
 import com.wildstring.app.data.CastNode
 import com.wildstring.app.data.Track
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
@@ -665,6 +666,68 @@ class CastEngineTest {
     }
 
     @Test
+    fun podcastSeekWaitsForDelayedPositionWithoutSendingAnotherSeek() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.positionReports.addAll(listOf("0:00:00", "0:00:01", "0:00:02", "0:00:14"))
+            val started = renderer.play("podcast_ep_one", positionMs = 13_450L)
+            assertNull(started.error)
+            assertEquals(13_450L, started.positionMs)
+            assertEquals("0:00:13", renderer.seekTargets.single())
+            assertTrue(renderer.positionReports.isEmpty())
+            assertEquals(1_500L, renderer.clockMs)
+        }
+    }
+
+    @Test
+    fun podcastSeekDoesNotMistakePlaybackFromZeroForTheBookmark() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.ignoredSeeks = 2
+            renderer.positionReports.addAll(listOf("0:00:02", "0:00:03"))
+            renderer.elapsed = "0:00:04"
+            val started = renderer.play("podcast_ep_one", positionMs = 13_450L)
+            assertEquals("playing", started.state)
+            assertEquals("dlna_initial_seek_failed", started.error)
+            assertEquals(0L, started.positionMs)
+            assertEquals(listOf("0:00:13", "0:00:13"), renderer.seekTargets.toList())
+            assertEquals(200, renderer.streamStatus(renderer.currentUrls.single()))
+            assertEquals(4_000L, renderer.controller.pollOnce(renderer.device)?.positionMs)
+        }
+    }
+
+    @Test
+    fun podcastSeekDoesNotRetryWhenPositionReportingIsUnsupported() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.positionReports.add("NOT_IMPLEMENTED")
+            val started = renderer.play("podcast_ep_one", positionMs = 13_450L)
+            assertNull(started.error)
+            assertEquals(13_450L, started.positionMs)
+            assertEquals("0:00:13", renderer.seekTargets.single())
+            assertEquals(1, renderer.actions.count { it == "GetPositionInfo" })
+        }
+    }
+
+    @Test
+    fun podcastPositionProbeCannotExtendTheCommandBudget() = runBlocking {
+        DelayedRenderer().use { renderer ->
+            renderer.seekSucceeds = true
+            renderer.delayAction = "GetPositionInfo"
+            val loading = async { renderer.play("podcast_ep_one", positionMs = 13_450L) }
+            renderer.awaitRequest()
+            renderer.clockMs = 9_001L
+            renderer.release.release()
+            val started = loading.await()
+            assertEquals("playing", started.state)
+            assertEquals("dlna_initial_seek_timeout", started.error)
+            assertEquals(0L, started.positionMs)
+            assertEquals("0:00:13", renderer.seekTargets.single())
+            assertEquals(200, renderer.streamStatus(renderer.currentUrls.single()))
+        }
+    }
+
+    @Test
     fun inconclusiveReadinessStillSeeksWithinCommandBudget() = runBlocking {
         DelayedRenderer().use { renderer ->
             renderer.seekSucceeds = true
@@ -1015,7 +1078,7 @@ class CastEngineTest {
         @Volatile var elapsed = "0:00:02"
         @Volatile var transportState = "STOPPED"
         @Volatile var trackUri = ""
-        var clockMs = 0L
+        @Volatile var clockMs = 0L
         var interruptNextWait = false
         val controller = DirectDlnaController(
             UpnpSoapClient(client), proxy, nowMs = { clockMs },
@@ -1033,6 +1096,7 @@ class CastEngineTest {
         @Volatile var transportProbe: String? = null
         @Volatile var rejectedSeeks = 0
         @Volatile var ignoredSeeks = 0
+        val positionReports = ConcurrentLinkedQueue<String>()
         val seekTargets = CopyOnWriteArrayList<String>()
         @Volatile var volume = "42"
         @Volatile var renderingBarrier: java.util.concurrent.CountDownLatch? = null
@@ -1113,7 +1177,7 @@ class CastEngineTest {
                     } else transportProbe ?: transportState
                     "<CurrentTransportState>$state</CurrentTransportState>"
                 }
-                "GetPositionInfo" -> "<Track>1</Track><RelTime>$elapsed</RelTime><TrackURI>$trackUri</TrackURI>"
+                "GetPositionInfo" -> "<Track>1</Track><RelTime>${positionReports.poll() ?: elapsed}</RelTime><TrackURI>$trackUri</TrackURI>"
                 else -> ""
             }
             return MockResponse().setBody(

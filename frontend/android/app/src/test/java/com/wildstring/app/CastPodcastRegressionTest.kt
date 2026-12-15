@@ -303,7 +303,7 @@ class CastPodcastRegressionTest {
                         val cmd = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
                         commands.trySend(cmd)
                         val err = castError.get()
-                        if (err != null && cmd.action == "play_queue") json("""{"detail":"$err"}""", 502)
+                        if (err != null && cmd.action in listOf("play_queue", "resume")) json("""{"detail":"$err"}""", 502)
                         else json("""{"ok":true}""")
                     }
                     path.endsWith("/progress") -> {
@@ -384,6 +384,43 @@ class CastPodcastRegressionTest {
                 val sessionB = checkNotNull(progress.sessionId("ep-b"))
                 assertEquals(sessionB, cast.state.value.podcastSessionId)
                 assertEquals("dlna_initial_seek_failed", cast.state.value.errorCode)
+
+                // Show the renderer's real position, but do not treat its restart as a rewind.
+                fun report(ms: Long, state: String): CastUiState {
+                    val playback = CastPlaybackState(node.id, deviceA.id, deviceA.targetId, state, epB.id, ms, 1_800_000L, queueIndex = 1)
+                    cast.applyBridgeSnapshot(CastSnapshot(listOf(node), listOf(deviceA), mapOf(deviceA.targetId to playback)))
+                    return cast.state.value
+                }
+                val early = report(2_000L, "playing")
+                val paused = report(12_000L, "paused")
+                assertEquals(2_000L, early.activeState?.positionMs)
+                assertEquals(300_000L, paused.recoveryState?.positionMs)
+                cast.setPlaying(true, queue, 1, 12_000L)
+                val retry = withTimeout(5_000) { commands.receive() }
+                assertEquals("play_queue", retry.action)
+                assertEquals(300_000L, retry.positionMs)
+                withTimeout(5_000) { cast.state.first { !it.busy } }
+                val caughtUp = report(301_000L, "playing")
+                val checkpoints = flowOf(early, paused, caughtUp).castPodcastCheckpoints().toList()
+                assertEquals(listOf(301_000L), checkpoints.map { it.positionMs })
+                assertEquals(progress.sessionId("ep-b"), checkpoints.single().sessionId)
+
+                report(301_000L, "paused")
+                // The isolated coordinator has no PlaybackService collecting its pause.
+                // Wait for the current bookmark before exercising the resume command.
+                progress.checkpoint("ep-b", 301_000L, 1_800_000L, "pause", force = true)
+                withTimeout(5_000) { while (bookmarks.getValue("ep-b").positionSeconds != 301L) delay(20) }
+                castError.set("dlna_initial_seek_timeout")
+                cast.setPlaying(true, queue, 1, 301_000L)
+                assertEquals("resume", withTimeout(5_000) { commands.receive() }.action)
+                withTimeout(5_000) { cast.state.first { !it.busy } }
+                assertEquals(301_000L, report(3_000L, "playing").recoveryState?.positionMs)
+                cast.seek(0L)
+                assertEquals("seek", withTimeout(5_000) { commands.receive() }.action)
+                val rewound = withTimeout(5_000) { cast.state.first { !it.busy && it.explicitSeekMs == 0L } }
+                assertNull(rewound.unreachedPodcastBookmarkMs)
+                assertEquals(0L, rewound.recoveryState?.positionMs)
+                assertEquals("seek", flowOf(rewound).castPodcastCheckpoints().toList().single().event)
             } finally {
                 cast.close()
             }

@@ -13,7 +13,7 @@
 - Schema 67–71 依次增加书目元数据与锁定字段独立版本（`metadata_version`）、零默认音乐库（移除 `libraries.is_default`）、助手运行流式步骤记录（`agent_runs.steps`）、书库级系列规则与书目系列来源保护（`series_origin`），以及草案撤销状态与私有回滚快照（`reverted` / `reverted_at` / `revert_values`）；个人进度与标注继续独立同步。接口见[书架契约](../../contracts/bookshelf.md)与[智能体平台契约](../../contracts/agent-platform.md)。
 - Schema 72–75 依次增加 Cast Hub 的个人投放节点（`cast_nodes`）、按账号区分的草案创建幂等键（`creation_key`）、已有标签的搜索索引回填，以及不可变的草案创建请求指纹（`creation_fingerprint`）。[草案创建](../../contracts/agent-platform.md)重试按初次请求比对，后续编辑不改变新草案的指纹。
 - Schema 76 新增独立专辑简介表 `album_metadata`（按库与派生专辑 ID 存储并维护乐观锁版本），专辑列表与详情统一聚合发行日期、厂牌、流派与标签，便携侧车 `.wildstring/manifest.json` 同步携带专辑简介，MCP 与工作台新增可撤销的 `album_metadata` 草案。详见[曲库接口](../../contracts/library-api.md)、[曲库管理](../../contracts/library-management.md)、[便携侧车](../../contracts/wildstring-sidecar.md)与[智能体平台契约](../../contracts/agent-platform.md)。
-- Web 与 Android 可配对个人 Cast Bridge，在本机和 DLNA／AirPlay 2 音箱间切换音乐、播客与有声书输出，并针对小爱 S12 等 DLNA 渲染器补齐发现、暂停恢复与结束确认。Android 也支持局域网 DLNA 直连。投放核需从源码构建，独立安装包、容器分发与修复后的实机复测仍在[投放桥 Phase 5](../plans/cast-bridge.md) 范围内。协议见[投放桥契约](../../contracts/cast-bridge.md)。
+- Web 与 Android 可配对个人 Cast Bridge，在本机和 DLNA／AirPlay 2 音箱间切换音乐、播客与有声书输出，并针对小爱 S12 等 DLNA 渲染器补齐发现、暂停恢复与结束确认。Android 也支持局域网 DLNA 直连。播客投放核对设备定位，初始定位失败时 Android 保留原断点。投放核需从源码构建，独立安装包、容器分发与修复后的实机复测仍在[投放桥 Phase 5](../plans/cast-bridge.md) 范围内。协议见[投放桥契约](../../contracts/cast-bridge.md)。
 - 富元数据第一阶段支持从「曲目资料」按标签、流派、厂牌筛选播放，按作词、作曲、编曲、演唱等角色浏览作品，并扩展曲目检索与智能歌单规则。见[曲库接口](../../contracts/library-api.md)和[个人曲库契约](../../contracts/personal-library.md)。
 
 - Schema 78 新增长音频暂停事件。自动转写、说话人识别和人物归档见[播客识别方案](../plans/podcast-people-and-transcription.md)。

@@ -4,6 +4,7 @@ import com.wildstring.app.data.CastPlaybackState
 import com.wildstring.app.data.Track
 import java.io.IOException
 import java.io.InterruptedIOException
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -143,6 +144,7 @@ class DirectDlnaController(
         target: Long,
         budget: Budget,
         generation: Long,
+        isPodcast: Boolean,
         bareResume: Boolean = false,
     ): String? {
         if (target <= 0L || (bareResume && target < 3_000L)) return null
@@ -151,6 +153,7 @@ class DirectDlnaController(
             soap.getPositionInfo(url, minOf(750L, budget.remainingMs())).relTimeMs
         }.getOrNull()
 
+        val probes = if (isPodcast) 4 else 1
         var seekRequired = !bareResume
         repeat(2) { attempt ->
             try {
@@ -178,10 +181,18 @@ class DirectDlnaController(
                 }
                 soap.seekRelTime(url, target, budget.remainingMs())
                 if (target < 3_000L || superseded()) return null
-                waitMs(minOf(150L, budget.remainingMs()))
-                if (superseded()) return null
-                val position = observedPosition()
-                if (position == null || position > 2_000L) return null
+                // Podcast streams can advance from zero while a successful Seek is still pending.
+                for (probe in 1..probes) {
+                    waitMs(minOf(150L * probe, budget.remainingMs()))
+                    if (superseded()) return null
+                    val position = observedPosition()
+                    if (isPodcast && nowMs() >= budget.deadline) return "dlna_initial_seek_timeout"
+                    if (position == null) {
+                        if (probe == 1) return null // No position feedback. Trust the Seek response.
+                        continue
+                    }
+                    if (position > 2_000L && (!isPodcast || abs(position - target) <= PODCAST_SEEK_TOLERANCE_MS)) return null
+                }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 // A missing probe after bare Play is not evidence of a lost position.
@@ -214,7 +225,10 @@ class DirectDlnaController(
                 if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
                 soap.play(url, budget.remainingMs())
             }
-            val warning = seekAfterPlay(url, (clip?.clipStartMs ?: 0L) + positionMs, budget, generation, bareResume = !reload)
+            val warning = seekAfterPlay(
+                url, (clip?.clipStartMs ?: 0L) + positionMs, budget, generation,
+                isPodcast = queue[currentIndex].isPodcast, bareResume = !reload,
+            )
             mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
                 if (warning != null) {
@@ -523,7 +537,7 @@ class DirectDlnaController(
             soap.play(device.avTransportControlUrl, budget.remainingMs())
             if (superseded()) return null
             val filePosition = (track.bookClip?.clipStartMs ?: 0L) + positionMs
-            val warning = seekAfterPlay(device.avTransportControlUrl, filePosition, budget, generation)
+            val warning = seekAfterPlay(device.avTransportControlUrl, filePosition, budget, generation, track.isPodcast)
             if (superseded()) return null
 
             val rendering = device.renderingControlUrl?.let { url ->
@@ -635,5 +649,6 @@ class DirectDlnaController(
         const val LOCAL_NODE_ID = "local-dlna"
         private const val END_TOLERANCE_MS = 4_000L
         private const val BACKWARD_SEEK_TOLERANCE_MS = 2_000L
+        private const val PODCAST_SEEK_TOLERANCE_MS = 2_000L
     }
 }

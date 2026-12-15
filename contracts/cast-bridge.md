@@ -46,7 +46,8 @@
 - `play_queue` 起播后，有 RenderingControl 时在命令剩余时间内并行读取一次 GetVolume、GetMute，最多等 750 ms。成功的字段写入首次回报，单项失败不影响另一项或起播。
 - 暂停前用最多 750 ms 补读一次正位置。控制端暂停期间，PAUSED_PLAYBACK、TRANSITIONING、STOPPED 和 NO_MEDIA_PRESENT 的零位置都不会清除断点或释放播放租约。正常播放中的 TRANSITIONING 零值也不覆盖断点。
 - 快速恢复先用最多 1 秒探测传输状态。已停止或媒体丢失时重设 URI 再 Play，其他状态先尝试 Play，失败或 3 秒内无响应也重装。显式 Stop 已释放租约时从保留的队列项重新取流。直接 Play 成功时，若目标至少 3 秒且确认 PLAYING 后文件位置不超过 2 秒，则恢复断点。
-- 重装、起播与纠正断点共用定位逻辑。在命令预算内最多等 2.5 秒确认 PLAYING，再按文件位置 Seek。目标至少 3 秒时短暂等待后核对位置。Seek 被拒或仍在前 2 秒时最多重试一次。定位最终失败或超时才清零并上报 `dlna_initial_seek_failed` 或 `dlna_initial_seek_timeout`，保持播放租约。
+- 重装、起播与纠正断点共用定位逻辑。在命令预算内最多等 2.5 秒确认 PLAYING，再按文件位置 Seek。目标至少 3 秒时核对位置。Seek 被拒或位置不符时最多重试一次。定位最终失败或超时才清零并上报 `dlna_initial_seek_failed` 或 `dlna_initial_seek_timeout`，保持播放租约。
+- Android 直连和 Bridge 对音乐、有声书核对一次，要求文件位置超过 2 秒。播客每次 Seek 后依次等待 150、300、450、600 毫秒，最多读取四次，位置超过 2 秒且与目标相差不超过 2 秒才确认。某次 Seek 后首次读取就无反馈时沿用该次成功响应。已读到偏差后丢失反馈仍需继续核对。等待与读取共用原命令预算。
 
 ### 自然结束与客户端续播
 

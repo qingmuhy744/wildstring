@@ -37,6 +37,7 @@ struct MockRendererState {
     reject_seeks: usize,
     ignore_seeks: usize,
     ready_probes: VecDeque<(u64, &'static str)>,
+    position_reports: VecDeque<&'static str>,
     transport_state: String,
     track_duration: Option<String>,
     current_uri: String,
@@ -244,6 +245,7 @@ async fn mock_soap(
             )
         }
         "GetPositionInfo" => {
+            let position = guard.position_reports.pop_front().unwrap_or(&guard.rel_time);
             let dur = guard.track_duration.as_deref().unwrap_or("0:03:20");
             (
                 "urn:schemas-upnp-org:service:AVTransport:1",
@@ -251,7 +253,7 @@ async fn mock_soap(
                     "<Track>1</Track><TrackDuration>{}</TrackDuration><TrackMetaData></TrackMetaData><TrackURI>{}</TrackURI><RelTime>{}</RelTime>",
                     escape_xml(dur),
                     escape_xml(&guard.current_uri),
-                    escape_xml(&guard.rel_time)
+                    escape_xml(position)
                 ),
             )
         }
@@ -1498,6 +1500,101 @@ async fn initial_seek_waits_for_playing_and_retries_rejected_or_ignored_seek_onc
         assert_eq!(actions, expected);
         mock_task.abort();
         up_task.abort();
+    }
+}
+
+#[tokio::test]
+async fn podcast_seek_waits_for_the_bookmark_and_does_not_accept_progress_from_zero() {
+    for (renderer, seeks, expected_error) in [
+        (
+            MockRendererState {
+                ignore_seeks: 2,
+                position_reports: ["0:00:02", "0:00:03"].into(),
+                rel_time: "0:00:04".into(),
+                ..Default::default()
+            },
+            2,
+            Some("dlna_initial_seek_failed"),
+        ),
+        (
+            MockRendererState {
+                position_reports: ["0:00:00", "0:00:01", "0:00:02", "0:00:14"].into(),
+                ..Default::default()
+            },
+            1,
+            None,
+        ),
+        (
+            MockRendererState {
+                reject_seeks: 2,
+                ..Default::default()
+            },
+            2,
+            Some("dlna_initial_seek_failed"),
+        ),
+        (
+            MockRendererState {
+                position_reports: ["NOT_IMPLEMENTED"].into(),
+                ..Default::default()
+            },
+            1,
+            None,
+        ),
+        (
+            MockRendererState {
+                timeout_action: Some(("GetPositionInfo", 9_001)),
+                ..Default::default()
+            },
+            1,
+            Some("dlna_initial_seek_timeout"),
+        ),
+    ] {
+        let speaker = Arc::new(Mutex::new(renderer));
+        let cache = BoundedAudioCache::new(CacheMode::Memory, "/tmp", 1024, false).unwrap();
+        let (controller, proxy, ids) = fixture_controller(
+            &cache,
+            std::slice::from_ref(&speaker),
+            HashMap::from([("a", Bytes::from_static(b"episode"))]),
+        )
+        .await;
+        let mut action = play_fixture_tracks(&["podcast_ep_a"]);
+        if let CommandAction::PlayQueue { position_ms, .. } = &mut action {
+            *position_ms = Some(13_450);
+        }
+        let report = controller
+            .execute_command(ServerCommand {
+                command_id: 1,
+                device_id: ids[0].clone(),
+                action,
+            })
+            .await
+            .unwrap();
+        let NodeMessage::PlaybackStateUpdate {
+            state,
+            position_ms,
+            error,
+            ..
+        } = &report[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(*state, PlaybackState::Playing);
+        assert_eq!(error.as_deref(), expected_error);
+        assert_eq!(
+            *position_ms,
+            if expected_error.is_some() { 0 } else { 13_450 }
+        );
+        assert_eq!(proxy.active_sessions(), 1);
+        let state = speaker.lock().unwrap();
+        assert!(state.position_reports.is_empty());
+        assert_eq!(
+            state
+                .calls
+                .iter()
+                .filter(|(name, _)| name == "Seek")
+                .count(),
+            seeks
+        );
     }
 }
 
