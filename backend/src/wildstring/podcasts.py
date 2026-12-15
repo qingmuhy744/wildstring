@@ -26,7 +26,7 @@ from uuid import uuid4
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -3079,18 +3079,12 @@ def podcast_router(
         )
         if local_response is not None:
             return local_response
-        if (
-            download
-            or request.query_params.get("proxy") == "1"
-            or hasattr(request.state, "cast_node_id")
-        ):
-            return manager.stream_remote_audio(
-                ep["audio_url"],
-                request.headers.get("range"),
-                download_title=ep["title"] if download else None,
-                head_only=head_only,
-            )
-        return RedirectResponse(url=ep["audio_url"], status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        return manager.stream_remote_audio(
+            ep["audio_url"],
+            request.headers.get("range"),
+            download_title=ep["title"] if download else None,
+            head_only=head_only,
+        )
 
     @router.post(
         "/episodes/{episode_id}/download",
