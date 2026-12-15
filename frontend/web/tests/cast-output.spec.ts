@@ -2250,7 +2250,11 @@ test.describe('播客投放书签', () => {
         ['radio-6', bookmark('radio-6', 2)],
         ['radio-5', bookmark('radio-5', 900)],
       ]);
-      await page.route('**/api/v1/podcasts/episodes/*/progress', (route) => {
+      let releasePause!: () => void;
+      const acknowledgement = new Promise<void>((resolve) => {
+        releasePause = resolve;
+      });
+      await page.route('**/api/v1/podcasts/episodes/*/progress', async (route) => {
         const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
         const current = remote.get(id) ?? bookmark(id, 0);
         if (route.request().method() === 'GET') return route.fulfill({ json: current });
@@ -2263,6 +2267,7 @@ test.describe('播客投放书签', () => {
           completed: body.event === 'ended',
         };
         remote.set(id, saved);
+        if (body.event === 'pause' && mode === 'ask') await acknowledgement;
         return route.fulfill({ json: saved });
       });
 
@@ -2325,6 +2330,7 @@ test.describe('播客投放书签', () => {
       });
       await expect.poll(() => writes.at(-1)).toMatchObject({ id: 'radio-6', event: 'pause' });
 
+      const beforeSwitch = writes.length;
       await popover.getByRole('button', { name: /合成音箱 B/ }).click();
       await expect(page.getByRole('dialog', { name: '播客单集进度' })).toHaveCount(0);
       await expect
@@ -2348,8 +2354,10 @@ test.describe('播客投放书签', () => {
         queue_index: 0,
         position_ms: 1215000,
       });
+      // The previous pause response can arrive after playback has moved to speaker B.
+      releasePause();
       await expect
-        .poll(() => writes.at(-1))
+        .poll(() => writes[beforeSwitch])
         .toMatchObject({
           id: 'radio-6',
           event: 'play',
@@ -3172,9 +3180,8 @@ test.describe('播客投放书签', () => {
       duration_ms: 1800000,
       position_ms: 1230000,
     });
-    // A following progress write may already have arrived by the next poll.
     await expect
-      .poll(() => writes.slice(resumeAt).find((write) => write.event === 'play'))
+      .poll(() => writes[resumeAt])
       .toMatchObject({ id: 'radio-6', event: 'play', position_seconds: 1230, intent: 'resume' });
 
     await sendCastState(page, {
