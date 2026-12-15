@@ -64,7 +64,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -703,7 +702,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         else -> "catalog"
     }
     // Upward pulls reveal the queue sheet and stay in composition; the downward offset is read only
-    // while drawing, so following the finger redraws the player without recomposing the app shell.
+    // during placement and drawing, without recomposing the app shell.
     var rawPlayerDragY by remember { mutableFloatStateOf(0f) }
     var playerPullingUp by remember { mutableStateOf(false) }
     val playerDismissY = remember { mutableFloatStateOf(0f) }
@@ -1143,9 +1142,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         playerVisibleState.targetState = showPlayer
         val baseDestination = if (settings || (showPlayer && playerFromSettings)) "settings" else "catalog"
         val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
-        PlayerTransitionLayout(showPlayer, motionAllowed && playerState.current?.isPodcast == false) {
+        PlayerTransitionLayout(showPlayer, motionAllowed && playerState.current?.isPodcast == false, playerDismissY) { base ->
             Box(
-                Modifier.fillMaxSize()
+                base.fillMaxSize()
                     .then(if (showPlayer) Modifier.clearAndSetSemantics {} else Modifier)
                     .drawWithContent {
                         if (!showPlayer || !playerVisibleState.isIdle || playerDismissY.floatValue > 0.5f) drawContent()
@@ -1187,7 +1186,6 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     // Keep the drag offset until the overlay has faded out.
                     DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
                     PlayerScreen(vm, playerState, wide, landscape, landscapeWindow, rail, lyrics, queue, rotation,
-                        dragOffset = playerDismissY,
                         onUpdateDrag = ::updatePlayerDrag,
                         onBack = ::collapsePlayer,
                         onDismiss = ::collapsePlayer,
@@ -1838,7 +1836,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
 }
 @Composable
 private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, landscape: Boolean, landscapeWindow: Boolean, tabletWindow: Boolean, lyrics: Boolean, queue: Boolean, rotation: PlaybackRotation,
-    dragOffset: State<Float>, onUpdateDrag: (Float, Boolean) -> Unit,
+    onUpdateDrag: (Float, Boolean) -> Unit,
     onBack: () -> Unit, onDismiss: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit, onArtist: (String) -> Unit,
     onAdd: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}) {
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
@@ -1846,13 +1844,8 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     val sleepActive = sleep.deadline != null || sleep.entryId != null
     val feedback = LocalTactileFeedback.current
     val track = state.current
-    // Draw the drag offset without moving pointer hit targets during the gesture. The empty
-    // pointer handler keeps touches from reaching the catalog composed beneath the player.
-    val playerModifier = Modifier.fillMaxSize().pointerInput(Unit) {}.drawWithContent {
-        withTransform({ translate(top = dragOffset.value.coerceAtLeast(0f)) }) {
-            this@drawWithContent.drawContent()
-        }
-    }
+    // Keep touches from reaching the catalog composed beneath the player.
+    val playerModifier = Modifier.fillMaxSize().pointerInput(Unit) {}
     if (track == null) {
         val castState by vm.cast.state.collectAsStateWithLifecycle()
         if (castState.remoteTrackId == null) return

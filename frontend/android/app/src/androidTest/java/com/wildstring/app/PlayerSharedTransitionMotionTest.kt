@@ -23,11 +23,12 @@ class PlayerSharedTransitionMotionTest {
 
     @Test fun bothEdgesTravelAndSettleAndReducedMotionSnaps() {
         var expanded by mutableStateOf(false)
+        val drag = mutableFloatStateOf(0f)
         var lyrics by mutableStateOf(false)
         var motion by mutableStateOf(true)
         compose.setContent {
             Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("stage")) {
-                PlayerTransitionLayout(expanded, motion) {
+                PlayerTransitionLayout(expanded, motion, drag) { base ->
                     @Composable fun Markers(full: Boolean) {
                         Column(Modifier.offset(x = 12.dp, y = if (full) 20.dp else 285.dp)) {
                             if (full && lyrics) Spacer(Modifier.size(180.dp))
@@ -35,7 +36,7 @@ class PlayerSharedTransitionMotionTest {
                             Box(Modifier.playerElement("title").size(if (full) 180.dp else 110.dp, 12.dp).background(Color.Green))
                         }
                     }
-                    Box(Modifier.fillMaxSize()) { Markers(false) }
+                    Box(base.fillMaxSize()) { Markers(false) }
                     val visible = remember { MutableTransitionState(false) }
                     visible.targetState = expanded
                     PlayerOverlay(visible, motion) {
@@ -64,14 +65,15 @@ class PlayerSharedTransitionMotionTest {
                 return cover.toFloat() to title.toFloat()
             }
             val mini = frame()
-            fun measure(open: Boolean): Pair<Float, Float> {
+            fun measure(open: Boolean, start: Pair<Float, Float>? = null): Pair<Float, Float> {
                 expanded = open
-                val frames = List(38) { frame() }
+                val frames = listOfNotNull(start) + List(38) { frame() }
                 fun verify(name: String, edge: List<Float>) {
                     assertTrue(edge.max() - edge.min() > MotionAssertions.MIN_TRAVEL_PX)
                     val problems = MotionAssertions.continuousCurve(name, edge) +
                         MotionAssertions.landsAndStays(name, edge.indices.map { it * 16 }, edge, changed.takeLast(edge.size), 320)
                     assertTrue("$problems $edge", problems.isEmpty())
+                    if (start != null) assertTrue("$name jumped back on release: $edge", edge.min() >= edge.first() - 1f)
                 }
                 verify("cover", frames.map { it.first })
                 verify("title", frames.map { it.second })
@@ -90,6 +92,13 @@ class PlayerSharedTransitionMotionTest {
             assertTrue("Artwork changed after returning from lyrics", changed.takeLast(returned.size - 1).all { it == 0 })
 
             assertEquals(mini, measure(false))
+            assertEquals(full, measure(true))
+            drag.floatValue = with(compose.density) { 72.dp.toPx() }
+            val pulled = frame()
+            assertEquals(full.first + drag.floatValue, pulled.first, 1f)
+            assertEquals(full.second + drag.floatValue, pulled.second, 1f)
+            assertEquals(mini, measure(false, pulled))
+            drag.floatValue = 0f
             expanded = true
             repeat(5) { frame() }
             expanded = false
@@ -102,6 +111,8 @@ class PlayerSharedTransitionMotionTest {
             clock.advanceTimeByFrame()
             lyrics = false
             assertEquals(full, frame())
+            drag.floatValue = with(compose.density) { 72.dp.toPx() }
+            assertEquals(pulled, frame())
             expanded = false
             assertEquals(mini, frame())
         } finally {

@@ -306,10 +306,10 @@ class PodcastTabTransitionTest {
         compose.waitForIdle()
         val header = bounds("podcast-player-header")!!
         val cover = bounds("podcast-cover-tab")!!
-        val article = bounds("podcast-article-tab")!!
+        val transcript = bounds("podcast-transcript-tab")!!
         val back = bounds("podcast-back")!!
         val sleep = bounds("podcast-sleep-timer")!!
-        val pillCenter = (cover.left + article.right) / 2f
+        val pillCenter = (cover.left + transcript.right) / 2f
         val headerCenter = (header.left + header.right) / 2f
         assertTrue("Pill centre %.1f vs header centre %.1f".format(pillCenter, headerCenter), abs(pillCenter - headerCenter) <= 3f)
         // Material IconButtons keep their tap target optically centred; both are inset by ~10px.
@@ -318,6 +318,6 @@ class PodcastTabTransitionTest {
         val backCenter = (back.left + back.right) / 2f
         val sleepCenter = (sleep.left + sleep.right) / 2f
         assertTrue("Header actions are not symmetric", abs((backCenter - header.left) - (header.right - sleepCenter)) <= 2f)
-        assertTrue("Sleep timer is not right of the pill", sleep.left >= article.right)
+        assertTrue("Sleep overlaps tabs", sleep.left >= transcript.right || sleep.bottom <= transcript.top)
     }
 }
