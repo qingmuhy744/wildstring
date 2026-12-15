@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.0-alpha.32 使用服务端 SQLite schema 79、Android Room v3（[发布说明](../releases/v0.9.0-alpha.32.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。电子书支持跨段选取、批注和本机排版偏好。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
+- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.0-alpha.33 使用服务端 SQLite schema 79、Android Room v3（[发布说明](../releases/v0.9.0-alpha.33.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。电子书支持跨段选取、批注和本机排版偏好。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
@@ -29,7 +29,7 @@
 
 ## 电台书架与存储扩展
 
-[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.32](../releases/v0.9.0-alpha.32.md) 发布说明。
+[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.33](../releases/v0.9.0-alpha.33.md) 发布说明。
 
 ## 首版范围与验收
 
