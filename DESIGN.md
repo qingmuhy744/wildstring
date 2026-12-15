@@ -149,7 +149,7 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
     - Music mode: `Shuffle`, `Previous`, `Play/Pause` (`38×38` `--accent` circle), `Next`, `Repeat`.
     - Podcast mode: `Sleep Timer` (`moon` icon), `-15s`, `Play/Pause` (`38×38` `--accent` circle), `+30s`, `Playback Rate Pill` (`1.0×` / `1.5×` bordered capsule).
     - Progress row: Elapsed time (`12:34`), **Buffered Scrubbing Bar** (`5px` track height, `--accent` 28% buffered range, `--accentDeep` played range, `14×14` white thumb with `2px` coral stroke), and Total/Remaining time (`-33:27` for podcasts).
-  - **Right (`26%`, max `330px`)**: Mute toggle + compact `72px` Volume Slider, Lyrics toggle, Queue toggle, Fullscreen toggle, Desktop Lyrics toggle.
+  - **Right controls** include volume, lyrics, queue and output selection. Desktop volume pairs a mute button with a 120px slider and a fixed-width, tabular percentage. Keep the group visible in the bottom bar and fullscreen controls. When space is tight, move the group to a second row within the controls. An unreported device volume reads “—”.
 
 ### 5.2 Accessibility Floor
 
