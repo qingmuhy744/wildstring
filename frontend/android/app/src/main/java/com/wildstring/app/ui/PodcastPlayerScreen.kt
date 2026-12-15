@@ -42,12 +42,14 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -112,68 +114,81 @@ internal fun PodcastPlayerScreen(
                 .safeDrawingPadding()
                 .padding(horizontal = if (wide) 24.dp else 20.dp),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp)
-                    .testTag("podcast-player-header")
-                    .then(swipeModifier),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Equal-weight slots on both sides centre the pill exactly, whatever their contents.
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(tactile(onBack), Modifier.testTag("podcast-back")) {
-                        Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.pod_player_back_to_episodes))
+            Layout(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    .testTag("podcast-player-header").then(swipeModifier),
+                content = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(tactile(onBack), Modifier.testTag("podcast-back")) {
+                            Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.pod_player_back_to_episodes))
+                        }
+                        if (onCast != null) CastHeaderButton(vm, onCast)
                     }
-                    if (onCast != null) CastHeaderButton(vm, onCast)
-                }
-                // Wide screens keep the pill hidden; the left and right weight(1f) slots centre nothing there.
-                if (!wide) Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    if (wide) Spacer(Modifier) else Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     ) {
-                        PodcastModeTab(
-                            selected = !article,
-                            label = stringResource(R.string.pod_player_tab_cover),
-                            tag = "podcast-cover-tab",
-                            onClick = tactile { article = false },
-                        )
-                        PodcastModeTab(
-                            selected = article,
-                            label = stringResource(R.string.pod_player_tab_article),
-                            tag = "podcast-article-tab",
-                            onClick = tactile { article = true },
-                        )
+                        Row(
+                            modifier = Modifier.padding(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            PodcastModeTab(
+                                selected = !article,
+                                label = stringResource(R.string.pod_player_tab_cover),
+                                tag = "podcast-cover-tab",
+                                onClick = tactile { article = false },
+                            )
+                            PodcastModeTab(
+                                selected = article,
+                                label = stringResource(R.string.pod_player_tab_article),
+                                tag = "podcast-article-tab",
+                                onClick = tactile { article = true },
+                            )
+                            PodcastModeTab(
+                                selected = false,
+                                label = stringResource(R.string.pod_player_tab_transcript),
+                                tag = "podcast-transcript-tab",
+                                onClick = null,
+                            )
+                        }
                     }
-                }
-                // Favourite and sleep timer are one group, pushed to the right.
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
-                    val pendingFavorites by vm.pendingPodcastFavorites.collectAsStateWithLifecycle()
-                    val favoriteOverrides by vm.podcastFavoriteOverrides.collectAsStateWithLifecycle()
-                    val episodeId = track.podcastEpisodeId
-                    val loved = episodeId != null && (
-                        favoriteOverrides[episodeId] ?: (episodeId in favoriteIds || episode?.isFavorite == true)
-                    )
-                    if (episodeId != null) {
-                        FavoriteControl(
-                            loved = loved,
-                            pending = episodeId in pendingFavorites,
-                            click = tactile { vm.togglePodcastEpisodeFavorite(episodeId, !loved) },
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
+                        val pendingFavorites by vm.pendingPodcastFavorites.collectAsStateWithLifecycle()
+                        val favoriteOverrides by vm.podcastFavoriteOverrides.collectAsStateWithLifecycle()
+                        val episodeId = track.podcastEpisodeId
+                        val loved = episodeId != null && (
+                            favoriteOverrides[episodeId] ?: (episodeId in favoriteIds || episode?.isFavorite == true)
                         )
+                        if (episodeId != null) {
+                            FavoriteControl(
+                                loved = loved,
+                                pending = episodeId in pendingFavorites,
+                                click = tactile { vm.togglePodcastEpisodeFavorite(episodeId, !loved) },
+                            )
+                        }
+                        IconButton(tactile(onSleep), Modifier.testTag("podcast-sleep-timer")) {
+                            Icon(
+                                Icons.Default.Bedtime,
+                                stringResource(R.string.pod_player_sleep_timer),
+                                tint = if (sleep.deadline != null || sleep.entryId != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            )
+                        }
                     }
-                    IconButton(tactile(onSleep), Modifier.testTag("podcast-sleep-timer")) {
-                        Icon(
-                            Icons.Default.Bedtime,
-                            stringResource(R.string.pod_player_sleep_timer),
-                            tint = if (sleep.deadline != null || sleep.entryId != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                        )
-                    }
+                },
+            ) { children, constraints ->
+                // Keep the tabs centered. If the actions would overlap them, give them their own row.
+                val (start, tabs, end) = children.map { it.measure(constraints.copy(minWidth = 0)) }
+                val width = constraints.maxWidth
+                val stacked = tabs.width + 2 * maxOf(start.width, end.width) > width
+                val actionsHeight = maxOf(start.height, end.height)
+                val height = if (stacked) actionsHeight + tabs.height else maxOf(actionsHeight, tabs.height)
+                layout(width, height) {
+                    val rowHeight = if (stacked) actionsHeight else height
+                    start.placeRelative(0, (rowHeight - start.height) / 2)
+                    end.placeRelative(width - end.width, (rowHeight - end.height) / 2)
+                    tabs.placeRelative((width - tabs.width) / 2, if (stacked) rowHeight else (height - tabs.height) / 2)
                 }
             }
             val articlePane: @Composable () -> Unit = {
@@ -499,25 +514,26 @@ private fun PodcastModeTab(
     selected: Boolean,
     label: String,
     tag: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val bg = if (selected) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent
     val fg = when {
+        onClick == null -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         selected -> MaterialTheme.colorScheme.onSurface
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Box(
         modifier = Modifier
-            .heightIn(min = 48.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(CircleShape)
             .background(bg)
-            .clickable(onClick = onClick)
+            .then(if (onClick == null) Modifier.semantics { disabled() } else Modifier.clickable(onClick = onClick))
             .semantics {
                 role = Role.Tab
                 this.selected = selected
             }
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-            .testTag(tag),
+            .testTag(tag)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -598,6 +614,7 @@ private fun PodcastPlayerControls(
     val feedback = LocalTactileFeedback.current
     var scrub by remember { mutableStateOf<Float?>(null) }
     val context = LocalContext.current
+    fun speedLabel(rate: Float) = rate.toString().removeSuffix(".0") + "×"
     var speedMenu by remember(cast.isCasting) { mutableStateOf(false) }
     var speed by remember(vm.controller) { mutableFloatStateOf(vm.controller?.playbackParameters?.speed ?: 1f) }
     val playActionLabel = stringResource(if (state.playing || (cast.isCasting && state.buffering) || vm.controller?.playWhenReady == true) R.string.pod_player_pause else R.string.pod_player_play)
@@ -649,7 +666,7 @@ private fun PodcastPlayerControls(
                         )
                     } else listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                         DropdownMenuItem(
-                            text = { Text("${rate}×", color = if (rate == speed) MaterialTheme.colorScheme.tertiary else Color.Unspecified) },
+                            text = { Text(speedLabel(rate), color = if (rate == speed) MaterialTheme.colorScheme.tertiary else Color.Unspecified) },
                             onClick = tactile { vm.controller?.setPlaybackSpeed(rate); speed = rate; moreMenu = false },
                         )
                     }
@@ -738,7 +755,7 @@ private fun PodcastPlayerControls(
                                 .testTag("podcast-speed"),
                         ) {
                             Text(
-                                text = if (cast.isCasting) "1×" else "${speed}×",
+                                text = speedLabel(if (cast.isCasting) 1f else speed),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -749,7 +766,7 @@ private fun PodcastPlayerControls(
                         DropdownMenu(speedMenu, { speedMenu = false }) {
                             listOf(.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                                 DropdownMenuItem(
-                                    text = { Text("${rate}×") },
+                                    text = { Text(speedLabel(rate)) },
                                     onClick = tactile {
                                         vm.controller?.setPlaybackSpeed(rate)
                                         speed = rate
@@ -759,32 +776,8 @@ private fun PodcastPlayerControls(
                             }
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = tactile(onQueue))
-                            .heightIn(min = 48.dp).testTag("podcast-next-queue"),
-                    ) {
-                        Row(
-                            modifier = Modifier.wrapContentSize().padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.QueueMusic,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = stringResource(R.string.pod_player_queue_label),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
+                    IconButton(tactile(onQueue), Modifier.size(48.dp).testTag("podcast-next-queue")) {
+                        Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(R.string.pod_player_queue_label))
                     }
                     moreButton()
                 } }

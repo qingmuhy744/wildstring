@@ -206,6 +206,7 @@
     <string name="recently_played">最近听过</string>
     <string name="offline_music">离线音乐</string>
     <string name="back_previous">返回上一页</string>
+    <string name="album_page_title">专辑</string>
     <string name="albums">专辑</string>
     <string name="tracks">歌曲</string>
     <string name="artists">艺人</string>
@@ -1275,8 +1276,8 @@
     <string name="pod_player_back_to_episodes">返回单集列表</string>
     <string name="pod_player_fallback_album">播客</string>
     <string name="pod_player_forward_30">前进 30 秒</string>
-    <string name="pod_player_loading_article">正在加载文章…</string>
-    <string name="pod_player_no_article">这期节目暂未提供文章。</string>
+    <string name="pod_player_loading_article">正在加载简介…</string>
+    <string name="pod_player_no_article">这期节目暂未提供简介。</string>
     <string name="pod_player_pause">暂停</string>
     <string name="pod_player_play">播放</string>
     <string name="pod_player_queue_label">接下来播放</string>
@@ -1287,9 +1288,10 @@
     <string name="pod_player_reload">重新加载</string>
     <string name="pod_player_retry">重试</string>
     <string name="pod_player_rewind_15">后退 15 秒</string>
-    <string name="pod_player_saved_article">当前显示已保存的文章。</string>
+    <string name="pod_player_saved_article">当前显示已保存的简介。</string>
     <string name="pod_player_sleep_timer">睡眠定时</string>
-    <string name="pod_player_tab_article">文章</string>
+    <string name="pod_player_tab_article">简介</string>
+    <string name="pod_player_tab_transcript">逐字稿</string>
     <string name="pod_player_tab_cover">封面</string>
     <string name="pod_prog_conflict_resolution_notice">另一台设备更新了这一集的进度。本机进度暂不同步到服务器。</string>
     <string name="pod_prog_load_failed_retry">暂时无法读取单集进度，请重试。</string>

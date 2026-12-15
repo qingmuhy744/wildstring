@@ -34,9 +34,9 @@ import androidx.compose.ui.unit.dp
     openSearch: (() -> Unit)? = null,
 ) {
     val title: @Composable () -> Unit = {
-        if (LocalAndroidLayoutMode.current != AndroidLayoutMode.Pad ||
-            (state.collection != "albums" && state.albumFilter == null)) Text(
-            catalogTitle(state),
+        val albumDetail = state.collection == "albums" || state.albumFilter != null
+        if (!albumDetail || LocalAndroidLayoutMode.current != AndroidLayoutMode.Pad) Text(
+            if (albumDetail) stringResource(R.string.album_page_title) else catalogTitle(state),
             fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
             fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
             maxLines = 1,

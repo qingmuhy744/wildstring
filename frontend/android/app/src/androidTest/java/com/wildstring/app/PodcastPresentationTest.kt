@@ -135,7 +135,7 @@ class PodcastPresentationTest {
                                     }
                                 } else BoxWithConstraints(Modifier.fillMaxSize()) {
                                     PodcastPlayerScreen(vm, state.value, wide = maxWidth >= 840.dp, dragEnabled = true,
-                                        onBack = { rows.value = true }, onDismiss = { rows.value = true }, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {})
+                                        onBack = { rows.value = true }, onDismiss = { rows.value = true }, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {}, onCast = {})
                                 }
                             }
                         }

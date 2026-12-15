@@ -40,7 +40,7 @@ class ContinuousCatalogTest {
     private val failAlbum = AtomicBoolean(false)
     private val multiDisc = AtomicBoolean(false)
 
-    private fun fixture(server: MockWebServer, selectionAdds: MutableList<String>? = null) {
+    private fun fixture(server: MockWebServer, selectionAdds: MutableList<String>? = null, albumTitle: String = "V") {
         val login = AtomicBoolean(false)
         val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
         server.dispatcher = object : Dispatcher() {
@@ -68,7 +68,7 @@ class ContinuousCatalogTest {
                         val counts = mapOf("0–9" to 10, "A" to 100, "M" to 50, "Z" to 90, "#" to 7)
                         json(BrowseIndex(url.queryParameter("kind")!!, 257, keys.map { BrowseGroup(it, starts[it], counts[it] ?: 0) }))
                     }
-                    path == "/api/v1/albums/album-v" -> json(Album("album-v", "V", listOf("演唱者"), 12, null))
+                    path == "/api/v1/albums/album-v" -> json(Album("album-v", albumTitle, listOf("演唱者"), 12, null))
                     path == "/api/v1/albums/album-v/tracks" -> if (failAlbum.get()) MockResponse().setResponseCode(503) else {
                         val order = url.queryParameter("order") ?: "asc"
                         val sort = url.queryParameter("sort") ?: "title"
@@ -454,6 +454,35 @@ class ContinuousCatalogTest {
                 compose.waitUntil(10_000) { vm.state.value.kind == "discover" && !vm.state.value.loading }
                 compose.onNodeWithTag("catalog-search").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString(""))).assertIsFocused()
             } finally { compose.runOnIdle { vm.repository.session.invalidate() } }
+        }
+    }
+
+    @Test fun longAlbumTitleCanExpandNextToTheCover() {
+        val title = "1989 (Big City Radio Release Special – Studio Sessions, Commentary and Bonus Tracks)"
+        MockWebServer().use { server ->
+            fixture(server, albumTitle = title)
+            val vm = connect(server)
+            try {
+                compose.runOnIdle { vm.openAlbum(Album("album-v", title, listOf("演唱者"), 12, null)) }
+                compose.waitUntil(10_000) { vm.state.value.collectionId == "album-v" && !vm.state.value.loading }
+                val heading = compose.onNodeWithTag("album-title")
+                heading.assertIsDisplayed().assertTextEquals(title)
+                val collapsed = heading.fetchSemanticsNode().boundsInRoot.height
+                capture("long-album-light.png")
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                heading.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                assertEquals(2, layouts.single().layoutInput.maxLines)
+                if (!layouts.single().hasVisualOverflow) {
+                    heading.assertHasNoClickAction()
+                    return@use
+                }
+                heading.performClick()
+                assertTrue(heading.fetchSemanticsNode().boundsInRoot.height > collapsed)
+                compose.runOnIdle { vm.settings.appearance("dark") }
+                capture("long-album-expanded-dark.png")
+                heading.performClick()
+                assertEquals(collapsed, heading.fetchSemanticsNode().boundsInRoot.height, 1f)
+            } finally { compose.runOnIdle { vm.settings.appearance("light"); vm.repository.session.invalidate() } }
         }
     }
 

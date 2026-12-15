@@ -78,6 +78,14 @@ class PodcastPlayerLayoutTest {
                 vm.settings.interfaceAnimations(true)
                 vm.repository.rememberPlaybackTrack(track)
                 compose.activity.setContent {
+                    // This fixture replaces WildStringApp, including its system bar side effect.
+                    val window = compose.activity.window
+                    SideEffect {
+                        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                            isAppearanceLightStatusBars = !dark.value
+                            isAppearanceLightNavigationBars = !dark.value
+                        }
+                    }
                     CompositionLocalProvider(LocalDarkAppearance provides dark.value) {
                         MaterialTheme(colorScheme = if (dark.value) classicDarkColors else classicLightColors) {
                             Surface(Modifier.fillMaxSize()) {
@@ -86,7 +94,7 @@ class PodcastPlayerLayoutTest {
                                         { action, _ -> preference.value = preference.value.copy(action = action) }, {}, {}, {})
                                 } else BoxWithConstraints(Modifier.fillMaxSize()) {
                                     PodcastPlayerScreen(vm, MusicState(current = track, duration = track.durationMs), wide = maxWidth >= 840.dp, dragEnabled = true,
-                                        onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {})
+                                        onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {}, onCast = {})
                                 }
                             }
                         }
@@ -105,6 +113,13 @@ class PodcastPlayerLayoutTest {
                     for (tag in listOf("podcast-speed", "podcast-next-queue")) {
                         compose.onNodeWithTag(tag).assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
                     }
+                    compose.onNodeWithTag("podcast-next-queue")
+                        .assertContentDescriptionEquals(uiString(R.string.pod_player_queue_label)).assertHasClickAction()
+                    compose.onNodeWithTag("podcast-article-tab").assertTextEquals(uiString(R.string.pod_player_tab_article))
+                    compose.onNodeWithTag("podcast-transcript-tab")
+                        .assertIsDisplayed().assertIsNotEnabled().assertHasNoClickAction()
+                        .performTouchInput { click() }
+                    compose.onNodeWithTag("podcast-cover-tab").assertIsSelected()
                     capture("podcast-cover-$suffix")
                     compose.onNodeWithTag("podcast-article-tab").performClick()
                     compose.onNodeWithTag("podcast-controls-compact").assertIsDisplayed()

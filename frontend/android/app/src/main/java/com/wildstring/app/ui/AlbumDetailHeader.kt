@@ -1,5 +1,6 @@
 package com.wildstring.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -50,7 +51,22 @@ internal fun AlbumDetailHeader(vm: MusicViewModel, id: String, state: MusicState
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Cover(vm, album?.coverTrackId ?: state.tracks.firstOrNull()?.coverId, title, Modifier.size(if (pad) 120.dp else 88.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (pad) Text(title, fontFamily = FontFamily.Serif, fontSize = 26.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                var showFullTitle by rememberSaveable(title) { mutableStateOf(false) }
+                var titleClipped by remember(title) { mutableStateOf(false) }
+                Text(
+                    title,
+                    Modifier.testTag("album-title").then(
+                        if (titleClipped || showFullTitle) Modifier.clickable(
+                            onClickLabel = stringResource(if (showFullTitle) R.string.album_less else R.string.album_more),
+                        ) { showFullTitle = !showFullTitle } else Modifier,
+                    ),
+                    style = if (pad) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = if (pad) 26.sp else 17.sp,
+                    maxLines = if (showFullTitle) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!showFullTitle) titleClipped = it.hasVisualOverflow },
+                )
                 Text(subtitle, Modifier.fillMaxWidth().testTag("catalog-count"), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 album?.metadataLine?.takeIf { it.isNotEmpty() }?.let {

@@ -206,6 +206,7 @@
     <string name="recently_played">Recently played</string>
     <string name="offline_music">Offline music</string>
     <string name="back_previous">Back to previous page</string>
+    <string name="album_page_title">Album</string>
     <string name="albums">Albums</string>
     <string name="tracks">Songs</string>
     <string name="artists">Artists</string>
@@ -1275,8 +1276,8 @@
     <string name="pod_player_back_to_episodes">Back to episodes</string>
     <string name="pod_player_fallback_album">Podcast</string>
     <string name="pod_player_forward_30">Forward 30 seconds</string>
-    <string name="pod_player_loading_article">Loading article…</string>
-    <string name="pod_player_no_article">No article provided for this episode.</string>
+    <string name="pod_player_loading_article">Loading show notes…</string>
+    <string name="pod_player_no_article">No show notes for this episode.</string>
     <string name="pod_player_pause">Pause</string>
     <string name="pod_player_play">Play</string>
     <string name="pod_player_queue_label">Up Next</string>
@@ -1287,9 +1288,10 @@
     <string name="pod_player_reload">Reload</string>
     <string name="pod_player_retry">Retry</string>
     <string name="pod_player_rewind_15">Rewind 15 seconds</string>
-    <string name="pod_player_saved_article">Showing saved article.</string>
+    <string name="pod_player_saved_article">Showing saved show notes.</string>
     <string name="pod_player_sleep_timer">Sleep timer</string>
-    <string name="pod_player_tab_article">Article</string>
+    <string name="pod_player_tab_article">Notes</string>
+    <string name="pod_player_tab_transcript">Transcript</string>
     <string name="pod_player_tab_cover">Cover</string>
     <string name="pod_prog_conflict_resolution_notice">Another device updated this episode’s progress. This device’s progress is not syncing to the server.</string>
     <string name="pod_prog_load_failed_retry">Couldn\'t read episode progress right now. Please retry.</string>
