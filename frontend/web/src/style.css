@@ -2409,7 +2409,7 @@ button:enabled:active {
     gap: 55px;
   }
   .fullscreen-controls {
-    grid-template-columns: minmax(100px, 1fr) minmax(304px, 460px) minmax(260px, 1fr);
+    grid-template-columns: minmax(96px, 1fr) minmax(304px, 460px) minmax(260px, 1fr);
     gap: 20px;
     padding-left: 30px;
     padding-right: 30px;

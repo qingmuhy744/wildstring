@@ -1,3 +1,4 @@
+import { PodcastTranscript, type Segment } from './podcast-transcript';
 import type { CastController } from './cast';
 import { restrictedRange, VolumeRange } from './cast-output';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -539,6 +540,36 @@ export function PodcastStage({
   const canSeek = !cast || !!cast.activeDevice?.capabilities.can_seek;
   const reader = useRef<HTMLDivElement>(null);
   const position = cast?.position ?? player.position;
+  const [transcriptFor, setTranscriptFor] = useState<string | null>(null);
+  const transcript = transcriptFor === track.id;
+  const [pinned, setPinned] = useState(false);
+  const [loaded, setLoaded] = useState<{ episode: string; segments: Segment[] } | null>(null);
+  const segments = loaded?.episode === track.id ? loaded.segments : null;
+  const timeline = new Map<number, string>();
+  const seek = canSeek
+    ? (seconds: number) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
+    : undefined;
+  const notes =
+    transcript && segments
+      ? null
+      : renderPodcastDescription(track.description ?? '', {
+          duration,
+          timeline: transcript ? timeline : undefined,
+          onTimecode: seek,
+        });
+  useEffect(() => {
+    const root = reader.current!;
+    const observer = new IntersectionObserver(
+      ([entry]) =>
+        setPinned(
+          !entry.isIntersecting &&
+            entry.boundingClientRect.bottom <= root.getBoundingClientRect().top,
+        ),
+      { root },
+    );
+    observer.observe(root.querySelector('.newspaper-episode-title')!);
+    return () => observer.disconnect();
+  }, [track.id, transcript]);
   const [away, setAway] = useState(false);
   useEffect(() => {
     const root = reader.current!;
@@ -573,7 +604,7 @@ export function PodcastStage({
       observer.disconnect();
       current?.removeAttribute('aria-current');
     };
-  }, [active, position, track.id, track.description, duration, canSeek]);
+  }, [active, position, track.id, track.description, duration, canSeek, transcript, segments]);
   const listeningStatus = (cast ? cast.activeState?.state === 'buffering' : player.buffering)
     ? t('podcastStage.tuning')
     : (cast ? cast.playing : player.playing)
@@ -631,19 +662,35 @@ export function PodcastStage({
           </span>
         </div>
         <div className="newspaper-edition">
-          <span>
-            {t('podcastStage.podcastNotes', {
-              show: track.album || t('podcastStage.independentVoice'),
-            })}
-          </span>
-          <span>{date(track.release_date)}</span>
+          <div className="newspaper-modes">
+            <button type="button" aria-pressed={!transcript} onClick={() => setTranscriptFor(null)}>
+              {t('podcastStage.notes')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={transcript}
+              onClick={() => setTranscriptFor(track.id)}
+            >
+              {t('podcastStage.transcript')}
+            </button>
+          </div>
+          {pinned ? (
+            <>
+              <span className="pinned-episode">{track.title}</span>
+              <FavoriteButton track={track} favorites={favorites} />
+            </>
+          ) : (
+            <span>{date(track.release_date)}</span>
+          )}
         </div>
         <div
           ref={reader}
-          className="newspaper-reader"
-          key={track.id}
+          className={transcript ? 'newspaper-reader is-transcript' : 'newspaper-reader'}
+          key={track.id + transcript}
           tabIndex={0}
-          aria-label={t('podcastStage.episodeDescriptionAria')}
+          aria-label={t(
+            transcript ? 'podcastStage.transcript' : 'podcastStage.episodeDescriptionAria',
+          )}
         >
           <header className="newspaper-article-header">
             <span className="print-kicker">
@@ -674,20 +721,25 @@ export function PodcastStage({
             </div>
           </header>
           <div className="newspaper-body">
-            {track.description ? (
-              renderPodcastDescription(track.description, {
-                duration,
-                onTimecode: canSeek
-                  ? (seconds) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
-                  : undefined,
-              })
+            {transcript ? (
+              <PodcastTranscript
+                segments={segments}
+                onLoad={(rows) => setLoaded(rows ? { episode: track.id, segments: rows } : null)}
+                timeline={timeline}
+                position={position}
+                seek={seek}
+              />
+            ) : track.description ? (
+              notes
             ) : (
               <p>{t('podcastStage.noDescriptionText')}</p>
             )}
           </div>
-          <div className="newspaper-end" aria-hidden="true">
-            ◆
-          </div>
+          {!transcript && (
+            <div className="newspaper-end" aria-hidden="true">
+              ◆
+            </div>
+          )}
         </div>
         <footer className="newspaper-footer">
           {away ? (
@@ -710,7 +762,10 @@ export function PodcastStage({
           <span>
             {t('podcastStage.scrollRead', {
               timecodeJump:
-                canSeek && track.description?.match(/\d+:\d{2}/)
+                canSeek &&
+                (transcript
+                  ? !!segments || timeline.size > 0
+                  : track.description?.match(/\d+:\d{2}/))
                   ? t('podcastStage.timecodeJump')
                   : '',
             })}

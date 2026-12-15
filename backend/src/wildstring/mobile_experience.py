@@ -34,8 +34,8 @@ def experience_router(repository, auth, providers, platform=None):
     mutation = [Depends(auth.require_client)]
 
     @router.get("/playback/state")
-    def playback_get(repository: current):
-        return get_state(repository)
+    def playback_get(repository: current, user: Annotated[dict, Depends(auth.require_session)]):
+        return get_state(repository, user)
 
     @router.put("/playback/state", dependencies=mutation)
     def playback_put(body: PlaybackState, repository: current):

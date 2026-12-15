@@ -209,12 +209,14 @@ class PlaybackService : MediaSessionService() {
     private var resumeSeekMs: Long? = null
     private var podcastGeneration = 0L
     private val consumedPodcastIntents = mutableSetOf<String>()
+    private fun Bundle.podcastHandoff() = sharing.handoffHeader(if (getBoolean("podcast_queue_context")) "queue" else "show")
     private fun checkpointPodcast(event: String, force: Boolean = false) {
         if (restoring || preparingPodcast || applyingPodcast || castSession.coordinator.value?.state?.value?.isCasting == true) return
         val item = player.currentMediaItem ?: return
         if (item.mediaId != progressEntry || item.mediaMetadata.extras?.getString("profile") != repository.session.cacheScope()) return
-        val id = podcastEpisodeId(item.mediaMetadata.extras?.getString("track_id")) ?: return
-        podcastProgress.checkpoint(id, player.currentPosition, player.duration, event, force)
+        val extras = item.mediaMetadata.extras ?: return
+        val id = podcastEpisodeId(extras.getString("track_id")) ?: return
+        podcastProgress.checkpoint(id, player.currentPosition, player.duration, event, force, extras.podcastHandoff())
     }
     private fun preparePodcast(automatic: Boolean = false, requestedMs: Long? = null, autoplay: Boolean = true,
         start: PodcastStart = if (automatic) PodcastStart.AUTOMATIC else PodcastStart.SELECT) {
@@ -251,7 +253,7 @@ class PlaybackService : MediaSessionService() {
                 val automaticNext = podcastProgress.consumeAutomaticNext(id)
                 val preparation = podcastProgress.prepare(id, item.mediaMetadata.title?.toString().orEmpty(), extras.getLong("duration_ms"), explicit, automatic || automaticNext, fallback, explicitRestart = explicitIntent && explicit == 0L,
                     start = if (automatic || automaticNext) PodcastStart.AUTOMATIC else start,
-                    metadataFallbackMs = metadataFallback) ?: return@launch
+                    metadataFallbackMs = metadataFallback, handoff = extras.podcastHandoff()) ?: return@launch
                 if (owner != repository.session.cacheScope() || player.currentMediaItem?.mediaId != item.mediaId) return@launch
                 if (preparation == PodcastPreparation.Completed) {
                     completed = true
@@ -334,7 +336,7 @@ class PlaybackService : MediaSessionService() {
         podcastAdvance = scope.launch {
             try {
                 if (!completedRead) {
-                    if (!podcastProgress.finish(id, player.currentPosition, player.duration)) return@launch
+                    if (!podcastProgress.finish(id, player.currentPosition, player.duration, extras.podcastHandoff())) return@launch
                     if (owner != repository.session.cacheScope() || player.currentMediaItem?.mediaId != item.mediaId) return@launch
                     try {
                         removeFinishedEpisode(id) {
@@ -632,11 +634,12 @@ class PlaybackService : MediaSessionService() {
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
                 val oldItem = oldPosition.mediaItem
                 if (!restoring && !preparingPodcast && !applyingPodcast && oldItem?.mediaId == progressEntry &&
+                    newPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("podcast_restored_entry") != true &&
                     castSession.coordinator.value?.state?.value?.isCasting != true) {
                     val oldExtras = oldItem?.mediaMetadata?.extras
-                    if (oldExtras?.getString("profile") == repository.session.cacheScope()) podcastEpisodeId(oldExtras?.getString("track_id"))?.let { id ->
+                    if (oldExtras != null && oldExtras.getString("profile") == repository.session.cacheScope()) podcastEpisodeId(oldExtras.getString("track_id"))?.let { id ->
                         if (oldItem?.mediaId != newPosition.mediaItem?.mediaId) podcastProgress.checkpoint(id, oldPosition.positionMs,
-                            oldExtras?.getLong("duration_ms") ?: 0, if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) "ended" else "stop", true)
+                            oldExtras.getLong("duration_ms"), if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) "ended" else "stop", true, oldExtras.podcastHandoff())
                     }
                 }
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItem?.mediaId == newPosition.mediaItem?.mediaId &&

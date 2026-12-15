@@ -1,0 +1,208 @@
+package com.wildstring.app.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.gson.JsonParseException
+import com.wildstring.app.R
+import com.wildstring.app.data.*
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun PodcastTranscript(
+    vm: MusicViewModel, owner: String?, episodeId: String, description: String, duration: Long, wide: Boolean, onNotes: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val draft by vm.localTranscript.collectAsStateWithLifecycle()
+    val segments = draft?.takeIf { it.owner == owner && it.episodeId == episodeId }?.segments
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<Int?>(null) }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && owner != null) scope.launch {
+            busy = true
+            error = null
+            try {
+                val lines = withContext(Dispatchers.IO) {
+                    readPodcastTranscript(context.contentResolver.openInputStream(uri) ?: throw IOException())
+                }
+                if (owner == vm.repository.session.cacheScope()) {
+                    vm.localTranscript.value = LocalTranscript(owner, episodeId, lines)
+                }
+            } catch (_: TranscriptTooLarge) {
+                error = R.string.pod_transcript_too_large
+            } catch (_: SecurityException) {
+                error = R.string.pod_transcript_permission
+            } catch (_: IOException) {
+                error = R.string.pod_transcript_unreadable
+            } catch (_: JsonParseException) {
+                error = R.string.pod_transcript_invalid
+            } catch (_: IllegalArgumentException) {
+                error = R.string.pod_transcript_invalid
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val open = tactile { chooser.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+    Column(Modifier.fillMaxSize().testTag("podcast-transcript")) {
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        error?.let { Text(stringResource(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        if (segments == null) {
+            val timeline = remember(description, duration) {
+                val text = buildPodcastArticleText(description, duration) {}
+                text.podcastSections().distinctBy { it.positionMs }.map { marker ->
+                    marker.positionMs to text.substring(marker.start, marker.end)
+                        .dropWhile { it.isDigit() || it == ':' }.trimStart(']', ' ', '】', '-', '–', '—')
+                }
+            }
+            val timeWidth = with(LocalDensity.current) { (if ((timeline.lastOrNull()?.first ?: 0) >= 3_600_000L) 72.sp else 48.sp).toDp() }
+            LazyColumn(contentPadding = PaddingValues(16.dp)) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(stringResource(R.string.pod_transcript_empty), style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(R.string.pod_transcript_reason), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(open, enabled = !busy && owner != null) { Text(stringResource(R.string.pod_transcript_open)) }
+                            TextButton(tactile(onNotes)) { Text(stringResource(R.string.pod_transcript_notes)) }
+                        }
+                        HorizontalDivider()
+                        Text(stringResource(R.string.pod_transcript_timeline), style = MaterialTheme.typography.titleMedium)
+                        if (timeline.isEmpty()) {
+                            Text(stringResource(R.string.pod_transcript_no_timeline), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                items(timeline) { (position, label) ->
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = tactile { vm.seek(position) })
+                        .heightIn(min = 48.dp).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(formatTime(position), Modifier.width(timeWidth).alignByBaseline(), style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.tertiary, fontFamily = FontFamily.Monospace)
+                        Text(label, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        } else key(segments) {
+            val cast = vm.cast.state.collectAsStateWithLifecycle()
+            val local = vm.position.collectAsStateWithLifecycle()
+            TranscriptReader(segments, wide, { cast.value.activeState?.positionMs ?: local.value }, vm::seek) {
+                IconButton(open, enabled = !busy) { Icon(Icons.Default.FolderOpen, stringResource(R.string.pod_transcript_open)) }
+                IconButton(tactile { vm.localTranscript.value = null; error = null }, enabled = !busy) {
+                    Icon(Icons.Default.Close, stringResource(R.string.pod_transcript_close))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TranscriptReader(
+    segments: List<TranscriptSegment>, wide: Boolean, positionMs: () -> Long, onSeek: (Long) -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    val position by rememberUpdatedState(positionMs)
+    val list = rememberLazyListState()
+    var following by remember { mutableStateOf(true) }
+    val current by remember(segments) {
+        derivedStateOf {
+            val index = segments.binarySearchBy(position()) { it.startMs }
+            if (index >= 0) index else (-index - 2).coerceAtLeast(0)
+        }
+    }
+    val browse = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) following = false
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(following, current) {
+        if (!following) return@LaunchedEffect
+        val layout = list.layoutInfo
+        val row = layout.visibleItemsInfo.firstOrNull { it.index == current }
+        if (row == null || row.offset < layout.viewportStartOffset || row.offset + row.size > layout.viewportEndOffset) {
+            list.scrollToItem(current)
+        }
+    }
+    val speakers = remember(segments) { segments.mapTo(mutableSetOf()) { it.speaker }.count { it.isNotBlank() } }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (speakers > 0) stringResource(R.string.pod_transcript_speakers, speakers) else "",
+            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(tactile { following = !following }, Modifier.semantics { selected = following }) {
+            Text(stringResource(if (following) R.string.pod_transcript_following else R.string.pod_transcript_follow))
+        }
+        actions()
+    }
+    val timeStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+    val timeWidth = with(LocalDensity.current) { (if (segments.last().endMs >= 3_600_000L) 64.sp else 44.sp).toDp() }
+    val accent = MaterialTheme.colorScheme.primary
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(browse).testTag("transcript-lines"), state = list,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+        itemsIndexed(segments) { index, line ->
+            val active by remember(line) { derivedStateOf { position() in line.startMs until line.endMs } }
+            Row(Modifier.fillMaxWidth().testTag("transcript-line-$index").semantics { selected = active }
+                .background(if (active) accent.copy(alpha = .12f) else Color.Transparent)
+                .drawBehind {
+                    if (active) {
+                        val x = 1.5.dp.toPx()
+                        drawLine(accent, Offset(x, 0f), Offset(x, size.height), 3.dp.toPx())
+                    }
+                }
+                .clickable(role = Role.Button, onClick = tactile { onSeek(line.startMs); following = true })
+                .heightIn(min = 48.dp).padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.width(timeWidth).alignByBaseline()) {
+                    Text(formatTime(line.startMs), style = timeStyle, color = if (active) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(formatTime(line.endMs), style = timeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val speaker: @Composable (Modifier) -> Unit = { modifier ->
+                    Text(line.speaker, modifier, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.tertiary)
+                }
+                if (wide) speaker(Modifier.width(80.dp).alignByBaseline())
+                Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (!wide && line.speaker.isNotEmpty()) speaker(Modifier)
+                    Text(line.text, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+    }
+}

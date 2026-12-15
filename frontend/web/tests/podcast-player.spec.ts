@@ -2015,3 +2015,56 @@ test('规则批量加到最前保留列表顺序和失败项', async ({ page }, 
   );
   await captureThemes(page, dialog, info, 'rules-partial');
 });
+
+test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page }, info) => {
+  await openRadio(page);
+  const paper = page.locator('.radio-newspaper');
+  await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
+  await expect(paper.getByText(/本集暂无逐字稿/)).toBeVisible();
+  await expect(paper.locator('.notes-timeline li')).toHaveCount(1);
+  await paper.locator('.notes-timeline .podcast-timecode').first().click();
+  await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(5);
+  expect((await audio(page)).paused).toBe(true);
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, paper, info, 'transcript-' + width);
+  }
+  const input = paper.locator('input[type=file]');
+  const load = (rows: unknown) =>
+    input.setInputFiles({
+      name: 'segments.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(rows)),
+    });
+  await load([{ start: 5, end: 3 }]);
+  await expect(paper.getByRole('alert')).toBeVisible();
+  await load(
+    Array.from({ length: 10 }, (_, index) => ({
+      start: index,
+      end: index + 1.25,
+      speaker: index % 2 ? 'S02' : 'S01',
+      text: ['你好，欢迎收听。', '今天聊聊这封来信。', '你还记得最早的那台收音机吗？'][index % 3],
+    })),
+  );
+  await expect(paper.getByRole('alert')).toHaveCount(0);
+  const rows = paper.locator('.transcript-lines li');
+  await expect(rows).toHaveCount(10);
+  await expect(rows.nth(5)).toHaveAttribute('aria-current', 'time');
+  await expect(rows.nth(4)).toHaveAttribute('aria-current', 'time');
+  await expect(rows.nth(5)).toContainText('S02');
+  await captureThemes(page, paper, info, 'moss-narrow');
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await captureThemes(page, paper, info, 'moss-wide');
+  await paper.locator('.newspaper-reader').dispatchEvent('wheel', { deltaY: 100 });
+  await expect(paper.getByRole('button', { name: '回到当前句' })).toBeVisible();
+  await rows.nth(2).getByRole('button').click();
+  await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(2);
+  await paper.getByRole('button', { name: '回到当前句' }).click();
+  await paper.getByRole('button', { name: '移除', exact: true }).click();
+  await expect(paper.locator('.notes-timeline')).toBeVisible();
+  await paper.getByRole('button', { name: '简介', exact: true }).click();
+  await expect(paper.getByRole('button', { name: '简介', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});

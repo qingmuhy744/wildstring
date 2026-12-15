@@ -104,6 +104,7 @@ class MusicViewModel @Inject constructor(
     ).also { castSession.coordinator.value = it }
     internal lateinit var bookPlayback: BookPlaybackController
         private set
+    internal val localTranscript = MutableStateFlow<LocalTranscript?>(null)
     private var agentJob: Job? = null
     private var agentNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private fun connectionState(error: String? = null) = MusicState(account = repository.session.account, server = repository.session.endpoint?.toString().orEmpty(), serverSelection = repository.session.requestState()?.selection.orEmpty(), localHttp = repository.session.localHttp, error = error)
@@ -189,7 +190,10 @@ class MusicViewModel @Inject constructor(
         get() = localOnlyPlaybackEpoch + cast.queueRevision
     // Automatic and manual cross-device handoff must still abort if an already-started queue edit finishes in-flight.
     private val sharedHandoffEpoch: Long
-        get() = localPlaybackEpoch + cast.queueEditRevision
+        get() = localPlaybackEpoch + cast.queueEditRevision + bookPlayback.handoffEpoch
+    private fun idleForHandoff() = controller?.let { !it.isPlaying && !it.playWhenReady } == true &&
+        !cast.state.value.isCasting && bookPlayback.idleForHandoff && !podcastQueues.preparingPlayback &&
+        podcastProgress.prompt.value == null && !mutable.value.collecting
     private fun bumpLocalPlaybackEpoch(): Long {
         localOnlyPlaybackEpoch++
         cast.queueRevision++
@@ -299,7 +303,7 @@ class MusicViewModel @Inject constructor(
             context = context,
             onPlayStarted = {
                 castSession.handsetPlayer?.pause()
-                mutable.update { it.copy(bookBarActive = true) }
+                mutable.update { it.copy(bookBarActive = true, handoff = null) }
             },
             onSessionCleared = {
                 mutable.update { it.copy(bookBarActive = false) }
@@ -311,6 +315,7 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch { repository.libraryAccessChanges.collect { refreshLibraries(recheck = true) } }
         viewModelScope.launch { repository.session.profiles.collect { owner ->
             clearDaily()
+            localTranscript.value = null
             mutableOfflineConfirmation.update { it?.takeIf { request -> request.owner == owner } }
             settings.bindAccount(repository.session.activeServerId, repository.session.account?.id)
             agent.reset(); cast.reset(); podcastBrowser.reset(); podcastQueues.reset()
@@ -1108,29 +1113,34 @@ class MusicViewModel @Inject constructor(
     fun deviceId() = sharing.deviceId
     fun syncMode(value: String) { sharing.mode(value); if (value == "off") mutable.update { it.copy(handoff = null) } }
     suspend fun checkSharedPlayback(): Unit = withContext(Dispatchers.Main.immediate) {
-        if (sharing.mode.value == "off") return@withContext
-        val c = controller ?: return@withContext
-        if (c.isPlaying || c.playWhenReady || mutable.value.current?.podcastEpisodeId != null) return@withContext
+        if (sharing.mode.value == "off" || !idleForHandoff()) {
+            mutable.update { it.copy(handoff = null) }
+            return@withContext
+        }
         val owner = repository.session.cacheScope(); requireOwner(owner)
         val epoch = sharedHandoffEpoch
         val saved = repository.api().sharedPlayback(RequestOwner(owner)); requireOwner(owner)
-        if (epoch != sharedHandoffEpoch || c.isPlaying || c.playWhenReady) return@withContext
-        val currentOffer = mutable.value.handoff
-        val samePause = currentOffer != null && currentOffer.pauseEvent() == saved.pauseEvent()
-        if (!saved.isRecentPausedHandoff() || saved.deviceId == sharing.deviceId || saved.version <= sharing.lastSeen()) {
-            mutable.update { it.copy(handoff = null) }; return@withContext
+        if (epoch != sharedHandoffEpoch || sharing.mode.value == "off" || !idleForHandoff()) return@withContext
+        val localDevice = when (saved.longForm?.kind) {
+            "podcast" -> podcastProgress.deviceId()
+            "audiobook" -> repository.bookDeviceId()
+            else -> sharing.deviceId
         }
-        if (samePause) { mutable.update { it.copy(handoff = saved) }; return@withContext }
-        if (!saved.canOfferHandoff(sharing.deviceId, sharing.lastSeen(), sharing.lastOfferedPause())) {
+        val samePause = mutable.value.handoff?.pauseEvent() == saved.pauseEvent()
+        val offered = if (samePause) null else sharing.lastOfferedPause(saved.longForm?.kind)
+        if (!saved.canOfferHandoff(localDevice, sharing.lastSeen(), offered)) {
             mutable.update { it.copy(handoff = null) }; return@withContext
         }
         if (sharing.mode.value == "auto") resumeShared(saved, requirePausedHandoff = true)
         else if (sharing.mode.value == "ask") {
-            sharing.pauseOffered(saved)
+            if (!samePause) sharing.pauseOffered(saved)
             mutable.update { it.copy(handoff = saved) }
         }
     }
-    fun dismissHandoff() { mutable.value.handoff?.let { sharing.pauseOffered(it); sharing.seen(it.version) }; mutable.update { it.copy(handoff = null) } }
+    fun dismissHandoff() {
+        mutable.value.handoff?.takeIf { it.longForm == null }?.let { sharing.seen(it.version) }
+        mutable.update { it.copy(handoff = null) }
+    }
     suspend fun acceptHandoff(): Unit = withContext(Dispatchers.Main.immediate) {
         val offer = mutable.value.handoff ?: return@withContext
         val owner = repository.session.cacheScope(); requireOwner(owner)
@@ -1139,8 +1149,9 @@ class MusicViewModel @Inject constructor(
         if (!saved.isRecentPausedHandoff() || offer.pauseEvent() != saved.pauseEvent()) {
             mutable.update { it.copy(handoff = null) }; return@withContext
         }
-        check(epoch == sharedHandoffEpoch && controller?.playWhenReady != true) { AppLanguage.string(R.string.vm_local_playback_changed) }
+        check(epoch == sharedHandoffEpoch && idleForHandoff() && sharing.mode.value != "off") { AppLanguage.string(R.string.vm_local_playback_changed) }
         mutable.update { it.copy(handoff = saved) }
+        if (saved.longForm?.version != offer.longForm?.version) throw IOException(AppLanguage.string(R.string.vm_other_device_updated))
         resumeShared(saved, requirePausedHandoff = true)
         mutable.update { it.copy(handoff = null) }
     }
@@ -1152,7 +1163,48 @@ class MusicViewModel @Inject constructor(
             })
         sharing.publish(snapshot, claim = true) ?: throw IOException(AppLanguage.string(R.string.vm_no_syncable_playback))
     }
+    private suspend fun loadLongForm(saved: SharedPlayback, offer: LongFormHandoff) {
+        val owner = repository.session.cacheScope() ?: return
+        val epoch = sharedHandoffEpoch
+        suspend fun recheck() {
+            requireOwner(owner)
+            val latest = repository.api().sharedPlayback(RequestOwner(owner))
+            requireOwner(owner)
+            if (latest.pauseEvent() != saved.pauseEvent()) {
+                mutable.update { it.copy(handoff = null) }
+                throw IOException(AppLanguage.string(R.string.vm_other_device_resumed_or_expired))
+            }
+            if (latest.longForm != offer) throw IOException(AppLanguage.string(R.string.vm_other_device_updated))
+            check(epoch == sharedHandoffEpoch && idleForHandoff() && sharing.mode.value != "off") {
+                AppLanguage.string(R.string.vm_local_playback_changed)
+            }
+        }
+        if (offer.kind == "audiobook") {
+            bookPlayback.loadHandoff(offer, owner, ::recheck)
+            mutable.update { it.copy(bookBarActive = true) }
+        } else {
+            val fromQueue = offer.source == "queue"
+            val tracks = podcastQueues.handoffTracks(offer.contentId, fromQueue)
+            val index = tracks.indexOfFirst { it.podcastEpisodeId == offer.contentId }
+            requireOwner(owner)
+            val progress = repository.api().podcastProgress(offer.contentId, RequestOwner(owner))
+            if (index < 0 || progress.completed || progress.version != offer.version) {
+                throw IOException(AppLanguage.string(R.string.vm_other_device_updated))
+            }
+            repository.api().checkStream(repository.url("api", "v1", "podcasts", "episodes", offer.contentId, "stream"), RequestOwner(owner))
+            val items = withContext(Dispatchers.IO) { tracks.mediaItems(repository) }
+            recheck()
+            if (!playPrepared(tracks, index, false, progress.positionSeconds * 1000, false, items,
+                    explicitPosition = false, podcastQueueContext = fromQueue)) return
+            podcastProgress.leave()
+            podcastQueues.handoffLoaded(fromQueue)
+            mutable.update { it.copy(bookBarActive = false) }
+        }
+        sharing.pauseOffered(saved)
+        mutable.update { it.copy(handoff = null) }
+    }
     suspend fun resumeShared(saved: SharedPlayback, requirePausedHandoff: Boolean = false): Unit = withContext(Dispatchers.Main.immediate) {
+        if (requirePausedHandoff && saved.longForm != null) return@withContext loadLongForm(saved, saved.longForm)
         require(saved.trackIds.none { podcastEpisodeId(it) != null }) { AppLanguage.string(R.string.vm_podcast_resume_hint) }
         val owner = repository.session.cacheScope()
         val epoch = sharedHandoffEpoch
@@ -1167,12 +1219,13 @@ class MusicViewModel @Inject constructor(
             throw IOException(AppLanguage.string(R.string.vm_other_device_resumed_or_expired))
         }
         if (latest.version != saved.version) throw IOException(AppLanguage.string(R.string.vm_other_device_updated))
-        check(epoch == sharedHandoffEpoch && controller?.playWhenReady != true) { AppLanguage.string(R.string.vm_local_playback_changed) }
+        check(epoch == sharedHandoffEpoch && idleForHandoff()) { AppLanguage.string(R.string.vm_local_playback_changed) }
         val items = withContext(Dispatchers.IO) { tracks.mediaItems(repository) }
         requireOwner(owner)
-        check(epoch == sharedHandoffEpoch && controller?.playWhenReady != true) { AppLanguage.string(R.string.vm_local_playback_changed) }
+        check(epoch == sharedHandoffEpoch && idleForHandoff() && (!requirePausedHandoff || sharing.mode.value != "off")) { AppLanguage.string(R.string.vm_local_playback_changed) }
         if (!playPrepared(tracks, saved.index - start, false, saved.positionMs, false, items)) return@withContext
-        sharing.pauseOffered(saved)
+        mutable.update { it.copy(bookBarActive = false, handoff = null) }
+        sharing.pauseOffered(saved.copy(longForm = null))
         sharing.acceptRemote(saved.version)
         controller?.shuffleModeEnabled = saved.mode == "shuffle"
         controller?.repeatMode = when(saved.mode) { "repeat_one" -> Player.REPEAT_MODE_ONE; "repeat_all", "shuffle" -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF }

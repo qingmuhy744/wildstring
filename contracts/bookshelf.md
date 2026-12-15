@@ -103,6 +103,8 @@ Web「整理 → 待确认文件」汇总可访问的本地书库队列，书架
 
 ## 载体、上传与阅读协议
 
+Web 和 Android 写入 `listening-progress` 时可用 `X-Wildstring-Handoff` 标记 `playing`、`paused`、`seek`、`ended` 或 `off`。只有有效暂停发起[跨设备接续](../docs/architecture/client-continuity.md)，定位不刷新暂停时间，省略请求头或关闭接续不发起提示。阅读进度不参与。已隐藏或不存在的章节不接续。
+
 同一本书可含电子书、有声书或两者。扫描同库识别配对，同文件夹已有外部上传书籍或候选歧义时保持独立，多文件有声书目录追加文件增量保留书目与进度；有管理权限的账号可显式配对（迁移并清理被并入目录的托管副本与侧车）或拆分。章节和媒体请求按书籍真实所属库授权，未授权时返回 404。有声书独立播放和记录进度，音乐和播客继续使用各自的队列、接续和统计。
 
 上传入口只收 EPUB、TXT 和书籍封面（上传封面限制体积与像素解码边界）。`POST /api/v1/books/upload` 的 `library_id` 可选，省略时自动选择当前账号可访问的独立副本（`copy`）书库；若尚无可用独立副本书库，仅 `owner` 会自动初始化受限（`restricted`）默认托管书库，非 `owner` 账号则返回 403 `book_upload_library_required`（始终不向 `hardlink` 库写入手机/网页直传文件）。音频扩展名、音视频 MIME、音频特征字节或 EPUB 内音频均返回 422 `audio_upload_forbidden`，不支持的电子书格式返回 422 `unsupported_ebook_format`。有声书通过只读扫描来源进入书库。

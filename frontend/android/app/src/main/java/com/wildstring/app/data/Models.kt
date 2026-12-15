@@ -157,7 +157,20 @@ data class SharedPlayback(val version: Int = 0, @SerializedName("device_id") val
     @SerializedName("playback_state") val playbackState: String = "unknown",
     @SerializedName("paused_at") val pausedAt: String? = null,
     @SerializedName("handoff_supported") val handoffSupported: Boolean = false,
-    @SerializedName("handoff_eligible") val handoffEligible: Boolean = false)
+    @SerializedName("handoff_eligible") val handoffEligible: Boolean = false,
+    @SerializedName("long_form") val longForm: LongFormHandoff? = null)
+data class LongFormHandoff(
+    val kind: String,
+    @SerializedName("content_id") val contentId: String,
+    @SerializedName("device_id") val deviceId: String,
+    @SerializedName("paused_at") val pausedAt: String,
+    val version: Long,
+    val title: String, val subtitle: String,
+    @SerializedName("position_ms") val positionMs: Long,
+    val source: String? = null,
+    @SerializedName("chapter_index") val chapterIndex: Int? = null,
+    @SerializedName("playback_rate") val playbackRate: Float = 1f,
+)
 data class RecommendationItem(val track: Track, val reason: String = "",
     @SerializedName("source_ids") val sourceIds: List<String>? = emptyList())
 data class RecommendationSourceStatus(val id: String = "", val status: String = "", val matched: Int = 0,

@@ -3915,3 +3915,48 @@ def test_group_targets_preserve_anchors_and_finish_before_tail(
             )
             assert result.status_code == 200, result.text
             assert result.json()["completed"] == bool(i)
+
+
+def test_audiobook_pause_uses_visible_checkpoint(settings, authenticated_client, tmp_path):
+    import shutil
+
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    source = tmp_path / "audio"
+    source.mkdir()
+    shutil.copyfile(fixture, source / "Story.mp3")
+    with authenticated_client(settings) as client:
+        library = create_library(client, "Handoff", source_roots=[str(source)])
+        client.post(
+            f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS
+        ).raise_for_status()
+        book = client.get("/api/v1/books").json()["items"][0]
+        path = f"/api/v1/books/{book['id']}/listening-progress"
+
+        def save(sequence, event):
+            response = client.put(
+                path,
+                headers=HEADERS | {"X-Wildstring-Handoff": event},
+                json={
+                    "session_id": "audio-session-0001",
+                    "device_id": "reader",
+                    "base_version": 0,
+                    "sequence": sequence,
+                    "chapter_index": 0,
+                    "chapter_position_ms": 500,
+                    "playback_rate": 1.5,
+                },
+            )
+            assert response.status_code == 200
+            return client.get("/api/v1/playback/state").json().get("long_form")
+
+        assert not save(1, "playing")
+        pause = save(2, "paused")
+        assert pause["kind"] == "audiobook" and pause["content_id"] == book["id"]
+        assert pause["chapter_index"] == 0 and pause["position_ms"] == 500
+        assert pause["playback_rate"] == 1.5
+        assert save(3, "seek")["paused_at"] == pause["paused_at"]
+        assert not save(4, "playing")
+        assert save(5, "paused")
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.execute("UPDATE book_audiobook_chapters SET hidden=1 WHERE book_id=?", (book["id"],))
+        assert "long_form" not in client.get("/api/v1/playback/state").json()

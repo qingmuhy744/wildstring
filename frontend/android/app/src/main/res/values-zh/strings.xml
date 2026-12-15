@@ -34,7 +34,7 @@
     <string name="handoff_off">已关闭</string>
     <string name="handoff_auto">自动恢复</string>
     <string name="handoff_hint">轻提示</string>
-    <string name="settings_music_handoff">音乐跨设备接续</string>
+    <string name="settings_music_handoff">音乐、播客与有声书</string>
     <string name="settings_podcast_resume">播客单集接续</string>
     <string name="podcast_resume_auto_value">自动接续上次位置</string>
     <string name="podcast_resume_restart_value">每次从头播放</string>
@@ -365,6 +365,7 @@
     <string name="http_warning_message">账号密码、播放记录和音频会以明文传输。请只在你信任的网络中使用；公网 HTTP 也不会被自动阻挡，但风险由你确认。</string>
     <string name="http_warning_confirm">我了解风险，继续</string>
     <string name="handoff_position">第 %1$d/%2$d 首 · %3$s</string>
+    <string name="handoff_long_position">其他设备暂停于 %1$s</string>
     <string name="artist_count">%1$d 位艺人</string>
     <string name="album_count">%1$d 张专辑</string>
     <string name="open_artist_named">查看艺人 · %1$s</string>
@@ -472,7 +473,7 @@
     <string name="handoff_ask_option">轻提示（默认）· 发现其他设备暂停时提示接续</string>
     <string name="handoff_auto_option">自动恢复 · 打开应用时自动载入并保持暂停</string>
     <string name="handoff_off_option">关闭自动提示 · 仅在下方手动载入</string>
-    <string name="handoff_manual">手动同步播放队列</string>
+    <string name="handoff_manual">手动同步音乐队列</string>
     <string name="handoff_manual_hint">超过 30 分钟的旧记录或需要立即切换设备时，可在此手动载入或上传当前播放队列。</string>
     <string name="handoff_empty">还没有共享播放记录</string>
     <string name="handoff_this_device">这是本机最近同步的记录</string>
@@ -1291,6 +1292,20 @@
     <string name="pod_player_saved_article">当前显示已保存的简介。</string>
     <string name="pod_player_sleep_timer">睡眠定时</string>
     <string name="pod_player_tab_article">简介</string>
+    <string name="pod_transcript_empty">本集暂无逐字稿</string>
+    <string name="pod_transcript_reason">可在本机临时打开 MOSS 导出的 segments.json。文件不会上传。</string>
+    <string name="pod_transcript_open">打开逐字稿</string>
+    <string name="pod_transcript_close">关闭逐字稿</string>
+    <string name="pod_transcript_follow">返回当前</string>
+    <string name="pod_transcript_following">跟读</string>
+    <string name="pod_transcript_speakers">%1$d 位说话人</string>
+    <string name="pod_transcript_too_large">文件超过 5 MiB，请选择较小的逐字稿。</string>
+    <string name="pod_transcript_permission">没有读取权限，请重新选择文件并允许访问。</string>
+    <string name="pod_transcript_unreadable">无法读取文件，请检查文件是否可用并重新选择。</string>
+    <string name="pod_transcript_invalid">逐字稿为空或格式有误，请重新选择 MOSS 导出的 segments.json。</string>
+    <string name="pod_transcript_notes">查看简介</string>
+    <string name="pod_transcript_timeline">简介时间轴</string>
+    <string name="pod_transcript_no_timeline">本集简介没有可跳转的时间码。</string>
     <string name="pod_player_tab_transcript">逐字稿</string>
     <string name="pod_player_tab_cover">封面</string>
     <string name="pod_prog_conflict_resolution_notice">另一台设备更新了这一集的进度。本机进度暂不同步到服务器。</string>

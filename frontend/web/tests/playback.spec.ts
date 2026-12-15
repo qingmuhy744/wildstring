@@ -55,6 +55,7 @@ test('桌面音量支持键盘和聚焦后的滚轮微调，静音跨页面和�
   for (const width of [1360, 935, 761]) {
     await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
     await expect(full.getByRole('slider', { name: '音量' })).toBeInViewport({ ratio: 1 });
+    await expect(full).toBeInViewport({ ratio: 1 });
     await captureThemes(page, full, info, 'music-full-' + width);
   }
   await page.getByRole('button', { name: '收起全屏播放' }).click();

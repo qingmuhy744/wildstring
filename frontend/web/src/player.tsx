@@ -1,3 +1,4 @@
+import { playbackSyncMode } from './sync-mode';
 import { AudioChapterDrawer } from './book-chapter-list';
 import { trackUnavailableReason } from './api';
 import { hints } from './help-content';
@@ -81,6 +82,7 @@ import {
   queueConflictVersion,
   resolveQueuedTracks,
   saveShowPlaybackPreference,
+  type RemoteQueue,
   type RemoteQueueItem,
 } from './podcast-remote';
 
@@ -328,11 +330,16 @@ export function usePlayer(userId: string) {
     podcastProgress.current?.checkpoint(id, element.currentTime, element.duration, event, force);
   }
   useEffect(() => {
-    const store = new PodcastProgressStore(userId, (id, problem) => {
-      if (episodeId(podcastTrack.current?.id) === id) {
-        setPodcastProgressMessage(problem || '');
-      }
-    });
+    const store = new PodcastProgressStore(
+      userId,
+      (id, problem) => {
+        if (episodeId(podcastTrack.current?.id) === id) {
+          setPodcastProgressMessage(problem || '');
+        }
+      },
+      () =>
+        playbackSyncMode(userId) === 'off' || castOutput.current ? 'off' : podcastLine.current,
+    );
     podcastProgress.current = store;
     const background = () =>
       checkpointPodcast(
@@ -2280,6 +2287,17 @@ export function usePlayer(userId: string) {
     podcastPreference,
     podcastQueueStatus,
     podcastQueueItems,
+    restorePodcast(tracks: Track[], target: number, seconds: number, pending?: RemoteQueue) {
+      if (pending) {
+        remoteQueue.current = { ...pending, loaded: true, hold: false };
+        setPodcastQueueItems(pending.items);
+        conflictVersion.current = null;
+        setPodcastSync('ready');
+      }
+      start(tracks, target, seconds, false, false, false, null, {
+        podcastLine: pending ? 'queue' : 'show',
+      });
+    },
     podcastLine: podcastLine.current,
     podcastPreview: podcastLine.current === 'queue' ? [] : podcastPreview,
     podcastSync,

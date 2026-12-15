@@ -119,7 +119,7 @@ def test_schema_76_to_77_drops_metadata_history_and_creates_edit_history(setting
 
     with db.connect(scoped=False) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        assert version == SCHEMA_VERSION == 77
+        assert version == SCHEMA_VERSION
         legacy_table = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='metadata_history'"
         ).fetchone()

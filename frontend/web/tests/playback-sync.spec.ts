@@ -289,3 +289,63 @@ test('旧服务端不误弹，仍能手动载入并使用旧协议保存暂停�
   await page.getByRole('button', { name: '共享当前播放进度', exact: true }).click();
   await expect.poll(() => writes.at(-1)?.playback_state).toBe('paused');
 });
+
+test('听书自动接续保留章节、位置和倍速，保持暂停且不回写', async ({ page }) => {
+  const { copyFile, mkdtemp, rm } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const source = await mkdtemp(join(tmpdir(), 'ws-handoff-'));
+  const headers = { 'X-Wildstring-Client': 'web' };
+  await login(page, { automaticSync: true });
+  try {
+    const sample = new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url);
+    await copyFile(sample, join(source, '01.mp3'));
+    await copyFile(sample, join(source, '02.mp3'));
+    const lib = await (
+      await page.request.post('/api/v1/book-libraries', {
+        headers,
+        data: { name: '听书接续', source_roots: [source] },
+      })
+    ).json();
+    await page.request.post(`/api/v1/book-libraries/${lib.id}/scan`, { headers });
+    const book = (await (await page.request.get('/api/v1/books?library_id=' + lib.id)).json())
+      .items[0];
+    const path = '/api/v1/books/' + book.id + '/listening-progress';
+    const pause = await page.request.put(path, {
+      headers: { ...headers, 'X-Wildstring-Handoff': 'paused' },
+      data: {
+        session_id: crypto.randomUUID(),
+        device_id: 'other-reader',
+        base_version: 0,
+        sequence: 1,
+        chapter_index: 1,
+        chapter_position_ms: 3000,
+        playback_rate: 1.5,
+      },
+    });
+    expect(pause.ok()).toBeTruthy();
+    await page.evaluate(() => localStorage.setItem('wildstring:playback-sync:admin', 'auto'));
+    await page.reload();
+    const audio = page.locator('audio[src*="/audiobook/files/1/stream"]');
+    await expect(audio).toHaveJSProperty('currentTime', 3);
+    await expect(audio).toHaveJSProperty('playbackRate', 1.5);
+    await expect(audio).toHaveJSProperty('paused', true);
+    expect((await (await page.request.get(path)).json()).version).toBe(1);
+    await audio.evaluate((el: HTMLAudioElement) => el.play());
+    await expect
+      .poll(async () => (await (await page.request.get(path)).json()).version)
+      .toBeGreaterThan(1);
+    await audio.evaluate((el: HTMLAudioElement) => el.pause());
+    await expect
+      .poll(async () => (await (await page.request.get('/api/v1/playback/state')).json()).long_form)
+      .toMatchObject({
+        kind: 'audiobook',
+        chapter_index: 1,
+        playback_rate: 1.5,
+        device_id: await page.evaluate(() => localStorage.getItem('wildstring:book-device')),
+      });
+    await page.request.delete('/api/v1/books/' + book.id + '/progress', { headers });
+  } finally {
+    await rm(source, { recursive: true, force: true });
+  }
+});

@@ -8,13 +8,91 @@ import { HelpLabel } from './desktop-help';
 import { Icon } from './icons';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api, ApiError, eventId, time, type Track } from './api';
+import { api, ApiError, eventId, streamUrl, time, type Track } from './api';
 import { musicWindow, type PlaybackMode } from './playback-state';
 import type { Player } from './player';
 import i18n from './i18n';
 
-type SyncMode = 'off' | 'ask' | 'auto';
+import { modeKey, playbackSyncMode, type SyncMode } from './sync-mode';
+import { bookDeviceId, type BookAudioSession, type BookHandoff } from './book-reader';
+import { getPodcastQueue, resolveQueuedTracks } from './podcast-remote';
+
+interface LongFormPause {
+  kind: 'podcast' | 'audiobook';
+  content_id: string;
+  device_id: string;
+  paused_at: string;
+  version: number;
+  title: string;
+  subtitle: string;
+  position_ms: number;
+  source: 'show' | 'queue' | null;
+  chapter_index: number | null;
+  playback_rate: number;
+}
+
+// Check the selected resource before replacing either local player.
+async function prepareHandoff(state: SharedPlayback, signal: AbortSignal) {
+  const pause = state.long_form;
+  if (!pause) {
+    const window = musicWindow(state.track_ids.length, state.index);
+    const ids = state.track_ids.slice(window.offset, window.offset + window.count);
+    const tracks: Track[] = [];
+    for (let offset = 0; offset < ids.length; offset += 10)
+      tracks.push(
+        ...(await Promise.all(
+          ids
+            .slice(offset, offset + 10)
+            .map((id) => api<Track>(`/tracks/${encodeURIComponent(id)}`, { signal })),
+        )),
+      );
+    if (!tracks.length) throw new Error(i18n.t('playbackSync.queueUnavailable'));
+    return (player: Player, book: BookAudioSession) => {
+      if (book.book) book.discard();
+      player.setMode(state.mode);
+      player.start(tracks, window.index, state.position_ms / 1000, false);
+    };
+  }
+  const unavailable = new Error(i18n.t('playbackSync.loadFailed'));
+  const probe = async (url: string) => {
+    const response = await fetch(url, { signal, method: 'HEAD' });
+    if (!response.ok) throw unavailable;
+  };
+  if (pause.kind === 'audiobook') {
+    const path = `/books/${encodeURIComponent(pause.content_id)}`;
+    const [book, manifest, progress] = await Promise.all([
+      api<BookHandoff['book']>(path, { signal }),
+      api<BookHandoff['manifest']>(path + '/audiobook', { signal }),
+      api<BookHandoff['progress']>(path + '/listening-progress', { signal }),
+    ]);
+    const chapter = manifest.chapters[progress.chapter_index];
+    if (
+      !chapter ||
+      chapter.hidden ||
+      progress.completed ||
+      progress.version !== pause.version ||
+      pause.chapter_index !== chapter.chapter_index
+    )
+      throw unavailable;
+    await probe(`/api/v1${path}/audiobook/files/${chapter.file_index}/stream`);
+    return (_: Player, session: BookAudioSession) =>
+      session.restorePaused({ book, manifest, progress });
+  }
+  const pending = pause.source === 'queue' ? await getPodcastQueue() : undefined;
+  const items = pending?.items ?? [{ episode_id: pause.content_id, origin: 'manual' as const }];
+  const target = items.findIndex((item) => item.episode_id === pause.content_id);
+  if (target < 0) throw unavailable;
+  const tracks = await resolveQueuedTracks(items, signal);
+  if (!pending) delete tracks[0].podcast_queue_origin;
+  await probe(streamUrl(tracks[target]));
+  return (player: Player, book: BookAudioSession) => {
+    if (book.book) book.discard();
+    player.restorePodcast(tracks, target, pause.position_ms / 1000, pending);
+  };
+}
+
 interface SharedPlayback {
+  long_form?: LongFormPause;
   version: number;
   device_id: string;
   track_ids: string[];
@@ -28,9 +106,14 @@ interface SharedPlayback {
   handoff_eligible?: boolean;
 }
 function pauseEvent(state: SharedPlayback): string | null {
+  if (state.long_form) {
+    const { kind, content_id, device_id, paused_at } = state.long_form;
+    return [kind, content_id, device_id, paused_at].join(':');
+  }
   return state.device_id && state.paused_at ? `${state.device_id}:${state.paused_at}` : null;
 }
 function isRecentPause(state: SharedPlayback): boolean {
+  if (state.long_form) return true;
   return (
     state.handoff_eligible === true &&
     state.playback_state === 'paused' &&
@@ -39,11 +122,6 @@ function isRecentPause(state: SharedPlayback): boolean {
   );
 }
 const optionsEvent = 'wildstring:playback-sync-options';
-const modeKey = (id: string) => `wildstring:playback-sync:${id}`;
-export function playbackSyncMode(id: string): SyncMode {
-  const mode = localStorage.getItem(modeKey(id));
-  return mode === 'off' || mode === 'auto' ? mode : 'ask';
-}
 export function SyncModeControl({ userId }: { userId: string }) {
   const { t } = useTranslation();
   const [mode, setMode] = useState(() => playbackSyncMode(userId));
@@ -105,8 +183,18 @@ export function SyncModeControl({ userId }: { userId: string }) {
 
 const COUNTDOWN_MS = 8000;
 
-export function PlaybackSync({ player, userId }: { player: Player; userId: string }) {
+export function PlaybackSync({
+  player,
+  bookAudio,
+  userId,
+}: {
+  player: Player;
+  bookAudio: BookAudioSession;
+  userId: string;
+}) {
   const { t } = useTranslation();
+  const book = useRef(bookAudio);
+  book.current = bookAudio;
   const latest = useRef(player);
   latest.current = player;
   const [offer, setOffer] = useState<SharedPlayback | null>(null);
@@ -116,7 +204,8 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
   const [isHovered, setIsHovered] = useState(false);
   const remainingRef = useRef(COUNTDOWN_MS);
   const closingTimer = useRef<number | null>(null);
-  const prevVersionRef = useRef<number | null>(null);
+  const offerKey = offer && pauseEvent(offer);
+  const prevVersionRef = useRef<string | null>(null);
   const accept = useRef<(saved: SharedPlayback) => Promise<void>>(async () => {});
   const dismiss = useRef<(version: number) => void>(() => {});
 
@@ -130,8 +219,8 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
   };
 
   useEffect(() => {
-    if (offer && offer.version !== prevVersionRef.current) {
-      prevVersionRef.current = offer.version;
+    if (offer && offerKey !== prevVersionRef.current) {
+      prevVersionRef.current = offerKey;
       remainingRef.current = COUNTDOWN_MS;
       setIsClosing(false);
     } else if (!offer) {
@@ -141,17 +230,17 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
   }, [offer]);
 
   useEffect(() => {
-    if (!offer || isClosing || isHovered) return;
+    if (!offer || isClosing || isHovered || busy) return;
     const start = Date.now();
     const currentRemaining = remainingRef.current;
     const timer = window.setTimeout(() => {
-      triggerAutoDismiss(offer.version);
+      triggerAutoDismiss(offer.long_form ? 0 : offer.version);
     }, currentRemaining);
     return () => {
       window.clearTimeout(timer);
       remainingRef.current = Math.max(0, currentRemaining - (Date.now() - start));
     };
-  }, [offer?.version, isHovered, isClosing]);
+  }, [offerKey, isHovered, isClosing, busy]);
 
   useEffect(() => {
     return () => {
@@ -168,14 +257,28 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
     const seenKey = `wildstring:playback-seen:${userId}`;
     let seen = Number(localStorage.getItem(seenKey)) || 0;
     const pauseKey = `wildstring:playback-pause-seen:${userId}`;
-    let lastOfferedPause = localStorage.getItem(pauseKey);
+    const seenPauseKey = (state: SharedPlayback) =>
+      state.long_form ? pauseKey + ':' + state.long_form.kind : pauseKey;
+    const busyHere = () =>
+      latest.current.wantsPlayback ||
+      latest.current.audio.current?.paused === false ||
+      book.current.playing ||
+      book.current.pendingPlay() ||
+      !!book.current.cast.activeTargetId;
+    const bookPlay = (event: Event) => {
+      if (event.target !== book.current.audio.current) return;
+      epoch++;
+      armed = false;
+      offeredPause = null;
+      setOffer(null);
+    };
+    document.addEventListener('play', bookPlay, true);
     let offeredPause: string | null = null;
     let supportsPausedHandoff = false;
     const rememberPause = (state: SharedPlayback) => {
       const key = pauseEvent(state);
       if (key) {
-        lastOfferedPause = key;
-        localStorage.setItem(pauseKey, key);
+        localStorage.setItem(seenPauseKey(state), key);
       }
     };
     let version: number | null = null;
@@ -183,7 +286,6 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
       reading = false,
       writing = false,
       applying = false,
-      offered = 0,
       epoch = 0;
     let serial = Promise.resolve();
     const seenVersion = (value: number) => {
@@ -195,8 +297,7 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
         window.clearTimeout(closingTimer.current);
         closingTimer.current = null;
       }
-      seenVersion(value);
-      offered = 0;
+      if (value) seenVersion(value);
       offeredPause = null;
       setOffer(null);
       setError('');
@@ -209,36 +310,35 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
       setError('');
       const originalEpoch = epoch;
       const original = latest.current;
+      const originalBook = book.current;
+      const intent = original.currentPodcastIntent();
+      const abandoned = () =>
+        controller.signal.aborted ||
+        epoch !== originalEpoch ||
+        busyHere() ||
+        originalBook.book !== book.current.book ||
+        originalBook.index !== book.current.index ||
+        originalBook.positionMs !== book.current.positionMs ||
+        !latest.current.isPodcastIntentCurrent(intent) ||
+        original.queue !== latest.current.queue ||
+        original.index !== latest.current.index ||
+        original.mode !== latest.current.mode ||
+        playbackSyncMode(userId) === 'off';
       try {
         const state = await api<SharedPlayback>('/playback/state', { signal: controller.signal });
         if (!isRecentPause(state) || pauseEvent(state) !== pauseEvent(saved)) {
-          offered = 0;
           offeredPause = null;
           setOffer(null);
           return;
         }
-        const window = musicWindow(state.track_ids.length, state.index);
-        const ids = state.track_ids.slice(window.offset, window.offset + window.count);
-        const tracks: Track[] = [];
-        for (let offset = 0; offset < ids.length; offset += 10)
-          tracks.push(
-            ...(await Promise.all(
-              ids
-                .slice(offset, offset + 10)
-                .map((id) =>
-                  api<Track>(`/tracks/${encodeURIComponent(id)}`, { signal: controller.signal }),
-                ),
-            )),
-          );
-        if (
-          controller.signal.aborted ||
-          epoch !== originalEpoch ||
-          latest.current.playing ||
-          original.queue !== latest.current.queue ||
-          original.index !== latest.current.index ||
-          original.mode !== latest.current.mode
-        )
+        if (abandoned()) return;
+        if (state.long_form?.version !== saved.long_form?.version) {
+          setOffer(state);
+          setError(i18n.t('playbackSync.progressUpdated'));
           return;
+        }
+        const apply = await prepareHandoff(state, controller.signal);
+        if (abandoned()) return;
         const verified = await api<SharedPlayback>('/playback/state', {
           signal: controller.signal,
         });
@@ -247,39 +347,31 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
           pauseEvent(verified) !== pauseEvent(saved) ||
           playbackSyncMode(userId) === 'off'
         ) {
-          offered = 0;
           offeredPause = null;
           setOffer(null);
           return;
         }
+        if (abandoned()) return;
         if (
-          controller.signal.aborted ||
-          epoch !== originalEpoch ||
-          latest.current.playing ||
-          original.queue !== latest.current.queue ||
-          original.index !== latest.current.index ||
-          original.mode !== latest.current.mode
-        )
-          return;
-        if (verified.version !== state.version) {
-          offered = verified.version;
+          (verified.long_form?.version ?? verified.version) !==
+          (state.long_form?.version ?? state.version)
+        ) {
           offeredPause = pauseEvent(verified);
           setOffer(verified);
           setError(i18n.t('playbackSync.progressUpdated'));
           return;
         }
-        if (!tracks.length) throw new Error(i18n.t('playbackSync.queueUnavailable'));
         armed = false;
-        version = state.version;
-        seenVersion(state.version);
+        if (!state.long_form) {
+          version = state.version;
+          seenVersion(state.version);
+        }
         rememberPause(state);
         offeredPause = null;
-        offered = 0;
-        latest.current.setMode(state.mode);
-        latest.current.start(tracks, window.index, state.position_ms / 1000, false);
+        apply(latest.current, book.current);
         setOffer(null);
       } catch (reason) {
-        if (!controller.signal.aborted) {
+        if (!abandoned()) {
           setError(reason instanceof Error ? reason.message : i18n.t('playbackSync.loadFailed'));
           setOffer(saved);
         }
@@ -353,8 +445,7 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
         applying ||
         playbackSyncMode(userId) === 'off' ||
         document.visibilityState !== 'visible' ||
-        latest.current.playing ||
-        episodeId(latest.current.current?.id)
+        busyHere()
       )
         return;
       reading = true;
@@ -364,21 +455,27 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
         if (
           controller.signal.aborted ||
           originalEpoch !== epoch ||
-          latest.current.playing ||
+          busyHere() ||
+          playbackSyncMode(userId) === 'off' ||
           !isRecentPause(state) ||
-          state.device_id === device ||
-          state.version <= seen
+          (state.long_form
+            ? state.long_form.device_id ===
+              (state.long_form.kind === 'audiobook' ? bookDeviceId() : device)
+            : state.device_id === device || state.version <= seen)
         ) {
-          if (offered) {
-            offered = 0;
+          if (offeredPause) {
             offeredPause = null;
             setOffer(null);
           }
           return;
         }
         const event = pauseEvent(state);
-        if (event === lastOfferedPause && event !== offeredPause) return;
-        offered = state.version;
+        if (event === localStorage.getItem(seenPauseKey(state)) && event !== offeredPause) {
+          offeredPause = null;
+          setOffer(null);
+          return;
+        }
+        if (event !== offeredPause) setError('');
         offeredPause = event;
         if (playbackSyncMode(userId) === 'auto') await accept.current(state);
         else {
@@ -399,7 +496,6 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
     const element = latest.current.audio.current;
     const play = () => {
       epoch++;
-      offered = 0;
       offeredPause = null;
       setOffer(null);
       armed = !latest.current.queue.some((track) => episodeId(track.id));
@@ -424,7 +520,6 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
     };
     const options = () => {
       if (playbackSyncMode(userId) === 'off') {
-        offered = 0;
         offeredPause = null;
         setOffer(null);
       } else void read();
@@ -440,6 +535,7 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
     void read();
     return () => {
       controller.abort();
+      document.removeEventListener('play', bookPlay, true);
       clearInterval(timer);
       element?.removeEventListener('play', play);
       element?.removeEventListener('pause', pause);
@@ -459,23 +555,30 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
       onMouseLeave={() => setIsHovered(false)}
     >
       <div className="device-resume-header">
-        <strong>{t('playbackSync.hasProgress')}</strong>
+        <strong>{offer.long_form?.title ?? t('playbackSync.hasProgress')}</strong>
         <button
           type="button"
           className="device-resume-close"
           aria-label={t('playbackSync.closeNotice')}
           disabled={busy}
-          onClick={() => dismiss.current(offer.version)}
+          onClick={() => dismiss.current(offer.long_form ? 0 : offer.version)}
         >
           <Icon name="close" />
         </button>
       </div>
       <p>
-        {t('playbackSync.queueProgress', {
-          count: offer.track_ids.length,
-          index: offer.index + 1,
-          time: time(offer.position_ms / 1000),
-        })}
+        {offer.long_form ? (
+          <>
+            {offer.long_form.subtitle} · <time>{time(offer.long_form.position_ms / 1000)}</time>
+            {offer.long_form.kind === 'audiobook' && ' · ' + offer.long_form.playback_rate + '×'}
+          </>
+        ) : (
+          t('playbackSync.queueProgress', {
+            count: offer.track_ids.length,
+            index: offer.index + 1,
+            time: time(offer.position_ms / 1000),
+          })
+        )}
       </p>
       <small className="muted">{t('playbackSync.pausedHint')}</small>
       {error && (
@@ -484,7 +587,10 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
         </p>
       )}
       <footer>
-        <button disabled={busy} onClick={() => dismiss.current(offer.version)}>
+        <button
+          disabled={busy}
+          onClick={() => dismiss.current(offer.long_form ? 0 : offer.version)}
+        >
           {t('playbackSync.notNow')}
         </button>
         <button className="primary" disabled={busy} onClick={() => void accept.current(offer)}>
@@ -493,7 +599,7 @@ export function PlaybackSync({ player, userId }: { player: Player; userId: strin
       </footer>
       <div className="device-resume-progress" aria-hidden="true">
         <div
-          key={offer.version}
+          key={offerKey}
           className="device-resume-progress-bar"
           style={{ animationDuration: `${COUNTDOWN_MS}ms` }}
         />

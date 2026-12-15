@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.0-alpha.26 使用服务端 SQLite schema 77、Android Room v3（[发布说明](../releases/v0.9.0-alpha.26.md)）。Web 支持比较与恢复曲目资料、歌词、专辑简介和封面，所有者可预览并执行[历史清理](../../contracts/history-retention.md)。播客单集音频统一由服务端返回。Android 改进有声书章节操作与双语歌词排版。
+- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.0-alpha.29 使用服务端 SQLite schema 78、Android Room v3（[发布说明](../releases/v0.9.0-alpha.29.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[本机逐字稿跟读](../../contracts/podcast-progress.md)。Web 改进桌面音量、待播规则与错误恢复，Android 减少歌词、队列与阅读分页的重复计算。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
@@ -16,6 +16,8 @@
 - Web 与 Android 可配对个人 Cast Bridge，在本机和 DLNA／AirPlay 2 音箱间切换音乐、播客与有声书输出，并针对小爱 S12 等 DLNA 渲染器补齐发现、暂停恢复与结束确认。Android 也支持局域网 DLNA 直连。投放核需从源码构建，独立安装包、容器分发与修复后的实机复测仍在[投放桥 Phase 5](../plans/cast-bridge.md) 范围内。协议见[投放桥契约](../../contracts/cast-bridge.md)。
 - 富元数据第一阶段支持从「曲目资料」按标签、流派、厂牌筛选播放，按作词、作曲、编曲、演唱等角色浏览作品，并扩展曲目检索与智能歌单规则。见[曲库接口](../../contracts/library-api.md)和[个人曲库契约](../../contracts/personal-library.md)。
 
+- Schema 78 新增长音频暂停事件。自动转写、说话人识别和人物归档见[播客识别方案](../plans/podcast-people-and-transcription.md)。
+
 ## 定位
 
 撒野是 **AI native 的自托管音乐与播客播放器**，当前活跃维护 Python 后端及 React Web、Android（Kotlin / Compose / Media3）客户端（桌面端以 Web 为主；由于维护精力有限且 Apple Developer Program 注册受阻，原生 macOS 与 iOS 客户端已暂时归档，历史代码快照见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。AI 主线围绕 **自然语言找歌、生成歌单、受控整理草案与 MCP 扩展**。
@@ -26,7 +28,7 @@
 
 ## 电台书架与存储扩展
 
-[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.26](../releases/v0.9.0-alpha.26.md) 发布说明。
+[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.29](../releases/v0.9.0-alpha.29.md) 发布说明。
 
 ## 首版范围与验收
 

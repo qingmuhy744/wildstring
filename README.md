@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.0-alpha.26](docs/releases/v0.9.0-alpha.26.md)** · Web 支持比较和恢复曲目与专辑的历史版本，所有者可预览历史清理范围。播客音频统一由服务端返回，Android 改进有声书章节操作和双语歌词排版。升级前请备份数据卷，服务端 SQLite 升至 schema `77`，Android Room 保持 `v3`。
+- **预发布 [v0.9.0-alpha.29](docs/releases/v0.9.0-alpha.29.md)** · Web 和 Android 支持跨设备接续播客和听书、打开本机 MOSS 逐字稿跟读。Web 改进桌面音量与错误恢复，Android 优化播放和阅读。升级前请备份数据卷，服务端 SQLite 升至 schema `78`，Android Room 保持 `v3`。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 

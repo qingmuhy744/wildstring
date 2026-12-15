@@ -91,6 +91,7 @@ export class PodcastProgressStore {
   constructor(
     private user: string,
     private changed: (id: string, problem?: string) => void = () => {},
+    private handoffSource?: () => string,
   ) {
     this.prefix = `wildstring:podcast-progress:${user}:`;
     const key = `wildstring:device:${user}`;
@@ -156,6 +157,13 @@ export class PodcastProgressStore {
         'Content-Type': 'application/json',
         'X-Wildstring-Client': 'web',
         'X-Wildstring-Account': this.user,
+        ...(body &&
+        this.handoffSource &&
+        this.isActive(id) &&
+        navigator.onLine &&
+        !this.read(id)?.offline_start
+          ? { 'X-Wildstring-Handoff': this.handoffSource() }
+          : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
