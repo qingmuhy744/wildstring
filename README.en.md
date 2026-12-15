@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.0-alpha.25](docs/releases/v0.9.0-alpha.25.md)** · Builds on [v0.9.0-alpha.24](docs/releases/v0.9.0-alpha.24.md) (server SQLite schema `76` and Android Room `v3` unchanged): adds protocol-boundary single-layer JSON-string decoding and lazy-wrapper error hints across stdio and Streamable HTTP `/mcp` without modifying `inputSchema`; enables 7-day MCP `revert_draft` for single-track `lyrics` to match opt-in auto-apply (keeping `lyrics_batch` manual-approval and session-revert only); and polishes Web assistant steps toggle border, queue notification auto-close, `Cmd/Ctrl + K` `KeyK` fallback, Android `book_curation` policy label, and unified bookshelf `BookChoicePill` filter chips. Pre-release only, with no change to stable updates.
+- **Pre-release [v0.9.0-alpha.26](docs/releases/v0.9.0-alpha.26.md)** · Compare and restore track and album edits on the Web, preview history cleanup as the instance owner, and stream podcast audio through the server. Android improves audiobook controls and bilingual lyrics. Back up the data volume before upgrading to SQLite schema `77`. Android Room stays at `v3`.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 

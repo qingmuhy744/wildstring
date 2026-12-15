@@ -4,6 +4,18 @@
 
 ## [未发布]
 
+## [0.9.0-alpha.26]
+
+### Added
+
+- Web 支持比较和恢复曲目资料、歌词、专辑简介及封面。所有者可在管理中心预览并执行[历史清理](contracts/history-retention.md)。服务端 SQLite 升至 schema 77，旧 `metadata_history` 表不迁移，升级前请备份。
+- MCP `get_lyrics_quality` 提供首尾歌词样本、全曲时间戳覆盖率和时间顺序检查。
+
+### Changed
+
+- 单集音频接口统一由服务端返回文件或代理源站，移除省略 `proxy=1` 时的 307 跳转，保留原有播放缓存策略。
+- Android 优化有声书章节入口和编辑菜单，投放时在系统媒体会话中显示章节信息，改善双语歌词的层级与换行稳定性。
+
 ## [0.9.0-alpha.25]
 
 ### Changed
