@@ -254,9 +254,9 @@ data class ChapterVisit(
 )
 
 data class BookChapterHistory(
-    val reading: Map<Int, ChapterVisit>,
-    val listening: Map<Int, ChapterVisit>,
-    val incomplete: Set<String>,
+    val reading: Map<Int, ChapterVisit>?,
+    val listening: Map<Int, ChapterVisit>?,
+    val incomplete: Set<String>?,
 )
 
 data class BookCheckpoint(

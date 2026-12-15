@@ -396,6 +396,13 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
     await expect(directory.locator('li').first()).toContainText('无记录');
     await expect(directory.locator('[aria-current=true]')).toContainText('听至 0:00 /');
     await page.unroute(historyPath);
+    await page.route(historyPath, (route) => route.fulfill({ json: { items: [] } }));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(directory.locator('li').first().locator('.book-chapter-status')).toHaveCount(0);
+    await expect(directory.locator('[aria-current=true]')).toContainText('听至 0:00 /');
+    await page.unroute(historyPath);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(directory.locator('li').first()).toContainText('未听');
     await page.route(historyPath, (route) =>
       route.fulfill({ status: 403, json: { detail: 'denied' } }),
     );

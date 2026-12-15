@@ -1,6 +1,9 @@
 package com.wildstring.app
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -51,8 +54,19 @@ class BookPlayerLayoutTest {
 
     @Test fun bookCoverPullFollowsTheFingerAndReturnsToMini() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val resolver = compose.activity.contentResolver
+        val originalScale = Settings.Global.getString(resolver, Settings.Global.ANIMATOR_DURATION_SCALE) ?: "1.0"
+        fun systemAnimations(scale: String) {
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            ParcelFileDescriptor.AutoCloseInputStream(
+                automation.executeShellCommand("settings put global animator_duration_scale $scale"),
+            ).use { it.readBytes() }
+            compose.waitUntil(5_000) { ValueAnimator.areAnimatorsEnabled() == (scale.toFloat() > 0f) }
+        }
         PodcastCastFixture().use { fixture ->
             try {
+                // Release emulators start with animations disabled. Check both system policies.
+                systemAnimations("1.0")
                 val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
                 compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && compose.runOnIdle { vm.controller != null } }
                 compose.runOnIdle {
@@ -115,19 +129,23 @@ class BookPlayerLayoutTest {
                 }
                 compose.waitUntil(5_000) { !cover.isDisplayed() }
                 mini.assertIsDisplayed()
-                compose.runOnIdle { vm.settings.interfaceAnimations(false) }
-                mini.performClick()
-                cover.assertIsDisplayed()
-                clock.autoAdvance = false
-                try {
-                    cover.performTouchInput { swipeDown() }
-                    clock.advanceTimeByFrame()
-                    cover.assertDoesNotExist()
-                    mini.assertIsDisplayed()
-                } finally {
-                    clock.autoAdvance = true
+                for ((scale, appEnabled) in listOf("1.0" to false, "0.0" to true)) {
+                    systemAnimations(scale)
+                    compose.runOnIdle { vm.settings.interfaceAnimations(appEnabled) }
+                    mini.performClick()
+                    cover.assertIsDisplayed()
+                    clock.autoAdvance = false
+                    try {
+                        cover.performTouchInput { swipeDown() }
+                        clock.advanceTimeByFrame()
+                        cover.assertDoesNotExist()
+                        mini.assertIsDisplayed()
+                    } finally {
+                        clock.autoAdvance = true
+                    }
                 }
             } finally {
+                systemAnimations(originalScale)
                 compose.runOnIdle {
                     vm.settings.interfaceAnimations(true)
                     vm.bookPlayback.stopAndClose()

@@ -26,7 +26,12 @@ export function useChapterVisits(bookId: string | undefined, carrier: 'reading' 
       const { signal } = request;
       void api<History>(`/books/${encodeURIComponent(bookId)}/chapter-progress`, { signal })
         .then((history) => {
-          if (!signal.aborted) setData({ id: bookId, history });
+          if (signal.aborted) return;
+          setData(
+            Array.isArray(history?.incomplete) && history[carrier]
+              ? { id: bookId, history }
+              : undefined,
+          );
         })
         .catch(() => {
           if (!signal.aborted) setData(undefined);
