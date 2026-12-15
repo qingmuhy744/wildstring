@@ -321,7 +321,10 @@ def resolve_affected_tests(
         "scripts/package_release.py": ["test_release_packaging.py", "test_release_verify_scope.py"],
         "scripts/package_android.py": ["test_release_packaging.py"],
         "scripts/release_verify_scope.py": ["test_release_verify_scope.py"],
+        "scripts/docker_delta.py": ["test_docker_delta.py"],
+        "deploy/Dockerfile": ["test_docker_delta.py"],
         ".github/workflows/release.yml": [
+            "test_docker_delta.py",
             "test_release_packaging.py",
             "test_release_verify_scope.py",
         ],
