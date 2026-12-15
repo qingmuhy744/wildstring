@@ -92,17 +92,6 @@
   align-items: center;
   gap: 0.5rem;
 }
-.bookshelf-range {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-.bookshelf-range output {
-  min-inline-size: 2.75rem;
-  font-variant-numeric: tabular-nums;
-}
 .bookshelf-note-list {
   display: grid;
   gap: 0.5rem;
@@ -1041,10 +1030,54 @@
   background: var(--surface-input);
 }
 .book-appearance-panel {
-  display: flex;
-  flex-wrap: wrap;
+  grid-area: 1 / 1 / 2 / -1;
+  display: grid;
+  gap: 0.85rem;
+  font-size: 0.875rem;
+}
+.book-appearance-panel > strong {
+  line-height: 28px;
+  padding-inline-end: 2.5rem;
+  font-size: 1rem;
+}
+.book-type-font,
+.book-type-options,
+.bookshelf-range {
+  display: grid;
   align-items: center;
-  gap: 0.65rem 1rem;
+  gap: 0.75rem;
+}
+.book-type-font {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.bookshelf-range {
+  grid-template-columns: minmax(4em, auto) minmax(4rem, 1fr) 3.75rem;
+  min-height: 2rem;
+}
+.bookshelf-range input {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.bookshelf-range output {
+  text-align: end;
+  color: var(--muted);
+}
+.book-type-options {
+  grid-template-columns: minmax(4em, auto) minmax(0, 1fr);
+}
+.book-reader-layout .book-reader .book-type-options .book-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+.book-reader-layout .book-reader .book-type-options button {
+  padding-inline: 0.25rem;
+  white-space: normal;
+}
+.book-reader-layout .book-reader .book-type-reset {
+  justify-self: center;
+  border-color: transparent;
+  color: var(--accent-text);
 }
 .book-sheet-status {
   margin: 0;
@@ -1088,6 +1121,7 @@
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
 }
 .book-reader-layout .book-reader .book-reader-drawer-close {
+  z-index: 1;
   grid-column: 2;
   grid-row: 1;
   align-self: start;
@@ -1181,7 +1215,7 @@
 }
 .book-reader-viewport {
   container-type: inline-size;
-  width: min(100% - 2rem, 48rem);
+  width: min(100% - 2rem, var(--book-width));
   margin-inline: auto;
   padding-inline: 0;
   padding-block: 0.75rem 1.25rem;
@@ -1203,10 +1237,24 @@
   width: 100%;
 }
 .book-reader-document h2 {
+  font-family: inherit;
+  font-size: 1.3em;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 1.25em 0 0.65em;
+  break-after: avoid;
   text-wrap: balance;
 }
+.book-reader-document > :first-child {
+  margin-block-start: 0;
+}
 .book-reader-document p {
+  margin-block: 0 var(--book-gap);
   text-wrap: pretty;
+  white-space: pre-wrap;
+}
+.book-reader-document .book-paragraph {
+  text-indent: var(--book-indent);
 }
 .book-reader-document blockquote {
   margin-inline: 0;

@@ -7,7 +7,11 @@ import { captureExperience, captureThemes, login, manageTab, section, test } fro
 
 const bookClientHeaders = { 'X-Wildstring-Client': 'web' };
 
-async function uploadReaderFixture(page: Page, title: string) {
+async function uploadReaderFixture(
+  page: Page,
+  title: string,
+  content = '第一章\n晨间正文。\n\n第二章\n午后正文。\n\n第三章\n夜间正文。',
+) {
   const library = await page.request.post('/api/v1/book-libraries', {
     headers: bookClientHeaders,
     data: { name: title },
@@ -21,7 +25,7 @@ async function uploadReaderFixture(page: Page, title: string) {
       file: {
         name: `${title}.txt`,
         mimeType: 'text/plain',
-        buffer: Buffer.from('第一章\n晨间正文。\n\n第二章\n午后正文。\n\n第三章\n夜间正文。'),
+        buffer: Buffer.from(content),
       },
     },
   });
@@ -391,7 +395,9 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
     await expect(hint.getByRole('button', { name: '从对应章节继续阅读' })).toBeEnabled();
     const setPaper = async (theme: '浅色纸张' | '深色纸张') => {
       await reader.getByRole('button', { name: '排版', exact: true }).click();
-      await reader.getByRole('button', { name: theme }).click();
+      const dark = reader.getByRole('button', { name: '深色纸张' });
+      if ((await dark.getAttribute('aria-pressed')) !== String(theme === '深色纸张'))
+        await dark.click();
       await reader
         .getByRole('group', { name: '排版' })
         .getByRole('button', { name: '关闭' })
@@ -406,6 +412,7 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
       path: info.outputPath('align-reading-dark.png'),
       animations: 'disabled',
     });
+    await setPaper('浅色纸张');
     await hint.getByRole('button', { name: '忽略' }).click();
     await expect(hint).toHaveCount(0);
     expect((await (await page.request.get(prefix + '/reading-progress')).json()).version).toBe(1);
@@ -947,6 +954,101 @@ test('书架进入全屏阅读，分页保留正文与书签，深链接可刷�
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(page.getByText('原链接指向的书籍已不存在，已为你返回书架列表。')).toHaveCount(0);
+});
+
+test('阅读器跨行拖选保留原文位置，排版重开可恢复', async ({ page }, info) => {
+  await login(page);
+  const first =
+    '河上的灯笼一盏盏亮起来，照见石阶上深深浅浅的水印。摆渡人把缆绳绕过木桩，提着那盏旧灯，慢慢走到桥的另一头。';
+  const second = '桥边📚的小书铺还亮着灯。推开木门，风从窗棂里吹过，桌上那本书又翻了一页。';
+  const { id } = await uploadReaderFixture(
+    page,
+    '沿河而行',
+    [
+      '第一章 旧桥',
+      first,
+      second,
+      '有些地方，一年四季都像是黄昏。早春的雾气还停在河滩，沿岸的柳树却已经生出了新芽。',
+      '他把书翻回原处，纸页间夹着一张褪了色的船票。',
+    ].join('\n'),
+  );
+  await page.goto(`/books/${id}/read`);
+  const reader = page.locator('.book-reader');
+  const body = reader.getByRole('article');
+  const start = body.getByText(first, { exact: true });
+  const end = body.getByText(second, { exact: true });
+  const tools = reader.getByRole('button', { name: '排版', exact: true });
+  await expect(start).toHaveCSS('text-indent', '36px');
+  await expect(body.getByRole('heading')).toHaveCSS('text-indent', '0px');
+  for (const width of [1360, 900]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    for (const paper of ['light', 'dark']) {
+      await page.screenshot({
+        path: info.outputPath(`reader-${width}-${paper}.png`),
+        animations: 'disabled',
+      });
+      await tools.click();
+      await page.screenshot({
+        path: info.outputPath(`reader-tools-${width}-${paper}.png`),
+        animations: 'disabled',
+      });
+      await reader.getByRole('button', { name: '深色纸张' }).click();
+      await tools.click();
+      await expect(reader.getByRole('group', { name: '排版' })).toHaveCount(0);
+    }
+  }
+  const point = (target: typeof start, offset: number) =>
+    target.evaluate((el, i) => {
+      const r = document.createRange();
+      r.setStart(el.firstChild!, i);
+      r.setEnd(el.firstChild!, i + 1);
+      const box = r.getBoundingClientRect();
+      return { x: box.left + 1, y: box.top + box.height / 2 };
+    }, offset);
+  const from = await point(start, 3);
+  const to = await point(end, second.indexOf('。'));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 16 });
+  await page.mouse.up();
+  const mark = reader.getByRole('toolbar', { name: '批注' });
+  await expect(mark).toBeVisible();
+  await page.screenshot({ path: info.outputPath('reader-multiline.png'), animations: 'disabled' });
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith('/annotations') && r.request().method() === 'POST',
+  );
+  await mark.getByRole('button', { name: '琥珀' }).click();
+  expect(await (await saved).json()).toMatchObject({
+    start_block_index: 1,
+    start_char_offset: 3,
+    end_block_index: 2,
+    end_char_offset: [...second.slice(0, second.indexOf('。'))].length,
+  });
+  await expect(body.locator('mark')).toHaveText([
+    first.slice(3),
+    second.slice(0, second.indexOf('。')),
+  ]);
+  await tools.click();
+  await reader.getByRole('button', { name: '1 字', exact: true }).click();
+  await reader.getByRole('button', { name: '窄', exact: true }).click();
+  await reader.getByRole('slider', { name: '段距' }).press('End');
+  await reader.getByRole('slider', { name: '字号' }).press('End');
+  await reader.getByRole('button', { name: '深色纸张' }).click();
+  await page.reload();
+  await expect(reader).toHaveClass(/book-reader-dark/);
+  await expect(body.locator('p').first()).toHaveCSS('text-indent', '24px');
+  await expect(body.locator('p').first()).toHaveCSS('margin-bottom', '36px');
+  await expect(body.locator('mark')).toHaveText([
+    first.slice(3),
+    second.slice(0, second.indexOf('。')),
+  ]);
+  await tools.click();
+  await reader.getByRole('button', { name: '恢复默认排版' }).click();
+  await expect(body.locator('p').first()).toHaveCSS('text-indent', '36px');
+  await expect(reader.getByRole('button', { name: '标准', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 });
 
 test('阅读位置在滚动、分页和视口重排之间保留到字符', async ({ page }, info) => {
