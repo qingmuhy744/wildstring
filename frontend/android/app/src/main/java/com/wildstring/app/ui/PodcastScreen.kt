@@ -1240,7 +1240,7 @@ private fun PodcastDetailView(
                         ) {
                             nextPlayable?.let { target ->
                                 Button(
-                                    onClick = { onPlayEpisode(target) },
+                                    onClick = tactile { onPlayEpisode(target) },
                                     shape = RoundedCornerShape(999.dp),
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     modifier = (if (isPad) Modifier.widthIn(min = 200.dp, max = 280.dp) else Modifier.weight(1f))

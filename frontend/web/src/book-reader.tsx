@@ -17,7 +17,7 @@ import { playbackSyncMode } from './sync-mode';
 import type { CastController, CastDevice } from './cast';
 import { CastFixedRate, CastOutputControl, castHint, restrictedRange } from './cast-output';
 import { usePlaybackPosition } from './playback-state';
-import { AudioChapterDrawer } from './book-chapter-list';
+import { AudioChapterDrawer, ReadingStatus, useChapterVisits } from './book-chapter-list';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
 
 export interface Book {
@@ -407,6 +407,7 @@ function useCheckpoint<T>(
       });
     return () => controller.abort();
   }, [path, initialIntent, requestKey, attempt]);
+  const savedChapter = useRef<string>('');
   const save = useCallback(
     (fields: T, completed = false, onSaved?: () => void, handoff?: string): Promise<boolean> => {
       const current = session.current;
@@ -433,6 +434,12 @@ function useCheckpoint<T>(
           });
           current.version = value.version;
           onCommit?.(value);
+          const point = value as { chapter_index?: number; spine_index?: number };
+          const key = `${path}/${point.chapter_index ?? point.spine_index}`;
+          if (key !== savedChapter.current || completed) {
+            savedChapter.current = key;
+            window.dispatchEvent(new CustomEvent('book-chapter-saved', { detail: path }));
+          }
           if (session.current === current) {
             setError((previous) => (previous?.kind === 'save' ? null : previous));
             onSaved?.();
@@ -761,6 +768,7 @@ export function BookReader({
   const [editingAnnNote, setEditingAnnNote] = useState('');
   const [query, setQuery] = useState('');
   const [panel, setPanel] = useState<ReaderPanel | null>(null);
+  const readingVisits = useChapterVisits(panel === 'contents' ? book.id : undefined, 'reading');
   const panelTrigger = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -1103,7 +1111,6 @@ export function BookReader({
     }
     const atBottom =
       mode === 'scroll' &&
-      spine === lastSpine &&
       blocks.length > 0 &&
       viewport.scrollHeight > viewport.clientHeight + 4 &&
       viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 4;
@@ -1119,7 +1126,7 @@ export function BookReader({
           char_offset: codePointLength(lastBlock.text),
           reading_mode: mode,
         },
-        true,
+        spine === lastSpine,
       );
       return;
     }
@@ -1193,8 +1200,13 @@ export function BookReader({
       }
     }
     const next = direction > 0 ? nextSpine : previousSpine;
-    if (next !== undefined) jump({ spine_index: next, block_index: 0, char_offset: 0 });
-    else if (direction > 0 && spine === lastSpine && loadedSpine === spine && blocks.length) {
+    if (
+      direction > 0 &&
+      loadedSpine === spine &&
+      blocks.length &&
+      (mode === 'paginated' ||
+        (viewport && viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 4))
+    ) {
       completedSent.current = true;
       checkpoint.save(
         {
@@ -1203,9 +1215,10 @@ export function BookReader({
           char_offset: codePointLength(blocks.at(-1)!.text),
           reading_mode: mode,
         },
-        true,
+        spine === lastSpine,
       );
     }
+    if (next !== undefined) jump({ spine_index: next, block_index: 0, char_offset: 0 });
   }
 
   function anchorFromRect(rect: DOMRect, minAboveSpace = 58, halfWidth = 148): PopoverAnchor {
@@ -1626,6 +1639,13 @@ export function BookReader({
                           }
                         >
                           <span className="book-chapter-name">{chapter.title}</span>
+                          {!chapter.is_group && chapter.block_count !== 0 && (
+                            <ReadingStatus
+                              visits={readingVisits}
+                              index={chapter.spine_index}
+                              active={chapter.spine_index === spine}
+                            />
+                          )}
                           {chapter.is_group && (
                             <span aria-hidden="true" className="muted">
                               ↳
@@ -2305,7 +2325,7 @@ export interface BookAudioSession {
   ) => void;
   close: () => void;
   discard: () => void;
-  choose: (next: number, play?: boolean) => void;
+  choose: (next: number, play?: boolean, position?: number) => void;
   seekBy: (seconds: number) => void;
   seekToChapterMs: (chapterMs: number) => void;
   togglePlay: () => void;
@@ -2843,7 +2863,8 @@ export function useBookAudioSession({
 
   const advance = async (ended: boolean) => {
     if (nextIndex !== undefined) {
-      choose(nextIndex, ended || playing);
+      if (ended && current) void save(false, current.duration_ms);
+      choose(nextIndex, ended || playing, 0, !ended);
       return;
     }
     if (!current) return;
@@ -3131,9 +3152,11 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
       <div className="book-audio-bar-options">
         {chapters && (
           <AudioChapterDrawer
+            bookId={book.id}
+            positionMs={session.positionMs}
             chapters={chapters}
             currentIndex={session.index}
-            onChoose={(index) => session.choose(index, true)}
+            onChoose={(index, position) => session.choose(index, true, position)}
           />
         )}
         <span className="muted tnum">

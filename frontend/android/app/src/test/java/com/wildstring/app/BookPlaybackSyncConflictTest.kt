@@ -481,6 +481,53 @@ class BookPlaybackSyncConflictTest {
     }
 
     @Test
+    fun offlineChaptersReplayInVisitOrderAndResumeAfterAPartialRetry() = BookFixture().use { fixture ->
+        var version = 1
+        var online = false
+        var interruptReplay = true
+        val writes = mutableListOf<Pair<Int, Int>>()
+        fixture.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "GET") return json("""{"version":$version}""")
+                val value = com.google.gson.Gson().fromJson(request.body.readUtf8(), JsonObject::class.java)
+                val chapter = value["chapter_index"].asInt
+                if (!online || (chapter == 0 && interruptReplay)) {
+                    if (online) interruptReplay = false
+                    return MockResponse().setResponseCode(503)
+                }
+                if (value["base_version"].asInt != version) return MockResponse().setResponseCode(409)
+                if (request.getHeader("X-Wildstring-Handoff") != null) return MockResponse().setResponseCode(400)
+                writes.add(chapter to value["chapter_position_ms"].asInt)
+                value.addProperty("version", ++version)
+                return json(value.toString())
+            }
+        }
+        runBlocking {
+            val sync = BookSync(fixture.repository, "offline", "listening", initialVersion = 1)
+            for ((chapter, ms) in listOf(0 to 200, 2 to 900, 0 to 600)) {
+                try {
+                    sync.save(JsonObject().apply {
+                        addProperty("chapter_index", chapter)
+                        addProperty("chapter_position_ms", ms)
+                    }, "paused")
+                    org.junit.Assert.fail("Expected the unavailable server to reject the write")
+                } catch (cause: retrofit2.HttpException) {
+                    assertEquals(503, cause.code())
+                }
+            }
+            online = true
+            val partial = BookSync(fixture.repository, "offline", "listening").load()
+            assertEquals(600L, partial.position)
+            assertEquals(listOf(2 to 900), writes)
+            online = true
+            val result = BookSync(fixture.repository, "offline", "listening").load()
+            assertEquals(listOf(2 to 900, 0 to 600), writes)
+            assertEquals(0, result.chapter)
+            assertEquals(600L, result.position)
+        }
+    }
+
+    @Test
     fun offlinePendingProgressSurvivesRetryableReplayFailuresAndConflictUntilResolved() = BookFixture().use { fixture ->
         var putMode = "io"
         var serverVersion = 1

@@ -1357,6 +1357,8 @@ def test_audiobook_prepend_track_remaps_progress_bookmarks_and_manual_scan_lock(
         assert progress["chapter_index"] == 1
         assert progress["chapter_position_ms"] == 400
         assert progress["book_position_ms"] == chapters[1]["start_book_ms"] + 400
+        visits = owner.get(f"/api/v1/books/{book_id}/chapter-progress").json()["listening"]
+        assert set(visits) == {"1"} and visits["1"]["position_ms"] == 400
 
         marks = owner.get(f"/api/v1/books/{book_id}/bookmarks").json()["items"]
         assert len(marks) == 1
@@ -3960,3 +3962,114 @@ def test_audiobook_pause_uses_visible_checkpoint(settings, authenticated_client,
         with Database(settings.data_dir).connect(write=True) as db:
             db.execute("UPDATE book_audiobook_chapters SET hidden=1 WHERE book_id=?", (book["id"],))
         assert "long_form" not in client.get("/api/v1/playback/state").json()
+
+
+def test_chapter_progress_is_personal_sparse_and_versioned(
+    settings, authenticated_client, tmp_path
+):
+    import shutil
+
+    root = tmp_path / "books"
+    folder = root / "Chapters"
+    folder.mkdir(parents=True)
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/audio/playback.mp3"
+    for n in range(3):
+        shutil.copyfile(fixture, folder / f"{n + 1:02}.mp3")
+    with authenticated_client(settings) as client:
+        library = create_library(client, "History", source_roots=[str(root)], default_access="all")
+        client.post(
+            f"/api/v1/book-libraries/{library['id']}/scan", headers=HEADERS
+        ).raise_for_status()
+        audio = client.get("/api/v1/books").json()["items"][0]
+        prefix = f"/api/v1/books/{audio['id']}"
+        history = prefix + "/chapter-progress"
+        duration = client.get(prefix + "/audiobook").json()["chapters"][0]["duration_ms"]
+
+        def write(chapter, position, sequence, device="phone", base=0):
+            return client.put(
+                prefix + "/listening-progress",
+                headers=HEADERS,
+                json={
+                    "session_id": "chapter-session-0000-" + device,
+                    "device_id": device,
+                    "base_version": base,
+                    "sequence": sequence,
+                    "chapter_index": chapter,
+                    "chapter_position_ms": position,
+                },
+            )
+
+        assert client.get(history).json() == {"reading": {}, "listening": {}, "incomplete": []}
+        write(0, duration, 1).raise_for_status()
+        write(2, 2500, 2).raise_for_status()
+        write(1, 1000, 1).raise_for_status()
+        assert write(1, 1000, 1, "other").status_code == 409
+        rows = client.get(history).json()["listening"]
+        assert set(rows) == {"0", "2"} and rows["0"]["completed"]
+        assert rows["2"]["position_ms"] == 2500 and not rows["2"]["completed"]
+        reader, _ = listener(client, [])
+        assert reader.get(history).json()["listening"] == {}
+        write(2, 1100, 1, "web", 2).raise_for_status()
+        assert client.get(history).json()["listening"]["2"]["position_ms"] == 1100
+        client.delete(prefix + "/progress?kind=listening", headers=HEADERS).raise_for_status()
+        assert not client.get(history).json()["listening"]
+        upload = client.post(
+            "/api/v1/books/upload",
+            headers=HEADERS,
+            data={"library_id": library["id"]},
+            files={
+                "file": (
+                    "reader.txt",
+                    "第一章\n甲乙丙丁\n第二章\n春夏秋冬\n第三章\n天南海北".encode(),
+                    "text/plain",
+                )
+            },
+        )
+        upload.raise_for_status()
+        book = upload.json()["id"]
+        path = f"/api/v1/books/{book}"
+
+        def read(index, offset, seq):
+            client.put(
+                path + "/reading-progress",
+                headers=HEADERS,
+                json={
+                    "session_id": "chapter-session-ebook",
+                    "device_id": "phone",
+                    "base_version": 0,
+                    "sequence": seq,
+                    "spine_index": index,
+                    "block_index": 1,
+                    "char_offset": offset,
+                },
+            ).raise_for_status()
+
+        read(0, 4, 1)
+        read(2, 2, 2)
+        reading = client.get(path + "/chapter-progress").json()["reading"]
+        assert set(reading) == {"0", "2"} and reading["0"]["completed"]
+        assert reading["2"]["char_offset"] == 2 and 0 < reading["2"]["fraction"] < 1
+        assert not reading["2"]["completed"]
+        read(0, 1, 3)
+        assert client.get(path + "/chapter-progress").json()["reading"]["0"]["completed"]
+        client.delete(path + "/progress", headers=HEADERS).raise_for_status()
+        client.post(path + "/progress/complete", headers=HEADERS).raise_for_status()
+        assert not client.get(path + "/chapter-progress").json()["reading"]
+        write(2, 1200, 1, "legacy").raise_for_status()
+    db = Database(settings.data_dir)
+    with db.connect(write=True) as connection:
+        connection.executescript(
+            "DROP TABLE book_listening_history; DROP TABLE book_reading_history; PRAGMA user_version=78;"
+        )
+    db.initialize()
+    with authenticated_client(settings) as client:
+        migrated = client.get(history).json()
+        assert migrated["incomplete"] == ["listening"]
+        rows = migrated["listening"]
+        assert set(rows) == {"2"} and rows["2"]["position_ms"] == 1200
+        manual = client.get(path + "/chapter-progress").json()
+        assert not manual["reading"] and manual["incomplete"] == ["reading"]
+        write(0, 500, 2, "legacy", 1).raise_for_status()
+        assert client.get(history).json()["incomplete"] == ["listening"]
+        client.delete(prefix + "/progress", headers=HEADERS).raise_for_status()
+        assert not client.get(history).json()["incomplete"]

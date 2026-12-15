@@ -3044,11 +3044,13 @@ function BookPlayerBarContent({
           <span>{t('playerPage.playbackRate')}</span>
           <BookPlaybackRate session={session} />
         </label>
-        {session.chapters && (
+        {session.book && session.chapters && (
           <AudioChapterDrawer
+            bookId={session.book.id}
+            positionMs={session.positionMs}
             chapters={session.chapters}
             currentIndex={session.index}
-            onChoose={(index) => session.choose(index, true)}
+            onChoose={(index, position) => session.choose(index, true, position)}
           />
         )}
         <BookMobileControls session={session} />

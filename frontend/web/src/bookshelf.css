@@ -589,6 +589,32 @@
 .book-detail-chapter-row.is-active .book-detail-chapter-num {
   color: var(--accent-text);
 }
+.book-chapter-main {
+  min-inline-size: 0;
+  flex: 1;
+  display: grid;
+  gap: 0.4rem;
+}
+.book-chapter-track {
+  height: 0.25rem;
+  border-radius: 1rem;
+  background: var(--border);
+}
+.book-chapter-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.book-chapter-status {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+[aria-current='true'] > .book-chapter-status {
+  color: var(--accent-text);
+}
 .book-detail-chapter-title {
   flex: 1 1 auto;
   min-inline-size: 0;

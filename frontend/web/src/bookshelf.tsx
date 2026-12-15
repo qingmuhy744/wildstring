@@ -10,7 +10,7 @@ import {
   type BatchMetadata,
   type BatchResult,
 } from './book-batch-dialog';
-import { AudioChapterList } from './book-chapter-list';
+import { AudioChapterList, ReadingStatus, useChapterVisits } from './book-chapter-list';
 import { BookChaptersEditor } from './book-chapters-editor';
 import {
   BookCurationBatchDialog,
@@ -1290,6 +1290,7 @@ export function Bookshelf({
         if (selected?.id === book.id) changeBook(null);
       } else if (selected?.id === book.id) {
         if (action === 'rescan') setRescanRevision((value) => value + 1);
+        window.dispatchEvent(new CustomEvent('book-chapter-saved', { detail: prefix }));
         refreshDetail(book.id);
       }
     });
@@ -1522,6 +1523,14 @@ export function Bookshelf({
         )
       : undefined;
 
+  const showAudioChapters = Boolean(
+    selected?.has_audiobook && (!selected.has_ebook || chapterTab === 'audio'),
+  );
+  const readingVisits = useChapterVisits(
+    reading || showAudioChapters ? undefined : selected?.id,
+    'reading',
+  );
+
   if (selected && reading) {
     return (
       <dialog
@@ -1748,9 +1757,6 @@ export function Bookshelf({
   });
 
   const ebookToc = ebookChapters && ebookContents(ebookChapters);
-  const showAudioChapters = Boolean(
-    selected?.has_audiobook && (!selected.has_ebook || chapterTab === 'audio'),
-  );
   const displayedAudioChapters =
     selected && audioSession.book?.id === selected.id && audioSession.chapters
       ? audioSession.chapters
@@ -2500,9 +2506,15 @@ export function Bookshelf({
                   <AudioChapterList
                     key={selected.id}
                     chapters={displayedAudioChapters}
-                    currentIndex={listeningProgress?.chapter_index}
+                    bookId={selected.id}
+                    positionMs={listeningProgress?.chapter_position_ms}
+                    currentIndex={
+                      listeningProgress?.completed ? undefined : listeningProgress?.chapter_index
+                    }
                     playing={isSelectedPlaying}
-                    onChoose={(index) => audioSession.open(selected, true, index)}
+                    onChoose={(index, position) =>
+                      audioSession.open(selected, true, index, position ? { position } : undefined)
+                    }
                   />
                 )
               ) : ebookChapters === null ? (
@@ -2515,25 +2527,44 @@ export function Bookshelf({
                 </p>
               ) : (
                 <ol className="book-detail-chapter-list">
-                  {ebookToc?.map((chapter) => (
-                    <li key={chapter.spine_index} className="book-detail-chapter-row">
-                      <button
-                        type="button"
-                        className="book-detail-chapter-play"
-                        data-level={chapter.level}
-                        onClick={() =>
-                          enterReading(selected, chapter.target_spine_index ?? chapter.spine_index)
-                        }
+                  {ebookToc?.map((chapter) => {
+                    const active =
+                      !readingProgress?.completed &&
+                      readingProgress?.spine_index === chapter.spine_index;
+                    return (
+                      <li
+                        key={chapter.spine_index}
+                        className={`book-detail-chapter-row ${active ? 'is-active' : ''}`}
                       >
-                        <span className="book-detail-chapter-title">{chapter.title}</span>
-                        {chapter.is_group && (
-                          <span aria-hidden="true" className="muted">
-                            ↳
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  ))}
+                        <button
+                          type="button"
+                          className="book-detail-chapter-play"
+                          data-level={chapter.level}
+                          aria-current={active || undefined}
+                          onClick={() =>
+                            enterReading(
+                              selected,
+                              active ? null : (chapter.target_spine_index ?? chapter.spine_index),
+                            )
+                          }
+                        >
+                          <span className="book-detail-chapter-title">{chapter.title}</span>
+                          {!chapter.is_group && chapter.block_count !== 0 && (
+                            <ReadingStatus
+                              visits={readingVisits}
+                              index={chapter.spine_index}
+                              active={active}
+                            />
+                          )}
+                          {chapter.is_group && (
+                            <span aria-hidden="true" className="muted">
+                              ↳
+                            </span>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </section>

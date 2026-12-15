@@ -133,6 +133,9 @@ class BookshelfRealBackendTest {
             compose.onAllNodesWithText("Chapter 1 — A Window").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Chapter 1 — A Window").assertIsDisplayed()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("Chapter 1 — A Window") and hasText(uiString(R.string.chapter_opened))).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Chapter 2 — The Door").assertIsDisplayed()
         capture("book-detail-light.png")
         compose.runOnIdle { vm.settings.appearance("dark") }
@@ -572,6 +575,9 @@ class BookshelfRealBackendTest {
             val listContents = hasAnyAncestor(playerList)
             if (compose.onAllNodes(playerList).fetchSemanticsNodes().isEmpty()) {
                 compose.onNodeWithTag("book-player-chapters-open").performScrollTo().performClick()
+            }
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(listContents and hasText(uiString(R.string.chapter_unheard))).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNode(listContents and hasText(uiString(R.string.books_locate_chapter))).performClick()
             capture("book-grouped-player-light.png")

@@ -376,6 +376,54 @@ def router(database, auth, settings=None):
                     ON CONFLICT(user_id,book_id) DO UPDATE SET {assignments}""",  # nosec B608
                 (user["id"], book_id, *fields.values()),
             )
+            # A seek or replay updates the last point, preserving previously reached ends.
+            if isinstance(body, Reading):
+                length = chapter["char_count"]
+                fraction = in_chapter / length if length else 0.0
+                finished = (body.completed and at_end) or (
+                    length > 0
+                    and body.block_index + 1 == chapter["block_count"]
+                    and exact is not None
+                    and exact >= length
+                )
+                db.execute(
+                    """INSERT INTO book_reading_history
+                        (user_id,book_id,spine_index,cache_key,block_index,char_offset,fraction,completed)
+                        VALUES (?,?,?,?,?,?,?,?)
+                        ON CONFLICT(user_id,book_id,spine_index) DO UPDATE SET
+                        block_index=excluded.block_index,char_offset=excluded.char_offset,
+                        fraction=excluded.fraction,cache_key=excluded.cache_key,
+                        completed=excluded.completed OR
+                           (cache_key=excluded.cache_key AND completed)""",
+                    (
+                        user["id"],
+                        book_id,
+                        body.spine_index,
+                        info["cache_key"] or "",
+                        body.block_index,
+                        body.char_offset,
+                        fraction,
+                        finished,
+                    ),
+                )
+            else:
+                db.execute(
+                    """INSERT INTO book_listening_history
+                        (user_id,book_id,sha256,relative_name,start_file_ms,end_file_ms,position_ms,completed)
+                        SELECT ?,book_id,sha256,relative_name,?,?,?,?
+                        FROM book_audiobook_files WHERE book_id=? AND file_index=?
+                        ON CONFLICT DO UPDATE SET position_ms=excluded.position_ms,
+                        completed=completed OR excluded.completed""",
+                    (
+                        user["id"],
+                        chapter["start_file_ms"],
+                        chapter["end_file_ms"],
+                        offset,
+                        offset == chapter["duration_ms"] and offset > 0,
+                        book_id,
+                        chapter["file_index"],
+                    ),
+                )
             if handoff and not completed:
                 record_pause(db, user["id"], "audiobook", book_id, body, fields["version"], handoff)
             return {"book_id": book_id, **fields}
@@ -397,6 +445,55 @@ def router(database, auth, settings=None):
             book_record(db, book_id, user)
             mark_book_complete(db, book_id, user["id"], cache_root)
         return Response(status_code=204)
+
+    @router.get("/books/{book_id}/chapter-progress")
+    def chapter_progress(book_id: str, user: read):
+        with database.connect(scoped=False) as db:
+            book_record(db, book_id, user)
+            args = (user["id"], book_id)
+            reading = db.execute(
+                """SELECT h.spine_index AS idx,h.block_index,h.char_offset,h.fraction,h.completed,h.legacy
+                   FROM book_reading_history h JOIN book_ebooks e USING(book_id)
+                   JOIN book_ebook_chapters c USING(book_id,spine_index)
+                   WHERE h.user_id=? AND h.book_id=? AND h.cache_key=COALESCE(e.cache_key,'')""",
+                args,
+            ).fetchall()
+            # Chapter indexes change on reorder. Match the file and its exact interval.
+            listening = db.execute(
+                """SELECT c.chapter_index AS idx,h.position_ms,h.completed,h.legacy
+                   FROM book_audiobook_chapters c JOIN book_audiobook_files f USING(book_id,file_index)
+                   JOIN book_listening_history h ON h.book_id=c.book_id AND h.sha256=f.sha256
+                     AND h.relative_name=f.relative_name AND h.start_file_ms=c.start_file_ms
+                     AND h.end_file_ms=c.end_file_ms
+                   WHERE h.user_id=? AND c.book_id=?""",
+                args,
+            ).fetchall()
+
+            # An old manual completion or a replaced carrier can leave a checkpoint
+            # without a single matching visit. Its other chapters are unknown too.
+            checkpoints = db.execute(
+                """SELECT 'reading' FROM book_reading_progress WHERE user_id=? AND book_id=?
+                   UNION ALL
+                   SELECT 'listening' FROM book_listening_progress WHERE user_id=? AND book_id=?""",
+                args + args,
+            ).fetchall()
+
+        result = {}
+        incomplete = []
+        for kind, rows in (("reading", reading), ("listening", listening)):
+            if any(row["legacy"] for row in rows) or (
+                not rows and any(row[0] == kind for row in checkpoints)
+            ):
+                incomplete.append(kind)
+            result[kind] = {
+                row["idx"]: {
+                    k: bool(row[k]) if k == "completed" else row[k]
+                    for k in row.keys()
+                    if k not in ("idx", "legacy")
+                }
+                for row in rows
+            }
+        return {**result, "incomplete": incomplete}
 
     @router.get("/books/{book_id}/reading-progress")
     def reading_progress(book_id: str, user: read):

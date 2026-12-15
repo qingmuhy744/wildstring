@@ -221,9 +221,7 @@ internal fun BookAudioPlayerScreen(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(Modifier.fillMaxSize().padding(16.dp)) {
-                        BookPlayerChapters(bookState, Modifier.fillMaxSize()) { index ->
-                            vm.bookPlayback.selectChapter(index, true)
-                        }
+                        BookPlayerChapters(vm, bookState, Modifier.fillMaxSize()) {}
                     }
                 }
             }
@@ -241,8 +239,7 @@ internal fun BookAudioPlayerScreen(
                     .heightIn(max = 520.dp)
                     .padding(horizontal = 16.dp),
             ) {
-                BookPlayerChapters(bookState, Modifier.fillMaxWidth().weight(1f, fill = false)) { index ->
-                    vm.bookPlayback.selectChapter(index, true)
+                BookPlayerChapters(vm, bookState, Modifier.fillMaxWidth().weight(1f, fill = false)) {
                     onChaptersSheetChange(false)
                 }
                 Spacer(Modifier.height(16.dp))
@@ -576,7 +573,7 @@ internal fun BookPlayerActions(
                             trailingIcon = if (kotlin.math.abs(bookState.speed - rate) < 0.01f) {
                                 { Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary) }
                             } else null,
-                            onClick = {
+                            onClick = tactile(TactileKind.Select) {
                                 speedMenuOpen = false
                                 onSpeed(rate)
                             },
@@ -585,7 +582,9 @@ internal fun BookPlayerActions(
                 }
             }
             OutlinedButton(
-                onClick = tactile { onSeriesAutoplay(!bookState.seriesAutoplay) },
+                onClick = tactile(if (bookState.seriesAutoplay) TactileKind.ToggleOff else TactileKind.ToggleOn) {
+                    onSeriesAutoplay(!bookState.seriesAutoplay)
+                },
                 shape = RoundedCornerShape(999.dp),
                 contentPadding = padding,
                 colors = if (bookState.seriesAutoplay) {
@@ -646,7 +645,9 @@ internal fun BookAudioRemaining(remainingMs: Long) {
 }
 
 @Composable
-private fun BookPlayerChapters(bookState: BookPlaybackState, modifier: Modifier, onSelect: (Int) -> Unit) {
+private fun BookPlayerChapters(vm: MusicViewModel, bookState: BookPlaybackState, modifier: Modifier, onSelected: () -> Unit) {
+    val visits = rememberChapterVisits(vm, bookState.book?.id ?: return, audio = true)
+    val position = vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
     Row(
         Modifier.fillMaxWidth().padding(bottom = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -669,7 +670,14 @@ private fun BookPlayerChapters(bookState: BookPlaybackState, modifier: Modifier,
         activeIndex = bookState.index,
         playing = bookState.playing,
         modifier = modifier.testTag("book-player-chapter-list"),
-        onSelect = onSelect,
+        visits = visits,
+        positionMs = { position.value },
+        onSelect = { index ->
+            val resume = if (index == bookState.index) position.value
+                else visits?.entries?.get(index)?.takeUnless { it.completed }?.positionMs ?: 0L
+            vm.bookPlayback.selectChapter(index, true, resume)
+            onSelected()
+        },
     )
 }
 
@@ -679,6 +687,8 @@ internal fun BookPlayerChapterList(
     activeIndex: Int,
     playing: Boolean,
     modifier: Modifier = Modifier,
+    visits: ChapterVisits? = null,
+    positionMs: () -> Long = { 0L },
     onEdit: ((BookAudioChapter) -> Unit)? = null,
     onSelect: (Int) -> Unit,
 ) {
@@ -768,7 +778,7 @@ internal fun BookPlayerChapterList(
                         enabled = activeIndex >= 0,
                         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
-                        onClick = {
+                        onClick = tactile(TactileKind.Select) {
                             focus.clearFocus()
                             query = ""
                             section = null
@@ -781,7 +791,7 @@ internal fun BookPlayerChapterList(
                     TextButton(
                         contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
                         modifier = Modifier.heightIn(min = 48.dp),
-                        onClick = {
+                        onClick = tactile(if (showHidden) TactileKind.ToggleOff else TactileKind.ToggleOn) {
                             showHidden = !showHidden
                             locate = 0
                         },
@@ -810,10 +820,10 @@ internal fun BookPlayerChapterList(
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (current) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
                         .semantics { selected = current }
-                        .clickable {
+                        .clickable(onClick = tactile(TactileKind.Select) {
                             focus.clearFocus()
                             onSelect(chapter.index)
-                        }
+                        })
                         .padding(start = 12.dp, end = if (onEdit == null) 12.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -836,19 +846,42 @@ internal fun BookPlayerChapterList(
                             )
                         }
                     }
-                    Text(
-                        chapter.title,
-                        Modifier.weight(1f).padding(vertical = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        formatTime(chapter.resolvedDurationMs),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    val visit = visits?.entries?.get(chapter.index)
+                    val duration = chapter.resolvedDurationMs
+                    val position = if (current) positionMs() else visit?.positionMs ?: 0L
+                    val partial = position > 0L && position < duration && (current || visit?.completed != true)
+                    val label = when {
+                        partial -> stringResource(R.string.chapter_listened, formatTime(position), formatTime(duration))
+                        visit?.completed == true || (duration > 0 && position >= duration) -> stringResource(R.string.chapter_finished_listening)
+                        current || visit != null -> stringResource(R.string.chapter_opened)
+                        visits == null -> null
+                        visits.incompleteHistory -> stringResource(R.string.chapter_unknown)
+                        else -> stringResource(R.string.chapter_unheard)
+                    }
+                    val secondary = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            chapter.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (label != null) {
+                            Text(label, style = secondary, color = if (current) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (partial) {
+                            LinearProgressIndicator(
+                                progress = { position.toFloat() / duration },
+                                modifier = Modifier.fillMaxWidth(),
+                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+                                drawStopIndicator = {},
+                            )
+                        }
+                    }
+                    if (!partial) {
+                        Text(formatTime(duration), style = secondary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (onEdit != null) {
                         var expanded by remember { mutableStateOf(false) }
                         Box {
