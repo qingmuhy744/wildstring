@@ -12,7 +12,7 @@
 
 | 优先级 | 复核位置 | 观察与建议 |
 | --- | --- | --- |
-| P0 | Android [音乐](../../frontend/android/app/src/main/java/com/wildstring/app/ui/WildStringApp.kt)、[播客](../../frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastPlayerScreen.kt)、[有声书](../../frontend/android/app/src/main/java/com/wildstring/app/ui/BookAudioPlayerScreen.kt) | 音乐用通用错误行，播客有带重试的色块，有声书的投放错误跟在设备名下。三者都应给出同一位置的恢复动作。保留播放主键，失败时说明再按播放会发生什么。 |
+| P0 | Android [音乐](../../frontend/android/app/src/main/java/com/wildstring/app/ui/WildStringApp.kt)、[播客](../../frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastPlayerScreen.kt)、[有声书](../../frontend/android/app/src/main/java/com/wildstring/app/ui/BookAudioPlayerScreen.kt) | 音乐用通用错误行，播客有带重试的色块，直连有声书的定位和恢复失败已改为弹出短提示，可直接重试。三者都应提供易找到的恢复动作。保留播放主键，失败时说明再按播放会发生什么。 |
 | P0 | Android [投放面板](../../frontend/android/app/src/main/java/com/wildstring/app/ui/CastOutputSheet.kt)、Web [播放器](../../frontend/web/src/player.tsx)和[投放面板](../../frontend/web/src/cast-output.tsx) | 已有切回本机入口。音箱仍在线且断点可信时，优先重试断点，切回本机为备选。只有错误所属的活动输出可以响应。面板与播放器共用一次错误状态，打开面板时不要重复播报。 |
 | P0 | Android [直连命令](../../frontend/android/app/src/main/java/com/wildstring/app/cast/CastCoordinator.kt) | 已处理有声书定位失败。其他直连异常仍可能展示原始异常消息。区分设备已离线、音箱拒绝定位、读取超时及连接异常。把协议码放入诊断，普通提示不显示 URL、设备标识或凭据。 |
 | P1 | Android [歌单操作](../../frontend/android/app/src/main/java/com/wildstring/app/ui/WildStringApp.kt) | 创建并添加时先关闭输入，失败后通用对话框只有关闭动作。保留名称和已选曲目。明确未提交时可重试，提交结果不明时先刷新确认，防止重复创建。 |
@@ -26,7 +26,7 @@
 
 | 发生了什么 | 反馈与操作 |
 | --- | --- |
-| 音箱未能恢复有声书，当前仍在播放器 | 在设备与进度条附近持续显示「音箱没能继续播放，进度保留在 7:12。」主操作「重试」，次操作「切回手机」。时间取真实的章内断点。成功后清除。 |
+| 音箱未能恢复有声书，当前仍在播放器 | 在播放器顶部弹出「音箱续播失败，进度已保留」，提供「重试」。提示自动收起，不挤动控制区。也可从投放面板切回手机。成功后清除。 |
 | 同一失败发生在迷你播放器或其他页面 | 在当前可见位置提示一次，允许「查看」。播放器保留待解决状态。已经在前台看见错误的用户不重复收到短提示。 |
 | 自动恢复成功、用户取消、旧请求被新请求替代 | 无需弹错。持续重连时显示进行中，最终失败再提示。 |
 | 输入无效、内容加载失败或权限不足 | 错误贴近输入项或受影响区域。保留已有内容。权限不足给授权路径，不提供无效重试。 |

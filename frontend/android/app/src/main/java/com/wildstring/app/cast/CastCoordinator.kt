@@ -242,6 +242,13 @@ data class CastUiState(
     internal val bookTrack: Track?
         get() = activeQueue?.let { it.tracks.getOrNull(it.index) }?.takeIf { it.bookClip != null }
 
+    internal val bookPlaybackNotice: String?
+        get() = when (activeState?.error) {
+            DirectDlnaController.BOOK_RESUME_STALLED, DirectDlnaController.BOOK_SEEK_FAILED ->
+                error.takeIf { errorCode == "dlna_failed" && activeTarget is ActiveCastTarget.LocalDlna }
+            else -> null
+        }
+
     internal val remoteTrackId: String?
         get() = activeState?.trackId?.takeIf { isCasting && !queueCleared && !it.startsWith("book_ch_") }
 
