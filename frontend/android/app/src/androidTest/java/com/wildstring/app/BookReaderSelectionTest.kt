@@ -99,6 +99,7 @@ class BookReaderSelectionTest {
                     compose.runOnIdle { vm.settings.appearance(theme) }
                     compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$theme").fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(uiString(R.string.books_continue_reading_action)).assertIsDisplayed()
+                    compose.onAllNodesWithText(uiString(R.string.chapter_unread)).assertCountEquals(0)
                     compose.waitForIdle()
                     InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
                     auditShot("book-actions-$theme")
@@ -328,6 +329,9 @@ class BookReaderSelectionTest {
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
                 path.endsWith("/books") -> json("""{"items":[$paired,$book,$series,$audio],"total":4}""")
                 path.endsWith("/books/river") -> json(book)
+                // A generic success response from a server without chapter history must leave the reader usable.
+                path.endsWith("/chapter-progress") -> if (withProgress) json("""{"items":[]}""")
+                    else json("""{"reading":{},"listening":{},"incomplete":[]}""")
                 path.endsWith("/book-libraries") -> json("""{"items":[{"id":"fiction","name":"文集","storage_mode":"copy"}]}""")
                 path.endsWith("/ebook/manifest") && firstContents.getAndSet(false) -> json("{}").setResponseCode(503)
                 path.endsWith("/annotations") && request.method == "POST" -> {

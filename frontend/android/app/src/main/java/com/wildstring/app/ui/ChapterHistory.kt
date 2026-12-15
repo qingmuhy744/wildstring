@@ -41,9 +41,9 @@ internal fun rememberChapterVisits(vm: MusicViewModel, id: String, audio: Boolea
         }
     }
     return remember(history, audio) {
-        history?.let {
-            if (audio) ChapterVisits(it.listening, "listening" in it.incomplete)
-            else ChapterVisits(it.reading, "reading" in it.incomplete)
-        }
+        val response = history ?: return@remember null
+        val incomplete = response.incomplete ?: return@remember null
+        val entries = if (audio) response.listening else response.reading
+        entries?.let { ChapterVisits(it, (if (audio) "listening" else "reading") in incomplete) }
     }
 }
