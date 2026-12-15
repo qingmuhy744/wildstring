@@ -254,10 +254,14 @@ class CastUiTest {
                         vm.bookPlayback.selectOutput(ActiveCastTarget.LocalDlna(device))
                     }
                     compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "paused" && !vm.cast.state.value.busy }
+                    val feedback = hasAnyAncestor(hasTestTag("mutation-feedback"))
+                    val playButton = compose.onNodeWithTag("book-audio-play-toggle")
+                    val originalBounds = playButton.fetchSemanticsNode().boundsInRoot
                     rejectSeek.set(true)
-                    compose.onNodeWithTag("book-audio-play-toggle").performClick()
+                    playButton.performClick()
                     compose.waitUntil(10_000) { vm.cast.state.value.activeState?.error == "dlna_book_seek_failed" && !vm.cast.state.value.busy }
-                    compose.onNodeWithText(uiString(R.string.cast_book_seek_failed)).assertIsDisplayed()
+                    compose.onNode(hasText(uiString(R.string.cast_book_seek_failed)) and feedback).assertIsDisplayed()
+                    assertTrue(playButton.fetchSemanticsNode().boundsInRoot == originalBounds)
                     assertFalse(vm.bookPlayback.state.value.playing)
                     val retry = compose.onNodeWithTag("book-audio-play-toggle").fetchSemanticsNode()
                     assertTrue("Retry must be fully visible", retry.boundsInRoot.height >= retry.size.height - 1f)
@@ -268,7 +272,7 @@ class CastUiTest {
                         captureScreenshot("book-direct-retry-$theme.png")
                     }
                     rejectSeek.set(false)
-                    compose.onNodeWithTag("book-audio-play-toggle").performClick()
+                    compose.onNode(hasText(uiString(R.string.retry)) and feedback).performClick()
                     compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
                     assertTrue(targets.last() == "0:00:04")
                     assertTrue(vm.bookPlayback.positionMs.value == 4_000L && vm.cast.state.value.error == null)
@@ -281,13 +285,19 @@ class CastUiTest {
                     compose.waitUntil(5_000) { vm.cast.state.value.busy && playCount.get() > before }
                     compose.onNodeWithTag("book-audio-play-toggle").assertIsNotEnabled()
                     compose.waitUntil(12_000) { !vm.cast.state.value.busy && playCount.get() == before + 2 }
-                    compose.onNodeWithText(uiString(R.string.cast_book_resume_stalled)).assertIsDisplayed()
+                    val stalled = uiString(R.string.cast_book_resume_stalled)
+                    compose.onNode(hasText(stalled) and feedback).assertIsDisplayed()
+                    assertTrue(playButton.fetchSemanticsNode().boundsInRoot == originalBounds)
                     assertTrue(vm.bookPlayback.positionMs.value == 4_000L && !vm.bookPlayback.state.value.playing)
                     for (theme in listOf("light", "dark")) {
                         compose.runOnIdle { vm.settings.appearance(theme) }
                         compose.waitForIdle()
                         captureScreenshot("book-resume-stalled-$theme.png")
                     }
+
+                    compose.waitUntil(10_000) { compose.onAllNodesWithText(stalled).fetchSemanticsNodes().isEmpty() }
+                    assertTrue(playButton.fetchSemanticsNode().boundsInRoot == originalBounds)
+                    captureScreenshot("book-resume-dismissed.png")
 
                     // One tap should suffice even when only the second Play advances the clock.
                     val toggle = compose.onNodeWithTag("book-audio-play-toggle")
