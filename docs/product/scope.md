@@ -1,10 +1,10 @@
 # 产品范围
 
-更新日期：2026-12-14。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
+更新日期：2026-12-15。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）；当前预发布 v0.9.0-alpha.25 使用服务端 SQLite schema 76、Android Room v3（[发布说明](../releases/v0.9.0-alpha.25.md)）。本版承接 [0.9.0-alpha.24](../releases/v0.9.0-alpha.24.md) 且保持数据库 schema 不变：在 stdio 与 Streamable HTTP `/mcp` 边界透明解码顶层 `object`/`array` 参数的单层 JSON 编码字符串（≤128 KiB，不改公开 `inputSchema`）并在发生 `bool`/`null` 包装损坏时给出提示，将单曲 `lyrics` 草案纳入 MCP 7 天可逆白名单以对齐自动应用授权（批量 `lyrics_batch` 继续固定人工确认与站内撤销），同步修复 Web 助手步骤折叠浅色描边、打开队列自动收起通知与 `Cmd/Ctrl + K` 按键物理码兜底，以及 Android `书目整理` 权限文案和书架筛选胶囊统一为 `BookChoicePill` 尺寸；此前 0.9.0-alpha.24 承接 [0.9.0-alpha.23](../releases/v0.9.0-alpha.23.md) 且无后端或数据库变更（与 0.9.0-alpha.23 服务端完全兼容），聚焦 Web 与 Android 全站 UI/UX 规范审计与可读性修复（Web 暖碳全屏回退、播客浅深对比度、统一焦点环与经典滚动条播放栏对齐、队列抽屉与 Toast 避让、投屏焦点与三态及单 Tab 命令搜索；Android 48dp 次级触控区、暖棕磁带墨色与中性氛围底色、已听完剧集与「封面｜文章」≥4.5:1 对比度、播客文章 3dp 高亮与行边界裁切、投屏键盘避让与固定音量底栏、队列重排序号及平板暗色截图时序修复），并同步对齐 `DESIGN.md` 品牌名与尺寸规范；此前 0.9.0-alpha.23 承接 [0.9.0-alpha.22](../releases/v0.9.0-alpha.22.md)，修复 Android 直连与 Rust `cast-dlna` 在暂停后跌回 `STOPPED` 或零位置汇报场景下的断点丢失与慢设备就绪重寻址，补齐后端、Rust Cast Bridge（DLNA／AirPlay 2）、Android 与 Web 全栈有声书投放及单文件多章 M4B 边界控制，并全仓清理投放常驻原速提示与冗余引导文案、改为置淡控件与按需轻提示；此前 0.9.0-alpha.22 包含 Web 与 Android 播客播放来源区分、全屏输出切换与文章时间码段落跟随高亮／返跳，以及书架双载体进度展示与双入口、跨载体章节对齐置信提示与返跳、阅读器锚点返跳、Web 同名配对消歧与 Android Pad 侧栏固定和 Phone 选区边距润色；此前 0.9.0-alpha.21 交付 Web 与 Android AI 助手内联可试听歌单草案卡片、可移除内容上下文与显式选批注边界、Web 任务作用域连续草案审阅、通知中心分组成员展开与本组作用域撤销、Android 复杂草案网页接续入口，以及收敛入 `CatalogToolbar` 的专辑／歌单「问 AI 助手」图标修复紧凑专辑页行数回归；0.9.0-alpha.19 交付桌面全局命令搜索、快捷键体系、Android 音乐页直达搜索入口、Web 播放队列拖拽、普通歌单完整分页顺序编辑及 Android 歌词视口事件驱动调度与逐字重组隔离修复；0.9.0-alpha.17 已完成 Web 手机端策略收口（仅登录与 MCP OAuth 2.1）、Playwright 夹具统一、全仓冗余精简及 12 项体验阻塞修复。该系列已纳入音乐投放与富元数据第一阶段、独立专辑简介与便携侧车、电台书架、便携存储与侧车、MCP OAuth 2.1 与增强工具集、Google Drive 原生远端存储及 Gemini 原生协议，并补齐导入治理、章节与书目批量管理、AI 书目草案、书库修复、全站编辑冲突恢复、Android 更新频道与未登录更新、零默认音乐库、流式助手、书架系列折叠／连播与批量 AI 整理、书库级系列规则与规则草案、草案通知结算、原子化草案撤销与一键撤回、增量歌单与批量歌词／同专辑封面整理、SQLite 只读连接池与纯 SQL 浏览／封面早 `304`／小 Range 性能优化及手动 `k6` 性能基准套件，以及全端自动构建号与构建追溯。代码的 schema 版本以 `SCHEMA_VERSION` 为准，正式与预发布状态以 GitHub Releases 为准。schema 53 起曲库拼音排序键写在曲目和人物上，浏览不再在查询里逐行计算。**0.8.12 及更早的客户端与 0.8.13 及更新的服务器不兼容**（`/podcasts/inbox` 已在 0.8.13 移除），须使用 0.8.13 或更新的客户端。schema 52 起每个用户只有一份有序待播列表：原稍后听按加入时间接到队尾后删除，新集动作是 `ignore` / `queue_last` / `queue_next`，从节目点播放顺着节目，从待播点播放顺着列表。见[播客待播列表](../../contracts/podcast-queue.md)。
+- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.0-alpha.26 使用服务端 SQLite schema 77、Android Room v3（[发布说明](../releases/v0.9.0-alpha.26.md)）。Web 支持比较与恢复曲目资料、歌词、专辑简介和封面，所有者可预览并执行[历史清理](../../contracts/history-retention.md)。播客单集音频统一由服务端返回。Android 改进有声书章节操作与双语歌词排版。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
@@ -26,7 +26,7 @@
 
 ## 电台书架与存储扩展
 
-[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.25](../releases/v0.9.0-alpha.25.md) 发布说明。
+[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.26](../releases/v0.9.0-alpha.26.md) 发布说明。
 
 ## 首版范围与验收
 
