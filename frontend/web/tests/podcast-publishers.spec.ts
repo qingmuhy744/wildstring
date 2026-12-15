@@ -68,6 +68,7 @@ test('手动确认、聚合本服节目、修正与解除归属，保留来源�
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', { name, exact: true }).click();
   await expect(page.locator('.podcast-card')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: `出品方：${name}`, exact: true })).toHaveCount(0);
   await expect(page.locator('.podcast-card').filter({ hasText: '未确认归属节目测试' })).toHaveCount(
     0,
   );
