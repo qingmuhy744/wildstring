@@ -648,12 +648,12 @@ class BookshelfRealBackendTest {
                 val openRead = hasText(uiString(R.string.books_continue_reading_action)) or hasText(uiString(R.string.books_read))
                 compose.waitUntil(10_000) { compose.onAllNodes(openRead).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNode(openRead).performClick()
-                compose.waitUntil(15_000) {
-                    compose.onAllNodesWithTag("book-reader-audio-toggle").fetchSemanticsNodes().isNotEmpty()
-                }
-                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                val tools = hasContentDescription(uiString(R.string.books_tools)) and isEnabled()
+                compose.waitUntil(15_000) { compose.onAllNodes(tools).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("book-reader-audio-toggle").assertIsDisplayed()
+                compose.onNode(tools).performClick()
                 setDarkPaper(false)
-                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                compose.onNode(tools).performClick()
                 val stage = compose.onNodeWithTag("book-reader-stage").getBoundsInRoot()
                 compose.onNodeWithTag("book-reader-audio-toggle").performClick()
                 compose.waitUntil(12_000) {
