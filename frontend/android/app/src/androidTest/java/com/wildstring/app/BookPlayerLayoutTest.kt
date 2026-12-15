@@ -8,6 +8,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -44,6 +46,95 @@ class BookPlayerLayoutTest {
         controls.zipWithNext { left, right ->
             assertTrue("Overlapping or reversed controls: $controls", left.right <= right.left + 1f)
             assertEquals(left.center.y, right.center.y, 1f)
+        }
+    }
+
+    @Test fun bookCoverPullFollowsTheFingerAndReturnsToMini() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        PodcastCastFixture().use { fixture ->
+            try {
+                val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && compose.runOnIdle { vm.controller != null } }
+                compose.runOnIdle {
+                    vm.settings.appearance("light")
+                    vm.settings.interfaceAnimations(true)
+                    vm.bookPlayback.open(BookSummary("cast_book", "山野录音手记", null, listOf("林晓"), "fixture-books", false, true), autoplay = false)
+                }
+                compose.waitUntil(10_000) { vm.bookPlayback.positionMs.value == 2_000L }
+                val mini = compose.onNodeWithTag("book-mini-player-open")
+                val cover = compose.onNodeWithTag("book-player-cover")
+                mini.performClick()
+                compose.waitForIdle()
+                val clock = compose.mainClock
+                val bounds = cover.fetchSemanticsNode().boundsInRoot
+                val play = compose.onNodeWithTag("book-audio-play-toggle").fetchSemanticsNode().boundsInRoot
+                val smallPull = with(compose.density) { 38.dp.toPx() }
+                // The overlay moves at draw time, so layout bounds alone miss the drag.
+                fun edges(): Pair<Float, Float> {
+                    val frame = compose.onRoot().captureToImage().asAndroidBitmap()
+                    fun edge(rect: Rect, x: Int, sampleY: Int): Float {
+                        val color = frame.getPixel(x, sampleY)
+                        return (rect.top.toInt() - 1..sampleY).first { frame.getPixel(x, it) == color }.toFloat()
+                    }
+                    val coverTop = edge(bounds, bounds.center.x.toInt(), (bounds.top + bounds.height * 0.35f).toInt())
+                    val playTop = edge(play, (play.left + play.width * 0.25f).toInt(), (play.top + play.height * 0.65f).toInt())
+                    frame.recycle()
+                    return coverTop to playTop
+                }
+                clock.autoAdvance = false
+                try {
+                    val start = edges()
+                    cover.performTouchInput { down(center); moveBy(Offset(0f, smallPull), 200) }
+                    clock.advanceTimeByFrame()
+                    val pulled = edges()
+                    assertTrue("Cover did not follow the drag: $start -> $pulled", pulled.first - start.first > MotionAssertions.MIN_TRAVEL_PX)
+                    cover.performTouchInput { advanceEventTime(200); up() }
+                    val frames = listOf(pulled) + List(34) { clock.advanceTimeByFrame(); edges() }
+                    val coverY = frames.map { it.first }
+                    val playY = frames.map { it.second }
+                    val problems = MotionAssertions.continuousCurve("book cover return", coverY) +
+                        MotionAssertions.movesTogether("book cover and play", coverY, playY) +
+                        MotionAssertions.staysPut("book cover at rest", coverY.takeLast(6))
+                    assertTrue("$problems $frames", problems.isEmpty())
+                    assertEquals(start, frames.last())
+                } finally {
+                    clock.autoAdvance = true
+                }
+                cover.performTouchInput { swipeDown() }
+                compose.waitUntil(5_000) { !cover.isDisplayed() }
+                mini.assertIsDisplayed().performClick()
+                cover.assertIsDisplayed()
+                assertEquals(2_000L, vm.bookPlayback.positionMs.value)
+                compose.onNodeWithContentDescription(uiString(R.string.playback_progress_label)).performTouchInput {
+                    swipe(Offset(width * 0.3f, centerY), Offset(width * 0.75f, centerY), 320)
+                }
+                compose.waitUntil(5_000) { vm.bookPlayback.positionMs.value > 3_000L }
+                cover.assertIsDisplayed()
+                compose.onNodeWithTag("book-player-open-detail").performTouchInput {
+                    swipe(center, center + Offset(0f, smallPull * 3f), 300)
+                }
+                compose.waitUntil(5_000) { !cover.isDisplayed() }
+                mini.assertIsDisplayed()
+                compose.runOnIdle { vm.settings.interfaceAnimations(false) }
+                mini.performClick()
+                cover.assertIsDisplayed()
+                clock.autoAdvance = false
+                try {
+                    cover.performTouchInput { swipeDown() }
+                    clock.advanceTimeByFrame()
+                    cover.assertDoesNotExist()
+                    mini.assertIsDisplayed()
+                } finally {
+                    clock.autoAdvance = true
+                }
+            } finally {
+                compose.runOnIdle {
+                    vm.settings.interfaceAnimations(true)
+                    vm.bookPlayback.stopAndClose()
+                    vm.settings.appearance("system")
+                    vm.repository.session.invalidate()
+                }
+            }
         }
     }
 
@@ -99,6 +190,8 @@ class BookPlayerLayoutTest {
             if (wide) {
                 val pane = compose.onNodeWithTag("book-player-chapters-pane").fetchSemanticsNode().boundsInRoot
                 assertTrue(header.right < pane.left)
+                compose.onNodeWithTag("book-player-chapter-list").performTouchInput { swipeDown() }
+                compose.onNodeWithTag("book-player-cover").assertIsDisplayed()
                 assertTrue(header.width <= with(compose.density) { PlayerColumnMaxWidth.toPx() } + 1f)
                 compose.onNodeWithTag("book-player-chapters-open").assertDoesNotExist()
             } else {

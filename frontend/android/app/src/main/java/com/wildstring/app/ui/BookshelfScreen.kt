@@ -1240,6 +1240,16 @@ private fun BookDetailScreen(
                     modifier = Modifier.testTag("book-progress-actions"),
                 ) { Icon(Icons.Default.MoreHoriz, stringResource(R.string.books_progress_actions)) }
                 DropdownMenu(expanded = actionsOpen, onDismissRequest = { actionsOpen = false }) {
+                    if (onAsk != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ask_assistant)) },
+                            onClick = {
+                                actionsOpen = false
+                                onAsk(AssistantTopic(Topic.Book, book.title, authorsLine))
+                            },
+                        )
+                        HorizontalDivider()
+                    }
                     if (book.progressStatus != "finished") DropdownMenuItem(
                         text = { Text(stringResource(R.string.books_mark_complete)) },
                         onClick = { actionsOpen = false; onAction(BookAction.Complete) },
@@ -1315,9 +1325,6 @@ private fun BookDetailScreen(
 
                 BookProgressLines(book)
                 val isPad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
-                if (onAsk != null) TextButton({ onAsk(AssistantTopic(Topic.Book, book.title, authorsLine)) }) {
-                    Text(stringResource(R.string.ask_assistant))
-                }
                 val readLabel = when {
                     book.readingProgress?.completed == true -> R.string.books_read
                     book.readingProgress != null || book.resumeKind == "reading" -> R.string.books_continue_reading_action

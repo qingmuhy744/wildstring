@@ -1933,7 +1933,7 @@
     <string name="books_copy_selection">Copy</string>
     <string name="books_write_annotation">Write a note</string>
     <string name="books_character_count">%1$d characters</string>
-    <string name="books_progress_actions">Reading status</string>
+    <string name="books_progress_actions">Book actions</string>
     <string name="books_manage_actions">Book management</string>
     <string name="books_rescan_book">Rescan book</string>
     <string name="books_delete_book">Delete book</string>

@@ -1151,8 +1151,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 exit = if (motionAllowed) fadeOut(tween(180)) + slideOutVertically(tween(240, easing = FastOutSlowInEasing)) { it } else ExitTransition.None,
                 label = "book-player-overlay",
             ) {
+                if (!motionAllowed && destination != "book-player") return@AnimatedVisibility
+                DisposableEffect(Unit) { onDispose { playerSettle.value?.cancel(); playerDismissY.floatValue = 0f } }
                 BookAudioPlayerScreen(
                     vm = vm,
+                    onDragOffset = if (motionAllowed) ::updatePlayerDrag else { _, _ -> },
                     bookState = bookState,
                     wide = wideEnough && bookHeight >= wideMinHeight,
                     chaptersSheetOpen = bookChaptersOpen,

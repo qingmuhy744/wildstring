@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -129,12 +130,16 @@ internal fun BookAudioPlayerScreen(
     onChaptersSheetChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onOpenBook: (String) -> Unit,
+    onDragOffset: (Float, Boolean) -> Unit = { _, _ -> },
 ) {
     val book = bookState.book ?: return
     val feedback = LocalTactileFeedback.current
     var moreMenu by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
+    val canDismiss = !chaptersSheetOpen || wide
+    val thresholdTick = { feedback(TactileKind.Tap) }
+    val dismissScroll = rememberPlayerDismissScroll(canDismiss, onDismiss, onDragOffset, thresholdTick)
 
     BackHandler(true) {
         when {
@@ -160,7 +165,7 @@ internal fun BookAudioPlayerScreen(
                 Column(Modifier.widthIn(max = if (wide) PlayerColumnMaxWidth else 400.dp).fillMaxSize()) {
                     PlayerColumnHeader(
                         modifier = Modifier.testTag("book-player-header")
-                            .dismissPlayerSwipe(!chaptersSheetOpen || wide, onDismiss, onThresholdCrossed = { feedback(TactileKind.Tap) }),
+                            .dismissPlayerSwipe(canDismiss, onDismiss, onDragOffset, thresholdTick),
                         navigation = {
                             IconButton(tactile(onDismiss), Modifier.testTag("book-audio-collapse")) {
                                 Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.player_collapse))
@@ -192,7 +197,7 @@ internal fun BookAudioPlayerScreen(
                             }
                         },
                     )
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().nestedScroll(dismissScroll)) {
                         val castHeight = if (bookState.casting) CastDevicePillMinHeight else 0.dp
                         val coverHeight = (maxHeight * .47f - castHeight).coerceIn(132.dp, 380.dp)
                         Column(
