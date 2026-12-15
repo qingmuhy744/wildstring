@@ -115,7 +115,7 @@ internal fun PodcastPlayerScreen(
             Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = if (wide) 24.dp else 20.dp),
+                .padding(horizontal = if (wide) 24.dp else 0.dp),
         ) {
             val favorite: @Composable () -> Unit = {
                 val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
@@ -194,16 +194,18 @@ internal fun PodcastPlayerScreen(
                     }
                 },
             ) { children, constraints ->
-                // Keep the tabs centered. If the actions would overlap them, give them their own row.
+                // Use the safe area before wrapping. Keep the centre fixed when the heart appears.
                 val (start, tabs, end) = children.map { it.measure(constraints.copy(minWidth = 0)) }
                 val width = constraints.maxWidth
-                val stacked = tabs.width + 2 * maxOf(start.width, end.width) > width
+                val room = (width - tabs.width) / 2 - maxOf(start.width, end.width)
+                val stacked = room < 0
+                val inset = if (stacked) 20.dp.roundToPx() else room.coerceAtMost(20.dp.roundToPx())
                 val actionsHeight = maxOf(start.height, end.height)
                 val height = if (stacked) actionsHeight + tabs.height else maxOf(actionsHeight, tabs.height)
                 layout(width, height) {
                     val rowHeight = if (stacked) actionsHeight else height
-                    start.placeRelative(0, (rowHeight - start.height) / 2)
-                    end.placeRelative(width - end.width, (rowHeight - end.height) / 2)
+                    start.placeRelative(inset, (rowHeight - start.height) / 2)
+                    end.placeRelative(width - inset - end.width, (rowHeight - end.height) / 2)
                     tabs.placeRelative((width - tabs.width) / 2, if (stacked) rowHeight else (height - tabs.height) / 2)
                 }
             }
@@ -411,10 +413,10 @@ internal fun PodcastPlayerScreen(
                 }
                 Box(Modifier.weight(1.25f).fillMaxHeight()) { articlePane() }
             } else {
-                content(Modifier.weight(1f).fillMaxWidth().then(tabSwipeModifier))
+                content(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp).then(tabSwipeModifier))
                 PodcastPlayerControls(
                     vm, state, duration, onQueue, onCast, compact = article, motionAllowed = motionAllowed,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp).then(swipeModifier),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 6.dp).then(swipeModifier),
                 )
             }
         }
@@ -573,7 +575,7 @@ private fun PodcastModeTab(
                 this.selected = selected
             }
             .testTag(tag)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

@@ -386,6 +386,8 @@ class BookshelfRealBackendTest {
             val guideSummary = books.first { it.title == "撒野漫游指南" }
             audioBookId = audioSummary.id
             guideBookId = guideSummary.id
+            // This fixture checks the volume label before the first listening checkpoint.
+            api.clearBookProgress(audioBookId, owner)
             api.updateBookMetadata(audioBookId, JsonObject().apply {
                 addProperty("series_name", "雨夜系列")
                 addProperty("series_index", 1)
