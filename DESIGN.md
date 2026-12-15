@@ -124,6 +124,12 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 - **Recommendation Reason / Tag**: `11px` (`12px` for Chinese), `color: var(--olive)`.
 - **Micro Kicker / Table Header**: `11px`, `font-weight: 600`, `letter-spacing: 0.05em`, `color: var(--faint)`.
 
+### 电子书正文
+
+- 正文默认衬线，字号 18（Web 用 px，Android 用 sp），可调 14–24。行高默认 1.7 倍，段距默认 0.5em。章标题用正文的 1.3 倍、半粗体，和正文共用左边界。
+- 普通段落首行默认缩进 2 个字宽，可选 0、1、2。标题、列表、引文、已有缩进的段落和分页续段不追加缩进。缩进只影响排版，复制与批注保留原文。
+- 版心居中。Web 正文最大宽度可选 36、42、48rem，默认 42rem。Android 双侧页边距可选 16、24、36dp，默认 24dp。滚动和分页共用字体、段距与边距，调整后保留当前阅读位置。
+
 ---
 
 ## 5. Layout, Grid & Spatial Architecture
