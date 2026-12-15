@@ -154,39 +154,38 @@ def get_state(repository, user):
             "SELECT * FROM playback_states WHERE user_id=?",
             (repository.database.user_id,),
         ).fetchone()
-        long_form = long_form_pause(connection, user, row["paused_at"] if row else None)
-        if long_form:
-            initial["long_form"] = long_form
         if not row:
-            return initial
+            long_form = long_form_pause(connection, user, None)
+            return initial | ({"long_form": long_form} if long_form else {})
         identities = json.loads(row["track_ids"])
         available = available_tracks(repository, connection, identities)
+        # An unusable music queue cannot supersede a playable episode or chapter.
+        music = handoff_details(
+            row["playback_state"], row["paused_at"], has_tracks=bool(available), at=now()
+        )
+        long_form = long_form_pause(
+            connection, user, row["paused_at"] if music["handoff_eligible"] else None
+        )
+        if long_form:
+            music.update(handoff_eligible=False, long_form=long_form)
     # A rescan or deletion may invalidate a saved queue. Keep the same playing song if possible.
     original_index = row["position_index"]
     filtered = [identity for identity in identities if identity in available]
     before = sum(identity in available for identity in identities[:original_index])
     index = min(before, max(0, len(filtered) - 1))
     same = bool(identities and identities[original_index] in available)
-    return (
-        {
-            "version": row["version"],
-            "device_id": row["device_id"],
-            "track_ids": filtered,
-            "index": index,
-            "position_ms": min(row["position_ms"], available.get(filtered[index], 0))
-            if same and filtered
-            else 0,
-            "mode": row["mode"],
-            "updated_at": row["updated_at"],
-        }
-        | handoff_details(
-            row["playback_state"],
-            row["paused_at"],
-            has_tracks=bool(filtered) and not long_form,
-            at=now(),
-        )
-        | ({"long_form": long_form} if long_form else {})
-    )
+    return {
+        "version": row["version"],
+        "device_id": row["device_id"],
+        "track_ids": filtered,
+        "index": index,
+        "position_ms": min(row["position_ms"], available.get(filtered[index], 0))
+        if same and filtered
+        else 0,
+        "mode": row["mode"],
+        "updated_at": row["updated_at"],
+        **music,
+    }
 
 
 def put_state(repository, body):

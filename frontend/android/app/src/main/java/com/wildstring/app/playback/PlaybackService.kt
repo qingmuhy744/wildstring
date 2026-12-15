@@ -36,6 +36,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import com.wildstring.app.MainActivity
 import com.wildstring.app.cast.CastCoordinator
 import com.wildstring.app.cast.CastUiState
+import com.wildstring.app.cast.DirectDlnaController
 import com.wildstring.app.data.*
 import java.io.IOException
 import java.util.UUID
@@ -105,6 +106,11 @@ internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckp
         }
         val queue = cast.activeQueue
         val report = cast.activeState
+        if (report?.error == DirectDlnaController.PODCAST_RESUME_STALLED) {
+            // Even a "progress" flush would invalidate the last real pause on the server.
+            previous = null
+            return@collect
+        }
         if (queue != null && report?.state !in listOf("playing", "paused", "stopped", "error")) return@collect
         val track = queue?.tracks?.getOrNull(queue.index)
         val id = track?.podcastEpisodeId

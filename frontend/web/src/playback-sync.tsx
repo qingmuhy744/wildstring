@@ -393,7 +393,7 @@ export function PlaybackSync({
             version = remote.version;
             supportsPausedHandoff = remote.handoff_supported === true;
           }
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted || !armed || latest.current.castOutput.current) return;
           const current = latest.current;
           if (
             !current.current ||
@@ -503,7 +503,10 @@ export function PlaybackSync({
     };
     const pause = () => {
       epoch++;
-      publish();
+      // Switching outputs pauses the browser internally. Only a new local play
+      // may arm the music snapshot again.
+      if (latest.current.castOutput.current) armed = false;
+      else publish();
     };
     const seek = () => {
       epoch++;

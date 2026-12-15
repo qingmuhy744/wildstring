@@ -2274,9 +2274,14 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
         Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 4.dp else 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             PlaybackModeButton(vm, state)
             IconButton(tactile(vm::previous)) { Icon(Icons.Default.SkipPrevious, stringResource(R.string.previous_track), Modifier.size(30.dp)) }
-            FilledIconButton(tactile(vm::toggle), Modifier.size(if (compact) 56.dp else 64.dp)) {
+            FilledIconButton(
+                tactile(vm::toggle),
+                Modifier.size(if (compact) 56.dp else 64.dp),
+                enabled = castState?.waitingForDirectStart != true,
+                colors = playbackButtonColors(),
+            ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (delayed(effectiveBuffering, 300)) {
+                    if (castState?.waitingForDirectStart == true || delayed(effectiveBuffering, 300)) {
                         CircularProgressIndicator(
                             Modifier.size(if (compact) 46.dp else 52.dp),
                             color = LocalContentColor.current.copy(alpha = 0.88f),
@@ -2301,6 +2306,7 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
         val castErr = if (casting) {
             when {
                 castState.errorCode == "device_offline" -> stringResource(R.string.cast_device_offline)
+                castState.directPlaybackNotice != null -> null
                 !castState.error.isNullOrBlank() -> castState.error
                 else -> null
             }
@@ -2407,8 +2413,8 @@ private fun DeckKeys(vm: MusicViewModel, track: Track, state: MusicState, queueO
         FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (wrap) 3 else 6, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val key = Modifier.weight(1f).height(54.dp)
             DeckKey(stringResource(R.string.previous_track), key, onClick = tactile(vm::previous)) { Icon(Icons.Default.SkipPrevious, null) }
-            DeckKey(stringResource(if (effectivePlaying) R.string.pause else R.string.play), key, onClick = tactile(vm::toggle)) {
-                if (delayed(effectiveBuffering, 300)) CircularProgressIndicator(Modifier.size(30.dp), color = Accent.copy(alpha = .7f), strokeWidth = 2.dp)
+            DeckKey(stringResource(if (effectivePlaying) R.string.pause else R.string.play), key, enabled = castState?.waitingForDirectStart != true, onClick = tactile(vm::toggle)) {
+                if (castState?.waitingForDirectStart == true || delayed(effectiveBuffering, 300)) CircularProgressIndicator(Modifier.size(30.dp), color = Accent.copy(alpha = .7f), strokeWidth = 2.dp)
                 Icon(if (effectivePlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(28.dp))
             }
             DeckKey(stringResource(R.string.next_track), key, onClick = tactile(vm::next)) { Icon(Icons.Default.SkipNext, null) }
@@ -2426,7 +2432,7 @@ private fun DeckKeys(vm: MusicViewModel, track: Track, state: MusicState, queueO
 
 /** A raised key: it travels down 3dp while pressed and springs back; state is shown by the icon, not by latching. The travel is a transform, so reduced motion only shortens it. */
 @Composable
-private fun DeckKey(label: String, modifier: Modifier, active: Boolean? = null, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
+private fun DeckKey(label: String, modifier: Modifier, active: Boolean? = null, enabled: Boolean = true, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) {
     val dark = LocalDarkAppearance.current
     val source = remember { MutableInteractionSource() }
     val held by source.collectIsPressedAsState()
@@ -2441,7 +2447,7 @@ private fun DeckKey(label: String, modifier: Modifier, active: Boolean? = null, 
         Box(Modifier.fillMaxSize().padding(bottom = 3.dp).graphicsLayer { translationY = travel.toPx() }.clip(shape)
             .background(Brush.verticalGradient(if (down) listOf(bottom, top) else listOf(top, bottom)))
             .border(.75.dp, Color.White.copy(alpha = if (dark) .10f else .55f), shape)
-            .clickable(source, null, role = Role.Button, onClick = onClick)
+            .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label; if (active != null) selected = active },
             contentAlignment = Alignment.Center, content = content)
     }

@@ -39,6 +39,9 @@ class PlaybackSharing @Inject constructor(@ApplicationContext private val contex
     @Volatile private var automaticOwner: String? = null
     @Volatile private var automaticGeneration = 0L
     fun mode(value: String) { require(value in listOf("off", "ask", "auto")); personalPrefs.edit().putString("sync_mode", value).apply(); mutableMode.value = value; if (value == "off") automaticOwner = null }
+    // The transport is paused internally when changing outputs. A real local
+    // play will arm automatic publication again, including after returning.
+    fun detachLocalOutput() { automaticOwner = null }
     fun localPlaybackStarted() { automaticOwner = repository.session.cacheScope(); automaticGeneration++ }
     fun seen(version: Int) { repository.session.cacheScope()?.let { prefs.edit().putInt("seen:$it", maxOf(prefs.getInt("seen:$it", 0), version)).apply() } }
     fun lastSeen(): Int = repository.session.cacheScope()?.let { prefs.getInt("seen:$it", 0) } ?: 0

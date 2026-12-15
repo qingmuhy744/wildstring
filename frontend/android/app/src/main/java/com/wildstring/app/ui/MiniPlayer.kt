@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -190,20 +192,12 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                     }
                     Spacer(Modifier.width(4.dp))
                     Row(Modifier.miniPlayerActions(), verticalAlignment = Alignment.CenterVertically) {
-                        FilledIconButton(
-                            onClick = tactile(vm::toggle),
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = colors.primary,
-                                contentColor = colors.onPrimary,
-                            ),
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                if (effectivePlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                if (effectivePlaying) stringResource(R.string.pause) else stringResource(R.string.play),
-                                Modifier.size(22.dp).offset(x = if (effectivePlaying) 0.dp else 1.dp),
-                            )
-                        }
+                        MiniPlaybackButton(
+                            playing = effectivePlaying,
+                            waiting = castState.waitingForDirectStart,
+                            onToggle = vm::toggle,
+                            modifier = Modifier.testTag("mini-player-toggle"),
+                        )
                         if (onCast != null) MiniCastButton(casting, onCast)
                         IconButton(tactile(onQueue), Modifier.testTag("mini-player-queue")) {
                             val label = if (track?.isPodcast == true) R.string.pod_player_queue_label else R.string.play_queue
@@ -258,6 +252,33 @@ private fun MiniPlayerProgressTrack(
 }
 
 @Composable
+private fun MiniPlaybackButton(
+    playing: Boolean,
+    waiting: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier,
+    buffering: Boolean = false,
+) {
+    FilledIconButton(tactile(onToggle), modifier.size(48.dp), enabled = !waiting, colors = playbackButtonColors()) {
+        if (waiting || delayed(buffering, 300)) {
+            val label = stringResource(R.string.playback_buffering)
+            val indicator = Modifier.size(18.dp).semantics { contentDescription = label }
+            if (playbackMotionAllowed()) {
+                CircularProgressIndicator(indicator, color = LocalContentColor.current, strokeWidth = 2.dp)
+            } else {
+                CircularProgressIndicator(progress = { .75f }, modifier = indicator, color = LocalContentColor.current, strokeWidth = 2.dp)
+            }
+        } else {
+            Icon(
+                if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                if (playing) stringResource(R.string.pause) else stringResource(R.string.play),
+                Modifier.size(22.dp).offset(x = if (playing) 0.dp else 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun MiniCastButton(casting: Boolean, onCast: () -> Unit) {
     IconButton(tactile(onCast), Modifier.size(48.dp).testTag("mini-player-cast")) {
         Icon(
@@ -278,6 +299,7 @@ internal fun BookMiniPlayer(
     expand: () -> Unit,
 ) {
     val book = bookState.book ?: return
+    val castState by vm.cast.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val chapterTitle = bookState.activeChapter?.title ?: book.title
     val subtitle = if (bookState.activeChapter != null) book.title else book.authors.joinToString(" · ")
@@ -358,29 +380,13 @@ internal fun BookMiniPlayer(
                         }
                     }
                     Spacer(Modifier.width(4.dp))
-                    FilledIconButton(
-                        onClick = tactile(vm.bookPlayback::togglePlay),
-                        enabled = !bookState.loading,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = colors.primary,
-                            contentColor = colors.onPrimary,
-                        ),
-                        modifier = Modifier.size(48.dp).testTag("book-mini-player-toggle"),
-                    ) {
-                        if (bookState.loading || delayed(bookState.buffering, 300)) {
-                            CircularProgressIndicator(
-                                Modifier.size(18.dp),
-                                color = colors.onPrimary,
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Icon(
-                                if (bookState.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                if (bookState.playing) stringResource(R.string.pause) else stringResource(R.string.play),
-                                Modifier.size(22.dp).offset(x = if (bookState.playing) 0.dp else 1.dp),
-                            )
-                        }
-                    }
+                    MiniPlaybackButton(
+                        playing = bookState.playing,
+                        waiting = bookState.loading || (bookState.casting && castState.waitingForDirectStart),
+                        buffering = bookState.buffering,
+                        onToggle = vm.bookPlayback::togglePlay,
+                        modifier = Modifier.testTag("book-mini-player-toggle"),
+                    )
                     MiniCastButton(bookState.casting, onCast)
                     IconButton(tactile(onChapters), Modifier.size(48.dp).testTag("book-mini-player-chapters")) {
                         Icon(
