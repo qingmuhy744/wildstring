@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 
-private data class PlayerTransition(val scope: SharedTransitionScope, val expanded: Boolean)
+private data class PlayerTransition(
+    val scope: SharedTransitionScope,
+    val expanded: Boolean,
+    val overlay: AnimatedVisibilityScope? = null,
+)
 private val LocalPlayerTransition = compositionLocalOf<PlayerTransition?> { null }
 
 @Composable
@@ -23,18 +27,26 @@ internal fun PlayerTransitionLayout(expanded: Boolean, motion: Boolean, content:
     }
 }
 
+private val playerBounds = BoundsTransform { _, _ ->
+    spring(
+        dampingRatio = 1f, stiffness = 2_000f,
+        visibilityThreshold = androidx.compose.ui.geometry.Rect(.5f, .5f, .5f, .5f),
+    )
+}
+
 @Composable
-internal fun Modifier.playerElement(key: String, full: Boolean): Modifier {
+internal fun Modifier.playerElement(key: String): Modifier {
     val transition = LocalPlayerTransition.current ?: return this
     return with(transition.scope) {
-        this@playerElement.sharedElementWithCallerManagedVisibility(
-            rememberSharedContentState(key),
-            visible = full == transition.expanded,
-            boundsTransform = { _, _ -> spring(
-                dampingRatio = 1f, stiffness = 2_000f,
-                visibilityThreshold = androidx.compose.ui.geometry.Rect(.5f, .5f, .5f, .5f),
-            ) },
-        )
+        val state = rememberSharedContentState(key)
+        // Remounting the artwork after lyrics must not replay the overlay entrance.
+        if (transition.overlay != null) {
+            this@playerElement.sharedElement(state, transition.overlay, boundsTransform = playerBounds)
+        } else {
+            this@playerElement.sharedElementWithCallerManagedVisibility(
+                state, visible = !transition.expanded, boundsTransform = playerBounds,
+            )
+        }
     }
 }
 
@@ -48,6 +60,9 @@ internal fun PlayerOverlay(visible: MutableTransitionState<Boolean>, motion: Boo
         label = "player-overlay",
     ) {
         // Even ExitTransition.None retains outgoing content for one disposal frame.
-        if (motion || visible.targetState) content()
+        if (motion || visible.targetState) {
+            val transition = LocalPlayerTransition.current?.copy(overlay = this)
+            CompositionLocalProvider(LocalPlayerTransition provides transition, content = content)
+        }
     }
 }

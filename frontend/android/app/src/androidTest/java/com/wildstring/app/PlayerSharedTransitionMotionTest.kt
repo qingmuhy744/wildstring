@@ -23,14 +23,16 @@ class PlayerSharedTransitionMotionTest {
 
     @Test fun bothEdgesTravelAndSettleAndReducedMotionSnaps() {
         var expanded by mutableStateOf(false)
+        var lyrics by mutableStateOf(false)
         var motion by mutableStateOf(true)
         compose.setContent {
             Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("stage")) {
                 PlayerTransitionLayout(expanded, motion) {
                     @Composable fun Markers(full: Boolean) {
                         Column(Modifier.offset(x = 12.dp, y = if (full) 20.dp else 285.dp)) {
-                            Box(Modifier.playerElement("cover", full).size(if (full) 180.dp else 44.dp).background(Color.Red))
-                            Box(Modifier.playerElement("title", full).size(if (full) 180.dp else 110.dp, 12.dp).background(Color.Green))
+                            if (full && lyrics) Spacer(Modifier.size(180.dp))
+                            else Box(Modifier.playerElement("cover").size(if (full) 180.dp else 44.dp).background(Color.Red))
+                            Box(Modifier.playerElement("title").size(if (full) 180.dp else 110.dp, 12.dp).background(Color.Green))
                         }
                     }
                     Box(Modifier.fillMaxSize()) { Markers(false) }
@@ -76,6 +78,17 @@ class PlayerSharedTransitionMotionTest {
                 return frames.last()
             }
             val full = measure(true)
+
+            // Returning from lyrics remounts artwork inside an already visible player.
+            lyrics = true
+            repeat(24) { clock.advanceTimeByFrame() }
+            lyrics = false
+            val returned = listOf(full) + List(24) { frame() }
+            val movement = MotionAssertions.staysPut("cover on return", returned.map { it.first }) +
+                MotionAssertions.staysPut("title on return", returned.map { it.second })
+            assertTrue("$movement $returned", movement.isEmpty())
+            assertTrue("Artwork changed after returning from lyrics", changed.takeLast(returned.size - 1).all { it == 0 })
+
             assertEquals(mini, measure(false))
             expanded = true
             repeat(5) { frame() }
@@ -84,6 +97,10 @@ class PlayerSharedTransitionMotionTest {
             assertEquals(mini, frame())
             motion = false
             expanded = true
+            assertEquals(full, frame())
+            lyrics = true
+            clock.advanceTimeByFrame()
+            lyrics = false
             assertEquals(full, frame())
             expanded = false
             assertEquals(mini, frame())
