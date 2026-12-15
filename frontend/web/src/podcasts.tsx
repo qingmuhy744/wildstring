@@ -10,7 +10,7 @@ import { copyTextToClipboard } from './clipboard';
 import { PodcastDownloadDialog } from './podcast-download-settings';
 import { localizeTaskError } from './podcast-downloads';
 import { PodcastCleanupCandidatesDialog, type Cleanup } from './podcast-resources';
-import { PodcastFollowMenu, PodcastInboxDialog, PodcastQueueDefaults } from './podcast-inbox';
+import { PodcastFollowMenu, PodcastInboxDialog } from './podcast-inbox';
 import { useCanAddPodcast } from './podcast-catalog-settings';
 import { OPML_EXPORT_URL, PodcastOpmlImportDialog } from './podcast-opml';
 import {
@@ -1203,7 +1203,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               </span>
             </button>
           )}
-          {!showingDetail && (
+          {!showingDetail && !showSearch && (
             <button
               type="button"
               className="podcasts-action-btn primary"
@@ -1273,16 +1273,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   >
                     {t('podcasts.playbackCache')}
                   </Menu.Item>
-                  {!showingDetail && canAddPodcast && (
-                    <Menu.Item
-                      nativeButton
-                      render={<button type="button" />}
-                      title={t('podcasts.opmlImportTitle')}
-                      onClick={() => setShowOpmlImport(true)}
-                    >
-                      {t('podcasts.importOpml')}
-                    </Menu.Item>
-                  )}
                   {!showingDetail && (
                     <Menu.Item
                       render={<a href={OPML_EXPORT_URL} download="wildstring-podcasts.opml" />}
@@ -1349,6 +1339,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       ) : showSearch && !selectedPodcast && !publisherView ? (
         <PodcastSearchPage
           canAdd={canAddPodcast}
+          onImport={() => setShowOpmlImport(true)}
           initialQuery={modalFeedUrl}
           initialExplore={exploring}
           onClose={closeSubscribe}
@@ -2108,7 +2099,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 </p>
               )}
             </div>
-            <PodcastQueueDefaults />
             {playbackSettingsError && (
               <p className="podcast-settings-error" role="alert">
                 {playbackSettingsError}

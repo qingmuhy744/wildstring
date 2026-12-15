@@ -934,7 +934,11 @@ test('受控诊断保存采集设置、展开错误栈，临时调试最长15分
   await panel.getByText('查看错误栈', { exact: true }).click();
   await expect(panel).toContainText('wildstring.outbound.request:120');
   await expect(panel).toContainText('直接原因 · TimeoutError');
-  await panel.getByLabel('最低记录等级', { exact: true }).selectOption('ERROR');
+  const logging = panel.getByRole('region', { name: '日志设置' });
+  const search = panel.getByRole('region', { name: '日志查询' });
+  await expect(logging.getByRole('checkbox', { name: '记录诊断调用栈' })).toBeChecked();
+  await expect(search.getByRole('button', { name: '查询日志' })).toBeVisible();
+  await logging.getByLabel('最低记录等级', { exact: true }).selectOption('ERROR');
   await panel.getByLabel('记录诊断调用栈', { exact: true }).uncheck();
   await panel.getByRole('button', { name: '保存日志设置', exact: true }).click();
   await expect(panel.getByRole('alert')).toBeVisible();

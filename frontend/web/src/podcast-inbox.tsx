@@ -178,62 +178,6 @@ export function PodcastFollowMenu({
   );
 }
 
-export function PodcastQueueDefaults() {
-  const { t } = useTranslation();
-  const [action, setAction] = useState<NewEpisodeAction>('queue_last');
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [reloadKey, setReloadKey] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setStatus('loading');
-    void getQueuePreferences()
-      .then((prefs) => {
-        if (controller.signal.aborted) return;
-        setAction(normalizeDeliveryAction(prefs.default_action));
-        setStatus('ready');
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setStatus('error');
-      });
-    return () => controller.abort();
-  }, [reloadKey]);
-
-  async function save(nextAction: NewEpisodeAction) {
-    const previous = action;
-    setAction(nextAction);
-    try {
-      await saveQueueDefaults(nextAction);
-      setStatus('ready');
-    } catch {
-      setAction(previous);
-      setStatus('error');
-    }
-  }
-
-  return (
-    <div className="podcast-settings-section podcast-queue-defaults">
-      {status === 'loading' ? (
-        <p role="status">{t('podcastInbox.readingDelivery')}</p>
-      ) : (
-        <ActionSelect
-          label={t('podcastInbox.defaultDeliveryLabel')}
-          value={action}
-          onChange={(value) => void save(value)}
-        />
-      )}
-      {status === 'error' && (
-        <p className="podcast-settings-error" role="alert">
-          {t('podcastInbox.readDeliveryFailed')}
-          <button type="button" onClick={() => setReloadKey((value) => value + 1)}>
-            {t('podcastInbox.retry')}
-          </button>
-        </p>
-      )}
-    </div>
-  );
-}
-
 interface UnifiedPendingRow {
   episode_id: string;
   addedAt: string;
@@ -291,7 +235,9 @@ export function PodcastInboxDialog({
           () => ({ ok: false as const }),
         ),
       ]);
-      const followed = followedResult.ok ? followedResult.value : [];
+      const followed = followedResult.ok
+        ? followedResult.value.filter((show) => show.followed)
+        : [];
       const podcastCache = new Map<string, Promise<PodcastSummary>>();
       for (const show of followed) {
         podcastCache.set(show.id, Promise.resolve(show));
@@ -338,21 +284,13 @@ export function PodcastInboxDialog({
       setConflict(null);
       if (prefsResult.ok && followedResult.ok) {
         const prefs = prefsResult.value;
-        const nextShowActions: Record<string, NewEpisodeAction> = {};
-        for (const show of followed) {
-          nextShowActions[show.id] = normalizeDeliveryAction(
-            prefs.shows?.[show.id]?.action ?? prefs.default_action,
-          );
-        }
-        for (const [id, pref] of Object.entries(prefs.shows || {})) {
-          nextShowActions[id] = normalizeDeliveryAction(pref.action);
-        }
-        const sortedShows = [...followed].sort((a, b) =>
-          Boolean(a.followed) === Boolean(b.followed) ? 0 : a.followed ? -1 : 1,
+        setFollowedShows(followed);
+        setDefaultAction(prefs.default_action);
+        setShowActions(
+          Object.fromEntries(
+            followed.map(({ id }) => [id, prefs.shows[id]?.action ?? prefs.default_action]),
+          ),
         );
-        setFollowedShows(sortedShows);
-        setDefaultAction(normalizeDeliveryAction(prefs.default_action));
-        setShowActions(nextShowActions);
         setPrefsError(false);
       } else {
         setFollowedShows([]);
@@ -495,6 +433,19 @@ export function PodcastInboxDialog({
     setRows(conflict.localRows);
     setConflict(null);
     setProblem(t('podcastInbox.localOrderRetained'));
+  }
+
+  async function updateDefaultDelivery(nextAction: NewEpisodeAction) {
+    setSavingShow(true);
+    setProblem('');
+    try {
+      await saveQueueDefaults(nextAction, followedShows);
+      setDefaultAction(nextAction);
+    } catch {
+      setProblem(t('podcastInbox.saveDefaultFailed'));
+    } finally {
+      setSavingShow(false);
+    }
   }
 
   async function updateShowDelivery(showId: string, nextAction: NewEpisodeAction) {
@@ -765,6 +716,16 @@ export function PodcastInboxDialog({
             className="podcast-inbox-section"
             aria-label={t('podcastInbox.autoQueueSectionAria')}
           >
+            {!prefsError && (
+              <div className="podcast-queue-defaults">
+                <ActionSelect
+                  label={t('podcastInbox.defaultDeliveryLabel')}
+                  value={defaultAction}
+                  disabled={bulkBusy || savingShow}
+                  onChange={(value) => void updateDefaultDelivery(value)}
+                />
+              </div>
+            )}
             {prefsError ? (
               <div className="podcast-inbox-rules-error" role="alert">
                 <p>{t('podcastInbox.readDeliveryFailed')}</p>
@@ -774,7 +735,7 @@ export function PodcastInboxDialog({
               </div>
             ) : sortedRuleShows.length === 0 ? (
               <div className="podcasts-empty" role="status">
-                <p>{t('podcastInbox.emptyInbox')}</p>
+                <p>{t('podcastInbox.noFollowedShows')}</p>
                 <button type="button" className="podcasts-action-btn" onClick={onBrowse}>
                   {t('podcastInbox.browseShows')}
                 </button>

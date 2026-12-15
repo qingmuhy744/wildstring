@@ -313,6 +313,13 @@ test('没有音乐库授权的听众可以关注节目，取关保留个人进�
   await expect(page.locator('.podcast-card')).toHaveCount(1);
   await expect(page.getByRole('button', { name: '+ 添加节目', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '下载管理', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '探索播客', exact: true }).click();
+  await expect(page.getByRole('searchbox')).toBeVisible();
+  await expect(page.getByRole('button', { name: '导入 OPML' })).toHaveCount(0);
+  await page.locator('.podcasts-more-trigger').click();
+  await expect(page.getByRole('menuitem', { name: '导出 OPML' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '我的关注', exact: true }).click();
   const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
   const id = detail.episodes[0].id;
   expect(

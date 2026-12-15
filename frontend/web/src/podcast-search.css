@@ -23,15 +23,11 @@
   margin-bottom: 14px;
 }
 
-.podcast-explore-header > div {
+.podcast-explore-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 8px 12px;
-}
-
-.podcast-explore-header > button {
-  flex-shrink: 0;
 }
 
 .podcast-explore-header h2 {
@@ -44,13 +40,6 @@
 
 .podcast-explore-header h2:focus {
   outline: none;
-}
-
-.podcast-explore-header p {
-  margin: 0;
-  font-size: 0.85rem;
-  color: var(--podcast-subtle);
-  line-height: 1.4;
 }
 
 .podcast-search-controls {

@@ -122,7 +122,7 @@ test('探索区域热门节目，预览前后均不入库', async ({ page }, inf
   await expect(panel.locator('.podcast-search-card').last()).toBeFocused();
   await expect(panel.getByLabel('探索区域')).toHaveValue('tw');
   expect(additions).toBe(0);
-  await panel.getByRole('button', { name: '返回电台', exact: false }).click();
+  await panel.getByRole('button', { name: '返回我的关注', exact: false }).click();
   await expect(panel).toHaveCount(0);
 });
 

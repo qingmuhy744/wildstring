@@ -170,18 +170,22 @@ export function saveShowPlaybackPreference(showId: string, preference: PodcastPr
   });
 }
 
+function deliveryDefaults(current: QueuePreferences): ShowQueuePreference {
+  const autoContinue = current.auto_continue !== false;
+  return {
+    action: current.default_action,
+    auto_limit: current.auto_limit,
+    order: autoContinue ? 'follow' : 'off',
+    skip_completed: true,
+    auto_continue: autoContinue,
+  };
+}
+
 export function saveShowDelivery(showId: string, action: NewEpisodeAction, autoLimit?: number) {
   return serializePreferenceWrite(async () => {
     const current = await getQueuePreferences();
-    const previous = current.shows[showId];
-    const accountAutoContinue = current.auto_continue !== false;
-    current.shows[showId] = {
-      action,
-      auto_limit: autoLimit ?? previous?.auto_limit ?? current.auto_limit,
-      order: previous?.order ?? (accountAutoContinue ? 'follow' : 'off'),
-      skip_completed: previous?.skip_completed ?? true,
-      auto_continue: previous?.auto_continue ?? accountAutoContinue,
-    };
+    const previous = current.shows[showId] ?? deliveryDefaults(current);
+    current.shows[showId] = { ...previous, action, auto_limit: autoLimit ?? previous.auto_limit };
     return putQueuePreferences(current);
   });
 }
@@ -199,13 +203,15 @@ export function queueConflictVersion(error: unknown) {
   return typeof version === 'number' ? version : null;
 }
 
-export function saveQueueDefaults(action: NewEpisodeAction, autoLimit?: number) {
+export function saveQueueDefaults(action: NewEpisodeAction, followed: PodcastSummary[]) {
   return serializePreferenceWrite(async () => {
     const current = await getQueuePreferences();
-    current.default_action = action;
-    if (autoLimit !== undefined) {
-      current.auto_limit = Math.max(0, Math.min(100, autoLimit));
+    // The API applies the account fallback dynamically. Keep existing follows on their old rule
+    // in the same preferences write that changes the default for future follows.
+    for (const { id } of followed) {
+      current.shows[id] ??= deliveryDefaults(current);
     }
+    current.default_action = action;
     return putQueuePreferences(current);
   });
 }

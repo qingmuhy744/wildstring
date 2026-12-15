@@ -521,6 +521,26 @@ test('播客续播偏好保存失败可以重试，重试只提交偏好', async
   expect(queueWrites).toBe(0);
 });
 
+test('全屏播客进度在鼠标移开和失焦后仍显示，键盘可以定位', async ({ page }) => {
+  await openRadio(page);
+  const bar = page
+    .locator('.fullscreen-player .timeline')
+    .getByRole('slider', { name: '播放进度' });
+  await bar.fill('6');
+  await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(6);
+  await bar.hover();
+  await bar.focus();
+  const fill = () => bar.evaluate((node) => getComputedStyle(node).backgroundImage);
+  const active = await fill();
+  expect(active).toContain('linear-gradient');
+  await bar.press('ArrowRight');
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(6);
+  await bar.press('ArrowLeft');
+  await page.mouse.move(0, 0);
+  await bar.blur();
+  await expect.poll(fill).toBe(active);
+});
+
 test('切换接下来播放面板后左侧收音机仍保留', async ({ page }) => {
   await openRadio(page);
   const radio = page.locator('.retro-radio');
@@ -1341,6 +1361,52 @@ test('单集行快捷待播切换、统一待播列表一键播放及底栏播�
   await queuePanel.getByRole('button', { name: '关闭队列', exact: true }).click();
 });
 
+test('默认待播规则只影响以后新关注的节目，当前规则在重开后保持', async ({ page }) => {
+  await login(page);
+  await podcastCatalog(page);
+  const endpoint = '/api/v1/podcasts/queue/preferences';
+  const original = await (await page.request.get(endpoint)).json();
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const dialog = page.getByRole('dialog', { name: '待播列表' });
+  const open = async () => {
+    await page.getByRole('button', { name: '待播列表', exact: true }).click();
+    await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
+  };
+  const account = dialog.getByRole('combobox', { name: '新关注节目默认' });
+  const existing = dialog.getByRole('combobox', { name: '午后广播测试新集自动待播' });
+  try {
+    const setup = await page.request.put(endpoint, {
+      headers,
+      data: {
+        default_action: 'queue_next',
+        auto_limit: 9,
+        auto_continue: false,
+        shows: {},
+      },
+    });
+    expect(setup.ok()).toBeTruthy();
+    await open();
+    await expect(existing).toHaveValue('queue_next');
+    await account.selectOption('ignore');
+    await expect(account).toHaveValue('ignore');
+    await expect(existing).toHaveValue('queue_next');
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    await open();
+    await expect(account).toHaveValue('ignore');
+    await expect(existing).toHaveValue('queue_next');
+    await account.selectOption('queue_last');
+    await expect(account).toHaveValue('queue_last');
+    const saved = await (await page.request.get(endpoint)).json();
+    expect(saved.shows['radio-test']).toMatchObject({
+      action: 'queue_next',
+      auto_continue: false,
+      auto_limit: 9,
+    });
+  } finally {
+    expect((await page.request.put(endpoint, { headers, data: original })).ok()).toBeTruthy();
+  }
+});
+
 test('待播仅把移动的单集转为手动，单节目分发保存失败恢复原值', async ({ page, isMobile }, info) => {
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
@@ -1372,6 +1438,10 @@ test('待播仅把移动的单集转为手动，单节目分发保存失败恢�
     ]);
 
   await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
+  const account = dialog.getByRole('combobox', { name: '新关注节目默认' });
+  await account.selectOption('ignore');
+  await expect(dialog.getByRole('alert')).toContainText('未能保存新关注节目的默认设置');
+  await expect(account).toHaveValue('queue_last');
   const rule = dialog.getByRole('combobox', { name: '午后广播测试新集自动待播', exact: true });
   await expect(rule).toHaveValue('queue_last');
   await rule.selectOption('ignore');
