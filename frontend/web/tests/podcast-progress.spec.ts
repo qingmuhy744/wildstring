@@ -395,7 +395,16 @@ test('播放中定时保存、暂停和主动倒退立即同步，不污染音�
   expect(rewind.completed).toBe(false);
   await expect(page.locator('.podcast-episode-row').first()).toContainText('已听至 0:02');
   expect(musicWrites).toEqual([]);
-  expect(await (await page.request.get('/api/v1/playback/state')).json()).toEqual(music);
+  const { long_form, ...snapshot } = await (
+    await page.request.get('/api/v1/playback/state')
+  ).json();
+  expect(snapshot).toEqual(music);
+  expect(long_form).toMatchObject({
+    kind: 'podcast',
+    content_id: 'radio-6',
+    position_ms: 2000,
+    version: rewind.version,
+  });
 });
 
 test('历史离线记录发生冲突时丢弃并按服务器进度重新播放', async ({ page }) => {
@@ -473,7 +482,7 @@ test('配置为询问模式时，开始收听弹窗询问并接续', async ({ pa
   const inbox = page.getByRole('dialog', { name: '待播列表' });
   const play = inbox
     .getByRole('listitem')
-    .filter({ hasText: '给午后的一封声音来信' })
+    .filter({ hasText: '第 6 集：给午后的一封声音来信' })
     .getByRole('button', { name: '播放', exact: true });
   await play.click();
   const dialog = page.getByRole('dialog', { name: '播客单集进度' });

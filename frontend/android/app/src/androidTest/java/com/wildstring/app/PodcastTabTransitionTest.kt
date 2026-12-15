@@ -80,6 +80,8 @@ class PodcastTabTransitionTest {
             val slot = bounds("podcast-view-slot")
             val controls = bounds("podcast-controls-full") ?: bounds("podcast-controls-compact")
             val header = bounds("podcast-player-header")
+            val hearts = compose.onAllNodesWithTag("podcast-episode-favorite").fetchSemanticsNodes()
+            assertEquals("One favorite throughout tab transition, frame $index", 1, hearts.size)
             val buttons = steadyButtons.map { bounds(it)?.left }
             val image = controlsImage()
             if (slot != null && controls != null && header != null && buttons.all { it != null }) {
@@ -293,6 +295,14 @@ class PodcastTabTransitionTest {
         compose.onNodeWithTag("podcast-view-slot").assertDoesNotExist()
         val article = compose.onNodeWithTag("podcast-article-surface").fetchSemanticsNode().boundsInRoot
         val controls = compose.onNodeWithTag("podcast-controls-full").fetchSemanticsNode().boundsInRoot
+        val header = bounds("podcast-player-header")!!
+        val notes = bounds("podcast-article-tab")!!
+        val transcript = bounds("podcast-transcript-tab")!!
+        assertTrue("Reading tabs belong inside the reading column",
+            article.contains(notes.center) && article.contains(transcript.center) && notes.bottom <= bounds("podcast-article")!!.top)
+        assertTrue("Sleep belongs above the transport", header.contains(bounds("podcast-sleep-timer")!!.center))
+        assertEquals("Playback toolbar and transport share a column", controls.left, header.left, 1f)
+        assertEquals("Playback toolbar and transport share a column", controls.right, header.right, 1f)
         assertTrue("The controls must sit beside the article, not under it", controls.right <= article.left + 1f)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.waitForIdle(300, 5_000)

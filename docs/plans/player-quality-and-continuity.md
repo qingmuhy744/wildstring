@@ -8,6 +8,9 @@
 2. alpha.28 按 [Compose 审查](android-compose-performance-audit.md) 消除可证明的重复计算和组合期 IO，记录计数与设备测量边界。
 3. alpha.29 按 [长音频接续](long-form-handoff.md) 复用账号设置和进度，在 Web 与 Android 实现暂停接续。
 4. [播客内容识别](podcast-people-and-transcription.md) 两端提供可达入口与简介时间轴。支持本机临时打开 MOSS 导出的 segments.json，按起止秒、说话人和正文排版，点句定位与跟读，不接入识别服务。
+5. Android 播客在平板按播放和阅读分栏，收藏靠近单集标题。保持手机阅读时的收藏入口，复查长标题、控件对齐、切页动效和字号变化。关联断言来自 PodcastPresentationTest、PodcastTabTransitionTest 与 PodcastPlayerLayoutTest。
+
+6. 统一 Android 音乐、播客与听书的顶栏和迷你条，听书跳转与播客同序，保留横屏卡带专用键、各媒体的收藏与章节能力。git grep 反查 NativePlaybackTest、CastUiTest、PadLayoutTest、BookPlayerActionsTest 和收起、定时、听书停止断言。
 
 ## 不碰的边界
 

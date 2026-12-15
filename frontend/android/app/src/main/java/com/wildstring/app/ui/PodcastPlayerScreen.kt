@@ -117,67 +117,80 @@ internal fun PodcastPlayerScreen(
                 .safeDrawingPadding()
                 .padding(horizontal = if (wide) 24.dp else 20.dp),
         ) {
-            Layout(
+            val favorite: @Composable () -> Unit = {
+                val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
+                val pendingFavorites by vm.pendingPodcastFavorites.collectAsStateWithLifecycle()
+                val favoriteOverrides by vm.podcastFavoriteOverrides.collectAsStateWithLifecycle()
+                val episodeId = track.podcastEpisodeId
+                val loved = episodeId != null && (
+                    favoriteOverrides[episodeId] ?: (episodeId in favoriteIds || episode?.isFavorite == true)
+                )
+                if (episodeId != null) Box(Modifier.testTag("podcast-episode-favorite")) {
+                    FavoriteControl(
+                        loved = loved,
+                        pending = episodeId in pendingFavorites,
+                        click = tactile { vm.togglePodcastEpisodeFavorite(episodeId, !loved) },
+                    )
+                }
+            }
+            val tabs: @Composable () -> Unit = {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (!wide) PodcastModeTab(
+                            selected = !article,
+                            label = stringResource(R.string.pod_player_tab_cover),
+                            tag = "podcast-cover-tab",
+                            onClick = tactile { page = PodcastPage.Cover },
+                        )
+                        PodcastModeTab(
+                            selected = !transcript && (article || wide),
+                            label = stringResource(R.string.pod_player_tab_article),
+                            tag = "podcast-article-tab",
+                            onClick = tactile { page = PodcastPage.Notes },
+                        )
+                        PodcastModeTab(
+                            selected = transcript,
+                            label = stringResource(R.string.pod_player_tab_transcript),
+                            tag = "podcast-transcript-tab",
+                            onClick = tactile { page = PodcastPage.Transcript },
+                        )
+                    }
+                }
+            }
+            val navigation: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(tactile(onBack), Modifier.testTag("podcast-back")) {
+                        Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.pod_player_back_to_episodes))
+                    }
+                    if (onCast != null) CastHeaderButton(vm, onCast)
+                }
+            }
+            val timer: @Composable () -> Unit = {
+                IconButton(tactile(onSleep), Modifier.testTag("podcast-sleep-timer")) {
+                    Icon(
+                        Icons.Default.Bedtime,
+                        stringResource(R.string.pod_player_sleep_timer),
+                        tint = if (sleep.deadline != null || sleep.entryId != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    )
+                }
+            }
+            if (!wide) Layout(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                     .testTag("podcast-player-header").then(swipeModifier),
                 content = {
+                    navigation()
+                    tabs()
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(tactile(onBack), Modifier.testTag("podcast-back")) {
-                            Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.pod_player_back_to_episodes))
-                        }
-                        if (onCast != null) CastHeaderButton(vm, onCast)
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            if (!wide) PodcastModeTab(
-                                selected = !article,
-                                label = stringResource(R.string.pod_player_tab_cover),
-                                tag = "podcast-cover-tab",
-                                onClick = tactile { page = PodcastPage.Cover },
-                            )
-                            PodcastModeTab(
-                                selected = !transcript && (article || wide),
-                                label = stringResource(R.string.pod_player_tab_article),
-                                tag = "podcast-article-tab",
-                                onClick = tactile { page = PodcastPage.Notes },
-                            )
-                            PodcastModeTab(
-                                selected = transcript,
-                                label = stringResource(R.string.pod_player_tab_transcript),
-                                tag = "podcast-transcript-tab",
-                                onClick = tactile { page = PodcastPage.Transcript },
-                            )
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val favoriteIds by vm.repository.podcastFavoriteIds.collectAsStateWithLifecycle()
-                        val pendingFavorites by vm.pendingPodcastFavorites.collectAsStateWithLifecycle()
-                        val favoriteOverrides by vm.podcastFavoriteOverrides.collectAsStateWithLifecycle()
-                        val episodeId = track.podcastEpisodeId
-                        val loved = episodeId != null && (
-                            favoriteOverrides[episodeId] ?: (episodeId in favoriteIds || episode?.isFavorite == true)
-                        )
-                        if (episodeId != null) {
-                            FavoriteControl(
-                                loved = loved,
-                                pending = episodeId in pendingFavorites,
-                                click = tactile { vm.togglePodcastEpisodeFavorite(episodeId, !loved) },
-                            )
-                        }
-                        IconButton(tactile(onSleep), Modifier.testTag("podcast-sleep-timer")) {
-                            Icon(
-                                Icons.Default.Bedtime,
-                                stringResource(R.string.pod_player_sleep_timer),
-                                tint = if (sleep.deadline != null || sleep.entryId != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                            )
-                        }
+                        // Reserve one slot so the centered tabs never move when the heart changes host.
+                        Box(Modifier.size(48.dp)) { if (article) favorite() }
+                        timer()
                     }
                 },
             ) { children, constraints ->
@@ -204,55 +217,70 @@ internal fun PodcastPlayerScreen(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
-                        if (transcript) {
-                            val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
-                            key(owner, track.id) {
-                                PodcastTranscript(vm, owner, track.id, episode?.description.orEmpty(), duration, wide) {
-                                    page = PodcastPage.Notes
+                        Column(Modifier.fillMaxSize()) {
+                            if (wide) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).then(swipeModifier),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    tabs()
+                                    episode?.pubDate?.takeIf { it.isNotBlank() }?.let { pub ->
+                                        Text(formatShortPubDate(pub), style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                             }
-                        } else PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
-                            Text(
-                                track.title,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                PodcastShowName(
-                                    name = (track.album ?: track.artist).ifBlank { stringResource(R.string.pod_player_fallback_album) },
-                                    onOpen = if (track.podcast?.podcastId != null || track.podcastEpisodeId != null) tactile(onOpenShow) else null,
-                                    color = MaterialTheme.colorScheme.tertiary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    tag = "podcast-player-article-show",
-                                )
-                                episode?.pubDate?.takeIf { it.isNotBlank() }?.let { pub ->
+                            if (transcript) {
+                                val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
+                                key(owner, track.id) {
+                                    PodcastTranscript(vm, owner, track.id, episode?.description.orEmpty(), duration, wide)
+                                }
+                            } else PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
+                                if (!wide) {
                                     Text(
-                                        formatShortPubDate(pub),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        track.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        PodcastShowName(
+                                            name = (track.album ?: track.artist).ifBlank { stringResource(R.string.pod_player_fallback_album) },
+                                            onOpen = if (track.podcast?.podcastId != null || track.podcastEpisodeId != null) tactile(onOpenShow) else null,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            tag = "podcast-player-article-show",
+                                        )
+                                        episode?.pubDate?.takeIf { it.isNotBlank() }?.let { pub ->
+                                            Text(
+                                                formatShortPubDate(pub),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider()
                                 }
-                            }
-                            HorizontalDivider()
-                            val description = episode?.description.orEmpty()
-                            if (description.isNotBlank()) {
-                                val cast = vm.cast.state.collectAsStateWithLifecycle()
-                                val local = vm.position.collectAsStateWithLifecycle()
-                                PodcastArticleText(
-                                    description, body, duration,
-                                    positionMs = { cast.value.activeState?.positionMs ?: local.value },
-                                    onSectionBounds = onSectionBounds,
-                                    onSeek = vm::seek,
-                                )
-                            } else if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.pod_player_loading_article)) }
-                            else if (error == null) Text(stringResource(R.string.pod_player_no_article), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            error?.let { message ->
-                                Text(if (episode != null) stringResource(R.string.pod_player_saved_article) else message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                TextButton({ reload++ }) { Text(stringResource(R.string.pod_player_reload)) }
+                                val description = episode?.description.orEmpty()
+                                if (description.isNotBlank()) {
+                                    val cast = vm.cast.state.collectAsStateWithLifecycle()
+                                    val local = vm.position.collectAsStateWithLifecycle()
+                                    PodcastArticleText(
+                                        description, body, duration,
+                                        positionMs = { cast.value.activeState?.positionMs ?: local.value },
+                                        onSectionBounds = onSectionBounds,
+                                        onSeek = vm::seek,
+                                    )
+                                } else if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(stringResource(R.string.pod_player_loading_article)) }
+                                else if (error == null) Text(stringResource(R.string.pod_player_no_article), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                error?.let { message ->
+                                    Text(if (episode != null) stringResource(R.string.pod_player_saved_article) else message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton({ reload++ }) { Text(stringResource(R.string.pod_player_reload)) }
+                                }
                             }
                         }
                     }
@@ -285,49 +313,55 @@ internal fun PodcastPlayerScreen(
                                 ),
                         )
                         Spacer(Modifier.height(18.dp))
-                        Text(
-                            track.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.fillMaxWidth().testTag("podcast-player-title"),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        val showName = track.album?.takeIf { it.isNotBlank() }
-                        val authorName = track.artist.takeIf { it.isNotBlank() && it != track.album }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            if (showName != null) {
-                                PodcastShowName(
-                                    name = showName,
-                                    onOpen = if (track.podcast?.podcastId != null || track.podcastEpisodeId != null) tactile(onOpenShow) else null,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    tag = "podcast-player-show",
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                            }
-                            if (showName != null && authorName != null) {
-                                Text(" · ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (authorName != null) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    authorName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                            } else if (showName == null) {
-                                Text(
-                                    track.artist,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    track.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.fillMaxWidth().testTag("podcast-player-title"),
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                Spacer(Modifier.height(6.dp))
+                                val showName = track.album?.takeIf { it.isNotBlank() }
+                                val authorName = track.artist.takeIf { it.isNotBlank() && it != track.album }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    if (showName != null) {
+                                        PodcastShowName(
+                                            name = showName,
+                                            onOpen = if (track.podcast?.podcastId != null || track.podcastEpisodeId != null) tactile(onOpenShow) else null,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            tag = "podcast-player-show",
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    }
+                                    if (showName != null && authorName != null) {
+                                        Text(" · ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (authorName != null) {
+                                        Text(
+                                            authorName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    } else if (showName == null) {
+                                        Text(
+                                            track.artist,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
+                            Box(Modifier.size(48.dp)) { if (wide || !article) favorite() }
                         }
                     }
                 }
@@ -365,13 +399,15 @@ internal fun PodcastPlayerScreen(
                 Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                // Wide screens never trade reading space for control size: cover + full controls beside the article.
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) { coverPane() }
-                    PodcastPlayerControls(
-                        vm, state, duration, onQueue, onCast, compact = false, motionAllowed = motionAllowed,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).then(swipeModifier),
-                    )
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Column(Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxSize()) {
+                        PlayerColumnHeader(Modifier.testTag("podcast-player-header").then(swipeModifier), navigation) { timer() }
+                        Box(Modifier.weight(1f).fillMaxWidth()) { coverPane() }
+                        PodcastPlayerControls(
+                            vm, state, duration, onQueue, onCast, compact = false, motionAllowed = motionAllowed,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).then(swipeModifier),
+                        )
+                    }
                 }
                 Box(Modifier.weight(1.25f).fillMaxHeight()) { articlePane() }
             } else {

@@ -1303,7 +1303,6 @@
     <string name="pod_transcript_permission">没有读取权限，请重新选择文件并允许访问。</string>
     <string name="pod_transcript_unreadable">无法读取文件，请检查文件是否可用并重新选择。</string>
     <string name="pod_transcript_invalid">逐字稿为空或格式有误，请重新选择 MOSS 导出的 segments.json。</string>
-    <string name="pod_transcript_notes">查看简介</string>
     <string name="pod_transcript_timeline">简介时间轴</string>
     <string name="pod_transcript_no_timeline">本集简介没有可跳转的时间码。</string>
     <string name="pod_player_tab_transcript">逐字稿</string>

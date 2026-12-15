@@ -1303,7 +1303,6 @@
     <string name="pod_transcript_permission">Access denied. Select the file again and allow read access.</string>
     <string name="pod_transcript_unreadable">Couldn’t read the file. Check that it’s available and select it again.</string>
     <string name="pod_transcript_invalid">Empty or invalid transcript. Choose a segments.json file exported by MOSS.</string>
-    <string name="pod_transcript_notes">View show notes</string>
     <string name="pod_transcript_timeline">Show notes timeline</string>
     <string name="pod_transcript_no_timeline">There are no timestamps in these notes.</string>
     <string name="pod_player_tab_transcript">Transcript</string>

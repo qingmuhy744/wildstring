@@ -45,7 +45,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PodcastTranscript(
-    vm: MusicViewModel, owner: String?, episodeId: String, description: String, duration: Long, wide: Boolean, onNotes: () -> Unit,
+    vm: MusicViewModel, owner: String?, episodeId: String, description: String, duration: Long, wide: Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -97,10 +97,7 @@ internal fun PodcastTranscript(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(stringResource(R.string.pod_transcript_empty), style = MaterialTheme.typography.titleLarge)
                         Text(stringResource(R.string.pod_transcript_reason), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(open, enabled = !busy && owner != null) { Text(stringResource(R.string.pod_transcript_open)) }
-                            TextButton(tactile(onNotes)) { Text(stringResource(R.string.pod_transcript_notes)) }
-                        }
+                        FilledTonalButton(open, enabled = !busy && owner != null) { Text(stringResource(R.string.pod_transcript_open)) }
                         HorizontalDivider()
                         Text(stringResource(R.string.pod_transcript_timeline), style = MaterialTheme.typography.titleMedium)
                         if (timeline.isEmpty()) {

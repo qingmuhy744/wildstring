@@ -80,7 +80,7 @@ class PodcastPlayerLayoutTest {
                         Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 key(current.value) {
-                                    PodcastTranscript(vm, vm.repository.session.cacheScope(), current.value, notes, 7200000, maxWidth >= 840.dp) {}
+                                    PodcastTranscript(vm, vm.repository.session.cacheScope(), current.value, notes, 7200000, maxWidth >= 840.dp)
                                 }
                             }
                         }
@@ -212,6 +212,7 @@ class PodcastPlayerLayoutTest {
                         .assertIsDisplayed().assertHasClickAction().performClick()
                     compose.onNodeWithTag("podcast-transcript-tab").assertIsSelected()
                     compose.onNodeWithTag("podcast-transcript").assertIsDisplayed()
+                    compose.onNodeWithTag("podcast-episode-favorite").assertIsDisplayed()
                     compose.onNodeWithText(uiString(R.string.pod_transcript_timeline)).assertIsDisplayed()
                     capture("podcast-transcript-$suffix")
                     compose.runOnIdle {
@@ -225,7 +226,7 @@ class PodcastPlayerLayoutTest {
                     compose.onNodeWithTag("transcript-line-0").assertIsDisplayed().assertIsSelected()
                     capture("podcast-transcript-loaded-$suffix")
                     compose.onNodeWithContentDescription(uiString(R.string.pod_transcript_close)).performClick()
-                    compose.onNodeWithText(uiString(R.string.pod_transcript_notes)).performClick()
+                    compose.onNodeWithTag("podcast-article-tab").performClick()
                     compose.onNodeWithTag("podcast-article-tab").assertIsSelected()
                     if (wide) {
                         compose.onNodeWithTag("podcast-controls-full").assertIsDisplayed()

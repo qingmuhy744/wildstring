@@ -231,7 +231,9 @@ class CastUiTest {
                 compose.onNodeWithTag("cast-sheet-close").performClick()
                 compose.onNodeWithTag("book-audio-collapse").performClick()
                 compose.onNodeWithTag("book-mini-player").assertIsDisplayed()
-                compose.onNodeWithTag("mini-player-cast").assertDoesNotExist()
+                compose.onNodeWithTag("mini-player-cast").assertIsDisplayed().performClick()
+                compose.onNodeWithTag("cast-bridge-device-speaker").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("cast-sheet-close").performClick()
             } finally {
                 compose.runOnIdle {
                     vm.bookPlayback.stopAndClose()
