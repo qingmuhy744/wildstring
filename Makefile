@@ -45,7 +45,7 @@ ANDROID_TEST_BACKEND ?=
 DEV_WEB_HOST ?= 127.0.0.1
 DOCKER = $(COMPOSE) --project-directory "$(CURDIR)" --env-file .env -p "$(PROJECT)" -f deploy/compose.yaml
 
-.PHONY: help env setup sync dev dev-web android-design scan import-music admin check hooks-check lint format format-check security test build-web icons browser-install test-web test-large-web test-browse-web test-transcoding-web web-test-server shots ci health docker-config docker-build docker-up docker-pull docker-down docker-status docker-logs docker-smoke docker-scan docker-import docker-admin docker-test fingerprint-check
+.PHONY: help env setup sync dev dev-web android-design scan import-music admin check hooks-check lint format format-check security test build-web icons browser-install test-web test-large-web test-browse-web test-transcoding-web web-test-server shots ci health docker-config docker-build docker-delta docker-up docker-pull docker-down docker-status docker-logs docker-smoke docker-scan docker-import docker-admin docker-test fingerprint-check
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -329,6 +329,9 @@ docker-config: env ## Validate resolved Compose configuration
 
 docker-build: env ## Build backend image with the React Web UI
 	$(DOCKER) build
+
+docker-delta: ## Compare compressed layers (IMAGE=repository PREVIOUS=tag CURRENT=tag-or-digest)
+	@$(PYTHON) scripts/docker_delta.py "$(IMAGE)" "$(PREVIOUS)" "$(CURRENT)"
 
 docker-up: docker-build ## Build and start the local container; wait for health
 	$(DOCKER) up -d --no-build --wait --wait-timeout 60

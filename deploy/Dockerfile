@@ -1,10 +1,10 @@
-ARG PYTHON_IMAGE=python:3.12-slim-bookworm
-ARG NODE_IMAGE=node:22-bookworm-slim
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
 FROM ${PYTHON_IMAGE} AS python-build
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
 WORKDIR /app
-COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /uvx /usr/local/bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336 /uv /uvx /usr/local/bin/
 
 FROM python-build AS requirements
 COPY backend/pyproject.toml backend/uv.lock ./
@@ -28,7 +28,9 @@ ARG WILDSTRING_DIRTY
 RUN PYTHONPATH=src python -c 'import json; from wildstring import get_build_info; print(json.dumps(get_build_info()))' > src/wildstring/_build_info.json
 RUN uv pip install --no-deps --python .venv/bin/python --target /app/app-site .
 
-FROM ${NODE_IMAGE} AS web
+FROM ${NODE_IMAGE} AS node-base
+
+FROM node-base AS web
 WORKDIR /web
 COPY frontend/web/package.json frontend/web/package-lock.json ./
 RUN npm ci
@@ -36,7 +38,7 @@ COPY frontend/web/ ./
 COPY --from=builder /app/src/wildstring/_build_info.json ./build-info.json
 RUN npm run build
 
-FROM ${PYTHON_IMAGE} AS runtime
+FROM ${PYTHON_IMAGE} AS runtime-base
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -54,11 +56,13 @@ RUN apt-get update --error-on=any \
     && mkdir -p /data/.tmp /music /podcasts \
     && chmod 700 /data/.tmp \
     && chown -R wildstring:wildstring /data /podcasts
-COPY --from=web /usr/local/bin/node /usr/local/bin/node
-COPY --from=web /usr/local/LICENSE /usr/share/doc/node/LICENSE
-COPY --from=dependencies /app/.venv /app/.venv
-COPY --from=web /web/dist /app/web
-COPY --from=builder /app/app-site /app/app-site
+COPY --link --from=node-base /usr/local/bin/node /usr/local/bin/node
+COPY --link --from=node-base /usr/local/LICENSE /usr/share/doc/node/LICENSE
+
+FROM runtime-base AS runtime
+COPY --link --from=dependencies /app/.venv /app/.venv
+COPY --link --from=web /web/dist /app/web
+COPY --link --from=builder /app/app-site /app/app-site
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=6s --start-period=10s --retries=3 \

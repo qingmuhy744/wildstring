@@ -170,6 +170,20 @@ make docker-down
 
 容器内使用 `make docker-import`、`make docker-scan` 和 `make docker-admin` 导入、扫描及设置管理员。使用已发布镜像时，在 `.env` 将 `WILDSTRING_IMAGE` 设为实际发布标签，再运行 `make docker-pull`；版本与发布状态见 `docs/releases/`。
 
+### Docker 增量拉取
+
+Release 用同一仓库的 `buildcache` 标签保存跨版本 BuildKit 缓存，包含中间构建阶段。该标签仅供构建使用。部署仍选择发布版本，升级前保留本地上一版镜像。首次填充缓存、缓存不可用或基础依赖更新时，下载量可能增加。
+
+[Dockerfile](../deploy/Dockerfile) 按多架构摘要固定 Python、Node 和 uv。合入上游修复时更新相应摘要，核对 amd64 和 arm64。Python 基础镜像更新会重新安装系统包。单独刷新系统包可用 `docker buildx build --no-cache-filter runtime-base -f deploy/Dockerfile .`，仅在本地构建不会替换发布缓存。
+
+Release 任务摘要按架构比较上一发布版与本次推送摘要。也可只读查询两个版本的压缩层增量，命令不会下载镜像内容。
+
+```sh
+make docker-delta IMAGE=ghcr.io/qingmuhy744/wildstring PREVIOUS=v0.9.0-alpha.30 CURRENT=v0.9.0-alpha.31
+```
+
+仅应用变更却超过目标时，检查发布日志中 `importing cache manifest`、`runtime-base` 和 `dependencies` 的命中情况。清单计算不含配置、网络重试或代理流量。读取失败时查看任务日志，不能将缺失数据当作零增量。
+
 ## 代理、备份与 TLS
 
 - 构建代理使用 `.env` 中的 `DOCKER_HTTP_PROXY` 与 `DOCKER_HTTPS_PROXY`，地址必须能从 Docker 构建环境访问，不要使用容器内的 `127.0.0.1` 指向宿主机代理。
