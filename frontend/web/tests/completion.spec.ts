@@ -215,6 +215,7 @@ test('完整离线下载、断网刷新静态壳、Blob播放、删除及退出�
   await login(page);
   await downloadFirst(page);
   expect(await downloads(page)).toBe(1);
+  await section(page, '个人设置');
   await offline(context, page);
   await page.getByRole('button', { name: '离线播放 晴天测试曲', exact: true }).click();
   await expect.poll(async () => (await audio(page)).source.startsWith('blob:')).toBe(true);

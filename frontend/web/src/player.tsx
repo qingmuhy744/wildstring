@@ -2,7 +2,15 @@ import { playbackSyncMode } from './sync-mode';
 import { AudioChapterDrawer } from './book-chapter-list';
 import { trackUnavailableReason } from './api';
 import { hints } from './help-content';
-import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from './i18n';
 import type { Book, BookAudioSession } from './book-reader';
@@ -16,7 +24,7 @@ import {
   type PlaybackPlan,
   type Track,
 } from './api';
-import { Cover } from './cover';
+import { Cover, coverUrl } from './cover';
 import { PlaybackGlyph } from './playback-glyph';
 import { Icon } from './icons';
 import {
@@ -630,10 +638,6 @@ export function usePlayer(userId: string) {
       element?.removeAttribute('src');
       element?.load();
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
-      if ('mediaSession' in navigator) {
-        navigator.mediaSession.metadata = null;
-        navigator.mediaSession.playbackState = 'none';
-      }
     };
   }, []);
 
@@ -2077,54 +2081,6 @@ export function usePlayer(userId: string) {
     }
   }
 
-  useEffect(() => {
-    if (!current || !('mediaSession' in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: current.title,
-      artist: artist(current),
-      album: current.album || '',
-    });
-    const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
-      ['play', resume],
-      [
-        'pause',
-        () => {
-          pauseUser();
-        },
-      ],
-      ['previoustrack', () => step(-1)],
-      ['nexttrack', () => step(1)],
-      [
-        'seekto',
-        (details) => {
-          if (details.seekTime !== undefined) seek(details.seekTime);
-        },
-      ],
-    ];
-    for (const [action, handler] of actions) {
-      try {
-        navigator.mediaSession.setActionHandler(action, handler);
-      } catch {
-        /* optional browser feature */
-      }
-    }
-    return () => {
-      for (const [action] of actions) {
-        try {
-          navigator.mediaSession.setActionHandler(action, null);
-        } catch {
-          /* optional */
-        }
-      }
-    };
-    // Handlers are refreshed whenever the selected track or its seekable duration changes.
-  }, [current, index, queue, duration]);
-
-  useEffect(() => {
-    if ('mediaSession' in navigator)
-      navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
-  }, [playing]);
-
   return {
     audio,
     visualPhase,
@@ -2557,6 +2513,7 @@ export function usePlayer(userId: string) {
     step,
     seek,
     toggle,
+    resume,
     pause: pauseUser,
     setVolume,
     toggleMute: () => setVolume(volume === 0 ? beforeMute.current : 0),
@@ -2699,6 +2656,104 @@ export function usePlayer(userId: string) {
 }
 
 export type Player = ReturnType<typeof usePlayer>;
+
+/** Both audio elements share the browser's one system media session. */
+export function useSystemMediaSession(player: Player, books: BookAudioSession) {
+  const { book, current: chapter } = books;
+  const track = book ? null : player.current;
+  const playing = book ? books.playing : player.playing;
+  const active = !!(book || track);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    if (book) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: chapter?.title || book.title,
+        artist: (book.narrators?.length ? book.narrators : book.authors)?.join(' · ') || '',
+        album: book.title,
+        artwork: book.has_cover
+          ? [{ src: '/api/v1/books/' + encodeURIComponent(book.id) + '/cover' }]
+          : [],
+      });
+    } else if (track) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: track.title,
+        artist: artist(track),
+        album: track.album || '',
+        artwork:
+          track.has_cover || track.cover_url
+            ? [{ src: coverUrl(track.id, 512, track.cover_url) }]
+            : [],
+      });
+    } else navigator.mediaSession.metadata = null;
+  }, [book, chapter, track]);
+
+  useEffect(() => {
+    if ('mediaSession' in navigator)
+      navigator.mediaSession.playbackState = !active ? 'none' : playing ? 'playing' : 'paused';
+  }, [active, playing]);
+
+  // A chapter can start partway through a file. Expose chapter-relative time to the OS.
+  const duration = chapter?.duration_ms ?? 0;
+  useEffect(() => {
+    if (!navigator.mediaSession?.setPositionState || !book || duration <= 0) return;
+    navigator.mediaSession.setPositionState({
+      duration: duration / 1000,
+      position: Math.min(duration, Math.max(0, books.positionMs)) / 1000,
+      playbackRate: books.rate,
+    });
+  }, [book, duration, books.positionMs, books.rate]);
+
+  const handle = useEffectEvent(
+    (action: MediaSessionAction, details: MediaSessionActionDetails) => {
+      if (book) {
+        if ((action === 'play' && !playing) || (action === 'pause' && playing)) books.togglePlay();
+        if (action === 'previoustrack') books.choose(books.index - 1, playing);
+        if (action === 'nexttrack') books.next();
+        if (action === 'seekto' && details.seekTime !== undefined)
+          books.seekToChapterMs(details.seekTime * 1000);
+        if (action === 'seekbackward') books.seekBy(-(details.seekOffset ?? 15));
+        if (action === 'seekforward') books.seekBy(details.seekOffset ?? 30);
+      } else if (track) {
+        if (action === 'play') player.resume();
+        if (action === 'pause') player.pause();
+        if (action === 'previoustrack') player.step(-1);
+        if (action === 'nexttrack') player.step(1);
+        if (action === 'seekto' && details.seekTime !== undefined) player.seek(details.seekTime);
+      }
+    },
+  );
+  const listening = !!book;
+  useEffect(() => {
+    if (!active || !('mediaSession' in navigator)) return;
+    const session = navigator.mediaSession;
+    const actions: MediaSessionAction[] = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'];
+    if (listening) actions.push('seekbackward', 'seekforward');
+    const registered: MediaSessionAction[] = [];
+    for (const action of actions) {
+      try {
+        session.setActionHandler(action, (details) => handle(action, details));
+        registered.push(action);
+      } catch {
+        // A browser may expose Media Session without supporting every action.
+      }
+    }
+    return () => {
+      for (const action of registered) session.setActionHandler(action, null);
+      if (listening) session.setPositionState?.();
+    };
+  }, [active, listening]);
+
+  useEffect(
+    () => () => {
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = 'none';
+      }
+    },
+    [],
+  );
+}
 
 const BOOK_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as const;
 

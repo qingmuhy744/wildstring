@@ -1327,6 +1327,13 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '返回书架', exact: true }).click();
 
+    // The system session follows the active player without needing a pause.
+    await section(page, '全部歌曲');
+    await page.getByRole('button', { name: '播放全部', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title))
+      .toBeTruthy();
+    await section(page, '书架');
     // Start audiobook and switch away to Tracks -> persistent dock remains visible.
     const audioBook = (
       await (await page.request.get(`/api/v1/books?library_id=${lib.id}`)).json()
@@ -1344,6 +1351,12 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await page.getByRole('button', { name: '收听', exact: true }).click();
     const playerBar = page.getByRole('region', { name: '音乐播放器', exact: true });
     await expect(playerBar).toContainText(audioBook.title);
+    await expect
+      .poll(() => page.evaluate(() => navigator.mediaSession.metadata?.album))
+      .toBe(audioBook.title);
+    await expect
+      .poll(() => page.evaluate(() => navigator.mediaSession.playbackState))
+      .toBe('playing');
     if (info.project.name === 'mobile') await page.getByLabel('浏览方式').selectOption('tracks');
     else await page.locator('.sidebar').getByRole('button', { name: '歌曲' }).first().click();
     await expect(playerBar).toContainText(audioBook.title);
@@ -1352,6 +1365,9 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await expect(page.getByRole('heading', { name: audioBook.title })).toBeVisible();
     await playerBar.getByRole('button', { name: '结束听书', exact: true }).click();
     await expect(playerBar).not.toContainText(audioBook.title);
+    await expect
+      .poll(() => page.evaluate(() => navigator.mediaSession.metadata?.album))
+      .not.toBe(audioBook.title);
 
     // Owner grants member access in Management UI and member sees restricted book.
     const visitorCreds = {

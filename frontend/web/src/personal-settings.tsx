@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
 import { AccountSettings, LanguageControl } from './accounts';
+import { DesktopInstall } from './desktop-install';
 import { ThemeControl } from './theme';
 import { PlaybackStyleControl } from './playback-style';
 import { RadioClickControl } from './radio-click';
@@ -85,7 +86,7 @@ function AboutSettings() {
   };
   return (
     <div className="management-card">
-      <h2>撒野 / WildString</h2>
+      <DesktopInstall />
       {details(t('settings.buildWeb'), version, __WILDSTRING_BUILD__)}
       {server && details(t('settings.buildServer'), server.version, server.build)}
       {!server && !failed && (

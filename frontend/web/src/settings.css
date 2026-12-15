@@ -392,6 +392,29 @@
   }
 }
 
+.desktop-install {
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.desktop-install img {
+  border-radius: 10px;
+}
+.desktop-install > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.desktop-install h2 {
+  margin: 0;
+}
+.desktop-install p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
 .about-build + .about-build {
   border-top: 1px solid var(--border);
   margin-top: 24px;
