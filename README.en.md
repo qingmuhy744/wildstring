@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.0-alpha.31](docs/releases/v0.9.0-alpha.31.md)** · Select and annotate text across lines and paragraphs on Android. Web and Android remember your ebook typography, including first-line indents and line and paragraph spacing, on this device for each account.
+- **Pre-release [v0.9.0-alpha.32](docs/releases/v0.9.0-alpha.32.md)** · Web and Android sync reading and listening progress by chapter. Android adds haptic feedback on the bookshelf and improves DLNA resume and device handoff. Back up the data volume before upgrading.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
