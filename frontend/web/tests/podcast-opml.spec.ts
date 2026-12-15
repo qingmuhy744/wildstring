@@ -49,8 +49,8 @@ test('OPML 导入先预览、可勾选，再分批导入并逐条显示结果', 
   });
   await login(page);
   await podcastCatalog(page);
-  await page.locator('.podcasts-more-trigger').click();
-  await page.getByRole('menuitem', { name: '导入 OPML' }).click();
+  await page.getByRole('button', { name: '+ 添加节目', exact: true }).click();
+  await page.getByRole('button', { name: '导入 OPML' }).click();
   const dialog = page.getByRole('dialog', { name: '导入 OPML' });
   await dialog.getByLabel('选择 OPML 文件').setInputFiles({
     name: 'subscriptions.opml',
@@ -102,8 +102,8 @@ test('导入超过一批时按 10 个一批提交', async ({ page }) => {
   });
   await login(page);
   await podcastCatalog(page);
-  await page.locator('.podcasts-more-trigger').click();
-  await page.getByRole('menuitem', { name: '导入 OPML' }).click();
+  await page.getByRole('button', { name: '+ 添加节目', exact: true }).click();
+  await page.getByRole('button', { name: '导入 OPML' }).click();
   const dialog = page.getByRole('dialog', { name: '导入 OPML' });
   await dialog.getByLabel('选择 OPML 文件').setInputFiles({
     name: 'big.opml',
@@ -121,8 +121,8 @@ test('解析失败时显示中文错误', async ({ page }) => {
   );
   await login(page);
   await podcastCatalog(page);
-  await page.locator('.podcasts-more-trigger').click();
-  await page.getByRole('menuitem', { name: '导入 OPML' }).click();
+  await page.getByRole('button', { name: '+ 添加节目', exact: true }).click();
+  await page.getByRole('button', { name: '导入 OPML' }).click();
   const dialog = page.getByRole('dialog', { name: '导入 OPML' });
   await dialog.getByLabel('选择 OPML 文件').setInputFiles({
     name: 'empty.opml',
@@ -137,6 +137,7 @@ test('导出 OPML 下载当前账号关注的节目', async ({ page }) => {
   await login(page);
   await podcastCatalog(page);
   await page.locator('.podcasts-more-trigger').click();
+  await expect(page.getByRole('menuitem', { name: '导入 OPML' })).toHaveCount(0);
   const link = page.getByRole('menuitem', { name: '导出 OPML' });
   await expect(link).toHaveAttribute('href', '/api/v1/podcasts/opml/export');
   const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
@@ -145,4 +146,15 @@ test('导出 OPML 下载当前账号关注的节目', async ({ page }) => {
   expect(response.ok()).toBe(true);
   const text = await response.text();
   expect(text).toContain('<opml version="2.0">');
+});
+
+test('批量导入关闭后，焦点回到添加页原入口', async ({ page }) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.getByRole('button', { name: '+ 添加节目', exact: true }).click();
+  const opener = page.getByRole('button', { name: '导入 OPML' });
+  await opener.click();
+  await expect(page.getByLabel('选择 OPML 文件')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
 });

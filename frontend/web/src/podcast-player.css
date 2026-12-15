@@ -1232,6 +1232,38 @@
   color: var(--paper-muted);
   flex: none;
 }
+.fullscreen-player[data-player-kind='podcast'] .timeline input[type='range'] {
+  accent-color: var(--accent);
+}
+
+/* Native WebKit ranges can dim when the window loses focus. Keep progress visible. */
+@media (forced-colors: none) {
+  @supports selector(input::-webkit-slider-thumb) {
+    .fullscreen-player[data-player-kind='podcast'] .timeline input[type='range']:enabled {
+      appearance: none;
+      background: linear-gradient(
+        to right,
+        var(--accent) var(--played),
+        var(--paper-line) var(--played)
+      );
+      border-radius: 999px;
+    }
+    .fullscreen-player[data-player-kind='podcast'] .timeline input:enabled::-webkit-slider-thumb {
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      background: var(--accent);
+      border: 2px solid var(--desk);
+      border-radius: 50%;
+    }
+    .fullscreen-player[data-player-kind='podcast']
+      .timeline
+      input:is(:hover, :focus-visible):enabled::-webkit-slider-thumb {
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+    }
+  }
+}
+
 .fullscreen-player[data-player-kind='podcast'] .podcast-transport {
   --transport-button-size: 46px;
   --transport-play-size: 54px;

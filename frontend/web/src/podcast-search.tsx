@@ -150,6 +150,7 @@ function Artwork({ src, title }: { src: string; title: string }) {
 
 export function PodcastSearchPage({
   canAdd,
+  onImport,
   initialQuery = '',
   initialExplore = false,
   onClose,
@@ -157,6 +158,7 @@ export function PodcastSearchPage({
   onOpen,
 }: {
   canAdd: boolean;
+  onImport: () => void;
   initialQuery?: string;
   initialExplore?: boolean;
   onClose: () => void;
@@ -395,19 +397,28 @@ export function PodcastSearchPage({
       }}
     >
       <header className="podcast-explore-header">
-        <div>
-          <h2 id="podcast-search-title" ref={heading} tabIndex={-1}>
-            {explore
-              ? t('podcastSearch.headingExplore')
-              : canAdd
-                ? t('podcastSearch.headingSearchOrAdd')
-                : t('podcastSearch.headingSearch')}
-          </h2>
-          <p>{t('podcastSearch.subheading')}</p>
+        <h2 id="podcast-search-title" ref={heading} tabIndex={-1}>
+          {explore
+            ? t('podcastSearch.headingExplore')
+            : canAdd
+              ? t('podcastSearch.headingSearchOrAdd')
+              : t('podcastSearch.headingSearch')}
+        </h2>
+        <div className="podcast-explore-actions">
+          {canAdd && (
+            <button
+              type="button"
+              className="podcasts-action-btn"
+              onClick={onImport}
+              title={t('podcasts.opmlImportTitle')}
+            >
+              {t('podcasts.importOpml')}
+            </button>
+          )}
+          <button type="button" className="podcast-back-btn" onClick={onClose}>
+            {t('podcastSearch.backToRadio')}
+          </button>
         </div>
-        <button type="button" className="podcast-back-btn" onClick={onClose}>
-          {t('podcastSearch.backToRadio')}
-        </button>
       </header>
       <div className="podcast-search-controls">
         <form
@@ -530,12 +541,6 @@ export function PodcastSearchPage({
                   : t('podcastSearch.noResultsRegion')}
               </strong>
               <span>{t('podcastSearch.noResultsHint')}</span>
-            </div>
-          )}
-          {!term && !explore && (
-            <div className="podcast-search-empty">
-              <strong>{t('podcastSearch.searchStartPromptTitle')}</strong>
-              <span>{t('podcastSearch.searchStartPromptDesc')}</span>
             </div>
           )}
           {!searching && results.length > 0 && (

@@ -54,6 +54,7 @@ export function PodcastOpmlImportDialog({
   const [done, setDone] = useState(0);
   const [results, setResults] = useState<OpmlImportResult[] | null>(null);
   const cancelled = useRef(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -62,12 +63,15 @@ export function PodcastOpmlImportDialog({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [importing, onClose]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const opener = document.activeElement;
+    cancelled.current = false;
+    fileInput.current?.focus();
+    return () => {
       cancelled.current = true;
-    },
-    [],
-  );
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
+    };
+  }, []);
 
   const readFile = async (file: File | undefined) => {
     if (!file) return;
@@ -167,6 +171,7 @@ export function PodcastOpmlImportDialog({
         <label className="podcast-opml-file">
           <span>{t('podcastOpml.selectFile')}</span>
           <input
+            ref={fileInput}
             type="file"
             accept=".opml,.xml,text/x-opml,text/xml,application/xml"
             disabled={parsing || importing}

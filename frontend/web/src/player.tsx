@@ -1,7 +1,7 @@
 import { AudioChapterDrawer } from './book-chapter-list';
 import { trackUnavailableReason } from './api';
 import { hints } from './help-content';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from './i18n';
 import type { Book, BookAudioSession } from './book-reader';
@@ -3420,6 +3420,7 @@ function Timeline({
         max={duration || 1}
         step="0.1"
         value={Math.min(position, duration || 0)}
+        style={{ '--played': duration ? `${(position / duration) * 100}%` : '0%' } as CSSProperties}
         disabled={!duration && !restricted}
         {...restrictedRange(restricted && t('cast.noSeek'))}
         title={
