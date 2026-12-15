@@ -242,8 +242,12 @@ data class CastUiState(
     internal val bookTrack: Track?
         get() = activeQueue?.let { it.tracks.getOrNull(it.index) }?.takeIf { it.bookClip != null }
 
-    internal val bookPlaybackNotice: String?
+    internal val waitingForDirectResume: Boolean
+        get() = busy && activeTarget is ActiveCastTarget.LocalDlna && activeState?.state == "paused"
+
+    internal val directPlaybackNotice: String?
         get() = when (activeState?.error) {
+            DirectDlnaController.PODCAST_RESUME_STALLED,
             DirectDlnaController.BOOK_RESUME_STALLED, DirectDlnaController.BOOK_SEEK_FAILED ->
                 error.takeIf { errorCode == "dlna_failed" && activeTarget is ActiveCastTarget.LocalDlna }
             else -> null
@@ -315,7 +319,8 @@ private fun CastUiState.withActivePlayback(
     }
     val warning = playback?.error?.takeIf { it in INITIAL_SEEK_WARNINGS }
     val reportedError = when (playback?.error) {
-        DirectDlnaController.BOOK_RESUME_STALLED -> AppLanguage.string(R.string.cast_book_resume_stalled)
+        DirectDlnaController.PODCAST_RESUME_STALLED,
+        DirectDlnaController.BOOK_RESUME_STALLED -> AppLanguage.string(R.string.cast_resume_stalled)
         DirectDlnaController.BOOK_SEEK_FAILED -> AppLanguage.string(R.string.cast_book_seek_failed)
         else -> playback?.error?.takeUnless { it.isBlank() || playbackErrorCode == null }
     }

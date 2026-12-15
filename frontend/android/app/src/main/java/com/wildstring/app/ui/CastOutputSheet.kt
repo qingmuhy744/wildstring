@@ -100,7 +100,7 @@ internal fun CastDevicePill(cast: CastUiState, tag: String, onCast: () -> Unit) 
         }
     }
     val error = if (cast.errorCode == "device_offline") stringResource(R.string.cast_device_offline) else cast.error
-    if (!error.isNullOrBlank() && cast.bookPlaybackNotice == null) {
+    if (!error.isNullOrBlank() && cast.directPlaybackNotice == null) {
         Text(error, color = colors.error, style = MaterialTheme.typography.bodySmall)
     }
 }

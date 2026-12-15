@@ -184,58 +184,121 @@ class CastUiTest {
         }
     }
 
+    private class StallingSpeaker : Dispatcher(), AutoCloseable {
+        val rejectSeek = AtomicBoolean(false)
+        val playCount = AtomicLong()
+        val unfreezeOnPlay = AtomicLong()
+        val targets = CopyOnWriteArrayList<String>()
+        private val server = MockWebServer().also {
+            it.dispatcher = this
+            it.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+        }
+        val device = DlnaDevice(
+            "uuid:test", "dlna:test", "客厅音箱", "", "", "",
+            server.url("/").toString(), "127.0.0.1", server.port,
+            server.url("/control").toString(), null, null,
+        )
+        @Volatile var state = "STOPPED"
+        @Volatile var time = "0:00:00"
+        @Volatile var advanceAt = Long.MAX_VALUE
+
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            val action = request.getHeader("SOAPACTION")!!.substringAfter('#').trimEnd('"')
+            when (action) {
+                "Play" -> {
+                    state = "PLAYING"
+                    if (playCount.incrementAndGet() == unfreezeOnPlay.get()) {
+                        advanceAt = SystemClock.elapsedRealtime() + 1_000L
+                    }
+                }
+                "Pause", "Stop" -> {
+                    advanceAt = Long.MAX_VALUE
+                    state = "STOPPED"
+                    time = "0:00:00"
+                }
+                "Seek" -> {
+                    val target = request.body.readUtf8().substringAfter("<Target>").substringBefore("</Target>")
+                    targets.add(target)
+                    if (rejectSeek.get()) return MockResponse().setResponseCode(500)
+                    time = target
+                }
+            }
+            val result = when (action) {
+                "GetTransportInfo" -> "<CurrentTransportState>$state</CurrentTransportState>"
+                "GetPositionInfo" -> {
+                    if (state == "PLAYING" && SystemClock.elapsedRealtime() >= advanceAt) time = "0:00:05"
+                    "<RelTime>$time</RelTime>"
+                }
+                else -> ""
+            }
+            return MockResponse().setBody("<Envelope><Body><${action}Response>$result</${action}Response></Body></Envelope>")
+        }
+
+        override fun close() = server.close()
+    }
+
+    @Test
+    fun directPodcastResumeRetriesOnceAndKeepsTheEpisode() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue("Direct DLNA requires Wi-Fi or Ethernet", DirectDlnaDiscovery.findLanIpv4(context) != null)
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        StallingSpeaker().use { speaker ->
+            PodcastCastFixture().use { fixture ->
+                try {
+                    val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
+                    compose.waitUntil(20_000) {
+                        login.isCompleted && vm.state.value.connected && compose.runOnIdle { vm.controller != null }
+                    }
+                    compose.runOnIdle { vm.play(fixture.tracks, index = 1, autoplay = false) }
+                    compose.waitUntil(15_000) { vm.state.value.current?.id == "podcast_ep_episode-1" && vm.position.value == 3_000L }
+                    compose.onNodeWithTag("mini-player-open").performClick()
+                    compose.runOnIdle {
+                        vm.cast.applyLocalDiscovery(listOf(speaker.device))
+                        vm.selectCastDirect(speaker.device)
+                    }
+                    compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "playing" && !vm.cast.state.value.busy }
+                    val toggle = compose.onNodeWithTag("podcast-play-pause")
+                    toggle.performClick()
+                    compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "paused" && !vm.cast.state.value.busy }
+                    speaker.unfreezeOnPlay.set(speaker.playCount.get() + 2)
+                    toggle.performClick()
+                    compose.waitUntil(5_000) { vm.cast.state.value.busy && speaker.playCount.get() >= 2 }
+                    toggle.assertIsNotEnabled()
+                    compose.waitUntil(12_000) { vm.cast.state.value.activeState?.positionMs == 5_000L && !vm.cast.state.value.busy }
+                    assertTrue(speaker.playCount.get() == speaker.unfreezeOnPlay.get())
+                    assertTrue(vm.cast.state.value.activeState?.state == "playing")
+                    captureScreenshot("podcast-resume-working.png")
+
+                    toggle.performClick()
+                    compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "paused" && !vm.cast.state.value.busy }
+                    val plays = speaker.playCount.get()
+                    toggle.performClick()
+                    compose.waitUntil(12_000) { vm.cast.state.value.activeState?.error == "dlna_podcast_resume_stalled" && !vm.cast.state.value.busy }
+                    assertTrue(speaker.playCount.get() == plays + 2)
+                    assertTrue(vm.cast.state.value.activeState?.positionMs == 5_000L)
+                    assertTrue(vm.cast.state.value.activeState?.trackId == "podcast_ep_episode-1")
+                    assertFalse(fixture.writes.any { (_, write) -> write.event == "ended" || write.positionSeconds == 0L })
+                    compose.onNodeWithText(uiString(R.string.cast_resume_stalled)).assertIsDisplayed()
+                    captureScreenshot("podcast-resume-stalled.png")
+                    compose.onNode(hasText(uiString(R.string.retry)) and hasAnyAncestor(hasTestTag("mutation-feedback"))).performClick()
+                    compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "playing" && !vm.cast.state.value.busy }
+                    assertTrue(speaker.targets.last() == "0:00:05")
+                } finally {
+                    compose.runOnIdle {
+                        vm.cast.reset()
+                        vm.repository.session.invalidate()
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     fun directBookResumeFailureKeepsTheBookmarkForPlayButtonRetry() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue("Direct DLNA requires Wi-Fi or Ethernet", DirectDlnaDiscovery.findLanIpv4(context) != null)
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
-        val rejectSeek = AtomicBoolean(false)
-        val playCount = AtomicLong()
-        val unfreezeOnPlay = AtomicLong()
-        val targets = CopyOnWriteArrayList<String>()
-        MockWebServer().use { speaker ->
-            speaker.dispatcher = object : Dispatcher() {
-                @Volatile var state = "STOPPED"
-                @Volatile var time = "0:00:00"
-                @Volatile var advanceAt = Long.MAX_VALUE
-
-                override fun dispatch(request: RecordedRequest): MockResponse {
-                    val action = request.getHeader("SOAPACTION")!!.substringAfter('#').trimEnd('"')
-                    when (action) {
-                        "Play" -> {
-                            state = "PLAYING"
-                            if (playCount.incrementAndGet() == unfreezeOnPlay.get()) {
-                                advanceAt = SystemClock.elapsedRealtime() + 1_000L
-                            }
-                        }
-                        "Pause", "Stop" -> {
-                            state = "STOPPED"
-                            time = "0:00:00"
-                        }
-                        "Seek" -> {
-                            val target = request.body.readUtf8().substringAfter("<Target>").substringBefore("</Target>")
-                            targets.add(target)
-                            if (rejectSeek.get()) return MockResponse().setResponseCode(500)
-                            time = target
-                        }
-                    }
-                    val result = when (action) {
-                        "GetTransportInfo" -> "<CurrentTransportState>$state</CurrentTransportState>"
-                        "GetPositionInfo" -> {
-                            if (state == "PLAYING" && SystemClock.elapsedRealtime() >= advanceAt) time = "0:00:05"
-                            "<RelTime>$time</RelTime>"
-                        }
-                        else -> ""
-                    }
-                    return MockResponse().setBody("<Envelope><Body><${action}Response>$result</${action}Response></Body></Envelope>")
-                }
-            }
-            speaker.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
-            val device = DlnaDevice(
-                "uuid:test", "dlna:test", "客厅音箱", "", "", "",
-                speaker.url("/").toString(), "127.0.0.1", speaker.port,
-                speaker.url("/control").toString(), null, null,
-            )
+        StallingSpeaker().use { speaker ->
             PodcastCastFixture(bookPositionMs = 4_000L).use { fixture ->
                 try {
                     val login = compose.runOnIdle { vm.connect(fixture.address, "cast", "synthetic-password", true) }
@@ -250,14 +313,14 @@ class CastUiTest {
                     compose.waitUntil(10_000) { vm.bookPlayback.positionMs.value == 4_000L }
                     compose.onNodeWithTag("book-mini-player-open").performClick()
                     compose.runOnIdle {
-                        vm.cast.applyLocalDiscovery(listOf(device))
-                        vm.bookPlayback.selectOutput(ActiveCastTarget.LocalDlna(device))
+                        vm.cast.applyLocalDiscovery(listOf(speaker.device))
+                        vm.bookPlayback.selectOutput(ActiveCastTarget.LocalDlna(speaker.device))
                     }
                     compose.waitUntil(10_000) { vm.cast.state.value.activeState?.state == "paused" && !vm.cast.state.value.busy }
                     val feedback = hasAnyAncestor(hasTestTag("mutation-feedback"))
                     val playButton = compose.onNodeWithTag("book-audio-play-toggle")
                     val originalBounds = playButton.fetchSemanticsNode().boundsInRoot
-                    rejectSeek.set(true)
+                    speaker.rejectSeek.set(true)
                     playButton.performClick()
                     compose.waitUntil(10_000) { vm.cast.state.value.activeState?.error == "dlna_book_seek_failed" && !vm.cast.state.value.busy }
                     compose.onNode(hasText(uiString(R.string.cast_book_seek_failed)) and feedback).assertIsDisplayed()
@@ -271,21 +334,21 @@ class CastUiTest {
                         compose.waitForIdle()
                         captureScreenshot("book-direct-retry-$theme.png")
                     }
-                    rejectSeek.set(false)
+                    speaker.rejectSeek.set(false)
                     compose.onNode(hasText(uiString(R.string.retry)) and feedback).performClick()
                     compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
-                    assertTrue(targets.last() == "0:00:04")
+                    assertTrue(speaker.targets.last() == "0:00:04")
                     assertTrue(vm.bookPlayback.positionMs.value == 4_000L && vm.cast.state.value.error == null)
 
                     // Both Play commands now succeed without advancing the clock.
                     compose.onNodeWithTag("book-audio-play-toggle").performClick()
                     compose.waitUntil(5_000) { !vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
-                    val before = playCount.get()
+                    val before = speaker.playCount.get()
                     compose.onNodeWithTag("book-audio-play-toggle").performClick()
-                    compose.waitUntil(5_000) { vm.cast.state.value.busy && playCount.get() > before }
+                    compose.waitUntil(5_000) { vm.cast.state.value.busy && speaker.playCount.get() > before }
                     compose.onNodeWithTag("book-audio-play-toggle").assertIsNotEnabled()
-                    compose.waitUntil(12_000) { !vm.cast.state.value.busy && playCount.get() == before + 2 }
-                    val stalled = uiString(R.string.cast_book_resume_stalled)
+                    compose.waitUntil(12_000) { !vm.cast.state.value.busy && speaker.playCount.get() == before + 2 }
+                    val stalled = uiString(R.string.cast_resume_stalled)
                     compose.onNode(hasText(stalled) and feedback).assertIsDisplayed()
                     assertTrue(playButton.fetchSemanticsNode().boundsInRoot == originalBounds)
                     assertTrue(vm.bookPlayback.positionMs.value == 4_000L && !vm.bookPlayback.state.value.playing)
@@ -305,11 +368,11 @@ class CastUiTest {
                     compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
                     toggle.performClick()
                     compose.waitUntil(5_000) { !vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
-                    unfreezeOnPlay.set(playCount.get() + 2)
+                    speaker.unfreezeOnPlay.set(speaker.playCount.get() + 2)
                     toggle.performClick()
                     compose.waitUntil(12_000) { vm.bookPlayback.positionMs.value == 5_000L && !vm.cast.state.value.busy }
                     assertTrue(vm.bookPlayback.state.value.playing && vm.cast.state.value.error == null)
-                    assertTrue(playCount.get() == unfreezeOnPlay.get() && targets.last() == "0:00:04")
+                    assertTrue(speaker.playCount.get() == speaker.unfreezeOnPlay.get() && speaker.targets.last() == "0:00:04")
                 } finally {
                     compose.runOnIdle {
                         vm.bookPlayback.stopAndClose()

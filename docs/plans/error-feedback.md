@@ -12,7 +12,7 @@
 
 | 优先级 | 复核位置 | 观察与建议 |
 | --- | --- | --- |
-| P0 | Android [音乐](../../frontend/android/app/src/main/java/com/wildstring/app/ui/WildStringApp.kt)、[播客](../../frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastPlayerScreen.kt)、[有声书](../../frontend/android/app/src/main/java/com/wildstring/app/ui/BookAudioPlayerScreen.kt) | 音乐用通用错误行，播客有带重试的色块，直连有声书的定位和恢复失败已改为弹出短提示，可直接重试。三者都应提供易找到的恢复动作。保留播放主键，失败时说明再按播放会发生什么。 |
+| P0 | Android [音乐](../../frontend/android/app/src/main/java/com/wildstring/app/ui/WildStringApp.kt)、[播客](../../frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastPlayerScreen.kt)、[有声书](../../frontend/android/app/src/main/java/com/wildstring/app/ui/BookAudioPlayerScreen.kt) | 音乐用通用错误行，播客有带重试的色块，直连有声书定位失败、播客和有声书恢复后持续停滞时弹出短提示，可直接重试。三者都应提供易找到的恢复动作。保留播放主键，失败时说明再按播放会发生什么。 |
 | P0 | Android [投放面板](../../frontend/android/app/src/main/java/com/wildstring/app/ui/CastOutputSheet.kt)、Web [播放器](../../frontend/web/src/player.tsx)和[投放面板](../../frontend/web/src/cast-output.tsx) | 已有切回本机入口。音箱仍在线且断点可信时，优先重试断点，切回本机为备选。只有错误所属的活动输出可以响应。面板与播放器共用一次错误状态，打开面板时不要重复播报。 |
 | P0 | Android [直连命令](../../frontend/android/app/src/main/java/com/wildstring/app/cast/CastCoordinator.kt) | 已处理有声书定位失败。其他直连异常仍可能展示原始异常消息。区分设备已离线、音箱拒绝定位、读取超时及连接异常。把协议码放入诊断，普通提示不显示 URL、设备标识或凭据。 |
 | P1 | Android [歌单操作](../../frontend/android/app/src/main/java/com/wildstring/app/ui/WildStringApp.kt) | 创建并添加时先关闭输入，失败后通用对话框只有关闭动作。保留名称和已选曲目。明确未提交时可重试，提交结果不明时先刷新确认，防止重复创建。 |
@@ -43,7 +43,7 @@
 
 按 L2 分批，跨端交付按 L3。第一批先覆盖音乐、播客、有声书和投放面板。后续按上表安排写入操作和后台任务。逐项注入超时、离线、无权限、重试成功、重复失败、切换输出、离开页面和恢复后迟到回包。核对一次播报、可操作的重试、输入和断点保留、无误重复写入。手机覆盖浅深色和大字号，确认错误出现时完整露出播放键。Web 检查桌面与窄窗口、键盘操作和焦点归还。
 
-静态覆盖到源码中的调用和分支。已在 Android 模拟器上对直连有声书注入暂停后归零、两次定位拒绝和重试成功，检查错误提示、断点及按钮可见。此次没有逐项触发其余模块的全部异常。上表为统一反馈的改进建议。
+静态覆盖到源码中的调用和分支。已在 Android 模拟器上对直连有声书注入暂停后归零、两次定位拒绝和重试成功，检查错误提示、断点及按钮可见。直连播客已模拟单次自动恢复、持续停滞和保留原书签重试。此次没有逐项触发其余模块的全部异常。上表为统一反馈的改进建议。
 
 ## 风险与回滚
 
