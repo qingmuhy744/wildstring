@@ -53,6 +53,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.wildstring.app.R
 import com.wildstring.app.data.BookAudioChapter
+import com.wildstring.app.cast.ActiveCastTarget
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.formatTime
 import com.wildstring.app.data.audioSections
@@ -344,10 +345,11 @@ private fun ColumnScope.BookPlayerControlsPane(
     }
     Spacer(Modifier.weight(1f))
 
-    if (bookState.casting) {
+    val waitingForSpeaker = if (bookState.casting) {
         val cast by vm.cast.state.collectAsStateWithLifecycle()
         CastDevicePill(cast, "book-cast-status", onCast)
-    }
+        cast.busy && cast.activeTarget is ActiveCastTarget.LocalDlna && cast.activeState?.state == "paused"
+    } else false
 
     BookSeekSection(vm, bookState)
     Spacer(Modifier.height(8.dp))
@@ -360,7 +362,7 @@ private fun ColumnScope.BookPlayerControlsPane(
     Spacer(Modifier.height(8.dp))
 
     val playbackState = stringResource(when {
-        bookState.loading || bookState.buffering -> R.string.playback_buffering
+        bookState.loading || bookState.buffering || waitingForSpeaker -> R.string.playback_buffering
         bookState.playing -> R.string.playback_playing
         else -> R.string.playback_paused
     })
@@ -384,11 +386,11 @@ private fun ColumnScope.BookPlayerControlsPane(
         )
         FilledIconButton(
             onClick = tactile(vm.bookPlayback::togglePlay),
-            enabled = !bookState.loading,
+            enabled = !bookState.loading && !waitingForSpeaker,
             modifier = Modifier.size(64.dp).testTag("book-audio-play-toggle").semantics { stateDescription = playbackState },
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (bookState.loading || delayed(bookState.buffering, 300)) {
+                if (bookState.loading || delayed(bookState.buffering || waitingForSpeaker, 300)) {
                     CircularProgressIndicator(
                         Modifier.size(48.dp),
                         color = LocalContentColor.current.copy(alpha = 0.88f),
