@@ -1,21 +1,101 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { time } from './api';
+import { api, time } from './api';
 import type { AudioChapter } from './book-reader';
 import './book-chapters-editor.css';
 
+interface Visit {
+  completed: boolean;
+  fraction?: number;
+  position_ms?: number;
+}
+interface History {
+  incomplete: string[];
+  reading: Record<number, Visit>;
+  listening: Record<number, Visit>;
+}
+
+export function useChapterVisits(bookId: string | undefined, carrier: 'reading' | 'listening') {
+  const [data, setData] = useState<{ id: string; history: History }>();
+  useEffect(() => {
+    if (!bookId) return;
+    let request: AbortController;
+    const load = () => {
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      void api<History>(`/books/${encodeURIComponent(bookId)}/chapter-progress`, { signal })
+        .then((history) => {
+          if (!signal.aborted) setData({ id: bookId, history });
+        })
+        .catch(() => {
+          if (!signal.aborted) setData(undefined);
+        });
+    };
+    load();
+    window.addEventListener('focus', load);
+    const saved = (event: Event) => {
+      const path = (event as CustomEvent<string>).detail;
+      if (path === `/books/${bookId}/${carrier}-progress` || path === `/books/${bookId}`) load();
+    };
+    window.addEventListener('book-chapter-saved', saved);
+    return () => {
+      request.abort();
+      window.removeEventListener('focus', load);
+      window.removeEventListener('book-chapter-saved', saved);
+    };
+  }, [bookId, carrier]);
+  if (data && data.id === bookId) {
+    return {
+      entries: data.history[carrier],
+      incomplete: data.history.incomplete.includes(carrier),
+    };
+  }
+}
+
+export function ReadingStatus({
+  visits,
+  index,
+  active,
+}: {
+  visits: ReturnType<typeof useChapterVisits>;
+  index: number;
+  active: boolean;
+}) {
+  const { t } = useTranslation();
+  if (!visits) return null;
+  const visit = visits.entries[index];
+  const label = visit?.completed
+    ? t('bookshelf.chapterRead')
+    : visit?.fraction
+      ? t('bookshelf.readPercent', {
+          percent: Math.max(1, Math.min(99, Math.floor(visit.fraction * 100))),
+        })
+      : visit || active
+        ? t('bookshelf.chapterOpened')
+        : visits.incomplete
+          ? t('bookshelf.noRecord')
+          : t('bookshelf.chapterUnread');
+  return <span className="book-chapter-status tnum">{label}</span>;
+}
+
 export function AudioChapterList({
+  bookId,
+  positionMs,
   chapters,
   currentIndex,
   playing,
   onChoose,
 }: {
+  bookId: string;
+  positionMs?: number;
   chapters: AudioChapter[];
   currentIndex?: number;
   playing?: boolean;
-  onChoose: (index: number) => void;
+  onChoose: (index: number, position: number) => void;
 }) {
   const { t } = useTranslation();
+  const visits = useChapterVisits(bookId, 'listening');
   // Empty string is reserved for ungrouped chapters. Null means all sections.
   const [section, setSection] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -102,6 +182,24 @@ export function AudioChapterList({
         <ol className="book-detail-chapter-list">
           {visible.map((chapter) => {
             const active = currentIndex === chapter.chapter_index;
+            const visit = visits?.entries[chapter.chapter_index];
+            const position = (active ? positionMs : undefined) ?? visit?.position_ms ?? 0;
+            const duration = chapter.duration_ms;
+            const partial = position > 0 && position < duration && (active || !visit?.completed);
+            const status = partial
+              ? t('bookshelf.listenedTo', {
+                  position: time(position / 1000),
+                  duration: time(duration / 1000),
+                })
+              : visit?.completed || (duration > 0 && position >= duration)
+                ? t('bookshelf.chapterPlayed')
+                : active || visit
+                  ? t('bookshelf.chapterOpened')
+                  : !visits
+                    ? null
+                    : visits.incomplete
+                      ? t('bookshelf.noRecord')
+                      : t('bookshelf.chapterUnplayed');
             return (
               <li
                 key={chapter.chapter_index}
@@ -112,20 +210,30 @@ export function AudioChapterList({
                   className="book-detail-chapter-play"
                   aria-current={active || undefined}
                   ref={active ? current : undefined}
-                  onClick={() => onChoose(chapter.chapter_index)}
+                  onClick={() => onChoose(chapter.chapter_index, partial ? position : 0)}
                 >
                   <span className="book-detail-chapter-num tnum">
                     {active && playing ? '▶' : String(chapter.chapter_index + 1).padStart(2, '0')}
                   </span>
-                  <span className="book-detail-chapter-title">{chapter.title}</span>
+                  <span className="book-chapter-main">
+                    <span className="book-detail-chapter-title">{chapter.title}</span>
+                    {partial && (
+                      <span aria-hidden="true" className="book-chapter-track">
+                        <span style={{ width: `${(position / duration) * 100}%` }} />
+                      </span>
+                    )}
+                  </span>
+                  {status && <span className="book-chapter-status tnum">{status}</span>}
                   {chapter.hidden && (
                     <span className="book-hidden-chapter-label">
                       {t('bookshelf.hiddenChapter')}
                     </span>
                   )}
-                  <time className="book-detail-chapter-duration tnum">
-                    {time(chapter.duration_ms / 1000)}
-                  </time>
+                  {!partial && (
+                    <time className="book-detail-chapter-duration tnum">
+                      {time(chapter.duration_ms / 1000)}
+                    </time>
+                  )}
                 </button>
               </li>
             );
@@ -141,13 +249,17 @@ export function AudioChapterList({
 }
 
 export function AudioChapterDrawer({
+  bookId,
+  positionMs,
   chapters,
   currentIndex,
   onChoose,
 }: {
+  bookId: string;
+  positionMs?: number;
   chapters: AudioChapter[];
   currentIndex: number;
-  onChoose: (index: number) => void;
+  onChoose: (index: number, position: number) => void;
 }) {
   const { t } = useTranslation();
   const drawer = useRef<HTMLDialogElement>(null);
@@ -179,10 +291,12 @@ export function AudioChapterDrawer({
         <div className="book-chapter-drawer-content">
           {open && (
             <AudioChapterList
+              bookId={bookId}
+              positionMs={positionMs}
               chapters={chapters}
               currentIndex={currentIndex}
-              onChoose={(index) => {
-                onChoose(index);
+              onChoose={(index, position) => {
+                onChoose(index, position);
                 drawer.current?.close();
               }}
             />

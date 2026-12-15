@@ -6,7 +6,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalView
 
-internal enum class TactileKind { Tap, DragStart, DragEnd, ScrollTick, TextHandleMove }
+internal enum class TactileKind { Tap, Select, ToggleOn, ToggleOff, Confirm, DragStart, DragEnd, ScrollTick, TextHandleMove }
 
 /** One gate per app view, so adjacent controls cannot produce a burst of feedback. */
 internal class TactileFeedbackGate(
@@ -49,6 +49,10 @@ internal val LocalTactileFeedback = staticCompositionLocalOf<(TactileKind) -> Un
                     else -> HapticFeedbackConstants.CLOCK_TICK
                 }
                 TactileKind.Tap -> HapticFeedbackConstants.CLOCK_TICK
+                TactileKind.Select -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+                TactileKind.ToggleOn -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.CLOCK_TICK
+                TactileKind.ToggleOff -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.TOGGLE_OFF else HapticFeedbackConstants.CLOCK_TICK
+                TactileKind.Confirm -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CLOCK_TICK
                 TactileKind.DragStart -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_START else HapticFeedbackConstants.LONG_PRESS
                 TactileKind.DragEnd -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CLOCK_TICK
             }
@@ -58,8 +62,10 @@ internal val LocalTactileFeedback = staticCompositionLocalOf<(TactileKind) -> Un
     return remember(gate) { gate::emit }
 }
 
-@Composable internal fun tactile(action: () -> Unit): () -> Unit {
+@Composable internal fun tactile(action: () -> Unit): () -> Unit = tactile(TactileKind.Tap, action)
+
+@Composable internal fun tactile(kind: TactileKind, action: () -> Unit): () -> Unit {
     val feedback = LocalTactileFeedback.current
     val currentAction by rememberUpdatedState(action)
-    return remember(feedback) { { feedback(TactileKind.Tap); currentAction() } }
+    return remember(feedback, kind) { { feedback(kind); currentAction() } }
 }

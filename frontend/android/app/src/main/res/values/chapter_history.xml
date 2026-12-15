@@ -1,0 +1,15 @@
+<resources>
+    <string name="haptics_preview">Try haptics</string>
+    <string name="haptics_preview_hint">Tap an action to try it. Feedback varies with your device and system settings.</string>
+    <string name="haptics_tap">Tap · Resume playback</string>
+    <string name="haptics_select">Select · Change chapter</string>
+    <string name="haptics_confirm">Confirm · Add bookmark</string>
+    <string name="chapter_unknown">No record</string>
+    <string name="chapter_unread">Unread</string>
+    <string name="chapter_finished_reading">Finished</string>
+    <string name="chapter_read_percent">Read %1$d%%</string>
+    <string name="chapter_opened">Opened</string>
+    <string name="chapter_unheard">Unplayed</string>
+    <string name="chapter_finished_listening">Played</string>
+    <string name="chapter_listened">Played %1$s / %2$s</string>
+</resources>

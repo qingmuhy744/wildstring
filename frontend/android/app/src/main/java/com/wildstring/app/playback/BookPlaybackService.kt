@@ -198,29 +198,35 @@ class BookPlaybackService : MediaSessionService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
-                    save(player.currentMediaItem, player.currentPosition, completed = true)
+                    val item = player.currentMediaItem
+                    val end = item?.mediaMetadata?.extras?.getLong("duration") ?: player.currentPosition
+                    save(item, end, completed = true)
                 }
             }
 
             override fun onPositionDiscontinuity(
                 oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
             ) {
-                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION &&
-                    newPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("hidden") == true
-                ) {
+                val automatic = reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION
+                val previousMs = if (automatic) {
+                    oldPosition.mediaItem?.mediaMetadata?.extras?.getLong("duration") ?: oldPosition.positionMs
+                } else oldPosition.positionMs
+                if (automatic && newPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("hidden") == true) {
                     val next = nextVisibleItem(newPosition.mediaItemIndex)
                     if (next != null) {
+                        save(oldPosition.mediaItem, previousMs)
                         player.seekTo(next, 0)
                     } else {
                         player.pause()
-                        val duration = oldPosition.mediaItem?.mediaMetadata?.extras?.getLong("duration") ?: oldPosition.positionMs
-                        player.seekTo(oldPosition.mediaItemIndex, duration)
-                        save(oldPosition.mediaItem, duration, completed = true)
+                        player.seekTo(oldPosition.mediaItemIndex, previousMs)
+                        save(oldPosition.mediaItem, previousMs, completed = true)
                     }
                     return
                 }
-                if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) {
-                    save(oldPosition.mediaItem, oldPosition.positionMs)
+                if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex &&
+                    (previousMs > 0 || oldPosition.mediaItem?.mediaMetadata?.extras?.getBoolean("hidden") != true)
+                ) {
+                    save(oldPosition.mediaItem, previousMs)
                 }
                 if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
                     val duration = newPosition.mediaItem?.mediaMetadata?.extras?.getLong("duration") ?: 0L

@@ -6,6 +6,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TactileFeedbackGateTest {
+    @Test fun chapterAndToggleFeedbackShareTheGateWithOrdinaryTaps() {
+        var now = 0L
+        val effects = mutableListOf<TactileKind>()
+        val gate = TactileFeedbackGate({ true }, { now }, effects::add)
+        val expected = listOf(TactileKind.Select, TactileKind.ToggleOn, TactileKind.ToggleOff, TactileKind.Confirm)
+        for (kind in expected) {
+            gate.emit(kind)
+            gate.emit(TactileKind.Tap)
+            now += 60
+        }
+        assertEquals(expected, effects)
+    }
+
     @Test fun preferenceChangesApplyImmediatelyAndDisabledEventsDoNotConsumeTheInterval() {
         var enabled = false
         var now = 0L

@@ -111,6 +111,8 @@ interface Api {
         @Path("id") id: String, @Query("q") query: String,
     ): BookItems<JsonObject>
     @GET("api/v1/books/{id}/audiobook") suspend fun bookAudio(@Path("id") id: String): BookAudioManifest
+    @GET("api/v1/books/{id}/chapter-progress")
+    suspend fun bookChapterProgress(@Path("id") id: String, @Tag owner: RequestOwner): BookChapterHistory
     @GET("api/v1/books/{id}/{kind}-progress") suspend fun bookProgress(
         @Path("id") id: String, @Path("kind") kind: String, @Tag owner: RequestOwner,
     ): BookCheckpoint

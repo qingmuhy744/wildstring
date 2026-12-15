@@ -186,7 +186,7 @@ test('目录、书签、批注与全文搜索跨章返回保留字符锚点', as
       await drawer.getByRole('searchbox').fill('午后');
       await drawer.getByRole('button', { name: '搜索' }).click();
     }
-    await drawer.getByRole('button', { name: item, exact: true }).click();
+    await drawer.getByRole('button', { name: item, exact: panel !== '目录' }).click();
     await expect(body).toContainText('午后正文');
     await expect(reader.getByRole('status')).toHaveText('已跳到 第二章');
     await expect.poll(read).toMatchObject({ spine_index: 1 });
@@ -197,7 +197,7 @@ test('目录、书签、批注与全文搜索跨章返回保留字符锚点', as
     await expect.poll(read).toMatchObject(anchor);
   }
   await reader.getByRole('button', { name: '目录', exact: true }).click();
-  await reader.getByRole('button', { name: '第三章', exact: true }).click();
+  await reader.getByRole('button', { name: /^第三章(?: |$)/ }).click();
   await reader.locator('.book-jump-notice').getByRole('button', { name: '关闭' }).click();
   await expect(back).toHaveCount(0);
   await expect(body).toContainText('夜间正文');
@@ -380,6 +380,39 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
     await expect(read).toBeVisible();
     await expect(page.getByRole('button', { name: '继续收听', exact: true })).toBeVisible();
     await expect(page.locator('.book-carrier-progress')).toContainText('已听 · 第二章');
+    const directory = page.locator('.book-detail-chapter-list');
+    await expect(directory.locator('[aria-current=true]')).toContainText('听至 0:00 /');
+    await expect(directory.locator('.book-chapter-track')).toHaveCount(1);
+    await expect(directory.locator('li').first()).toContainText('未听');
+    const historyPath = `**${prefix}/chapter-progress`;
+    await page.route(historyPath, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), incomplete: ['listening'] },
+      });
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(directory.locator('li').first()).toContainText('无记录');
+    await expect(directory.locator('[aria-current=true]')).toContainText('听至 0:00 /');
+    await page.unroute(historyPath);
+    await page.route(historyPath, (route) =>
+      route.fulfill({ status: 403, json: { detail: 'denied' } }),
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(directory.locator('li').first().locator('.book-chapter-status')).toHaveCount(0);
+    await expect(directory.locator('[aria-current=true]')).toContainText('听至 0:00 /');
+    await page.unroute(historyPath);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(directory.locator('li').first()).toContainText('未听');
+    if (!isMobile) {
+      const original = page.viewportSize()!;
+      for (const width of [1360, 900]) {
+        await page.setViewportSize({ width, height: 900 });
+        await captureThemes(page, directory, info, `chapter-history-${width}`);
+      }
+      await page.setViewportSize(original);
+    }
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme });
       await page.screenshot({
@@ -508,6 +541,10 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
     await ebookTab.click();
     await expect(ebookTab).toHaveAttribute('aria-selected', 'true');
     await expect(audioTab).toHaveAttribute('aria-selected', 'false');
+    await expect(directory.locator('[aria-current=true]')).toContainText('第三章');
+    await expect(directory.locator('.book-chapter-status')).toHaveCount(3);
+    await expect(directory.locator('li').nth(1)).toContainText('已读完');
+    if (!isMobile) await captureThemes(page, directory, info, 'reading-history');
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme });
       const activeStyle = await ebookTab.evaluate((el) => {
@@ -560,7 +597,7 @@ test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile
     // Repeat on the paused, already-loaded book, this time crossing audio files.
     await read.click();
     await reader.getByRole('button', { name: '目录', exact: true }).click();
-    await reader.getByRole('button', { name: '第一章', exact: true }).click();
+    await reader.getByRole('button', { name: /^第一章(?: |$)/ }).click();
     await expect(reader.getByRole('article')).toContainText('晨间正文。');
     const reading = async () => (await page.request.get(prefix + '/reading-progress')).json();
     const listening = async () => (await page.request.get(prefix + '/listening-progress')).json();
@@ -757,10 +794,9 @@ test('下一次自动保存成功后清除临时保存错误', async ({ page }, 
   const title = `阅读保存恢复 ${info.project.name} ${Date.now()}`;
   const { id } = await uploadReaderFixture(page, title);
   const path = `/api/v1/books/${id}/reading-progress`;
-  let failFirstSave = true;
+  let unavailable = true;
   await page.route(`**${path}`, async (route) => {
-    if (route.request().method() === 'PUT' && failFirstSave) {
-      failFirstSave = false;
+    if (route.request().method() === 'PUT' && unavailable) {
       await route.fulfill({ status: 503, json: { detail: 'fixture_unavailable' } });
     } else {
       await route.continue();
@@ -776,8 +812,13 @@ test('下一次自动保存成功后清除临时保存错误', async ({ page }, 
   await expect(reader.getByRole('alert')).toBeVisible();
   await expect(reader.getByRole('article')).toContainText('午后正文。');
 
+  unavailable = false;
+  // Advancing from the end saves the outgoing chapter before the new anchor.
   const nextSave = page.waitForResponse(
-    (response) => response.url().endsWith(path) && response.request().method() === 'PUT',
+    (response) =>
+      response.url().endsWith(path) &&
+      response.request().method() === 'PUT' &&
+      response.request().postDataJSON().spine_index === 2,
   );
   await nextChapter.click();
   const response = await nextSave;

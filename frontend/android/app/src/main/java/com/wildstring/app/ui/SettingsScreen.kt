@@ -67,7 +67,6 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     val sidebarScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
-    val feedback = LocalTactileFeedback.current
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
     val copiedMessage = stringResource(R.string.about_hash_copied)
@@ -290,14 +289,7 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                         SettingsChoice(stringResource(R.string.settings_orientation), stringResource(when (preferences.orientation) { "portrait" -> R.string.orientation_portrait; "sensor" -> R.string.orientation_sensor; else -> R.string.orientation_auto }), Icons.Default.ScreenRotation,
                             listOf("auto" to stringResource(R.string.orientation_auto_option), "portrait" to stringResource(R.string.orientation_portrait), "sensor" to stringResource(R.string.orientation_sensor_option)), preferences.orientation,
                             stringResource(R.string.settings_orientation_hint), change = vm.settings::orientation)
-                        ListItem(headlineContent = { Text(stringResource(R.string.settings_haptics)) }, supportingContent = { Text(stringResource(R.string.settings_haptics_hint)) },
-                            leadingContent = { Icon(Icons.Default.Vibration, null) },
-                            trailingContent = { Switch(preferences.haptics, { enabled -> vm.settings.haptics(enabled); if (enabled) feedback(TactileKind.Tap) }) },
-                            modifier = Modifier.clickable {
-                                val enabled = !preferences.haptics
-                                vm.settings.haptics(enabled)
-                                if (enabled) feedback(TactileKind.Tap)
-                            })
+                        HapticSettings(preferences.haptics, vm.settings::haptics)
                     }
                 }
                 SettingsSection.Storage -> {
@@ -578,4 +570,46 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
     "vinyl" -> R.string.style_vinyl
     "cassette" -> R.string.style_cassette
     else -> R.string.style_cover
+}
+
+@Composable
+internal fun HapticSettings(enabled: Boolean, change: (Boolean) -> Unit) {
+    val feedback = LocalTactileFeedback.current
+    var preview by remember { mutableStateOf(false) }
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.settings_haptics)) },
+        supportingContent = { Text(stringResource(R.string.settings_haptics_hint)) },
+        leadingContent = { Icon(Icons.Default.Vibration, null) },
+        trailingContent = { Switch(enabled, null) },
+        modifier = Modifier.testTag("haptics-toggle").toggleable(value = enabled, role = Role.Switch) {
+            change(it)
+            if (it) feedback(TactileKind.ToggleOn) else preview = false
+        },
+    )
+    if (enabled) {
+        TextButton(onClick = { preview = true }, modifier = Modifier.padding(start = 44.dp).testTag("haptics-preview")) {
+            Text(stringResource(R.string.haptics_preview))
+        }
+    }
+    if (enabled && preview) {
+        AlertDialog(
+            onDismissRequest = { preview = false },
+            title = { Text(stringResource(R.string.haptics_preview)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.haptics_preview_hint), style = MaterialTheme.typography.bodyMedium)
+                    listOf(
+                        R.string.haptics_tap to TactileKind.Tap,
+                        R.string.haptics_select to TactileKind.Select,
+                        R.string.haptics_confirm to TactileKind.Confirm,
+                    ).forEach { (label, kind) ->
+                        TextButton(onClick = { feedback(kind) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text(stringResource(label))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { preview = false }) { Text(stringResource(R.string.done)) } },
+        )
+    }
 }

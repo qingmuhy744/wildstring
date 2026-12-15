@@ -337,3 +337,44 @@ def migrate_book_rules(db):
                 OR EXISTS (SELECT 1 FROM json_each(overrides_json) WHERE key IN ('series_name','series_index')))""")
     db.execute("PRAGMA user_version = 70")
     db.commit()
+
+
+# Bind history to the user's carrier checkpoint. Its existing clear, pairing and
+# removal paths then clear or move the history in the same transaction.
+CHAPTER_HISTORY = """
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS book_reading_history (
+    user_id TEXT NOT NULL, book_id TEXT NOT NULL, spine_index INTEGER NOT NULL,
+    cache_key TEXT NOT NULL, block_index INTEGER NOT NULL, char_offset INTEGER NOT NULL,
+    fraction REAL NOT NULL, completed INTEGER NOT NULL, legacy INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(user_id,book_id,spine_index),
+    FOREIGN KEY(user_id,book_id) REFERENCES book_reading_progress(user_id,book_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS book_listening_history (
+    user_id TEXT NOT NULL, book_id TEXT NOT NULL,
+    sha256 TEXT NOT NULL, relative_name TEXT NOT NULL,
+    start_file_ms INTEGER NOT NULL, end_file_ms INTEGER NOT NULL,
+    position_ms INTEGER NOT NULL, completed INTEGER NOT NULL, legacy INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(user_id,book_id,sha256,relative_name,start_file_ms,end_file_ms),
+    FOREIGN KEY(user_id,book_id) REFERENCES book_listening_progress(user_id,book_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
+-- Only the actual checkpoint is known. Manual whole-book completion is not
+-- evidence of a visit to the last chapter.
+INSERT OR IGNORE INTO book_reading_history
+    SELECT p.user_id,p.book_id,p.spine_index,COALESCE(e.cache_key,''),p.block_index,p.char_offset,
+           MAX(0,MIN(1.0,(p.overall_ratio*e.total_chars-c.start_global_char)/MAX(1,c.char_count))),
+           p.completed,1
+    FROM book_reading_progress p JOIN book_ebooks e USING(book_id)
+        JOIN book_ebook_chapters c USING(book_id,spine_index)
+    WHERE p.session_id!='' OR p.completed=0;
+INSERT OR IGNORE INTO book_listening_history
+    SELECT p.user_id,p.book_id,f.sha256,f.relative_name,c.start_file_ms,c.end_file_ms,
+           p.chapter_position_ms,p.chapter_position_ms>=c.duration_ms AND c.duration_ms>0,1
+    FROM book_listening_progress p JOIN book_audiobook_chapters c USING(book_id,chapter_index)
+        JOIN book_audiobook_files f USING(book_id,file_index)
+    WHERE p.session_id!='' OR p.completed=0;
+PRAGMA user_version = 79;
+COMMIT;
+"""

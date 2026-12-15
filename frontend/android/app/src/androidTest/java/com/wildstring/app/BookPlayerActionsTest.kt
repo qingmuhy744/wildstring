@@ -20,6 +20,13 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wildstring.app.data.BookAudioChapter
+import com.wildstring.app.data.BookChapter
+import com.wildstring.app.data.ChapterVisit
+import com.wildstring.app.ui.ChapterVisits
+import com.wildstring.app.ui.EbookContentsRow
+import com.wildstring.app.ui.HapticSettings
+import com.wildstring.app.ui.LocalTactileFeedback
+import com.wildstring.app.ui.TactileKind
 import com.wildstring.app.ui.BookPlaybackState
 import com.wildstring.app.ui.BookPlayerActions
 import com.wildstring.app.ui.BookPlayerChapterList
@@ -122,6 +129,52 @@ class BookPlayerActionsTest {
         compose.runOnIdle { assertEquals(1.75f, state.speed, 0f) }
     }
 
+    @Test fun chapterVisitsAndHapticsPreview() {
+        var enabled by mutableStateOf(false)
+        val effects = mutableListOf<TactileKind>()
+        var opened by mutableIntStateOf(-1)
+        var old by mutableStateOf(false)
+        compose.setContent {
+            val visits = ChapterVisits(mapOf(0 to ChapterVisit(completed = true), 2 to ChapterVisit(fraction = .42f)), incompleteHistory = old)
+            CompositionLocalProvider(LocalTactileFeedback provides { effects.add(it) }) {
+                MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Column(Modifier.safeDrawingPadding().padding(16.dp)) {
+                            listOf("第一章 远方", "第二章 沿途", "第三章 风景", "第四章 归途").forEachIndexed { index, title ->
+                                EbookContentsRow(BookChapter(index, title), visits, index == 2) { opened = it }
+                            }
+                            HapticSettings(enabled) { enabled = it }
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(uiString(R.string.chapter_finished_reading)).assertIsDisplayed()
+        compose.onAllNodesWithText(uiString(R.string.chapter_unread)).assertCountEquals(2)
+        compose.onNodeWithText(uiString(R.string.chapter_read_percent, 42)).assertIsSelected().performClick()
+        compose.runOnIdle { assertEquals(2, opened); old = true }
+        compose.onAllNodesWithText(uiString(R.string.chapter_unknown)).assertCountEquals(2)
+        compose.onNodeWithTag("haptics-preview").assertDoesNotExist()
+        compose.onNodeWithTag("haptics-toggle").performClick()
+        compose.onNodeWithTag("haptics-preview").assertIsDisplayed()
+        compose.waitForIdle()
+        auditShot("chapter-reading")
+        compose.onNodeWithTag("haptics-preview").performClick()
+        compose.onNodeWithText(uiString(R.string.haptics_confirm)).assertIsDisplayed()
+        compose.waitForIdle()
+        auditShot("haptic-preview")
+        for (label in listOf(R.string.haptics_tap, R.string.haptics_select, R.string.haptics_confirm)) {
+            compose.onNodeWithText(uiString(label)).performClick()
+        }
+        compose.runOnIdle {
+            assertTrue(enabled)
+            assertEquals(listOf(TactileKind.Select, TactileKind.ToggleOn, TactileKind.Tap, TactileKind.Select, TactileKind.Confirm), effects)
+        }
+        compose.onNodeWithText(uiString(R.string.done)).performClick()
+        compose.onNodeWithTag("haptics-toggle").performClick()
+        compose.onNodeWithTag("haptics-preview").assertDoesNotExist()
+    }
+
     @Test fun chapterMenuRequiresAnExplicitEditAndRespectsReadOnlyMode() {
         val chapters = List(24) { index ->
             val title = when (index) {
@@ -145,6 +198,8 @@ class BookPlayerActionsTest {
                         ) {
                             BookPlayerChapterList(
                                 chapters, activeIndex = played, playing = played >= 0,
+                                positionMs = { 432_000L },
+                                visits = ChapterVisits(mapOf(1 to ChapterVisit(completed = true), 3 to ChapterVisit(positionMs = 50_000))),
                                 modifier = Modifier.padding(16.dp).heightIn(max = 480.dp),
                                 onEdit = if (editable) ({ edited = it }) else null,
                                 onSelect = { played = it },
@@ -159,6 +214,8 @@ class BookPlayerActionsTest {
         val edit = compose.onNodeWithText(uiString(R.string.books_edit_chapter))
         val row = compose.onNodeWithText(chapter.title)
         compose.onNodeWithText(chapters.first().title).performClick().assertIsSelected()
+        compose.onNodeWithText(uiString(R.string.chapter_listened, "7:12", "24:30")).assertIsDisplayed()
+        compose.onNodeWithText(uiString(R.string.chapter_finished_listening)).assertIsDisplayed()
         auditShot("book-chapters")
         edit.assertDoesNotExist()
         more.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performTouchInput {

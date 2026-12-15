@@ -590,13 +590,14 @@ internal class BookPlaybackController(
         targetChapterIndex: Int? = null,
         forceReload: Boolean = false,
         alignment: BookAlignment? = null,
+        targetPositionMs: Long = 0L,
     ) {
         if (!book.hasAudiobook) return
         val current = mutableState.value
         if (autoplay && !current.casting && cast?.state?.value?.isCasting == true) {
             scope.launch {
                 cast.selectLocal().join()
-                if (!cast.state.value.isCasting) open(book, autoplay, targetChapterIndex, forceReload, alignment)
+                if (!cast.state.value.isCasting) open(book, autoplay, targetChapterIndex, forceReload, alignment, targetPositionMs)
             }
             return
         }
@@ -613,7 +614,7 @@ internal class BookPlaybackController(
                 val previous = BookAudioPosition(current.index, mutablePositionMs.value)
                 selectChapter(alignment.index, autoplay, alignment.offset, previous)
             } else if (targetChapterIndex != null) {
-                selectChapter(targetChapterIndex, autoplay)
+                selectChapter(targetChapterIndex, autoplay, targetPositionMs)
             } else if (autoplay && !current.playing) {
                 togglePlay()
             } else {
@@ -659,7 +660,8 @@ internal class BookPlaybackController(
                 val maxDur = startChapter.resolvedDurationMs
                 val startPosMs = when {
                     alignment != null -> alignment.offset
-                    targetChapterIndex != null || intent == "restart" -> 0L
+                    targetChapterIndex != null -> targetPositionMs
+                    intent == "restart" -> 0L
                     else -> checkpoint.position
                 }.coerceIn(0L, maxDur)
                 val resolvedSpeed = BOOK_PLAYBACK_RATES.minByOrNull {
