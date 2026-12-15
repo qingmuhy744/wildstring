@@ -631,11 +631,15 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
       tracks: xiaoQueue,
     });
     const local = popover.getByRole('button', { name: /本机浏览器/ });
+    // The mock receives play_queue before the browser gets its acknowledgement.
+    // The refresh action becomes available again once that command settles.
+    const refreshDevices = popover.getByRole('button', { name: '刷新', exact: true });
     // Wait for the new device's playback state so the browser can restore it.
     await expect(
       page.locator('.player').getByRole('button', { name: '暂停', exact: true }),
     ).toBeVisible();
     await trigger.click();
+    await expect(refreshDevices).toBeEnabled();
     await local.click();
     await expect(local).toHaveAttribute('aria-pressed', 'true');
     expect(mockNode.commands.at(-1)).toMatchObject({
@@ -651,14 +655,16 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
       [409, 'cast_node_offline'],
       [502, 'cast_node_disconnected'],
     ] as const) {
+      const commandIndex = mockNode.commands.length;
       await xiaoai.click();
       await expect(xiaoai).toHaveAttribute('aria-pressed', 'true');
       await expect
-        .poll(() => mockNode.commands.at(-1))
+        .poll(() => mockNode.commands[commandIndex])
         .toMatchObject({
           action: 'play_queue',
           device_id: 'dlna:xiaoai-7972',
         });
+      await expect(refreshDevices).toBeEnabled();
       await page.route(
         '**/api/v1/cast/commands',
         (route) => {
@@ -672,6 +678,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
     }
     await xiaoai.click();
     await expect(xiaoai).toHaveAttribute('aria-pressed', 'true');
+    await expect(refreshDevices).toBeEnabled();
     await expect(compact.getByRole('button', { name: '暂停', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await compact.getByRole('button', { name: '播放队列', exact: true }).click();
@@ -704,6 +711,7 @@ test('投放节点配对、SSE 实时发现、输出切换与远程音量控制'
       ...xiaoQueue.map((track) => track.track_id),
       xiaoQueue[1].track_id,
     ]);
+    await expect(refreshDevices).toBeEnabled();
     await local.click();
     await expect(local).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
