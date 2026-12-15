@@ -1,8 +1,10 @@
 package com.wildstring.app.cast
 
 import android.content.Context
+import android.util.Log
 import androidx.media3.common.Player
 import com.wildstring.app.AppLanguage
+import com.wildstring.app.BuildConfig
 import com.wildstring.app.R
 import com.wildstring.app.data.CastCommandRequest
 import com.wildstring.app.data.CastDevice
@@ -305,7 +307,10 @@ private fun CastUiState.withActivePlayback(
         }
     }
     val warning = playback?.error?.takeIf { it in INITIAL_SEEK_WARNINGS }
-    val reportedError = playback?.error?.takeUnless { it.isBlank() || playbackErrorCode == null }
+    val reportedError = when (playback?.error) {
+        DirectDlnaController.BOOK_SEEK_FAILED -> AppLanguage.string(R.string.cast_book_seek_failed)
+        else -> playback?.error?.takeUnless { it.isBlank() || playbackErrorCode == null }
+    }
     val trackChanged = playback?.trackId != null && (
         activeState?.trackId != playback.trackId ||
             (playback.queueIndex != null && activeState.queueIndex != null && activeState.queueIndex != playback.queueIndex)
@@ -416,6 +421,7 @@ class CastCoordinator(
     private val dlnaController = DirectDlnaController(
         soap = soapClient,
         proxy = mediaProxy,
+        trace = { if (BuildConfig.DEBUG) Log.d("WildStringDLNA", it) },
         lanIpProvider = { DirectDlnaDiscovery.findLanIpv4(context) },
     )
 
@@ -867,7 +873,7 @@ class CastCoordinator(
                     stillOwned = switchStillOwned,
                     entryStillValid = { true },
                 )
-                if (started && bookAutoplay == false && switchStillOwned()) {
+                if (started && bookAutoplay == false && switchStillOwned() && mutable.value.activeState?.error != DirectDlnaController.BOOK_SEEK_FAILED) {
                     sendTransportAction(target, "pause", stillValid = switchStillOwned)
                 }
             }

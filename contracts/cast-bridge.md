@@ -45,9 +45,10 @@
 - 自动选网卡时优先使用局域网接口，降低隧道接口的优先级，显式指定接口仍优先。每轮 SSDP 发送 MediaRenderer:1、AVTransport:1、`upnp:rootdevice` 和 `ssdp:all`，按 LOCATION 去重。描述按 AVTransport、RenderingControl、ConnectionManager 服务类型前缀匹配版本，忽略没有 AVTransport 控制地址的应答。
 - `play_queue` 起播后，有 RenderingControl 时在命令剩余时间内并行读取一次 GetVolume、GetMute，最多等 750 ms。成功的字段写入首次回报，单项失败不影响另一项或起播。
 - 暂停前用最多 750 ms 补读一次正位置。控制端暂停期间，PAUSED_PLAYBACK、TRANSITIONING、STOPPED 和 NO_MEDIA_PRESENT 的零位置都不会清除断点或释放播放租约。正常播放中的 TRANSITIONING 零值也不覆盖断点。
-- 快速恢复先用最多 1 秒探测传输状态。已停止或媒体丢失时重设 URI 再 Play，其他状态先尝试 Play，失败或 3 秒内无响应也重装。显式 Stop 已释放租约时从保留的队列项重新取流。直接 Play 成功时，若目标至少 3 秒且确认 PLAYING 后文件位置不超过 2 秒，则恢复断点。
-- 重装、起播与纠正断点共用定位逻辑。在命令预算内最多等 2.5 秒确认 PLAYING，再按文件位置 Seek。目标至少 3 秒时核对位置。Seek 被拒或位置不符时最多重试一次。定位最终失败或超时才清零并上报 `dlna_initial_seek_failed` 或 `dlna_initial_seek_timeout`，保持播放租约。
-- Android 直连和 Bridge 对音乐、有声书核对一次，要求文件位置超过 2 秒。播客每次 Seek 后依次等待 150、300、450、600 毫秒，最多读取四次，位置超过 2 秒且与目标相差不超过 2 秒才确认。某次 Seek 后首次读取就无反馈时沿用该次成功响应。已读到偏差后丢失反馈仍需继续核对。等待与读取共用原命令预算。
+- 快速恢复先用最多 1 秒探测传输状态。媒体丢失时重设 URI 再 Play，其他状态先尝试 Play，失败或 3 秒内无响应也重装。显式 Stop 已释放租约时从保留的队列项重新取流。Bridge 和 Android 直连音乐在 STOPPED 时重装。Android 主动暂停的播客和有声书在文件断点至少 3 秒时，即使 STOPPED 也先尝试沿用原流，按实际位置决定是否补定位。
+- 重装、起播与纠正断点共用命令预算。Play 后最多等 2.5 秒确认 PLAYING。Android 直连新装载的播客和有声书从文件第 3 秒及以后起播时，先尝试一次播放前定位，最多等 750 毫秒。拒绝或无响应时改为播放后定位，接受时仍在开播后核对。定位被拒或不符时允许一次重试。操作不改变音量或静音状态。
+- 文件目标至少 3 秒时核对位置。音乐及 Bridge 有声书核对一次，要求文件位置超过 2 秒。播客及 Android 直连有声书依次等待 150、300、450、600 毫秒，最多读取四次，位置超过 2 秒且与文件目标相差不超过 2 秒才确认。首次读取就无反馈时沿用该次成功响应。已读到偏差后丢失反馈仍需继续核对。
+- Android 直连有声书定位最终失败时尝试停止音箱并撤销代理租约，保留章内断点，报告 `dlna_book_seek_failed`，不标记自然结束。再次播放从保留的章内断点重试。其他路径定位最终失败时上报 `dlna_initial_seek_failed` 或 `dlna_initial_seek_timeout`，保持播放租约，播客断点保护见[播客进度](podcast-progress.md)。
 
 ### 自然结束与客户端续播
 
