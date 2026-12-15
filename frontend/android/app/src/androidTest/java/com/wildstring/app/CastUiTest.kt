@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -189,16 +190,24 @@ class CastUiTest {
         assumeTrue("Direct DLNA requires Wi-Fi or Ethernet", DirectDlnaDiscovery.findLanIpv4(context) != null)
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val rejectSeek = AtomicBoolean(false)
+        val playCount = AtomicLong()
+        val unfreezeOnPlay = AtomicLong()
         val targets = CopyOnWriteArrayList<String>()
         MockWebServer().use { speaker ->
             speaker.dispatcher = object : Dispatcher() {
                 @Volatile var state = "STOPPED"
                 @Volatile var time = "0:00:00"
+                @Volatile var advanceAt = Long.MAX_VALUE
 
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val action = request.getHeader("SOAPACTION")!!.substringAfter('#').trimEnd('"')
                     when (action) {
-                        "Play" -> state = "PLAYING"
+                        "Play" -> {
+                            state = "PLAYING"
+                            if (playCount.incrementAndGet() == unfreezeOnPlay.get()) {
+                                advanceAt = SystemClock.elapsedRealtime() + 1_000L
+                            }
+                        }
                         "Pause", "Stop" -> {
                             state = "STOPPED"
                             time = "0:00:00"
@@ -212,7 +221,10 @@ class CastUiTest {
                     }
                     val result = when (action) {
                         "GetTransportInfo" -> "<CurrentTransportState>$state</CurrentTransportState>"
-                        "GetPositionInfo" -> "<RelTime>$time</RelTime>"
+                        "GetPositionInfo" -> {
+                            if (state == "PLAYING" && SystemClock.elapsedRealtime() >= advanceAt) time = "0:00:05"
+                            "<RelTime>$time</RelTime>"
+                        }
                         else -> ""
                     }
                     return MockResponse().setBody("<Envelope><Body><${action}Response>$result</${action}Response></Body></Envelope>")
@@ -260,6 +272,34 @@ class CastUiTest {
                     compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
                     assertTrue(targets.last() == "0:00:04")
                     assertTrue(vm.bookPlayback.positionMs.value == 4_000L && vm.cast.state.value.error == null)
+
+                    // Both Play commands now succeed without advancing the clock.
+                    compose.onNodeWithTag("book-audio-play-toggle").performClick()
+                    compose.waitUntil(5_000) { !vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
+                    val before = playCount.get()
+                    compose.onNodeWithTag("book-audio-play-toggle").performClick()
+                    compose.waitUntil(5_000) { vm.cast.state.value.busy && playCount.get() > before }
+                    compose.onNodeWithTag("book-audio-play-toggle").assertIsNotEnabled()
+                    compose.waitUntil(12_000) { !vm.cast.state.value.busy && playCount.get() == before + 2 }
+                    compose.onNodeWithText(uiString(R.string.cast_book_resume_stalled)).assertIsDisplayed()
+                    assertTrue(vm.bookPlayback.positionMs.value == 4_000L && !vm.bookPlayback.state.value.playing)
+                    for (theme in listOf("light", "dark")) {
+                        compose.runOnIdle { vm.settings.appearance(theme) }
+                        compose.waitForIdle()
+                        captureScreenshot("book-resume-stalled-$theme.png")
+                    }
+
+                    // One tap should suffice even when only the second Play advances the clock.
+                    val toggle = compose.onNodeWithTag("book-audio-play-toggle")
+                    toggle.performClick()
+                    compose.waitUntil(10_000) { vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
+                    toggle.performClick()
+                    compose.waitUntil(5_000) { !vm.bookPlayback.state.value.playing && !vm.cast.state.value.busy }
+                    unfreezeOnPlay.set(playCount.get() + 2)
+                    toggle.performClick()
+                    compose.waitUntil(12_000) { vm.bookPlayback.positionMs.value == 5_000L && !vm.cast.state.value.busy }
+                    assertTrue(vm.bookPlayback.state.value.playing && vm.cast.state.value.error == null)
+                    assertTrue(playCount.get() == unfreezeOnPlay.get() && targets.last() == "0:00:04")
                 } finally {
                     compose.runOnIdle {
                         vm.bookPlayback.stopAndClose()

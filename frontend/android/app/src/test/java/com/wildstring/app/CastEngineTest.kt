@@ -675,7 +675,7 @@ class CastEngineTest {
             assertEquals(13_450L, started.positionMs)
             assertEquals("0:00:13", renderer.seekTargets.single())
             assertTrue(renderer.positionReports.isEmpty())
-            assertEquals(1_500L, renderer.clockMs)
+            assertEquals(300L, renderer.clockMs)
         }
     }
 
@@ -965,6 +965,61 @@ class CastEngineTest {
         bookClip = BookCastClip("test_id", 2, 90_000L, 120_000L))
 
     @Test
+    fun bookResumeRestartsFrozenSpeakerOnlyOnceAndKeepsChapterPosition() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.seekSucceeds = true
+            speaker.playTracks(listOf(middleChapter), 5_000L)
+            speaker.elapsed = "0:01:53"
+            speaker.controller.pause(speaker.device)
+            speaker.transportState = "STOPPED"
+            speaker.actions.clear()
+            // First Play reports PLAYING but remains stuck. A second pause/play frees it.
+            speaker.advanceAfterPlay = 2
+            val result = speaker.controller.resume(speaker.device)
+            assertNull(result.error)
+            assertEquals("playing", result.state)
+            assertEquals(23_000L, result.positionMs)
+            assertEquals(listOf("Play", "Pause", "Play"), speaker.actions.filter { it == "Play" || it == "Pause" })
+            assertEquals(1, speaker.currentUrls.size)
+            assertTrue(speaker.controller.pollOnce(speaker.device)!!.positionMs > 23_000L)
+        }
+    }
+
+    @Test
+    fun bookResumeDoesNotRestartWhenTimeReportingIsUnavailable() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.seekSucceeds = true
+            speaker.playTracks(listOf(middleChapter), 5_000L)
+            speaker.controller.pause(speaker.device)
+            speaker.elapsed = "NOT_IMPLEMENTED"
+            speaker.actions.clear()
+            val result = speaker.controller.resume(speaker.device)
+            assertNull(result.error)
+            assertEquals(5_000L, result.positionMs)
+            assertEquals(listOf("Play"), speaker.actions.filterNot { it.startsWith("Get") })
+        }
+    }
+
+    @Test
+    fun bookResumeStopsAtBookmarkIfSecondPlayAlsoFreezes() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.seekSucceeds = true
+            speaker.playTracks(listOf(middleChapter), 5_000L)
+            speaker.controller.pause(speaker.device)
+            speaker.actions.clear()
+            val result = speaker.controller.resume(speaker.device)
+            assertEquals("stopped", result.state)
+            assertEquals(5_000L, result.positionMs)
+            assertEquals("dlna_book_resume_stalled", result.error)
+            assertNull(result.stopReason)
+            assertEquals(2, speaker.actions.count { it == "Play" })
+            assertEquals("Stop", speaker.actions.last())
+            assertNull(speaker.controller.pollOnce(speaker.device))
+            assertTrue(speaker.clockMs < 9_000L)
+        }
+    }
+
+    @Test
     fun bookPausedAsStoppedKeepsTheOriginalStreamWhenPlayResumesInPlace() = runBlocking {
         DelayedRenderer().use { speaker ->
             speaker.seekSucceeds = true
@@ -975,11 +1030,12 @@ class CastEngineTest {
             speaker.elapsed = "0:00:00"
             assertEquals(23_000L, speaker.controller.pollOnce(speaker.device)?.positionMs)
             speaker.elapsed = "0:01:54"
+            speaker.advanceAfterPlay = 1
             speaker.actions.clear()
             val restored = speaker.controller.resume(speaker.device)
             assertNull(restored.error)
             assertEquals(23_000L, restored.positionMs)
-            assertEquals(listOf("Play", "GetTransportInfo", "GetPositionInfo"), speaker.actions.toList())
+            assertEquals(listOf("Play"), speaker.actions.filterNot { it.startsWith("Get") })
             assertEquals(1, speaker.currentUrls.size)
         }
     }
@@ -993,6 +1049,7 @@ class CastEngineTest {
             speaker.controller.pause(speaker.device)
             speaker.transportState = "PAUSED_PLAYBACK"
             speaker.seekTargets.clear()
+            speaker.advanceAfterPlay = 2
             speaker.positionReports.addAll(listOf("0:00:04", "0:00:00", "0:00:01", "0:00:04", "0:01:54"))
             val restored = speaker.controller.resume(speaker.device)
             assertNull(restored.error)
@@ -1049,6 +1106,7 @@ class CastEngineTest {
             assertNull(started.error)
             assertEquals(listOf("0:00:48", "0:00:48"), speaker.seekTargets.toList())
             assertTrue(speaker.actions.indexOf("Play") in 1 until speaker.actions.lastIndexOf("Seek"))
+            assertTrue("Correct the ignored pre-seek promptly", speaker.clockMs < 800L)
         }
     }
 
@@ -1080,11 +1138,11 @@ class CastEngineTest {
             assertEquals(23_000L, controller.pause(device).positionMs)
             renderer.transportState = "NO_MEDIA_PRESENT"
             renderer.elapsed = "0:00:00"
+            renderer.advanceAfterPlay = 2
             assertEquals(23_000L, controller.resume(device).positionMs)
             assertEquals("0:01:53", renderer.seekTargets.last())
-            renderer.elapsed = "0:01:59.499"
+            renderer.positionReports.addAll(listOf("0:01:59.499", "0:01:59.500"))
             assertEquals(29_499L, controller.pollOnce(device)?.positionMs)
-            renderer.elapsed = "0:01:59.500"
             val ended = checkNotNull(controller.pollOnce(device))
             assertEquals("Stop", renderer.actions.last())
             assertEquals("ended", ended.stopReason)
@@ -1190,6 +1248,8 @@ class CastEngineTest {
                 }
             },
         ) { "127.0.0.1" }
+        @Volatile var advanceAfterPlay: Int? = null
+        @Volatile private var playingSinceMs: Long? = null
         @Volatile var failPlay = false
         @Volatile var seekSucceeds = false
         @Volatile var transitions = 0
@@ -1265,6 +1325,7 @@ class CastEngineTest {
                         return MockResponse().setResponseCode(500)
                     }
                     transportState = "PLAYING"
+                    playingSinceMs = clockMs.takeIf { actions.count { it == "Play" } == advanceAfterPlay }
                 }
             }
             val payload = when (action) {
@@ -1277,7 +1338,12 @@ class CastEngineTest {
                     } else transportProbe ?: transportState
                     "<CurrentTransportState>$state</CurrentTransportState>"
                 }
-                "GetPositionInfo" -> "<Track>1</Track><RelTime>${positionReports.poll() ?: elapsed}</RelTime><TrackURI>$trackUri</TrackURI>"
+                "GetPositionInfo" -> {
+                    val time = positionReports.poll() ?: playingSinceMs?.let { since ->
+                        formatUpnpDuration(checkNotNull(parseUpnpDuration(elapsed)) + clockMs - since)
+                    } ?: elapsed
+                    "<Track>1</Track><RelTime>$time</RelTime><TrackURI>$trackUri</TrackURI>"
+                }
                 else -> ""
             }
             return MockResponse().setBody(

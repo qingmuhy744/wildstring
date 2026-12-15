@@ -173,7 +173,7 @@ class DirectDlnaController(
         if (superseded()) return null
         // Reserve time to stop a book that is audibly playing the wrong chapter.
         val seekBudget = if (track.bookClip != null) Budget(budget.deadline - nowMs() - 750L) else budget
-        val warning = seekAfterPlay(url, target, seekBudget, generation, track.requiresExplicitPlay, resumed, preSeeked)
+        val warning = seekAfterPlay(url, target, seekBudget, generation, track, resumed, preSeeked)
         if (warning == null || track.bookClip == null || superseded()) return warning
         val stopped = runCatching { soap.stop(url, minOf(750L, budget.remainingMs())) }.isSuccess
         trace("book recovery=$warning stopped=$stopped")
@@ -185,7 +185,7 @@ class DirectDlnaController(
         target: Long,
         budget: Budget,
         generation: Long,
-        spoken: Boolean,
+        track: Track,
         bareResume: Boolean,
         preSeeked: Boolean,
     ): String? {
@@ -195,6 +195,10 @@ class DirectDlnaController(
             soap.getPositionInfo(url, minOf(750L, budget.remainingMs())).relTimeMs
         }.getOrNull()
 
+        val spoken = track.requiresExplicitPlay
+        // A renderer may acknowledge a podcast pre-seek but start playing the intro.
+        // Check promptly, retaining the full verification window after an actual post-Play Seek.
+        val earlyCheck = track.isPodcast && preSeeked
         fun atTarget(position: Long) = position > 2_000L &&
             (!spoken || abs(position - target) <= SPOKEN_SEEK_TOLERANCE_MS)
         val probes = if (spoken) 4 else 1
@@ -202,7 +206,7 @@ class DirectDlnaController(
         repeat(2) { attempt ->
             try {
                 if (superseded()) return null
-                if (attempt > 0) waitMs(minOf(150L, budget.remainingMs()))
+                if (attempt > 0 && !earlyCheck) waitMs(minOf(150L, budget.remainingMs()))
                 // Readiness is advisory: some renderers can seek but never report PLAYING.
                 val readyUntil = minOf(budget.deadline, nowMs() + if (attempt == 0) 2_500L else 1_000L)
                 while (true) {
@@ -228,7 +232,8 @@ class DirectDlnaController(
                 if (target < 3_000L || superseded()) return null
                 // A speaker can advance from zero while a successful Seek is still pending.
                 for (probe in 1..probes) {
-                    waitMs(minOf(150L * probe, budget.remainingMs()))
+                    val interval = if (earlyCheck && attempt == 0) 75L else 150L * probe
+                    waitMs(minOf(interval, budget.remainingMs()))
                     if (superseded()) return null
                     val position = observedPosition()
                     trace("seek attempt=$attempt probe=$probe observedMs=$position")
@@ -254,6 +259,26 @@ class DirectDlnaController(
         return "dlna_initial_seek_failed"
     }
 
+    // A stationary timestamp can pass the seek check even though Play did not restart audio.
+    // A single equal sample is normal on speakers reporting only whole seconds.
+    private suspend fun DeviceSession.bookResumeStalled(url: String, budget: Budget, generation: Long): Boolean {
+        fun position() = runCatching {
+            soap.getPositionInfo(url, minOf(500L, budget.remainingMs())).relTimeMs
+        }.getOrNull()
+        val end = clip?.clipEndMs ?: return false
+        val first = position() ?: return false
+        if (first >= end - 500L) return false
+        repeat(2) {
+            if (budget.deadline - nowMs() < 2_000L) return false
+            waitMs(750L)
+            if (mutex.withLock { supersededGeneration != generation }) return false
+            val current = position() ?: return false
+            trace("book resume firstMs=$first observedMs=$current")
+            if (current > first) return false
+        }
+        return true
+    }
+
     suspend fun resume(device: DlnaDevice): CastPlaybackState {
         val budget = Budget()
         return userCommand(device) { generation ->
@@ -269,10 +294,26 @@ class DirectDlnaController(
             val canResume = transport != TransportState.NO_MEDIA_PRESENT &&
                 (transport != TransportState.STOPPED || (pausedByController && track.requiresExplicitPlay && target >= 3_000L))
             trace("resume transport=$transport tryPlay=$canResume")
-            val warning = startAt(url, lease.metadata, track, target, budget, generation, resumeInPlace = canResume)
+            var warning = startAt(url, lease.metadata, track, target, budget, generation, resumeInPlace = canResume)
+            if (warning == null && bookResumeStalled(url, budget, generation)) {
+                if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
+                // Reproduce a second pause/play once without resampling a possibly reset bookmark.
+                val paused = runCatching { soap.pause(url, minOf(750L, budget.remainingMs())) }.isSuccess
+                trace("book resume stalled pause=$paused targetMs=$target")
+                if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
+                warning = startAt(url, lease.metadata, track, target, budget, generation, resumeInPlace = paused)
+                if (warning == null && bookResumeStalled(url, budget, generation)) {
+                    if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
+                    val stopped = runCatching { soap.stop(url, minOf(750L, budget.remainingMs())) }.isSuccess
+                    trace("book resume still stalled stopped=$stopped")
+                    warning = BOOK_RESUME_STALLED
+                }
+            }
             mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
-                if (warning == BOOK_SEEK_FAILED) return@withLock stopAtBookmark(device, positionMs)
+                if (warning == BOOK_SEEK_FAILED || warning == BOOK_RESUME_STALLED) {
+                    return@withLock stopAtBookmark(device, positionMs, warning)
+                }
                 if (warning != null) {
                     positionMs = 0L
                     maxPositionMs = 0L
@@ -623,7 +664,7 @@ class DirectDlnaController(
                 state = "playing"
                 lastTransport = TransportState.PLAYING
                 durationMs = track.durationMs.takeIf { it > 0L }
-                if (warning == BOOK_SEEK_FAILED) return@withLock stopAtBookmark(device, positionMs)
+                if (warning == BOOK_SEEK_FAILED) return@withLock stopAtBookmark(device, positionMs, warning)
                 this.positionMs = if (warning == null) positionMs else 0L
                 maxPositionMs = this.positionMs
                 toPlaybackState(device, warning)
@@ -669,14 +710,14 @@ class DirectDlnaController(
         return token to meta
     }
 
-    private fun DeviceSession.stopAtBookmark(device: DlnaDevice, bookmarkMs: Long): CastPlaybackState {
+    private fun DeviceSession.stopAtBookmark(device: DlnaDevice, bookmarkMs: Long, error: String): CastPlaybackState {
         revokeSessionTokens(this)
         pausedByController = false
         state = "stopped"
         lastTransport = TransportState.STOPPED
         positionMs = bookmarkMs
         maxPositionMs = bookmarkMs
-        return toPlaybackState(device, BOOK_SEEK_FAILED)
+        return toPlaybackState(device, error)
     }
 
     private fun endSpokenTrack(session: DeviceSession, device: DlnaDevice): CastPlaybackState {
@@ -698,6 +739,7 @@ class DirectDlnaController(
         const val LOCAL_NODE_ID = "local-dlna"
         private const val END_TOLERANCE_MS = 4_000L
         private const val BACKWARD_SEEK_TOLERANCE_MS = 2_000L
+        const val BOOK_RESUME_STALLED = "dlna_book_resume_stalled"
         const val BOOK_SEEK_FAILED = "dlna_book_seek_failed"
         private const val SPOKEN_SEEK_TOLERANCE_MS = 2_000L
     }

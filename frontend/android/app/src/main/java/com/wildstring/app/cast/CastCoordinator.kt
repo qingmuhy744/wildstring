@@ -308,6 +308,7 @@ private fun CastUiState.withActivePlayback(
     }
     val warning = playback?.error?.takeIf { it in INITIAL_SEEK_WARNINGS }
     val reportedError = when (playback?.error) {
+        DirectDlnaController.BOOK_RESUME_STALLED -> AppLanguage.string(R.string.cast_book_resume_stalled)
         DirectDlnaController.BOOK_SEEK_FAILED -> AppLanguage.string(R.string.cast_book_seek_failed)
         else -> playback?.error?.takeUnless { it.isBlank() || playbackErrorCode == null }
     }
