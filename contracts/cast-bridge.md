@@ -23,7 +23,7 @@
 
 - Hub 按发令账号解析全部条目，播客遵循[个人节目目录权限](multiple-libraries.md#播客)。无权限、单集不存在或缺少音频地址时整条命令返回 404 `track_not_found`，不向节点发送部分队列。节点不存在、属于其他账号或已撤销返回 404 `cast_node_not_found`，节点离线返回 409 `cast_node_offline`，设备不在快照中返回 404 `cast_device_not_found`，空队列或起始下标越界返回 422 `invalid_cast_command`。
 - 节点收到的 `tracks[]` 与状态中的 `track_id` 保留前缀。单集使用单集标题、作者（缺省取节目名）、节目名作为 `title`、`artist`、`album`。`duration_ms` 为毫秒，`mime_type` 优先取缓存路径后缀，再看音频 URL 路径，未知时为 `audio/mpeg`。不下发源地址或本地文件路径。
-- Bridge 用节点 Bearer 读取 `GET/HEAD /api/v1/podcasts/episodes/{episode_id}/stream?proxy=1&cache=1`。已保存文件优先，未命中时服务端代理音频并转发 Range，保留上游 206、416 和 Content-Range。节点请求即使遗漏 proxy 也不跳转到 RSS 源。cache 仅对 GET 申请播放缓存，遵守账号缓存开关和网络策略，未传网络类型时按 unknown 处理。播客不附加音乐转码参数，AirPlay 2 仍受原始编码支持与缓存容量限制。
+- Bridge 用节点 Bearer 读取 `GET/HEAD /api/v1/podcasts/episodes/{episode_id}/stream?proxy=1&cache=1`。已保存文件优先，未命中时服务端代理音频并转发 Range，保留上游 206、416 和 Content-Range。所有调用方共用[服务端串流规则](storage-and-podcast-resources.md)，省略 proxy 也不跳转到 RSS 源。cache 仅对 GET 申请播放缓存，遵守账号缓存开关和网络策略，未传网络类型时按 unknown 处理。播客不附加音乐转码参数，AirPlay 2 仍受原始编码支持与缓存容量限制。
 - 播客 `cover_url` 为 `/api/v1/podcasts/{podcast_id}/cover`，无封面时为 null。音乐为 `/api/v1/tracks/{track_id}/cover`，缺省时 Bridge 仍尝试同曲目封面。封面只用 GET。Bridge 只接受对应类型的同源相对路径，保留配置的服务端部署子路径，拒绝外链、转义、路径穿越、查询串和片段。音箱只接收 Bridge 临时地址，封面不可用不阻断音频。
 - 有声书按节点所有者的 `books:read` 与所属书库授权解析。书、章或音轨不存在、文件不可用或无权点播时，整条队列返回 404 `track_not_found`。章节名和作者列表分别回退到书名，专辑为书名，时长为章长。允许显式点播隐藏章。
 - `QueueTrack` 的可选字段 `stream_path` 指向 `/api/v1/books/{book_id}/audiobook/files/{file_index}/stream`（GET / HEAD），有封面时 `cover_url` 指向 `/api/v1/books/{book_id}/cover`（GET）。桥逐段核对同源路径、条目中的书目 ID 和十进制文件序号。单文件多章或章节只覆盖部分文件时，另传可选的 `clip_start_ms` 和 `clip_end_ms`，分别为文件内起点和排他终点。命令与状态位置均相对章首，桥和直连端仅在设备定位和读取时转换为文件位置。

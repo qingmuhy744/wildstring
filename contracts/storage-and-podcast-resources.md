@@ -71,7 +71,9 @@ RSS、封面、音频下载与远程串流共用同一出站策略：只允许 h
 
 DNS 答案落在 `198.18.0.0/15`（Clash/mihomo/Surge fake-ip 模式）时单独返回 422 `remote_url_fake_ip`，客户端提示开启选项或配置代理。服务端设置 `WILDSTRING_PODCAST_ALLOW_FAKE_IP=true` 后仅放行该段的 DNS 答案（含 IPv4 映射的 IPv6），默认关闭；其他私有范围及 URL 中直接写出的 `198.18.x.x` 仍拒绝。开启意味着信任本机 fake-ip 网关会把这些地址转发到公网，如果内网真实使用该网段则不要开启。
 
-`GET /api/v1/podcasts/episodes/{id}/stream` 优先返回服务器已有音频。带 `proxy=1` 时由服务端串流远程音频并转发 Range：上游连接失败或返回错误时返回 502 `podcast_audio_upstream_failed`，上游 416 原样返回 416 `podcast_audio_range_not_satisfiable`，地址被拒绝返回 422 `invalid_podcast_audio_url` 或 `remote_url_fake_ip`；此模式不自动变成跨源 307。Web 与 Android 使用 `proxy=1`。其他 API 调用不带 `proxy=1` 时仍保留到源站的 307 兼容行为。
+`GET/HEAD /api/v1/podcasts/episodes/{id}/stream` 优先使用服务器已有音频。未命中时由服务端请求源站并转发 Range，客户端始终从服务端获取响应。省略 `proxy`、传 `proxy=0` 或 `proxy=1` 的行为相同。是否申请播放缓存由 `cache=1`、账号偏好和网络策略决定，HEAD 不申请缓存。
+
+上游连接失败或返回其他错误时返回 502 `podcast_audio_upstream_failed`，上游 416 返回 416 `podcast_audio_range_not_satisfiable`，地址被拒绝返回 422 `invalid_podcast_audio_url` 或 `remote_url_fake_ip`。
 
 同一接口带 `download=1` 时以附件下载到用户设备，保留会话认证、个人节目权限、Range 和本地文件传输租约。服务器已有音频直接复用，否则沿用相同的远程代理及错误处理，不跳转跨源地址。文件名使用单集标题与音频格式（远程响应 MIME 优先，其次源地址扩展名，未知使用 `.audio`），不转码。此操作不建立个人保存引用、不触发服务器缓存；「保存到服务器」仍使用独立的 POST／DELETE download 接口。Web 单集详情分别展示播放／待播操作、下载到设备与服务器保存。
 
