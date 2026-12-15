@@ -115,6 +115,12 @@ class MultiServerUiTest {
                 assertTrue("A listening events must never reach B", bRequests.none { it.requestUrl!!.encodedPath.endsWith("/listening") })
                 assertTrue("A snapshots must never reach B", bRequests.none { it.requestUrl!!.encodedPath.endsWith("/playback/state") })
                 manager()
+                compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("server-manager")))
+                    .performScrollToNode(hasTestTag("server-select-$aId"))
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText(" · 甲", substring = true) and hasAnyAncestor(hasTestTag("server-$aId")))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
                 serverAction("server-select-$aId")
                 compose.waitUntil(15000) { vm.state.value.connected && vm.state.value.account?.username == "甲" && !vm.state.value.loading }
                 assertEquals("甲 的专辑", vm.state.value.albums.single().title)
@@ -144,7 +150,10 @@ class MultiServerUiTest {
                 compose.waitUntil(10000) { vm.repository.session.servers.value.none { it.id == aId } }
                 assertTrue(vm.repository.session.hasSession(bId))
                 compose.onNodeWithTag("servers-back").performClick()
-                compose.onNodeWithTag("settings-back").performClick()
+                // Wide settings keep the categories alongside account details.
+                if (compose.onAllNodesWithTag("setting-category-about").fetchSemanticsNodes().isEmpty()) {
+                    compose.onNodeWithTag("settings-back").performClick()
+                }
                 compose.onNodeWithTag("setting-category-about").performScrollTo().performClick()
                 compose.onNodeWithTag("app-repository").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithTag("app-check-update").assertIsDisplayed()

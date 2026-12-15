@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private class QueueHistory(var index: Int, var direction: Int = 1)
+
 /** Shares the navigation surface; the album only lends a soft tint. No per-frame artwork work. */
 @Composable internal fun MiniPlayer(
     vm: MusicViewModel,
@@ -76,13 +78,14 @@ import androidx.compose.ui.unit.sp
     val currentQueueIndex = remember(state.entryId, state.queue) {
         state.queue.indexOfFirst { it.entryId == state.entryId }
     }
-    var lastQueueIndex by remember { mutableIntStateOf(currentQueueIndex) }
-    var slideDirection by remember { mutableIntStateOf(1) }
-    if (currentQueueIndex != lastQueueIndex && currentQueueIndex >= 0 && lastQueueIndex >= 0) {
-        slideDirection = if (currentQueueIndex < lastQueueIndex) -1 else 1
-        lastQueueIndex = currentQueueIndex
-    } else if (currentQueueIndex >= 0) {
-        lastQueueIndex = currentQueueIndex
+    val history = remember { QueueHistory(currentQueueIndex) }
+    val previous = history.index
+    val slideDirection = if (currentQueueIndex >= 0 && previous >= 0 && currentQueueIndex != previous) {
+        if (currentQueueIndex < previous) -1 else 1
+    } else history.direction
+    SideEffect {
+        if (currentQueueIndex >= 0) history.index = currentQueueIndex
+        history.direction = slideDirection
     }
     var rawDragX by remember { mutableFloatStateOf(0f) }
     var draggingX by remember { mutableStateOf(false) }
@@ -97,12 +100,12 @@ import androidx.compose.ui.unit.sp
             .trackSwipeGestures(
                 enabled = true,
                 onPrevious = {
-                    slideDirection = -1
+                    history.direction = -1
                     feedback(TactileKind.Tap)
                     vm.previous()
                 },
                 onNext = {
-                    slideDirection = 1
+                    history.direction = 1
                     feedback(TactileKind.Tap)
                     vm.next()
                 },

@@ -61,27 +61,63 @@ import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal fun activeLyricIndex(lyrics: Lyrics, positionMs: Long): Int =
-    if (lyrics.kind == "synced") lyrics.lines.indexOfLast { (it.timeMs ?: Long.MAX_VALUE) <= positionMs } else -1
-
 private val LyricLine.sourceText: String
     get() = text.ifBlank { words.orEmpty().joinToString("") { it.text }.ifBlank { "♪" } }
 
-internal fun nextLyricUpdateDelayMs(lyrics: Lyrics, positionMs: Long, wordSweepAllowed: Boolean): Long? {
-    if (lyrics.kind != "synced" || lyrics.lines.isEmpty()) return null
-    val activeIndex = activeLyricIndex(lyrics, positionMs)
-    val activeWords = lyrics.lines.getOrNull(activeIndex)?.words?.takeIf { it.isNotEmpty() }
-    val nextLineStart = lyrics.lines.mapNotNull { it.timeMs }.filter { it > positionMs }.minOrNull()
-    if (wordSweepAllowed && activeWords != null) {
-        val sweepStart = activeWords.minOf { it.startMs }
-        val sweepEnd = activeWords.maxOf { it.endMs }
-        if (positionMs in sweepStart until sweepEnd) return 16L
-        if (positionMs < sweepStart) {
-            val nextTarget = if (nextLineStart != null) minOf(sweepStart, nextLineStart) else sweepStart
-            return (nextTarget - positionMs).coerceAtLeast(16L)
+/** Sorted start times with the last eligible source line at each boundary, including ties. */
+internal class LyricTimeline(lyrics: Lyrics) {
+    private data class Cue(val start: Long, val line: Int, val sweeps: List<LongRange>)
+    private val cues = if (lyrics.kind != "synced") emptyList() else {
+        var lastLine = -1
+        lyrics.lines.mapIndexedNotNull { index, line ->
+            val start = line.timeMs ?: return@mapIndexedNotNull null
+            val sweeps = mutableListOf<LongRange>()
+            for (word in line.words.orEmpty().sortedBy { it.startMs }) {
+                val previous = sweeps.lastOrNull()
+                if (previous == null || word.startMs > previous.last + 1) {
+                    sweeps += word.startMs until word.endMs
+                } else {
+                    sweeps[sweeps.lastIndex] = previous.first..maxOf(previous.last, word.endMs - 1)
+                }
+            }
+            Cue(start, index, sweeps)
+        }.sortedBy { it.start }.filter { cue ->
+            // indexOfLast used source order even for out-of-order timestamps.
+            (cue.line > lastLine).also { if (it) lastLine = cue.line }
         }
     }
-    return nextLineStart?.let { (it - positionMs).coerceAtLeast(16L) }
+
+    fun interval(positionMs: Long, previous: Int = -1): Int {
+        if ((previous < 0 || cues[previous].start <= positionMs) &&
+            (previous == cues.lastIndex || cues[previous + 1].start > positionMs)) return previous
+        var low = 0
+        var high = cues.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (cues[mid].start <= positionMs) low = mid + 1 else high = mid
+        }
+        return low - 1
+    }
+
+    fun line(interval: Int): Int = cues.getOrNull(interval)?.line ?: -1
+
+    fun nextDelayMs(positionMs: Long, wordSweepAllowed: Boolean, interval: Int = interval(positionMs)): Long? {
+        val sweeps = cues.getOrNull(interval)?.sweeps
+        val nextWord = if (wordSweepAllowed && !sweeps.isNullOrEmpty()) {
+            val found = sweeps.binarySearch { range ->
+                when {
+                    positionMs < range.first -> 1
+                    positionMs > range.last -> -1
+                    else -> 0
+                }
+            }
+            if (found >= 0) return 16L
+            sweeps.getOrNull(-found - 1)?.first
+        } else null
+        val next = cues.getOrNull(interval + 1)?.start
+        val target = if (nextWord != null) minOf(nextWord, next ?: nextWord) else next
+        return target?.let { (it - positionMs).coerceAtLeast(16L) }
+    }
 }
 
 /**
@@ -105,6 +141,10 @@ internal fun nextLyricUpdateDelayMs(lyrics: Lyrics, positionMs: Long, wordSweepA
     val lines = lyrics.lines
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
+    val timeline = remember(lyrics) { LyricTimeline(lyrics) }
+    val initialInterval = remember(timeline, position) { timeline.interval(position) }
+    var currentInterval by remember(timeline, position, playing) { mutableIntStateOf(initialInterval) }
+    val active = timeline.line(currentInterval)
     val smoothPosition = remember(lyrics) { mutableLongStateOf(position) }
     val smoothBase = remember(lyrics) { mutableLongStateOf(position) }
     val clock by rememberUpdatedState(playbackClock)
@@ -117,7 +157,8 @@ internal fun nextLyricUpdateDelayMs(lyrics: Lyrics, positionMs: Long, wordSweepA
         while (isActive) {
             val current = position + (clock() - anchor).coerceAtLeast(0L)
             if (smoothPosition.longValue != current) smoothPosition.longValue = current
-            val waitMs = nextLyricUpdateDelayMs(lyrics, current, wordSweepAllowed) ?: break
+            currentInterval = timeline.interval(current, currentInterval)
+            val waitMs = timeline.nextDelayMs(current, wordSweepAllowed, currentInterval) ?: break
             delay(waitMs)
             val after = position + (clock() - anchor).coerceAtLeast(0L)
             if (after <= current) break
@@ -134,12 +175,6 @@ internal fun nextLyricUpdateDelayMs(lyrics: Lyrics, positionMs: Long, wordSweepA
     val timeStyle = MaterialTheme.typography.labelSmall.copy(
         fontSize = 11.sp, fontFamily = FontFamily.Monospace, letterSpacing = 0.sp, textAlign = TextAlign.Center,
     )
-    val active by remember(lyrics, playing, position) {
-        derivedStateOf {
-            val current = if (playing && smoothBase.longValue == position) smoothPosition.longValue else position
-            activeLyricIndex(lyrics, current)
-        }
-    }
     val toggleVisualsLabel = stringResource(R.string.lyric_vp_toggle_lyrics_animation)
     val viewArtworkLabel = stringResource(R.string.lyric_vp_view_artwork)
     val hasTranslation = remember(lines) { lines.any { !it.translation.isNullOrBlank() } }

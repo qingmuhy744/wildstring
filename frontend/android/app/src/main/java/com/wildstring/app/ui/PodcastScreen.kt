@@ -89,6 +89,7 @@ fun PodcastChannelPage(
     val positions by vm.podcastProgress.positions.collectAsStateWithLifecycle()
     val browser by vm.podcastBrowser.state.collectAsStateWithLifecycle()
     val cloud by vm.podcastCloud.collectAsStateWithLifecycle()
+    val queuedEpisodes = remember(cloud.queue) { cloud.queue.mapTo(mutableSetOf()) { it.episodeId } }
     val owner = vm.repository.session.cacheScope()
     val podcasts = browser.podcasts.takeIf { browser.owner == owner }.orEmpty()
     val loading = browser.owner != owner || !browser.listLoaded || browser.listLoading
@@ -224,7 +225,7 @@ fun PodcastChannelPage(
                                             vm.addPodcastEpisodeToQueue(ep, selectedPodcast, next)
                                         },
                                         onRemoveQueuedEpisode = vm::removePodcastQueueEpisode,
-                                        isEpisodeQueued = { epId -> cloud.queue.any { it.episodeId == epId } },
+                                        isEpisodeQueued = { it in queuedEpisodes },
                                         isEpisodeActive = { epId -> val cur = state.current; cur?.isPodcast == true && podcastEpisodeId(cur.id) == epId },
                                         isEpisodeFavorite = { epId -> epId in favoriteIds },
                                         onToggleFavorite = { episodeId, loved ->
@@ -1082,6 +1083,7 @@ private fun PodcastDetailView(
     var sortDescending by rememberSaveable(podcast.id) { mutableStateOf(true) }
     var showDescription by remember(podcast.id) { mutableStateOf(false) }
 
+    val queueButton = rememberEpisodeQueueButton()
     val sortedEpisodes = remember(detail?.episodes, sortDescending, episodeScope, isEpisodeFavorite) {
         val list = detail?.episodes.orEmpty().filter {
             when (episodeScope) {
@@ -1389,6 +1391,7 @@ private fun PodcastDetailView(
                         val active = isEpisodeActive(ep.id)
                         EpisodeRowItem(
                             episode = ep,
+                            queueButton = queueButton,
                             isQueued = queued,
                             isActive = active,
                             isFavorite = fav,
@@ -1414,10 +1417,29 @@ private fun PodcastDetailView(
         confirmButton = { TextButton({ showDescription = false }) { Text(stringResource(R.string.pod_scr_close_btn)) } })
 }
 
+internal data class EpisodeQueueButton(
+    val labels: List<String>,
+    val style: androidx.compose.ui.text.TextStyle,
+    val width: androidx.compose.ui.unit.Dp,
+)
+
+@Composable
+private fun rememberEpisodeQueueButton(): EpisodeQueueButton {
+    val queueLabels = listOf(stringResource(R.string.podcast_queue_add), stringResource(R.string.podcast_queue_added), stringResource(R.string.podcast_playing))
+    val queueStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
+    val textMeasurer = rememberTextMeasurer(cacheSize = queueLabels.size)
+    val queueTextWidth = remember(textMeasurer, queueLabels, queueStyle) {
+        queueLabels.maxOf { textMeasurer.measure(it, queueStyle, maxLines = 1, softWrap = false).size.width }
+    }
+    val queueWidth = (with(LocalDensity.current) { queueTextWidth.toDp() } + 16.dp).coerceAtLeast(48.dp)
+    return remember(queueLabels, queueStyle, queueWidth) { EpisodeQueueButton(queueLabels, queueStyle, queueWidth) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EpisodeRowItem(
     episode: PodcastEpisode,
+    queueButton: EpisodeQueueButton = rememberEpisodeQueueButton(),
     isQueued: Boolean = false,
     isActive: Boolean = false,
     isFavorite: Boolean = false,
@@ -1435,14 +1457,6 @@ internal fun EpisodeRowItem(
     val feedback = LocalTactileFeedback.current
     val durationText = formatDuration(episode.durationSeconds)
     val shortDate = formatShortPubDate(episode.pubDate)
-    val queueLabels = listOf(stringResource(R.string.podcast_queue_add), stringResource(R.string.podcast_queue_added), stringResource(R.string.podcast_playing))
-    val queueStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
-    val textMeasurer = rememberTextMeasurer(cacheSize = queueLabels.size)
-    val queueTextWidth = remember(textMeasurer, queueLabels, queueStyle) {
-        queueLabels.maxOf { textMeasurer.measure(it, queueStyle, maxLines = 1, softWrap = false).size.width }
-    }
-    val queueWidth = (with(LocalDensity.current) { queueTextWidth.toDp() } + 16.dp).coerceAtLeast(48.dp)
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1660,9 +1674,9 @@ internal fun EpisodeRowItem(
                         disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.width(queueWidth).heightIn(min = 48.dp),
+                    modifier = Modifier.width(queueButton.width).heightIn(min = 48.dp),
                 ) {
-                    Text(queueLabels[if (isActive) 2 else if (isQueued) 1 else 0], style = queueStyle, maxLines = 1, softWrap = false)
+                    Text(queueButton.labels[if (isActive) 2 else if (isQueued) 1 else 0], style = queueButton.style, maxLines = 1, softWrap = false)
                 }
             }
             // Full-width under the metadata: an unsized LinearProgressIndicator defaults to 240dp and

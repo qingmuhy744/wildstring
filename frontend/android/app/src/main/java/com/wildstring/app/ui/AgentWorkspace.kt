@@ -38,7 +38,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.gson.JsonObject
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
@@ -877,16 +880,19 @@ internal fun catalogGapArtist(content: String): String? {
     val running = conversation?.objects("runs")?.any { it.text("status") == "running" } == true
     val playback by vm.state.collectAsStateWithLifecycle()
     val handoffClearance = if (playback.handoff != null && !playback.playing) 72.dp else 0.dp
-    LaunchedEffect(conversation?.text("id"), action.busy, running) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, conversation?.text("id"), action.busy, running, playback.account?.profile) {
         val id = conversation?.text("id") ?: return@LaunchedEffect
         if (!action.busy && !running) return@LaunchedEffect
-        while (true) {
-            delay(650)
-            try {
-                val latest = vm.agent.request("conversations/$id")
-                if (conversation?.text("id") == id) selectConversation(latest)
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { /* The send operation retains its diagnostic. */ }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(650)
+                try {
+                    val latest = vm.agent.request("conversations/$id")
+                    if (conversation?.text("id") == id) selectConversation(latest)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { /* The send operation retains its diagnostic. */ }
+            }
         }
     }
     val pageChrome = onNotifications != null || onSettings != null

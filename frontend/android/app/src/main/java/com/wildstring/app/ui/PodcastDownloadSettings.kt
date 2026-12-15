@@ -25,7 +25,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.wildstring.app.AppLanguage
 import com.wildstring.app.R
 import com.wildstring.app.data.PodcastDownloadQueueInfo
@@ -202,10 +205,14 @@ fun PodcastDownloadQueueDialog(
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            loadQueue()
-            delay(2000L)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, canManageServer, state.serverSelection) {
+        queueInfo = null
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                loadQueue()
+                delay(2000L)
+            }
         }
     }
 

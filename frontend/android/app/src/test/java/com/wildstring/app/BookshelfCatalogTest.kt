@@ -4,7 +4,7 @@ import com.wildstring.app.data.BookAudioManifest
 import com.wildstring.app.data.audioSections
 import com.wildstring.app.data.filterAudioChapters
 import com.wildstring.app.data.nextAudioChapter
-import com.wildstring.app.data.remainingAudioMs
+import com.wildstring.app.data.audioTimeRemaining
 import com.wildstring.app.data.BookManifest
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.cacheRows
@@ -105,9 +105,11 @@ class BookshelfCatalogTest {
         assertEquals(listOf(1), chapters.filterAudioChapters(" trailer ", "Season 1", true).map { it.index })
         assertEquals(2, chapters.nextAudioChapter(0)?.index)
         assertNull(chapters.nextAudioChapter(2))
-        assertEquals(7000L, chapters.remainingAudioMs(-1, 0))
-        assertEquals(6000L, chapters.remainingAudioMs(0, 1000))
-        assertEquals(3750L, chapters.remainingAudioMs(1, 250))
-        assertEquals(0L, chapters.remainingAudioMs(2, 4000))
+        assertEquals(7000L, chapters.audioTimeRemaining(-1).at(0))
+        val remaining = chapters.audioTimeRemaining(0)
+        assertEquals(6000L, remaining.at(1000))
+        assertEquals(3000L, remaining.at(10000))
+        assertEquals(3750L, chapters.audioTimeRemaining(1).at(250))
+        assertEquals(0L, chapters.audioTimeRemaining(2).at(4000))
     }
 }

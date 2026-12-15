@@ -1,7 +1,10 @@
 package com.wildstring.app
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
+import com.wildstring.app.ui.QueueDragState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +46,37 @@ class QueueReorderTest {
         val viewport = compose.onNodeWithTag("playback-queue").fetchSemanticsNode().boundsInRoot
         val handle = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         return handle.center - viewport.topLeft
+    }
+    @Test fun stationaryDragReusesPositionsAndCrossingsOnlyReindexMovedRows() {
+        val data = List(5_000) { "row-$it" }
+        val list = LazyListState()
+        var reads = 0
+        val drag = QueueDragState(list) { key: String -> reads++; key }
+        compose.setContent {
+            LazyColumn(Modifier.size(240.dp, 360.dp), state = list) {
+                item("heading") { Spacer(Modifier.height(24.dp)) }
+                items(data.size, key = { data[it] }, contentType = { "row" }) {
+                    Spacer(Modifier.height(50.dp))
+                }
+            }
+        }
+        compose.runOnIdle {
+            val visible = list.layoutInfo.visibleItemsInfo
+            val first = visible[1]
+            val y = first.offset + first.size / 2f
+            assertTrue(drag.start(data.first(), data, y))
+            assertEquals(data.size, reads)
+            repeat(60) { drag.move(y + 1) }
+            assertEquals(data.size, reads)
+            drag.move(y + 2 * first.size)
+            assertEquals(2, drag.destinationOf(data.first()))
+            drag.move(y + 4 * first.size)
+            assertEquals(4, drag.destinationOf(data.first()))
+            assertTrue(reads <= data.size + 6)
+            drag.cancel()
+            assertEquals(-1, drag.destinationOf(data.first()))
+            assertNull(drag.order)
+        }
     }
     @Test fun handleMovesOneEntryOnDropAndCancelKeepsOrder() {
         show()

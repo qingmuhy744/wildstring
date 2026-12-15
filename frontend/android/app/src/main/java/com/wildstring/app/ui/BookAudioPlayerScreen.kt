@@ -57,7 +57,7 @@ import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.formatTime
 import com.wildstring.app.data.audioSections
 import com.wildstring.app.data.filterAudioChapters
-import com.wildstring.app.data.remainingAudioMs
+import com.wildstring.app.data.audioTimeRemaining
 
 @Composable
 internal fun BookCoverThumb(
@@ -348,7 +348,12 @@ private fun BookPlayerControlsPane(
     val feedback = LocalTactileFeedback.current
     var scrubMs by remember(book.id, bookState.index) { mutableStateOf<Float?>(null) }
     val activeChapter = bookState.activeChapter
-    val previousChapter = bookState.chapters.lastOrNull { it.index < bookState.index && !it.hidden }
+    val previousChapter = remember(bookState.chapters, bookState.index) {
+        bookState.chapters.lastOrNull { it.index < bookState.index && !it.hidden }
+    }
+    val remaining = remember(bookState.chapters, bookState.index) {
+        bookState.chapters.audioTimeRemaining(bookState.index)
+    }
     val coverHeight = if (compactArt) 144.dp else 210.dp
     val coverWidth = (coverHeight.value * 0.72f).dp
 
@@ -404,8 +409,8 @@ private fun BookPlayerControlsPane(
         CastDevicePill(cast, "book-cast-status", onCast)
     } else Spacer(Modifier.height(14.dp))
 
+    val displayPos = scrubMs?.toLong() ?: positionMs
     Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
-        val displayPos = scrubMs?.toLong() ?: positionMs
         val maxRange = durationMs.coerceAtLeast(0L).toFloat()
         PlaybackSlider(
             value = (scrubMs ?: positionMs.toFloat()).coerceIn(0f, maxRange),
@@ -434,8 +439,8 @@ private fun BookPlayerControlsPane(
         }
     }
 
-    if (activeChapter != null && bookState.chapters.any { it.index > bookState.index && !it.hidden }) {
-        BookAudioRemaining(bookState.chapters.remainingAudioMs(bookState.index, scrubMs?.toLong() ?: positionMs))
+    if (activeChapter != null && remaining.followingMs != null) {
+        BookAudioRemaining(remaining.at(displayPos))
     }
 
     Spacer(Modifier.height(8.dp))

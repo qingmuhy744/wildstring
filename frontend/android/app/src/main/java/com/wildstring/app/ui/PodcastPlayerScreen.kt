@@ -593,6 +593,54 @@ private fun rememberPodcastDismissScroll(
 }
 
 @Composable
+private fun PodcastSeekSection(
+    vm: MusicViewModel,
+    duration: Long,
+    remotePosition: Long?,
+    casting: Boolean,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    val localPosition by vm.position.collectAsStateWithLifecycle()
+    val buffered by vm.buffered.collectAsStateWithLifecycle()
+    val position = remotePosition ?: localPosition
+    val feedback = LocalTactileFeedback.current
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    PlaybackSlider(
+        value = scrub ?: position.coerceAtMost(duration).toFloat(),
+        bufferedValue = if (casting) 0f else buffered.toFloat(),
+        onValueChange = { scrub = it },
+        onValueChangeFinished = {
+            scrub?.let {
+                feedback(TactileKind.Tap)
+                vm.seek(it.toLong())
+            }
+            scrub = null
+        },
+        valueRange = 0f..duration.coerceAtLeast(0).toFloat(),
+        enabled = duration > 0,
+    )
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            formatPodcastTime(scrub?.toLong() ?: position),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+        )
+        actions()
+        Text(
+            formatPodcastTime(duration),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+        )
+    }
+}
+
+@Composable
 private fun PodcastPlayerControls(
     vm: MusicViewModel,
     state: MusicState,
@@ -604,15 +652,11 @@ private fun PodcastPlayerControls(
     modifier: Modifier,
 ) {
     val cast by vm.cast.state.collectAsStateWithLifecycle()
-    val localPosition by vm.position.collectAsStateWithLifecycle()
-    val buffered by vm.buffered.collectAsStateWithLifecycle()
-    val position = cast.activeState?.positionMs ?: localPosition
+    fun position() = vm.cast.state.value.activeState?.positionMs ?: vm.position.value
     val progressConflict by vm.podcastProgress.conflict.collectAsStateWithLifecycle()
     val progressMessage by vm.podcastProgress.message.collectAsStateWithLifecycle()
     // The inline line repeats the page notice, so opening the player takes it off the page behind.
     LaunchedEffect(progressMessage) { if (progressMessage != null) vm.podcastProgress.clearPageNotice() }
-    val feedback = LocalTactileFeedback.current
-    var scrub by remember { mutableStateOf<Float?>(null) }
     val context = LocalContext.current
     fun speedLabel(rate: Float) = rate.toString().removeSuffix(".0") + "×"
     var speedMenu by remember(cast.isCasting) { mutableStateOf(false) }
@@ -705,31 +749,7 @@ private fun PodcastPlayerControls(
     val moreShown by animateFloatAsState(if (compact) 1f else 0f, fade, label = "podcast-more-control")
     run {
         Column(modifier.fillMaxWidth().testTag(if (compact) "podcast-controls-compact" else "podcast-controls-full")) {
-            PlaybackSlider(
-                value = scrub ?: position.coerceAtMost(duration).toFloat(),
-                bufferedValue = if (cast.isCasting) 0f else buffered.toFloat(),
-                onValueChange = { scrub = it },
-                onValueChangeFinished = {
-                    scrub?.let {
-                        feedback(TactileKind.Tap)
-                        vm.seek(it.toLong())
-                    }
-                    scrub = null
-                },
-                valueRange = 0f..duration.coerceAtLeast(0).toFloat(),
-                enabled = duration > 0,
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    formatPodcastTime(scrub?.toLong() ?: position),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                )
+            PodcastSeekSection(vm, duration, cast.activeState?.positionMs, cast.isCasting) {
                 // Size both axes with the same curve as everything else in the control area: the
                 // 48dp "more" button would otherwise keep this row tall until the exit finishes
                 // and then drop it in one frame, taking the reading surface with it.
@@ -781,12 +801,6 @@ private fun PodcastPlayerControls(
                     }
                     moreButton()
                 } }
-                Text(
-                    formatPodcastTime(duration),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                )
             }
             PresenceRow(Modifier.fillMaxWidth().padding(top = rowGap)) {
                 // Items that come and go carry a 0..1 presence on the shared 240ms curve, and the row
@@ -799,7 +813,7 @@ private fun PodcastPlayerControls(
                 }
                 PlaybackSkipButton(
                     rewind = true,
-                    onClick = tactile { vm.seek((position - 15_000).coerceAtLeast(0)) },
+                    onClick = tactile { vm.seek((position() - 15_000).coerceAtLeast(0)) },
                     modifier = Modifier.testTag("podcast-rewind"),
                     arrowSize = skipArrow,
                 )
@@ -848,7 +862,7 @@ private fun PodcastPlayerControls(
                 }
                 PlaybackSkipButton(
                     rewind = false,
-                    onClick = tactile { vm.seek((position + 30_000).let { if (duration > 0) it.coerceAtMost(duration) else it }) },
+                    onClick = tactile { vm.seek((position() + 30_000).let { if (duration > 0) it.coerceAtMost(duration) else it }) },
                     modifier = Modifier.testTag("podcast-forward"),
                     arrowSize = skipArrow,
                 )
