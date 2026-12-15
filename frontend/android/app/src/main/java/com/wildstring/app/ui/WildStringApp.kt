@@ -605,15 +605,17 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         }
     }
     val mutationSnackbar = remember { SnackbarHostState() }
-    val bookNotice = castState.bookPlaybackNotice?.takeIf { bookState.casting && !castState.busy }
-    val retryBook = stringResource(R.string.retry)
-    LaunchedEffect(bookNotice) {
+    val directNotice = castState.directPlaybackNotice?.takeIf {
+        !castState.busy && (bookState.casting || castState.bookTrack == null)
+    }
+    val retryLabel = stringResource(R.string.retry)
+    LaunchedEffect(directNotice) {
         // The open output picker already presents the failure with its local-output action.
-        if (bookNotice == null || outputPicker != null) return@LaunchedEffect
+        if (directNotice == null || outputPicker != null) return@LaunchedEffect
         val failed = castState.activeState
-        val result = mutationSnackbar.showSnackbar(bookNotice, retryBook, duration = SnackbarDuration.Short)
+        val result = mutationSnackbar.showSnackbar(directNotice, retryLabel, duration = SnackbarDuration.Short)
         if (result == SnackbarResult.ActionPerformed && vm.cast.state.value.activeState === failed) {
-            vm.bookPlayback.togglePlay()
+            if (castState.bookTrack != null) vm.bookPlayback.togglePlay() else vm.toggle()
         }
     }
     val context = LocalContext.current

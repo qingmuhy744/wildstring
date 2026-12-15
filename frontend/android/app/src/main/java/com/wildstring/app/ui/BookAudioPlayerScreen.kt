@@ -54,7 +54,6 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.wildstring.app.R
 import com.wildstring.app.data.BookAudioChapter
-import com.wildstring.app.cast.ActiveCastTarget
 import com.wildstring.app.data.BookSummary
 import com.wildstring.app.data.formatTime
 import com.wildstring.app.data.audioSections
@@ -353,7 +352,7 @@ private fun ColumnScope.BookPlayerControlsPane(
     val waitingForSpeaker = if (bookState.casting) {
         val cast by vm.cast.state.collectAsStateWithLifecycle()
         CastDevicePill(cast, "book-cast-status", onCast)
-        cast.busy && cast.activeTarget is ActiveCastTarget.LocalDlna && cast.activeState?.state == "paused"
+        cast.waitingForDirectResume
     } else false
 
     BookSeekSection(vm, bookState)

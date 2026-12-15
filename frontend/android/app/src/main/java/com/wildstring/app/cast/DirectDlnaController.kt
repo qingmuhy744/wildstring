@@ -261,22 +261,49 @@ class DirectDlnaController(
 
     // A stationary timestamp can pass the seek check even though Play did not restart audio.
     // A single equal sample is normal on speakers reporting only whole seconds.
-    private suspend fun DeviceSession.bookResumeStalled(url: String, budget: Budget, generation: Long): Boolean {
+    private suspend fun DeviceSession.resumeStalled(url: String, endMs: Long, budget: Budget, generation: Long): Boolean {
         fun position() = runCatching {
             soap.getPositionInfo(url, minOf(500L, budget.remainingMs())).relTimeMs
         }.getOrNull()
-        val end = clip?.clipEndMs ?: return false
         val first = position() ?: return false
-        if (first >= end - 500L) return false
+        if (endMs > 0L && first >= endMs - 500L) return false
         repeat(2) {
             if (budget.deadline - nowMs() < 2_000L) return false
             waitMs(750L)
             if (mutex.withLock { supersededGeneration != generation }) return false
             val current = position() ?: return false
-            trace("book resume firstMs=$first observedMs=$current")
+            trace("resume firstMs=$first observedMs=$current")
             if (current > first) return false
         }
         return true
+    }
+
+    private suspend fun DeviceSession.resumeAt(
+        url: String,
+        metadata: DidlMetadata,
+        track: Track,
+        target: Long,
+        budget: Budget,
+        generation: Long,
+        resumeInPlace: Boolean,
+    ): String? {
+        suspend fun superseded() = mutex.withLock { supersededGeneration != generation }
+        val endMs = track.bookClip?.clipEndMs ?: track.durationMs
+        var inPlace = resumeInPlace
+        repeat(2) { attempt ->
+            val warning = startAt(url, metadata, track, target, budget, generation, resumeInPlace = inPlace)
+            if (warning != null || (track.bookClip == null && !track.isPodcast)) return warning
+            if (superseded() || !resumeStalled(url, endMs, budget, generation) || superseded()) return null
+            if (attempt == 0) {
+                // Keep the pre-pause bookmark even when the speaker resets RelTime on Pause.
+                inPlace = runCatching { soap.pause(url, minOf(750L, budget.remainingMs())) }.isSuccess
+                trace("resume stalled pause=$inPlace targetMs=$target")
+                if (superseded()) return null
+            }
+        }
+        val stopped = runCatching { soap.stop(url, minOf(750L, budget.remainingMs())) }.isSuccess
+        trace("resume still stalled stopped=$stopped")
+        return if (track.isPodcast) PODCAST_RESUME_STALLED else BOOK_RESUME_STALLED
     }
 
     suspend fun resume(device: DlnaDevice): CastPlaybackState {
@@ -294,24 +321,10 @@ class DirectDlnaController(
             val canResume = transport != TransportState.NO_MEDIA_PRESENT &&
                 (transport != TransportState.STOPPED || (pausedByController && track.requiresExplicitPlay && target >= 3_000L))
             trace("resume transport=$transport tryPlay=$canResume")
-            var warning = startAt(url, lease.metadata, track, target, budget, generation, resumeInPlace = canResume)
-            if (warning == null && bookResumeStalled(url, budget, generation)) {
-                if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
-                // Reproduce a second pause/play once without resampling a possibly reset bookmark.
-                val paused = runCatching { soap.pause(url, minOf(750L, budget.remainingMs())) }.isSuccess
-                trace("book resume stalled pause=$paused targetMs=$target")
-                if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
-                warning = startAt(url, lease.metadata, track, target, budget, generation, resumeInPlace = paused)
-                if (warning == null && bookResumeStalled(url, budget, generation)) {
-                    if (mutex.withLock { supersededGeneration != generation }) return@userCommand null
-                    val stopped = runCatching { soap.stop(url, minOf(750L, budget.remainingMs())) }.isSuccess
-                    trace("book resume still stalled stopped=$stopped")
-                    warning = BOOK_RESUME_STALLED
-                }
-            }
+            val warning = resumeAt(url, lease.metadata, track, target, budget, generation, canResume)
             mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
-                if (warning == BOOK_SEEK_FAILED || warning == BOOK_RESUME_STALLED) {
+                if (warning == BOOK_SEEK_FAILED || warning == BOOK_RESUME_STALLED || warning == PODCAST_RESUME_STALLED) {
                     return@withLock stopAtBookmark(device, positionMs, warning)
                 }
                 if (warning != null) {
@@ -616,7 +629,13 @@ class DirectDlnaController(
             if (superseded()) return null
 
             val filePosition = (track.bookClip?.clipStartMs ?: 0L) + positionMs
-            val warning = startAt(device.avTransportControlUrl, primaryMeta, track, filePosition, budget, generation)
+            // A newer cross-device podcast bookmark resumes through play_queue.
+            val reloadPausedEpisode = track.isPodcast && state == "paused" && this.queue.getOrNull(currentIndex)?.id == track.id
+            val warning = if (reloadPausedEpisode) {
+                resumeAt(device.avTransportControlUrl, primaryMeta, track, filePosition, budget, generation, resumeInPlace = false)
+            } else {
+                startAt(device.avTransportControlUrl, primaryMeta, track, filePosition, budget, generation)
+            }
             if (superseded()) return null
 
             val rendering = device.renderingControlUrl?.let { url ->
@@ -664,7 +683,9 @@ class DirectDlnaController(
                 state = "playing"
                 lastTransport = TransportState.PLAYING
                 durationMs = track.durationMs.takeIf { it > 0L }
-                if (warning == BOOK_SEEK_FAILED) return@withLock stopAtBookmark(device, positionMs, warning)
+                if (warning == BOOK_SEEK_FAILED || warning == PODCAST_RESUME_STALLED) {
+                    return@withLock stopAtBookmark(device, positionMs, warning)
+                }
                 this.positionMs = if (warning == null) positionMs else 0L
                 maxPositionMs = this.positionMs
                 toPlaybackState(device, warning)
@@ -739,6 +760,7 @@ class DirectDlnaController(
         const val LOCAL_NODE_ID = "local-dlna"
         private const val END_TOLERANCE_MS = 4_000L
         private const val BACKWARD_SEEK_TOLERANCE_MS = 2_000L
+        const val PODCAST_RESUME_STALLED = "dlna_podcast_resume_stalled"
         const val BOOK_RESUME_STALLED = "dlna_book_resume_stalled"
         const val BOOK_SEEK_FAILED = "dlna_book_seek_failed"
         private const val SPOKEN_SEEK_TOLERANCE_MS = 2_000L
