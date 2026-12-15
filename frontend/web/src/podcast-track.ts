@@ -11,6 +11,15 @@ export interface PodcastEpisodeTrackSource {
   created_at: string;
   position_seconds: number;
   completed: boolean;
+  favorite?: boolean;
+  favorited?: boolean;
+  loved?: boolean;
+}
+
+export function isEpisodeFavorited(
+  episode: Pick<PodcastEpisodeTrackSource, 'favorite' | 'favorited' | 'loved'>,
+) {
+  return Boolean(episode.favorite || episode.favorited || episode.loved);
 }
 
 export interface PodcastTrackSource {
@@ -56,7 +65,7 @@ export function podcastEpisodeToTrack(
     sample_rate: 44100,
     format: 'mp3',
     status: 'available',
-    loved: false,
+    loved: isEpisodeFavorited(episode),
     play_count: 0,
     listened_ms: 0,
     last_played_at: null,

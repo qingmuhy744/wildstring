@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type Track } from './api';
+import { useEpisodeFavorites } from './podcast-favorites';
+import { episodeId } from './podcast-progress';
 
-export function useFavorites(revision: number, onError: (message: string) => void) {
+export function useFavorites(
+  revision: number,
+  onNotice: (message: string) => void,
+  currentTrackId?: string,
+) {
+  const episodes = useEpisodeFavorites(currentTrackId, onNotice);
   const { t } = useTranslation();
   const [ids, setIds] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<Set<string>>(new Set());
@@ -39,10 +46,10 @@ export function useFavorites(revision: number, onError: (message: string) => voi
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) onError(t('favorites.loadError'));
+        if (!controller.signal.aborted) onNotice(t('favorites.loadError'));
       });
     return () => controller.abort();
-  }, [revision, onError]);
+  }, [revision, onNotice]);
   async function toggle(track: Track) {
     if (!ready || pending.current.has(track.id)) return;
     pending.current.add(track.id);
@@ -67,7 +74,7 @@ export function useFavorites(revision: number, onError: (message: string) => voi
     } catch {
       if (!mounted.current) return;
       apply(!loved);
-      onError(t('favorites.saveError'));
+      onNotice(t('favorites.saveError'));
     } finally {
       pending.current.delete(track.id);
       if (mounted.current)
@@ -78,21 +85,31 @@ export function useFavorites(revision: number, onError: (message: string) => voi
         });
     }
   }
-  return { ids, busy, toggle, change, ready };
+  return { ids, busy, toggle, change, ready, episodes };
 }
 export type Favorites = ReturnType<typeof useFavorites>;
 export function FavoriteButton({ track, favorites }: { track: Track; favorites: Favorites }) {
   const { t } = useTranslation();
-  const loved = favorites.ids.has(track.id);
+  const id = episodeId(track.id);
+  const loved = id
+    ? favorites.episodes.isFavorite({ id, loved: track.loved })
+    : favorites.ids.has(track.id);
+  const label = id
+    ? t(loved ? 'podcastEpisodeDialog.unfavoriteTooltip' : 'podcastEpisodeDialog.favoriteTooltip')
+    : t(loved ? 'common.unfavorite' : 'common.favorite');
+  const busy = id ? favorites.episodes.pending.has(id) : favorites.busy.has(track.id);
   return (
     <button
+      type="button"
       className={`favorite-button icon-button ${loved ? 'is-loved' : ''}`}
-      aria-label={`${loved ? t('common.unfavorite') : t('common.favorite')} ${track.title}`}
+      aria-label={`${label} ${track.title}`}
       aria-pressed={loved}
-      aria-busy={favorites.busy.has(track.id)}
-      disabled={!favorites.ready || favorites.busy.has(track.id)}
-      onClick={() => void favorites.toggle(track)}
-      data-help={loved ? t('common.unfavorite') : t('common.favorite')}
+      aria-busy={busy}
+      disabled={busy || (!id && !favorites.ready)}
+      onClick={() =>
+        id ? void favorites.episodes.toggle(id, loved, 'inline') : void favorites.toggle(track)
+      }
+      data-help={label}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z" />

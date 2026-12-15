@@ -1122,8 +1122,28 @@
 .newspaper-body {
   max-width: 680px;
 }
-.newspaper-article-header h1 {
+.newspaper-episode-title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
   margin: 14px 0 18px;
+}
+.newspaper-episode-title .favorite-button {
+  width: 48px;
+  height: 48px;
+  margin-block: -6px;
+  border-radius: 50%;
+}
+.newspaper-episode-title .favorite-button:not(.is-loved) {
+  color: var(--paper-muted);
+}
+.newspaper-episode-title .favorite-button svg {
+  width: 23px;
+  height: 23px;
+}
+.newspaper-article-header h1 {
+  margin: 0;
   font-family: 'Songti SC', 'Noto Serif SC', 'STSong', Georgia, serif;
   font-size: clamp(22px, 1.9vw, 29px);
   line-height: 1.5;

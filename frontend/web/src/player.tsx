@@ -3155,9 +3155,7 @@ export function PlayerBar({
             {current?.podcast_id && <PlaybackRateControl player={player} casting={casting} />}
             {!current?.podcast_id && <QualityControl player={player} />}
             {!current?.podcast_id && <GainControls trackId={current?.id} />}
-            {current && !current.podcast_id && (
-              <FavoriteButton track={current} favorites={favorites} />
-            )}
+            {current && <FavoriteButton track={current} favorites={favorites} />}
             {!current?.podcast_id && (
               <button
                 className={`lyrics-toggle icon-button ${lyricsOpen ? 'active' : ''}`}

@@ -377,6 +377,7 @@ export function NowPlaying({
           isPodcast ? (
             <PodcastStage
               cast={casting ? cast : undefined}
+              favorites={favorites}
               onOpenPodcast={onOpenPodcast}
               player={player}
               active={active}

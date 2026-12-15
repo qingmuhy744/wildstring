@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from './dialog-close';
 import { Icon } from './icons';
 import { renderPodcastDescription } from './podcast-description';
+import type { EpisodeFavorites } from './podcast-favorites';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
 import './podcast-episode-dialog.css';
 
@@ -15,7 +16,7 @@ export function PodcastEpisodeDialog({
   onPlay,
   onQueue,
   onSave,
-  onToggleFavorite,
+  favorites,
 }: {
   episode: PodcastEpisode;
   podcast: PodcastSummary;
@@ -25,7 +26,7 @@ export function PodcastEpisodeDialog({
   onPlay: () => void;
   onQueue: (next: boolean) => void;
   onSave: () => void;
-  onToggleFavorite?: () => void;
+  favorites: EpisodeFavorites;
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -41,7 +42,7 @@ export function PodcastEpisodeDialog({
   const extension = new URL(episode.audio_url).pathname.match(
     /\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i,
   )?.[1];
-  const isFavorited = Boolean(episode.favorite || episode.favorited || episode.loved);
+  const isFavorited = favorites.isFavorite(episode);
   return (
     <dialog
       ref={dialog}
@@ -118,24 +119,23 @@ export function PodcastEpisodeDialog({
               ? t('podcastEpisodeDialog.downloadExtension', { extension: extension.toUpperCase() })
               : t('podcastEpisodeDialog.downloadAudio')}
           </a>
-          {onToggleFavorite && (
-            <button
-              type="button"
-              aria-pressed={isFavorited}
-              className={`episode-favorite-btn${isFavorited ? ' active' : ''}`}
-              onClick={onToggleFavorite}
-              title={
-                isFavorited
-                  ? t('podcastEpisodeDialog.unfavoriteTooltip')
-                  : t('podcastEpisodeDialog.favoriteTooltip')
-              }
-            >
-              <Icon name="heart" />
-              {isFavorited
-                ? t('podcastEpisodeDialog.unfavorite')
-                : t('podcastEpisodeDialog.favorite')}
-            </button>
-          )}
+          <button
+            type="button"
+            aria-pressed={isFavorited}
+            className={`episode-favorite-btn${isFavorited ? ' active' : ''}`}
+            disabled={favorites.pending.has(episode.id)}
+            onClick={() => void favorites.toggle(episode.id, isFavorited)}
+            title={
+              isFavorited
+                ? t('podcastEpisodeDialog.unfavoriteTooltip')
+                : t('podcastEpisodeDialog.favoriteTooltip')
+            }
+          >
+            <Icon name="heart" />
+            {isFavorited
+              ? t('podcastEpisodeDialog.unfavorite')
+              : t('podcastEpisodeDialog.favorite')}
+          </button>
           <button type="button" className="episode-save-btn" onClick={onSave}>
             {episode.resource_saved
               ? t('podcastEpisodeDialog.unsaveResource')
