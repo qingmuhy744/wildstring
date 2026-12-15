@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.0-alpha.29](docs/releases/v0.9.0-alpha.29.md)** · Resume podcasts and audiobooks across Web and Android, and follow along with local MOSS transcripts. Desktop volume and retries are easier to use. Android reduces repeated work during playback and reading. Back up the data volume before upgrading to SQLite schema `78`. Android Room stays at `v3`.
+- **Pre-release [v0.9.0-alpha.30](docs/releases/v0.9.0-alpha.30.md)** · Install WildString in desktop Chrome or add it to the Dock from Safari on macOS. This update improves offline startup, system media controls and the Android podcast header. SQLite stays at schema `78` and Android Room at `v3`.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 

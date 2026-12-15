@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "撒野 WildString",
+  "short_name": "撒野",
+  "lang": "zh-CN",
+  "description": "收听音乐、播客与有声书，离线播放已下载的音乐。",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f3ed",
+  "theme_color": "#f6f3ed",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

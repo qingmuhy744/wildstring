@@ -3,7 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#181614" />
+    <meta name="theme-color" content="#f6f3ed" />
+    <meta name="apple-mobile-web-app-title" content="撒野" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="description" content="撒野 WildString，AI native 的私人音乐播放器。" />
     <link rel="icon" href="/favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" sizes="any" />
@@ -19,6 +22,7 @@
         const dark =
           mode === 'dark' ||
           (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.querySelector('meta[name="theme-color"]').content = dark ? '#181614' : '#f6f3ed';
         document.documentElement.dataset.theme = dark ? 'dark' : 'light';
       })();
     </script>

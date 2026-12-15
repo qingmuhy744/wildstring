@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+## [0.9.0-alpha.30]
+
+- 桌面 Chrome 和 macOS Safari 可将撒野作为独立窗口启动。个人设置中的「关于撒野」提供安装入口或指引。断网启动时优先打开离线音乐。
+- Web 听书将章节、书名和控制操作交给系统媒体控件。Android 分开听书与音乐／播客通知，避免暂停回报覆盖正在播放的章节。
+- Android 手机播客顶栏优先单行排列，保留各控件的触控范围。详见[发布说明](docs/releases/v0.9.0-alpha.30.md)。
+
 ## [0.9.0-alpha.29]
 
 本次合并发布三个开发批次，升级路径从 [alpha.26](docs/releases/v0.9.0-alpha.26.md) 直接到 [alpha.29](docs/releases/v0.9.0-alpha.29.md)。服务端 SQLite 升至 schema 78，Android Room 保持 v3。

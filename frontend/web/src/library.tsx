@@ -43,7 +43,7 @@ import { Cover } from './cover';
 import { useFavorites } from './favorites';
 import { NowPlaying } from './now-playing';
 import { TrackInfoDialog, type TrackFilter } from './track-info-dialog';
-import { PlayerBar, usePlayer } from './player';
+import { PlayerBar, usePlayer, useSystemMediaSession } from './player';
 import { useCast } from './cast';
 import { PlaylistEditor } from './playlist-editor';
 import { PlaylistMenu } from './playlist-menu';
@@ -309,13 +309,16 @@ export function Library({
   const profile = currentUser.profile;
   const canManage = profile !== 'listener';
   const canImport = profile === 'owner' || profile === 'librarian';
+  const offlineStart = usingOfflineAccess() || !navigator.onLine;
   const [manageOpen, setManageOpen] = useState(
     () =>
-      (canManage && new URLSearchParams(window.location.search).get('manage') === '1') ||
-      (user.profile === 'owner' && hasDriveCallback()),
+      !offlineStart &&
+      ((canManage && new URLSearchParams(window.location.search).get('manage') === '1') ||
+        (user.profile === 'owner' && hasDriveCallback())),
   );
   const [accountOpen, setAccountOpen] = useState(
     () =>
+      !offlineStart &&
       !manageOpen &&
       ['devices', 'assistant-settings'].includes(readPreference('wildstring:active_view') || ''),
   );
@@ -359,6 +362,7 @@ export function Library({
     window.scrollTo(0, 0);
   }
   const [view, setView] = useState<View>(() => {
+    if (offlineStart) return 'offline';
     if (readingBookId()) return 'books';
     const workspace = new URLSearchParams(location.search).get('view');
     if (workspace && Object.hasOwn(labels, workspace)) return workspace as View;
@@ -373,7 +377,7 @@ export function Library({
     } catch {
       // 忽略
     }
-    return navigator.onLine && !usingOfflineAccess() ? 'tracks' : 'offline';
+    return 'tracks';
   });
   const specialView = [
     'discover',
@@ -584,6 +588,7 @@ export function Library({
     userId: currentUser.id,
     volume: player.volume,
   });
+  useSystemMediaSession(player, bookAudio);
   const favoritesPlaylist = catalog.find((item) => item.kind === 'favorites');
   const activePlaylist = view === 'favorites' ? favoritesPlaylist : playlist;
   const artistGrid = view === 'artists' && !selectedArtist;
@@ -911,7 +916,7 @@ export function Library({
   }
   useLayoutEffect(() => {
     const existing = window.history.state?.catalog;
-    if (!catalogEntry.current && existing?.userId === user.id) {
+    if (!catalogEntry.current && !offlineStart && existing?.userId === user.id) {
       catalogEntry.current = existing;
       restoringCatalog.current = true;
       restoreLocation(existing.location);
