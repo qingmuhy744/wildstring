@@ -161,6 +161,14 @@ class PodcastPresentationTest {
             val title = bounds("podcast-player-title")
             val show = bounds("podcast-player-show")
             val slot = bounds("podcast-cover-slot")
+            val heart = bounds("podcast-episode-favorite")
+            assertTrue("Favorite stays beside episode metadata", heart.left >= title.right && heart.center.y in title.top..show.bottom)
+            if (compose.onAllNodesWithTag("podcast-cover-tab").fetchSemanticsNodes().isEmpty()) {
+                val controls = bounds("podcast-controls-full")
+                assertEquals("Credit and title align", title.left, show.left, 1f)
+                assertEquals("Episode information aligns with transport", controls.left, title.left, 1f)
+                assertEquals("Artwork is centered above transport", controls.center.x, cover.center.x, 1f)
+            }
             val availableHeight = slot.height - (show.bottom - title.top) - (18 + 16) * density
             val expected = minOf(slot.width, 400 * density, availableHeight)
             assertEquals("artwork must use the room left by the measured text", expected, cover.width, 4 * density)
@@ -309,7 +317,7 @@ class PodcastPresentationTest {
                 } else compose.waitUntil(10_000) { compose.onAllNodesWithText(label(R.string.pod_player_reload)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("podcast-play-pause").assertIsDisplayed()
                 capture("presentation-article-$status-$dark")
-                if (tabs.isNotEmpty()) compose.onNodeWithTag("podcast-cover-tab").performClick()
+                if (compose.onAllNodesWithTag("podcast-cover-tab").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithTag("podcast-cover-tab").performClick()
             }
         }
         compose.onNodeWithTag("podcast-back").performClick()

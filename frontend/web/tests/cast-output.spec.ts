@@ -3159,6 +3159,7 @@ test.describe('播客投放书签', () => {
       .toMatchObject({ id: 'radio-6', event: 'progress', position_seconds: 1230 });
     expect((await audio(page)).time).toBeLessThan(2);
 
+    const resumeAt = writes.length;
     await compact.getByRole('button', { name: '播放', exact: true }).click();
     await expect
       .poll(() => commands[1])
@@ -3171,8 +3172,9 @@ test.describe('播客投放书签', () => {
       duration_ms: 1800000,
       position_ms: 1230000,
     });
+    // A following progress write may already have arrived by the next poll.
     await expect
-      .poll(() => writes.at(-1))
+      .poll(() => writes.slice(resumeAt).find((write) => write.event === 'play'))
       .toMatchObject({ id: 'radio-6', event: 'play', position_seconds: 1230, intent: 'resume' });
 
     await sendCastState(page, {

@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
@@ -205,15 +204,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                                 Modifier.size(22.dp).offset(x = if (effectivePlaying) 0.dp else 1.dp),
                             )
                         }
-                        if (onCast != null) {
-                            IconButton(tactile(onCast), Modifier.testTag("mini-player-cast")) {
-                                Icon(
-                                    if (casting) Icons.Default.CastConnected else Icons.Default.Cast,
-                                    stringResource(R.string.cast_output_aria),
-                                    tint = if (casting) colors.primary else colors.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        if (onCast != null) MiniCastButton(casting, onCast)
                         IconButton(tactile(onQueue), Modifier.testTag("mini-player-queue")) {
                             val label = if (track?.isPodcast == true) R.string.pod_player_queue_label else R.string.play_queue
                             Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(label), tint = colors.onSurfaceVariant)
@@ -267,10 +258,22 @@ private fun MiniPlayerProgressTrack(
 }
 
 @Composable
+private fun MiniCastButton(casting: Boolean, onCast: () -> Unit) {
+    IconButton(tactile(onCast), Modifier.size(48.dp).testTag("mini-player-cast")) {
+        Icon(
+            if (casting) Icons.Default.CastConnected else Icons.Default.Cast,
+            stringResource(R.string.cast_output_aria),
+            tint = if (casting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 internal fun BookMiniPlayer(
     vm: MusicViewModel,
     bookState: BookPlaybackState,
     includeBottomInset: Boolean = false,
+    onCast: () -> Unit,
     onChapters: () -> Unit,
     expand: () -> Unit,
 ) {
@@ -288,13 +291,11 @@ internal fun BookMiniPlayer(
             .trackSwipeGestures(
                 enabled = bookState.chapters.size > 1,
                 onPrevious = {
-                    val prev = (bookState.index - 1).coerceAtLeast(0)
-                    if (prev != bookState.index) vm.bookPlayback.selectChapter(prev, bookState.playing)
+                    bookState.chapters.lastOrNull { it.index < bookState.index && !it.hidden }?.let {
+                        vm.bookPlayback.selectChapter(it.index, bookState.playing)
+                    }
                 },
-                onNext = {
-                    val next = (bookState.index + 1).coerceAtMost(bookState.chapters.lastIndex)
-                    if (next != bookState.index) vm.bookPlayback.selectChapter(next, bookState.playing)
-                },
+                onNext = vm.bookPlayback::nextChapter,
             ),
         color = colors.surfaceContainer,
         tonalElevation = 0.dp,
@@ -321,6 +322,7 @@ internal fun BookMiniPlayer(
                     Row(
                         Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("book-mini-player-open")
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -333,7 +335,7 @@ internal fun BookMiniPlayer(
                         BookCoverThumb(
                             vm = vm,
                             book = book,
-                            modifier = Modifier.size(width = 34.dp, height = 46.dp),
+                            modifier = Modifier.size(width = 32.dp, height = 44.dp),
                             cornerRadius = 6.dp,
                             monogramSize = 16.sp,
                         )
@@ -379,9 +381,10 @@ internal fun BookMiniPlayer(
                             )
                         }
                     }
-                    IconButton(tactile(onChapters), Modifier.testTag("book-mini-player-chapters")) {
+                    MiniCastButton(bookState.casting, onCast)
+                    IconButton(tactile(onChapters), Modifier.size(48.dp).testTag("book-mini-player-chapters")) {
                         Icon(
-                            Icons.AutoMirrored.Filled.FormatListBulleted,
+                            Icons.AutoMirrored.Filled.QueueMusic,
                             stringResource(R.string.books_chapters),
                             tint = colors.onSurfaceVariant,
                         )

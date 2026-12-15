@@ -280,10 +280,24 @@ class NativePlaybackTest {
         }
     }
 
+    private fun checkPlayerActions() {
+        val header = compose.onNodeWithTag("music-player-header").getBoundsInRoot()
+        val collapse = compose.onNodeWithContentDescription(uiString(R.string.player_collapse)).getBoundsInRoot()
+        val output = compose.onNodeWithTag("player-cast-button").getBoundsInRoot()
+        val sleep = compose.onNodeWithTag("music-sleep-timer").getBoundsInRoot()
+        val more = compose.onNodeWithContentDescription(uiString(R.string.current_track_actions)).getBoundsInRoot()
+        assertTrue(collapse.right <= output.left && output.right <= sleep.left && sleep.right <= more.left)
+        assertTrue(collapse.left >= header.left && more.right <= header.right)
+        compose.onNodeWithTag("music-sleep-timer").performClick()
+        compose.onNodeWithText(uiString(R.string.sleep_cancel)).assertIsDisplayed()
+        compose.onNodeWithText(uiString(R.string.close)).performClick()
+    }
+
     /** Signs in, plays the fixture track, then pauses on the phone player (lyrics hidden). */
     @Test fun loginCookieStreamingAndFullscreenLyrics() = withPlayback("lyrics") { session ->
         val vm = session.vm
         val player = session.player
+        checkPlayerActions()
         val progress = compose.onNodeWithContentDescription(uiString(R.string.playback_progress_label))
         progress.seekPlaybackTo(4500L)
         compose.waitUntil(10_000) { compose.runOnIdle { player.currentPosition == 4500L } }
@@ -342,6 +356,7 @@ class NativePlaybackTest {
             shellForTest("wm density 160"); shellForTest("wm size 1600x1000")
             waitForConfigurationTag("player-tablet")
             compose.onNodeWithTag("player-visual-stage-tablet").assertIsDisplayed()
+            checkPlayerActions()
             capture("tablet-player.png", resized = true)
             for (style in listOf("vinyl", "cassette")) {
                 compose.runOnIdle { vm.settings.playbackStyle(style) }

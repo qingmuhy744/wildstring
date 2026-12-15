@@ -433,6 +433,8 @@ internal fun ConnectionScreen(
     )
 }
 
+private enum class OutputPicker { Player, Book }
+
 @Composable
 private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     val resources = androidx.compose.ui.platform.LocalResources.current
@@ -472,7 +474,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var playerFromSettings by rememberSaveable { mutableStateOf(false) }
     var lyrics by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
-    var castSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var outputPicker by rememberSaveable { mutableStateOf<OutputPicker?>(null) }
     var catalogBottomPx by remember { mutableIntStateOf(0) }
     var settingsBottomPx by remember { mutableIntStateOf(0) }
     var settings by rememberSaveable { mutableStateOf(false) }
@@ -772,11 +774,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             vm = vm,
                             bookState = bookState,
                             includeBottomInset = true,
+                            onCast = { outputPicker = OutputPicker.Book },
                             onChapters = { settings = false; bookExpanded = true; bookChaptersOpen = true },
                             expand = { settings = false; bookExpanded = true; bookChaptersOpen = false },
                         )
                     } else {
-                        MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { castSheetOpen = true }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
+                        MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, includeBottomInset = true) { playerFromSettings = true; settings = false; expanded = true; lyrics = false; queue = false }
                     }
                 }
             }) { settings = false } }
@@ -887,11 +890,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                                 vm = vm,
                                                 bookState = bookState,
                                                 includeBottomInset = rail,
+                                                onCast = { outputPicker = OutputPicker.Book },
                                                 onChapters = { bookExpanded = true; bookChaptersOpen = true },
                                                 expand = { bookExpanded = true; bookChaptersOpen = false },
                                             )
                                         } else if (showMiniPlayer) {
-                                            MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { castSheetOpen = true }, includeBottomInset = rail) {
+                                            MiniPlayer(vm, state, onQueue = { queue = true }, onCast = { outputPicker = OutputPicker.Player }, includeBottomInset = rail) {
                                                 playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
                                             }
                                         }
@@ -1141,7 +1145,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                     bookState = bookState,
                     wide = wideEnough && bookHeight >= wideMinHeight,
                     chaptersSheetOpen = bookChaptersOpen,
-                    onCast = { castSheetOpen = true },
+                    onCast = { outputPicker = OutputPicker.Book },
                     onChaptersSheetChange = { bookChaptersOpen = it },
                     onDismiss = { bookExpanded = false; bookChaptersOpen = false },
                     onOpenBook = { bookId ->
@@ -1160,7 +1164,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         onUpdateDrag = ::updatePlayerDrag,
                         onBack = ::collapsePlayer,
                         onDismiss = ::collapsePlayer,
-                        onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { castSheetOpen = true },
+                        onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { outputPicker = OutputPicker.Player },
                         onAlbum = { shownTrack?.let(::openTrackAlbum) },
                         onArtist = { name -> shownTrack?.let { openTrackArtist(it, name) } },
                         onAdd = { shownTrack?.let { actions = SongActionTarget(it, fromPlayer = true) } }, onSleep = { sleepDialog = true },
@@ -1169,12 +1173,12 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             }
         }
         PlayerQueueOverlay(vm, playerState, queue, floatingQueue, motionAllowed, queuePull) { queue = false }
-        if (castSheetOpen) {
+        if (outputPicker != null) {
             CastOutputSheet(
                 vm = vm,
                 floating = wide && !compact,
-                bookOutput = destination == "book-player",
-                onDismiss = { castSheetOpen = false },
+                bookOutput = outputPicker == OutputPicker.Book,
+                onDismiss = { outputPicker = null },
             )
         }
     }
@@ -1851,7 +1855,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
         val castState by vm.cast.state.collectAsStateWithLifecycle()
         if (castState.remoteTrackId == null) return
         Column(playerModifier.background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(horizontal = 20.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth()) {
                 PlayerCollapseButton(onBack)
                 CastHeaderButton(vm, onCast)
             }
@@ -1912,13 +1916,23 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
     Column(Modifier.testTag(if (wide) "player-tablet" else if (landscape) "player-landscape" else "player-phone")
         .fillMaxSize()
         // The landscape deck is full-bleed like a fullscreen video: it draws behind the cutout and keeps only its content clear of it.
-        .then(if (deckLayout) Modifier else Modifier.safeDrawingPadding().padding(horizontal = if (wide) 34.dp else 20.dp))) {
-        if (!deckLayout) Row(Modifier.fillMaxWidth().dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            PlayerCollapseButton(onBack)
-            Spacer(Modifier.weight(1f))
-            CastHeaderButton(vm, onCast)
-            PlayerMoreButton(onAdd)
+        .then(if (deckLayout) Modifier else Modifier.safeDrawingPadding().padding(horizontal = if (wide) 24.dp else 20.dp))) {
+        val split = wide && preferences.playbackStyle != "cassette"
+        val header: @Composable () -> Unit = {
+            PlayerColumnHeader(
+                modifier = Modifier.testTag("music-player-header").dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick),
+                navigation = {
+                    PlayerCollapseButton(onBack)
+                    CastHeaderButton(vm, onCast)
+                },
+            ) {
+                IconButton(tactile(onSleep), Modifier.testTag("music-sleep-timer").semantics { selected = sleepActive }) {
+                    Icon(Icons.Default.Bedtime, stringResource(R.string.sleep_timer), tint = if (sleepActive) Accent else Muted)
+                }
+                PlayerMoreButton(onAdd)
+            }
         }
+        if (!deckLayout && !split) header()
         val openQueueOnSwipeUp = { if (!queue) onQueue() }
         if (deckLayout) CassetteDeckScreen(vm, track, state, spinning, rotation, queue, lyrics, sleepActive, tabletWindow,
             stageGestures = Modifier
@@ -1950,19 +1964,19 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
             Column(Modifier.weight(1.15f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
                     PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, compact = true, queueOpen = queue)
             }
-        } else if (wide && preferences.playbackStyle != "cassette") Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        } else if (split) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(
-                Modifier.widthIn(max = 1120.dp).fillMaxSize().padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(56.dp),
+                Modifier.fillMaxSize().padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
-                    Modifier.weight(0.95f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.Center,
+                    Modifier.weight(1f).fillMaxHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
+                    Box(Modifier.widthIn(max = PlayerColumnMaxWidth).fillMaxWidth()) { header() }
                     BoxWithConstraints(
-                        Modifier.weight(1f, fill = false).fillMaxWidth().testTag("player-visual-stage-tablet")
+                        Modifier.weight(1f).widthIn(max = PlayerColumnMaxWidth).fillMaxWidth().testTag("player-visual-stage-tablet")
                             .dismissPlayerSwipe(!lyrics && !queue, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp)
                             .trackSwipeGestures(
                                 !lyrics && !queue,
@@ -1971,21 +1985,21 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val visualSize = minOf(480.dp, maxWidth, maxHeight)
+                        val visualSize = minOf(maxWidth, maxHeight)
                         PlaybackVisual(
                             vm, track, preferences.playbackStyle, spinning, true, state.duration, rotation,
                             Modifier.size(visualSize), showArtwork,
                         ) { if (queue) onQueue() }
                     }
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(10.dp))
                     PlaybackControls(
                         vm, state, onQueue, onCast, onAlbum, onArtist,
                         queueOpen = queue,
-                        modifier = Modifier.widthIn(max = 480.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp),
+                        modifier = Modifier.widthIn(max = PlayerColumnMaxWidth).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp),
                     )
                 }
                 Column(
-                    Modifier.weight(1.05f).fillMaxHeight().padding(top = 12.dp, bottom = 12.dp),
+                    Modifier.weight(1.25f).fillMaxHeight().padding(top = 12.dp, bottom = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     LyricsPanel(vm, state, Modifier.weight(1f).fillMaxWidth(), onArtwork = showArtwork)
@@ -2018,7 +2032,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                 }
             }
             PlaybackControls(vm, state, onQueue, onCast, onAlbum, onArtist, queueOpen = queue,
-                modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp))
+                modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 400.dp).dismissPlayerSwipe(true, onDismiss, onUpdateDrag, thresholdTick, openQueueOnSwipeUp))
         }
     }
     AnimatedVisibility(landscapePrompt, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 4.dp), enter = fadeIn(), exit = fadeOut()) {
@@ -2255,7 +2269,7 @@ private fun PlaybackTransport(vm: MusicViewModel, state: MusicState, onQueue: ()
                         )
                     }
                     Crossfade(effectivePlaying, animationSpec = tween(130), label = "play-pause") { playing ->
-                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(if (compact) 28.dp else 32.dp))
+                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) stringResource(R.string.pause) else stringResource(R.string.play), Modifier.size(if (compact) 28.dp else 32.dp).offset(x = if (playing) 0.dp else 1.dp))
                     }
                 }
             }

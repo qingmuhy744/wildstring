@@ -19,7 +19,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,13 +36,13 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -130,15 +130,14 @@ internal fun BookAudioPlayerScreen(
     onOpenBook: (String) -> Unit,
 ) {
     val book = bookState.book ?: return
-    val positionMs by vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
-    val durationMs = bookState.durationMs.takeIf { it > 0L } ?: bookState.activeChapter?.resolvedDurationMs ?: 0L
     val feedback = LocalTactileFeedback.current
+    var moreMenu by remember { mutableStateOf(false) }
     var sleepDialog by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
 
     BackHandler(true) {
         when {
-            chaptersSheetOpen -> onChaptersSheetChange(false)
+            chaptersSheetOpen && !wide -> onChaptersSheetChange(false)
             sleepDialog -> sleepDialog = false
             else -> onDismiss()
         }
@@ -150,119 +149,82 @@ internal fun BookAudioPlayerScreen(
             .testTag("book-audio-player"),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 8.dp),
+        Row(
+            Modifier.fillMaxSize().safeDrawingPadding()
+                .padding(horizontal = if (wide) 24.dp else 20.dp)
+                .padding(bottom = if (wide) 12.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .dismissPlayerSwipe(!chaptersSheetOpen, onDismiss, onThresholdCrossed = { feedback(TactileKind.Tap) }),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(tactile(onDismiss), Modifier.testTag("book-audio-collapse")) {
-                    Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.player_collapse))
-                }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        stringResource(R.string.books_audiobook),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                CastHeaderButton(vm, onCast)
-                IconButton(
-                    tactile { sleepDialog = true },
-                    Modifier.semantics { selected = bookState.sleepMinutes > 0 },
-                ) {
-                    Icon(
-                        Icons.Default.Bedtime,
-                        stringResource(R.string.books_sleep),
-                        tint = if (bookState.sleepMinutes > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(
-                    onClick = tactile { confirmStop = true },
-                    modifier = Modifier.testTag("book-audio-stop"),
-                ) {
-                    Icon(Icons.Default.Stop, stringResource(R.string.books_stop_listening))
-                }
-            }
-
-            if (wide) {
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .widthIn(max = 1120.dp)
-                        .fillMaxWidth()
-                        .align(Alignment.CenterHorizontally)
-                        .padding(vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(36.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
-                        Modifier
-                            .weight(0.95f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        BookPlayerControlsPane(
-                            vm = vm,
-                            book = book,
-                            bookState = bookState,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            compactArt = false,
-                            onCast = onCast,
-                            onOpenBook = onOpenBook,
-                            onOpenChapters = null,
-                        )
-                    }
-                    Surface(
-                        Modifier.weight(1.05f).fillMaxHeight(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Column(Modifier.fillMaxSize().padding(16.dp)) {
-                            BookPlayerChapters(bookState, Modifier.fillMaxSize()) { index ->
-                                vm.bookPlayback.selectChapter(index, true)
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                Column(Modifier.widthIn(max = if (wide) PlayerColumnMaxWidth else 400.dp).fillMaxSize()) {
+                    PlayerColumnHeader(
+                        modifier = Modifier.testTag("book-player-header")
+                            .dismissPlayerSwipe(!chaptersSheetOpen || wide, onDismiss, onThresholdCrossed = { feedback(TactileKind.Tap) }),
+                        navigation = {
+                            IconButton(tactile(onDismiss), Modifier.testTag("book-audio-collapse")) {
+                                Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.player_collapse))
                             }
+                            CastHeaderButton(vm, onCast)
+                        },
+                        actions = {
+                            IconButton(
+                                tactile { sleepDialog = true },
+                                Modifier.testTag("book-audio-sleep").semantics { selected = bookState.sleepMinutes > 0 },
+                            ) {
+                                Icon(
+                                    Icons.Default.Bedtime, stringResource(R.string.books_sleep),
+                                    tint = if (bookState.sleepMinutes > 0) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                )
+                            }
+                            Box {
+                                IconButton(tactile { moreMenu = true }, Modifier.testTag("book-audio-more")) {
+                                    Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
+                                }
+                                DropdownMenu(moreMenu, { moreMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.books_stop_listening)) },
+                                        leadingIcon = { Icon(Icons.Default.Stop, null) },
+                                        modifier = Modifier.testTag("book-audio-stop"),
+                                        onClick = tactile { moreMenu = false; confirmStop = true },
+                                    )
+                                }
+                            }
+                        },
+                    )
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val coverHeight = (maxHeight * .47f).coerceIn(132.dp, 380.dp)
+                        Column(
+                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            BookPlayerControlsPane(
+                                vm, book, bookState,
+                                coverHeight = coverHeight,
+                                onCast = onCast,
+                                onOpenBook = onOpenBook,
+                                onOpenChapters = if (wide) null else ({ onChaptersSheetChange(true) }),
+                            )
                         }
                     }
                 }
-            } else {
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val compactArt = maxHeight < 580.dp
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceEvenly,
-                    ) {
-                        BookPlayerControlsPane(
-                            vm = vm,
-                            book = book,
-                            bookState = bookState,
-                            positionMs = positionMs,
-                            durationMs = durationMs,
-                            compactArt = compactArt,
-                            onCast = onCast,
-                            onOpenBook = onOpenBook,
-                            onOpenChapters = { onChaptersSheetChange(true) },
-                        )
+            }
+            if (wide) Box(Modifier.weight(1.25f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                Surface(
+                    Modifier.widthIn(max = 760.dp).fillMaxSize().testTag("book-player-chapters-pane"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(Modifier.fillMaxSize().padding(16.dp)) {
+                        BookPlayerChapters(bookState, Modifier.fillMaxSize()) { index ->
+                            vm.bookPlayback.selectChapter(index, true)
+                        }
                     }
                 }
             }
         }
     }
 
-    if (chaptersSheetOpen) {
+    if (chaptersSheetOpen && !wide) {
         ModalBottomSheet(
             onDismissRequest = { onChaptersSheetChange(false) },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -334,137 +296,95 @@ internal fun BookAudioPlayerScreen(
 }
 
 @Composable
-private fun BookPlayerControlsPane(
+private fun ColumnScope.BookPlayerControlsPane(
     vm: MusicViewModel,
     book: BookSummary,
     bookState: BookPlaybackState,
-    positionMs: Long,
-    durationMs: Long,
-    compactArt: Boolean,
+    coverHeight: Dp,
     onCast: () -> Unit,
     onOpenBook: (String) -> Unit,
     onOpenChapters: (() -> Unit)?,
 ) {
-    val feedback = LocalTactileFeedback.current
-    var scrubMs by remember(book.id, bookState.index) { mutableStateOf<Float?>(null) }
     val activeChapter = bookState.activeChapter
     val previousChapter = remember(bookState.chapters, bookState.index) {
         bookState.chapters.lastOrNull { it.index < bookState.index && !it.hidden }
     }
-    val remaining = remember(bookState.chapters, bookState.index) {
-        bookState.chapters.audioTimeRemaining(bookState.index)
-    }
-    val coverHeight = if (compactArt) 144.dp else 210.dp
-    val coverWidth = (coverHeight.value * 0.72f).dp
-
+    Spacer(Modifier.weight(1f))
     BookCoverThumb(
         vm = vm,
         book = book,
-        modifier = Modifier.size(width = coverWidth, height = coverHeight),
+        modifier = Modifier.height(coverHeight).aspectRatio(.72f).testTag("book-player-cover"),
         cornerRadius = 12.dp,
         monogramSize = 42.sp,
     )
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(18.dp))
     Column(
-        Modifier.widthIn(max = 460.dp).fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = tactile { onOpenBook(book.id) })
+            .testTag("book-player-open-detail"),
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
     ) {
         Text(
             book.title,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { onOpenBook(book.id) }
-                .testTag("book-player-open-detail")
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Medium,
-            fontSize = 22.sp,
-            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            activeChapter?.title ?: book.authors.joinToString(" · "),
+        val subtitle = listOfNotNull(activeChapter?.title, book.authors.joinToString(" · ").takeIf { it.isNotBlank() }).joinToString(" · ")
+        if (subtitle.isNotEmpty()) Text(
+            subtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (book.authors.isNotEmpty() && activeChapter != null) {
-            Text(
-                book.authors.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.outline,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
+    Spacer(Modifier.weight(1f))
 
     if (bookState.casting) {
         val cast by vm.cast.state.collectAsStateWithLifecycle()
         CastDevicePill(cast, "book-cast-status", onCast)
-    } else Spacer(Modifier.height(14.dp))
-
-    val displayPos = scrubMs?.toLong() ?: positionMs
-    Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
-        val maxRange = durationMs.coerceAtLeast(0L).toFloat()
-        PlaybackSlider(
-            value = (scrubMs ?: positionMs.toFloat()).coerceIn(0f, maxRange),
-            onValueChange = { scrubMs = it },
-            onValueChangeFinished = {
-                scrubMs?.let {
-                    feedback(TactileKind.Tap)
-                    vm.bookPlayback.seekTo(it.toLong())
-                }
-                scrubMs = null
-            },
-            valueRange = 0f..maxRange,
-            enabled = durationMs > 0L && !bookState.loading && bookState.canSeek,
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                formatTime(displayPos),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                formatTime(durationMs),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 
-    if (activeChapter != null && remaining.followingMs != null) {
-        BookAudioRemaining(remaining.at(displayPos))
-    }
-
+    BookSeekSection(vm, bookState)
+    Spacer(Modifier.height(8.dp))
+    BookPlayerActions(
+        bookState = bookState,
+        onSpeed = vm.bookPlayback::setSpeed,
+        onSeriesAutoplay = vm.bookPlayback::setSeriesAutoplay,
+        onOpenChapters = onOpenChapters,
+    )
     Spacer(Modifier.height(8.dp))
 
+    val playbackState = stringResource(when {
+        bookState.loading || bookState.buffering -> R.string.playback_buffering
+        bookState.playing -> R.string.playback_playing
+        else -> R.string.playback_paused
+    })
     Row(
-        Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+        Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlaybackSkipButton(
-            rewind = true,
-            onClick = tactile { vm.bookPlayback.seekBy(-15_000L) },
-            enabled = activeChapter != null && !bookState.loading && bookState.canSeek,
-        )
         IconButton(
             onClick = tactile { previousChapter?.let { vm.bookPlayback.selectChapter(it.index, bookState.playing) } },
             enabled = previousChapter != null && !bookState.loading,
+            modifier = Modifier.size(48.dp).testTag("book-audio-prev"),
         ) {
-            Icon(Icons.Default.SkipPrevious, stringResource(R.string.books_prev_chapter), Modifier.size(30.dp))
+            Icon(Icons.Default.SkipPrevious, stringResource(R.string.books_prev_chapter), Modifier.size(28.dp))
         }
+        PlaybackSkipButton(
+            rewind = true,
+            onClick = tactile { vm.bookPlayback.seekBy(-15_000L) },
+            modifier = Modifier.testTag("book-audio-rewind"),
+            enabled = activeChapter != null && !bookState.loading && bookState.canSeek,
+        )
         FilledIconButton(
             onClick = tactile(vm.bookPlayback::togglePlay),
             enabled = !bookState.loading,
-            modifier = Modifier.size(60.dp).testTag("book-audio-play-toggle"),
+            modifier = Modifier.size(64.dp).testTag("book-audio-play-toggle").semantics { stateDescription = playbackState },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 if (bookState.loading || delayed(bookState.buffering, 300)) {
@@ -479,32 +399,25 @@ private fun BookPlayerControlsPane(
                     Icon(
                         if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
                         if (playing) stringResource(R.string.pause) else stringResource(R.string.play),
-                        Modifier.size(30.dp),
+                        Modifier.size(34.dp).offset(x = if (playing) 0.dp else 1.dp),
                     )
                 }
             }
         }
-        IconButton(
-            onClick = tactile { vm.bookPlayback.nextChapter() },
-            enabled = bookState.chapters.isNotEmpty() && bookState.index < bookState.chapters.lastIndex && !bookState.loading,
-        ) {
-            Icon(Icons.Default.SkipNext, stringResource(R.string.books_next_chapter), Modifier.size(30.dp))
-        }
         PlaybackSkipButton(
             rewind = false,
             onClick = tactile { vm.bookPlayback.seekBy(30_000L) },
+            modifier = Modifier.testTag("book-audio-forward"),
             enabled = activeChapter != null && !bookState.loading && bookState.canSeek,
         )
+        IconButton(
+            onClick = tactile { vm.bookPlayback.nextChapter() },
+            modifier = Modifier.size(48.dp).testTag("book-audio-next"),
+            enabled = bookState.chapters.isNotEmpty() && bookState.index < bookState.chapters.lastIndex && !bookState.loading,
+        ) {
+            Icon(Icons.Default.SkipNext, stringResource(R.string.books_next_chapter), Modifier.size(28.dp))
+        }
     }
-
-    Spacer(Modifier.height(10.dp))
-
-    BookPlayerActions(
-        bookState = bookState,
-        onSpeed = vm.bookPlayback::setSpeed,
-        onSeriesAutoplay = vm.bookPlayback::setSeriesAutoplay,
-        onOpenChapters = onOpenChapters,
-    )
 
     if (bookState.beforeAlignment != null) {
         TextButton(onClick = vm.bookPlayback::returnFromAlignment) { Text(stringResource(R.string.books_align_return)) }
@@ -512,7 +425,6 @@ private fun BookPlayerControlsPane(
     if (bookState.syncConflict) {
         Surface(
             modifier = Modifier
-                .widthIn(max = 460.dp)
                 .fillMaxWidth()
                 .padding(top = 10.dp)
                 .testTag("book-audio-sync-conflict"),
@@ -550,6 +462,51 @@ private fun BookPlayerControlsPane(
 }
 
 @Composable
+private fun BookSeekSection(vm: MusicViewModel, bookState: BookPlaybackState) {
+    val feedback = LocalTactileFeedback.current
+    val positionMs by vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
+    val durationMs = bookState.durationMs.takeIf { it > 0L } ?: bookState.activeChapter?.resolvedDurationMs ?: 0L
+    var scrubMs by remember(bookState.book?.id, bookState.index) { mutableStateOf<Float?>(null) }
+    val remaining = remember(bookState.chapters, bookState.index) {
+        bookState.chapters.audioTimeRemaining(bookState.index)
+    }
+    val displayPos = scrubMs?.toLong() ?: positionMs
+    Column(Modifier.fillMaxWidth()) {
+        val maxRange = durationMs.coerceAtLeast(0L).toFloat()
+        PlaybackSlider(
+            value = (scrubMs ?: positionMs.toFloat()).coerceIn(0f, maxRange),
+            onValueChange = { scrubMs = it },
+            onValueChangeFinished = {
+                scrubMs?.let {
+                    feedback(TactileKind.Tap)
+                    vm.bookPlayback.seekTo(it.toLong())
+                }
+                scrubMs = null
+            },
+            valueRange = 0f..maxRange,
+            enabled = durationMs > 0L && !bookState.loading && bookState.canSeek,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                formatTime(displayPos),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (bookState.activeChapter != null && remaining.followingMs != null) {
+                Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                    BookAudioRemaining(remaining.at(displayPos))
+                }
+            }
+            Text(
+                formatTime(durationMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun BookPlayerActions(
     bookState: BookPlaybackState,
     onSpeed: (Float) -> Unit,
@@ -558,7 +515,7 @@ internal fun BookPlayerActions(
 ) {
     val context = LocalContext.current
     var speedMenuOpen by remember(bookState.casting) { mutableStateOf(false) }
-    val speed = if (bookState.casting) "1×" else "${bookState.speed}×"
+    val speed = if (bookState.casting) "1×" else bookState.speed.toString().removeSuffix(".0") + "×"
     val series = stringResource(R.string.books_series_autoplay)
     val chapters = stringResource(R.string.books_chapters)
     val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
@@ -573,7 +530,7 @@ internal fun BookPlayerActions(
         measurer.measure(label, style, maxLines = 1, softWrap = false).size.width.toDp() + 20.dp
     }
 
-    BoxWithConstraints(Modifier.widthIn(max = 460.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         // Match the two side buttons so the series switch stays below Play. Keep the rate readable first.
         val speedWidth = buttonWidth("${BOOK_PLAYBACK_RATES.maxBy { it.toString().length }}×").coerceAtLeast(48.dp)
         val seriesWidth = buttonWidth(series) + iconSpace
@@ -661,7 +618,7 @@ internal fun BookPlayerActions(
                     modifier = Modifier.width(sideWidth).heightIn(min = 48.dp).testTag("book-player-chapters-open"),
                 ) {
                     if (!showChaptersLabel || showSideIcons) {
-                        Icon(Icons.AutoMirrored.Filled.FormatListBulleted, if (showChaptersLabel) null else chapters, Modifier.size(iconSize))
+                        Icon(Icons.AutoMirrored.Filled.QueueMusic, if (showChaptersLabel) null else chapters, Modifier.size(iconSize))
                         if (showChaptersLabel) Spacer(Modifier.width(iconGap))
                     }
                     if (showChaptersLabel) Text(chapters, style = style, maxLines = 1)

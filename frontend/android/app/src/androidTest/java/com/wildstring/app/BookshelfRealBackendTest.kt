@@ -511,6 +511,8 @@ class BookshelfRealBackendTest {
             }
             compose.onNodeWithContentDescription(uiString(R.string.pod_player_rewind_15)).assertHasClickAction()
             compose.onNodeWithContentDescription(uiString(R.string.pod_player_forward_30)).assertHasClickAction()
+            compose.onNodeWithTag("book-audio-stop").assertDoesNotExist()
+            compose.onNodeWithTag("book-audio-more").performClick()
             compose.onNodeWithTag("book-audio-stop").performClick()
             compose.onNodeWithText(uiString(R.string.books_stop_listening_confirm)).assertIsDisplayed()
             compose.onNodeWithText(uiString(R.string.cancel)).performClick()
