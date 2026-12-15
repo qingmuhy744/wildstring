@@ -36,16 +36,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -60,7 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,7 +103,7 @@ internal fun PodcastPlayerScreen(
     val feedback = LocalTactileFeedback.current
     val thresholdTick = { feedback(TactileKind.Tap) }
     val swipeModifier = Modifier.dismissPlayerSwipe(dragEnabled, onDismiss, onDragOffset, thresholdTick)
-    val dismissScroll = rememberPodcastDismissScroll(dragEnabled, onDismiss, onDragOffset, thresholdTick)
+    val dismissScroll = rememberPlayerDismissScroll(dragEnabled, onDismiss, onDragOffset, thresholdTick)
     Box(Modifier.fillMaxSize().testTag("podcast-player").nestedScroll(dismissScroll)) {
         ArtworkBackdrop(vm, track)
         Column(
@@ -585,52 +580,6 @@ private fun PodcastModeTab(
             color = fg,
             maxLines = 1,
         )
-    }
-}
-
-/** Let the article scroll first; only a downward pull past its top moves the player. */
-@Composable
-private fun rememberPodcastDismissScroll(
-    enabled: Boolean, onDismiss: () -> Unit, onDragOffset: (Float, Boolean) -> Unit,
-    onThresholdCrossed: () -> Unit,
-): NestedScrollConnection {
-    val threshold = with(LocalDensity.current) { 52.dp.toPx() }
-    val flingDistance = with(LocalDensity.current) { 16.dp.toPx() }
-    val flingVelocity = with(LocalDensity.current) { PlayerFlingVelocity.toPx() }
-    val dismiss by rememberUpdatedState(onDismiss)
-    val dragOffset by rememberUpdatedState(onDragOffset)
-    val thresholdCrossed by rememberUpdatedState(onThresholdCrossed)
-    return remember(enabled, threshold, flingDistance, flingVelocity) {
-        object : NestedScrollConnection {
-            private var distance = 0f
-            private var crossed = false
-
-            private fun drag(amount: Float): Offset {
-                val previous = distance
-                distance = (distance + amount).coerceAtLeast(0f)
-                dragOffset(distance, distance > 0f)
-                if (distance >= threshold && !crossed) {
-                    crossed = true
-                    thresholdCrossed()
-                }
-                return Offset(0f, distance - previous)
-            }
-
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
-                if (enabled && source == NestedScrollSource.UserInput && distance > 0f) drag(available.y) else Offset.Zero
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
-                if (enabled && source == NestedScrollSource.UserInput && available.y > 0f) drag(available.y) else Offset.Zero
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val active = distance > 0f
-                val shouldDismiss = distance >= threshold || (distance >= flingDistance && available.y >= flingVelocity)
-                distance = 0f
-                crossed = false
-                if (shouldDismiss) dismiss() else if (active) dragOffset(0f, false)
-                return if (active) Velocity(0f, available.y) else Velocity.Zero
-            }
-        }
     }
 }
 

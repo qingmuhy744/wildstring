@@ -80,6 +80,46 @@ class BookReaderSelectionTest {
         compose.waitUntil(5_000) { toolbar.isDisplayed() }
     }
 
+    @Test fun bookQuestionsUseTheDetailMenuAndKeepTheBookContext() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        MockWebServer().use { server ->
+            server.dispatcher = fixture(withProgress = true)
+            server.start()
+            try {
+                val login = compose.runOnIdle { vm.connect(server.url("/").toString(), "reader", "synthetic-password", true) }
+                compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.loading }
+                compose.onNodeWithTag("nav-books").performClick()
+                val card = compose.onNodeWithTag("book-card-river")
+                compose.waitUntil(10_000) { card.isDisplayed() }
+                card.performClick()
+                val more = compose.onNodeWithTag("book-progress-actions")
+                compose.waitUntil(10_000) { more.isDisplayed() }
+                val ask = compose.onNodeWithText(uiString(R.string.ask_assistant))
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    compose.waitUntil(5_000) { compose.onAllNodesWithTag("appearance-$theme").fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithText(uiString(R.string.books_continue_reading_action)).assertIsDisplayed()
+                    compose.waitForIdle()
+                    InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(300, 3_000)
+                    auditShot("book-actions-$theme")
+                    ask.assertDoesNotExist()
+                    more.performClick()
+                    ask.assertIsDisplayed()
+                    compose.onNodeWithText(uiString(R.string.books_mark_complete)).assertIsDisplayed()
+                    auditShot("book-actions-menu-$theme")
+                    if (theme == "light") androidx.test.espresso.Espresso.pressBack()
+                }
+                ask.performClick()
+                val topic = compose.onNodeWithTag("assistant-context")
+                compose.waitUntil(10_000) { topic.isDisplayed() }
+                topic.assertTextContains("沿河而行", substring = true)
+                compose.onNodeWithText(uiString(R.string.ask_outline)).assertIsDisplayed()
+            } finally {
+                compose.runOnIdle { vm.settings.appearance("system"); vm.repository.session.invalidate() }
+            }
+        }
+    }
+
     @Test fun groupingSelectionBackAndPagerUseTheSameReader() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         MockWebServer().use { server ->
@@ -267,14 +307,16 @@ class BookReaderSelectionTest {
         }
     }
 
-    private fun fixture() = object : Dispatcher() {
-        val firstContents = java.util.concurrent.atomic.AtomicBoolean(true)
+    private fun fixture(withProgress: Boolean = false) = object : Dispatcher() {
+        val firstContents = java.util.concurrent.atomic.AtomicBoolean(!withProgress)
         val firstNotes = java.util.concurrent.atomic.AtomicBoolean(true)
         val paired = """{"id":"paired","title":"河岸来信","library_id":"fiction","authors":["林川"],"has_ebook":true,"has_audiobook":true,
             "progress_status":"in_progress","resume_kind":"listening",
             "reading_progress":{"spine_index":3,"chapter_title":"第一章 旧桥","overall_ratio":0.24,"updated_at":100},
             "listening_progress":{"chapter_index":4,"chapter_title":"第二章","chapter_position_ms":756000,"overall_ratio":0.56,"updated_at":200}}"""
-        val book = """{"id":"river","title":"沿河而行","library_id":"fiction","authors":["林川"],"has_ebook":true}"""
+        val book = if (withProgress) """{"id":"river","title":"沿河而行","library_id":"fiction","authors":["林川"],"has_ebook":true,
+            "progress_status":"in_progress","resume_kind":"reading","reading_progress":{"spine_index":3,"chapter_title":"第一章 旧桥","overall_ratio":0.24,"updated_at":100}}"""
+            else """{"id":"river","title":"沿河而行","library_id":"fiction","authors":["林川"],"has_ebook":true}"""
         val series = """{"id":"dawn","title":"河畔故事 · 清晨","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_ebook":true,"progress_status":"in_progress","resume_kind":"reading"}"""
         val audio = """{"id":"night","title":"河畔故事 · 夜","series_name":"河畔故事","library_id":"fiction","authors":["江月"],"has_audiobook":true}"""
         override fun dispatch(request: RecordedRequest): MockResponse {
