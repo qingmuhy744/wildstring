@@ -42,7 +42,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.data.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.exp
@@ -85,19 +84,28 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
             }
         }
     }
-    val firstPosition by remember(albumGrid) { derivedStateOf {
-        (grid.firstVisibleItemIndex - 1).coerceAtLeast(0)
-    } }
-    val activeKey = groups.lastOrNull { it.count > 0 && it.offset != null && it.offset <= firstPosition }?.key
+    val activeKey by remember(groups, grid) {
+        derivedStateOf {
+            val first = (grid.firstVisibleItemIndex - 1).coerceAtLeast(0)
+            groups.lastOrNull { it.count > 0 && it.offset != null && it.offset <= first }?.key
+        }
+    }
     // Page ownership lives in the ViewModel; changing visible positions never changes the route.
     LaunchedEffect(state.contentKey, albumGrid, state.total, state.loading, state.window.pages.keys, state.rangeErrors.keys) {
         snapshotFlow {
-            val visible = grid.layoutInfo.visibleItemsInfo.map { it.index }
-            visible.map { it - 1 }.filter { it in 0 until state.total }
-        }.distinctUntilChanged().collect { visible ->
-            if (visible.isNotEmpty()) {
-                val first = (visible.min() - 5).coerceAtLeast(0)
-                val last = (visible.max() + 10).coerceAtMost(state.total - 1)
+            var first = state.total
+            var last = -1
+            for (item in grid.layoutInfo.visibleItemsInfo) {
+                val index = item.index - 1
+                if (index !in 0 until state.total) continue
+                first = minOf(first, index)
+                last = maxOf(last, index)
+            }
+            first..last
+        }.collect { visible ->
+            if (!visible.isEmpty()) {
+                val first = (visible.first - 5).coerceAtLeast(0)
+                val last = (visible.last + 10).coerceAtMost(state.total - 1)
                 for (index in first..last step CATALOG_PAGE_SIZE) vm.ensureRange(index)
                 vm.ensureRange(last)
             }
@@ -197,7 +205,7 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
                         grid.scrollToItem(offset + 1)
                     }
                 },
-                scrolling = grid.isScrollInProgress, scrollTick = grid.firstVisibleItemIndex, motionAllowed = motion)
+                scrolling = grid.isScrollInProgress, motionAllowed = motion)
         }
         if (!state.loading && state.total == 0 && state.error == null) Text(
             stringResource(when {
@@ -239,7 +247,7 @@ internal fun alphabetLift(distance: Int): Float = exp(-distance.toFloat() * dist
 /** Crossing a populated letter jumps immediately; empty/repeated letters never buzz. */
 @Composable internal fun AlphabetRail(
     groups: List<BrowseGroup>, activeKey: String?, modifier: Modifier, jump: (Int) -> Unit,
-    scrolling: Boolean = false, scrollTick: Int = 0, motionAllowed: Boolean = playbackMotionAllowed(),
+    scrolling: Boolean = false, motionAllowed: Boolean = playbackMotionAllowed(),
 ) {
     val resources = androidx.compose.ui.platform.LocalResources.current
     var height by remember { mutableIntStateOf(1) }
@@ -256,13 +264,11 @@ internal fun alphabetLift(distance: Int): Float = exp(-distance.toFloat() * dist
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
     fun touched() { lastTouch = lastTouch + 1 }
-    LaunchedEffect(lastTouch, hovered, scrolling, motionAllowed) {
+    LaunchedEffect(lastTouch, hovered, scrolling, activeKey, motionAllowed) {
         if (!motionAllowed) { idle = false; return@LaunchedEffect }
         idle = false
         if (!hovered && !scrolling) { delay(ALPHABET_RAIL_IDLE_DELAY_MS); idle = true }
     }
-    // The user's own scrolling, a new active letter and any touch on the rail all show it again.
-    LaunchedEffect(scrolling, scrollTick, activeKey) { if (scrolling || activeKey != null) touched() }
     val railAlpha by animateFloatAsState(if (idle) ALPHABET_RAIL_IDLE_ALPHA else 1f,
         tween(if (motionAllowed) ALPHABET_RAIL_FADE_MS else 0), label = "alphabet-fade")
     fun select(y: Float) {

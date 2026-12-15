@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -207,7 +208,7 @@ internal fun recommendationIssue(code: String): String = when {
                 }
             }
         }
-        items(entries, key = { it.track.id }) { item ->
+        itemsIndexed(entries, key = { _, entry -> entry.track.id }, contentType = { _, _ -> "track" }) { index, item ->
             val track = item.track
             val active = current.current?.id == track.id
             val chosen = track.id in selectedIds
@@ -215,14 +216,14 @@ internal fun recommendationIssue(code: String): String = when {
                 .clip(RoundedCornerShape(12.dp))
                 .background(when { chosen -> MaterialTheme.colorScheme.secondaryContainer; active -> MaterialTheme.colorScheme.primary.copy(alpha = .08f); else -> Color.Transparent })
                 .semantics { selected = if (selecting) chosen else active }
-                .combinedClickable(onClick = { if (selecting) selectTrack(track.id) else vm.play(entries.map { it.track }, entries.indexOf(item)) },
+                .combinedClickable(onClick = { if (selecting) selectTrack(track.id) else vm.play(entries.map { it.track }, index) },
                     onLongClick = { if (selecting) selectTrack(track.id) else { selecting = true; selectedIds = setOf(track.id) } })
                 .padding(start = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.width(if (selecting) 40.dp else 28.dp), contentAlignment = Alignment.Center) {
                     if (selecting) Checkbox(chosen, { selectTrack(track.id) }, Modifier.testTag("daily-select-${track.id}"))
                     else if (active) PlaybackIndicator(current.playing, current.buffering)
-                    else Text((entries.indexOf(item) + 1).toString().padStart(2, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    else Text((index + 1).toString().padStart(2, '0'), style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Cover(vm, track.coverId, track.title, Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

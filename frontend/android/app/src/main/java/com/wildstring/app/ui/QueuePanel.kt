@@ -438,10 +438,11 @@ internal fun QueueList(
         val currentIdx = rows.indexOfFirst { it.entryId == currentEntry }
         if (currentIdx > 2) list.scrollToItem((currentIdx - 1).coerceAtLeast(0))
     }
-    val currentOffscreen by remember(currentEntry, rows) {
+    val currentIndex = remember(currentEntry, ids) { ids.indexOf(currentEntry) }
+    val currentOffscreen by remember(currentIndex, list) {
         derivedStateOf {
-            val idx = rows.indexOfFirst { it.entryId == currentEntry }
-            idx >= 0 && list.layoutInfo.visibleItemsInfo.isNotEmpty() && list.layoutInfo.visibleItemsInfo.none { it.index == idx }
+            val visible = list.layoutInfo.visibleItemsInfo
+            currentIndex >= 0 && visible.isNotEmpty() && visible.none { it.index == currentIndex }
         }
     }
 
@@ -472,8 +473,7 @@ internal fun QueueList(
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (currentOffscreen) {
                 TextButton({
-                    val idx = rows.indexOfFirst { it.entryId == currentEntry }
-                    if (idx >= 0) scope.launch { list.animateScrollToItem((idx - 1).coerceAtLeast(0)) }
+                    scope.launch { list.animateScrollToItem((currentIndex - 1).coerceAtLeast(0)) }
                 }, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.queue_locate_current), fontSize = 12.sp) }
             }
             if (onClear != null && rows.isNotEmpty()) {
@@ -704,7 +704,7 @@ internal fun PodcastQueueFullNote(modifier: Modifier = Modifier) {
  * Handle-drag state shared by the music and podcast queues. It reorders rows locally by their stable id;
  * the caller persists the new order once, after the drop.
  */
-private class QueueDragState<T>(private val list: LazyListState, private val key: (T) -> String) {
+internal class QueueDragState<T>(private val list: LazyListState, private val key: (T) -> String) {
     var entryId by mutableStateOf<String?>(null)
         private set
     var order by mutableStateOf<List<T>?>(null)
@@ -715,15 +715,17 @@ private class QueueDragState<T>(private val list: LazyListState, private val key
         private set
     var originalIds: List<String> = emptyList()
         private set
+    private val positions = mutableMapOf<String, Int>()
     private var grabOffset = 0f
     private var height = 0
 
     /** Index of [id] in the dragged order, or -1 when it would not move. */
-    fun destinationOf(id: String): Int = order?.indexOfFirst { key(it) == id } ?: -1
+    fun destinationOf(id: String): Int = positions[id] ?: -1
 
     fun start(id: String, rows: List<T>, y: Float): Boolean {
         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return false
-        originalIds = rows.map(key)
+        positions.clear()
+        originalIds = rows.mapIndexed { index, row -> key(row).also { positions[it] = index } }
         order = rows; top = item.offset.toFloat(); pointerY = y
         grabOffset = y - item.offset; height = item.size; entryId = id
         return true
@@ -738,23 +740,31 @@ private class QueueDragState<T>(private val list: LazyListState, private val key
     fun reorder() {
         val rows = order ?: return
         // Resolve positions by row key: a list may interleave items that are not part of [order].
-        val positions = rows.withIndex().associate { (index, row) -> key(row) to index }
         val from = positions[entryId] ?: return
         val center = top + height / 2f
-        val target = list.layoutInfo.visibleItemsInfo.mapNotNull { info ->
-            val index = positions[info.key] ?: return@mapNotNull null
-            val middle = info.offset + info.size / 2f
-            when {
-                index > from && center >= middle -> index to info
-                index < from && center <= middle -> index to info
-                else -> null
+        var target = from
+        var closest = Float.POSITIVE_INFINITY
+        for (info in list.layoutInfo.visibleItemsInfo) {
+            val index = positions[info.key] ?: continue
+            val delta = center - (info.offset + info.size / 2f)
+            if ((index > from && delta >= 0 || index < from && delta <= 0) && abs(delta) < closest) {
+                target = index
+                closest = abs(delta)
             }
-        }.minByOrNull { abs(center - (it.second.offset + it.second.size / 2f)) } ?: return
+        }
+        if (target == from) return
         val first = list.firstVisibleItemIndex
         val offset = list.firstVisibleItemScrollOffset
-        order = rows.toMutableList().apply { add(target.first, removeAt(from)) }
+        val moved = rows.toMutableList().apply { add(target, removeAt(from)) }
+        for (index in minOf(from, target)..maxOf(from, target)) positions[key(moved[index])] = index
+        order = moved
         // Stable keys normally anchor the first item; moving that item must not scroll the viewport.
         list.requestScrollToItem(first, offset)
     }
-    fun cancel() { entryId = null; order = null }
+    fun cancel() {
+        entryId = null
+        order = null
+        originalIds = emptyList()
+        positions.clear()
+    }
 }

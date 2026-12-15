@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -243,6 +244,7 @@ fun WildStringApp(model: MusicViewModel) {
         }
     }
     CompositionLocalProvider(LocalDarkAppearance provides dark,
+        LocalCovers provides rememberCoverState(model),
         LocalAndroidLayoutMode provides currentAndroidLayoutMode(),
         LocalSongListSize provides preferences.songListSize,
         LocalWaveformMotion provides preferences.interfaceAnimations,
@@ -701,10 +703,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         expanded && hasPlayback -> "player"
         else -> "catalog"
     }
-    // Upward pulls reveal the queue sheet and stay in composition; the downward offset is read only
-    // during placement and drawing, without recomposing the app shell.
-    var rawPlayerDragY by remember { mutableFloatStateOf(0f) }
-    var playerPullingUp by remember { mutableStateOf(false) }
+    // Only the queue observes upward pulls. Downward pulls affect placement and drawing.
+    val queuePull = remember { mutableFloatStateOf(0f) }
     val playerDismissY = remember { mutableFloatStateOf(0f) }
     val playerSettle = remember { mutableStateOf<Job?>(null) }
     fun settlePlayerDrag() {
@@ -716,11 +716,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         }
     }
     fun updatePlayerDrag(offset: Float, active: Boolean) {
-        val pullUp = active && offset < 0f
-        if (pullUp || playerPullingUp) {
-            rawPlayerDragY = if (pullUp) offset else 0f
-            playerPullingUp = pullUp
-        }
+        queuePull.floatValue = if (active) (-offset).coerceAtLeast(0f) else 0f
         if (active) {
             playerSettle.value?.cancel()
             playerDismissY.floatValue = offset.coerceAtLeast(0f)
@@ -728,8 +724,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     }
     LaunchedEffect(destination) {
         if (destination != "player") {
-            rawPlayerDragY = 0f
-            playerPullingUp = false
+            queuePull.floatValue = 0f
             playerFromSettings = false
             playerReturnFeature = null
         } else settlePlayerDrag()
@@ -1197,130 +1192,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                 }
             }
         }
-        val queueMotionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
-        val animatedQueuePopupProgress by animateFloatAsState(
-            targetValue = if (floatingQueue && queue) 1f else 0f,
-            animationSpec = if (queueMotionAllowed) tween(240, easing = FastOutSlowInEasing) else snap(),
-            label = "queue-popup-progress",
-        )
-        val queuePopupProgress = if (queueMotionAllowed) animatedQueuePopupProgress else if (floatingQueue && queue) 1f else 0f
-        if (floatingQueue && (queue || queuePopupProgress > 0.001f)) {
-            val popupSlidePx = with(LocalDensity.current) { 20.dp.toPx() }
-            Box(
-                Modifier.fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.2f * queuePopupProgress))
-                    .then(
-                        if (queue) Modifier.pointerInput(Unit) { detectTapGestures { queue = false } }
-                        else Modifier
-                    )
-                    .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)),
-            ) {
-                Surface(
-                    Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 24.dp)
-                        .width(360.dp).heightIn(max = 520.dp)
-                        .graphicsLayer {
-                            alpha = queuePopupProgress
-                            translationY = (1f - queuePopupProgress) * popupSlidePx
-                            val scale = 0.96f + 0.04f * queuePopupProgress
-                            scaleX = scale
-                            scaleY = scale
-                            transformOrigin = TransformOrigin(1f, 1f)
-                        }
-                        .testTag("player-queue-popup")
-                        .then(
-                            if (queue) Modifier.pointerInput(Unit) { detectTapGestures {} }
-                            else Modifier
-                        ),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Box(if (!queue) Modifier.clearAndSetSemantics {} else Modifier) {
-                        QueuePanel(vm, playerState, Modifier.fillMaxWidth(), onClose = { queue = false })
-                    }
-                }
-            }
-        }
-        val usePhoneQueueSheet = !floatingQueue
-        val density = LocalDensity.current
-        val defaultMaxQueueSheetPx = with(density) { 560.dp.toPx() }
-        var measuredQueueSheetPx by remember { mutableFloatStateOf(0f) }
-        val maxQueueSheetPx = if (measuredQueueSheetPx > 1f) measuredQueueSheetPx else defaultMaxQueueSheetPx
-        var rawQueueDragY by remember { mutableFloatStateOf(0f) }
-        var queueDragging by remember { mutableStateOf(false) }
-        LaunchedEffect(queue) {
-            if (!queue) {
-                rawQueueDragY = 0f
-                queueDragging = false
-            }
-        }
-        val isActivelyDraggingQueue = usePhoneQueueSheet && (
-            (!queue && destination == "player" && playerPullingUp) ||
-            (queue && queueDragging)
-        )
-        val targetQueueRevealPx = when {
-            !usePhoneQueueSheet -> 0f
-            queue -> (maxQueueSheetPx - rawQueueDragY.coerceAtLeast(0f)).coerceIn(0f, maxQueueSheetPx)
-            destination == "player" && playerPullingUp -> (-rawPlayerDragY).coerceIn(0f, maxQueueSheetPx)
-            else -> 0f
-        }
-        val animatedQueueRevealPx = animateFloatAsState(
-            targetValue = targetQueueRevealPx,
-            animationSpec = if (isActivelyDraggingQueue) snap() else spring(stiffness = Spring.StiffnessMediumLow),
-            label = "queue-sheet-reveal",
-        )
-        if (usePhoneQueueSheet && (queue || animatedQueueRevealPx.value > 0.5f)) {
-            val revealPx = animatedQueueRevealPx.value.coerceIn(0f, maxQueueSheetPx)
-            val scrimAlpha = (revealPx / maxQueueSheetPx.coerceAtLeast(1f)).coerceIn(0f, 1f) * 0.45f
-            val queueDismissModifier = Modifier.dismissPlayerSwipe(
-                enabled = queue,
-                onDismiss = { queue = false },
-                onDragOffset = { offset, active -> rawQueueDragY = offset; queueDragging = active },
-                onThresholdCrossed = { feedback(TactileKind.Tap) },
-            )
-            Box(
-                Modifier.fillMaxSize()
-                    .then(if (!queue) Modifier.clearAndSetSemantics {} else Modifier)
-                    .background(Color.Black.copy(alpha = scrimAlpha))
-                    .pointerInput(queue) {
-                        if (queue) {
-                            detectTapGestures { queue = false }
-                        }
-                    },
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Surface(
-                    Modifier.fillMaxWidth().heightIn(min = 280.dp, max = 560.dp)
-                        .onSizeChanged { if (it.height > 0) measuredQueueSheetPx = it.height.toFloat() }
-                        .graphicsLayer {
-                            val sheetH = if (size.height > 1f) size.height else maxQueueSheetPx
-                            translationY = (sheetH - animatedQueueRevealPx.value).coerceAtLeast(0f)
-                        }
-                        .pointerInput(Unit) { detectTapGestures {} },
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Box(
-                            Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
-                                .then(queueDismissModifier),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
-                        }
-                        QueuePanel(
-                            vm = vm,
-                            state = playerState,
-                            modifier = Modifier.fillMaxWidth(),
-                            headerModifier = queueDismissModifier,
-                            onClose = { queue = false },
-                            // Rows scroll to the sheet edge; only the end of the list clears the gesture bar.
-                            bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-                        )
-                    }
-                }
-            }
-        }
+        PlayerQueueOverlay(vm, playerState, queue, floatingQueue, motionAllowed, queuePull) { queue = false }
         if (castSheetOpen) {
             CastOutputSheet(
                 vm = vm,
@@ -1614,17 +1486,170 @@ private fun RowScope.BottomItems(state: MusicState, select: (String) -> Unit) {
 }
 
 @Composable
+private fun BoxScope.PlayerQueueOverlay(
+    vm: MusicViewModel,
+    playerState: MusicState,
+    queue: Boolean,
+    floatingQueue: Boolean,
+    motionAllowed: Boolean,
+    queuePull: FloatState,
+    dismiss: () -> Unit,
+) {
+    val feedback = LocalTactileFeedback.current
+    val animatedQueuePopupProgress = animateFloatAsState(
+        targetValue = if (floatingQueue && queue) 1f else 0f,
+        animationSpec = if (motionAllowed) tween(240, easing = FastOutSlowInEasing) else snap(),
+        label = "queue-popup-progress",
+    )
+    val popupExiting by remember(animatedQueuePopupProgress) { computedStateOf { animatedQueuePopupProgress.value > 0.001f } }
+    if (floatingQueue && (queue || motionAllowed && popupExiting)) {
+        val popupSlidePx = with(LocalDensity.current) { 20.dp.toPx() }
+        Box(
+            Modifier.fillMaxSize()
+                .drawBehind { drawRect(Color.Black, alpha = 0.2f * if (motionAllowed) animatedQueuePopupProgress.value else 1f) }
+                .then(
+                    if (queue) Modifier.pointerInput(Unit) { detectTapGestures { dismiss() } }
+                    else Modifier
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.navigationBarsIgnoringVisibility)),
+        ) {
+            Surface(
+                Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 24.dp)
+                    .width(360.dp).heightIn(max = 520.dp)
+                    .graphicsLayer {
+                        val queuePopupProgress = if (motionAllowed) animatedQueuePopupProgress.value else 1f
+                        alpha = queuePopupProgress
+                        translationY = (1f - queuePopupProgress) * popupSlidePx
+                        val scale = 0.96f + 0.04f * queuePopupProgress
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(1f, 1f)
+                    }
+                    .testTag("player-queue-popup")
+                    .then(
+                        if (queue) Modifier.pointerInput(Unit) { detectTapGestures {} }
+                        else Modifier
+                    ),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Box(if (!queue) Modifier.clearAndSetSemantics {} else Modifier) {
+                    QueuePanel(vm, playerState, Modifier.fillMaxWidth(), onClose = dismiss)
+                }
+            }
+        }
+    }
+    val usePhoneQueueSheet = !floatingQueue
+    val density = LocalDensity.current
+    val defaultMaxQueueSheetPx = with(density) { 560.dp.toPx() }
+    var measuredQueueSheetPx by remember { mutableFloatStateOf(0f) }
+    val maxQueueSheetPx = if (measuredQueueSheetPx > 1f) measuredQueueSheetPx else defaultMaxQueueSheetPx
+    var rawQueueDragY by remember { mutableFloatStateOf(0f) }
+    var queueDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(queue) {
+        if (!queue) {
+            rawQueueDragY = 0f
+            queueDragging = false
+        }
+    }
+    val isActivelyDraggingQueue = usePhoneQueueSheet && (
+        (!queue && queuePull.floatValue > 0f) ||
+        (queue && queueDragging)
+    )
+    val targetQueueRevealPx = when {
+        !usePhoneQueueSheet -> 0f
+        queue -> (maxQueueSheetPx - rawQueueDragY.coerceAtLeast(0f)).coerceIn(0f, maxQueueSheetPx)
+        queuePull.floatValue > 0f -> queuePull.floatValue.coerceAtMost(maxQueueSheetPx)
+        else -> 0f
+    }
+    val animatedQueueRevealPx = animateFloatAsState(
+        targetValue = targetQueueRevealPx,
+        animationSpec = if (isActivelyDraggingQueue) snap() else spring(stiffness = Spring.StiffnessMediumLow),
+        label = "queue-sheet-reveal",
+    )
+    val sheetRevealed by remember(animatedQueueRevealPx) { computedStateOf { animatedQueueRevealPx.value > 0.5f } }
+    if (usePhoneQueueSheet && (queue || sheetRevealed)) {
+        val queueDismissModifier = Modifier.dismissPlayerSwipe(
+            enabled = queue,
+            onDismiss = dismiss,
+            onDragOffset = { offset, active -> rawQueueDragY = offset; queueDragging = active },
+            onThresholdCrossed = { feedback(TactileKind.Tap) },
+        )
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (!queue) Modifier.clearAndSetSemantics {} else Modifier)
+                .drawBehind {
+                    val reveal = (animatedQueueRevealPx.value / maxQueueSheetPx).coerceIn(0f, 1f)
+                    drawRect(Color.Black, alpha = reveal * 0.45f)
+                }
+                .pointerInput(queue) {
+                    if (queue) {
+                        detectTapGestures { dismiss() }
+                    }
+                },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Surface(
+                Modifier.fillMaxWidth().heightIn(min = 280.dp, max = 560.dp)
+                    .onSizeChanged { if (it.height > 0) measuredQueueSheetPx = it.height.toFloat() }
+                    .graphicsLayer {
+                        val sheetH = if (size.height > 1f) size.height else maxQueueSheetPx
+                        translationY = (sheetH - animatedQueueRevealPx.value).coerceAtLeast(0f)
+                    }
+                    .pointerInput(Unit) { detectTapGestures {} },
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
+                            .then(queueDismissModifier),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
+                    }
+                    QueuePanel(
+                        vm = vm,
+                        state = playerState,
+                        modifier = Modifier.fillMaxWidth(),
+                        headerModifier = queueDismissModifier,
+                        onClose = dismiss,
+                        // Rows scroll to the sheet edge; only the end of the list clears the gesture bar.
+                        bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private class CoverState(val profile: State<String?>, val revisions: State<Map<String, Long>>)
+private val LocalCovers = staticCompositionLocalOf<CoverState?> { null }
+
+@Composable
+private fun rememberCoverState(vm: MusicViewModel): CoverState {
+    val profile = vm.repository.session.profiles.collectAsStateWithLifecycle()
+    val revisions = vm.repository.cache.coverRevisions.collectAsStateWithLifecycle()
+    return remember(profile, revisions) { CoverState(profile, revisions) }
+}
+
+@Composable
 internal fun Cover(vm: MusicViewModel, id: String?, title: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Crop,
     keepPrevious: Boolean = false) {
-    val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
+    val covers = LocalCovers.current ?: rememberCoverState(vm)
+    val profile = covers.profile.value
+    val context = LocalContext.current
     val fallback = painterResource(R.drawable.ic_wildstring)
-    val coverRevisions by vm.repository.cache.coverRevisions.collectAsStateWithLifecycle()
     // The player swaps covers on track change; holding the last image avoids flashing the app logo in between.
-    var previous by remember { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }
+    var previous by remember(profile) { mutableStateOf<androidx.compose.ui.graphics.painter.Painter?>(null) }
     AsyncImage(model = id?.let {
         val url = vm.repository.cover(it)
-        ImageRequest.Builder(LocalContext.current).data(url).memoryCacheKey("$profile:$url:${coverRevisions[url] ?: 0L}")
-            .crossfade(if (keepPrevious) 0 else 180).build()
+        val revision by remember(covers, url) { computedStateOf { covers.revisions.value[url] ?: 0L } }
+        remember(context, profile, url, revision, keepPrevious) {
+            ImageRequest.Builder(context).data(url).memoryCacheKey("$profile:$url:$revision")
+                .crossfade(if (keepPrevious) 0 else 180).build()
+        }
     }, imageLoader = vm.imageLoader, contentDescription = title,
         placeholder = if (keepPrevious) previous ?: fallback else fallback, error = fallback, fallback = fallback,
         onSuccess = { if (keepPrevious) previous = it.painter },

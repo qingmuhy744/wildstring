@@ -4,11 +4,66 @@ import com.wildstring.app.data.BookBlock
 import com.wildstring.app.ui.BookImageSize
 import com.wildstring.app.ui.computeBookImageHeight
 import com.wildstring.app.ui.measurePagesWith
+import com.wildstring.app.ui.loadBookImageSizes
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BookPaginationMeasureTest {
+    @Test fun aSlowImageDoesNotBlockFirstPageOrRestartSuccessfulRequests() = runBlocking {
+        val slow = CompletableDeferred<BookImageSize>()
+        val requests = mutableListOf<String>()
+        val batches = mutableListOf<Set<String>>()
+        val chapter = launch {
+            loadBookImageSizes(listOf("ready", "slow", "broken"), { key ->
+                requests += key
+                when (key) {
+                    "slow" -> slow.await()
+                    "broken" -> null
+                    else -> BookImageSize(10, 20)
+                }
+            }) { batches += it.keys }
+            assertEquals(listOf(setOf("ready")), batches)
+            slow.complete(BookImageSize(20, 10))
+        }
+        chapter.join()
+        assertEquals(listOf("ready", "slow", "broken"), requests)
+        assertEquals(listOf(setOf("ready"), setOf("ready", "slow")), batches)
+    }
+
+    @Test fun leavingChapterCancelsOutstandingImageWork() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        var cancelled = false
+        val chapter = launch {
+            loadBookImageSizes(listOf("slow"), {
+                started.complete(Unit)
+                try { awaitCancellation() } finally { cancelled = true }
+            }) { error("Old chapter must not publish") }
+        }
+        started.await()
+        chapter.cancelAndJoin()
+        assertTrue(cancelled)
+    }
+
+    @Test fun eachParagraphIsMeasuredOnceEvenAcrossFortyPages() {
+        for (count in listOf(1, 5, 10, 20, 40)) {
+            val text = "文".repeat(400 * count)
+            var measured = 0
+            val pages = measurePagesWith(listOf(BookBlock(0, "p", text, imageKey = null)), 200, 400, 0) { _, paragraph ->
+                measured += paragraph.length
+                List(paragraph.length / 20) { (it + 1) * 20 to (it + 1) * 20 }
+            }
+            assertEquals(count, pages.size)
+            assertEquals(text.length, measured)
+            assertEquals(List(count) { it * 400 }, pages.map { it.single().offset })
+        }
+    }
+
     @Test fun splitsLongParagraphAcrossPagesPreservesUnicodeOffsetsAndBreaksOnImages() {
         val text = "AB\uD83D\uDCDA" + "CDEFGH"
         val blocks = listOf(
@@ -19,9 +74,9 @@ class BookPaginationMeasureTest {
         )
         val pages = measurePagesWith(blocks, width = 200, height = 40, gap = 8) { _, remainder ->
             // Each 4-UTF16-unit slice occupies 30px height.
-            val end1 = remainder.length.coerceAtMost(4)
-            if (remainder.length <= 4) listOf(end1 to 30)
-            else listOf(end1 to 30, remainder.length.coerceAtMost(8) to 60)
+            List((remainder.length + 3) / 4) { line ->
+                minOf((line + 1) * 4, remainder.length) to (line + 1) * 30
+            }
         }
         assertEquals(5, pages.size)
         assertEquals(0, pages[0].single().offset)

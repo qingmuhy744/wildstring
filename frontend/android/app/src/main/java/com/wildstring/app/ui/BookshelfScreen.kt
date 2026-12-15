@@ -125,6 +125,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -158,7 +159,7 @@ internal fun BookshelfScreen(
     val vmState by vm.state.collectAsStateWithLifecycle()
     val bookPlaybackState by vm.bookPlayback.state.collectAsStateWithLifecycle()
     val owner = repository.session.storageScope()
-    val profileName = repository.session.account?.profile
+    val profileName = vmState.account?.profile
     val canManage = canManageBooks(profileName)
     val canUpload = canManage
     val canEdit = profileName in setOf("owner", "librarian", "editor")
@@ -412,12 +413,13 @@ internal fun BookshelfScreen(
             if (owner != null) {
                 repository.database.books().replaceBooks(
                     owner,
-                    all.map { BookEntity(owner, it.id, gson.toJson(it)) },
+                    withContext(Dispatchers.Default) { all.map { BookEntity(owner, it.id, gson.toJson(it)) } },
                 )
             }
         } catch (_: IOException) {
             val cached = owner?.let { key ->
-                repository.database.books().books(key).map { gson.fromJson(it.payload, BookSummary::class.java) }
+                val rows = repository.database.books().books(key)
+                withContext(Dispatchers.Default) { rows.map { gson.fromJson(it.payload, BookSummary::class.java) } }
             }.orEmpty()
             if (cached.isNotEmpty()) books = cached
             error = true
@@ -699,20 +701,22 @@ internal fun BookshelfScreen(
                     }
                 }
 
-                val visible = books?.filter { item ->
-                    val matchesLib = libraryFilter == null || item.libraryId == libraryFilter
-                    val matchesFmt = formatFilter == "all" ||
-                        (formatFilter == "ebook" && item.hasEbook) ||
-                        (formatFilter == "audiobook" && item.hasAudiobook)
-                    val matchesStatus = statusFilter == "all" || item.progressStatus == statusFilter
-                    val q = filter.trim()
-                    val matchesQuery = q.isEmpty() ||
-                        item.title.contains(q, ignoreCase = true) ||
-                        item.subtitle?.contains(q, ignoreCase = true) == true ||
-                        item.authors.any { a -> a.contains(q, ignoreCase = true) } ||
-                        item.narrators.orEmpty().any { it.contains(q, ignoreCase = true) } ||
-                        item.seriesName?.contains(q, ignoreCase = true) == true
-                    matchesLib && matchesFmt && matchesStatus && matchesQuery
+                val q = filter.trim()
+                val visible = remember(books, libraryFilter, formatFilter, statusFilter, q) {
+                    books?.filter { item ->
+                        val matchesLib = libraryFilter == null || item.libraryId == libraryFilter
+                        val matchesFmt = formatFilter == "all" ||
+                            (formatFilter == "ebook" && item.hasEbook) ||
+                            (formatFilter == "audiobook" && item.hasAudiobook)
+                        val matchesStatus = statusFilter == "all" || item.progressStatus == statusFilter
+                        val matchesQuery = q.isEmpty() ||
+                            item.title.contains(q, ignoreCase = true) ||
+                            item.subtitle?.contains(q, ignoreCase = true) == true ||
+                            item.authors.any { a -> a.contains(q, ignoreCase = true) } ||
+                            item.narrators.orEmpty().any { it.contains(q, ignoreCase = true) } ||
+                            item.seriesName?.contains(q, ignoreCase = true) == true
+                        matchesLib && matchesFmt && matchesStatus && matchesQuery
+                    }
                 }
 
                 val entries = remember(visible, groupBySeries, activeSeries) {
@@ -1488,7 +1492,9 @@ private fun BookDetailScreen(
             val audioPosition = if (activeAudio) liveAudioPosition else savedAudio?.chapterPositionMs ?: 0L
             val remainingAudioMs = if (showAudio && !audioList.isNullOrEmpty()) {
                 if (!activeAudio && savedAudio?.completed == true) 0L
-                else audioList.remainingAudioMs(currentAudioIndex, audioPosition)
+                else remember(audioList, currentAudioIndex) {
+                    audioList.audioTimeRemaining(currentAudioIndex)
+                }.at(audioPosition)
             } else null
 
             Surface(
@@ -1609,9 +1615,11 @@ private fun BookDetailScreen(
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                         } else if (list != null && list.isEmpty()) {
                             Text(stringResource(R.string.books_contents_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            list?.forEach { chapter ->
-                                EbookContentsRow(chapter, onOpen = onRead)
+                        } else if (list != null) {
+                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                                items(list, key = { it.index }, contentType = { "chapter" }) { chapter ->
+                                    EbookContentsRow(chapter, onOpen = onRead)
+                                }
                             }
                         }
                     }
@@ -2925,23 +2933,7 @@ private fun BookReading(
                 } catch (_: Exception) {
                     null
                 }
-                val quick = withTimeoutOrNull(300L) {
-                    assetKeys.map { key -> async { key to resolveAssetSize(key) } }
-                        .awaitAll()
-                        .mapNotNull { (k, v) -> v?.let { k to it } }
-                        .toMap()
-                }.orEmpty()
-                imageSizes = quick
-                if (quick.size < assetKeys.size) {
-                    val remainingKeys = assetKeys.filter { it !in quick }
-                    launch {
-                        val rest = remainingKeys.map { key -> async { key to resolveAssetSize(key) } }
-                            .awaitAll()
-                            .mapNotNull { (k, v) -> v?.let { k to it } }
-                            .toMap()
-                        if (rest.isNotEmpty()) imageSizes = imageSizes + rest
-                    }
-                }
+                loadBookImageSizes(assetKeys, ::resolveAssetSize) { imageSizes = it }
             }
             pendingAlignment?.let {
                 val (block, offset) = content.blocks.readingOffset(it.offset)
@@ -4036,6 +4028,22 @@ private fun AnnotationNoteCard(
 }
 
 internal data class BookImageSize(val widthPx: Int, val heightPx: Int)
+/** Keep the original jobs alive when the first-page wait expires. The chapter scope owns them. */
+internal suspend fun CoroutineScope.loadBookImageSizes(
+    keys: List<String>,
+    resolve: suspend (String) -> BookImageSize?,
+    publish: (Map<String, BookImageSize>) -> Unit,
+) {
+    val jobs = keys.map { key -> async { resolve(key)?.let { key to it } } }
+    val ready = withTimeoutOrNull(300L) { jobs.awaitAll() }
+    if (ready != null) {
+        publish(ready.filterNotNull().toMap())
+    } else {
+        publish(jobs.filter { it.isCompleted }.awaitAll().filterNotNull().toMap())
+        launch { publish(jobs.awaitAll().filterNotNull().toMap()) }
+    }
+}
+
 internal data class PagePiece(val block: BookBlock, val offset: Int, val imageHeight: Int = 0)
 
 internal fun computeBookImageHeight(
@@ -4105,24 +4113,29 @@ internal fun measurePagesWith(
             continue
         }
         if (block.text.isBlank()) continue
+        val lines = measureLines(block, block.text)
+        var firstLine = 0
         var from = 0
+        var codePoints = 0
         while (from < block.text.length) {
-            val remainder = block.text.substring(from)
-            val lines = measureLines(block, remainder)
-            val fit = lines.takeWhile { it.second <= remaining }.size
-            if (fit == 0 && pages.last().isNotEmpty()) {
-                pages.add(mutableListOf())
-                remaining = height
-                continue
+            val top = if (firstLine == 0) 0 else lines[firstLine - 1].second
+            var endLine = firstLine
+            while (endLine < lines.size && lines[endLine].second - top <= remaining) endLine++
+            if (endLine == firstLine) {
+                if (pages.last().isNotEmpty()) {
+                    pages.add(mutableListOf())
+                    remaining = height
+                    continue
+                }
+                endLine++ // One oversized line still has to make progress.
             }
-            val lineIndex = (fit - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
-            val rawEnd = lines.getOrNull(lineIndex)?.first ?: remainder.length
-            val count = rawEnd.coerceAtLeast(1).coerceAtMost(remainder.length)
-            val bottom = lines.getOrNull(lineIndex)?.second ?: remaining
-            val selected = remainder.substring(0, count)
-            pages.last().add(PagePiece(block.copy(text = selected), block.text.codePointCount(0, from)))
-            from += count
-            remaining -= bottom + gap
+            val (end, bottom) = lines[endLine - 1]
+            val text = block.text.substring(from, end)
+            pages.last().add(PagePiece(block.copy(text = text), codePoints))
+            codePoints += text.codePointCount(0, text.length)
+            remaining -= bottom - top + gap
+            firstLine = endLine
+            from = end
             if (from < block.text.length) {
                 pages.add(mutableListOf())
                 remaining = height

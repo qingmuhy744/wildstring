@@ -227,14 +227,19 @@ internal fun List<BookAudioChapter>.filterAudioChapters(
 internal fun List<BookAudioChapter>.nextAudioChapter(index: Int): BookAudioChapter? =
     firstOrNull { it.index > index && !it.hidden }
 
-internal fun List<BookAudioChapter>.remainingAudioMs(index: Int, positionMs: Long): Long =
-    sumOf { chapter ->
-        when {
-            chapter.index == index -> (chapter.resolvedDurationMs - positionMs).coerceAtLeast(0L)
-            chapter.index > index && !chapter.hidden -> chapter.resolvedDurationMs
-            else -> 0L
-        }
+internal data class AudioTimeRemaining(val currentMs: Long, val followingMs: Long?) {
+    fun at(positionMs: Long): Long = (currentMs - positionMs).coerceAtLeast(0L) + (followingMs ?: 0L)
+}
+
+internal fun List<BookAudioChapter>.audioTimeRemaining(index: Int): AudioTimeRemaining {
+    var current = 0L
+    var following: Long? = null
+    for (chapter in this) {
+        if (chapter.index == index) current = chapter.resolvedDurationMs
+        else if (chapter.index > index && !chapter.hidden) following = (following ?: 0L) + chapter.resolvedDurationMs
     }
+    return AudioTimeRemaining(current, following)
+}
 
 data class BookMetadataCandidate(
     val provider: String = "",
