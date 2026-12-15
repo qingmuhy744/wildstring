@@ -203,12 +203,10 @@ def main() -> None:
             tags["TPE1"] = TPE1(encoding=3, text=["撒野测试"])
             tags["TPE2"] = TPE2(encoding=3, text=["撒野测试"])
             tags.save()
-        if os.environ.get("WILDSTRING_TEST_PODCAST") == "1":
+        api_only = os.environ.get("WILDSTRING_TEST_API_ONLY") == "1"
+        if api_only or os.environ.get("WILDSTRING_TEST_PODCAST") == "1":
             seed_podcast(settings, picture.getvalue())
-        if (
-            os.environ.get("WILDSTRING_TEST_API_ONLY") == "1"
-            or os.environ.get("WILDSTRING_TEST_BOOKSHELF") == "1"
-        ):
+        if api_only or os.environ.get("WILDSTRING_TEST_BOOKSHELF") == "1":
             seed_bookshelf(settings, root, picture.getvalue())
         if os.environ.get("WILDSTRING_TEST_PUBLISHERS") == "1":
             with Database(settings.data_dir).connect(write=True) as connection:

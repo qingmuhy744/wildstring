@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mp3.Mp3Extractor
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -57,6 +58,11 @@ class BookPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // PlaybackService retains the music/podcast queue. Its late pause or artwork updates
+        // must not replace the notification (and platform session token) of a playing book.
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this).setNotificationId(BOOK_NOTIFICATION_ID).build(),
+        )
         isActive = true
         val extractors = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
@@ -344,6 +350,7 @@ class BookPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val BOOK_NOTIFICATION_ID = 1002
         @Volatile var isActive: Boolean = false
             private set
         const val SLEEP = "wildstring.book.sleep"

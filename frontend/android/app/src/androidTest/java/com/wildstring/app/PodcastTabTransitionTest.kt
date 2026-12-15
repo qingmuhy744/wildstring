@@ -165,10 +165,10 @@ class PodcastTabTransitionTest {
                     MaterialTheme(colorScheme = classicLightColors) {
                         Surface(Modifier.fillMaxSize()) {
                             // The cover switch exists only on narrow windows, including split-screen on Pad.
-                            val bounds = if (wide) Modifier else Modifier.widthIn(max = 420.dp)
+                            val bounds = if (wide) Modifier else Modifier.widthIn(max = 360.dp)
                             BoxWithConstraints(Modifier.wrapContentWidth().then(bounds).fillMaxSize()) {
                                 PodcastPlayerScreen(vm, MusicState(current = track, duration = track.durationMs), wide = maxWidth >= 840.dp, dragEnabled = true,
-                                    onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {})
+                                    onBack = {}, onDismiss = {}, onDragOffset = { _, _ -> }, onQueue = {}, onSleep = {}, onCast = {})
                             }
                         }
                     }
@@ -321,15 +321,22 @@ class PodcastTabTransitionTest {
         val transcript = bounds("podcast-transcript-tab")!!
         val back = bounds("podcast-back")!!
         val sleep = bounds("podcast-sleep-timer")!!
+        val cast = bounds("player-cast-button")!!
+        assertTrue("Tabs must fit between actions on a phone", abs(cover.center.y - back.center.y) <= 1f)
+        assertTrue("Cast overlaps cover", cast.right <= cover.left)
         val pillCenter = (cover.left + transcript.right) / 2f
         val headerCenter = (header.left + header.right) / 2f
         assertTrue("Pill centre %.1f vs header centre %.1f".format(pillCenter, headerCenter), abs(pillCenter - headerCenter) <= 3f)
-        // Material IconButtons keep their tap target optically centred; both are inset by ~10px.
-        assertTrue("Back button is not at the left edge", back.left - header.left <= 16f && back.left > header.left - 1f)
-        assertTrue("Sleep timer is not at the right edge", header.right - sleep.right <= 16f && sleep.right < header.right + 1f)
+        val edge = back.width / 2
+        assertTrue("Back button is not at the left edge", back.left - header.left in 0f..edge)
+        assertTrue("Sleep timer is not at the right edge", header.right - sleep.right in 0f..edge)
         val backCenter = (back.left + back.right) / 2f
         val sleepCenter = (sleep.left + sleep.right) / 2f
         assertTrue("Header actions are not symmetric", abs((backCenter - header.left) - (header.right - sleepCenter)) <= 2f)
-        assertTrue("Sleep overlaps tabs", sleep.left >= transcript.right || sleep.bottom <= transcript.top)
+        assertTrue("Sleep overlaps tabs", sleep.left >= transcript.right)
+        compose.onNodeWithTag("podcast-article-tab").performClick()
+        compose.waitForIdle()
+        assertEquals(cover, bounds("podcast-cover-tab"))
+        assertTrue("Favorite overlaps tabs", bounds("podcast-episode-favorite")!!.left >= transcript.right)
     }
 }
