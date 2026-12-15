@@ -2947,6 +2947,7 @@ class CastPodcastRegressionTest {
             val playGate = AtomicReference<CompletableDeferred<Unit>?>(null)
             val dlnaStops = Channel<String>(Channel.UNLIMITED)
             val dlnaPlays = Channel<String>(Channel.UNLIMITED)
+            val positionReads = java.util.concurrent.atomic.AtomicInteger()
             val writes = CopyOnWriteArrayList<Pair<String, PodcastProgressUpdate>>()
             fixture.respond { request ->
                 val path = request.requestUrl?.encodedPath.orEmpty()
@@ -2958,7 +2959,7 @@ class CastPodcastRegressionTest {
                                 "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetTransportInfoResponse xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\"><CurrentTransportState>PLAYING</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed></u:GetTransportInfoResponse></s:Body></s:Envelope>",
                             )
                             "GetPositionInfo" -> MockResponse().setBody(
-                                "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetPositionInfoResponse xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\"><Track>1</Track><TrackDuration>0:20:00</TrackDuration><RelTime>0:00:10</RelTime><TrackURI>http://127.0.0.1/stream</TrackURI></u:GetPositionInfoResponse></s:Body></s:Envelope>",
+                                "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetPositionInfoResponse xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\"><Track>1</Track><TrackDuration>0:20:00</TrackDuration><RelTime>0:00:${10 + positionReads.getAndIncrement()}</RelTime><TrackURI>http://127.0.0.1/stream</TrackURI></u:GetPositionInfoResponse></s:Body></s:Envelope>",
                             )
                             "Play" -> {
                                 dlnaPlays.trySend(soapAction)

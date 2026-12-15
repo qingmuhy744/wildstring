@@ -653,7 +653,7 @@ private fun PodcastPlayerControls(
     var speedMenu by remember(cast.isCasting) { mutableStateOf(false) }
     var speed by remember(vm.controller) { mutableFloatStateOf(vm.controller?.playbackParameters?.speed ?: 1f) }
     val playActionLabel = stringResource(if (state.playing || (cast.isCasting && state.buffering) || vm.controller?.playWhenReady == true) R.string.pod_player_pause else R.string.pod_player_play)
-    val buffering = state.buffering || cast.waitingForDirectResume
+    val buffering = state.buffering || cast.waitingForDirectStart
     val playbackStateLabel = stringResource(when {
         buffering -> R.string.playback_buffering
         state.playing -> R.string.playback_playing
@@ -811,7 +811,8 @@ private fun PodcastPlayerControls(
                 )
                 FilledIconButton(
                     onClick = tactile(vm::toggle),
-                    enabled = !cast.waitingForDirectResume,
+                    enabled = !cast.waitingForDirectStart,
+                    colors = playbackButtonColors(),
                     modifier = Modifier.size(playButton).testTag("podcast-play-pause")
                         .semantics {
                             contentDescription = playActionLabel

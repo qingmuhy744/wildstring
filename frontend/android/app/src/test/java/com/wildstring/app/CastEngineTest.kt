@@ -334,6 +334,7 @@ class CastEngineTest {
         val actions = CopyOnWriteArrayList<Pair<String, String>>()
         val transportState = java.util.concurrent.atomic.AtomicReference("PLAYING")
         val relTime = java.util.concurrent.atomic.AtomicReference("0:00:05")
+        val reportedTimes = ConcurrentLinkedQueue<String>()
         val trackDuration = java.util.concurrent.atomic.AtomicReference("0:03:00")
         val nextUriRequests = java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -351,6 +352,8 @@ class CastEngineTest {
                     }
                     "Seek" -> {
                         relTime.set(body.substringAfter("<Target>").substringBefore("</Target>"))
+                        reportedTimes.clear()
+                        reportedTimes.addAll(listOf("0:00:05", "0:00:05", "0:00:06"))
                         MockResponse().setBody("<SeekResponse/>")
                     }
                     "Pause" -> {
@@ -359,6 +362,8 @@ class CastEngineTest {
                         MockResponse().setBody("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:PauseResponse xmlns:u=\"$ST_AV_TRANSPORT\"/></s:Body></s:Envelope>")
                     }
                     "Play" -> {
+                        reportedTimes.clear()
+                        reportedTimes.addAll(listOf("0:00:04", "0:00:05"))
                         transportState.set("PLAYING")
                         MockResponse().setBody("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:PlayResponse xmlns:u=\"$ST_AV_TRANSPORT\"/></s:Body></s:Envelope>")
                     }
@@ -366,7 +371,7 @@ class CastEngineTest {
                         "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetTransportInfoResponse xmlns:u=\"$ST_AV_TRANSPORT\"><CurrentTransportState>${transportState.get()}</CurrentTransportState><CurrentTransportStatus>OK</CurrentTransportStatus><CurrentSpeed>1</CurrentSpeed></u:GetTransportInfoResponse></s:Body></s:Envelope>",
                     )
                     "GetPositionInfo" -> MockResponse().setBody(
-                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetPositionInfoResponse xmlns:u=\"$ST_AV_TRANSPORT\"><Track>1</Track><TrackDuration>${trackDuration.get()}</TrackDuration><RelTime>${relTime.get()}</RelTime><TrackURI>http://127.0.0.1/stream</TrackURI></u:GetPositionInfoResponse></s:Body></s:Envelope>",
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetPositionInfoResponse xmlns:u=\"$ST_AV_TRANSPORT\"><Track>1</Track><TrackDuration>${trackDuration.get()}</TrackDuration><RelTime>${reportedTimes.poll() ?: relTime.get()}</RelTime><TrackURI>http://127.0.0.1/stream</TrackURI></u:GetPositionInfoResponse></s:Body></s:Envelope>",
                     )
                     "GetVolume" -> MockResponse().setBody(
                         "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:GetVolumeResponse xmlns:u=\"urn:schemas-upnp-org:service:RenderingControl:1\"><CurrentVolume>20</CurrentVolume></u:GetVolumeResponse></s:Body></s:Envelope>",
@@ -441,7 +446,7 @@ class CastEngineTest {
                 actions.clear()
                 val resumed = controller.resume(device)
                 assertEquals("playing", resumed.state)
-                assertEquals(listOf("SetAVTransportURI", "Play", "GetTransportInfo", "Seek", "GetPositionInfo"), actions.map { it.first })
+                assertEquals(listOf("SetAVTransportURI", "Play", "GetTransportInfo", "Seek", "GetPositionInfo", "GetPositionInfo", "GetPositionInfo"), actions.map { it.first })
                 assertEquals(initialUri, actions.first().second)
                 assertTrue(actions.single { it.first == "Seek" }.second.contains("<Target>0:00:05</Target>"))
                 if (reported == "STOPPED") controller.pause(device)
@@ -516,6 +521,7 @@ class CastEngineTest {
             val device = renderer.device
             renderer.play("podcast_ep_a")
             val url = renderer.currentUrls.single()
+            renderer.elapsed = "0:00:02"
             controller.pause(device)
             renderer.failPlay = true
             renderer.seekSucceeds = true
@@ -659,7 +665,7 @@ class CastEngineTest {
             assertEquals(13_000L, recovered.positionMs)
             assertEquals(
                 listOf("SetAVTransportURI", "Seek", "Play", "GetTransportInfo", "GetTransportInfo",
-                    "GetTransportInfo", "Seek", "GetPositionInfo"),
+                    "GetTransportInfo", "Seek", "GetPositionInfo", "GetPositionInfo", "GetPositionInfo", "GetPositionInfo"),
                 renderer.actions.toList(),
             )
             renderer.elapsed = "0:00:00"
@@ -683,7 +689,7 @@ class CastEngineTest {
             assertEquals(13_450L, started.positionMs)
             assertEquals("0:00:13", renderer.seekTargets.single())
             assertTrue(renderer.positionReports.isEmpty())
-            assertEquals(300L, renderer.clockMs)
+            assertEquals(300L + 750L, renderer.clockMs)
         }
     }
 
@@ -700,7 +706,7 @@ class CastEngineTest {
             assertEquals(0L, started.positionMs)
             assertEquals(listOf("0:00:13", "0:00:13"), renderer.seekTargets.toList())
             assertEquals(200, renderer.streamStatus(renderer.currentUrls.single()))
-            assertEquals(4_000L, renderer.controller.pollOnce(renderer.device)?.positionMs)
+            assertEquals(5_000L, renderer.controller.pollOnce(renderer.device)?.positionMs)
         }
     }
 
@@ -708,12 +714,12 @@ class CastEngineTest {
     fun podcastSeekDoesNotRetryWhenPositionReportingIsUnsupported() = runBlocking {
         DelayedRenderer().use { renderer ->
             renderer.seekSucceeds = true
-            renderer.positionReports.add("NOT_IMPLEMENTED")
+            renderer.positionReports.addAll(listOf("NOT_IMPLEMENTED", "NOT_IMPLEMENTED"))
             val started = renderer.play("podcast_ep_one", positionMs = 13_450L)
             assertNull(started.error)
             assertEquals(13_450L, started.positionMs)
             assertEquals("0:00:13", renderer.seekTargets.single())
-            assertEquals(1, renderer.actions.count { it == "GetPositionInfo" })
+            assertEquals(2, renderer.actions.count { it == "GetPositionInfo" })
         }
     }
 
@@ -743,11 +749,11 @@ class CastEngineTest {
             val slow = renderer.play("slow", positionMs = 8_000L)
             assertNull(slow.error)
             assertEquals(8_000L, slow.positionMs)
-            assertEquals(2_650L, renderer.clockMs)
+            assertEquals(2_650L + 1_500L, renderer.clockMs)
             renderer.transportProbe = "UNKNOWN"
             val unknown = renderer.play("unknown", positionMs = 9_000L)
             assertNull(unknown.error)
-            assertEquals(2_800L, renderer.clockMs)
+            assertEquals(2_800L + 3_000L, renderer.clockMs)
             assertEquals(listOf("0:00:08", "0:00:09"), renderer.seekTargets.toList())
         }
     }
@@ -756,6 +762,7 @@ class CastEngineTest {
     fun ignoredSeekAfterSlowStartGetsItsOwnReadinessWindow() = runBlocking {
         DelayedRenderer().use { renderer ->
             renderer.seekSucceeds = true
+            renderer.positionReports.add("0:00:02")
             renderer.transitions = 16 // PLAYING at 2,400ms, verification after the first window.
             renderer.ignoredSeeks = 1
             val result = renderer.play("slow", positionMs = 13_000L)
@@ -763,7 +770,7 @@ class CastEngineTest {
             assertEquals(13_000L, result.positionMs)
             assertEquals(listOf("0:00:13", "0:00:13"), renderer.seekTargets.toList())
             assertEquals(18, renderer.actions.count { it == "GetTransportInfo" })
-            assertEquals(2_850L, renderer.clockMs)
+            assertEquals(2_850L + 1_500L, renderer.clockMs)
         }
     }
 
@@ -942,7 +949,7 @@ class CastEngineTest {
             renderer.transportState = "STOPPED"
             val stopped = checkNotNull(renderer.controller.pollOnce(renderer.device))
             assertNull(stopped.stopReason)
-            assertEquals(11_000L, stopped.positionMs)
+            assertEquals(12_000L, stopped.positionMs)
         }
     }
 
@@ -971,6 +978,43 @@ class CastEngineTest {
 
     private val middleChapter = Track("book_ch_test_id_3", "Middle", listOf("Author"), "Book", 30_000L,
         bookClip = BookCastClip("test_id", 2, 90_000L, 120_000L))
+
+    @Test
+    fun firstCastRetriesAFrozenClockForMusicPodcastAndBook() = runBlocking {
+        for (track in listOf(
+            Track("song", "Song", emptyList(), null, 30_000L),
+            Track("podcast_ep_one", "Episode", emptyList(), null, 30_000L),
+            middleChapter,
+        )) {
+            DelayedRenderer().use { speaker ->
+                speaker.seekSucceeds = true
+                speaker.advanceAfterPlay = 2
+                val started = speaker.playTracks(listOf(track), 5_000L)
+                assertNull(started.error)
+                assertEquals("playing", started.state)
+                assertEquals(5_000L, started.positionMs)
+                assertEquals(listOf("Play", "Pause", "Play"), speaker.actions.filter { it == "Play" || it == "Pause" })
+                assertEquals(1, speaker.currentUrls.size)
+            }
+        }
+    }
+
+    @Test
+    fun failedFirstCastRetainsPositionAndDoesNotPreloadOrAdvance() = runBlocking {
+        DelayedRenderer().use { speaker ->
+            speaker.advanceAfterPlay = 0
+            speaker.seekSucceeds = true
+            val failed = speaker.play("song", "next", positionMs = 9_000L)
+            assertEquals("stopped", failed.state)
+            assertEquals("dlna_music_start_stalled", failed.error)
+            assertEquals(9_000L, failed.positionMs)
+            assertNull(failed.stopReason)
+            assertEquals(2, speaker.actions.count { it == "Play" })
+            assertEquals("Stop", speaker.actions.last())
+            assertTrue(speaker.nextUrls.isEmpty())
+            assertEquals(404, speaker.streamStatus(speaker.currentUrls.single()))
+        }
+    }
 
     @Test
     fun podcastResumeRestartsFrozenSpeakerWithoutReloadingOrLosingBookmark() = runBlocking {
@@ -1044,6 +1088,7 @@ class CastEngineTest {
             speaker.play("podcast_ep_one", "podcast_ep_two")
             speaker.elapsed = "0:00:13"
             speaker.controller.pause(speaker.device)
+            speaker.advanceAfterPlay = 0
             speaker.actions.clear()
             val result = speaker.controller.resume(speaker.device)
             assertEquals("stopped", result.state)
@@ -1085,6 +1130,7 @@ class CastEngineTest {
         DelayedRenderer().use { speaker ->
             speaker.seekSucceeds = true
             speaker.playTracks(listOf(middleChapter), 5_000L)
+            speaker.elapsed = "0:01:35"
             speaker.controller.pause(speaker.device)
             speaker.elapsed = "NOT_IMPLEMENTED"
             speaker.actions.clear()
@@ -1100,7 +1146,9 @@ class CastEngineTest {
         DelayedRenderer().use { speaker ->
             speaker.seekSucceeds = true
             speaker.playTracks(listOf(middleChapter), 5_000L)
+            speaker.elapsed = "0:01:35"
             speaker.controller.pause(speaker.device)
+            speaker.advanceAfterPlay = 0
             speaker.actions.clear()
             val result = speaker.controller.resume(speaker.device)
             assertEquals("stopped", result.state)
@@ -1197,11 +1245,11 @@ class CastEngineTest {
         DelayedRenderer().use { speaker ->
             speaker.seekSucceeds = true
             speaker.ignoredSeeks = 1
-            val started = speaker.play("podcast_ep_one", positionMs = 48_000L)
+            val started = speaker.play("podcast_ep_one", positionMs = 48_000L, durationMs = 60_000L)
             assertNull(started.error)
             assertEquals(listOf("0:00:48", "0:00:48"), speaker.seekTargets.toList())
             assertTrue(speaker.actions.indexOf("Play") in 1 until speaker.actions.lastIndexOf("Seek"))
-            assertTrue("Correct the ignored pre-seek promptly", speaker.clockMs < 800L)
+            assertTrue("Correct the ignored pre-seek promptly", speaker.lastSeekAtMs in 1L until 800L)
         }
     }
 
@@ -1209,9 +1257,9 @@ class CastEngineTest {
     fun podcastCanStartAtTheBookmarkBeforePlay() = runBlocking {
         DelayedRenderer().use { speaker ->
             speaker.seekSucceeds = true
-            val started = speaker.play("podcast_ep_one", positionMs = 48_000L)
+            val started = speaker.play("podcast_ep_one", positionMs = 48_000L, durationMs = 60_000L)
             assertNull(started.error)
-            assertEquals(listOf("SetAVTransportURI", "Seek", "Play", "GetTransportInfo", "GetPositionInfo"), speaker.actions.toList())
+            assertEquals(listOf("SetAVTransportURI", "Seek", "Play", "GetTransportInfo", "GetPositionInfo", "GetPositionInfo", "GetPositionInfo", "GetPositionInfo"), speaker.actions.toList())
             assertEquals("0:00:48", speaker.seekTargets.single())
         }
     }
@@ -1248,6 +1296,7 @@ class CastEngineTest {
             assertNull(controller.pollOnce(device))
             assertEquals(404, renderer.streamStatus(renderer.currentUrls.last()))
             assertEquals(listOf(chapter.id), renderer.staged.toList())
+            renderer.advanceAfterPlay = null
             renderer.playTracks(listOf(music, chapter), positionMs = 178_000L)
             renderer.transportState = "STOPPED"
             renderer.elapsed = "0:00:00"
@@ -1261,7 +1310,7 @@ class CastEngineTest {
         DelayedRenderer().use { renderer ->
             renderer.seekSucceeds = true
             for (stopState in listOf("STOPPED", "NO_MEDIA_PRESENT")) {
-                renderer.elapsed = "0:29:58"
+                renderer.elapsed = "0:29:57"
                 renderer.transportState = "PLAYING"
                 renderer.play("podcast_ep_long", durationMs = 1_800_000L)
                 val nearEnd = checkNotNull(renderer.controller.pollOnce(renderer.device))
@@ -1282,7 +1331,7 @@ class CastEngineTest {
             }
 
             // Without a backward seek, STOPPED from 1798s/1800s still triggers natural end.
-            renderer.elapsed = "0:29:58"
+            renderer.elapsed = "0:29:57"
             renderer.transportState = "PLAYING"
             renderer.play("podcast_ep_long", durationMs = 1_800_000L)
             assertEquals(1_798_000L, renderer.controller.pollOnce(renderer.device)?.positionMs)
@@ -1329,6 +1378,10 @@ class CastEngineTest {
         val staged = CopyOnWriteArrayList<String>()
         @Volatile var delayAction: String? = null
         @Volatile var elapsed = "0:00:02"
+            set(value) {
+                field = value
+                playingSinceMs = null
+            }
         @Volatile var transportState = "STOPPED"
         @Volatile var trackUri = ""
         @Volatile var clockMs = 0L
@@ -1352,6 +1405,7 @@ class CastEngineTest {
         @Volatile var rejectedSeeks = 0
         @Volatile var ignoredSeeks = 0
         val positionReports = ConcurrentLinkedQueue<String>()
+        @Volatile var lastSeekAtMs = 0L
         val seekTargets = CopyOnWriteArrayList<String>()
         @Volatile var volume = "42"
         @Volatile var renderingBarrier: java.util.concurrent.CountDownLatch? = null
@@ -1407,12 +1461,17 @@ class CastEngineTest {
                 "SetNextAVTransportURI" -> nextUrls.add(request.body.readUtf8().substringAfter("<NextURI>").substringBefore("</NextURI>"))
                 "Seek" -> {
                     val target = request.body.readUtf8().substringAfter("<Target>").substringBefore("</Target>")
+                    lastSeekAtMs = clockMs
                     seekTargets.add(target)
                     if (!seekSucceeds || rejectedSeeks > 0) {
                         if (rejectedSeeks > 0) rejectedSeeks--
                         return MockResponse().setResponseCode(500)
                     }
-                    if (ignoredSeeks > 0) ignoredSeeks-- else elapsed = target
+                    if (ignoredSeeks > 0) ignoredSeeks-- else {
+                        val running = playingSinceMs != null
+                        elapsed = target
+                        if (running) playingSinceMs = clockMs
+                    }
                 }
                 "Pause" -> playingSinceMs = null
                 "Play" -> {
@@ -1421,7 +1480,7 @@ class CastEngineTest {
                         return MockResponse().setResponseCode(500)
                     }
                     transportState = "PLAYING"
-                    playingSinceMs = clockMs.takeIf { actions.count { it == "Play" } == advanceAfterPlay }
+                    playingSinceMs = clockMs.takeIf { advanceAfterPlay == null || actions.count { it == "Play" } == advanceAfterPlay }
                 }
             }
             val payload = when (action) {
@@ -1436,7 +1495,7 @@ class CastEngineTest {
                 }
                 "GetPositionInfo" -> {
                     val time = positionReports.poll() ?: playingSinceMs?.let { since ->
-                        formatUpnpDuration(checkNotNull(parseUpnpDuration(elapsed)) + clockMs - since)
+                        parseUpnpDuration(elapsed)?.let { formatUpnpDuration(it + clockMs - since) }
                     } ?: elapsed
                     "<Track>1</Track><RelTime>$time</RelTime><TrackURI>$trackUri</TrackURI>"
                 }
@@ -1464,6 +1523,7 @@ class CastEngineTest {
         val file = File.createTempFile("wildstring-preload", ".mp3")
         try {
             MockWebServer().use { server ->
+                val positionReads = java.util.concurrent.atomic.AtomicInteger()
                 val nextUrl = java.util.concurrent.atomic.AtomicReference("")
                 val currentUrl = java.util.concurrent.atomic.AtomicReference("")
                 server.dispatcher = object : Dispatcher() {
@@ -1480,7 +1540,7 @@ class CastEngineTest {
                                 ""
                             }
                             "GetTransportInfo" -> "<CurrentTransportState>PLAYING</CurrentTransportState>"
-                            "GetPositionInfo" -> "<Track>1</Track><RelTime>0:00:02</RelTime><TrackURI>${currentUrl.get()}</TrackURI>"
+                            "GetPositionInfo" -> "<Track>1</Track><RelTime>0:00:0${positionReads.incrementAndGet().coerceAtMost(2)}</RelTime><TrackURI>${currentUrl.get()}</TrackURI>"
                             else -> ""
                         }
                         return MockResponse().setBody(

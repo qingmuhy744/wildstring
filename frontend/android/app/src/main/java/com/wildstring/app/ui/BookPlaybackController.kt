@@ -740,7 +740,12 @@ internal class BookPlaybackController(
         castAttachedToRemote = false
         endedChapterId = null
         val canSeek = target !is ActiveCastTarget.Bridge || target.device.capabilities.canSeek
-        mutableState.update { it.copy(casting = true, canSeek = canSeek, playing = autoplay, buffering = autoplay, error = null) }
+        // During a direct start the periodic saver must not publish the requested
+        // chapter until the speaker confirms it is playing.
+        mutableState.update {
+            it.copy(casting = true, canSeek = canSeek, playing = autoplay && target !is ActiveCastTarget.LocalDlna,
+                buffering = autoplay, error = null)
+        }
         cast?.playBook(target, track, mutablePositionMs.value, autoplay)
     }
 
@@ -791,6 +796,11 @@ internal class BookPlaybackController(
         val current = state.value
         val chapter = current.activeChapter ?: return
         if (current.syncConflict) return
+        val remote = cast?.state?.value
+        if (remote?.activeTarget is ActiveCastTarget.LocalDlna) {
+            val report = remote.activeState ?: return
+            if (remote.waitingForDirectStart || (report.state == "stopped" && report.error != null)) return
+        }
         val fields = JsonObject().apply {
             addProperty("chapter_index", chapter.index)
             addProperty("chapter_position_ms", mutablePositionMs.value)

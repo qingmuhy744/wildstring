@@ -108,6 +108,7 @@ class DirectDlnaController(
         tracks: List<Track>,
         startIndex: Int,
         positionMs: Long = 0L,
+        pauseAfterStart: Boolean = false,
         sourceFactory: TrackSourceFactory,
     ): CastPlaybackState {
         require(tracks.isNotEmpty()) { "Queue must contain at least one track" }
@@ -115,7 +116,7 @@ class DirectDlnaController(
         val target = positionMs.coerceIn(0L, tracks[index].bookClip?.let { it.clipEndMs - it.clipStartMs } ?: Long.MAX_VALUE)
         val budget = Budget()
         return userCommand(device, replacesPlayback = true) { generation ->
-            loadAndPlay(device, tracks, index, target, sourceFactory, generation, budget = budget)
+            loadAndPlay(device, tracks, index, target, sourceFactory, generation, budget = budget, pauseAfterStart = pauseAfterStart)
         }
     }
 
@@ -261,7 +262,7 @@ class DirectDlnaController(
 
     // A stationary timestamp can pass the seek check even though Play did not restart audio.
     // A single equal sample is normal on speakers reporting only whole seconds.
-    private suspend fun DeviceSession.resumeStalled(url: String, endMs: Long, budget: Budget, generation: Long): Boolean {
+    private suspend fun DeviceSession.clockStalled(url: String, endMs: Long, budget: Budget, generation: Long): Boolean {
         fun position() = runCatching {
             soap.getPositionInfo(url, minOf(500L, budget.remainingMs())).relTimeMs
         }.getOrNull()
@@ -272,38 +273,53 @@ class DirectDlnaController(
             waitMs(750L)
             if (mutex.withLock { supersededGeneration != generation }) return false
             val current = position() ?: return false
-            trace("resume firstMs=$first observedMs=$current")
+            trace("start firstMs=$first observedMs=$current")
             if (current > first) return false
         }
         return true
     }
 
-    private suspend fun DeviceSession.resumeAt(
+    private sealed interface StartResult {
+        data class Started(val seekWarning: String?) : StartResult
+        data class Stopped(val error: String) : StartResult
+    }
+
+    private suspend fun DeviceSession.startVerified(
         url: String,
         metadata: DidlMetadata,
         track: Track,
         target: Long,
         budget: Budget,
         generation: Long,
-        resumeInPlace: Boolean,
-    ): String? {
+        resumeInPlace: Boolean = false,
+        pauseAfterStart: Boolean = false,
+    ): StartResult? {
         suspend fun superseded() = mutex.withLock { supersededGeneration != generation }
         val endMs = track.bookClip?.clipEndMs ?: track.durationMs
         var inPlace = resumeInPlace
         repeat(2) { attempt ->
             val warning = startAt(url, metadata, track, target, budget, generation, resumeInPlace = inPlace)
-            if (warning != null || (track.bookClip == null && !track.isPodcast)) return warning
-            if (superseded() || !resumeStalled(url, endMs, budget, generation) || superseded()) return null
+            if (warning == BOOK_SEEK_FAILED) return StartResult.Stopped(warning)
+            // A paused book is only priming the renderer. Do not wait for it to play aloud.
+            if (superseded()) return null
+            if (pauseAfterStart || warning != null || !clockStalled(url, endMs, budget, generation)) {
+                return StartResult.Started(warning)
+            }
+            if (superseded()) return null
             if (attempt == 0) {
                 // Keep the pre-pause bookmark even when the speaker resets RelTime on Pause.
                 inPlace = runCatching { soap.pause(url, minOf(750L, budget.remainingMs())) }.isSuccess
-                trace("resume stalled pause=$inPlace targetMs=$target")
+                trace("start stalled pause=$inPlace targetMs=$target")
                 if (superseded()) return null
             }
         }
         val stopped = runCatching { soap.stop(url, minOf(750L, budget.remainingMs())) }.isSuccess
-        trace("resume still stalled stopped=$stopped")
-        return if (track.isPodcast) PODCAST_RESUME_STALLED else BOOK_RESUME_STALLED
+        trace("start still stalled stopped=$stopped")
+        return StartResult.Stopped(when {
+            track.isPodcast -> PODCAST_RESUME_STALLED
+            track.bookClip != null -> BOOK_RESUME_STALLED
+            else -> MUSIC_START_STALLED
+        })
     }
 
     suspend fun resume(device: DlnaDevice): CastPlaybackState {
@@ -321,20 +337,11 @@ class DirectDlnaController(
             val canResume = transport != TransportState.NO_MEDIA_PRESENT &&
                 (transport != TransportState.STOPPED || (pausedByController && track.requiresExplicitPlay && target >= 3_000L))
             trace("resume transport=$transport tryPlay=$canResume")
-            val warning = resumeAt(url, lease.metadata, track, target, budget, generation, canResume)
+            val result = startVerified(url, lease.metadata, track, target, budget, generation, canResume)
+                ?: return@userCommand null
             mutex.withLock {
                 if (supersededGeneration != generation) return@withLock null
-                if (warning == BOOK_SEEK_FAILED || warning == BOOK_RESUME_STALLED || warning == PODCAST_RESUME_STALLED) {
-                    return@withLock stopAtBookmark(device, positionMs, warning)
-                }
-                if (warning != null) {
-                    positionMs = 0L
-                    maxPositionMs = 0L
-                }
-                pausedByController = false
-                state = "playing"
-                lastTransport = TransportState.PLAYING
-                toPlaybackState(device, warning)
+                finishStart(device, positionMs, result)
             }
         }
     }
@@ -615,6 +622,7 @@ class DirectDlnaController(
         generation: Long,
         automatic: Boolean = false,
         budget: Budget = Budget(),
+        pauseAfterStart: Boolean = false,
     ): CastPlaybackState? {
         suspend fun superseded() = mutex.withLock { supersededGeneration != generation }
 
@@ -629,13 +637,10 @@ class DirectDlnaController(
             if (superseded()) return null
 
             val filePosition = (track.bookClip?.clipStartMs ?: 0L) + positionMs
-            // A newer cross-device podcast bookmark resumes through play_queue.
-            val reloadPausedEpisode = track.isPodcast && state == "paused" && this.queue.getOrNull(currentIndex)?.id == track.id
-            val warning = if (reloadPausedEpisode) {
-                resumeAt(device.avTransportControlUrl, primaryMeta, track, filePosition, budget, generation, resumeInPlace = false)
-            } else {
-                startAt(device.avTransportControlUrl, primaryMeta, track, filePosition, budget, generation)
-            }
+            val result = startVerified(
+                device.avTransportControlUrl, primaryMeta, track, filePosition, budget, generation,
+                pauseAfterStart = pauseAfterStart,
+            ) ?: return null
             if (superseded()) return null
 
             val rendering = device.renderingControlUrl?.let { url ->
@@ -648,7 +653,7 @@ class DirectDlnaController(
             }
             var preloadedNext: LeasedTrack? = null
             val skipNext = isNextUriUnsupported(device.normalizedId)
-            val nextTrack = if (!track.requiresExplicitPlay && !skipNext) queue.getOrNull(index + 1)?.takeUnless { it.requiresExplicitPlay } else null
+            val nextTrack = if (result is StartResult.Started && !track.requiresExplicitPlay && !skipNext) queue.getOrNull(index + 1)?.takeUnless { it.requiresExplicitPlay } else null
             if (nextTrack != null) {
                 if (superseded()) return null
                 val (nextToken, nextMeta) = stageTrack(nextTrack, device, lanIp, sourceFactory)
@@ -679,16 +684,8 @@ class DirectDlnaController(
                 this.queue = queue
                 currentIndex = index
                 this.preloadedNext = preloadedNext
-                pausedByController = false
-                state = "playing"
-                lastTransport = TransportState.PLAYING
                 durationMs = track.durationMs.takeIf { it > 0L }
-                if (warning == BOOK_SEEK_FAILED || warning == PODCAST_RESUME_STALLED) {
-                    return@withLock stopAtBookmark(device, positionMs, warning)
-                }
-                this.positionMs = if (warning == null) positionMs else 0L
-                maxPositionMs = this.positionMs
-                toPlaybackState(device, warning)
+                finishStart(device, positionMs, result)
             }
         } catch (err: Exception) {
             if (err is CancellationException || !automatic) throw err
@@ -731,13 +728,24 @@ class DirectDlnaController(
         return token to meta
     }
 
-    private fun DeviceSession.stopAtBookmark(device: DlnaDevice, bookmarkMs: Long, error: String): CastPlaybackState {
-        revokeSessionTokens(this)
+    private fun DeviceSession.finishStart(device: DlnaDevice, bookmarkMs: Long, result: StartResult): CastPlaybackState {
         pausedByController = false
-        state = "stopped"
-        lastTransport = TransportState.STOPPED
-        positionMs = bookmarkMs
-        maxPositionMs = bookmarkMs
+        val error = when (result) {
+            is StartResult.Stopped -> {
+                revokeSessionTokens(this)
+                state = "stopped"
+                lastTransport = TransportState.STOPPED
+                positionMs = bookmarkMs
+                result.error
+            }
+            is StartResult.Started -> {
+                state = "playing"
+                lastTransport = TransportState.PLAYING
+                positionMs = if (result.seekWarning == null) bookmarkMs else 0L
+                result.seekWarning
+            }
+        }
+        maxPositionMs = positionMs
         return toPlaybackState(device, error)
     }
 
@@ -760,6 +768,7 @@ class DirectDlnaController(
         const val LOCAL_NODE_ID = "local-dlna"
         private const val END_TOLERANCE_MS = 4_000L
         private const val BACKWARD_SEEK_TOLERANCE_MS = 2_000L
+        const val MUSIC_START_STALLED = "dlna_music_start_stalled"
         const val PODCAST_RESUME_STALLED = "dlna_podcast_resume_stalled"
         const val BOOK_RESUME_STALLED = "dlna_book_resume_stalled"
         const val BOOK_SEEK_FAILED = "dlna_book_seek_failed"

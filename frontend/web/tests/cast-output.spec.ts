@@ -1133,6 +1133,36 @@ async function openCastFixture(page: Page) {
   };
 }
 
+test('把音乐切到音箱不会发布本机暂停接续，切回后主动暂停仍可接续', async ({ page }) => {
+  const { trigger, speaker, local, compact } = await openCastFixture(page);
+  const writes: string[] = [];
+  await page.route('**/api/v1/playback/state', (route) => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON().playback_state);
+    }
+    return route.fulfill({ json: { version: writes.length, handoff_supported: true } });
+  });
+  await page.route('**/api/v1/cast/commands', (route) =>
+    route.fulfill({ json: { ok: true, command_id: 1 } }),
+  );
+  await login(page, { automaticSync: true });
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(() => writes.at(-1)).toBe('playing');
+  await trigger.click();
+  await speaker.click();
+  await expect(speaker).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await audio(page)).paused).toBe(true);
+  await local.click();
+  await expect(local).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  const before = writes.length;
+  await compact.getByRole('button', { name: '播放', exact: true }).click();
+  await expect.poll(() => writes.length).toBeGreaterThan(before);
+  expect(writes).not.toContain('paused');
+  await compact.getByRole('button', { name: '暂停', exact: true }).click();
+  await expect.poll(() => writes.at(-1)).toBe('paused');
+});
+
 for (const [code, reportBeforeAck, warning] of [
   ['dlna_initial_seek_failed', true, '未能跳转到原进度'],
   ['dlna_initial_seek_timeout', false, '跳转到原进度时超时'],

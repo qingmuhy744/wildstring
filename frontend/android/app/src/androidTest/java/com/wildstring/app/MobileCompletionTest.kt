@@ -8,6 +8,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wildstring.app.cast.DirectDlnaDiscovery
 import com.wildstring.app.data.*
 import com.wildstring.app.ui.MusicViewModel
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -19,6 +20,7 @@ import kotlinx.coroutines.*
 import okhttp3.mockwebserver.*
 import okio.Buffer
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -923,6 +925,58 @@ class MobileCompletionTest {
             } finally {
                 compose.runOnIdle { vm.bookPlayback.stopAndClose() }
                 cleanup(vm)
+            }
+        }
+    }
+
+    @Test
+    fun musicCastDoesNotPublishAnArtificialPause() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue("Direct DLNA requires Wi-Fi or Ethernet", DirectDlnaDiscovery.findLanIpv4(context) != null)
+        Fixture().use { fixture ->
+            val vm = connect(fixture)
+            CastUiTest.StallingSpeaker().use { speaker ->
+                try {
+                    val song = gson.fromJson(fixture.track(0), Track::class.java)
+                    val next = gson.fromJson(fixture.track(1), Track::class.java)
+                    compose.runOnIdle {
+                        vm.syncMode("ask")
+                        vm.play(listOf(song, next), index = 0)
+                    }
+                    compose.waitUntil(12_000) {
+                        vm.state.value.playing && gson.fromJson(fixture.snapshot, SharedPlayback::class.java).playbackState == "playing"
+                    }
+                    compose.runOnIdle {
+                        vm.cast.applyLocalDiscovery(listOf(speaker.device))
+                        vm.selectCastDirect(speaker.device)
+                    }
+                    compose.waitUntil(12_000) { !vm.cast.state.value.busy && vm.cast.state.value.activeState?.error == "dlna_music_start_stalled" }
+                    val snapshot = gson.fromJson(fixture.snapshot, SharedPlayback::class.java)
+                    assertFalse("Pausing the local transport to cast must not manufacture a pause offer", snapshot.handoffEligible)
+                    speaker.unfreezeOnPlay.set(speaker.playCount.get() + 1)
+                    compose.runOnIdle { vm.toggle() }
+                    compose.waitUntil(10_000) { !vm.cast.state.value.busy && vm.cast.state.value.activeState?.state == "playing" }
+                    speaker.unfreezeOnPlay.set(speaker.playCount.get() + 1)
+                    speaker.nextTime = "0:00:05"
+                    compose.runOnIdle { vm.next() }
+                    compose.waitUntil(5_000) { speaker.playCount.get() == speaker.unfreezeOnPlay.get() }
+                    compose.onNodeWithTag("mini-player-toggle").assertIsNotEnabled()
+                    compose.waitUntil(10_000) { !vm.cast.state.value.busy && vm.cast.state.value.activeState?.trackId == next.id }
+                    compose.onNodeWithTag("mini-player-toggle").assertIsEnabled()
+                    assertFalse(gson.fromJson(fixture.snapshot, SharedPlayback::class.java).handoffEligible)
+                    compose.runOnIdle { vm.selectCastLocal() }
+                    compose.waitUntil(8_000) { !vm.cast.state.value.isCasting }
+                    val previousVersion = gson.fromJson(fixture.snapshot, SharedPlayback::class.java).version
+                    compose.runOnIdle { vm.toggle() }
+                    compose.waitUntil(10_000) {
+                        vm.state.value.playing && gson.fromJson(fixture.snapshot, SharedPlayback::class.java).version > previousVersion
+                    }
+                    compose.runOnIdle { vm.toggle() }
+                    compose.waitUntil(8_000) { gson.fromJson(fixture.snapshot, SharedPlayback::class.java).handoffEligible }
+                } finally {
+                    compose.runOnIdle { vm.cast.reset(); vm.syncMode("off") }
+                    cleanup(vm)
+                }
             }
         }
     }

@@ -27,6 +27,7 @@ internal class PodcastCastFixture(private val bookPositionMs: Long = 2_000L) : D
     @Volatile var playback = CastPlaybackState(nodeId = node.id, deviceId = speaker.id, targetId = speaker.targetId,
         volume = 38, muted = false, durationMs = 12_000)
     val commands = CopyOnWriteArrayList<CastCommandRequest>()
+    val bookPositions = CopyOnWriteArrayList<Long>()
     val writes = CopyOnWriteArrayList<Pair<String, PodcastProgressUpdate>>()
     val address: String
     @Volatile var denyCompletion = false
@@ -66,7 +67,13 @@ internal class PodcastCastFixture(private val bookPositionMs: Long = 2_000L) : D
                 BookAudioChapter(0, 0, 0L, 6_000L, title = "第一章 · 山路"),
                 BookAudioChapter(1, 0, 6_000L, 12_000L, title = "第二章 · 松林"),
             )))
-            path.endsWith("/books/cast_book/listening-progress") -> json(BookCheckpoint(chapter = 0, position = bookPositionMs, version = 1))
+            path.endsWith("/books/cast_book/listening-progress") -> {
+                if (request.method == "PUT") {
+                    val body = gson.fromJson(request.body.readUtf8(), com.google.gson.JsonObject::class.java)
+                    bookPositions.add(body["chapter_position_ms"].asLong)
+                }
+                json(BookCheckpoint(chapter = 0, position = bookPositionMs, version = 1))
+            }
             path.endsWith("/resume-mode") -> json(PodcastResumeMode("auto"))
             path.endsWith("/podcasts") -> json(listOf(show))
             path.endsWith("/podcasts/${show.id}") -> json(PodcastDetail(show, episodes))

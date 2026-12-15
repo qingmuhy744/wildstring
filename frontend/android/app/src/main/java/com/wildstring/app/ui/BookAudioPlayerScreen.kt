@@ -352,7 +352,7 @@ private fun ColumnScope.BookPlayerControlsPane(
     val waitingForSpeaker = if (bookState.casting) {
         val cast by vm.cast.state.collectAsStateWithLifecycle()
         CastDevicePill(cast, "book-cast-status", onCast)
-        cast.waitingForDirectResume
+        cast.waitingForDirectStart
     } else false
 
     BookSeekSection(vm, bookState)
@@ -391,10 +391,11 @@ private fun ColumnScope.BookPlayerControlsPane(
         FilledIconButton(
             onClick = tactile(vm.bookPlayback::togglePlay),
             enabled = !bookState.loading && !waitingForSpeaker,
+            colors = playbackButtonColors(),
             modifier = Modifier.size(64.dp).testTag("book-audio-play-toggle").semantics { stateDescription = playbackState },
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (bookState.loading || delayed(bookState.buffering || waitingForSpeaker, 300)) {
+                if (bookState.loading || waitingForSpeaker || delayed(bookState.buffering, 300)) {
                     CircularProgressIndicator(
                         Modifier.size(48.dp),
                         color = LocalContentColor.current.copy(alpha = 0.88f),

@@ -100,7 +100,10 @@ class MusicViewModel @Inject constructor(
             if (stop) sleep.cancel()
             stop
         },
-        onPauseLocalPlayback = { pausePlayback() },
+        onPauseLocalPlayback = {
+            sharing.detachLocalOutput()
+            pausePlayback()
+        },
     ).also { castSession.coordinator.value = it }
     internal lateinit var bookPlayback: BookPlaybackController
         private set

@@ -543,3 +543,43 @@ def test_long_form_pause_follows_accepted_bookmark_only(episode_client, monkeypa
     assert not save(9, "pause", "off")
     assert save(10, "pause")
     assert not save(11, "pause", None)
+
+
+def test_unavailable_music_queue_does_not_hide_recent_podcast(
+    settings, episode_client, monkeypatch
+):
+    from test_mobile_experience import BASE, seed, snapshot, tracks
+
+    clock = ["2026-12-15T08:00:00+00:00"]
+    monkeypatch.setattr("wildstring.playback_state.now", lambda: clock[0])
+    client, episode, _ = episode_client
+    seed(settings, 1)
+    client.put(
+        f"{BASE}/podcasts/episodes/{episode}/progress",
+        headers=HEADERS | {"X-Wildstring-Handoff": "show"},
+        json={
+            "session_id": "handoff-podcast-01",
+            "device_id": "phone",
+            "base_version": 0,
+            "sequence": 1,
+            "position_seconds": 210,
+            "duration_seconds": 3600,
+            "event": "pause",
+        },
+    ).raise_for_status()
+    path = BASE + "/playback/state"
+    original = client.get(path).json()["long_form"]
+    clock[0] = "2026-12-15T08:01:00+00:00"
+    items = tracks(client)
+    client.put(
+        path, headers=HEADERS, json=snapshot(items, playback_state="paused")
+    ).raise_for_status()
+    music = client.get(path).json()
+    assert music["handoff_eligible"] and "long_form" not in music
+    with Database(settings.data_dir).connect(write=True) as connection:
+        connection.execute("UPDATE tracks SET status='missing' WHERE id=?", (items[0]["id"],))
+    restored = client.get(path).json()
+    assert not restored["handoff_eligible"] and not restored["track_ids"]
+    assert restored["long_form"] == original
+    clock[0] = "2026-12-15T08:31:00+00:00"
+    assert "long_form" not in client.get(path).json()
