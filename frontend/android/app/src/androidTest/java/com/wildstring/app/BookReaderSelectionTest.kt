@@ -1,18 +1,21 @@
 package com.wildstring.app
 
+import android.content.ClipboardManager
 import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.wildstring.app.ui.MusicViewModel
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -25,42 +28,56 @@ import org.junit.Test
 class BookReaderSelectionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    private val line = "River light crossed the old bridge"
-    private val body = compose.onNode(hasText(line) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection))
+    private val line = "River light crossed the old bridge and fell upon the water."
+    private val saved = LinkedBlockingQueue<JsonObject>()
+    private val body = compose.onNodeWithText(line)
+    private val next = "旧桥的另一边，灯火映在水面上。"
+    private val following = compose.onNodeWithText(next)
     private val toolbar = compose.onNodeWithTag("book-selection-toolbar")
 
-    private fun range() = body.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+    private fun SemanticsNodeInteraction.layout(): TextLayoutResult {
+        val result = mutableListOf<TextLayoutResult>()
+        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+        return result.single()
+    }
 
     private fun selectWord() {
-        body.performTouchInput { longClick(Offset(16f, centerY)) }
+        val start = body.layout().getBoundingBox(2).center
+        body.performTouchInput { longClick(start) }
         compose.waitUntil(5_000) { toolbar.isDisplayed() }
-        assertEquals(TextRange(0, 5), range())
+    }
+
+    private fun copySelection(): String {
+        compose.onNodeWithContentDescription(uiString(R.string.books_copy_selection)).performClick()
+        return compose.runOnIdle {
+            compose.activity.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
+        }
     }
 
     // Handles are in separate Android windows. Send the gesture to the actual
     // handle, including ACTION_OUTSIDE on the adjacent selection toolbar.
-    private fun dragEndHandle() {
-        val result = mutableListOf<TextLayoutResult>()
-        body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
-        val layout = result.single()
+    private fun dragEndHandle(across: Boolean) {
+        val layout = body.layout()
         val bounds = body.fetchSemanticsNode().boundsInWindow
         val density = compose.activity.resources.displayMetrics.density
-        val startX = bounds.left + layout.getBoundingBox(4).right + 8f * density
-        val y = bounds.top + layout.getLineBottom(0) + 10f * density
-        val distance = layout.getBoundingBox(10).right - layout.getBoundingBox(4).right
+        val from = Offset(bounds.left + layout.getBoundingBox(4).right + 8f * density,
+            bounds.top + layout.getLineBottom(0) + 10f * density)
+        val target = if (across) following else body
+        val box = target.layout().getBoundingBox(if (across) 6 else 10)
+        val dest = target.fetchSemanticsNode().boundsInWindow.topLeft + Offset(box.right + 8f * density, box.bottom + 10f * density)
         val down = SystemClock.uptimeMillis()
-        fun pointer(action: Int, x: Float) {
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+        fun pointer(action: Int, point: Offset) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
             InstrumentationRegistry.getInstrumentation().sendPointerSync(event)
             event.recycle()
         }
-        pointer(MotionEvent.ACTION_DOWN, startX)
-        for (step in 1..8) {
+        pointer(MotionEvent.ACTION_DOWN, from)
+        for (step in 1..12) {
             SystemClock.sleep(16)
-            pointer(MotionEvent.ACTION_MOVE, startX + distance * step / 8)
+            pointer(MotionEvent.ACTION_MOVE, from + (dest - from) * (step / 12f))
         }
-        pointer(MotionEvent.ACTION_UP, startX + distance)
-        compose.waitUntil(5_000) { range().max > 5 && toolbar.isDisplayed() }
+        pointer(MotionEvent.ACTION_UP, dest)
+        compose.waitUntil(5_000) { toolbar.isDisplayed() }
     }
 
     @Test fun groupingSelectionBackAndPagerUseTheSameReader() {
@@ -129,17 +146,30 @@ class BookReaderSelectionTest {
                 compose.waitUntil(10_000) { failure.isDisplayed() }
                 compose.onNodeWithText(uiString(R.string.books_empty)).assertDoesNotExist()
                 auditShot("contents-error")
-                compose.onNodeWithText(uiString(R.string.books_retry)).performClick()
+                compose.onNodeWithText(uiString(R.string.books_retry)).performScrollTo().performClick()
                 val volume = compose.onNodeWithText("第一卷")
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("第一卷").fetchSemanticsNodes().isNotEmpty() }
-                volume.performScrollTo().performClick()
+                // On compact screens bring the nested table of contents into the outer viewport first.
+                compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("第一卷"))).performScrollTo()
+                volume.performScrollTo().assertIsDisplayed().performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
                 fun checkInset() {
-                    val heading = compose.onNode(hasText("第一章 旧桥") and SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection))
+                    val heading = compose.onNode(hasText("第一章 旧桥") and hasAnyAncestor(hasTestTag("book-reader-stage")))
                     val top = compose.onNodeWithTag("book-reader-top-bar").getBoundsInRoot().top
                     assertEquals(72f, (heading.getBoundsInRoot().top - top).value, 1f)
                 }
                 checkInset()
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
+                compose.onNodeWithText(uiString(R.string.books_indent_value, 2)).assertIsDisplayed()
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("book-reader-tools").fetchSemanticsNodes().isEmpty() }
+                auditShot("reader-settings")
+                val decreaseIndent = uiString(R.string.books_decrease, uiString(R.string.books_indent))
+                compose.onNodeWithContentDescription(decreaseIndent).performClick()
+                compose.onNodeWithText(uiString(R.string.books_indent_value, 1)).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.books_type_reset)).performScrollTo().performClick()
+                compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+                compose.waitForIdle()
                 val footer = compose.onNodeWithTag("book-reader-chapter-footer")
                 val center = compose.onNodeWithTag("book-reader-chapter-indicator")
                 assertEquals(footer.fetchSemanticsNode().boundsInRoot.center.x, center.fetchSemanticsNode().boundsInRoot.center.x, 1f)
@@ -155,7 +185,7 @@ class BookReaderSelectionTest {
                 auditShot("notes-empty")
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 compose.waitUntil(5_000) { !compose.onNodeWithTag("book-reader-panel").isDisplayed() }
-                compose.onNodeWithText(uiString(R.string.books_prev_chapter)).performClick()
+                compose.onNodeWithText(uiString(R.string.books_prev_chapter)).performScrollTo().performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("Before the river").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(uiString(R.string.books_next_chapter)).performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
@@ -175,21 +205,21 @@ class BookReaderSelectionTest {
                 compose.waitUntil(5_000) { !compose.onNodeWithTag("book-reader-panel").isDisplayed() }
                 compose.onNodeWithTag("book-reader-jump-close").performClick()
                 selectWord()
-                dragEndHandle()
+                assertEquals("River", copySelection())
+                selectWord()
+                dragEndHandle(across = false)
                 auditShot("reader-selection")
-                val extended = range()
-                body.performSemanticsAction(SemanticsActions.SetSelection) { it(5, 6, false) }
-                assertEquals("A space crossed during a drag must not clear the range", extended, range())
-                compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-                toolbar.assertDoesNotExist()
-                assertTrue(range().collapsed)
+                assertTrue(copySelection().startsWith("River light"))
+                selectWord()
+                dragEndHandle(across = true)
+                auditShot("reader-cross-selection")
+                val copied = copySelection()
+                assertTrue(copied, copied.startsWith(line + "\n旧桥"))
                 compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
 
-                val layouts = mutableListOf<TextLayoutResult>()
-                body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-                val lastLetter = layouts.single().getBoundingBox(line.lastIndex).center
+                val lastLetter = body.layout().getBoundingBox(line.lastIndex).center
                 body.performTouchInput { longClick(lastLetter) }
-                compose.waitUntil(5_000) { toolbar.isDisplayed() && range().max == line.length }
+                compose.waitUntil(5_000) { toolbar.isDisplayed() }
                 auditShot("reader-selection-end")
                 compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
                 toolbar.assertDoesNotExist()
@@ -202,14 +232,31 @@ class BookReaderSelectionTest {
                 pager.assertIsDisplayed()
                 checkInset()
                 selectWord()
+                dragEndHandle(across = true)
+                compose.onNodeWithContentDescription(uiString(R.string.books_amber)).performClick()
+                val mark = checkNotNull(saved.poll(5, TimeUnit.SECONDS))
+                assertEquals(2, mark["start_block_index"].asInt)
+                assertEquals(0, mark["start_char_offset"].asInt)
+                assertEquals(3, mark["end_block_index"].asInt)
+                val end = mark["end_char_offset"].asInt
+                assertTrue(end in 2..next.length)
+                assertEquals(line + "\n" + next.take(end), mark["selected_text"].asString)
+                compose.waitUntil(5_000) {
+                    body.layout().layoutInput.text.spanStyles.isNotEmpty() && following.layout().layoutInput.text.spanStyles.isNotEmpty()
+                }
+                toolbar.assertDoesNotExist()
+                auditShot("reader-cross-highlight")
+                selectWord()
                 pager.performTouchInput { swipeLeft() }
-                assertTrue(!range().collapsed)
                 toolbar.assertIsDisplayed()
                 pager.performTouchInput { click(Offset(centerX, bottom - 16f)) }
                 toolbar.assertDoesNotExist()
-                assertTrue(range().collapsed)
                 compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
-                pager.performTouchInput { swipeLeft() }
+                pager.performTouchInput {
+                    // Keep the page swipe distinct from the tap that dismissed selection.
+                    advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
+                    swipeLeft()
+                }
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("After the river").fetchSemanticsNodes().isNotEmpty() }
             } finally {
                 compose.runOnIdle {
@@ -241,6 +288,12 @@ class BookReaderSelectionTest {
                 path.endsWith("/books/river") -> json(book)
                 path.endsWith("/book-libraries") -> json("""{"items":[{"id":"fiction","name":"文集","storage_mode":"copy"}]}""")
                 path.endsWith("/ebook/manifest") && firstContents.getAndSet(false) -> json("{}").setResponseCode(503)
+                path.endsWith("/annotations") && request.method == "POST" -> {
+                    val mark = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                    mark.addProperty("id", "river-annotation")
+                    saved.add(mark)
+                    json(mark.toString())
+                }
                 path.endsWith("/annotations") && firstNotes.getAndSet(false) -> json("{}").setResponseCode(503)
                 path.endsWith("/ebook/manifest") -> json("""{"sha256":"river","content_revision":"r1","last_readable_spine_index":4,"chapters":[
                     {"spine_index":0,"title":"序言","level":0},
@@ -253,7 +306,8 @@ class BookReaderSelectionTest {
                 path.endsWith("/chapters/3") -> json("""{"title":"第一章 旧桥","blocks":[
                     {"block_index":0,"tag":"h1","text":"第一章 旧桥"},
                     {"block_index":1,"tag":"p","text":"渡口的灯刚熄，第一班船沿着旧桥缓缓驶来。"},
-                    {"block_index":2,"tag":"p","text":"$line"}]}""")
+                    {"block_index":2,"tag":"p","text":"$line"},
+                    {"block_index":3,"tag":"p","text":"$next"}]}""")
                 path.endsWith("/chapters/0") -> json("""{"title":"序言","blocks":[{"block_index":0,"tag":"p","text":"Before the river"}]}""")
                 path.endsWith("/chapters/4") -> json("""{"title":"第二卷","blocks":[{"block_index":0,"tag":"p","text":"After the river"}]}""")
                 path.endsWith("/reading-progress") -> json("""{"version":0}""")

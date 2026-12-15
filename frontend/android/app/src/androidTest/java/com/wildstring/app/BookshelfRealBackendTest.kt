@@ -4,7 +4,6 @@ import android.content.ComponentName
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -181,9 +180,9 @@ class BookshelfRealBackendTest {
         }
         compose.onNode(readAction).performClick()
         val chapter = hasText("Chapter 1 — A Window", substring = false) and
-            SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection)
+            hasAnyAncestor(hasTestTag("book-reader-stage"))
         val chapter2 = hasText("Chapter 2 — The Door", substring = false) and
-            SemanticsMatcher.keyIsDefined(SemanticsActions.SetSelection)
+            hasAnyAncestor(hasTestTag("book-reader-stage"))
         compose.waitUntil(15_000) { compose.onAllNodes(chapter).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("bottom-navigation").assertDoesNotExist()
         compose.onNodeWithTag("book-mini-player").assertDoesNotExist()
@@ -202,7 +201,11 @@ class BookshelfRealBackendTest {
         }
         assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
         capture("reader-immersive.png")
-        compose.onNodeWithTag("book-reader-stage").performTouchInput { click(center) }
+        // Two deliberate taps to toggle chrome. A double tap now selects a word.
+        compose.onNodeWithTag("book-reader-stage").performTouchInput {
+            advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
+            click(center)
+        }
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("book-reader-top-bar").fetchSemanticsNodes().isNotEmpty()
         }
@@ -289,7 +292,11 @@ class BookshelfRealBackendTest {
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         compose.onNodeWithText(uiString(R.string.books_pages)).performClick()
         capture("reader-tools.png")
-        compose.onNodeWithText("A+").performClick()
+        compose.onNodeWithText(uiString(R.string.books_typography)).performClick()
+        compose.onNodeWithContentDescription(uiString(R.string.books_increase, uiString(R.string.books_size))).performClick()
+        capture("reader-typography.png")
+        compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+        compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         compose.onNodeWithText(uiString(R.string.books_add_mark)).performClick()
         compose.waitUntil(10_000) {
             val items = runBlocking { vm.repository.api().bookBookmarks(bookId).items }

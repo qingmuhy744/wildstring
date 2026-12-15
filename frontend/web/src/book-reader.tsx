@@ -660,6 +660,30 @@ function ReaderDrawer({
   );
 }
 
+const defaultType = {
+  font: 'serif',
+  size: 18,
+  lineHeight: 1.7,
+  gap: 0.5,
+  indent: 2,
+  width: 42,
+};
+
+function loadReaderType() {
+  const read = (key: keyof Omit<typeof defaultType, 'font'>, min: number, max: number) => {
+    const value = Number(readPreference('reader-' + key) ?? defaultType[key]);
+    return value >= min && value <= max ? value : defaultType[key];
+  };
+  return {
+    font: readPreference('reader-font') === 'sans-serif' ? 'sans-serif' : 'serif',
+    size: read('size', 14, 24),
+    lineHeight: read('lineHeight', 1.2, 2.2),
+    gap: read('gap', 0, 1.5),
+    indent: read('indent', 0, 2),
+    width: read('width', 36, 48),
+  };
+}
+
 export function BookReader({
   book,
   initialSpine = null,
@@ -704,10 +728,14 @@ export function BookReader({
   const [failedSpine, setFailedSpine] = useState<number | null>(null);
   const [chapterAttempt, setChapterAttempt] = useState(0);
   const [mode, setMode] = useState<Mode>('scroll');
-  const [dark, setDark] = useState(false);
-  const [font, setFont] = useState('serif');
-  const [size, setSize] = useState(18);
-  const [lineHeight, setLineHeight] = useState(1.7);
+  const [dark, setDark] = useState(() => readPreference('reader-dark') === '1');
+  const [typography, setTypography] = useState(loadReaderType);
+  const { font, size, lineHeight, gap, indent, width } = typography;
+  function changeType(changes: Partial<typeof defaultType>) {
+    setTypography((current) => ({ ...current, ...changes }));
+    for (const [name, value] of Object.entries(changes))
+      writePreference('reader-' + name, String(value));
+  }
   const [error, setError] = useState('');
   const [marks, setMarks] = useState<Bookmark[]>([]);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -1034,7 +1062,7 @@ export function BookReader({
           : { spine_index: spine, block_index: 0, char_offset: 0 }),
     );
     // restore runs after the reader reflows around the current anchor.
-  }, [loadedSpine, spine, mode, font, size, lineHeight]);
+  }, [loadedSpine, spine, mode, typography]);
 
   useEffect(() => {
     const viewport = scroll.current;
@@ -1836,42 +1864,106 @@ export function BookReader({
               )}
               {panel === 'appearance' && (
                 <div className="book-appearance-panel">
-                  <button type="button" aria-pressed={dark} onClick={() => setDark(!dark)}>
-                    {t('bookshelf.dark')}
-                  </button>
-                  <select
-                    aria-label={t('bookshelf.font')}
-                    value={font}
-                    onChange={(event) => setFont(event.target.value)}
+                  <strong>{t('bookshelf.appearance')}</strong>
+                  <div className="book-type-font">
+                    <select
+                      aria-label={t('bookshelf.font')}
+                      value={font}
+                      onChange={(event) => changeType({ font: event.target.value })}
+                    >
+                      <option value="serif">{t('bookshelf.serif')}</option>
+                      <option value="sans-serif">{t('bookshelf.sans')}</option>
+                    </select>
+                    <button
+                      type="button"
+                      aria-pressed={dark}
+                      onClick={() => {
+                        writePreference('reader-dark', dark ? '0' : '1');
+                        setDark(!dark);
+                      }}
+                    >
+                      {t('bookshelf.dark')}
+                    </button>
+                  </div>
+                  {(
+                    [
+                      ['size', t('bookshelf.fontSize'), 14, 24, 1, size + ' px'],
+                      [
+                        'lineHeight',
+                        t('bookshelf.lineHeight'),
+                        1.2,
+                        2.2,
+                        0.1,
+                        lineHeight.toFixed(1) + '×',
+                      ],
+                      [
+                        'gap',
+                        t('bookshelf.paragraphGap'),
+                        0,
+                        1.5,
+                        0.1,
+                        t('bookshelf.gapValue', { value: gap.toFixed(1) }),
+                      ],
+                    ] as const
+                  ).map(([key, label, min, max, step, value]) => (
+                    <label className="bookshelf-range" key={key}>
+                      <span>{label}</span>
+                      <input
+                        type="range"
+                        aria-label={label}
+                        aria-valuetext={value}
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={typography[key]}
+                        onChange={(event) => changeType({ [key]: Number(event.target.value) })}
+                      />
+                      <output className="tnum">{value}</output>
+                    </label>
+                  ))}
+                  {(
+                    [
+                      [
+                        'indent',
+                        t('bookshelf.firstIndent'),
+                        [0, 1, 2],
+                        [
+                          t('bookshelf.noIndent'),
+                          t('bookshelf.oneIndent'),
+                          t('bookshelf.twoIndent'),
+                        ],
+                      ],
+                      [
+                        'width',
+                        t('bookshelf.lineWidth'),
+                        [36, 42, 48],
+                        [t('bookshelf.narrow'), t('bookshelf.regular'), t('bookshelf.wide')],
+                      ],
+                    ] as const
+                  ).map(([key, label, values, names]) => (
+                    <div className="book-type-options" key={key}>
+                      <span>{label}</span>
+                      <div role="group" aria-label={label} className="book-segmented">
+                        {values.map((value, i) => (
+                          <button
+                            type="button"
+                            key={value}
+                            aria-pressed={typography[key] === value}
+                            onClick={() => changeType({ [key]: value })}
+                          >
+                            {names[i]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="book-type-reset"
+                    onClick={() => changeType(defaultType)}
                   >
-                    <option value="serif">{t('bookshelf.serif')}</option>
-                    <option value="sans-serif">{t('bookshelf.sans')}</option>
-                  </select>
-                  <label className="bookshelf-range">
-                    <span>{t('bookshelf.fontSize')}</span>
-                    <input
-                      aria-label={t('bookshelf.fontSize')}
-                      type="range"
-                      value={size}
-                      min={14}
-                      max={24}
-                      onChange={(event) => setSize(Number(event.target.value))}
-                    />
-                    <output className="tnum">{size}px</output>
-                  </label>
-                  <label className="bookshelf-range">
-                    <span>{t('bookshelf.lineHeight')}</span>
-                    <input
-                      aria-label={t('bookshelf.lineHeight')}
-                      type="range"
-                      value={lineHeight}
-                      min={1.2}
-                      max={2.2}
-                      step={0.1}
-                      onChange={(event) => setLineHeight(Number(event.target.value))}
-                    />
-                    <output className="tnum">{lineHeight.toFixed(1)}</output>
-                  </label>
+                    {t('bookshelf.resetTypography')}
+                  </button>
                 </div>
               )}
             </ReaderDrawer>
@@ -1986,6 +2078,7 @@ export function BookReader({
         )}
         <div
           ref={scroll}
+          style={{ '--book-width': width + 'rem' } as CSSProperties}
           className={`book-reader-viewport book-reader-${mode}`}
           onScroll={() => {
             setActiveMark(null);
@@ -2024,7 +2117,15 @@ export function BookReader({
           ) : (
             <article
               className="book-reader-document"
-              style={{ fontFamily: font, fontSize: size, lineHeight }}
+              style={
+                {
+                  fontFamily: font === 'serif' ? 'var(--font-display)' : 'var(--font-sans)',
+                  fontSize: size,
+                  lineHeight,
+                  '--book-gap': gap + 'em',
+                  '--book-indent': indent + 'em',
+                } as CSSProperties
+              }
             >
               {blocks.map((block) => {
                 if (block.image_key) {
@@ -2067,7 +2168,13 @@ export function BookReader({
                   );
                 }
                 return (
-                  <p key={block.block_index} data-block={block.block_index}>
+                  <p
+                    key={block.block_index}
+                    data-block={block.block_index}
+                    className={
+                      block.tag === 'p' && !/^\s/.test(block.text) ? 'book-paragraph' : undefined
+                    }
+                  >
                     {children}
                   </p>
                 );
