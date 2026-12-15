@@ -308,7 +308,11 @@ test('没有音乐库授权的听众可以关注节目，取关保留个人进�
     data: { version: latestPolicy.version, allow_user_subscriptions: false },
   });
   await page.reload();
-  await expect(page.getByRole('button', { name: '取消关注', exact: true })).toBeVisible();
+  const showActions = page.getByRole('button', { name: '午后广播测试的节目操作', exact: true });
+  await showActions.click();
+  const unfollow = page.getByRole('menuitem', { name: '取消关注', exact: true });
+  await expect(unfollow).toBeVisible();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '我的关注', exact: true }).click();
   await expect(page.locator('.podcast-card')).toHaveCount(1);
   await expect(page.getByRole('button', { name: '+ 添加节目', exact: true })).toHaveCount(0);
@@ -338,7 +342,8 @@ test('没有音乐库授权的听众可以关注节目，取关保留个人进�
       })
     ).status(),
   ).toBe(200);
-  await page.getByRole('button', { name: '取消关注', exact: true }).click();
+  await showActions.click();
+  await unfollow.click();
   await expect(page.getByText('还没有关注的节目', { exact: true })).toBeVisible();
   const after = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
   expect(after.episodes.find((item: { id: string }) => item.id === id).position_seconds).toBe(3);

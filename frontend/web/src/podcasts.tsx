@@ -1935,7 +1935,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                     <p className="podcast-card-author">
                       {p.author || t('podcasts.unknownCreator')}
                     </p>
-                    {p.publisher && (
+                    {!publisherView && p.publisher && (
                       <button
                         type="button"
                         className="podcast-publisher-link"
