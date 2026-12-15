@@ -215,6 +215,8 @@ data class CastUiState(
     internal val podcastSessionId: String? = null,
     val remoteTrack: Track? = null,
     internal val recoveryState: CastPlaybackState? = null,
+    // A failed initial seek can produce valid 1s, 2s, ... reports from the start of the file.
+    internal val unreachedPodcastBookmarkMs: Long? = null,
     internal val queueCleared: Boolean = false,
     internal val clearedPlayback: CastPlaybackState? = null,
     internal val explicitSeekMs: Long? = null,
@@ -338,14 +340,19 @@ private fun CastUiState.withActivePlayback(
         trackChanged -> true
         else -> lastTransitionAutomatic
     }
+    val bookmark = unreachedPodcastBookmarkMs?.takeIf {
+        playback?.trackId == null || (playback.trackId == recoveryState?.trackId &&
+            playback.positionMs < it && playback.stopReason != "ended")
+    }
     return copy(
+        unreachedPodcastBookmarkMs = bookmark,
         activeState = playback,
         activeQueue = activeQueue?.reported(playback),
         remoteTrack = remoteTrack?.takeIf { it.id == playback?.trackId },
         // A stopped renderer may reset RelTime to zero. Keep the episode bookmark for handoff
         // unless the user explicitly sought to zero.
         recoveryState = when {
-            playback?.trackId == null -> recoveryState
+            playback?.trackId == null || bookmark != null -> recoveryState
             !explicitZero && playback.state == "stopped" && playback.positionMs == 0L &&
                 playback.trackId == recoveryState?.trackId && podcastEpisodeId(playback.trackId) != null -> recoveryState
             else -> playback
@@ -534,6 +541,7 @@ class CastCoordinator(
         matchedStopped: CastPlaybackState?,
         playback: CastPlaybackState?,
     ) {
+        if (mutable.value.unreachedPodcastBookmarkMs != null) return
         if (matchedStopped != null) {
             val episodeId = podcastEpisodeId(matchedStopped.trackId) ?: podcastEpisodeId(pending.trackId)
             val sessionId = pending.sessionId
@@ -834,7 +842,7 @@ class CastCoordinator(
                 }
                 it.copy(
                     activeTarget = target, activeState = reported, activeQueue = null, remoteTrack = null,
-                    podcastSessionId = null,
+                    podcastSessionId = null, unreachedPodcastBookmarkMs = null,
                     recoveryState = reported?.takeIf { state -> state.trackId != null },
                     queueCleared = false, clearedPlayback = null,
                     explicitSeekMs = null, confirmedZeroTrackId = null, explicitStop = false, stopPending = false,
@@ -881,7 +889,7 @@ class CastCoordinator(
             activeBusyToken = 0L
             mutable.update {
                 it.copy(
-                    activeTarget = null, activeState = null, activeQueue = null, podcastSessionId = null,
+                    activeTarget = null, activeState = null, activeQueue = null, podcastSessionId = null, unreachedPodcastBookmarkMs = null,
                     recoveryState = null, remoteTrack = null,
                     queueCleared = false, clearedPlayback = null,
                     explicitSeekMs = null, confirmedZeroTrackId = null, explicitStop = false, stopPending = false,
@@ -953,7 +961,7 @@ class CastCoordinator(
             current.copy(
                 activeQueue = null,
                 remoteTrack = null,
-                podcastSessionId = null,
+                podcastSessionId = null, unreachedPodcastBookmarkMs = null,
                 activeState = stopped,
                 recoveryState = null,
                 queueCleared = true,
@@ -1381,6 +1389,7 @@ class CastCoordinator(
             muted = lastState?.muted,
             error = warningCode.takeIf { seekFailed },
         )
+        val bookmark = initialPosition.takeIf { track.isPodcast && seekFailed && it > committed.positionMs }
         latestTargetStates[target.targetKey] = TargetStateRecord(
             ++stateRevision, committed, awaitingConfirmation = reported == null && track.bookClip == null, before = before,
         )
@@ -1395,7 +1404,9 @@ class CastCoordinator(
                 activeQueue = fullSent,
                 podcastSessionId = sessionId,
                 states = if ((seekFailed || track.bookClip != null) && reported == null) current.states + (target.targetKey to committed) else current.states,
-                recoveryState = committed, queueCleared = false, clearedPlayback = null,
+                recoveryState = if (bookmark != null) committed.copy(positionMs = bookmark) else committed,
+                unreachedPodcastBookmarkMs = bookmark,
+                queueCleared = false, clearedPlayback = null,
                 explicitSeekMs = null,
                 confirmedZeroTrackId = null,
                 explicitStop = false,
@@ -1432,17 +1443,20 @@ class CastCoordinator(
             if (current != null) applyBridgeDeviceState(current.copy(
                 state = "playing", error = warningCode, positionMs = if (warningCode == null) current.positionMs else 0L,
             ))
-        } else if (warningCode != null && target is ActiveCastTarget.Bridge) {
-            optimisticUpdateState(target) { it.copy(state = "playing", error = warningCode) }
         }
         if (localDlnaState != null && mutable.value.states[target.targetKey] !== localDlnaState) {
             applyLocalDlnaState(localDlnaState)
         }
         if (episodeId != null) {
             finishBusy(busyToken) {
+                val bookmark = prepared?.positionMs?.takeIf { position ->
+                    warningCode != null && position > (it.activeState?.positionMs ?: 0L)
+                }
                 it.copy(
                     activeQueue = resumeQueue,
                     podcastSessionId = sessionId ?: it.podcastSessionId,
+                    unreachedPodcastBookmarkMs = bookmark,
+                    recoveryState = if (bookmark == null) it.recoveryState else it.recoveryState?.copy(positionMs = bookmark),
                     explicitSeekMs = null,
                     explicitStop = false,
                     stopPending = false,
@@ -1681,7 +1695,8 @@ class CastCoordinator(
                             ?: current.remoteTrack?.takeIf { it.isPodcast && it.id == paused.trackId }?.let { CastQueue(listOf(it), 0) }
                         val id = podcastEpisodeId(paused.trackId)
                         var prepared: PreparedPodcastSession? = null
-                        val pausedKnown = paused.positionMs > 0L ||
+                        val resumeMs = current.unreachedPodcastBookmarkMs ?: paused.positionMs
+                        val pausedKnown = resumeMs > 0L ||
                             current.explicitSeekMs == 0L ||
                             current.confirmedZeroTrackId == paused.trackId ||
                             pausedSeekMs == 0L
@@ -1690,7 +1705,7 @@ class CastCoordinator(
                                 if (dispatchOwned()) reconcileUnreconciledPlayback(target, dispatchOwned)
                                 return@withLock
                             }
-                            when (val prep = prepareDeferred(track, paused.positionMs, PodcastStart.RESUME, pausedSeekMs, fallbackKnown = pausedKnown, stillValid = stillValid)) {
+                            when (val prep = prepareDeferred(track, resumeMs, PodcastStart.RESUME, pausedSeekMs, fallbackKnown = pausedKnown, stillValid = stillValid)) {
                                 CoordinatorPrepareResult.Aborted, CoordinatorPrepareResult.Reevaluate -> {
                                     if (dispatchOwned()) reconcileUnreconciledPlayback(target, dispatchOwned)
                                     return@withLock
@@ -2085,7 +2100,7 @@ class CastCoordinator(
                                 activeState = updatedState,
                                 recoveryState = updatedState,
                                 states = cur.states + (target.targetKey to updatedState),
-                                explicitSeekMs = clamped,
+                                explicitSeekMs = clamped, unreachedPodcastBookmarkMs = null,
                                 confirmedZeroTrackId = if (clamped == 0L) latestState.trackId else null,
                                 explicitStop = false,
                                 stopPending = false,
@@ -2109,7 +2124,7 @@ class CastCoordinator(
                                 recoveryState = if (confirmedTrackId != null && cur.recoveryState?.trackId == confirmedTrackId) {
                                     cur.recoveryState.copy(positionMs = clamped)
                                 } else cur.recoveryState,
-                                explicitSeekMs = clamped,
+                                explicitSeekMs = clamped, unreachedPodcastBookmarkMs = null,
                                 confirmedZeroTrackId = if (clamped == 0L && confirmedTrackId != null) confirmedTrackId else null,
                                 explicitStop = false,
                                 stopPending = false,
@@ -2573,7 +2588,10 @@ class CastCoordinator(
                     if (stillValid()) {
                         val message = AppLanguage.string(INITIAL_SEEK_WARNINGS.getValue(seekWarning))
                         if (req.action == "resume") mutable.value.activeTarget?.let { target ->
-                            optimisticUpdateState(target) { it.copy(state = "playing", error = seekWarning) }
+                            optimisticUpdateState(target) {
+                                val lostPosition = it.state == "paused" && podcastEpisodeId(it.trackId) != null
+                                it.copy(state = "playing", positionMs = if (lostPosition) 0L else it.positionMs, error = seekWarning)
+                            }
                         }
                         mutable.update { it.copy(error = message, errorCode = seekWarning) }
                     }

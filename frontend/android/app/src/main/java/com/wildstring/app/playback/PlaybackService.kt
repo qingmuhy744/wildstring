@@ -118,7 +118,8 @@ internal fun Flow<CastUiState>.castPodcastCheckpoints() = flow<CastPodcastCheckp
             when {
                 ended && position > 0L -> CastPodcastCheckpoint(id, position, duration, "ended", cast.podcastSessionId, force = true)
                 report.state == "stopped" || report.state == "error" -> null
-                // A seek warning or a renderer's initial 0:00 is not a user rewind.
+                cast.unreachedPodcastBookmarkMs != null -> null
+                // A renderer's initial 0:00 is not a user rewind.
                 position == 0L && !confirmedZero -> return@collect
                 else -> CastPodcastCheckpoint(
                     id,

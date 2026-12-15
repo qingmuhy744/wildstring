@@ -19,6 +19,7 @@ const READY_WINDOWS: [Duration; 2] = [Duration::from_millis(2_500), Duration::fr
 const SETTLE_INTERVAL: Duration = Duration::from_millis(150);
 const VERIFY_FROM_MS: u64 = 3_000;
 const RESET_POSITION_MS: u64 = 2_000;
+const PODCAST_SEEK_TOLERANCE_MS: u64 = 2_000;
 const DISCOVERY_MISS_LIMIT: u8 = 3;
 const END_TOLERANCE_MS: u64 = 4_000;
 const BACKWARD_SEEK_TOLERANCE_MS: u64 = 2_000;
@@ -666,7 +667,7 @@ impl DlnaPlaybackController {
         resumed: bool,
     ) -> Result<NodeMessage, String> {
         let url = &device.av_transport_control_url;
-        let (token, generation, file_ms) = {
+        let (token, generation, file_ms, podcast) = {
             let guard = self.sessions.lock().await;
             let sess = guard.get(device_id).ok_or("dlna_command_superseded")?;
             let file_ms = sess.file_position_ms(position_ms);
@@ -674,17 +675,21 @@ impl DlnaPlaybackController {
                 return Ok(sess.state_message(device_id, None));
             }
             let (token, generation) = sess.transport_marker();
-            (token.map(str::to_owned), generation, file_ms)
+            let podcast = sess
+                .queue
+                .get(sess.current_index)
+                .is_some_and(QueueTrack::is_podcast);
+            (token.map(str::to_owned), generation, file_ms, podcast)
         };
         let marker = (token.as_deref(), generation);
-        let reset = || async {
+        let observed_position = || async {
             timeout(POSITION_TIMEOUT, self.dlna.get_position_info(url))
                 .await
                 .ok()
                 .and_then(Result::ok)
                 .and_then(|pos| pos.rel_time_ms)
-                .is_some_and(|pos| pos <= RESET_POSITION_MS)
         };
+        let probes = if podcast { 4 } else { 1 };
         // Bare Play is sufficient unless we actually observe a restart near zero.
         let mut needs_seek = !resumed;
         let seek = async {
@@ -693,7 +698,11 @@ impl DlnaPlaybackController {
                 self.wait_for_playing(device, device_id, marker, ready_until)
                     .await?;
                 if !needs_seek {
-                    if Instant::now() >= deadline || !reset().await {
+                    if Instant::now() >= deadline
+                        || observed_position()
+                            .await
+                            .is_none_or(|pos| pos > RESET_POSITION_MS)
+                    {
                         return Ok(());
                     }
                     needs_seek = true;
@@ -709,9 +718,27 @@ impl DlnaPlaybackController {
                         if file_ms < VERIFY_FROM_MS {
                             return Ok(());
                         }
-                        tokio::time::sleep(SETTLE_INTERVAL).await;
-                        if !reset().await {
-                            return Ok(());
+                        // Podcast streams can advance from zero while a successful Seek is still pending.
+                        for probe in 1..=probes {
+                            tokio::time::sleep(SETTLE_INTERVAL * probe).await;
+                            if !self.transport_is_current(device_id, marker).await {
+                                return Err("dlna_command_superseded");
+                            }
+                            let position = observed_position().await;
+                            if podcast && Instant::now() >= deadline {
+                                return Err("dlna_initial_seek_timeout");
+                            }
+                            let Some(pos) = position else {
+                                if probe == 1 {
+                                    return Ok(()); // No position feedback. Trust the Seek response.
+                                }
+                                continue;
+                            };
+                            if pos > RESET_POSITION_MS
+                                && (!podcast || pos.abs_diff(file_ms) <= PODCAST_SEEK_TOLERANCE_MS)
+                            {
+                                return Ok(());
+                            }
                         }
                     }
                     Err(err) => {
