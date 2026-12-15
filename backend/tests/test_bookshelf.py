@@ -4003,7 +4003,8 @@ def test_chapter_progress_is_personal_sparse_and_versioned(
         write(0, duration, 1).raise_for_status()
         write(2, 2500, 2).raise_for_status()
         write(1, 1000, 1).raise_for_status()
-        assert write(1, 1000, 1, "other").status_code == 409
+        conflict = write(1, 1000, 1, "other")
+        assert conflict.status_code == 409
         rows = client.get(history).json()["listening"]
         assert set(rows) == {"0", "2"} and rows["0"]["completed"]
         assert rows["2"]["position_ms"] == 2500 and not rows["2"]["completed"]
