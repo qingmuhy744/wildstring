@@ -3,7 +3,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { captureExperience, login, manageTab, section, test } from './helpers';
+import { captureExperience, captureThemes, login, manageTab, section, test } from './helpers';
 
 const bookClientHeaders = { 'X-Wildstring-Client': 'web' };
 
@@ -266,8 +266,8 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
   const select = page.getByRole('combobox', { name: '合并版本' });
   await expect(select.getByRole('option')).toHaveText([
     /选择/,
-    /旧桥.*林川.*小雪.*有声书.*60:00.*余声/,
-    /旧桥.*林川.*小雪.*有声书.*60:00.*陆遥/,
+    /旧桥.*林川.*小雪.*有声书.*1:00:00.*余声/,
+    /旧桥.*林川.*小雪.*有声书.*1:00:00.*陆遥/,
   ]);
   await select.selectOption('voice-2');
   await select.evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -1999,6 +1999,100 @@ test('书架导入治理：配置、待确认文件和单书快捷处置', async
     await expect(detail.locator('.book-intake-detail')).toHaveCount(0);
     expect((await page.request.get(`${base}/skipped-files`, { headers })).status()).toBe(403);
     expect(await readFile(join(first, long), 'utf8')).toBe(note);
+  } finally {
+    await rm(source, { recursive: true, force: true });
+  }
+});
+
+test('听书换文件失败后阅读器和迷你条可从目标章位置重试', async ({ page }, info) => {
+  await login(page);
+  const title = '听书重试 ' + Date.now();
+  const source = await mkdtemp(join(tmpdir(), 'wildstring-audio-retry-'));
+  try {
+    const sample = new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url);
+    await copyFile(sample, join(source, '01.mp3'));
+    await copyFile(sample, join(source, '02.mp3'));
+    const headers = bookClientHeaders;
+    const library = await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: title, source_roots: [source] },
+    });
+    const { id: libraryId } = await library.json();
+    expect(
+      (await page.request.post('/api/v1/book-libraries/' + libraryId + '/scan', { headers })).ok(),
+    ).toBe(true);
+    const {
+      items: [{ id }],
+    } = await (await page.request.get('/api/v1/books?library_id=' + libraryId)).json();
+    const prefix = '/api/v1/books/' + id;
+    expect(
+      (
+        await page.request.post(prefix + '/ebook', {
+          headers,
+          multipart: {
+            file: {
+              name: title + '.txt',
+              mimeType: 'text/plain',
+              buffer: Buffer.from('第一章\n正文。'),
+            },
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto('/books/' + id + '/read');
+    const reader = page.locator('.book-audio');
+    const bar = page.locator('.book-player-bar');
+    await page.getByRole('button', { name: '收听', exact: true }).click();
+    await expect(reader.locator('.book-play-pill')).toHaveAttribute('aria-busy', 'false');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(
+      '**' + prefix + '/audiobook/files/1/stream',
+      async (route) => {
+        await gate;
+        await route.fulfill({ status: 503 });
+      },
+      { times: 1 },
+    );
+    await reader.getByRole('button', { name: '章节', exact: true }).click();
+    await page.locator('.book-chapter-drawer[open] .book-detail-chapter-play').nth(1).click();
+    try {
+      await expect(reader.locator('.book-play-pill')).toHaveAttribute('aria-busy', 'true');
+      await expect(bar.locator('.play-button')).toHaveAttribute('aria-busy', 'true');
+      await reader.getByRole('slider').fill('4000');
+    } finally {
+      release();
+    }
+    await expect(reader.getByRole('alert')).toContainText('本章音频加载失败');
+    await reader.screenshot({
+      path: info.outputPath('reader-audio-retry-light.png'),
+      animations: 'disabled',
+    });
+    await page.getByRole('button', { name: '排版', exact: true }).click();
+    await page.getByRole('button', { name: '深色纸张', exact: true }).click();
+    await page.getByRole('group', { name: '排版' }).getByRole('button', { name: '关闭' }).click();
+    await reader.screenshot({
+      path: info.outputPath('reader-audio-retry-dark.png'),
+      animations: 'disabled',
+    });
+    await page.getByRole('button', { name: '返回书籍' }).click();
+    await expect(bar.getByRole('alert')).toContainText('本章音频加载失败');
+    await captureThemes(page, bar, info, 'bar-audio-retry', { viewport: true });
+    await bar.getByRole('button', { name: '重试', exact: true }).click();
+    const audio = page.locator('audio[src*="/audiobook/files/1/stream"]');
+    await expect
+      .poll(() => audio.evaluate((a: HTMLAudioElement) => !a.paused && a.currentTime >= 4))
+      .toBe(true);
+    await expect(bar.getByRole('alert')).toHaveCount(0);
+    await expect(bar.locator('.play-button')).toHaveAttribute('aria-busy', 'false');
+    await bar.getByRole('slider', { name: '音量', exact: true }).fill('0.39');
+    await bar.getByRole('button', { name: '静音', exact: true }).click();
+    await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.volume)).toBe(0);
+    await bar.getByRole('button', { name: '取消静音' }).click();
+    await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.volume)).toBeCloseTo(0.39);
+    await captureThemes(page, bar, info, 'book-volume');
   } finally {
     await rm(source, { recursive: true, force: true });
   }

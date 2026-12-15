@@ -1,4 +1,11 @@
-import { captureThemes, section, manageTab, simulateClipboardFallback, test } from './helpers';
+import {
+  captureThemes,
+  expectInstantFormFocus,
+  section,
+  manageTab,
+  simulateClipboardFallback,
+  test,
+} from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login } from './helpers';
 const now = '2026-10-17T09:00:00Z';
@@ -1039,7 +1046,7 @@ test('巡检模型超限展示原因和失败阶段，历史 completed 不误示
   });
 });
 
-test('AI 巡检混合结果与草案入口可显示，旧计划编辑保留范围与版本', async ({ page }) => {
+test('AI 巡检混合结果与草案入口可显示，旧计划编辑保留范围与版本', async ({ page }, info) => {
   await fixture(page);
   let changed: any = null;
   let schedule: any = {
@@ -1083,7 +1090,14 @@ test('AI 巡检混合结果与草案入口可显示，旧计划编辑保留范�
   );
   await expect(page.getByRole('button', { name: '查看草案与应用结果', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '定时检查', exact: true }).click();
-  await page.getByRole('button', { name: '编辑计划', exact: true }).click();
+  const form = page.locator('#inspection-form');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expectInstantFormFocus(
+    page.getByRole('button', { name: '编辑计划', exact: true }),
+    form,
+    page.getByLabel('计划名称', { exact: true }),
+  );
+  await captureThemes(page, form, info, 'schedule-edit', { viewport: true });
   await page.getByLabel('计划名称', { exact: true }).fill('已调整的范围巡检');
   await page.getByRole('button', { name: '保存计划修改', exact: true }).click();
   await expect.poll(() => changed?.name).toBe('已调整的范围巡检');

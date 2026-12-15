@@ -54,6 +54,7 @@ export function Assistant({
     [connection, setConnection] = useState('local'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
+    [readError, setReadError] = useState(''),
     [notice, setNotice] = useState('');
   const [historyAction, setHistoryAction] = useState<{
     kind: 'rename' | 'delete';
@@ -67,50 +68,44 @@ export function Assistant({
     sequence = useRef(0),
     cursor = useRef<{ run: string; seq: number } | null>(null),
     messages = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  function loadConversation() {
     request.current?.abort();
-    stickToBottom.current = true;
-    setConversation((current) => (current?.id === selected ? current : null));
-    setError('');
     if (!selected) return;
     const controller = new AbortController();
     request.current = controller;
     void api<Conversation>(`/agent/conversations/${selected}`, { signal: controller.signal })
       .then((value) => {
-        if (!controller.signal.aborted) {
-          setConversation((current) => (current?.id === value.id ? current : value));
-          setConnection(value.connection_id || 'local');
-        }
+        if (controller.signal.aborted) return;
+        if (conversation?.id !== selected) setConnection(value.connection_id || 'local');
+        setConversation(value);
+        setReadError('');
       })
       .catch((reason) => {
-        if (!controller.signal.aborted) setError(errorText(reason));
+        if (!controller.signal.aborted) setReadError(errorText(reason));
       });
-    return () => controller.abort();
+  }
+  useEffect(() => {
+    stickToBottom.current = true;
+    setConversation((current) => (current?.id === selected ? current : null));
+    setError('');
+    setReadError('');
+    if (conversation?.id !== selected) loadConversation();
+    return () => request.current?.abort();
   }, [selected]);
   useEffect(() => {
-    let cancelled = false;
     const sync = () => {
-      if (!document.hidden && selected && !busy)
-        void api<Conversation>(`/agent/conversations/${selected}`)
-          .then((value) => {
-            if (!cancelled) setConversation(value);
-          })
-          .catch((reason) => {
-            if (!cancelled) setError(errorText(reason));
-          });
+      if (!document.hidden && selected && !busy) loadConversation();
     };
     document.addEventListener('visibilitychange', sync);
     window.addEventListener('online', sync);
     return () => {
-      cancelled = true;
       document.removeEventListener('visibilitychange', sync);
       window.removeEventListener('online', sync);
     };
-  }, [selected, busy]);
+  }, [selected, busy, conversation?.id]);
   useEffect(
     () => () => {
       ++sequence.current;
-      request.current?.abort();
       mutation.current?.abort();
     },
     [],
@@ -261,6 +256,7 @@ export function Assistant({
       return;
     const text = prefix + content.trim(),
       epoch = ++sequence.current;
+    request.current?.abort();
     setBusy(true);
     if (!retry) stickToBottom.current = true;
     setError('');
@@ -414,7 +410,7 @@ export function Assistant({
       ? conversation?.runs?.find((run) => !matchedRuns.has(run.id))
       : undefined;
   const loadingChat =
-    (!!selected && !conversation && !error) || (sessions.loading && !sessions.value);
+    (!!selected && !conversation && !readError) || (sessions.loading && !sessions.value);
 
   const hasHistory = !!sessions.value?.items.length;
   const showHistory = hasHistory && historyOpen;
@@ -440,15 +436,12 @@ export function Assistant({
           busy={sessions.loading || busy}
           onClick={() => {
             void sessions.reload();
-            if (selected)
-              void api<Conversation>(`/agent/conversations/${selected}`)
-                .then(setConversation)
-                .catch((reason) => setError(errorText(reason)));
+            loadConversation();
           }}
         />
       </WorkspaceHeader>
       <WorkspaceNotice
-        error={error || sessions.error || connections.error}
+        error={error || readError || sessions.error || connections.error}
         notice={running ? '' : notice}
         unavailable={sessions.unsupported}
       />
@@ -491,6 +484,8 @@ export function Assistant({
                       disabled={busy}
                       onClick={() => {
                         setContext(undefined);
+                        if (selected !== session.id)
+                          setConnection(session.connection_id || 'local');
                         setSelected(session.id);
                       }}
                     >
@@ -521,7 +516,7 @@ export function Assistant({
                   value={connection}
                   onChange={setConnection}
                   label={t('assistant.connection')}
-                  disabled={busy || connections.loading}
+                  disabled={busy || connections.loading || (!!selected && !conversation)}
                   onManage={onConnections}
                 />
               </div>

@@ -1,5 +1,5 @@
 import type { CastController } from './cast';
-import { restrictedRange } from './cast-output';
+import { restrictedRange, VolumeRange } from './cast-output';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
@@ -29,11 +29,13 @@ function Radio({
   player,
   cast,
   active,
+  duration,
   onPreview,
 }: {
   player: Player;
   cast?: CastController;
   active: boolean;
+  duration: number;
   onPreview: () => void;
 }) {
   const { t } = useTranslation();
@@ -45,7 +47,6 @@ function Radio({
   const volume = cast
     ? (cast.activeState?.volume ?? (cast.activeDevice?.capabilities.can_set_volume ? 25 : 0)) / 100
     : player.volume;
-  const duration = cast?.duration ?? player.duration;
   const position = usePlaybackPosition(cast?.position ?? player.position, active);
   const progress = duration > 0 ? position / duration : 0;
   const restrictedSeek = !!cast && !cast.activeDevice?.capabilities.can_seek;
@@ -256,18 +257,13 @@ function Radio({
           <span className="retro-caption">VOLUME</span>
           <span className="retro-knob">
             <i />
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
+            <VolumeRange
               value={volume}
+              aria-valuetext={unknownVolume ? '—' : Math.round(volume * 100) + '%'}
               {...restrictedRange(restrictedVolume && t('cast.noVolume'))}
               aria-label={t('podcastStage.radioVolume')}
-              onChange={(event) =>
-                cast
-                  ? void cast.setRemoteVolume(Number(event.target.value) * 100)
-                  : player.setVolume(Number(event.target.value))
+              onAdjust={(value) =>
+                cast ? void cast.setRemoteVolume(value * 100) : player.setVolume(value)
               }
             />
           </span>
@@ -387,72 +383,75 @@ function Upcoming({ player }: { player: Player }) {
       )}
       <div className="programme-list">
         {queued.length > 0 && (
-          <ol>
-            {queued.map(({ track, index }, i) => (
-              <li
-                key={`${track.id}-${index}`}
-                draggable
-                onDragStart={(event) => {
-                  event.dataTransfer.setData('text/plain', String(index));
-                  event.dataTransfer.effectAllowed = 'move';
-                }}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const from = Number(event.dataTransfer.getData('text/plain'));
-                  if (Number.isInteger(from)) player.move(from, index);
-                }}
-              >
-                <span className="programme-number">{String(i + 1).padStart(2, '0')}</span>
-                <button
-                  className="programme-track"
-                  onClick={() => player.start(player.queue, index)}
+          <section aria-label={t('podcastInbox.inboxTitle')}>
+            {preview.length > 0 && <h3>{t('podcastInbox.inboxTitle')}</h3>}
+            <ol>
+              {queued.map(({ track, index }, i) => (
+                <li
+                  key={`${track.id}-${index}`}
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData('text/plain', String(index));
+                    event.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const from = Number(event.dataTransfer.getData('text/plain'));
+                    if (Number.isInteger(from)) player.move(from, index);
+                  }}
                 >
-                  <strong>{track.title}</strong>
-                  <span>
-                    {track.podcast_queue_origin === 'rule'
-                      ? t('podcastStage.originRule')
-                      : t('podcastStage.originManual')}{' '}
-                    · {time(track.duration_ms / 1000)}
-                    {track.podcast_position_seconds
-                      ? t('podcastStage.listenedProgress', {
-                          time: time(track.podcast_position_seconds),
-                        })
-                      : ` · ${date(track.release_date)}`}
+                  <span className="programme-number">{String(i + 1).padStart(2, '0')}</span>
+                  <button
+                    className="programme-track"
+                    onClick={() => player.start(player.queue, index)}
+                  >
+                    <strong>{track.title}</strong>
+                    <span>
+                      {track.podcast_queue_origin === 'rule'
+                        ? t('podcastStage.originRule')
+                        : t('podcastStage.originManual')}{' '}
+                      · {time(track.duration_ms / 1000)}
+                      {track.podcast_position_seconds
+                        ? t('podcastStage.listenedProgress', {
+                            time: time(track.podcast_position_seconds),
+                          })
+                        : ` · ${date(track.release_date)}`}
+                    </span>
+                  </button>
+                  <span
+                    className="programme-reorder"
+                    role="group"
+                    aria-label={t('podcastStage.adjustQueuedAria', { title: track.title })}
+                  >
+                    <button
+                      type="button"
+                      aria-label={t('podcastStage.moveUpQueuedAria', { title: track.title })}
+                      disabled={i === 0}
+                      onClick={() => player.move(index, queued[i - 1].index)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t('podcastStage.moveDownQueuedAria', { title: track.title })}
+                      disabled={i === queued.length - 1}
+                      onClick={() => player.move(index, queued[i + 1].index)}
+                    >
+                      ↓
+                    </button>
                   </span>
-                </button>
-                <span
-                  className="programme-reorder"
-                  role="group"
-                  aria-label={t('podcastStage.adjustQueuedAria', { title: track.title })}
-                >
                   <button
-                    type="button"
-                    aria-label={t('podcastStage.moveUpQueuedAria', { title: track.title })}
-                    disabled={i === 0}
-                    onClick={() => player.move(index, queued[i - 1].index)}
+                    className="programme-remove"
+                    aria-label={t('podcastStage.removeQueuedAria', { title: track.title })}
+                    onClick={() => player.remove(index)}
                   >
-                    ↑
+                    ×
                   </button>
-                  <button
-                    type="button"
-                    aria-label={t('podcastStage.moveDownQueuedAria', { title: track.title })}
-                    disabled={i === queued.length - 1}
-                    onClick={() => player.move(index, queued[i + 1].index)}
-                  >
-                    ↓
-                  </button>
-                </span>
-                <button
-                  className="programme-remove"
-                  aria-label={t('podcastStage.removeQueuedAria', { title: track.title })}
-                  onClick={() => player.remove(index)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ol>
+                </li>
+              ))}
+            </ol>
+          </section>
         )}
         {preview.length > 0 && (
           <section aria-label={t('podcastStage.autoContinuationSectionAria')}>
@@ -536,6 +535,7 @@ export function PodcastStage({
 }) {
   const { t } = useTranslation();
   const track = cast?.activeTrack ?? player.current!;
+  const duration = (cast?.duration ?? player.duration) || track.duration_ms / 1000;
   const canSeek = !cast || !!cast.activeDevice?.capabilities.can_seek;
   const reader = useRef<HTMLDivElement>(null);
   const position = cast?.position ?? player.position;
@@ -573,7 +573,7 @@ export function PodcastStage({
       observer.disconnect();
       current?.removeAttribute('aria-current');
     };
-  }, [active, position, track.id, track.description, track.duration_ms, canSeek]);
+  }, [active, position, track.id, track.description, duration, canSeek]);
   const listeningStatus = (cast ? cast.activeState?.state === 'buffering' : player.buffering)
     ? t('podcastStage.tuning')
     : (cast ? cast.playing : player.playing)
@@ -582,7 +582,13 @@ export function PodcastStage({
   return (
     <div className="podcast-stage">
       <div className="podcast-device-column">
-        <Radio cast={cast} player={player} active={active} onPreview={onPreview} />
+        <Radio
+          duration={duration}
+          cast={cast}
+          player={player}
+          active={active}
+          onPreview={onPreview}
+        />
         {showQueue &&
           (cast ? (
             <aside className="radio-programme" aria-label={t('podcastStage.upNextAria')}>
@@ -663,14 +669,14 @@ export function PodcastStage({
                 <span>{track.album || t('podcastStage.podcastShowDefault')}</span>
               )}
               <span>
-                {time(track.duration_ms / 1000)} · {track.format.toUpperCase()}
+                {time(duration)} · {track.format.toUpperCase()}
               </span>
             </div>
           </header>
           <div className="newspaper-body">
             {track.description ? (
               renderPodcastDescription(track.description, {
-                duration: track.duration_ms / 1000,
+                duration,
                 onTimecode: canSeek
                   ? (seconds) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
                   : undefined,

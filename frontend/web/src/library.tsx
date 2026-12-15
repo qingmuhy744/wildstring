@@ -1647,6 +1647,7 @@ export function Library({
           <div className="sidebar-bottom">
             {canManage && (
               <button
+                aria-current={manageOpen ? 'page' : undefined}
                 className={`nav-button manage-entry ${manageOpen ? 'nav-current' : ''}`}
                 onClick={() => openManagement()}
               >
@@ -1657,6 +1658,7 @@ export function Library({
               </button>
             )}
             <button
+              aria-current={accountOpen ? 'page' : undefined}
               className={`nav-button account-entry ${accountOpen ? 'nav-current' : ''}`}
               onClick={() => openPersonalSettings()}
             >
@@ -1922,10 +1924,9 @@ export function Library({
                   if (next) return player.playNext(track);
                   return player.enqueue(track);
                 }}
-                onPlayTrack={(track, restart) => {
-                  void player.playPodcastEpisode(track, true, restart);
-                  setNotice(t('library.playingPodcast', { title: track.title }));
-                }}
+                onPlayTrack={(track, restart) =>
+                  void player.playPodcastEpisode(track, true, restart)
+                }
                 onPlayQueue={player.playPodcastQueue}
                 onRemoveQueuedEpisode={(id) => {
                   player.removePodcastQueueEpisode(id);
@@ -2245,6 +2246,18 @@ export function Library({
                             {t('library.refreshAlbumMetadata')}
                           </button>
                         )}
+                        {activePlaylist && activePlaylist.kind !== 'favorites' && (
+                          <button
+                            className="danger-text"
+                            onClick={(event) => {
+                              closeCollectionMenu(event.currentTarget);
+                              void deletePlaylist();
+                            }}
+                          >
+                            <Icon name="remove" />
+                            {t('library.deletePlaylist')}
+                          </button>
+                        )}
                       </div>
                     </details>
                   </>
@@ -2270,14 +2283,9 @@ export function Library({
                   />
                 )}
                 {activePlaylist && activePlaylist.kind !== 'favorites' && (
-                  <>
-                    <button onClick={() => setEditor({ initial: activePlaylist, track: null })}>
-                      {t('library.editPlaylist')}
-                    </button>
-                    <button className="text-button" onClick={() => void deletePlaylist()}>
-                      {t('library.deletePlaylist')}
-                    </button>
-                  </>
+                  <button onClick={() => setEditor({ initial: activePlaylist, track: null })}>
+                    {t('library.editPlaylist')}
+                  </button>
                 )}
                 {sortable && (
                   <CatalogSortControl
@@ -2344,7 +2352,9 @@ export function Library({
                 <button
                   onClick={() => {
                     setError('');
-                    browse.retry();
+                    if (view === 'favorites' && !activePlaylist)
+                      setCollectionRevision((value) => value + 1);
+                    else browse.retry();
                   }}
                 >
                   {t('library.reconnect')}

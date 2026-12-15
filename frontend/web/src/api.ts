@@ -259,9 +259,10 @@ export const streamUrl = (track: Track) => {
 };
 export const time = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-  return `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60)
-    .toString()
-    .padStart(2, '0')}`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const prefix = hours ? `${hours}:${String(minutes).padStart(2, '0')}` : minutes;
+  return `${prefix}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 };
 
 export interface Album {

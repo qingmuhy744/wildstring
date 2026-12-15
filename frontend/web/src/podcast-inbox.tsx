@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { Icon } from './icons';
+import { DesktopDialog } from './shortcuts';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
 import {
   getPodcastQueue,
@@ -284,7 +285,9 @@ export function PodcastInboxDialog({
       setConflict(null);
       if (prefsResult.ok && followedResult.ok) {
         const prefs = prefsResult.value;
-        setFollowedShows(followed);
+        const ignored = (show: PodcastSummary) =>
+          Number((prefs.shows[show.id]?.action ?? prefs.default_action) === 'ignore');
+        setFollowedShows(followed.sort((a, b) => ignored(a) - ignored(b)));
         setDefaultAction(prefs.default_action);
         setShowActions(
           Object.fromEntries(
@@ -488,7 +491,7 @@ export function PodcastInboxDialog({
     });
     setBulkBusy(false);
     if (failed.length) setProblem(t('podcastInbox.bulkDeliveryFailed', { count: failed.length }));
-    else setSelectedShows([]);
+    setSelectedShows(failed);
   }
 
   function toggleShowSelection(showId: string) {
@@ -498,26 +501,16 @@ export function PodcastInboxDialog({
   }
 
   const playableCount = rows.filter((item) => item.episode && item.show).length;
-  const sortedRuleShows = [...followedShows].sort((a, b) => {
-    const actionA = showActions[a.id] ?? defaultAction;
-    const actionB = showActions[b.id] ?? defaultAction;
-    const activeA = actionA !== 'ignore' ? 0 : 1;
-    const activeB = actionB !== 'ignore' ? 0 : 1;
-    if (activeA !== activeB) return activeA - activeB;
-    return Boolean(a.followed) === Boolean(b.followed) ? 0 : a.followed ? -1 : 1;
-  });
 
   return (
-    <div className="podcasts-modal-backdrop" onClick={onClose}>
-      <div
-        className="podcasts-modal podcast-inbox"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="podcast-inbox-title"
-        onClick={(event) => event.stopPropagation()}
-      >
+    <DesktopDialog
+      className="podcast-inbox-dialog"
+      title={t('podcastInbox.inboxTitle')}
+      close={onClose}
+    >
+      <div className="podcasts-modal podcast-inbox">
         <div className="podcast-inbox-header">
-          <h3 id="podcast-inbox-title">{t('podcastInbox.inboxTitle')}</h3>
+          <h3>{t('podcastInbox.inboxTitle')}</h3>
           {status === 'ready' && playableCount > 0 && (
             <button
               type="button"
@@ -733,7 +726,7 @@ export function PodcastInboxDialog({
                   {t('podcastInbox.retry')}
                 </button>
               </div>
-            ) : sortedRuleShows.length === 0 ? (
+            ) : followedShows.length === 0 ? (
               <div className="podcasts-empty" role="status">
                 <p>{t('podcastInbox.noFollowedShows')}</p>
                 <button type="button" className="podcasts-action-btn" onClick={onBrowse}>
@@ -746,49 +739,59 @@ export function PodcastInboxDialog({
                   <label className="podcast-inbox-select-all">
                     <input
                       type="checkbox"
+                      disabled={bulkBusy}
+                      ref={(input) => {
+                        if (input)
+                          input.indeterminate =
+                            selectedShows.length > 0 && selectedShows.length < followedShows.length;
+                      }}
                       checked={
-                        selectedShows.length > 0 && selectedShows.length === sortedRuleShows.length
+                        selectedShows.length > 0 && selectedShows.length === followedShows.length
                       }
                       onChange={(event) =>
                         setSelectedShows(
-                          event.target.checked ? sortedRuleShows.map((show) => show.id) : [],
+                          event.target.checked ? followedShows.map((show) => show.id) : [],
                         )
                       }
                     />
                     {t('podcastInbox.selectAllShows')}
                   </label>
                   {selectedShows.length > 0 && (
-                    <div className="podcast-inbox-bulk-actions" role="group">
-                      <span className="podcast-inbox-bulk-count">
-                        {t('podcastInbox.selectedShows', { count: selectedShows.length })}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={bulkBusy || savingShow}
-                        onClick={() => void updateSelectedDelivery('queue_last')}
+                    <>
+                      <div className="podcast-inbox-bulk-actions">
+                        <span className="podcast-inbox-bulk-count">
+                          {t('podcastInbox.selectedShows', { count: selectedShows.length })}
+                        </span>
+                        <button
+                          type="button"
+                          className="podcast-inbox-bulk-clear"
+                          disabled={bulkBusy || savingShow}
+                          onClick={() => setSelectedShows([])}
+                        >
+                          {t('podcastInbox.clearSelection')}
+                        </button>
+                      </div>
+                      <div
+                        className="podcast-inbox-bulk-actions"
+                        role="group"
+                        style={{ flexBasis: '100%' }}
                       >
-                        {t('podcastInbox.actionQueueLast')}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={bulkBusy || savingShow}
-                        onClick={() => void updateSelectedDelivery('ignore')}
-                      >
-                        {t('podcastInbox.actionIgnore')}
-                      </button>
-                      <button
-                        type="button"
-                        className="podcast-inbox-bulk-clear"
-                        disabled={bulkBusy || savingShow}
-                        onClick={() => setSelectedShows([])}
-                      >
-                        {t('podcastInbox.clearSelection')}
-                      </button>
-                    </div>
+                        {ACTION_KEYS.map(({ value, key }) => (
+                          <button
+                            key={value}
+                            type="button"
+                            disabled={bulkBusy || savingShow}
+                            onClick={() => void updateSelectedDelivery(value)}
+                          >
+                            {t(`podcastInbox.${key}`)}
+                          </button>
+                        ))}
+                      </div>
+                    </>
                   )}
                 </div>
                 <ul className="podcast-inbox-list">
-                  {sortedRuleShows.map((show) => {
+                  {followedShows.map((show) => {
                     const currentAction = showActions[show.id] ?? defaultAction;
                     const selected = selectedShows.includes(show.id);
                     return (
@@ -800,6 +803,7 @@ export function PodcastInboxDialog({
                           type="checkbox"
                           className="podcast-inbox-select"
                           checked={selected}
+                          disabled={bulkBusy}
                           aria-label={t('podcastInbox.selectShowAria', { title: show.title })}
                           onChange={() => toggleShowSelection(show.id)}
                         />
@@ -824,10 +828,10 @@ export function PodcastInboxDialog({
             )}
           </section>
         )}
-        <button type="button" className="modal-cancel-btn" onClick={onClose}>
+        <button type="button" className="modal-cancel-btn" data-initial-focus onClick={onClose}>
           {t('podcastInbox.close')}
         </button>
       </div>
-    </div>
+    </DesktopDialog>
   );
 }

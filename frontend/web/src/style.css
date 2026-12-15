@@ -1188,13 +1188,38 @@ a {
 }
 .volume {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
-.volume input {
-  width: 72px;
+.volume .volume-mute {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border-radius: 50%;
+}
+.volume .volume-mute[aria-disabled='true'] {
+  opacity: 0.65;
+}
+.volume-mute svg {
+  width: 19px;
+  height: 19px;
+}
+.volume input[type='range'] {
+  width: 120px;
+  height: 28px;
+  margin: 0;
+}
+.volume > span {
+  width: 5ch;
+  text-align: end;
 }
 .player-options small {
   font-size: 11px;
@@ -1279,10 +1304,6 @@ button:enabled:active {
   }
   .now-playing .format {
     display: none;
-  }
-  .volume {
-    font-size: 0;
-    gap: 0;
   }
   .player-options {
     gap: 8px;
@@ -1859,9 +1880,6 @@ button:enabled:active {
   .player {
     grid-template-columns: minmax(160px, 1fr) minmax(230px, 1.3fr) 155px;
   }
-  .volume input {
-    width: 56px;
-  }
 }
 @media (max-width: 760px) {
   .player {
@@ -2294,7 +2312,7 @@ button:enabled:active {
 .fullscreen-controls {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 560px) minmax(0, 1fr);
+  grid-template-columns: minmax(100px, 1fr) minmax(300px, 560px) minmax(272px, 1fr);
   align-items: center;
   gap: 40px;
   padding: 28px 48px max(32px, env(safe-area-inset-bottom));
@@ -2349,14 +2367,10 @@ button:enabled:active {
   accent-color: #edc9b1;
 }
 .fullscreen-controls .volume {
-  justify-self: end;
-  color: #eee4d77d;
+  color: #eee4d7c9;
 }
 .fullscreen-controls .volume[data-remote] {
   display: flex;
-}
-.fullscreen-controls .volume input {
-  width: 90px;
 }
 .fullscreen-quality {
   display: flex;
@@ -2395,7 +2409,7 @@ button:enabled:active {
     gap: 55px;
   }
   .fullscreen-controls {
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 460px) minmax(0, 1fr);
+    grid-template-columns: minmax(100px, 1fr) minmax(304px, 460px) minmax(260px, 1fr);
     gap: 20px;
     padding-left: 30px;
     padding-right: 30px;
@@ -3826,7 +3840,7 @@ textarea {
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 6px 8px;
   min-width: 0;
 }
 .fullscreen-panel-switches {
@@ -4680,6 +4694,11 @@ textarea {
 .fullscreen-options .playback-rate-control {
   color: #f5ead9cc;
   gap: 8px;
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .fullscreen-options :is(.quality-control, .playback-rate-control) > span:first-child {
+    display: none;
+  }
 }
 .fullscreen-options .playback-rate-control select {
   min-height: 40px;

@@ -19,7 +19,8 @@ async function settings(page: Page) {
 test('图标提示延迟出现，可悬停阅读和 Esc 关闭，原操作保持可用', async ({ page }, info) => {
   await login(page);
   const button = page.getByRole('button', { name: '播放队列', exact: true });
-  await page.clock.install();
+  await page.clock.install({ time: new Date(2026, 0, 1) });
+  await page.clock.pauseAt(new Date(2026, 0, 1, 0, 0, 1));
   await button.hover();
   await page.clock.runFor(300);
   await expect(page.getByRole('tooltip')).toHaveCount(0);
@@ -32,6 +33,26 @@ test('图标提示延迟出现，可悬停阅读和 Esc 关闭，原操作保持
   }
   const tooltip = page.getByRole('tooltip');
   await expect(tooltip).toHaveText('播放队列');
+  const lyrics = page.getByRole('button', { name: '显示歌词' });
+  await lyrics.hover();
+  await expect(tooltip).toHaveText('选择歌曲或单集以开始播放。');
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const { width, height } = page.viewportSize()!;
+    await page.screenshot({
+      clip: { x: width - 480, y: height - 180, width: 480, height: 180 },
+      path: info.outputPath('toolbar-' + theme + '.png'),
+    });
+  }
+  await button.hover();
+  await expect(tooltip).toHaveText('播放队列');
+  await page.mouse.move(8, 8);
+  await page.clock.runFor(170);
+  await button.hover();
+  await page.clock.runFor(300);
+  await expect(tooltip).toHaveCount(0);
+  await page.clock.runFor(120);
   await tooltip.hover();
   await page.clock.runFor(5000);
   await expect(tooltip).toBeVisible();
@@ -41,6 +62,10 @@ test('图标提示延迟出现，可悬停阅读和 Esc 关闭，原操作保持
   expect(box!.y + box!.height).toBeLessThanOrEqual(900 - 12);
   await page.keyboard.press('Escape');
   await expect(tooltip).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await button.focus();
+  await expect(button).toBeFocused();
+  await expect(tooltip).toHaveText('播放队列');
   await button.click();
   await expect(page.locator('.queue-panel')).toBeVisible();
 });

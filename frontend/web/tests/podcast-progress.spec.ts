@@ -1,5 +1,13 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, login, podcastCatalog, personalSettings, section, test } from './helpers';
+import {
+  audio,
+  captureThemes,
+  login,
+  podcastCatalog,
+  personalSettings,
+  section,
+  test,
+} from './helpers';
 
 test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Use make test-podcast-web.');
 const path = '/api/v1/podcasts/episodes/radio-6/progress';
@@ -163,38 +171,45 @@ for (const status of [503, 401, 403, 404]) {
   });
 }
 
-test('浏览器拒绝播放时不上传，重新授权沿用已选位置而不重新读取', async ({ page }) => {
-  await login(page);
-  await otherDevice(page, 7);
-  await episodes(page);
-  let reads = 0,
-    writes = 0;
-  page.on('request', (request) => {
-    if (request.url().endsWith(path)) {
-      if (request.method() === 'GET') reads++;
-      if (request.method() === 'PUT') writes++;
+for (const action of ['播放', '重试']) {
+  test(`浏览器拒绝播放时不上传，${action}沿用已选位置而不重新读取`, async ({ page }, info) => {
+    await login(page);
+    await otherDevice(page, 7);
+    await episodes(page);
+    let reads = 0,
+      writes = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith(path)) {
+        if (request.method() === 'GET') reads++;
+        if (request.method() === 'PUT') writes++;
+      }
+    });
+    await page.evaluate(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        HTMLMediaElement.prototype.play = play;
+        return Promise.reject(new DOMException('Test autoplay denied', 'NotAllowedError'));
+      };
+    });
+    await page.locator('.episode-play-btn').first().click();
+    await expect(page.getByRole('alert')).toContainText('请点击播放继续。');
+    await expect(page.getByRole('button', { name: '播放', exact: true })).toBeVisible();
+    expect((await audio(page)).paused).toBe(true);
+    expect(writes).toBe(0);
+    if (action === '重试') {
+      await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+      await captureThemes(page, page.getByRole('alert'), info, 'podcast-retry');
     }
+    const record = await local(page);
+    await page.getByRole('button', { name: action, exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect.poll(async () => (await audio(page)).paused).toBe(false);
+    await expect.poll(async () => (await audio(page)).time).toBeGreaterThanOrEqual(7);
+    expect(reads).toBe(1);
+    expect((await local(page)).session_id).toBe(record.session_id);
+    await expect.poll(() => writes).toBeGreaterThan(0);
   });
-  await page.evaluate(() => {
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function () {
-      HTMLMediaElement.prototype.play = play;
-      return Promise.reject(new DOMException('Test autoplay denied', 'NotAllowedError'));
-    };
-  });
-  await page.locator('.episode-play-btn').first().click();
-  await expect(page.getByRole('alert')).toContainText('请点击播放继续。');
-  await expect(page.getByRole('button', { name: '播放', exact: true })).toBeVisible();
-  expect((await audio(page)).paused).toBe(true);
-  expect(writes).toBe(0);
-  const record = await local(page);
-  await page.getByRole('button', { name: '播放', exact: true }).click();
-  await expect.poll(async () => (await audio(page)).paused).toBe(false);
-  await expect.poll(async () => (await audio(page)).time).toBeGreaterThanOrEqual(7);
-  expect(reads).toBe(1);
-  expect((await local(page)).session_id).toBe(record.session_id);
-  await expect.poll(() => writes).toBeGreaterThan(0);
-});
+}
 
 test('恢复已听完保持暂停，明确定位后回听仍保留已听完', async ({ page }) => {
   await login(page);
@@ -453,8 +468,23 @@ test('配置为询问模式时，开始收听弹窗询问并接续', async ({ pa
   expect((await audio(page)).paused).toBe(true);
   expect(await state(page)).toEqual(saved);
   await episodes(page);
-  await page.locator('.episode-play-btn').first().click();
+  const trigger = page.getByRole('button', { name: '待播列表', exact: true });
+  await trigger.click();
+  const inbox = page.getByRole('dialog', { name: '待播列表' });
+  const play = inbox
+    .getByRole('listitem')
+    .filter({ hasText: '给午后的一封声音来信' })
+    .getByRole('button', { name: '播放', exact: true });
+  await play.click();
   const dialog = page.getByRole('dialog', { name: '播客单集进度' });
+  await expect(dialog).toContainText('继续收听这集？');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(play).toBeEnabled();
+  expect(await state(page)).toEqual(saved);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await page.locator('.episode-play-btn').first().click();
   await expect(dialog).toContainText('继续收听这集？');
   await dialog.getByRole('button', { name: '继续 0:07', exact: true }).click();
   await expect.poll(async () => (await audio(page)).time).toBeGreaterThanOrEqual(7);

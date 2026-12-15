@@ -534,7 +534,6 @@ export function NowPlaying({
             {isPodcast && <PlaybackRateControl player={player} casting={casting} />}
             {!casting && <SleepControl player={player} />}
             {!isPodcast && !casting && <QualityControl player={player} />}
-            <VolumeControl player={player} cast={cast} />
             <div
               className="fullscreen-panel-switches"
               role="group"
@@ -573,6 +572,7 @@ export function NowPlaying({
                 {!isPodcast && <span>{player.queue.length}</span>}
               </button>
             </div>
+            <VolumeControl player={player} cast={cast} />
           </div>
           <PlaybackError player={player} cast={cast} />
         </footer>

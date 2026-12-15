@@ -1,5 +1,50 @@
 import { expect, type Page } from '@playwright/test';
-import { audio, captureExperience, login, manageTab, leaveSettings, test } from './helpers';
+import {
+  audio,
+  captureExperience,
+  captureThemes,
+  login,
+  manageTab,
+  leaveSettings,
+  test,
+} from './helpers';
+
+test('管理歌曲搜索失败后原地重试，保留查询参数且权限不足时不重试', async ({ page }, info) => {
+  await login(page);
+  await manageTab(page, '歌曲信息');
+  const query = page.getByLabel('搜索待编辑歌曲');
+  const requests: string[] = [];
+  await page.route('**/api/v1/tracks?*', (route) => {
+    const url = route.request().url();
+    const term = new URL(url).searchParams.get('q');
+    if (!term) return route.continue();
+    requests.push(url);
+    if (requests.length === 2) return route.continue();
+    return route.fulfill({
+      status: requests.length === 1 ? 503 : 403,
+      json: { detail: 'unavailable' },
+    });
+  });
+  await query.fill('晴天');
+  const search = page.getByRole('button', { name: '搜索歌曲', exact: true });
+  await search.click();
+  const panel = page.locator('.management-card').filter({ has: query });
+  const alert = panel.getByRole('alert');
+  await expect(alert).toContainText('无法读取歌曲');
+  await expect(panel.getByRole('status')).toHaveCount(0);
+  await captureThemes(page, panel, info, 'management-error');
+  await alert.getByRole('button', { name: '重新读取' }).click();
+  await expect(panel.getByRole('button', { name: '编辑 晴天测试曲' })).toBeVisible();
+  expect(requests).toEqual([requests[0], requests[0]]);
+  await expect(query).toHaveValue('晴天');
+  await expect(alert).toHaveCount(0);
+  await expect(panel.getByRole('status')).toHaveCount(0);
+  await query.fill('夜晚');
+  await search.click();
+  await expect(alert).toContainText('没有操作权限');
+  await expect(alert.getByRole('button')).toHaveCount(0);
+  await captureThemes(page, panel, info, 'management-denied');
+});
 
 const headers = { 'X-Wildstring-Client': 'web' };
 async function manage(page: Page, mobile: boolean) {

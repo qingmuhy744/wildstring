@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.wildstring.app.ui.PlayerTransitionLayout
 import com.wildstring.app.ui.playerElement
+import com.wildstring.app.ui.miniPlayerActions
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +31,9 @@ class PlayerSharedTransitionMotionTest {
             Box(Modifier.size(240.dp, 360.dp).background(Color.Black).testTag("stage")) {
                 PlayerTransitionLayout(expanded, motion, drag) { base ->
                     @Composable fun Markers(full: Boolean) {
+                        val controls = if (full) Modifier else Modifier.miniPlayerActions()
+                        Box(controls.offset(x = 200.dp, y = if (full) 228.dp else 300.dp)
+                            .size(32.dp).background(if (full) Color.Blue else Color.Red))
                         Column(Modifier.offset(x = 12.dp, y = if (full) 20.dp else 285.dp)) {
                             if (full && lyrics) Spacer(Modifier.size(180.dp))
                             else Box(Modifier.playerElement("cover").size(if (full) 180.dp else 44.dp).background(Color.Red))
@@ -57,6 +61,12 @@ class PlayerSharedTransitionMotionTest {
                 val image = stage.captureToImage().asAndroidBitmap()
                 changed += if (previous?.sameAs(image) == true) 0 else 1
                 previous = image
+                // At a 72dp pull the two action rows have the same screen position.
+                if (drag.floatValue > 0f) {
+                    val pixel = image.getPixel(image.width * 9 / 10, image.height * 7 / 8)
+                    assertFalse("Both mini and fullscreen actions are visible: ${pixel.toUInt().toString(16)}",
+                        android.graphics.Color.red(pixel) > 4 && android.graphics.Color.blue(pixel) > 4)
+                }
                 val line = IntArray(image.height)
                 image.getPixels(line, 0, 1, image.width / 10, 0, 1, image.height)
                 val cover = line.indexOfFirst { android.graphics.Color.red(it) > 100 }
@@ -65,6 +75,12 @@ class PlayerSharedTransitionMotionTest {
                 return cover.toFloat() to title.toFloat()
             }
             val mini = frame()
+            fun assertMiniActions() {
+                val image = checkNotNull(previous)
+                val pixel = image.getPixel(image.width * 9 / 10, image.height * 7 / 8)
+                assertTrue("Mini actions must return after collapse", android.graphics.Color.red(pixel) > 250)
+            }
+            assertMiniActions()
             fun measure(open: Boolean, start: Pair<Float, Float>? = null): Pair<Float, Float> {
                 expanded = open
                 val frames = listOfNotNull(start) + List(38) { frame() }
@@ -98,6 +114,7 @@ class PlayerSharedTransitionMotionTest {
             assertEquals(full.first + drag.floatValue, pulled.first, 1f)
             assertEquals(full.second + drag.floatValue, pulled.second, 1f)
             assertEquals(mini, measure(false, pulled))
+            assertMiniActions()
             drag.floatValue = 0f
             expanded = true
             repeat(5) { frame() }
@@ -115,6 +132,7 @@ class PlayerSharedTransitionMotionTest {
             assertEquals(pulled, frame())
             expanded = false
             assertEquals(mini, frame())
+            assertMiniActions()
         } finally {
             clock.autoAdvance = true
         }

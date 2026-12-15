@@ -81,6 +81,7 @@
     "saved": "已保存歌单顺序"
   },
   "commands": {
+    "focusResult": "进入选中行",
     "search": "搜索音乐",
     "help": "键盘快捷键",
     "toggle": "播放或暂停",
@@ -1049,7 +1050,6 @@
     "messages": {
       "loadError": "推荐暂时无法读取，联网后可重试。",
       "actionError": "未完成，请重试。",
-      "feedbackAccepted": "已记录，继续听喜欢的声音。",
       "feedbackSaved": "已记录你的偏好。",
       "feedbackFailed": "偏好未保存，已恢复，可重试。",
       "preferenceSaved": "偏好已保存。点击“换一批”或“获取收歌建议”生成新结果。",
@@ -2021,7 +2021,7 @@
     "entireLibrary": "整个曲库",
     "favoriteTracks": "喜欢的歌曲",
     "favoritesHint": "点击歌曲旁的心形，收藏就会出现在这里。",
-    "favoritesLoadFailed": "暂时无法读取我喜欢歌单，请刷新重试。",
+    "favoritesLoadFailed": "暂时无法读取「我喜欢」，请重新连接。",
     "filesReorganized": "歌曲文件已按标准命名重排。",
     "fullCollectionFailed": "完整集合未读取成功，请重试。",
     "fullQueueReady": "已准备 {{count}} 首歌曲",
@@ -2068,7 +2068,6 @@
     "playCountHelp": "累计听过半首或 4 分钟计一次；同一次播放只计一次",
     "playPlaylist": "播放歌单",
     "playingAlbum": "正在播放《{{title}}》，共 {{count}} 首。",
-    "playingPodcast": "正在播放播客《{{title}}》",
     "playlistActionsAria": "{{name}}的歌单操作",
     "playlistCardCount_one": "· {{count}} 首",
     "playlistCardCount_other": "· {{count}} 首",
@@ -2466,6 +2465,7 @@
     "librarySettingsAria": "当前音乐库设置",
     "librarySettingsTitle": "曲库设置",
     "loadingOverview": "读取管理信息…",
+    "tracksLoadFailed": "无法读取歌曲，请检查连接后重试。",
     "loadingTracks": "读取歌曲…",
     "manageConnections": "管理统一模型连接",
     "managedLibrary": "托管曲库",
@@ -3222,6 +3222,7 @@
     "reloadReadingProgress": "重新读取服务器进度",
     "read": "阅读",
     "listen": "收听",
+    "audioLoadFailed": "本章音频加载失败，请重试。",
     "continueReading": "继续阅读",
     "continueListening": "继续收听",
     "pauseListening": "暂停收听",
@@ -3716,6 +3717,7 @@
     "podcastSaveFailed": "保存失败，请检查网络后重试。"
   },
   "playerPage": {
+    "volumeHelp": "点击滑杆后滚轮微调，或用方向键调整音量。",
     "audioDisconnected": "音频连接中断，请点击播放重试。",
     "audioFileChangedOrUnreadable": "音频文件已变化或不可读，请在服务端重新扫描曲库。",
     "browserCannotDecodeOriginal": "浏览器无法解码这首原始音频，可换个浏览器或播放其他曲目。",

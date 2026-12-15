@@ -81,6 +81,7 @@
     "saved": "Playlist order saved"
   },
   "commands": {
+    "focusResult": "Focus result",
     "search": "Search music",
     "help": "Keyboard shortcuts",
     "toggle": "Play or pause",
@@ -1049,7 +1050,6 @@
     "messages": {
       "loadError": "Recommendations can't be loaded right now. Try again when you're online.",
       "actionError": "That didn't finish. Try again.",
-      "feedbackAccepted": "Noted. Keep listening to what you like.",
       "feedbackSaved": "Your preference was saved.",
       "feedbackFailed": "Your preference wasn't saved. It has been restored; try again.",
       "preferenceSaved": "Preferences saved. Use New batch or Get suggestions to generate new results.",
@@ -2021,7 +2021,7 @@
     "entireLibrary": "Entire library",
     "favoriteTracks": "Favorite tracks",
     "favoritesHint": "Tap the heart by a track and favorites will appear here.",
-    "favoritesLoadFailed": "Favorites playlist could not be read. Refresh and try again.",
+    "favoritesLoadFailed": "Couldn’t load Favorites. Reconnect to try again.",
     "filesReorganized": "Track files renamed to the standard layout.",
     "fullCollectionFailed": "Could not load the full collection. Try again.",
     "fullQueueReady": "Queue ready · {{count}} songs",
@@ -2068,7 +2068,6 @@
     "playCountHelp": "Counted after half a track or 4 minutes; one play counts once.",
     "playPlaylist": "Play playlist",
     "playingAlbum": "Playing \"{{title}}\", {{count}} tracks.",
-    "playingPodcast": "Playing podcast \"{{title}}\"",
     "playlistActionsAria": "Playlist actions for {{name}}",
     "playlistCardCount_one": "· {{count}} track",
     "playlistCardCount_other": "· {{count}} tracks",
@@ -2466,6 +2465,7 @@
     "librarySettingsAria": "Current library settings",
     "librarySettingsTitle": "Library settings",
     "loadingOverview": "Loading management info…",
+    "tracksLoadFailed": "Couldn’t read the songs. Check your connection and try again.",
     "loadingTracks": "Loading tracks…",
     "manageConnections": "Manage model connections",
     "managedLibrary": "Managed library",
@@ -3222,6 +3222,7 @@
     "reloadReadingProgress": "Reload server progress",
     "read": "Read",
     "listen": "Listen",
+    "audioLoadFailed": "Couldn’t load this chapter. Try again.",
     "continueReading": "Continue reading",
     "continueListening": "Continue listening",
     "pauseListening": "Pause listening",
@@ -3716,6 +3717,7 @@
     "podcastSaveFailed": "Could not save. Check your connection and try again."
   },
   "playerPage": {
+    "volumeHelp": "Focus the slider, then use the wheel or arrow keys to adjust volume.",
     "audioDisconnected": "Audio connection was interrupted. Please click play to retry.",
     "audioFileChangedOrUnreadable": "Audio file has changed or is unreadable. Please rescan the library on the server.",
     "browserCannotDecodeOriginal": "The browser cannot decode this original audio file. Try another browser or play a different track.",

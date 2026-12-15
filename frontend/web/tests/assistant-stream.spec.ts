@@ -2,6 +2,71 @@ import { expect } from '@playwright/test';
 import type { AgentRun, AgentStep, Conversation } from '../src/agent-api';
 import { audio, captureThemes, login, section, test } from './helpers';
 
+test('助手切换会话失败后刷新恢复对应连接，后续刷新保留手动选择', async ({ page }, info) => {
+  await login(page);
+  const now = new Date().toISOString();
+  const sessions = ['a', 'b'].map((id) => ({
+    id,
+    title: '会话 ' + id,
+    created_at: now,
+    connection_id: id,
+    runs: [],
+    messages: [{ id, role: 'assistant', created_at: now, content: '回复 ' + id }],
+  }));
+  const connections = sessions.map(({ id }) => ({
+    id,
+    name: '模型 ' + id,
+    model: id,
+    enabled: true,
+    scope: 'personal',
+  }));
+  await page.route('**/api/v1/agent/conversations?*', (r) =>
+    r.fulfill({
+      json: {
+        items: sessions.map(({ id, title, created_at }) => ({ id, title, created_at })),
+        total: 2,
+      },
+    }),
+  );
+  await page.route('**/api/v1/agent/connections?*', (r) =>
+    r.fulfill({ json: { items: connections, total: 2 } }),
+  );
+  await page.route('**/api/v1/agent/conversations/a', (r) => r.fulfill({ json: sessions[0] }));
+  let reads = 0;
+  await page.route('**/api/v1/agent/conversations/b', (r) => {
+    if (++reads === 1) return r.fulfill({ status: 503, json: { detail: 'unavailable' } });
+    if (reads === 3) sessions[1].messages[0].content = '联机后更新';
+    return r.fulfill({ json: sessions[1] });
+  });
+  let sent = '';
+  await page.route('**/api/v1/agent/conversations/b/messages', (r) => {
+    sent = r.request().postDataJSON().connection_id;
+    return r.fulfill({ json: sessions[1] });
+  });
+  await section(page, '助手');
+  const panel = page.locator('.assistant-page');
+  const choice = panel.getByRole('combobox', { name: '助手模型' });
+  await panel.getByRole('button', { name: '会话 a', exact: true }).click();
+  await expect(choice).toHaveValue('a');
+  await panel.getByRole('button', { name: '会话 b', exact: true }).click();
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(choice).toBeDisabled();
+  await expect(choice).toHaveValue('local');
+  await captureThemes(page, panel, info, 'assistant-error');
+  await panel.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(panel.getByText('回复 b')).toBeVisible();
+  await expect(choice).toHaveValue('b');
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await captureThemes(page, panel, info, 'assistant-recovered');
+  await panel.getByRole('textbox', { name: '给助手的消息' }).fill('继续');
+  await panel.getByRole('button', { name: '发送', exact: true }).click();
+  await expect.poll(() => sent).toBe('b');
+  await choice.selectOption('a');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(panel.getByText('联机后更新')).toBeVisible();
+  await expect(choice).toHaveValue('a');
+});
+
 declare global {
   interface Window {
     pushAssistantBytes: (text: string, finish?: boolean) => void;

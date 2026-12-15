@@ -218,12 +218,6 @@ function loadError(
   };
 }
 
-interface ContextMenuState {
-  x: number;
-  y: number;
-  podcast: PodcastSummary;
-}
-
 function ShowDescription({ text }: { text: string }) {
   const { t } = useTranslation();
   const description = useRef<HTMLDivElement>(null);
@@ -320,9 +314,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   // Download queue state
   const [queueInfo, setQueueInfo] = useState<DownloadQueueInfo | null>(null);
 
-  // Context menu state
-  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-
   // Settings modal state
   const [settingsPodcast, setSettingsPodcast] = useState<PodcastSummary | null>(null);
   const [storageInfo, setStorageInfo] = useState<PodcastStorageInfo | null>(null);
@@ -350,7 +341,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [episodeScope, setEpisodeScope] = useState<EpisodeScope>(() => readEpisodeScope(userId));
   const [searchQuery, setSearchQuery] = useState('');
 
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const settingsDialog = useRef<HTMLDialogElement | null>(null);
   const previousCompleted = useRef<string | null>(null);
   const completedRevision =
@@ -803,7 +793,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const handleOpenSettings = (p: PodcastSummary, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (!canManageSources) return;
-    setContextMenu(null);
     setStorageInfo(null);
     setStorageError(null);
     setStorageNotice(null);
@@ -975,7 +964,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   }, [queueInfo?.total_pending, canManageSources, selectedPodcast?.id]);
 
   const handleDownloadAll = async (p: PodcastSummary) => {
-    setContextMenu(null);
     try {
       showNotice(t('podcasts.queueingAll', { title: p.title }));
       const res = await api<{ queued_episodes: number; message: string }>(
@@ -1027,33 +1015,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   };
 
-  const handleContextMenu = (e: React.MouseEvent, p: PodcastSummary) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!canManageSources) return;
-    setContextMenu({
-      x: Math.min(e.clientX, window.innerWidth - 220),
-      y: Math.min(e.clientY, window.innerHeight - 260),
-      podcast: p,
-    });
-  };
-
   useEffect(() => {
-    const handleGlobalClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setContextMenu(null);
-      }
-    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setContextMenu(null);
         setSettingsPodcast(null);
       }
     };
-    window.addEventListener('click', handleGlobalClick);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.removeEventListener('click', handleGlobalClick);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
@@ -1858,7 +1827,15 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   className="podcast-card"
                   key={p.id}
                   onClick={() => openDetail(p)}
-                  onContextMenu={(e) => handleContextMenu(e, p)}
+                  onContextMenu={(event) => {
+                    const trigger =
+                      event.currentTarget.querySelector<HTMLButtonElement>(
+                        '.podcast-card-menu-btn',
+                      );
+                    if (!trigger) return;
+                    event.preventDefault();
+                    trigger.click();
+                  }}
                   onKeyDown={(event) => {
                     if (
                       event.target === event.currentTarget &&
@@ -1893,19 +1870,66 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                       <h4 className="podcast-card-title" title={p.title}>
                         {p.title}
                       </h4>
-                      {canManageSources && (
-                        <button
-                          type="button"
-                          className="podcast-card-menu-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleContextMenu(e, p);
-                          }}
-                          title={t('podcasts.cardMenuTitle')}
-                          aria-label={t('podcasts.cardMenuAria', { title: p.title })}
-                        >
-                          <Icon name="more" />
-                        </button>
+                      {(canManageSources || p.followed) && (
+                        <Menu.Root>
+                          <Menu.Trigger
+                            className="podcast-card-menu-btn"
+                            onClick={(e) => e.stopPropagation()}
+                            title={t('podcasts.cardMenuTitle')}
+                            aria-label={t('podcasts.cardMenuAria', { title: p.title })}
+                          >
+                            <Icon name="more" />
+                          </Menu.Trigger>
+                          <Menu.Portal>
+                            <Menu.Positioner className="menu-positioner" align="end" sideOffset={4}>
+                              <Menu.Popup
+                                className="row-action-menu podcast-context-menu"
+                                onClick={(e) => e.stopPropagation()}
+                                aria-label={t('podcasts.cardMenuAria', { title: p.title })}
+                              >
+                                {p.followed && (
+                                  <Menu.Item
+                                    className="podcast-context-item"
+                                    onClick={() => setPersonalDownload(p)}
+                                  >
+                                    {t('podcasts.autoDownload')}
+                                  </Menu.Item>
+                                )}
+                                {canManageSources && (
+                                  <>
+                                    <Menu.Item
+                                      className="podcast-context-item"
+                                      onClick={() => handleOpenSettings(p)}
+                                    >
+                                      {t('podcasts.contextServerSettings')}
+                                    </Menu.Item>
+                                    <Menu.Item
+                                      className="podcast-context-item"
+                                      onClick={() => handleDownloadAll(p)}
+                                    >
+                                      {t('podcasts.contextDownloadAll')}
+                                    </Menu.Item>
+                                    <Menu.Item
+                                      className="podcast-context-item"
+                                      onClick={() => void handleRefreshPodcast(p.id)}
+                                    >
+                                      {t('podcasts.contextRefresh')}
+                                    </Menu.Item>
+                                  </>
+                                )}
+                                {p.followed && (
+                                  <Menu.Item
+                                    className="podcast-context-item danger"
+                                    disabled={followBusy === p.id}
+                                    onClick={() => void toggleFollow(p)}
+                                  >
+                                    {t('podcasts.unfollow')}
+                                  </Menu.Item>
+                                )}
+                              </Menu.Popup>
+                            </Menu.Positioner>
+                          </Menu.Portal>
+                        </Menu.Root>
                       )}
                     </div>
                     <p className="podcast-card-author">
@@ -1934,69 +1958,25 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                           )}
                         </span>
                       </div>
-                      <div className="podcast-card-actions">
+                      {!p.followed && (
                         <button
                           type="button"
-                          className={`podcast-card-action${p.followed ? '' : ' primary'}`}
+                          className="podcast-card-action primary"
                           disabled={followBusy === p.id}
                           onClick={(event) => {
                             event.stopPropagation();
                             void toggleFollow(p);
                           }}
                         >
-                          {p.followed ? t('podcasts.unfollow') : t('podcasts.follow')}
+                          {t('podcasts.follow')}
                         </button>
-                        {p.followed && (
-                          <button
-                            type="button"
-                            className="podcast-card-action"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setPersonalDownload(p);
-                            }}
-                          >
-                            {t('podcasts.autoDownload')}
-                          </button>
-                        )}
-                      </div>
+                      )}
                     </div>
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Floating Context Menu */}
-      {contextMenu && (
-        <div
-          ref={menuRef}
-          className="podcast-context-menu"
-          style={{ top: contextMenu.y, left: contextMenu.x }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div
-            className="podcast-context-item"
-            onClick={() => handleOpenSettings(contextMenu.podcast)}
-          >
-            {t('podcasts.contextServerSettings')}
-          </div>
-          <div
-            className="podcast-context-item"
-            onClick={() => handleDownloadAll(contextMenu.podcast)}
-          >
-            {t('podcasts.contextDownloadAll')}
-          </div>
-          <div
-            className="podcast-context-item"
-            onClick={() => {
-              setContextMenu(null);
-              void handleRefreshPodcast(contextMenu.podcast.id);
-            }}
-          >
-            {t('podcasts.contextRefresh')}
-          </div>
         </div>
       )}
 

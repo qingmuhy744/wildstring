@@ -230,7 +230,10 @@ function Choices({
               );
               feedback?.(track.id, 'accept');
             }}
-            aria-label={t('discover.row.play', { title: track.title })}
+            aria-label={t(onSelect ? 'discover.row.select' : 'discover.row.play', {
+              title: track.title,
+            })}
+            aria-pressed={onSelect ? (selected?.has(track.id) ?? false) : undefined}
           >
             <strong>
               {!feedback && player.current?.id === track.id && (
@@ -471,13 +474,9 @@ export function Discover({
       method: 'POST',
       body: JSON.stringify({ event_id: eventId(), track_id: id, action }),
     })
-      .then(() =>
-        setMessage(
-          action === 'accept'
-            ? t('discover.messages.feedbackAccepted')
-            : t('discover.messages.feedbackSaved'),
-        ),
-      )
+      .then(() => {
+        if (action !== 'accept') setMessage(t('discover.messages.feedbackSaved'));
+      })
       .catch(() => {
         setDaily((current) => {
           if (
@@ -534,7 +533,8 @@ export function Discover({
     ) as HTMLDetailsElement | null;
     if (details) {
       details.open = true;
-      details.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      details.querySelector('summary')?.focus({ preventScroll: true });
+      details.scrollIntoView({ block: 'start', behavior: 'instant' });
     }
   }
   const tabs = (
