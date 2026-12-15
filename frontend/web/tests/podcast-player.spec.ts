@@ -120,18 +120,29 @@ async function audioDuration(page: Page) {
   return duration;
 }
 
-test('待播列表可从节目列表和详情直接打开', async ({ page }) => {
+test('待播列表可从节目列表和详情直接打开', async ({ page }, info) => {
   await login(page);
   await podcastCatalog(page);
   for (const detail of [false, true]) {
     if (detail) await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
-    await page.getByRole('button', { name: '待播列表', exact: true }).click();
+    const trigger = page.getByRole('button', { name: '待播列表', exact: true });
+    await trigger.click();
     const dialog = page.getByRole('dialog', { name: '待播列表' });
-    await expect(dialog).toBeVisible();
+    const close = dialog.getByRole('button', { name: '关闭', exact: true });
+    await expect(close).toBeFocused();
+    await expect(dialog.getByRole('tab').first()).toBeVisible();
+    if (!detail) await captureThemes(page, dialog, info, 'podcast-inbox-focus');
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.locator(':focus')).toHaveCount(1);
+    await expect(close).not.toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await expect(close).toBeFocused();
     await page.keyboard.press('Escape');
-    if (await dialog.isVisible())
-      await page.locator('.podcasts-modal-backdrop').click({ position: { x: 2, y: 2 } });
     await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
   }
 });
 
@@ -672,6 +683,29 @@ test('切换接下来播放面板后左侧收音机仍保留', async ({ page }) 
   await expect(radio).toBeVisible();
   await page.getByRole('button', { name: '显示接下来播放', exact: true }).click();
   await expect(radio).toBeVisible();
+});
+
+test('收音机旋钮与桌面滑杆、静音和恢复同步', async ({ page }, info) => {
+  await openRadio(page);
+  const knob = page.getByRole('slider', { name: '收音机音量' });
+  const full = page.locator('.fullscreen-controls');
+  await knob.fill('0.43');
+  await expect(full.getByRole('slider', { name: '音量', exact: true })).toHaveValue('0.43');
+  await full.getByRole('button', { name: '静音', exact: true }).click();
+  await expect(knob).toHaveValue('0');
+  await page.mouse.move(0, 0);
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, full, info, 'radio-full-' + width);
+  }
+  await page.getByRole('button', { name: '收起全屏播放' }).click();
+  const bar = page.locator('.player');
+  await bar.getByRole('button', { name: '取消静音' }).click();
+  await expect.poll(async () => (await audio(page)).volume).toBeCloseTo(0.43);
+  for (const width of [935, 1360]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
+    await captureThemes(page, bar, info, 'radio-bar-' + width);
+  }
 });
 
 test('昼夜主题、真实调谐和音量、时间码跳转、断点进度与屏幕边界', async ({ page }, info) => {
@@ -1915,10 +1949,14 @@ for (const timed of [true, false]) {
       const response = await route.fetch();
       const json = await response.json();
       json.episodes[0].description =
-        (timed ? '<p>00:02 片头</p><p>0:00:06 正文</p>' : '') + '<p>冬日午后的散步</p>'.repeat(40);
+        (timed ? '<p>00:02 片头</p><p>0:00:06 正文</p><p>00:22 尾声</p>' : '') +
+        '<p>冬日午后的散步</p>'.repeat(40);
       await route.fulfill({ response, json });
     });
     await openRadio(page);
+    const duration = await audioDuration(page);
+    await expect(page.locator('.newspaper-byline')).toContainText(`0:${Math.floor(duration)}`);
+    await expect(page.locator('[data-timecode="22"]')).toHaveCount(0);
     const reader = page.locator('.newspaper-reader');
     const current = reader.locator('[aria-current="time"]');
     const jump = page.getByRole('button', { name: '回到当前段落' });
@@ -1939,3 +1977,41 @@ for (const timed of [true, false]) {
     await expect(jump).toHaveCount(0);
   });
 }
+
+test('规则批量加到最前保留列表顺序和失败项', async ({ page }, info) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.route('**/api/v1/podcasts', (route) =>
+    route.fulfill({
+      json: [
+        { id: 'first', title: '第一档', followed: true },
+        { id: 'second', title: '第二档', followed: true },
+      ],
+    }),
+  );
+  let preferences = { default_action: 'ignore', auto_limit: 3, shows: {} };
+  await page.route('**/api/v1/podcasts/queue/preferences', (route) => {
+    if (route.request().method() === 'PUT') {
+      const next = route.request().postDataJSON();
+      if (next.shows.first?.action === 'queue_next')
+        return route.fulfill({ status: 503, json: { detail: 'temporary_failure' } });
+      preferences = next;
+    }
+    return route.fulfill({ json: preferences });
+  });
+  await page.getByRole('button', { name: '待播列表', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '待播列表' });
+  await dialog.getByRole('tab', { name: /新集自动加入待播/ }).click();
+  const all = dialog.getByRole('checkbox', { name: '全选' });
+  await all.check();
+  await dialog.getByRole('button', { name: '自动加到最前', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('checkbox', { name: '选择 第一档' })).toBeChecked();
+  await expect(dialog.getByRole('checkbox', { name: '选择 第二档' })).not.toBeChecked();
+  await expect(all).toHaveJSProperty('indeterminate', true);
+  await expect(dialog.getByRole('listitem').locator('strong')).toHaveText(['第一档', '第二档']);
+  await expect(dialog.getByRole('combobox', { name: '第二档新集自动待播' })).toHaveValue(
+    'queue_next',
+  );
+  await captureThemes(page, dialog, info, 'rules-partial');
+});

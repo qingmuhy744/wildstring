@@ -721,6 +721,12 @@
 .book-audio-timeline {
   flex: 1 1 12rem;
 }
+.book-audio-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--danger);
+}
 .book-audio-bar-options {
   display: flex;
   flex-wrap: wrap;

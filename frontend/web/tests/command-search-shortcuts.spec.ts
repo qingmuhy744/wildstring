@@ -1,7 +1,47 @@
 import { expect } from '@playwright/test';
-import { audio, captureExperience, login, section, test } from './helpers';
+import { audio, captureExperience, captureThemes, login, section, test } from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
+test('从搜索框进入当前高亮歌曲并用左右键选择下一首播放', async ({ page }, info) => {
+  await login(page);
+  await page.locator('.track-row .track-title').first().click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  const source = (await audio(page)).source;
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: '搜索音乐' });
+  const input = dialog.getByRole('combobox', { name: '搜索音乐' });
+  const footer = dialog.locator('footer');
+  await input.fill('测试');
+  await expect(footer).toContainText('Tab');
+  await input.press('ArrowDown');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'match-1');
+  await input.press('ArrowLeft');
+  expect(await input.evaluate((node: HTMLInputElement) => node.selectionStart)).toBe(1);
+  await expect(footer).not.toContainText('← →');
+  const second = dialog.locator('.command-result').nth(1);
+  const title = await second.locator('strong').innerText();
+  await input.press('Tab');
+  await expect(second.getByRole('button').first()).toBeFocused();
+  await expect(footer).toContainText('← →');
+  await page.keyboard.press('ArrowRight');
+  await expect(second.getByRole('button', { name: '下一首播放' })).toBeFocused();
+  await expect(footer).not.toContainText('播放或打开');
+  await captureThemes(page, dialog, info, 'command-row');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: '播放队列', exact: true }).last().click();
+  await expect(page.locator('.queue-panel li').nth(1)).toContainText(title);
+  expect((await audio(page)).source).toBe(source);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await input.fill('测试');
+  await expect(dialog.getByText('合成测试专辑', { exact: true })).toBeVisible();
+  const album = dialog.locator('.command-result').filter({ hasText: '合成测试专辑' });
+  await album.getByRole('button').focus();
+  await expect(footer).not.toContainText('Shift + Enter');
+  await expect(footer).not.toContainText('← →');
+});
+
 test('全局搜索四类授权结果、回焦、空态与失败重试', async ({ page }) => {
   await login(page);
   const list = await (

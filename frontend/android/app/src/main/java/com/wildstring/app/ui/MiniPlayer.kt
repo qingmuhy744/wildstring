@@ -187,32 +187,34 @@ import androidx.compose.ui.unit.sp
                         }
                     }
                     Spacer(Modifier.width(4.dp))
-                    FilledIconButton(
-                        onClick = tactile(vm::toggle),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = colors.primary,
-                            contentColor = colors.onPrimary,
-                        ),
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            if (effectivePlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            if (effectivePlaying) stringResource(R.string.pause) else stringResource(R.string.play),
-                            Modifier.size(22.dp).offset(x = if (effectivePlaying) 0.dp else 1.dp),
-                        )
-                    }
-                    if (onCast != null) {
-                        IconButton(tactile(onCast), Modifier.testTag("mini-player-cast")) {
+                    Row(Modifier.miniPlayerActions(), verticalAlignment = Alignment.CenterVertically) {
+                        FilledIconButton(
+                            onClick = tactile(vm::toggle),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary,
+                            ),
+                            modifier = Modifier.size(48.dp),
+                        ) {
                             Icon(
-                                if (casting) Icons.Default.CastConnected else Icons.Default.Cast,
-                                stringResource(R.string.cast_output_aria),
-                                tint = if (casting) colors.primary else colors.onSurfaceVariant,
+                                if (effectivePlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                if (effectivePlaying) stringResource(R.string.pause) else stringResource(R.string.play),
+                                Modifier.size(22.dp).offset(x = if (effectivePlaying) 0.dp else 1.dp),
                             )
                         }
-                    }
-                    IconButton(tactile(onQueue), Modifier.testTag("mini-player-queue")) {
-                        val label = if (track?.isPodcast == true) R.string.pod_player_queue_label else R.string.play_queue
-                        Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(label), tint = colors.onSurfaceVariant)
+                        if (onCast != null) {
+                            IconButton(tactile(onCast), Modifier.testTag("mini-player-cast")) {
+                                Icon(
+                                    if (casting) Icons.Default.CastConnected else Icons.Default.Cast,
+                                    stringResource(R.string.cast_output_aria),
+                                    tint = if (casting) colors.primary else colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        IconButton(tactile(onQueue), Modifier.testTag("mini-player-queue")) {
+                            val label = if (track?.isPodcast == true) R.string.pod_player_queue_label else R.string.play_queue
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(label), tint = colors.onSurfaceVariant)
+                        }
                     }
                 }
                 MiniPlayerProgress(

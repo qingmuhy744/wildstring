@@ -1241,18 +1241,17 @@
   margin: auto;
   padding: 24px 38px 20px;
   color: var(--paper-ink);
-  grid-template-columns: minmax(128px, 1fr) minmax(286px, 560px) minmax(200px, 1fr);
+  grid-template-columns: minmax(100px, 1fr) minmax(286px, 560px) minmax(214px, 1fr);
   gap: 24px;
 }
 .fullscreen-player[data-player-kind='podcast'] .fullscreen-options {
-  flex-wrap: nowrap;
-  gap: 10px;
+  gap: 6px 10px;
 }
 .fullscreen-player[data-player-kind='podcast'] .playback-rate-control {
   color: var(--paper-muted);
   flex: none;
 }
-.fullscreen-player[data-player-kind='podcast'] .timeline input[type='range'] {
+.fullscreen-player[data-player-kind='podcast'] :is(.timeline, .volume) input[type='range'] {
   accent-color: var(--accent);
 }
 
@@ -1335,8 +1334,8 @@
 .fullscreen-player[data-player-kind='podcast'] .podcast-transport > .icon-button {
   padding: 0;
   color: var(--paper-ink);
-  background: color-mix(in srgb, var(--paper-ink) 5%, transparent);
-  border-color: color-mix(in srgb, var(--paper-line) 70%, transparent);
+  background: transparent;
+  border-color: transparent;
 }
 .fullscreen-player[data-player-kind='podcast']
   .podcast-transport
@@ -1349,7 +1348,7 @@
   border: 0;
   background: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 3px 10px #0001;
+  box-shadow: none;
 }
 .fullscreen-player[data-player-kind='podcast']
   .podcast-transport
@@ -1448,11 +1447,6 @@
   }
   .newspaper-masthead strong {
     font-size: 25px;
-  }
-}
-@media (min-width: 761px) and (max-width: 1400px) {
-  .fullscreen-player[data-player-kind='podcast'] .fullscreen-options .volume {
-    display: none;
   }
 }
 @media (max-width: 760px), (max-height: 580px) {
@@ -1609,6 +1603,11 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-radius: 6px;
   color: var(--paper-ink);
+}
+.newspaper-body [aria-current='time'] .podcast-timecode {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .newspaper-body [data-timecode] {
   font-variant-numeric: tabular-nums;

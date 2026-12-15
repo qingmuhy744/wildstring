@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { CastController, CastDevice, CastNode } from './cast';
@@ -44,6 +44,48 @@ export function restrictedRange(
       if (!event.repeat) castHint(event.currentTarget, reason);
     },
   };
+}
+
+/** Keep wheel gestures for scrolling until the listener focuses this particular slider. */
+export function VolumeRange({
+  onAdjust,
+  ...props
+}: React.InputHTMLAttributes<HTMLInputElement> & { onAdjust: (value: number) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const adjust = useEffectEvent((event: WheelEvent) => {
+    const input = ref.current!;
+    if (
+      document.activeElement !== input ||
+      props['aria-disabled'] ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.shiftKey ||
+      Math.abs(event.deltaY) <= Math.abs(event.deltaX)
+    )
+      return;
+    event.preventDefault();
+    const previous = input.valueAsNumber;
+    if (event.deltaY < 0) input.stepUp();
+    else input.stepDown();
+    if (input.valueAsNumber !== previous) onAdjust(input.valueAsNumber);
+  });
+  useEffect(() => {
+    const input = ref.current!;
+    input.addEventListener('wheel', adjust, { passive: false });
+    return () => input.removeEventListener('wheel', adjust);
+  }, []);
+  return (
+    <input
+      ref={ref}
+      type="range"
+      min="0"
+      max="1"
+      step="0.01"
+      {...props}
+      onChange={(event) => onAdjust(event.target.valueAsNumber)}
+    />
+  );
 }
 
 export function CastFixedRate({ label }: { label: string }) {
@@ -322,16 +364,14 @@ export function CastOutputControl({
                   >
                     {activeMuted ? t('cast.unmute') : t('cast.mute')}
                   </button>
-                  <input
+                  <VolumeRange
                     id="cast-volume-range"
-                    type="range"
-                    min={0}
                     max={100}
                     step={1}
                     value={activeVolume ?? (volumeUnavailable ? 0 : 25)}
                     aria-label={t('cast.remoteVolume')}
                     {...restrictedRange(volumeUnavailable && t('cast.noVolume'))}
-                    onChange={(event) => void cast.setRemoteVolume(Number(event.target.value))}
+                    onAdjust={(value) => void cast.setRemoteVolume(value)}
                   />
                 </div>
               </div>

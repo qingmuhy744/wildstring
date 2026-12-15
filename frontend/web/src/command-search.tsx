@@ -42,6 +42,7 @@ export function CommandSearch({
   const [results, setResults] = useState<Result[] | null>(null);
   const [error, setError] = useState('');
   const [index, setIndex] = useState(0);
+  const [focus, setFocus] = useState<'input' | 'row' | 'actions'>('input');
   const term = query.trim();
   useEffect(() => {
     if (!term) return;
@@ -115,6 +116,12 @@ export function CommandSearch({
               !results?.length
             )
               return;
+            if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              e.preventDefault();
+              document
+                .querySelector<HTMLButtonElement>('#match-' + index + ' .command-open')
+                ?.focus();
+            }
             if (e.key === 'Enter') {
               e.preventDefault();
               choose(results[index], e.shiftKey);
@@ -153,7 +160,13 @@ export function CommandSearch({
         ) : !results.length ? (
           <p role="status">{t('commands.empty')}</p>
         ) : null)}
-      <div id="command-results" role="grid" aria-label={label}>
+      <div
+        id="command-results"
+        role="grid"
+        aria-label={label}
+        onFocus={(event) => setFocus(event.target.closest('.command-actions') ? 'actions' : 'row')}
+        onBlur={() => setFocus('input')}
+      >
         {results?.map((row, i) => {
           const track = row.group === 'tracks' ? row.item : null;
           const title = 'title' in row.item ? row.item.title : row.item.name;
@@ -240,16 +253,36 @@ export function CommandSearch({
           );
         })}
       </div>
-      <footer>
-        <kbd>↑ ↓</kbd>
-        {t('commands.select')}
-        <kbd>← →</kbd>
-        {t('trackActions.moreOperations')}
-        <kbd>Enter</kbd>
-        {t('commands.open')}
-        <kbd>Shift + Enter</kbd>
-        {t('trackActions.playNext')}
-      </footer>
+      {results?.[index] && (
+        <footer>
+          {focus === 'input' && (
+            <>
+              <kbd>↑ ↓</kbd>
+              {t('commands.select')}
+              <kbd>Tab</kbd>
+              {t('commands.focusResult')}
+            </>
+          )}
+          {focus !== 'input' && results[index].group === 'tracks' && (
+            <>
+              <kbd>← →</kbd>
+              {t('trackActions.moreOperations')}
+            </>
+          )}
+          {focus !== 'actions' && (
+            <>
+              <kbd>Enter</kbd>
+              {t('commands.open')}
+            </>
+          )}
+          {focus !== 'actions' && results[index].group === 'tracks' && (
+            <>
+              <kbd>Shift + Enter</kbd>
+              {t('trackActions.playNext')}
+            </>
+          )}
+        </footer>
+      )}
     </DesktopDialog>
   );
 }

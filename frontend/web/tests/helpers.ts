@@ -164,6 +164,37 @@ export async function manageTab(page: Page, tab: string) {
     .click();
 }
 
+/** Measure from the first painted frame after activation, including the focused field. */
+export async function expectInstantFormFocus(trigger: Locator, form: Locator, target: Locator) {
+  await trigger.focus();
+  const frames = await form.evaluateHandle((node) => {
+    const frames = new Promise<number[][]>((resolve) => {
+      document.addEventListener(
+        'click',
+        () => {
+          const samples: number[][] = [];
+          function sample() {
+            samples.push([
+              node.getBoundingClientRect().top,
+              document.activeElement!.getBoundingClientRect().top,
+            ]);
+            if (samples.length === 8) resolve(samples);
+            else requestAnimationFrame(sample);
+          }
+          requestAnimationFrame(sample);
+        },
+        { once: true },
+      );
+    });
+    return { frames };
+  });
+  await trigger.press('Enter');
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+  const positions = await frames.evaluate(({ frames }) => frames);
+  for (const position of positions) expect(position).toEqual(positions[0]);
+}
+
 export async function captureThemes(
   page: Page,
   target: Locator,

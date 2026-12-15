@@ -4,10 +4,6 @@
   align-items: center;
 }
 
-.player-options .volume[data-remote] {
-  width: auto;
-}
-
 .cast-fixed-rate {
   min-width: 3rem;
   min-height: 32px;

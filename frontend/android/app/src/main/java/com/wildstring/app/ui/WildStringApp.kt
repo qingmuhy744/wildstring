@@ -1142,7 +1142,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         playerVisibleState.targetState = showPlayer
         val baseDestination = if (settings || (showPlayer && playerFromSettings)) "settings" else "catalog"
         val motionAllowed = preferences.interfaceAnimations && playbackMotionAllowed()
-        PlayerTransitionLayout(showPlayer, motionAllowed && playerState.current?.isPodcast == false, playerDismissY) { base ->
+        PlayerTransitionLayout(showPlayer, motionAllowed, playerDismissY, sharedElements = playerState.current?.isPodcast == false) { base ->
             Box(
                 base.fillMaxSize()
                     .then(if (showPlayer) Modifier.clearAndSetSemantics {} else Modifier)

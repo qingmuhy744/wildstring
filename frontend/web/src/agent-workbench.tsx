@@ -2057,9 +2057,9 @@ export function AgentTasks({
                       setUseAI(Boolean(schedule.parameters.use_ai));
                       setMaxCalls(Number(schedule.parameters.max_calls) || 4);
                       setConnection(String(schedule.parameters.connection_id || ''));
-                      document
-                        .getElementById('inspection-form')
-                        ?.scrollIntoView({ behavior: 'smooth' });
+                      const form = document.getElementById('inspection-form');
+                      form?.querySelector('input')?.focus({ preventScroll: true });
+                      form?.scrollIntoView({ behavior: 'instant' });
                     }}
                   >
                     {t('agentWorkbench.editSchedule')}

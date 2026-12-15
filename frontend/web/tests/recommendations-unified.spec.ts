@@ -1,4 +1,4 @@
-import { captureExperience, section, test } from './helpers';
+import { captureExperience, captureThemes, expectInstantFormFocus, section, test } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login, audio } from './helpers';
 const headers = { 'X-Wildstring-Client': 'web' };
@@ -256,11 +256,19 @@ test('个人与大家排行按真实范围请求，跨页队列完整且不展�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('库外推荐未开启时保留设置入口', async ({ page }) => {
+test('库外推荐未开启时保留设置入口', async ({ page }, info) => {
   await fixture(page);
   await page.getByRole('button', { name: '库外推荐', exact: true }).click();
   await expect(page.getByRole('button', { name: '设置收歌建议' })).toBeVisible();
   await captureExperience(page, 'external-off');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const preferences = page.locator('#recommendation-preferences');
+  await expectInstantFormFocus(
+    page.getByRole('button', { name: '设置收歌建议' }),
+    preferences,
+    preferences.locator('summary'),
+  );
+  await captureThemes(page, preferences, info, 'preferences', { viewport: true });
 });
 
 test('库外收歌建议只给线索，想收跨批保留，失败回滚与库内播放区分', async ({ page }, info) => {
@@ -596,6 +604,27 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
   await expect(panel.getByLabel('找歌与推荐模型连接')).toHaveValue('local');
 });
 
+test('每日推荐点播后台记录接受反馈，成功不留回执，失败仍提示', async ({ page }, info) => {
+  const { tracks } = await fixture(page);
+  const panel = page.getByRole('region', { name: '音乐发现', exact: true });
+  let count = 0;
+  await page.route('**/api/v1/recommendations/feedback', (route) =>
+    route.fulfill(++count === 1 ? { status: 204 } : { status: 503, json: {} }),
+  );
+  const accepted = page.waitForResponse('**/api/v1/recommendations/feedback');
+  await panel.getByRole('button', { name: '播放 ' + tracks[0].title, exact: true }).click();
+  expect((await accepted).request().postDataJSON()).toMatchObject({
+    action: 'accept',
+    track_id: tracks[0].id,
+  });
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  await expect(panel.locator(':scope > [role="status"]')).toHaveCount(0);
+  await captureThemes(page, panel, info, 'recommendation-play', { viewport: true });
+  await panel.getByRole('button', { name: '播放 ' + tracks[1].title, exact: true }).click();
+  await expect(panel.getByRole('alert')).toContainText('偏好未保存');
+  await expect(panel.locator('.daily-track')).toHaveCount(2);
+});
+
 test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并保存自选歌单', async ({ page }, info) => {
   const { tracks } = await fixture(page);
   const panel = page.getByRole('region', { name: '音乐发现', exact: true });
@@ -631,8 +660,17 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
     .poll(async () => (await savedQueue())?.tracks.map((track: any) => track.id))
     .toEqual([tracks[0].id, tracks[1].id, tracks[1].id]);
   await panel.getByRole('button', { name: '挑选歌曲', exact: true }).click();
-  await panel.getByRole('checkbox', { name: `选择 ${tracks[1].title}`, exact: true }).check();
-  await panel.getByRole('checkbox', { name: `选择 ${tracks[0].title}`, exact: true }).check();
+  const selectionName = '选择 ' + tracks[1].title;
+  const toggle = panel.getByRole('button', { name: selectionName, exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByRole('checkbox', { name: selectionName, exact: true })).toBeChecked();
+  await expect(panel.getByRole('group', { name: '挑选推荐歌曲' })).toContainText('已选 1 首');
+  expect((await audio(page)).source).toBe(before.source);
+  expect((await audio(page)).paused).toBe(true);
+  await captureThemes(page, panel, info, 'daily-select', { viewport: true });
+  await panel.getByRole('checkbox', { name: '选择 ' + tracks[0].title, exact: true }).check();
   await panel
     .getByRole('group', { name: '挑选推荐歌曲' })
     .getByRole('button', { name: '加入播放队列', exact: true })
@@ -666,6 +704,9 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
     path: `../../artifacts/daily-actions-${info.project.name}.png`,
     fullPage: true,
   });
+  await panel.getByRole('button', { name: '播放 ' + tracks[1].title, exact: true }).press('Enter');
+  await expect.poll(async () => (await audio(page)).source).not.toBe(before.source);
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
 });
 
 test('每日推荐加入已有歌单失败保留所选，可重试且不重复创建歌单', async ({ page }) => {

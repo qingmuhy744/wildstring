@@ -206,10 +206,6 @@
   min-width: 0;
 }
 @media (min-width: 761px) {
-  .player-options .volume {
-    width: 100px;
-    flex-shrink: 0;
-  }
   .player-options .quality-control {
     min-width: 75px;
   }
@@ -244,7 +240,9 @@
     grid-template-columns: minmax(170px, 1fr) minmax(240px, 1.3fr) max-content;
   }
   .player-options {
-    gap: 8px;
+    flex-wrap: wrap;
+    max-width: calc(100vw - 540px);
+    gap: 2px 8px;
   }
   .player-options .quality-control {
     flex: 0 0 85px;
@@ -256,18 +254,14 @@
   .player-options .quality-control select {
     width: 85px;
   }
-  .player-options .volume {
-    width: 82px;
-    white-space: nowrap;
-    gap: 6px;
-  }
-  .player-options .volume input {
-    width: 52px;
-  }
 }
 @media (min-width: 761px) and (max-width: 1100px) {
-  .player-options .volume {
-    display: none;
+  .player {
+    grid-template-columns: minmax(120px, 1fr) minmax(240px, 1.3fr) max-content;
+  }
+  .player .player-options {
+    max-width: min(320px, calc(100vw - 440px));
+    row-gap: 2px;
   }
   .player .play-state {
     display: none;

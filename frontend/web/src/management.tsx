@@ -14,7 +14,7 @@ import { TranscodingSettings } from './transcoding-settings';
 import { ServerSettings } from './server-settings';
 import { HostSettings } from './host-settings';
 import { useEffect, useRef, useState } from 'react';
-import { api, type Track, type TrackPage, type User } from './api';
+import { api, ApiError, type Track, type TrackPage, type User } from './api';
 import { Pagination } from './track-list';
 import { IntakePanel } from './intake-panel';
 import { MetadataJobs } from './metadata-tasks';
@@ -379,7 +379,9 @@ export function Management({
   const finished = useRef<string | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null),
     [jobs, setJobs] = useState<Jobs | null>(null),
-    [tracks, setTracks] = useState<TrackPage | null>(null);
+    [tracks, setTracks] = useState<TrackPage | null>(null),
+    [trackError, setTrackError] = useState<'failed' | 'denied' | null>(null),
+    [trackAttempt, setTrackAttempt] = useState(0);
   const [jobOffset, setJobOffset] = useState(0),
     [offset, setOffset] = useState(0),
     [draft, setDraft] = useState(''),
@@ -443,16 +445,20 @@ export function Management({
     const controller = new AbortController();
     if (tab === 'tracks') {
       setTracks(null);
+      setTrackError(null);
       api<TrackPage>(`/tracks?q=${encodeURIComponent(query)}&limit=25&offset=${offset}`, {
         signal: controller.signal,
       })
         .then(setTracks)
         .catch((reason) => {
-          if (!controller.signal.aborted) setError(reason.message);
+          if (!controller.signal.aborted)
+            setTrackError(
+              reason instanceof ApiError && reason.status === 403 ? 'denied' : 'failed',
+            );
         });
     }
     return () => controller.abort();
-  }, [tab, query, offset, revision]);
+  }, [tab, query, offset, revision, trackAttempt]);
   async function start(kind: 'import' | 'scan') {
     setBusy(true);
     setError('');
@@ -932,6 +938,22 @@ export function Management({
                               unit={t('management.unitTracks')}
                             />
                           </>
+                        ) : trackError ? (
+                          <p role="alert" className="error">
+                            {t(
+                              trackError === 'denied'
+                                ? 'errors.permission_required'
+                                : 'management.tracksLoadFailed',
+                            )}
+                            {trackError !== 'denied' && (
+                              <button
+                                className="text-button"
+                                onClick={() => setTrackAttempt((n) => n + 1)}
+                              >
+                                {t('management.reload')}
+                              </button>
+                            )}
+                          </p>
                         ) : (
                           <p role="status">{t('management.loadingTracks')}</p>
                         )}

@@ -49,6 +49,9 @@
 .settings-directory > button:nth-child(odd) {
   border-right: 1px solid var(--border);
 }
+.settings-directory > button > span:has(strong) {
+  align-self: start;
+}
 .settings-directory strong {
   display: block;
   font-size: 16px;

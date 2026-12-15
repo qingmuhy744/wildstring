@@ -6757,6 +6757,7 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   const { deviceA, trigger, speaker, state } = await openCastFixture(page);
   deviceA.capabilities.can_seek = false;
   deviceA.capabilities.can_set_volume = false;
+  deviceA.capabilities.can_mute = false;
   state.volume = null;
   const commands: CastCommandPayload[] = [];
   await page.route('**/api/v1/cast/commands', (route) => {
@@ -6780,7 +6781,11 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
     position_ms: 4000,
   });
   await expect(page.locator('.cast-volume-readout')).toHaveText('—');
-  // Let the episode start notification clear before counting cast hints.
+  await expect(page.locator('.player .volume')).toContainText('—');
+  await expect(
+    page.locator('.player').getByRole('button', { name: '静音', exact: true }),
+  ).toBeDisabled();
+  await expect(page.locator('.player').getByRole('slider', { name: '设备音量' })).toBeDisabled();
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
   const volume = page
     .getByTestId('cast-output-popover')
@@ -6873,6 +6878,12 @@ for (const podcast of [false, true]) {
     await expect(popover).toBeHidden();
     await expect(output).toBeFocused();
     if (podcast) await captureExperience(page, 'podcast-return');
+    const localVolume = (await audio(page)).volume;
+    await full.getByRole('button', { name: '静音', exact: true }).click();
+    await expect.poll(() => commands.at(-1)).toMatchObject({ action: 'set_mute', muted: true });
+    await full.getByRole('button', { name: '取消静音', exact: true }).click();
+    await expect.poll(() => commands.at(-1)).toMatchObject({ action: 'set_mute', muted: false });
+    expect((await audio(page)).volume).toBe(localVolume);
     await output.click();
     await local.click();
     await expect(output).toContainText('本机浏览器');

@@ -18,7 +18,13 @@ import {
 import { Cover } from './cover';
 import { PlaybackGlyph } from './playback-glyph';
 import { Icon } from './icons';
-import { CastOutputControl, CastFixedRate, castHint, restrictedRange } from './cast-output';
+import {
+  CastOutputControl,
+  CastFixedRate,
+  castHint,
+  restrictedRange,
+  VolumeRange,
+} from './cast-output';
 import type { CastController } from './cast';
 import { maybePlayRadioClick } from './radio-click';
 import { FavoriteButton, type Favorites } from './favorites';
@@ -172,7 +178,12 @@ export function usePlayer(userId: string) {
   // artwork and timed lyrics subscribe to progress.
   const [position] = useState(() => playbackPosition(saved?.position || 0));
   const [duration, setDuration] = useState(0);
-  const [volume, setVolume] = useState(saved?.volume ?? 0.8);
+  const [volume, setVolumeState] = useState(saved?.volume ?? 0.8);
+  const beforeMute = useRef(volume || 0.8);
+  function setVolume(value: number) {
+    if (value > 0) beforeMute.current = value;
+    setVolumeState(value);
+  }
   const [podcastPlaybackRate, setPlaybackRateState] = useState<PlaybackRate>(
     normalizePlaybackRate(saved?.playbackRate),
   );
@@ -2362,6 +2373,7 @@ export function usePlayer(userId: string) {
         ? `AAC ${plan.output.bitrate_kbps} kbps`
         : i18n.t('playerPage.playbackDirect'),
     start,
+    retryPlayback: () => (permissionBlocked.current ? toggle() : start(queue, index)),
     heart,
     startCollection: (tracks: Track[], target: number, total: number) =>
       start(
@@ -2529,6 +2541,7 @@ export function usePlayer(userId: string) {
     toggle,
     pause: pauseUser,
     setVolume,
+    toggleMute: () => setVolume(volume === 0 ? beforeMute.current : 0),
     refreshTrack,
     addToQueue,
     playNext: (track: Track) => addToQueue([track], true),
@@ -2889,8 +2902,9 @@ function BookPlayerBarContent({
             disabled={!chapter}
             aria-label={session.playing ? t('playerPage.pause') : t('playerPage.play')}
             aria-pressed={session.playing}
+            aria-busy={session.buffering}
           >
-            <PlaybackGlyph playing={session.playing} buffering={!chapter && !session.error} />
+            <PlaybackGlyph playing={session.playing} buffering={session.buffering} />
           </button>
           <button
             type="button"
@@ -2980,6 +2994,11 @@ function BookPlayerBarContent({
       {session.error ? (
         <div className="player-error" role="alert">
           {session.error}
+          {session.streamFailed && (
+            <button type="button" onClick={session.togglePlay}>
+              {t('bookshelf.retry')}
+            </button>
+          )}
         </div>
       ) : null}
     </>
@@ -3442,32 +3461,54 @@ function Timeline({
 export function VolumeControl({ player, cast }: { player: Player; cast?: CastController }) {
   const { t } = useTranslation();
   const casting = !!cast?.activeTargetId;
-  const label = t(casting ? 'cast.remoteVolume' : 'playerPage.volume');
+  const muted = casting ? !!cast.activeState?.muted : player.volume === 0;
+  const canMute = !casting || !!cast.activeDevice?.capabilities.can_mute;
+  const restricted = casting && !cast.activeDevice?.capabilities.can_set_volume;
+  const percent = casting ? cast.activeState?.volume : Math.round(player.volume * 100);
+  const readout = percent == null ? '—' : percent + '%';
   return (
-    <label className="volume" data-remote={casting || undefined}>
-      {label}
-      <input
-        type="range"
-        min="0"
-        max="1"
-        step="0.01"
-        aria-label={label}
-        value={
-          casting
-            ? (cast.activeState?.volume ??
-                (cast.activeDevice?.capabilities.can_set_volume ? 25 : 0)) / 100
-            : player.volume
-        }
-        {...restrictedRange(
-          casting && !cast.activeDevice?.capabilities.can_set_volume && t('cast.noVolume'),
-        )}
-        onChange={(event) => {
-          const value = Number(event.target.value);
-          if (casting) void cast.setRemoteVolume(value * 100);
-          else player.setVolume(value);
+    <div className="volume" data-remote={casting || undefined}>
+      <button
+        type="button"
+        className="icon-button volume-mute"
+        aria-label={t(muted ? 'cast.unmute' : 'cast.mute')}
+        aria-pressed={muted}
+        aria-disabled={!canMute}
+        onClick={(event) => {
+          if (!canMute) castHint(event.currentTarget, t('cast.noMute'));
+          else if (casting) void cast.setRemoteMute(!muted);
+          else player.toggleMute();
         }}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 9h4l5-4v14l-5-4H3z" />
+          {muted ? (
+            <path d="m16 9 6 6m0-6-6 6" />
+          ) : (
+            <path d="M16 8.5a5 5 0 0 1 0 7M19 5.5a9 9 0 0 1 0 13" />
+          )}
+        </svg>
+      </button>
+      <VolumeRange
+        aria-label={t(casting ? 'cast.remoteVolume' : 'playerPage.volume')}
+        aria-valuetext={readout}
+        data-help={t(restricted ? 'cast.noVolume' : 'playerPage.volumeHelp')}
+        value={(percent ?? (restricted ? 0 : 25)) / 100}
+        {...restrictedRange(restricted && t('cast.noVolume'))}
+        onAdjust={(value) =>
+          casting ? void cast.setRemoteVolume(value * 100) : player.setVolume(value)
+        }
       />
-    </label>
+      <span aria-hidden="true">{readout}</span>
+    </div>
   );
 }
 
@@ -3488,9 +3529,7 @@ export function PlaybackError({ player, cast }: { player: Player; cast?: CastCon
   return player.error ? (
     <div className="player-error" role="alert">
       {player.error}
-      <button onClick={() => player.start(player.queue, player.index)}>
-        {t('playerPage.retry')}
-      </button>
+      <button onClick={player.retryPlayback}>{t('playerPage.retry')}</button>
     </div>
   ) : null;
 }

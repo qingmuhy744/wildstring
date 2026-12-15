@@ -170,7 +170,19 @@ export function DesktopHelpProvider({ children }: { children: ReactNode }) {
         }
         return;
       }
-      if (next.source === pending?.source && delay > 0) return;
+      if (
+        active?.source
+          .closest('.player, .fullscreen-controls, [role="toolbar"]')
+          ?.contains(next.source) ||
+        delay === 0
+      ) {
+        clearTimers();
+        pending = null;
+        active = next;
+        setTarget(next);
+        return;
+      }
+      if (next.source === pending?.source) return;
       close();
       pending = next;
       timer = setTimeout(() => {
