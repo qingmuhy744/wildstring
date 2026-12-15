@@ -33,7 +33,7 @@ import {
   type PodcastPublisher,
   type PublisherDetail,
 } from './podcast-publishers';
-import { favoritePodcastEpisode } from './podcast-remote';
+import type { EpisodeFavorites } from './podcast-favorites';
 import { useTranslation } from 'react-i18next';
 
 export interface PodcastSummary {
@@ -93,13 +93,6 @@ export interface PodcastEpisode {
   resource_saved?: boolean;
   resource_automatic?: boolean;
   resource_playback_cached?: boolean;
-}
-
-export function isEpisodeFavorited(
-  episode: Pick<PodcastEpisode, 'favorite' | 'favorited' | 'loved'> | null | undefined,
-): boolean {
-  if (!episode) return false;
-  return Boolean(episode.favorite || episode.favorited || episode.loved);
 }
 
 export interface PodcastStorageInfo {
@@ -180,6 +173,7 @@ function safeParseDate(str?: string | null): number {
 }
 
 interface PodcastsProps {
+  favorites: EpisodeFavorites;
   userId: string;
   canEditPublishers?: boolean;
   canManageSources?: boolean;
@@ -270,6 +264,7 @@ function ShowDescription({ text }: { text: string }) {
 }
 
 export const PodcastsPage: React.FC<PodcastsProps> = ({
+  favorites,
   userId,
   canEditPublishers = false,
   canManageSources = false,
@@ -510,7 +505,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     if (filterMode === 'unplayed') {
       list = list.filter((ep) => !ep.completed);
     } else if (filterMode === 'favorited') {
-      list = list.filter((ep) => isEpisodeFavorited(ep));
+      list = list.filter((ep) => favorites.isFavorite(ep));
     }
 
     if (episodeScope === 'saved')
@@ -554,7 +549,15 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     });
 
     return list;
-  }, [selectedDetail?.episodes, sortField, sortOrder, filterMode, episodeScope, searchQuery]);
+  }, [
+    selectedDetail?.episodes,
+    sortField,
+    sortOrder,
+    filterMode,
+    episodeScope,
+    searchQuery,
+    favorites.isFavorite,
+  ]);
 
   const loadPodcasts = async (background = false) => {
     try {
@@ -1102,33 +1105,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   };
 
-  const toggleEpisodeFavorite = async (ep: PodcastEpisode) => {
-    const currentFav = isEpisodeFavorited(ep);
-    const targetFav = !currentFav;
-    try {
-      await favoritePodcastEpisode(ep.id, targetFav);
-      setSelectedDetail((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          episodes: prev.episodes.map((item) =>
-            item.id === ep.id
-              ? { ...item, favorite: targetFav, loved: targetFav, favorited: targetFav }
-              : item,
-          ),
-        };
-      });
-      setSelectedEpisode((prev) =>
-        prev && prev.id === ep.id
-          ? { ...prev, favorite: targetFav, loved: targetFav, favorited: targetFav }
-          : prev,
-      );
-      showNotice(targetFav ? t('podcasts.favoriteAdded') : t('podcasts.favoriteRemoved'));
-    } catch {
-      showNotice(t('podcasts.favoriteUpdateFailed'));
-    }
-  };
-
   useEffect(() => {
     void loadPodcasts();
     void loadPlaybackSettings();
@@ -1657,13 +1633,12 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                         },
                       },
                       {
-                        label: isEpisodeFavorited(ep)
+                        label: favorites.isFavorite(ep)
                           ? t('podcasts.unfavorite')
                           : t('podcasts.favorite'),
                         icon: 'heart',
-                        run: () => {
-                          void toggleEpisodeFavorite(ep);
-                        },
+                        disabled: favorites.pending.has(ep.id),
+                        run: () => void favorites.toggle(ep.id, favorites.isFavorite(ep)),
                       },
                       {
                         label: ep.resource_saved
@@ -2335,9 +2310,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           onSave={() => {
             void handleDownloadSingleEpisode(selectedEpisode);
           }}
-          onToggleFavorite={() => {
-            void toggleEpisodeFavorite(selectedEpisode);
-          }}
+          favorites={favorites}
         />
       )}
 

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
 import { Cover } from './cover';
+import { FavoriteButton, type Favorites } from './favorites';
 import { usePlaybackPosition } from './playback-state';
 import { PlaybackGlyph } from './playback-glyph';
 import i18n from './i18n';
@@ -518,6 +519,7 @@ function Upcoming({ player }: { player: Player }) {
 
 export function PodcastStage({
   player,
+  favorites,
   cast,
   active,
   showQueue,
@@ -525,6 +527,7 @@ export function PodcastStage({
   onPreview,
 }: {
   player: Player;
+  favorites: Favorites;
   cast?: CastController;
   active: boolean;
   showQueue: boolean;
@@ -640,7 +643,10 @@ export function PodcastStage({
             <span className="print-kicker">
               {t('podcastStage.currentEpisodeKicker', { status: listeningStatus })}
             </span>
-            <h1>{track.title}</h1>
+            <div className="newspaper-episode-title">
+              <h1>{track.title}</h1>
+              <FavoriteButton track={track} favorites={favorites} />
+            </div>
             <div className="newspaper-byline">
               {track.podcast_id && onOpenPodcast ? (
                 <button

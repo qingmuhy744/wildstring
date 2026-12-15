@@ -521,6 +521,129 @@ test('播客续播偏好保存失败可以重试，重试只提交偏好', async
   expect(queueWrites).toBe(0);
 });
 
+test('播放中的单集收藏在全屏、迷你条、详情和筛选间同步，刷新后仍可取消', async ({ page }, info) => {
+  await openRadio(page);
+  const full = page.locator('.fullscreen-player');
+  const mini = page.locator('.player');
+  const heart = full.getByRole('article').getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const smallHeart = mini.getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const path = '/api/v1/podcasts/episodes/radio-6/favorite';
+  const ids = async () =>
+    (await (await page.request.get('/api/v1/podcasts/favorites/ids')).json()).ids;
+  try {
+    await expect(heart).toHaveAttribute('aria-pressed', 'false');
+    await heart.focus();
+    await heart.press('Enter');
+    await expect(heart).toHaveAttribute('aria-pressed', 'true');
+    await expect(heart).toBeEnabled();
+    await expect(page.getByText('已加入单集收藏')).toHaveCount(0);
+    expect(await ids()).toContain('radio-6');
+    expect((await audio(page)).paused).toBe(true);
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+    await captureThemes(page, full, info, 'podcast-favorite-full');
+    await page.setViewportSize({ width: 935, height: 830 });
+    await captureThemes(page, full, info, 'podcast-favorite-full-narrow');
+    await full.getByRole('button', { name: '收起全屏播放' }).click();
+    await expect(smallHeart).toHaveAttribute('aria-pressed', 'true');
+    await captureThemes(page, mini, info, 'podcast-favorite-mini-narrow', { viewport: true });
+    await page.getByRole('button', { name: '已收藏', exact: true }).click();
+    const row = page.locator('.podcast-episode-row').filter({ hasText: '第 6 集' });
+    await row.locator('.episode-title').click();
+    const detail = page.getByRole('dialog', { name: /第 6 集/ });
+    await detail.getByRole('button', { name: '取消收藏' }).click();
+    await expect(smallHeart).toHaveAttribute('aria-pressed', 'false');
+    await detail.getByRole('button', { name: '关闭详情' }).click();
+    await expect(row).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await captureThemes(page, mini, info, 'podcast-favorite-mini', { viewport: true });
+    await smallHeart.click();
+    await expect(row).toHaveCount(1);
+    await expect(smallHeart).toBeEnabled();
+    await page.reload();
+    await expect(smallHeart).toHaveAttribute('aria-pressed', 'true');
+    await smallHeart.click();
+    await expect(smallHeart).toHaveAttribute('aria-pressed', 'false');
+    await expect(smallHeart).toBeEnabled();
+    expect(await ids()).not.toContain('radio-6');
+  } finally {
+    await page.request.put(path, {
+      headers: { 'X-Wildstring-Client': 'web' },
+      data: { favorite: false },
+    });
+  }
+});
+
+test('播客长标题换行时收藏按钮仍对齐首行右侧', async ({ page }, info) => {
+  const title =
+    '第 6 集：从海峡两岸的声音说起，聊聊那些年在电台里遇见的人和事 feat. TheAfternoonRadioBroadcastSpecialEdition';
+  await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    detail.episodes.find((episode: { id: string }) => episode.id === 'radio-6').title = title;
+    await route.fulfill({ response, json: detail });
+  });
+  await openRadio(page);
+  const full = page.locator('.fullscreen-player');
+  const article = full.getByRole('article');
+  const heading = article.getByRole('heading', { name: title });
+  const heart = article.getByRole('button', { name: /收藏该单集 第 6 集/ });
+  await expect(heading).toBeVisible();
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: 830 });
+    const text = await heading.evaluate((el) => ({
+      ...el.getBoundingClientRect().toJSON(),
+      line: parseFloat(getComputedStyle(el).lineHeight),
+      overflow: el.scrollWidth - el.clientWidth,
+    }));
+    const button = await heart.evaluate((el) => el.getBoundingClientRect().toJSON());
+    expect(text.height).toBeGreaterThan(text.line);
+    expect(text.overflow).toBeLessThanOrEqual(1);
+    expect(button.left).toBeGreaterThan(text.right);
+    expect(Math.abs(button.top + button.height / 2 - text.top - text.line / 2)).toBeLessThan(5);
+    await expect(heart).toBeInViewport({ ratio: 1 });
+    await captureThemes(page, full, info, `podcast-favorite-long-${width}`);
+  }
+});
+
+test('播放页收藏失败可重试，切集后不把上一集的结果显示在新单集上', async ({ page }) => {
+  await openRadio(page);
+  const full = page.locator('.fullscreen-player');
+  const heart = full.getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const url = '**/api/v1/podcasts/episodes/radio-6/favorite';
+  await page.route(url, (route) => route.fulfill({ status: 403 }), { times: 1 });
+  await heart.click();
+  await expect(page.getByText('暂时无法更新收藏状态，请重试')).toBeVisible();
+  await expect(heart).toHaveAttribute('aria-pressed', 'false');
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(url, async (route) => {
+    await pending;
+    await route.fulfill({ json: { episode_id: 'radio-6', favorite: true, loved: true } });
+  });
+  await heart.click();
+  await expect(heart).toBeDisabled();
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+  await expect(heart).toHaveAttribute('aria-busy', 'true');
+  await full.getByRole('button', { name: '下一集', exact: true }).click();
+  const next = full.getByRole('button', { name: /收藏该单集 第 5 集/ });
+  await expect(next).toBeEnabled();
+  const response = page.waitForResponse(url);
+  release();
+  await response;
+  await expect(next).toHaveAttribute('aria-pressed', 'false');
+  await full.getByRole('button', { name: '收起全屏播放' }).click();
+  await page
+    .locator('.podcast-episode-row')
+    .filter({ hasText: '第 6 集' })
+    .locator('.episode-play-btn')
+    .click();
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('全屏播客进度在鼠标移开和失焦后仍显示，键盘可以定位', async ({ page }) => {
   await openRadio(page);
   const bar = page

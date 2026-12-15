@@ -575,8 +575,8 @@ export function Library({
     [bulkBusy, setBulkBusy] = useState(false);
   const closePlayer = useCallback(() => setLyricsOpen(false), []);
   const player = usePlayer(currentUser.id),
-    cast = useCast(currentUser.id, player),
-    favorites = useFavorites(revision, setNotice);
+    cast = useCast(currentUser.id, player);
+  const favorites = useFavorites(revision, setNotice, player.current?.id);
   const bookAudio = useBookAudioSession({
     cast,
     activeElsewhere: player.wantsPlayback || player.playing,
@@ -1901,6 +1901,7 @@ export function Library({
             )}
             {(view === 'podcasts' || !!focusPodcastId) && (
               <PodcastsPage
+                favorites={favorites.episodes}
                 userId={currentUser.id}
                 onNotice={setNotice}
                 canEditPublishers={canManage}
