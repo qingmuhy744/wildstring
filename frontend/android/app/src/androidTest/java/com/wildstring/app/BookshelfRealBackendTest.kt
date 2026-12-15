@@ -58,6 +58,21 @@ class BookshelfRealBackendTest {
         compose.onNodeWithTag("nav-books").performClick()
     }
 
+    private fun tapReader() {
+        // These are independent taps. A double tap on the text selects a word.
+        compose.onNodeWithTag("book-reader-stage").performTouchInput {
+            advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
+            click(center)
+        }
+    }
+
+    private fun setDarkPaper(dark: Boolean) {
+        // The same account retains paper preferences across books and test retries.
+        val paper = compose.onNodeWithText(uiString(R.string.books_dark))
+        if (paper.fetchSemanticsNode().config[SemanticsProperties.Selected] != dark) paper.performClick()
+        paper.assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, dark))
+    }
+
     @Test fun opensLibraryAndReadsInBothModes() {
         val endpoint = InstrumentationRegistry.getArguments().getString("realBackend")
         assumeTrue("Disposable synthetic realBackend is required", endpoint != null)
@@ -189,23 +204,20 @@ class BookshelfRealBackendTest {
         compose.onNodeWithTag("book-reader-top-bar").assertIsDisplayed()
         compose.onNodeWithTag("book-reader-bottom-bar").assertDoesNotExist()
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+        setDarkPaper(false)
         val paginated = compose.onAllNodesWithText(uiString(R.string.books_pages))
         if (paginated.fetchSemanticsNodes().isNotEmpty()) paginated.onFirst().performClick()
         compose.onNodeWithText(uiString(R.string.books_scroll)).assertIsDisplayed()
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         capture("reader-scroll.png")
         val stage = compose.onNodeWithTag("book-reader-stage").getBoundsInRoot()
-        compose.onNodeWithTag("book-reader-stage").performTouchInput { click(center) }
+        tapReader()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("book-reader-top-bar").fetchSemanticsNodes().isEmpty()
         }
         assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
         capture("reader-immersive.png")
-        // Two deliberate taps to toggle chrome. A double tap now selects a word.
-        compose.onNodeWithTag("book-reader-stage").performTouchInput {
-            advanceEventTime(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 1)
-            click(center)
-        }
+        tapReader()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag("book-reader-top-bar").fetchSemanticsNodes().isNotEmpty()
         }
@@ -304,7 +316,7 @@ class BookshelfRealBackendTest {
                 items.last().get("block_index").asInt == 1
         }
         compose.runOnIdle { vm.settings.appearance("dark") }
-        compose.onNodeWithText(uiString(R.string.books_dark)).performClick()
+        setDarkPaper(true)
         compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
         compose.onNode(hasText(uiString(R.string.books_contents)) and hasClickAction()).performClick()
         compose.onNodeWithText("Chapter 2 — The Door").assertIsDisplayed()
@@ -639,6 +651,9 @@ class BookshelfRealBackendTest {
                 compose.waitUntil(15_000) {
                     compose.onAllNodesWithTag("book-reader-audio-toggle").fetchSemanticsNodes().isNotEmpty()
                 }
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
+                setDarkPaper(false)
+                compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performClick()
                 val stage = compose.onNodeWithTag("book-reader-stage").getBoundsInRoot()
                 compose.onNodeWithTag("book-reader-audio-toggle").performClick()
                 compose.waitUntil(12_000) {
@@ -670,14 +685,14 @@ class BookshelfRealBackendTest {
                     pagerBounds.bottom <= audioBounds.top,
                 )
                 capture("reader-pages-companion-audio-light.png")
-                compose.onNodeWithTag("book-reader-stage").performTouchInput { click(center) }
+                tapReader()
                 compose.waitUntil(5_000) {
                     compose.onAllNodesWithTag("book-reader-top-bar").fetchSemanticsNodes().isEmpty() &&
                         compose.onAllNodesWithTag("book-reader-bottom-bar").fetchSemanticsNodes().isEmpty()
                 }
                 assertTrue(compose.runOnIdle { activeController.isPlaying })
                 assertTrue(compose.onNodeWithTag("book-reader-stage").getBoundsInRoot() == stage)
-                compose.onNodeWithTag("book-reader-stage").performTouchInput { click(center) }
+                tapReader()
                 compose.waitUntil(10_000) {
                     compose.onAllNodesWithTag("book-reader-audio-bar").fetchSemanticsNodes().isNotEmpty()
                 }
