@@ -58,7 +58,19 @@ export default defineConfig(({ command, mode }) => {
             source: `
 const STATIC = ${JSON.stringify(files)};
 const CACHE = 'wildstring-shell-' + ${JSON.stringify(version)};
-self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(STATIC.map(path => new Request(path, {cache: 'reload'})))).then(() => self.skipWaiting())); });
+async function install() {
+  const cache = await caches.open(CACHE);
+  const previous = (await caches.keys()).find(key => key.startsWith('wildstring-shell-') && key !== CACHE);
+  const old = previous && await caches.open(previous);
+  await Promise.all(STATIC.map(async path => {
+    // Only the build's hashed asset URLs are immutable. Always refresh the shell and icons.
+    const existing = old && path.startsWith('/assets/') && await old.match(path);
+    if (existing) await cache.put(path, existing);
+    else await cache.add(new Request(path, {cache: 'reload'}));
+  }));
+  await self.skipWaiting();
+}
+self.addEventListener('install', event => event.waitUntil(install()));
 self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('wildstring-shell-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);

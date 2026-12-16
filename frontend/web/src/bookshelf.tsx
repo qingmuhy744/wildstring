@@ -2,6 +2,7 @@ import { Toaster } from 'sonner';
 import type { AssistantContext, OpenDrafts } from './agent-api';
 import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { usePlaybackPosition } from './playback-state';
 import { useTranslation } from 'react-i18next';
 import { ApiError, api, NetworkError, time } from './api';
 import {
@@ -25,14 +26,17 @@ import {
   BookAlignmentNotice,
   BookJumpNotice,
   BookReader,
+  type EbookChapter,
   ebookContents,
   matchingChapter,
+} from './book-reader';
+import {
+  readingBookId,
   audioRemainingMs,
   type AudioManifest,
   type Book,
   type BookAudioSession,
-  type EbookChapter,
-} from './book-reader';
+} from './book-session';
 import { Icon } from './icons';
 import './bookshelf.css';
 import {
@@ -282,10 +286,6 @@ function BookMetadataForm({
       )}
     </form>
   );
-}
-
-export function readingBookId() {
-  return /^\/books\/([a-zA-Z0-9_-]+)\/read\/?$/.exec(window.location.pathname)?.[1];
 }
 
 function AskBook({ book, onAsk }: { book: Book; onAsk: (context: AssistantContext) => void }) {
@@ -1531,6 +1531,10 @@ export function Bookshelf({
     'reading',
   );
 
+  const audioPositionMs = usePlaybackPosition(
+    audioSession.positionMs,
+    !reading && audioSession.book?.id === selected?.id,
+  );
   if (selected && reading) {
     return (
       <dialog
@@ -1583,6 +1587,7 @@ export function Bookshelf({
         .join(' · ')
     : '';
   const isSelectedAudioLoaded = Boolean(selected && audioSession.book?.id === selected.id);
+
   const isSelectedPlaying = Boolean(isSelectedAudioLoaded && audioSession.playing);
   const readingProgress = selected?.reading_progress;
   const savedListeningProgress = selected?.listening_progress;
@@ -1595,15 +1600,12 @@ export function Bookshelf({
       ? {
           chapter_index: audioSession.current.chapter_index,
           chapter_title: audioSession.current.title,
-          chapter_position_ms: audioSession.positionMs,
-          book_position_ms: audioSession.current.start_book_ms + audioSession.positionMs,
+          chapter_position_ms: audioPositionMs,
+          book_position_ms: audioSession.current.start_book_ms + audioPositionMs,
           total_duration_ms: liveAudioTotal,
           overall_ratio:
             liveAudioTotal > 0
-              ? Math.min(
-                  1,
-                  (audioSession.current.start_book_ms + audioSession.positionMs) / liveAudioTotal,
-                )
+              ? Math.min(1, (audioSession.current.start_book_ms + audioPositionMs) / liveAudioTotal)
               : 0,
           playback_rate: audioSession.rate,
           completed: false,

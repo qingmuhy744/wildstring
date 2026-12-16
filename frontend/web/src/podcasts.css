@@ -652,7 +652,8 @@
   font-weight: 500;
 }
 
-.podcast-episodes-list {
+.podcast-episodes-list,
+.podcast-episodes-list > [data-track-block] {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -1459,16 +1460,6 @@
     .podcast-episode-row .episode-title
   ) {
   color: var(--podcast-ink);
-}
-
-.podcasts-page .podcast-episode-row.completed {
-  opacity: 0.62;
-  transition: opacity 0.15s ease;
-}
-
-.podcasts-page .podcast-episode-row.completed:hover,
-.podcasts-page .podcast-episode-row.completed:focus-within {
-  opacity: 0.92;
 }
 
 .podcasts-page .podcast-episode-row.completed .episode-play-btn {

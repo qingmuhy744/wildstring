@@ -1,3 +1,4 @@
+import { visibleInterval } from './visible-interval';
 import type { OpenDrafts } from './agent-api';
 import { DriveAccounts, type DriveBinding } from './remote-storage';
 import { MusicUploader } from './music-uploader';
@@ -355,10 +356,10 @@ export function Management({
         })
         .catch(() => undefined);
     void load();
-    const timer = setInterval(load, downloadPending > 0 ? 5000 : 12000);
+    const timer = visibleInterval(load, downloadPending > 0 ? 5000 : 12000);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      timer?.();
     };
   }, [canPodcastAdmin, downloadPending]);
   function setTab(value: ManagementTab) {
@@ -438,10 +439,7 @@ export function Management({
   }, [overview?.preferences.name]);
   useEffect(() => {
     if (!['overview', 'jobs', 'intake'].includes(tab)) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) setTick((v) => v + 1);
-    }, 2000);
-    return () => clearInterval(timer);
+    return visibleInterval(() => setTick((v) => v + 1), 2000);
   }, [tab]);
   useEffect(() => {
     const controller = new AbortController();

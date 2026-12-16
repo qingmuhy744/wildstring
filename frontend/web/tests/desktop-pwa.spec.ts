@@ -2,6 +2,20 @@ import { expect } from '@playwright/test';
 import { login, personalSettings, section, test } from './helpers';
 
 test('桌面应用清单和本机图标完整，缓存仅包含页面资源', async ({ page }) => {
+  // Simulate a previous install without starting this build's service worker.
+  await page.goto('/manifest.webmanifest');
+  const previous = await page.evaluate(async () => {
+    const html = await (await fetch('/')).text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const path = doc.querySelector('script[src^="/assets/"]')!.getAttribute('src')!;
+    const response = await fetch(path);
+    const headers = new Headers(response.headers);
+    headers.set('X-Test-Shell', 'previous');
+    const old = await caches.open('wildstring-shell-fixture');
+    await old.put(path, new Response(await response.arrayBuffer(), { headers }));
+    await old.put('/index.html', new Response('stale shell'));
+    return path;
+  });
   await page.goto('/');
   const manifest = await page.locator('link[rel=manifest]').getAttribute('href');
   const response = await page.request.get(manifest!);
@@ -43,6 +57,18 @@ test('桌面应用清单和本机图标完整，缓存仅包含页面资源', as
   });
   expect(cached).toEqual(expect.arrayContaining([manifest, ...icons.map((icon) => icon.src)]));
   expect(cached.some((path) => path.startsWith('/api/') || path.startsWith('/oauth/'))).toBe(false);
+  expect(
+    await page.evaluate(async (path) => {
+      const key = (await caches.keys()).find(
+        (name) => name.startsWith('wildstring-shell-') && name !== 'wildstring-shell-fixture',
+      )!;
+      const shell = await caches.open(key);
+      return [
+        (await shell.match(path))?.headers.get('X-Test-Shell'),
+        (await (await shell.match('/index.html'))?.text())?.includes(path),
+      ];
+    }, previous),
+  ).toEqual(['previous', true]);
 });
 
 test('安装操作需要用户点击，取消后可再试，安装完成后隐藏按钮', async ({ page }) => {

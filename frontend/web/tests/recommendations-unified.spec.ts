@@ -281,6 +281,11 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
   await name.fill('');
   await expect(save).toBeDisabled();
   await name.fill('周末路上听');
+  await section(page, '全部歌曲');
+  await section(page, '推荐');
+  await expect(name).toHaveValue('周末路上听');
+  await expect(rows).toHaveCount(29);
+  await expect(rows.first().locator('strong')).toHaveText(tracks[1].title);
   await preview.getByRole('button', { name: '修改需求' }).click();
   await expect(prompt).toBeFocused();
   await expect(prompt).toHaveValue('选一些适合周末出行的歌，优先选我曲库里的。');
@@ -295,6 +300,10 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
   await rows.first().hover();
   await captureThemes(page, preview, info, 'candidate-playing');
   let saved: string[] = [];
+  let creates = 0;
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().endsWith('/api/v1/playlists')) creates++;
+  });
   await page.route('**/api/v1/playlists', (route) =>
     route.request().method() === 'POST'
       ? route.fulfill({ json: { id: 'preview-test', version: 1, name: '周末路上听' } })
@@ -304,8 +313,16 @@ test('长歌单预览压缩行高，调序和移除后试听与保存使用相�
     saved = route.request().postDataJSON().track_ids;
     return route.fulfill({ json: { id: 'preview-test', version: 2, name: '周末路上听' } });
   });
+  await page.route('**/api/v1/playlists/preview-test/tracks', (route) => route.abort(), {
+    times: 1,
+  });
   await save.click();
+  await expect(preview.getByRole('alert')).toContainText('歌单已建立');
+  await section(page, '全部歌曲');
+  await section(page, '推荐');
+  await preview.getByRole('button', { name: '重试保存' }).click();
   await expect(preview).toHaveCount(0);
+  expect(creates).toBe(1);
   expect(saved).toEqual([tracks[1].id, tracks[0].id, ...items.slice(2, -1).map((i) => i.track.id)]);
 });
 

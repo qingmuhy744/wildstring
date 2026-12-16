@@ -13,7 +13,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from './i18n';
-import type { Book, BookAudioSession } from './book-reader';
+import { audioRemainingMs, type Book, type BookAudioSession } from './book-session';
 import {
   api,
   eventId,
@@ -548,13 +548,18 @@ export function usePlayer(userId: string) {
   useEffect(() => {
     const save = () => saveRef.current();
     window.addEventListener('pagehide', save);
-    const timer = setInterval(save, 5000);
+    const timer = playing ? setInterval(save, 5000) : undefined;
     return () => {
       clearInterval(timer);
       window.removeEventListener('pagehide', save);
-      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
     };
-  }, []);
+  }, [playing]);
+  useEffect(
+    () => () => {
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    },
+    [],
+  );
   useEffect(() => {
     if (restored.current) return;
     restored.current = true;
@@ -624,7 +629,8 @@ export function usePlayer(userId: string) {
     const flush = () => {
       if (element) {
         currentTracker.sample(element);
-        currentTracker.report();
+        if (element.paused) void currentTracker.flush();
+        else currentTracker.report();
       }
     };
     const timer = setInterval(flush, 5000);
@@ -2607,6 +2613,7 @@ export function usePlayer(userId: string) {
           suppressSeekCheckpoint.current = false;
         } else {
           checkpointPodcast('seek', true);
+          if (audio.current?.paused) saveRef.current();
         }
         if (audio.current) tracker.current.afterSeek(audio.current);
       },
@@ -2706,11 +2713,14 @@ export function useSystemMediaSession(player: Player, books: BookAudioSession) {
   const duration = chapter?.duration_ms ?? 0;
   useEffect(() => {
     if (!navigator.mediaSession?.setPositionState || !book || duration <= 0) return;
-    navigator.mediaSession.setPositionState({
-      duration: duration / 1000,
-      position: Math.min(duration, Math.max(0, books.positionMs)) / 1000,
-      playbackRate: books.rate,
-    });
+    const sync = () =>
+      navigator.mediaSession.setPositionState({
+        duration: duration / 1000,
+        position: Math.min(duration, Math.max(0, books.positionMs.read())) / 1000,
+        playbackRate: books.rate,
+      });
+    sync();
+    return books.positionMs.subscribe(sync);
   }, [book, duration, books.positionMs, books.rate]);
 
   const handle = useEffectEvent(
@@ -2913,7 +2923,8 @@ function BookPlayerBarContent({
     else castHint(control, t('cast.noSeek'));
   };
   const durationSeconds = (chapter?.duration_ms || 0) / 1000;
-  const positionSeconds = session.positionMs / 1000;
+  const positionMs = usePlaybackPosition(session.positionMs);
+  const positionSeconds = positionMs / 1000;
   const chaptersCount = session.chapters?.length ?? 0;
   return (
     <>
@@ -3027,6 +3038,13 @@ function BookPlayerBarContent({
             max={durationSeconds || 1}
             step="0.1"
             value={Math.min(positionSeconds, durationSeconds || 0)}
+            style={
+              {
+                '--played': durationSeconds
+                  ? `${(positionSeconds / durationSeconds) * 100}%`
+                  : '0%',
+              } as CSSProperties
+            }
             disabled={!chapter}
             {...restrictedRange(!session.canSeek && t('cast.noSeek'))}
             onInput={(event) =>
@@ -3035,7 +3053,11 @@ function BookPlayerBarContent({
           />
           <time>{time(durationSeconds)}</time>
           <span className="book-bar-remaining">
-            {t('bookshelf.timeRemaining', { time: time(session.remainingMs / 1000) })}
+            {t('bookshelf.timeRemaining', {
+              time: time(
+                audioRemainingMs(session.chapters ?? [], session.index, positionMs) / 1000,
+              ),
+            })}
           </span>
         </div>
       </div>
@@ -3056,7 +3078,7 @@ function BookPlayerBarContent({
         {session.book && session.chapters && (
           <AudioChapterDrawer
             bookId={session.book.id}
-            positionMs={session.positionMs}
+            positionMs={positionMs}
             chapters={session.chapters}
             currentIndex={session.index}
             onChoose={(index, position) => session.choose(index, true, position)}
@@ -3588,6 +3610,7 @@ export function VolumeControl({ player, cast }: { player: Player; cast?: CastCon
           fineKey: fineVolumeKey,
         })}
         value={(percent ?? (restricted ? 0 : 25)) / 100}
+        style={{ '--played': `${percent ?? (restricted ? 0 : 25)}%` } as CSSProperties}
         {...restrictedRange(restricted && t('cast.noVolume'))}
         onAdjust={(value) =>
           casting ? void cast.setRemoteVolume(value * 100) : player.setVolume(value)

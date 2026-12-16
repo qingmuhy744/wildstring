@@ -1,5 +1,4 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { TrackPage } from './api';
 
 const BLOCK_ROWS = 25;
 const WINDOW_THRESHOLD = 150;
@@ -15,13 +14,15 @@ export type TrackBlockMeasurements = Map<string, { width: number; height: number
 
 export function TrackWindow({
   page,
+  episodes = false,
   discOffsets,
   listSize,
   measurements,
   anchorID,
   renderTrack,
 }: {
-  page: TrackPage;
+  page: { items: readonly { id: string }[]; offset: number };
+  episodes?: boolean;
   discOffsets: readonly number[];
   listSize: string;
   measurements: TrackBlockMeasurements;
@@ -115,10 +116,12 @@ export function TrackWindow({
     const placeholder =
       measured?.width === width
         ? measured.height
-        : `calc(${count} * var(--track-row-height) + ${discs} * var(--track-disc-height))`;
+        : episodes
+          ? `calc(${count} * 9rem)`
+          : `calc(${count} * var(--track-row-height) + ${discs} * var(--track-disc-height))`;
     return (
       <div
-        role={shown ? 'rowgroup' : undefined}
+        role={shown && !episodes ? 'rowgroup' : undefined}
         aria-hidden={!shown || undefined}
         key={key}
         data-track-block={key}

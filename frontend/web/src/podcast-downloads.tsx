@@ -1,3 +1,4 @@
+import { visibleInterval } from './visible-interval';
 import { useEffect, useState } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
@@ -113,10 +114,7 @@ export function PodcastDownloadManager() {
 
   useEffect(() => {
     void fetchQueue();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void fetchQueue();
-    }, 2000);
-    return () => window.clearInterval(timer);
+    return visibleInterval(fetchQueue, 2000);
   }, []);
   return (
     <section

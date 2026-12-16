@@ -123,6 +123,35 @@ input[type='range'] {
   padding: 0;
   cursor: pointer;
 }
+/* Native macOS controls can lose their accent when the PWA is inactive. */
+@media (forced-colors: none) {
+  @supports selector(input::-webkit-slider-thumb) {
+    :is(.player, .fullscreen-controls) :is(.timeline, .volume) input[type='range']:enabled {
+      appearance: none;
+      border: 0;
+      border-radius: 999px;
+      background: linear-gradient(
+        to right,
+        var(--accent) var(--played),
+        color-mix(in srgb, currentColor 22%, transparent) var(--played)
+      );
+      color: inherit;
+      height: 18px;
+      background-size: 100% 4px;
+      background-repeat: no-repeat;
+      background-position: center;
+    }
+    :is(.player, .fullscreen-controls) :is(.timeline, .volume) input:enabled::-webkit-slider-thumb {
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid var(--surface-input);
+      background: var(--accent);
+      box-shadow: 0 0 0 1px var(--border);
+    }
+  }
+}
 input[type='range']:disabled {
   cursor: default;
 }

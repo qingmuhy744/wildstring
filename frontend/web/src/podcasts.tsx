@@ -1,3 +1,5 @@
+import { visibleInterval } from './visible-interval';
+import { TrackWindow, type TrackBlockMeasurements } from './track-window';
 import type { Player } from './player';
 import { Menu } from '@base-ui/react/menu';
 import { motion } from 'motion/react';
@@ -258,6 +260,7 @@ function ShowDescription({ text }: { text: string }) {
   );
 }
 
+const noDiscs: number[] = [];
 export const PodcastsPage: React.FC<PodcastsProps> = ({
   favorites,
   userId,
@@ -314,6 +317,15 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   // Download queue state
   const [queueInfo, setQueueInfo] = useState<DownloadQueueInfo | null>(null);
+  const measurements = useMemo<TrackBlockMeasurements>(() => new Map(), [selectedPodcast?.id]);
+  const downloads = useMemo(
+    () => ({
+      active: new Map(queueInfo?.downloading.map((task) => [task.episode_id, task])),
+      queued: new Set(queueInfo?.queued.map((task) => task.episode_id)),
+      failed: new Map(queueInfo?.failed.map((task) => [task.episode_id, task])),
+    }),
+    [queueInfo],
+  );
 
   // Settings modal state
   const [settingsPodcast, setSettingsPodcast] = useState<PodcastSummary | null>(null);
@@ -958,10 +970,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   useEffect(() => {
     void fetchQueue();
     const intervalTime = queueInfo && queueInfo.total_pending > 0 ? 3000 : 10000;
-    const timer = setInterval(() => {
-      void fetchQueue();
-    }, intervalTime);
-    return () => clearInterval(timer);
+    return visibleInterval(fetchQueue, intervalTime);
   }, [queueInfo?.total_pending, canManageSources, selectedPodcast?.id]);
 
   const handleDownloadAll = async (p: PodcastSummary) => {
@@ -1567,226 +1576,243 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               </div>
             ) : (
               <div className="podcast-episodes-list">
-                {displayedEpisodes.map((ep) => (
-                  <RowMenu
-                    className={`podcast-episode-row${ep.completed ? ' completed' : ''}`}
-                    key={ep.id}
-                    label={ep.title}
-                    actions={[
-                      {
-                        label: t('podcasts.playEpisode'),
-                        icon: 'play',
-                        run: () => playEpisode(ep, selectedPodcast),
-                      },
-                      {
-                        label: t('podcastProgressDialog.playFromStart'),
-                        icon: 'play',
-                        run: () => playEpisode(ep, selectedPodcast, true),
-                      },
-                      {
-                        label: t('podcasts.playNext'),
-                        icon: 'next',
-                        run: () => queueEpisode(ep, selectedPodcast, true),
-                      },
-                      {
-                        label: t('podcasts.addToQueue'),
-                        icon: 'queue',
-                        run: () => queueEpisode(ep, selectedPodcast, false),
-                      },
-                      {
-                        label: ep.completed
-                          ? t('podcasts.markUnplayed')
-                          : t('podcasts.markCompleted'),
-                        icon: 'select',
-                        run: () => {
-                          void toggleEpisodeCompleted(ep);
-                        },
-                      },
-                      {
-                        label: favorites.isFavorite(ep)
-                          ? t('podcasts.unfavorite')
-                          : t('podcasts.favorite'),
-                        icon: 'heart',
-                        disabled: favorites.pending.has(ep.id),
-                        run: () => void favorites.toggle(ep.id, favorites.isFavorite(ep)),
-                      },
-                      {
-                        label: ep.resource_saved
-                          ? t('podcasts.unsave')
-                          : t('podcasts.saveToServer'),
-                        icon: 'download',
-                        run: () => {
-                          void handleDownloadSingleEpisode(ep);
-                        },
-                      },
-                    ]}
-                  >
-                    <button
-                      type="button"
-                      className="episode-play-btn"
-                      onClick={() => playEpisode(ep, selectedPodcast)}
-                      title={t('podcasts.playEpisodeTitle')}
-                    >
-                      ▶
-                    </button>
-                    <div className="episode-main-info">
-                      <button
-                        type="button"
-                        className="episode-title episode-title-button"
-                        onClick={() => setSelectedEpisode(ep)}
-                        title={t('podcasts.episodeDetailsTitle')}
+                <TrackWindow
+                  episodes
+                  page={{ items: displayedEpisodes, offset: 0 }}
+                  measurements={measurements}
+                  listSize="episodes"
+                  discOffsets={noDiscs}
+                  renderTrack={(index) => {
+                    const ep = displayedEpisodes[index];
+                    return (
+                      <RowMenu
+                        className={`podcast-episode-row${ep.completed ? ' completed' : ''}`}
+                        key={ep.id}
+                        label={ep.title}
+                        actions={[
+                          {
+                            label: t('podcasts.playEpisode'),
+                            icon: 'play',
+                            run: () => playEpisode(ep, selectedPodcast),
+                          },
+                          {
+                            label: t('podcastProgressDialog.playFromStart'),
+                            icon: 'play',
+                            run: () => playEpisode(ep, selectedPodcast, true),
+                          },
+                          {
+                            label: t('podcasts.playNext'),
+                            icon: 'next',
+                            run: () => queueEpisode(ep, selectedPodcast, true),
+                          },
+                          {
+                            label: t('podcasts.addToQueue'),
+                            icon: 'queue',
+                            run: () => queueEpisode(ep, selectedPodcast, false),
+                          },
+                          {
+                            label: ep.completed
+                              ? t('podcasts.markUnplayed')
+                              : t('podcasts.markCompleted'),
+                            icon: 'select',
+                            run: () => {
+                              void toggleEpisodeCompleted(ep);
+                            },
+                          },
+                          {
+                            label: favorites.isFavorite(ep)
+                              ? t('podcasts.unfavorite')
+                              : t('podcasts.favorite'),
+                            icon: 'heart',
+                            disabled: favorites.pending.has(ep.id),
+                            run: () => void favorites.toggle(ep.id, favorites.isFavorite(ep)),
+                          },
+                          {
+                            label: ep.resource_saved
+                              ? t('podcasts.unsave')
+                              : t('podcasts.saveToServer'),
+                            icon: 'download',
+                            run: () => {
+                              void handleDownloadSingleEpisode(ep);
+                            },
+                          },
+                        ]}
                       >
-                        {ep.title}
-                      </button>
-                      <div className="episode-sub-meta">
-                        {ep.pub_date && (
-                          <span className="ep-date">{formatEpisodeDate(ep.pub_date)}</span>
-                        )}
-                        {ep.duration_seconds > 0 && (
-                          <span className="ep-duration">{formatDuration(ep.duration_seconds)}</span>
-                        )}
-                        {ep.download_status === 'downloaded' && (
-                          <span
-                            className="ep-download-badge"
-                            title={t('podcasts.serverBadgeTitle')}
-                          >
-                            {t('podcasts.serverBadge')}
-                          </span>
-                        )}
-                        {(() => {
-                          const activeTask = queueInfo?.downloading.find(
-                            (d) => d.episode_id === ep.id,
-                          );
-                          const queuedTask = queueInfo?.queued.find((d) => d.episode_id === ep.id);
-                          const failedTask = queueInfo?.failed.find((d) => d.episode_id === ep.id);
-                          if (activeTask) {
-                            const label =
-                              activeTask.status === 'retrying'
-                                ? localizeTaskError(t, activeTask.error)
-                                : `${t('podcasts.preparing')}${
-                                    activeTask.progress_pct != null
-                                      ? ` ${Math.round(activeTask.progress_pct)}%`
-                                      : ''
-                                  }${activeTask.speed_human ? ` · ${activeTask.speed_human}` : ''}`;
-                            return <span className="ep-download-badge">{label}</span>;
-                          }
-                          if (
-                            queuedTask ||
-                            ['downloading', 'queued'].includes(ep.download_status || '')
-                          ) {
-                            return (
-                              <span className="ep-download-badge">{t('podcasts.preparing')}</span>
-                            );
-                          }
-                          if (failedTask || ep.download_status === 'failed') {
-                            return (
-                              <>
-                                <span
-                                  className="ep-status-tag"
-                                  title={localizeTaskError(t, failedTask?.error)}
-                                >
-                                  {localizeTaskError(t, failedTask?.error)}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="ep-download-btn"
-                                  onClick={(e) => void handleDownloadSingleEpisode(ep, e, true)}
-                                >
-                                  {t('podcastDownloads.retrySingle')}
-                                </button>
-                              </>
-                            );
-                          }
-                          return null;
-                        })()}
-                        {ep.resource_playback_cached &&
-                          !ep.resource_saved &&
-                          !ep.resource_automatic && (
-                            <span className="ep-status-tag">{t('podcasts.playbackCache')}</span>
-                          )}
                         <button
                           type="button"
-                          className="ep-download-btn"
-                          onClick={(e) => void handleDownloadSingleEpisode(ep, e)}
-                          title={
-                            ep.resource_saved
-                              ? t('podcasts.releaseSaveRef')
-                              : t('podcasts.saveKeepAudio')
-                          }
+                          className="episode-play-btn"
+                          onClick={() => playEpisode(ep, selectedPodcast)}
+                          title={t('podcasts.playEpisodeTitle')}
                         >
-                          {ep.resource_saved
-                            ? t('podcasts.savedCancel')
-                            : ep.resource_automatic
-                              ? t('podcasts.autoSavedManual')
-                              : t('podcasts.saveToServer')}
+                          ▶
                         </button>
-                        {ep.completed && (
-                          <span className="ep-status-tag">{t('podcasts.playedBadge')}</span>
-                        )}
-                        {!ep.completed && ep.position_seconds > 0 && (
-                          <span className="ep-status-tag">
-                            {t('podcasts.playedUpTo', {
-                              time: formatDuration(ep.position_seconds),
-                            })}
-                          </span>
-                        )}
-                      </div>
-                      {ep.description && (
-                        <div className="episode-desc-snippet">
-                          {cleanPodcastDescription(ep.description)}
+                        <div className="episode-main-info">
+                          <button
+                            type="button"
+                            className="episode-title episode-title-button"
+                            onClick={() => setSelectedEpisode(ep)}
+                            title={t('podcasts.episodeDetailsTitle')}
+                          >
+                            {ep.title}
+                          </button>
+                          <div className="episode-sub-meta">
+                            {ep.pub_date && (
+                              <span className="ep-date">{formatEpisodeDate(ep.pub_date)}</span>
+                            )}
+                            {ep.duration_seconds > 0 && (
+                              <span className="ep-duration">
+                                {formatDuration(ep.duration_seconds)}
+                              </span>
+                            )}
+                            {ep.download_status === 'downloaded' && (
+                              <span
+                                className="ep-download-badge"
+                                title={t('podcasts.serverBadgeTitle')}
+                              >
+                                {t('podcasts.serverBadge')}
+                              </span>
+                            )}
+                            {(() => {
+                              const activeTask = downloads.active.get(ep.id);
+                              const queuedTask = downloads.queued.has(ep.id);
+                              const failedTask = downloads.failed.get(ep.id);
+                              if (activeTask) {
+                                const label =
+                                  activeTask.status === 'retrying'
+                                    ? localizeTaskError(t, activeTask.error)
+                                    : `${t('podcasts.preparing')}${
+                                        activeTask.progress_pct != null
+                                          ? ` ${Math.round(activeTask.progress_pct)}%`
+                                          : ''
+                                      }${activeTask.speed_human ? ` · ${activeTask.speed_human}` : ''}`;
+                                return <span className="ep-download-badge">{label}</span>;
+                              }
+                              if (
+                                queuedTask ||
+                                ['downloading', 'queued'].includes(ep.download_status || '')
+                              ) {
+                                return (
+                                  <span className="ep-download-badge">
+                                    {t('podcasts.preparing')}
+                                  </span>
+                                );
+                              }
+                              if (failedTask || ep.download_status === 'failed') {
+                                return (
+                                  <>
+                                    <span
+                                      className="ep-status-tag"
+                                      title={localizeTaskError(t, failedTask?.error)}
+                                    >
+                                      {localizeTaskError(t, failedTask?.error)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="ep-download-btn"
+                                      onClick={(e) => void handleDownloadSingleEpisode(ep, e, true)}
+                                    >
+                                      {t('podcastDownloads.retrySingle')}
+                                    </button>
+                                  </>
+                                );
+                              }
+                              return null;
+                            })()}
+                            {ep.resource_playback_cached &&
+                              !ep.resource_saved &&
+                              !ep.resource_automatic && (
+                                <span className="ep-status-tag">{t('podcasts.playbackCache')}</span>
+                              )}
+                            <button
+                              type="button"
+                              className="ep-download-btn"
+                              onClick={(e) => void handleDownloadSingleEpisode(ep, e)}
+                              title={
+                                ep.resource_saved
+                                  ? t('podcasts.releaseSaveRef')
+                                  : t('podcasts.saveKeepAudio')
+                              }
+                            >
+                              {ep.resource_saved
+                                ? t('podcasts.savedCancel')
+                                : ep.resource_automatic
+                                  ? t('podcasts.autoSavedManual')
+                                  : t('podcasts.saveToServer')}
+                            </button>
+                            {ep.completed && (
+                              <span className="ep-status-tag">{t('podcasts.playedBadge')}</span>
+                            )}
+                            {!ep.completed && ep.position_seconds > 0 && (
+                              <span className="ep-status-tag">
+                                {t('podcasts.playedUpTo', {
+                                  time: formatDuration(ep.position_seconds),
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          {ep.description && (
+                            <div className="episode-desc-snippet">
+                              {cleanPodcastDescription(ep.description)}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                    <div className="episode-row-actions">
-                      <button
-                        type="button"
-                        className={`episode-queue-btn${
-                          currentEpisodeId === ep.id && isPlayingPodcast
-                            ? ' active'
-                            : queuedSet.has(ep.id)
-                              ? ' queued'
-                              : ''
-                        }`}
-                        aria-pressed={
-                          !(currentEpisodeId === ep.id && isPlayingPodcast) && queuedSet.has(ep.id)
-                        }
-                        disabled={currentEpisodeId === ep.id && isPlayingPodcast}
-                        onClick={() => {
-                          if (queuedSet.has(ep.id) && onRemoveQueuedEpisode) {
-                            onRemoveQueuedEpisode(ep.id);
-                            showNotice(t('podcasts.removedFromQueue'));
-                          } else {
-                            queueEpisode(ep, selectedPodcast, false);
-                          }
-                        }}
-                        title={
-                          currentEpisodeId === ep.id && isPlayingPodcast
-                            ? t('podcasts.queueStatePlaying')
-                            : queuedSet.has(ep.id)
-                              ? t('podcasts.queueStateRemove')
-                              : t('podcasts.queueStateAdd')
-                        }
-                      >
-                        <span className="episode-queue-label">
-                          {currentEpisodeId === ep.id && isPlayingPodcast
-                            ? t('podcasts.nowPlaying')
-                            : queuedSet.has(ep.id)
-                              ? t('podcasts.queuedBadge')
-                              : t('podcasts.addToQueueBtn')}
-                        </span>
-                        {[
-                          t('podcasts.nowPlaying'),
-                          t('podcasts.queuedBadge'),
-                          t('podcasts.addToQueueBtn'),
-                        ].map((label) => (
-                          <span className="episode-queue-measure" aria-hidden="true" key={label}>
-                            {label}
-                          </span>
-                        ))}
-                      </button>
-                    </div>
-                  </RowMenu>
-                ))}
+                        <div className="episode-row-actions">
+                          <button
+                            type="button"
+                            className={`episode-queue-btn${
+                              currentEpisodeId === ep.id && isPlayingPodcast
+                                ? ' active'
+                                : queuedSet.has(ep.id)
+                                  ? ' queued'
+                                  : ''
+                            }`}
+                            aria-pressed={
+                              !(currentEpisodeId === ep.id && isPlayingPodcast) &&
+                              queuedSet.has(ep.id)
+                            }
+                            disabled={currentEpisodeId === ep.id && isPlayingPodcast}
+                            onClick={() => {
+                              if (queuedSet.has(ep.id) && onRemoveQueuedEpisode) {
+                                onRemoveQueuedEpisode(ep.id);
+                                showNotice(t('podcasts.removedFromQueue'));
+                              } else {
+                                queueEpisode(ep, selectedPodcast, false);
+                              }
+                            }}
+                            title={
+                              currentEpisodeId === ep.id && isPlayingPodcast
+                                ? t('podcasts.queueStatePlaying')
+                                : queuedSet.has(ep.id)
+                                  ? t('podcasts.queueStateRemove')
+                                  : t('podcasts.queueStateAdd')
+                            }
+                          >
+                            <span className="episode-queue-label">
+                              {currentEpisodeId === ep.id && isPlayingPodcast
+                                ? t('podcasts.nowPlaying')
+                                : queuedSet.has(ep.id)
+                                  ? t('podcasts.queuedBadge')
+                                  : t('podcasts.addToQueueBtn')}
+                            </span>
+                            {[
+                              t('podcasts.nowPlaying'),
+                              t('podcasts.queuedBadge'),
+                              t('podcasts.addToQueueBtn'),
+                            ].map((label) => (
+                              <span
+                                className="episode-queue-measure"
+                                aria-hidden="true"
+                                key={label}
+                              >
+                                {label}
+                              </span>
+                            ))}
+                          </button>
+                        </div>
+                      </RowMenu>
+                    );
+                  }}
+                />
               </div>
             )}
           </div>

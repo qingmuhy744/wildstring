@@ -150,6 +150,7 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     "book-curation-batch": ["task-scoped-draft-review.spec.ts", "bookshelf-series-ai.spec.ts"],
     "book-curation-draft": ["book-curation.spec.ts", "bookshelf-series-ai.spec.ts"],
     "book-reader": ["bookshelf.spec.ts"],
+    "book-session": ["bookshelf.spec.ts", "playback-sync.spec.ts", "cast-output.spec.ts"],
     "book-library-rules": ["bookshelf-rules-rsi.spec.ts"],
     "book-libraries-admin": [
         "task-scoped-draft-review.spec.ts",
