@@ -1,8 +1,13 @@
-状态：草案
+状态：已确认
 
 # 播客人物识别、声纹归档与异地逐字稿转写方案
 
-实现边界：下文 API、表结构和直连音频策略均为提案，不是现有能力（当前 Android 音频路由见 [0.8.12 说明](../releases/v0.8.12.md)）。音频转写与声纹原型已在本地 `MOSS-Transcribe-Diarize/runs/podcast-pipeline/` 完成《声东击西》#406、#407 实测验证。
+实现进度与范围边界：
+- **已落地（Phase 1 + Phase 2）**：
+  - 独立跨平台 Worker 仓库 `wildstring-transcribe-worker`（Worker Protocol v1、`MOSS-Transcribe-Diarize` HF/vLLM、默认推荐 `3D-Speaker CAM++ zh-cn` 192 维 ONNX 轻量声纹、独立 NAS 轻量 `voiceprint_only` 容器镜像）；
+  - WildString 服务端 SQLite Schema v80（`transcription_workers`、`podcast_transcription_jobs`、`podcast_episode_transcripts`）、Worker Protocol v1 全套接口（含 `?compact=1` 16 kHz 32 kbps Ogg/Opus 实时压缩流、`audio_sha256`、`Idempotency-Key`、取消与租约过期重排、本地 Cue 声纹命名）、`podcast.transcription` SSE 事件广播；
+  - Web（管理中心「转写节点」令牌管理 + 播客舞台服务端逐字稿状态/触发/取消/实时跟读）与 Android（服务端逐字稿拉取、触发、取消、轮询与跟读）。
+- **剩余范围（Phase 3–5）**：跨期人物声纹库（`podcast_people` / `podcast_episode_people`）与说话人手动认领回填、Show Notes 术语词表提取与云端 LLM 最小编辑护栏、新集自动转写规则与 AI 助手检索工具。
 
 ---
 
