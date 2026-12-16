@@ -39,7 +39,9 @@ import com.google.gson.JsonParseException
 import com.wildstring.app.R
 import com.wildstring.app.data.*
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -50,9 +52,88 @@ internal fun PodcastTranscript(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val draft by vm.localTranscript.collectAsStateWithLifecycle()
-    val segments = draft?.takeIf { it.owner == owner && it.episodeId == episodeId }?.segments
+    val localSegments = draft?.takeIf { it.owner == owner && it.episodeId == episodeId }?.segments
+    val serverEpisodeId = remember(episodeId) {
+        if (episodeId.startsWith("podcast_ep_")) episodeId.removePrefix("podcast_ep_") else null
+    }
+    var remote by remember(owner, serverEpisodeId) { mutableStateOf<EpisodeTranscriptResponse?>(null) }
+    var remoteActionError by remember(owner, serverEpisodeId) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(owner, serverEpisodeId) {
+        if (owner == null || serverEpisodeId == null) return@LaunchedEffect
+        try {
+            remote = vm.repository.podcastTranscript(serverEpisodeId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            remote = null
+        }
+    }
+
+    LaunchedEffect(owner, serverEpisodeId, remote?.status) {
+        if (owner == null || serverEpisodeId == null) return@LaunchedEffect
+        val status = remote?.status
+        if (status != "queued" && status != "running") return@LaunchedEffect
+        while (true) {
+            delay(5_000L)
+            try {
+                val updated = vm.repository.podcastTranscript(serverEpisodeId)
+                remote = updated
+                if (updated.status != "queued" && updated.status != "running") break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep polling quietly on transient network hiccups
+            }
+        }
+    }
+
+    val serverSegments = remember(remote) { remote?.toSegments() }
+    val segments = localSegments ?: serverSegments
+    val hasLocalOverride = localSegments != null
+    val remoteStatus = remote?.status ?: "none"
+    val canStartServer = serverEpisodeId != null &&
+        owner != null &&
+        remote?.canTranscribe == true &&
+        (remote?.configuredWorkers ?: 0) > 0
+    val canCancelServer = serverEpisodeId != null &&
+        owner != null &&
+        remote?.canTranscribe == true &&
+        (remoteStatus == "queued" || remoteStatus == "running")
+
+    val startServer: (Boolean) -> Unit = { force ->
+        if (serverEpisodeId != null) scope.launch {
+            busy = true
+            remoteActionError = null
+            try {
+                remote = vm.repository.startPodcastTranscription(serverEpisodeId, force = force)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                remoteActionError = e.message ?: context.getString(R.string.pod_transcript_action_failed)
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val cancelServer: () -> Unit = {
+        if (serverEpisodeId != null) scope.launch {
+            busy = true
+            remoteActionError = null
+            try {
+                remote = vm.repository.cancelPodcastTranscription(serverEpisodeId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                remoteActionError = e.message ?: context.getString(R.string.pod_transcript_action_failed)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && owner != null) scope.launch {
             busy = true
@@ -83,6 +164,7 @@ internal fun PodcastTranscript(
     Column(Modifier.fillMaxSize().testTag("podcast-transcript")) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(stringResource(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+        remoteActionError?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
         if (segments == null) {
             val timeline = remember(description, duration) {
                 val text = buildPodcastArticleText(description, duration) {}
@@ -92,12 +174,46 @@ internal fun PodcastTranscript(
                 }
             }
             val timeWidth = with(LocalDensity.current) { (if ((timeline.lastOrNull()?.first ?: 0) >= 3_600_000L) 72.sp else 48.sp).toDp() }
+            val job = remote?.job
+            val statusMessage = when (remoteStatus) {
+                "queued" -> stringResource(R.string.pod_transcript_queued)
+                "running" -> if (job != null && job.totalChunks > 0) {
+                    stringResource(R.string.pod_transcript_running_chunks, job.progressChunk, job.totalChunks)
+                } else {
+                    stringResource(R.string.pod_transcript_running)
+                }
+                "failed" -> stringResource(
+                    R.string.pod_transcript_failed,
+                    job?.errorDetail?.takeIf { it.isNotBlank() } ?: job?.errorCode ?: "",
+                )
+                else -> stringResource(R.string.pod_transcript_reason)
+            }
             LazyColumn(contentPadding = PaddingValues(16.dp)) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(stringResource(R.string.pod_transcript_empty), style = MaterialTheme.typography.titleLarge)
-                        Text(stringResource(R.string.pod_transcript_reason), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        FilledTonalButton(open, enabled = !busy && owner != null) { Text(stringResource(R.string.pod_transcript_open)) }
+                        Text(
+                            statusMessage,
+                            color = if (remoteStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (canStartServer && remoteStatus == "none") {
+                                Button(tactile { startServer(false) }, enabled = !busy) {
+                                    Text(stringResource(R.string.pod_transcript_generate))
+                                }
+                            } else if (canStartServer && remoteStatus == "failed") {
+                                Button(tactile { startServer(true) }, enabled = !busy) {
+                                    Text(stringResource(R.string.pod_transcript_retry))
+                                }
+                            } else if (canCancelServer) {
+                                OutlinedButton(tactile { cancelServer() }, enabled = !busy) {
+                                    Text(stringResource(R.string.pod_transcript_cancel))
+                                }
+                            }
+                            FilledTonalButton(open, enabled = !busy && owner != null) {
+                                Text(stringResource(R.string.pod_transcript_open))
+                            }
+                        }
                         HorizontalDivider()
                         Text(stringResource(R.string.pod_transcript_timeline), style = MaterialTheme.typography.titleMedium)
                         if (timeline.isEmpty()) {
@@ -120,8 +236,10 @@ internal fun PodcastTranscript(
             val local = vm.position.collectAsStateWithLifecycle()
             TranscriptReader(segments, wide, { cast.value.activeState?.positionMs ?: local.value }, vm::seek) {
                 IconButton(open, enabled = !busy) { Icon(Icons.Default.FolderOpen, stringResource(R.string.pod_transcript_open)) }
-                IconButton(tactile { vm.localTranscript.value = null; error = null }, enabled = !busy) {
-                    Icon(Icons.Default.Close, stringResource(R.string.pod_transcript_close))
+                if (hasLocalOverride) {
+                    IconButton(tactile { vm.localTranscript.value = null; error = null }, enabled = !busy) {
+                        Icon(Icons.Default.Close, stringResource(R.string.pod_transcript_close))
+                    }
                 }
             }
         }

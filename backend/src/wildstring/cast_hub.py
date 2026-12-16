@@ -169,6 +169,24 @@ class AccountEventBroker:
             elif not loop.is_closed():
                 loop.call_soon_threadsafe(self._push_bounded, queue, item)
 
+    def publish_all(self, event: str, data: dict[str, Any]) -> None:
+        if self._closed:
+            return
+        targets = [sub for group in list(self._subscribers.values()) for sub in list(group)]
+        if not targets:
+            return
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        item = (event, data)
+        for sub in targets:
+            queue, loop = sub.queue, sub.loop
+            if running_loop is loop:
+                self._push_bounded(queue, item)
+            elif not loop.is_closed():
+                loop.call_soon_threadsafe(self._push_bounded, queue, item)
+
     def sessions_changed(self, user_id: str | None) -> None:
         def wake(sub):
             sub.recheck = True

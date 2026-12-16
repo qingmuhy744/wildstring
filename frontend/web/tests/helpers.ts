@@ -141,6 +141,7 @@ export async function manageTab(page: Page, tab: string) {
     重复节目: '播客',
     节目准入: '播客',
     共享音频管理: '播客',
+    转写节点: '播客',
     下载管理: '播客',
     书库与存储: '书架',
     元数据来源: '书架',

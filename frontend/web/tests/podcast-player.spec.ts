@@ -2068,3 +2068,146 @@ test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page 
     'true',
   );
 });
+
+test('服务端逐字稿任务全链路：配置转写节点、提交任务、回传并展示', async ({ page }, info) => {
+  await login(page);
+  await manageTab(page, '转写节点');
+  const settings = page.getByTestId('transcription-workers-settings');
+  await expect(settings).toBeVisible();
+  await settings.getByLabel('节点名称').fill('rtx5060-e2e');
+  await settings.getByRole('button', { name: '生成节点令牌' }).click();
+  const reveal = page.getByTestId('transcription-token-reveal');
+  await expect(reveal).toBeVisible();
+  const token = (await page.getByTestId('transcription-created-token').innerText()).trim();
+  expect(token.startsWith('wstw_')).toBe(true);
+  await expect(page.getByTestId('transcription-start-command')).toContainText(
+    'wildstring-transcribe worker',
+  );
+  await captureThemes(page, settings, info, 'transcription-workers');
+  await leaveSettings(page);
+
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await page.locator('.episode-play-btn').first().click();
+  await page.getByRole('button', { name: '全屏播放', exact: true }).click();
+  await page.getByRole('button', { name: '收音机暂停', exact: true }).click();
+
+  const paper = page.locator('.radio-newspaper');
+  await expect(paper).toBeVisible();
+  await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
+  await paper.getByRole('button', { name: '生成逐字稿' }).click();
+  await expect(paper.getByText(/已加入转写队列/)).toBeVisible();
+
+  const workerHeaders = {
+    Authorization: `Bearer ${token}`,
+    'X-WildString-Worker-Protocol': '1',
+  };
+  const claimed = await page.request.post('/api/v1/podcasts/transcription-jobs/claim', {
+    headers: workerHeaders,
+    data: {
+      worker_name: 'rtx5060-e2e',
+      capabilities: { job_types: ['transcribe'], engines: ['moss-hf'] },
+    },
+  });
+  expect(claimed.status()).toBe(200);
+  const job = await claimed.json();
+
+  const progress = await page.request.post(
+    `/api/v1/podcasts/transcription-jobs/${job.job_id}/progress`,
+    {
+      headers: workerHeaders,
+      data: { stage: 'transcribing', chunk: 1, total_chunks: 2, elapsed_sec: 4.5 },
+    },
+  );
+  expect(progress.ok()).toBeTruthy();
+
+  const vecA = Array.from({ length: 192 }, (_, idx) => (idx === 0 ? 1 : 0));
+  const vecB = Array.from({ length: 192 }, (_, idx) => (idx === 1 ? 1 : 0));
+  const completed = await page.request.post(
+    `/api/v1/podcasts/transcription-jobs/${job.job_id}/complete`,
+    {
+      headers: { ...workerHeaders, 'Idempotency-Key': `${job.job_id}:complete:rtx5060-e2e` },
+      data: {
+        protocol_version: 1,
+        job_type: 'transcribe',
+        worker_name: 'rtx5060-e2e',
+        transcription_model: 'OpenMOSS-Team/MOSS-Transcribe-Diarize',
+        embedding_model: 'campplus-zh-cn-192',
+        segments: [
+          {
+            start: 0.5,
+            end: 3.5,
+            speaker: 'S03',
+            text: '嗨大家好，我是徐涛。',
+            chunk: 0,
+            cluster_id: '0:S03',
+          },
+          {
+            start: 4.0,
+            end: 8.0,
+            speaker: 'S01',
+            text: '欢迎收听本期服务端转写测试。',
+            chunk: 0,
+            cluster_id: '0:S01',
+          },
+        ],
+        cluster_embeddings: {
+          '0:S03': {
+            cluster_id: '0:S03',
+            chunk: 0,
+            speaker: 'S03',
+            n: 2,
+            duration: 12.0,
+            embedding: vecA,
+            embedding_model: 'campplus-zh-cn-192',
+          },
+          '0:S01': {
+            cluster_id: '0:S01',
+            chunk: 0,
+            speaker: 'S01',
+            n: 2,
+            duration: 10.0,
+            embedding: vecB,
+            embedding_model: 'campplus-zh-cn-192',
+          },
+        },
+        cue_seeds: [
+          {
+            name: '徐涛',
+            kind: 'self',
+            start: 0.5,
+            end: 3.5,
+            chunk: 0,
+            speaker: 'S03',
+            cluster_id: '0:S03',
+            text: '嗨大家好，我是徐涛。',
+            embedding: vecA,
+            embedding_model: 'campplus-zh-cn-192',
+          },
+        ],
+        metrics: {
+          audio_duration_sec: 12.0,
+          total_chunks: 2,
+          elapsed_sec: 6.0,
+          embedding_dim: 192,
+          audio_source: 'rss_direct',
+        },
+      },
+    },
+  );
+  expect(completed.ok()).toBeTruthy();
+
+  const lines = paper.locator('.transcript-lines li');
+  await expect(lines).toHaveCount(2, { timeout: 10_000 });
+  await expect(lines.nth(0)).toContainText('徐涛');
+  await expect(lines.nth(1)).toContainText('说话人 1');
+  await captureThemes(page, paper, info, 'server-transcript');
+
+  const listResp = await page.request.get('/api/v1/podcasts/transcription-workers');
+  const { workers } = (await listResp.json()) as { workers: { id: string; name: string }[] };
+  for (const worker of workers.filter((w) => w.name === 'rtx5060-e2e')) {
+    await page.request.delete(`/api/v1/podcasts/transcription-workers/${worker.id}`, {
+      headers: { 'X-Wildstring-Client': 'web' },
+    });
+  }
+});

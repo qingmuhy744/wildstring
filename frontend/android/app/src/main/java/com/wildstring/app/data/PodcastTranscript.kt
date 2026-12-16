@@ -2,6 +2,7 @@ package com.wildstring.app.data
 
 import com.google.gson.JsonParser
 import com.google.gson.Strictness
+import com.google.gson.annotations.SerializedName
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import java.io.IOException
@@ -13,6 +14,60 @@ import okio.source
 internal data class TranscriptSegment(val startMs: Long, val endMs: Long, val speaker: String, val text: String)
 internal data class LocalTranscript(val owner: String, val episodeId: String, val segments: List<TranscriptSegment>)
 internal class TranscriptTooLarge : IOException()
+
+data class StartTranscriptionRequest(
+    val force: Boolean = false,
+)
+
+data class ServerTranscriptSegment(
+    val start: Double = 0.0,
+    val end: Double = 0.0,
+    val speaker: String = "",
+    val text: String = "",
+)
+
+data class TranscriptionJobState(
+    val id: String = "",
+    val status: String = "none",
+    val stage: String = "none",
+    @SerializedName("progress_chunk") val progressChunk: Int = 0,
+    @SerializedName("total_chunks") val totalChunks: Int = 0,
+    @SerializedName("error_code") val errorCode: String? = null,
+    @SerializedName("error_detail") val errorDetail: String? = null,
+)
+
+data class ServerTranscriptBody(
+    @SerializedName("segment_count") val segmentCount: Int = 0,
+    @SerializedName("speaker_count") val speakerCount: Int = 0,
+    val segments: List<ServerTranscriptSegment> = emptyList(),
+)
+
+data class EpisodeTranscriptResponse(
+    @SerializedName("episode_id") val episodeId: String = "",
+    val status: String = "none",
+    @SerializedName("can_transcribe") val canTranscribe: Boolean = false,
+    @SerializedName("configured_workers") val configuredWorkers: Int = 0,
+    @SerializedName("online_workers") val onlineWorkers: Int = 0,
+    val job: TranscriptionJobState? = null,
+    val transcript: ServerTranscriptBody? = null,
+) {
+    internal fun toSegments(): List<TranscriptSegment>? = transcript?.segments
+        ?.mapNotNull { row ->
+            val trimmed = row.text.trim()
+            if (row.start.isFinite() && row.end.isFinite() && row.start >= 0.0 && row.end > row.start && trimmed.isNotEmpty()) {
+                TranscriptSegment(
+                    startMs = (row.start * 1000.0).roundToLong(),
+                    endMs = (row.end * 1000.0).roundToLong(),
+                    speaker = row.speaker.trim(),
+                    text = trimmed,
+                )
+            } else {
+                null
+            }
+        }
+        ?.sortedBy { it.startMs }
+        ?.takeIf { it.isNotEmpty() }
+}
 
 /** Read MOSS segments.json locally. Keep overlapping speakers and ignore export-only metadata. */
 internal fun readPodcastTranscript(input: InputStream): List<TranscriptSegment> = input.source().buffer().use { source ->

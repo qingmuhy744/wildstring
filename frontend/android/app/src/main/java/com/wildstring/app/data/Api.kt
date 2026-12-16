@@ -179,6 +179,9 @@ interface Api {
     @PUT("api/v1/podcasts/queue/preferences") suspend fun savePodcastQueuePreferences(@Body body: PodcastQueuePreferences, @Tag owner: RequestOwner): PodcastQueuePreferences
     @PUT("api/v1/podcasts/episodes/{episode_id}/favorite") suspend fun favoritePodcastEpisode(@Path("episode_id") episodeId: String, @Body body: PodcastFavoriteRequest, @Tag owner: RequestOwner): PodcastFavoriteResponse
     @GET("api/v1/podcasts/favorites/ids") suspend fun podcastFavoriteIds(@Tag owner: RequestOwner): PodcastFavoriteIdsResponse
+    @GET("api/v1/podcasts/episodes/{id}/transcript") suspend fun podcastTranscript(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeTranscriptResponse
+    @POST("api/v1/podcasts/episodes/{id}/transcribe") suspend fun startPodcastTranscription(@Path("id") id: String, @Body body: StartTranscriptionRequest, @Tag owner: RequestOwner): EpisodeTranscriptResponse
+    @DELETE("api/v1/podcasts/episodes/{id}/transcribe") suspend fun cancelPodcastTranscription(@Path("id") id: String, @Tag owner: RequestOwner): EpisodeTranscriptResponse
     @POST("api/v1/ai/catalog-gaps") suspend fun catalogGaps(@Body body: JsonObject): JsonObject
     @GET("api/v1/cast/nodes") suspend fun castNodes(@Tag owner: RequestOwner): CastNodesResponse
     @POST("api/v1/cast/nodes") suspend fun createCastNode(@Body body: CreateCastNodeRequest, @Tag owner: RequestOwner): CreateCastNodeResponse

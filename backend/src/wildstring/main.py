@@ -122,6 +122,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     mcp_oauth = MCPOAuth(database, auth, platform, server_settings)
     cast_hub = CastHub(database, auth, repository, podcast_manager=podcasts)
     auth.on_sessions_changed = cast_hub.events.sessions_changed
+    from wildstring.podcast_transcription import PodcastTranscriptionService
+
+    podcast_transcription = PodcastTranscriptionService(
+        database,
+        podcasts,
+        events=cast_hub.events,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -258,6 +265,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(management_router(management, auth))
     app.include_router(experience_router(repository, auth, providers, platform))
     app.include_router(podcasts.resources.router(auth))
+    app.include_router(podcast_transcription.router(auth))
     app.include_router(artwork_router(podcasts, auth))
     app.include_router(
         podcast_router(

@@ -313,6 +313,19 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
             requireProfile(owner); save("podcast-episode:$id", episode, owner)
         }
     }
+    suspend fun podcastTranscript(id: String): EpisodeTranscriptResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().podcastTranscript(id, RequestOwner(owner)).also { requireProfile(owner) }
+    }
+    suspend fun startPodcastTranscription(id: String, force: Boolean = false): EpisodeTranscriptResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().startPodcastTranscription(id, StartTranscriptionRequest(force = force), RequestOwner(owner))
+            .also { requireProfile(owner) }
+    }
+    suspend fun cancelPodcastTranscription(id: String): EpisodeTranscriptResponse {
+        val owner = session.cacheScope(); requireProfile(owner)
+        return api().cancelPodcastTranscription(id, RequestOwner(owner)).also { requireProfile(owner) }
+    }
     suspend fun rememberPodcastEpisode(episode: PodcastEpisode, podcast: PodcastSummary): Track {
         val owner = session.cacheScope(); requireProfile(owner)
         val track = episode.toTrack(podcast)

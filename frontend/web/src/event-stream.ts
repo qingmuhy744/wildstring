@@ -1,4 +1,8 @@
 import type { CastPlaybackState, CastSnapshot } from './cast';
+import {
+  PODCAST_TRANSCRIPTION_EVENT,
+  type TranscriptionEventPayload,
+} from './podcast-transcription';
 
 export type AccountEventStatus = 'connecting' | 'open' | 'reconnecting';
 
@@ -39,8 +43,16 @@ export function subscribeAccountEvents(userId: string, handlers: AccountEventHan
     }
   };
 
+  const onTranscription = (event: MessageEvent<string>) => {
+    const parsed = safeParseJson<TranscriptionEventPayload>(event.data);
+    if (parsed && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(PODCAST_TRANSCRIPTION_EVENT, { detail: parsed }));
+    }
+  };
+
   source.addEventListener('cast.devices', onDevices);
   source.addEventListener('cast.state', onState);
+  source.addEventListener('podcast.transcription', onTranscription);
 
   source.onopen = () => {
     handlers.onStatusChange?.('open');
@@ -54,6 +66,7 @@ export function subscribeAccountEvents(userId: string, handlers: AccountEventHan
   return () => {
     source.removeEventListener('cast.devices', onDevices);
     source.removeEventListener('cast.state', onState);
+    source.removeEventListener('podcast.transcription', onTranscription);
     source.close();
   };
 }
