@@ -1,6 +1,7 @@
 import { PlaylistReorder } from './playlist-reorder';
 import { CommandSearch } from './command-search';
 import { ShortcutHelp, searchKey, useShortcuts } from './shortcuts';
+import { castHint } from './cast-output';
 import { AnimatePresence } from 'motion/react';
 import { Toaster, toast } from 'sonner';
 import { trackUnavailableReason } from './api';
@@ -1422,10 +1423,44 @@ export function Library({
     if (player.playNext(track)) setNotice(t('trackActions.playNextNotice', { title: track.title }));
     else setNotice(t('trackActions.queueFull'));
   }
-  useShortcuts(listRoot, setPanel, (id) => {
-    const track = page?.items.find((item) => item.id === id);
-    if (track) playNext(track);
-  });
+  const volumeHintAnchor = () =>
+    document.querySelector('.book-reader-layout[open]') ||
+    document.querySelector('.fullscreen-player .volume input') ||
+    document.querySelector('.player .volume input') ||
+    document.body;
+  useShortcuts(
+    listRoot,
+    setPanel,
+    (id) => {
+      const track = page?.items.find((item) => item.id === id);
+      if (track) playNext(track);
+    },
+    {
+      adjust: (deltaPercent) => {
+        if (cast.activeTargetId) {
+          if (!cast.activeDevice?.capabilities.can_set_volume) {
+            castHint(volumeHintAnchor(), t('cast.noVolume'));
+            return;
+          }
+          const current = cast.activeState?.volume ?? 25;
+          void cast.setRemoteVolume(Math.max(0, Math.min(100, Math.round(current + deltaPercent))));
+          return;
+        }
+        player.stepVolume(deltaPercent);
+      },
+      toggleMute: () => {
+        if (cast.activeTargetId) {
+          if (!cast.activeDevice?.capabilities.can_mute) {
+            castHint(volumeHintAnchor(), t('cast.noMute'));
+            return;
+          }
+          void cast.setRemoteMute(!cast.activeState?.muted);
+          return;
+        }
+        player.toggleMute();
+      },
+    },
+  );
   async function saveEditor(list: Playlist) {
     let selected = list;
     if (editor?.track && list.kind === 'manual') {
@@ -1672,6 +1707,18 @@ export function Library({
               </span>
               <span className="nav-label">{t('nav.account')}</span>
             </button>
+            <button
+              type="button"
+              className="nav-button shortcut-help-entry"
+              onClick={() => setPanel('help')}
+              aria-keyshortcuts="Shift+Slash"
+            >
+              <span className="nav-icon" aria-hidden="true">
+                <Icon name="keyboard" />
+              </span>
+              <span className="nav-label">{t('commands.shortcutsNav')}</span>
+              <kbd>?</kbd>
+            </button>
             <div className="sidebar-bottom-actions">
               <ThemeToggleCompact />
               <button
@@ -1732,6 +1779,7 @@ export function Library({
             onUserChange={setCurrentUser}
             onBack={closeSettingsWorkspace}
             onPodcasts={() => switchView('podcasts')}
+            onOpenShortcuts={() => setPanel('help')}
           />
         )}
         <main

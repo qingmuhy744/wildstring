@@ -7166,3 +7166,72 @@ test('有声书按章交接、定位、跳过隐藏章、系列连播和进度�
     commands.filter((command) => command.track_ids?.[0] === `book_ch_${first.id}_2`),
   ).toHaveLength(1);
 });
+
+test('投屏期间支持全局音量快捷键和静音，能力受限时提示', async ({ page }) => {
+  const { node, deviceA, trigger, speaker, state } = await openCastFixture(page);
+  const commands: CastCommandPayload[] = [];
+  await page.route('**/api/v1/cast/commands', (route) => {
+    const cmd = route.request().postDataJSON() as CastCommandPayload;
+    commands.push(cmd);
+    if (cmd.action === 'set_volume' && typeof cmd.volume === 'number') state.volume = cmd.volume;
+    if (cmd.action === 'set_mute' && typeof cmd.muted === 'boolean') state.muted = cmd.muted;
+    return route.fulfill({ json: { ok: true, command_id: commands.length } });
+  });
+  await login(page);
+  await page.getByRole('button', { name: '播放 晴天测试曲', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+
+  await trigger.click();
+  await speaker.click();
+  await expect.poll(() => commands.some((c) => c.action === 'play_queue')).toBe(true);
+  await expect(page.getByTestId('cast-active-chip')).toBeVisible();
+  const trackId = commands.find((c) => c.action === 'play_queue')!.track_ids![0];
+  state.track_id = trackId;
+  state.queue_index = 0;
+  state.position_ms = 1000;
+  state.state = 'playing';
+  await page.keyboard.press('Escape');
+  await sendCastState(page, { ...state, volume: 62, muted: false });
+  await expect(page.locator('.player .volume')).toContainText('62%');
+
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect
+    .poll(() => commands.filter((c) => c.action === 'set_volume').at(-1)?.volume)
+    .toBe(67);
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect
+    .poll(() => commands.filter((c) => c.action === 'set_volume').at(-1)?.volume)
+    .toBe(66);
+  await page.keyboard.press('m');
+  await expect.poll(() => commands.filter((c) => c.action === 'set_mute').at(-1)?.muted).toBe(true);
+  await expect(
+    page.locator('.player').getByRole('button', { name: '取消静音', exact: true }),
+  ).toBeVisible();
+
+  state.volume = null;
+  state.muted = null;
+  deviceA.capabilities.can_set_volume = false;
+  deviceA.capabilities.can_mute = false;
+  await page.evaluate(
+    ({ node, device, state }) =>
+      window.dispatchEvent(
+        new CustomEvent('test-sse-devices', {
+          detail: {
+            nodes: [node],
+            devices: [device],
+            states: { [device.target_id]: state },
+          },
+        }),
+      ),
+    { node, device: deviceA, state: { ...state } },
+  );
+  await sendCastState(page, { ...state });
+  await expect(page.locator('.player .volume')).toContainText('—');
+  const countBeforeRestricted = commands.length;
+  await page.keyboard.press('Shift+ArrowUp');
+  await expect(page.getByText('当前设备不支持调节音量。')).toBeVisible();
+  await page.keyboard.press('m');
+  await expect(page.getByText('当前设备不支持静音。')).toBeVisible();
+  expect(commands).toHaveLength(countBeforeRestricted);
+});

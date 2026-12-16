@@ -21,9 +21,10 @@ function apply(theme: Theme) {
   const dark =
     theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document
-    .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', dark ? '#181614' : '#f6f3ed');
+  const themeColor = dark ? '#181614' : '#f6f3ed';
+  document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+    meta.setAttribute('content', themeColor);
+  });
 }
 // Apply before React mounts; the small bootstrap in index.html also prevents a first-paint flash.
 apply(savedTheme());

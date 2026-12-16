@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { login, personalSettings, test } from './helpers';
+import { login, personalSettings, section, test } from './helpers';
 
 test('桌面应用清单和本机图标完整，缓存仅包含页面资源', async ({ page }) => {
   await page.goto('/');
@@ -72,4 +72,80 @@ test('安装操作需要用户点击，取消后可再试，安装完成后隐�
   await expect(page.locator('body')).toHaveAttribute('data-prompted', 'accepted');
   await expect(install).toBeHidden();
   await expect(page.getByRole('region', { name: '桌面应用' })).toContainText('已安装');
+});
+
+test('深色与浅色主题同步更新所有 theme-color 标签', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  const colors = () =>
+    page
+      .locator('meta[name="theme-color"]')
+      .evaluateAll((els) =>
+        els.map((el) => ({ media: el.getAttribute('media'), content: el.getAttribute('content') })),
+      );
+  await expect.poll(colors).toEqual([
+    { media: '(prefers-color-scheme: light)', content: '#181614' },
+    { media: '(prefers-color-scheme: dark)', content: '#181614' },
+  ]);
+  await login(page);
+  const appearance = await personalSettings(page, 'appearance');
+  const themeSelect = appearance.getByRole('combobox', { name: '外观模式' });
+  await themeSelect.selectOption('light');
+  await expect.poll(colors).toEqual([
+    { media: '(prefers-color-scheme: light)', content: '#f6f3ed' },
+    { media: '(prefers-color-scheme: dark)', content: '#f6f3ed' },
+  ]);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await themeSelect.selectOption('dark');
+  await expect.poll(colors).toEqual([
+    { media: '(prefers-color-scheme: light)', content: '#181614' },
+    { media: '(prefers-color-scheme: dark)', content: '#181614' },
+  ]);
+});
+
+test('离线保存按需申请持久化存储，失败或拒绝不阻塞下载', async ({ browser, page }) => {
+  await page.addInitScript(() => {
+    const win = window as unknown as { __persistCalls?: number };
+    win.__persistCalls = 0;
+    if (typeof StorageManager !== 'undefined') {
+      StorageManager.prototype.persisted = async () => false;
+      StorageManager.prototype.persist = async () => {
+        win.__persistCalls = (win.__persistCalls || 0) + 1;
+        return false;
+      };
+    }
+  });
+  await login(page);
+  await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
+  await page.getByRole('button', { name: '保存离线', exact: true }).click();
+  await page.getByRole('button', { name: '歌曲操作 夜晚测试曲', exact: true }).click();
+  await page.getByRole('button', { name: '保存离线', exact: true }).click();
+  await section(page, '离线音乐');
+  const offline = page.getByLabel('离线音乐', { exact: true });
+  await expect(offline.getByText('已离线保存')).toHaveCount(2);
+  expect(
+    await page.evaluate(() => (window as unknown as { __persistCalls?: number }).__persistCalls),
+  ).toBe(1);
+
+  const rejectedContext = await browser.newContext();
+  try {
+    const rejectedPage = await rejectedContext.newPage();
+    await rejectedPage.addInitScript(() => {
+      if (typeof StorageManager !== 'undefined') {
+        StorageManager.prototype.persisted = async () => {
+          throw new Error('denied');
+        };
+        StorageManager.prototype.persist = async () => {
+          throw new Error('denied');
+        };
+      }
+    });
+    await login(rejectedPage);
+    await rejectedPage.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
+    await rejectedPage.getByRole('button', { name: '保存离线', exact: true }).click();
+    await section(rejectedPage, '离线音乐');
+    await expect(rejectedPage.getByLabel('离线音乐', { exact: true })).toContainText('已离线保存');
+  } finally {
+    await rejectedContext.close();
+  }
 });

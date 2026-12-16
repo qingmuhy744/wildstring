@@ -49,9 +49,46 @@ export function DesktopDialog({
   );
 }
 
-export const searchKey = navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl + K';
+export const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+export const searchKey = isMac ? '⌘ K' : 'Ctrl + K';
+export const fineVolumeKey = isMac ? 'Option + ↑ / ↓' : 'Alt + ↑ / ↓';
+
+export interface VolumeShortcutActions {
+  adjust: (deltaPercent: number) => void;
+  toggleMute: () => void;
+}
+
 export function ShortcutHelp({ close }: { close: () => void }) {
   const { t } = useTranslation();
+  const sections: { title: string; items: [string, string][] }[] = [
+    {
+      title: t('commands.globalSection'),
+      items: [
+        [searchKey, 'commands.search'],
+        [t('commands.spaceKey'), 'commands.toggle'],
+        ['Shift + ↑ / ↓', 'commands.volumeStep'],
+        [fineVolumeKey, 'commands.volumeFine'],
+        ['M', 'commands.muteToggle'],
+        ['J / K', 'commands.move'],
+        ['Enter', 'commands.open'],
+        ['Shift + Enter', 'trackActions.playNext'],
+        ['Esc', 'common.close'],
+        ['?', 'commands.help'],
+      ],
+    },
+    {
+      title: t('commands.volumeSliderSection'),
+      items: [
+        [t('commands.sliderFineKey'), 'commands.volumeFine'],
+        [t('commands.sliderStepKey'), 'commands.volumeStep'],
+        [
+          t(isMac ? 'commands.sliderLargeKeyMac' : 'commands.sliderLargeKey'),
+          'commands.volumeLarge',
+        ],
+        [t(isMac ? 'commands.sliderEdgeKeyMac' : 'commands.sliderEdgeKey'), 'commands.volumeEdge'],
+      ],
+    },
+  ];
   return (
     <DesktopDialog title={t('commands.help')} close={close} className="shortcut-help">
       <header>
@@ -60,24 +97,23 @@ export function ShortcutHelp({ close }: { close: () => void }) {
         </h2>
         <DialogCloseButton aria-label={t('common.close')} onClick={close} />
       </header>
-      <dl>
-        {[
-          [searchKey, 'commands.search'],
-          ['Space', 'commands.toggle'],
-          ['J / K', 'commands.move'],
-          ['Enter', 'commands.open'],
-          ['Shift + Enter', 'trackActions.playNext'],
-          ['Esc', 'common.close'],
-          ['?', 'commands.help'],
-        ].map(([key, label]) => (
-          <div key={key}>
-            <dt>{t(label)}</dt>
-            <dd>
-              <kbd>{key}</kbd>
-            </dd>
-          </div>
+      <div className="shortcut-help-body">
+        {sections.map((section) => (
+          <section key={section.title} className="shortcut-help-group">
+            <h3>{section.title}</h3>
+            <dl>
+              {section.items.map(([key, label]) => (
+                <div key={`${section.title}:${label}:${key}`}>
+                  <dt>{t(label)}</dt>
+                  <dd>
+                    <kbd>{key}</kbd>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
         ))}
-      </dl>
+      </div>
     </DesktopDialog>
   );
 }
@@ -86,18 +122,45 @@ export function useShortcuts(
   root: RefObject<HTMLDivElement | null>,
   open: (panel: 'search' | 'help' | null) => void,
   next: (id: string) => void,
+  volume?: VolumeShortcutActions,
 ) {
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.altKey) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       const key = e.key.toLowerCase();
       if (
         document.querySelector(
-          'dialog[open]:not(.shortcut-help), .book-reader, .lyrics-editor, .metadata-review',
+          'dialog[open]:not(.shortcut-help):not(.book-reader-layout), .lyrics-editor, .metadata-review',
         )
       )
         return;
       const help = document.querySelector('.shortcut-help[open]');
+      const volumeTargetBlocked =
+        e.target instanceof Element &&
+        !!e.target.closest(
+          'input, textarea, select, [contenteditable], [role="slider"], [role="textbox"], [role="combobox"], [role="menu"], [role="menuitem"], [aria-keyshortcuts="ArrowUp ArrowDown"]',
+        );
+      if (volumeRef.current && !help && !e.ctrlKey && !e.metaKey && !volumeTargetBlocked) {
+        if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          volumeRef.current.adjust(e.key === 'ArrowUp' ? 5 : -5);
+          return;
+        }
+        if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          volumeRef.current.adjust(e.key === 'ArrowUp' ? 1 : -1);
+          return;
+        }
+        if (!e.shiftKey && !e.altKey && key === 'm') {
+          e.preventDefault();
+          if (!e.repeat) volumeRef.current.toggleMute();
+          return;
+        }
+      }
+      if (e.altKey) return;
+      if (document.querySelector('.book-reader')) return;
       if (e.ctrlKey || e.metaKey) {
         if (!help && (key === 'k' || e.code === 'KeyK') && !e.shiftKey) {
           e.preventDefault();
@@ -112,7 +175,7 @@ export function useShortcuts(
         )
       )
         return;
-      if (key === '?') {
+      if (key === '?' || key === '？' || (e.shiftKey && e.code === 'Slash')) {
         e.preventDefault();
         if (!e.repeat) open(help ? null : 'help');
         return;
