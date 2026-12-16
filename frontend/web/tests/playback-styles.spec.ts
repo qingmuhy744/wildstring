@@ -158,6 +158,16 @@ test('减少动态、页面隐藏与缓冲会停止拟物动画，恢复后继�
     document.querySelector('audio')!.dispatchEvent(new Event('waiting'));
   });
   await expect(visual).toHaveAttribute('data-moving', 'false');
+  const spinner = dialog.locator(".playback-glyph[data-state='buffering'] .glyph-spinner");
+  await expect(spinner).toBeVisible();
+  const inset = await spinner.evaluate((ring) => {
+    const button = ring.closest('button')!;
+    return [
+      (button.clientWidth - ring.clientWidth) / 2,
+      (button.clientHeight - ring.clientHeight) / 2,
+    ];
+  });
+  expect(inset.every(Number.isInteger)).toBe(true);
   await page.evaluate(() => document.querySelector('audio')!.dispatchEvent(new Event('playing')));
   await expect(visual).toHaveAttribute('data-moving', 'true');
   expect((await audio(page)).paused).toBe(false);

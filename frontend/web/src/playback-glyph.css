@@ -10,6 +10,11 @@
   width: 25px;
   height: 25px;
 }
+/* The even-sized button needs an even-sized ring to avoid half-pixel raster offsets. */
+.fullscreen-controls .glyph-spinner {
+  width: 24px;
+  height: 24px;
+}
 .retro-power .playback-glyph {
   width: 20px;
   height: 20px;
