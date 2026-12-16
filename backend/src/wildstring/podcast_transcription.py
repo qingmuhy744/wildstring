@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import subprocess
 from collections.abc import Iterator
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -174,12 +175,10 @@ def validate_protocol_segments(raw_segments: Any) -> list[dict[str, Any]]:
         if isinstance(row.get("cluster_id"), str) and row["cluster_id"].strip():
             item["cluster_id"] = row["cluster_id"].strip()
         if row.get("confidence") is not None:
-            try:
+            with suppress(TypeError, ValueError):
                 conf = float(row["confidence"])
                 if math.isfinite(conf):
                     item["confidence"] = round(conf, 4)
-            except (TypeError, ValueError):
-                pass
         cleaned.append(item)
     cleaned.sort(key=lambda s: (s["start"], s["end"]))
     return cleaned
