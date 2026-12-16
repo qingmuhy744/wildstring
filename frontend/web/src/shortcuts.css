@@ -11,7 +11,8 @@ html:has(.desktop-dialog[open]) {
   font-size: 14px;
 }
 .desktop-dialog::backdrop {
-  background: rgb(24 22 20 / 42%);
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 .desktop-content {
   display: flex;

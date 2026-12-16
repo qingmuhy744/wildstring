@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import type { PodcastDetail, PodcastSummary } from './podcasts';
 
 export interface PodcastPublisher {
@@ -90,7 +91,7 @@ function PublisherEditor({
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   useEffect(() => {
-    dialog.current?.showModal();
+    const closeDialog = openModalDialog(dialog.current);
     let active = true;
     void api<PublisherSummary[]>('/podcasts/publishers')
       .then((items) => {
@@ -101,6 +102,7 @@ function PublisherEditor({
       });
     return () => {
       active = false;
+      closeDialog();
     };
   }, []);
 

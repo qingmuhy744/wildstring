@@ -269,7 +269,7 @@
   overscroll-behavior: contain;
 }
 .server-folder-picker::backdrop {
-  background: #0009;
+  background: var(--modal-backdrop);
   backdrop-filter: blur(4px);
 }
 .server-folder-picker h2 {

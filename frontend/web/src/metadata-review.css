@@ -230,7 +230,7 @@
   overflow: auto;
 }
 .metadata-review-dialog::backdrop {
-  background: #0008;
+  background: var(--modal-backdrop);
 }
 @media (max-width: 760px) {
   .review-layout {

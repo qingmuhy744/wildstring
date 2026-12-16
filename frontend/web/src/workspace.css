@@ -1498,12 +1498,25 @@
     padding: 4px 0;
   }
 }
+.gain-dialog .scroll-dialog-body > [role='status']:empty {
+  margin: 0;
+}
 .gain-dialog fieldset {
   border: 0;
   display: grid;
   gap: 14px;
   min-width: 0;
+  margin: 0;
   padding: 0;
+}
+.gain-dialog .gain-section-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
 }
 .gain-dialog label {
   display: grid;
@@ -1511,6 +1524,36 @@
 }
 .gain-dialog label.check-label {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+.gain-dialog .gain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gain-dialog .gain-actions button:not(.gain-secondary-action) {
+  background: var(--surface);
+}
+.gain-dialog .gain-actions .gain-secondary-action {
+  color: var(--muted);
+}
+.gain-dialog .gain-stats-row {
+  margin: 0;
+}
+.gain-dialog .desktop-help-term.gain-stats-pill,
+.gain-dialog .desktop-help-term.gain-stats-pill[data-help] {
+  display: block;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--surface-code);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
 }
 .gain-dialog input[type='number'],
 .gain-dialog select {

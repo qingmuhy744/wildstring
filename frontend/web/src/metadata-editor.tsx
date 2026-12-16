@@ -8,6 +8,7 @@ import { LyricsEditor } from './lyrics-editor';
 import { splitMultiValue } from './metadata-parser';
 import type { Player } from './player';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import {
   changedFields,
   conflictGroups,
@@ -199,12 +200,11 @@ export function MetadataEditor({
       });
   }
   useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
+    const closeDialog = openModalDialog(dialog.current);
     load();
     return () => {
       request.current?.abort();
-      node?.close();
+      closeDialog();
     };
   }, [track.id]);
   const overrides: Record<string, unknown> = Object.fromEntries(

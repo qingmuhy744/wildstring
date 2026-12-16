@@ -4,6 +4,7 @@ import { EditHistory } from './edit-history';
 import { DefaultArtwork } from './default-artwork';
 import { Icon } from './icons';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import { splitMultiValue } from './metadata-parser';
 import { useTranslation } from 'react-i18next';
 import {
@@ -109,10 +110,7 @@ export function AlbumEditor({
     (coverScope?.kind === 'confirm' && !coverScope.changed);
   const [existingFailed, setExistingFailed] = useState(false);
 
-  useEffect(() => {
-    const node = dialog.current;
-    if (node && !node.open) node.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
 
   useEffect(() => {
     let active = true;

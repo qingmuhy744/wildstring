@@ -1,5 +1,6 @@
 import { useLayoutEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { openModalDialog } from './modal-dialog';
 
 export type BatchResult = {
   succeeded: string[];
@@ -43,11 +44,7 @@ export function BookBatchDialog({
   const [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
   const [tagsMode, setTagsMode] = useState<TagsMode>('replace');
 
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
+  useLayoutEffect(() => openModalDialog(dialog.current), []);
 
   return (
     <dialog

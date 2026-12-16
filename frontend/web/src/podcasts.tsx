@@ -20,6 +20,7 @@ import {
 } from './podcast-search';
 import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import React, { useCallback, useEffect, useLayoutEffect, useState, useRef, useMemo } from 'react';
 import { setEpisodeCompleted, type EpisodeProgress } from './podcast-progress';
 import { api, ApiError, localizedErrorCodeMessage, podcastNetwork, type Track } from './api';
@@ -396,7 +397,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   useEffect(() => {
     const dialog = settingsDialog.current;
     if (!settingsPodcast || !dialog) return;
-    dialog.showModal();
+    const closeDialog = openModalDialog(dialog);
     let active = true;
     void api<PodcastStorageInfo>(`/podcasts/${encodeURIComponent(settingsPodcast.id)}/storage`)
       .then((info) => {
@@ -407,7 +408,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       });
     return () => {
       active = false;
-      dialog.close();
+      closeDialog();
     };
   }, [settingsPodcast?.id]);
 

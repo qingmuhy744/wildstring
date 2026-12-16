@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
+import { openModalDialog } from './modal-dialog';
 import type { AudioChapter } from './book-reader';
 import './book-chapters-editor.css';
 
@@ -268,14 +269,16 @@ export function AudioChapterDrawer({
 }) {
   const { t } = useTranslation();
   const drawer = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
+        ref={trigger}
         type="button"
         aria-haspopup="dialog"
         onClick={() => {
-          drawer.current?.showModal();
+          openModalDialog(drawer.current, { restoreFocus: false });
           setOpen(true);
         }}
       >
@@ -283,7 +286,10 @@ export function AudioChapterDrawer({
       </button>
       <dialog
         ref={drawer}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false);
+          if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
+        }}
         className="book-chapter-dialog book-chapter-drawer"
         aria-label={t('bookshelf.chapters')}
       >

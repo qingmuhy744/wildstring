@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import type { PodcastSummary } from './podcasts';
 
 export interface PodcastDownloadSettings {
@@ -42,9 +43,7 @@ export function PodcastDownloadDialog({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     const controller = new AbortController();
     setValue(null);

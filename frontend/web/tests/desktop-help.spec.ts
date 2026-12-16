@@ -107,7 +107,7 @@ test('悬停转键盘聚焦保留说明关联，切换参数只显示一份并�
     await expect(page.getByRole('tooltip')).toHaveCount(0);
     return;
   }
-  await dialog.getByRole('combobox', { name: '自动响度均衡', exact: true }).blur();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.clock.install();
   const labelBox = await label.boundingBox();
   await page.mouse.move(labelBox!.x + 2, labelBox!.y + labelBox!.height / 2);

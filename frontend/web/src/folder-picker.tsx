@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
 import { Icon } from './icons';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 
 export type FolderPickerPurpose = 'music_source' | 'music_managed' | 'book_source' | 'book_managed';
 
@@ -108,8 +109,8 @@ export function FolderPicker({
     },
     [purpose, t],
   );
+  useEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
-    dialog.current?.showModal();
     void load(initialPath || undefined, true);
     return () => {
       request.current?.abort();

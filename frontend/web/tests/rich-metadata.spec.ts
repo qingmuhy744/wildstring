@@ -459,6 +459,7 @@ test('编辑员保存丰富资料字段并将标签和年份用于规则歌单',
     await section(page, '歌单');
     await page.getByRole('button', { name: /新建歌单/ }).click();
     const playlist = page.getByRole('dialog', { name: '新建歌单', exact: true });
+    await expect(playlist.getByLabel('歌单名称')).toBeFocused();
     await playlist.getByLabel('歌单名称').fill('录音室作品');
     await playlist.getByLabel('歌单类型').selectOption('smart');
     const firstField = playlist.getByLabel('条件 1 字段');
@@ -636,7 +637,7 @@ test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ pa
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await expect(update).toHaveCSS('background-image', /data:image\/svg\+xml/);
-    await expect(update).toHaveCSS('padding-right', '32px');
+    await expect(update).toHaveCSS('padding-right', '36px');
     await screenshot(page, `metadata-update-mode-${theme}`);
   }
   await page.keyboard.press('Escape');
@@ -646,7 +647,7 @@ test('浅深主题保留元数据更新与账号角色下拉箭头', async ({ pa
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await expect(role).toHaveCSS('background-image', /data:image\/svg\+xml/);
-    await expect(role).toHaveCSS('padding-right', '32px');
+    await expect(role).toHaveCSS('padding-right', '36px');
     await screenshot(page, `account-role-${theme}`);
   }
 });

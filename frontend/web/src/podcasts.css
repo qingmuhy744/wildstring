@@ -1582,8 +1582,8 @@
 }
 
 .podcast-download-modal::backdrop {
-  background: rgb(25 24 22 / 42%);
-  backdrop-filter: blur(6px);
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 
 .podcast-download-content {
@@ -1921,8 +1921,8 @@
 }
 
 .podcast-storage-modal::backdrop {
-  background: rgb(25 24 22 / 42%);
-  backdrop-filter: blur(6px);
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 
 .podcasts-page .podcast-storage-modal .podcasts-modal-header {
@@ -2317,7 +2317,7 @@
 }
 
 .podcast-publisher-editor::backdrop {
-  background: rgb(0 0 0 / 45%);
+  background: var(--modal-backdrop);
 }
 
 .podcast-publisher-form {
@@ -2497,8 +2497,8 @@
 }
 
 .podcast-cleanup-dialog::backdrop {
-  background: rgb(22 20 17 / 52%);
-  backdrop-filter: blur(8px);
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 
 .podcast-cleanup-dialog-header {

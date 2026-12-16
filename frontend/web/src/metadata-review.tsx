@@ -8,6 +8,7 @@ import { api, eventId } from './api';
 import type { AgentDraft, AgentPage } from './agent-api';
 import { OnlineLyrics } from './source-plugins';
 import { MetadataRefreshDialog } from './metadata-refresh';
+import { openModalDialog } from './modal-dialog';
 import { errorText } from './workspace-ui';
 import { JobDiagnostics, type ProviderJob } from './provider-diagnostics';
 import './metadata-review.css';
@@ -1170,9 +1171,10 @@ export function MetadataReviewDialog({
   useEffect(() => {
     const previous = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
-    dialog.current?.showModal();
+    const closeDialog = openModalDialog(dialog.current);
     return () => {
       document.documentElement.style.overflow = previous;
+      closeDialog();
     };
   }, []);
   return (
