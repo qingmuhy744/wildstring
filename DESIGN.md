@@ -160,6 +160,8 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
     - Progress row: Elapsed time (`12:34`), **Buffered Scrubbing Bar** (`5px` track height, `--accent` 28% buffered range, `--accentDeep` played range, `14×14` white thumb with `2px` coral stroke), and Total/Remaining time (`-33:27` for podcasts).
   - **Right controls** include volume, lyrics, queue and output selection. Desktop volume pairs a mute button with a 120px slider and a fixed-width, tabular percentage. Keep the group visible in the bottom bar and fullscreen controls. When space is tight, move the group to a second row within the controls. An unreported device volume reads “—”.
 
+- **Web 播放进度与音量**：窗口失焦时，仍用主题强调色表示已播放区间与当前音量，保持数值可读。焦点环只表示键盘焦点。保留原生滑杆的键盘与辅助技术语义，强制颜色模式沿用系统控件。暂停与失焦都不等于禁用。
+
 ### 5.2 Accessibility Floor
 
 - **Text contrast**: body and metadata text must reach 4.5:1 against the surface it sits on, in both themes. `--accent` is for fills, progress and large icons; accent-coloured text uses `--accent-text`. On `--row-active` use `--muted`, not `--faint`.
@@ -237,6 +239,13 @@ A transition reads as one movement only if every element that takes part in it, 
 
 Acceptance for any change to a transition: record the animated edges per frame and check them against these rules; screenshots complement that check and do not replace it. Android steps the Compose clock by hand and checks the series with `MotionAssertions` (`app/src/sharedTest`), which is unit-tested on the JVM and reused by instrumented tests such as `PodcastTabTransitionTest`. Web has no shared sampler yet: sample the edges per frame in the test (on Web, `requestAnimationFrame` with `getBoundingClientRect()`), apply the same rules, and say in the delivery what was measured. Add a shared helper when the first transition on that platform needs one.
 
+#### Web 播放时的按需更新
+
+- 保持运动连续，避免为匀速旋转逐帧改写父容器的样式。优先用 CSS 或 Web Animations 驱动旋转层的 `transform`，保持反光、投影和读数稳定。暂停、缓冲、播放失败、视图隐藏或开启减少动态效果时停止装饰性旋转，恢复时沿用停下的角度。
+- 进度订阅只交给实际显示进度的控件。磁带卷盘需要进度，封面和黑胶的旋转不需要。页面隐藏时停止可见性相关的绘制，保留音频播放、进度同步、投放和睡眠定时器。切回后先按当前媒体位置校准画面。
+- 区分窗口失焦与页面隐藏。并排工作时可见的播放器仍显示真实状态。切换皮肤、展开或收起歌词、窗口重新获得焦点都不应重启音频。
+- 比较性能时固定曲目、窗口、主题和播放状态，分别观察收起、黑胶、封面与磁带，以及无歌词、逐行与逐字歌词。分别记录主线程耗时、绘制与实际设备能耗。首屏解析与持续播放分开评估，不能用单个进程的 CPU 百分比推断 GPU 利用率。
+
 ---
 
 ## 6. Core Component Specifications
@@ -299,6 +308,7 @@ Acceptance for any change to a transition: record the animated edges per frame a
 - Supports model connection selector, natural-language queries ("找几首适合雨天夜晚听的器乐"), inline playable track cards with one-click `播放全部` or `保存为歌单`, and graceful degradation when AI connections are offline.
 
 ### 6.6 Lyrics View (`歌词`)
+- **Web 歌词时钟**：逐行歌词按下一行时间点更新，播放位置变化时重新校准。只在当前可见行有逐字时间且正在播放时连续更新字级高亮。暂停、缓冲、隐藏时停止逐帧工作。拖动进度、变速、切换输出和恢复播放后，按实际媒体时间重新定位，保留手动浏览和恢复跟随行为。纯文本与无歌词状态不启动同步循环。
 - **Only the current line is emphasized** (see §2, item 3): played and upcoming lines share one muted color; word-level karaoke tinting is confined to the active line, never accumulated on lines already sung.
 - **Android bilingual lyrics** use a centered medium-weight source line at `17sp` with `24sp` line height. Translations and optional romanization follow at regular `14sp` with `20sp` line height. Scale both sizes and line heights with the lyric preference. Keep `4dp` within a group and `28dp` between groups. The current group's secondary lines gain a gentle emphasis.
 - Balance long lines and keep the same wraps for playback, word highlighting and seek preview. Synced lyrics reserve equal side gutters of at least `48dp`, wide enough for the timestamp plus `8dp`. Plain lyrics use `12dp` on each side. Language controls stay above the scroll area.
@@ -312,7 +322,7 @@ Acceptance for any change to a transition: record the animated edges per frame a
 - Vinyl sits on the theme canvas from §3, with restrained dark olive grooves and a slender tonearm. The disc uses `#2E2A25`, `#0F0D0B`, and `#221E1A` (warm black), with warm `#C8BFB2` hairline grooves whose opacity drifts between 3% and 8% so the disc reads as pressed rather than printed. There is no center dot or spindle: the circular artwork occupies approximately 44% of the disc diameter. Use the display face for the track title, tabular figures for time and audio quality, and the theme accent for the primary play control.
 - On a wide Android player, let the visual and controls use available space up to 480dp, with lyrics alongside and the queue presented as in §5.3; preserve the safe area and adapt to shorter windows without fixed-height filler.
 - The disc and arm reflect actual playback, including buffering and failure; stop decorative motion while inactive or when reduced motion is requested. Keep cover preview, lyrics, queue, transport and existing style choices accessible in the native layout.
-- Other music styles may retain their artwork atmosphere. Do not add a full-screen blurred artwork layer to Vinyl; let the disc and theme canvas provide the visual hierarchy.
+- Keep Vinyl on the theme canvas without a full-screen blurred artwork layer. Anchor the disc shadow below the rotating layer with the same upper-left light as the arm. For Cover and Cassette, reuse static artwork effects until the artwork or theme changes.
 - A fixed room-light sheen rests on the disc while the grooves rotate beneath it, as two point-symmetric soft wedges, each about 30° wide with a smooth rise and fall (0% at the edges, at most 12% warm white on the centre line, no hard edges or hairlines). Radially they fade out near the label and at the rim, peaking between 55% and 85% of the disc radius; the disc fill carries no second static highlight, so the wedges are the only light source. The wedges never rotate with the platter. Three irregular smooth dark track-separation rings interrupt the grooves, each spanning approximately 4% of the disc radius. A 2px dark pressed rim and 1px faint bright edge seat the centre artwork into the label area; the disc edge stays subdued instead of looking moulded. Light falls from the upper left, with the arm and pivot casting restrained shadows 3px toward the lower right. The arm is a slim matte warm-metal bar (`#4A443D` → `#B4AA9C` → `#5A534A`, soft centre highlight, never chrome or green) or capsule on a warm-black pivot (`#26221F`) with a warm-black headshell (`#2B2723` → `#5A524A`) carrying a theme-accent stylus tip, pivoting between rest and engaged over the outer grooves. A soft contact shadow sits under the disc and does not rotate; the disc rim is a dark pressed edge with at most a 10% hairline highlight, never a bright ring.
 
 ### 6.9 Android Cassette Player
