@@ -42,6 +42,7 @@ export function PodcastTranscript({
   actionBusy = false,
   onStartTranscription,
   onCancelTranscription,
+  onReloadRemote,
   onLoad,
   position,
   seek,
@@ -55,6 +56,7 @@ export function PodcastTranscript({
   actionBusy?: boolean;
   onStartTranscription?: (force?: boolean) => void;
   onCancelTranscription?: () => void;
+  onReloadRemote?: () => void;
   onLoad: (segments: Segment[] | null) => void;
   position: PlaybackPosition;
   seek?: (seconds: number) => void;
@@ -82,7 +84,9 @@ export function PodcastTranscript({
   );
   const progressText =
     status === 'queued'
-      ? t('podcastStage.transcriptQueued')
+      ? remote && remote.online_workers === 0
+        ? t('podcastStage.transcriptQueuedOffline')
+        : t('podcastStage.transcriptQueued')
       : status === 'running'
         ? job && job.total_chunks > 0
           ? t('podcastStage.transcriptRunningChunks', {
@@ -220,7 +224,19 @@ export function PodcastTranscript({
         )}
       </div>
       {error && <p role="alert">{t('podcastStage.fileError')}</p>}
-      {!error && remoteError && <p role="alert">{remoteError}</p>}
+      {!error && remoteError && (
+        <p role="alert">
+          {remoteError}
+          {onReloadRemote && (
+            <>
+              {' '}
+              <button type="button" className="text-button" onClick={onReloadRemote}>
+                {t('podcastStage.retry')}
+              </button>
+            </>
+          )}
+        </p>
+      )}
       {!hasLocalOverride && progressText && (
         <p role="status" className="transcript-help">
           {progressText}
@@ -236,6 +252,10 @@ export function PodcastTranscript({
       {!segments && !progressText && status !== 'failed' && (
         <p className="transcript-help">
           {remoteLoading ? t('podcastStage.loadingTranscript') : t('podcastStage.transcriptEmpty')}
+          {!remoteLoading &&
+            remote?.can_transcribe &&
+            remote.configured_workers === 0 &&
+            ` ${t('podcastStage.transcriptNoWorkers')}`}
         </p>
       )}
       {segments ? (

@@ -72,8 +72,6 @@ export interface TranscriptionEventPayload {
   stage: string;
   progress_chunk: number;
   total_chunks: number;
-  error_code: string | null;
-  error_detail: string | null;
 }
 
 export function fetchEpisodeTranscript(episodeId: string): Promise<EpisodeTranscriptResponse> {

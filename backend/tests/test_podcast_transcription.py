@@ -439,3 +439,185 @@ def test_listener_cannot_enqueue_or_manage_workers(settings, authenticated_clien
 
         denied_workers = owner_client.get("/api/v1/podcasts/transcription-workers")
         assert denied_workers.status_code == 403
+
+
+def test_p0_sse_isolation_empty_rejection_polished_reset_and_libopus_fallback(
+    settings, authenticated_client, monkeypatch
+) -> None:
+    import asyncio
+
+    from wildstring import podcast_transcription as pt
+    from wildstring.cast_hub import _AccountEventSubscription
+
+    with authenticated_client(settings) as client:
+        _seed_episode(settings, episode_id="ep-sec", podcast_id="pod-sec", with_local_wav=True)
+        # Create two listeners: one with access to pod-sec, one without
+        u_ok = client.post(
+            "/api/v1/manage/users",
+            json={
+                "username": "allowed1",
+                "password": "listener-password-123",
+                "profile": "listener",
+            },
+            headers={"X-Wildstring-Client": "web"},
+        ).json()["id"]
+        u_no = client.post(
+            "/api/v1/manage/users",
+            json={
+                "username": "denied1",
+                "password": "listener-password-123",
+                "profile": "listener",
+            },
+            headers={"X-Wildstring-Client": "web"},
+        ).json()["id"]
+        with Database(settings.data_dir).connect(write=True) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO podcast_user_catalog(user_id, podcast_id) VALUES (?, ?)",
+                (u_ok, "pod-sec"),
+            )
+
+        # Attach fake SSE queues to AccountEventBroker for allowed vs unauthorized listener
+        events = client.app.state.cast_hub.events
+        loop = asyncio.new_event_loop()
+        q_ok: asyncio.Queue = asyncio.Queue(maxsize=16)
+        q_no: asyncio.Queue = asyncio.Queue(maxsize=16)
+        sub_ok = _AccountEventSubscription(q_ok, loop)
+        sub_no = _AccountEventSubscription(q_no, loop)
+        events._subscribers.setdefault(u_ok, set()).add(sub_ok)
+        events._subscribers.setdefault(u_no, set()).add(sub_no)
+
+        try:
+            token = client.post(
+                "/api/v1/podcasts/transcription-workers",
+                json={"name": "sec-worker"},
+                headers={"X-Wildstring-Client": "web"},
+            ).json()["token"]
+            w_hdr = {"Authorization": f"Bearer {token}", "X-WildString-Worker-Protocol": "1"}
+
+            # Protocol version gate -> 426
+            bad_proto = client.post(
+                "/api/v1/podcasts/transcription-jobs/claim",
+                json={"worker_name": "sec-worker", "protocol_version": 99},
+                headers=w_hdr,
+            )
+            assert bad_proto.status_code == 426
+
+            client.post(
+                "/api/v1/podcasts/episodes/ep-sec/transcribe",
+                json={},
+                headers={"X-Wildstring-Client": "web"},
+            )
+            job_id = client.post(
+                "/api/v1/podcasts/transcription-jobs/claim",
+                json={"worker_name": "sec-worker"},
+                headers=w_hdr,
+            ).json()["job_id"]
+
+            # Drain loop callbacks and verify unauthorized user got ZERO events
+            loop.run_until_complete(asyncio.sleep(0))
+            assert not q_ok.empty()
+            assert q_no.empty()
+            evt_name, evt_data = q_ok.get_nowait()
+            assert evt_name == "podcast.transcription"
+            assert "error_detail" not in evt_data
+
+            # P0-3: libopus unavailable falls back to original audio
+            monkeypatch.setattr(pt, "_ffmpeg_supports_libopus", lambda _bin: False)
+            fb = client.get(
+                f"/api/v1/podcasts/transcription-jobs/{job_id}/audio?compact=1",
+                headers=w_hdr,
+            )
+            assert fb.status_code == 200
+            assert fb.headers.get("x-wildstring-audio-mode") == "original"
+
+            # P0-2: mismatched job_type & empty segments both rejected with 422
+            bad_type = client.post(
+                f"/api/v1/podcasts/transcription-jobs/{job_id}/complete",
+                json={"job_type": "voiceprint_only", "segments": []},
+                headers=w_hdr,
+            )
+            assert bad_type.status_code == 422
+            empty_seg = client.post(
+                f"/api/v1/podcasts/transcription-jobs/{job_id}/complete",
+                json={"job_type": "transcribe", "segments": [{"start": 5, "end": 3, "text": ""}]},
+                headers=w_hdr,
+            )
+            assert empty_seg.status_code == 422
+
+            # Complete validly, inject polished_segments_json, then force re-transcribe -> polished reset
+            ok_done = client.post(
+                f"/api/v1/podcasts/transcription-jobs/{job_id}/complete",
+                json={
+                    "job_type": "transcribe",
+                    "segments": [{"start": 0.5, "end": 2.0, "speaker": "S01", "text": "第一版"}],
+                },
+                headers=w_hdr,
+            )
+            assert ok_done.status_code == 200
+            with Database(settings.data_dir).connect(write=True) as db:
+                db.execute(
+                    """
+                    UPDATE podcast_episode_transcripts
+                    SET polished_segments_json = '[{"start":0.5,"end":2.0,"speaker":"S01","text":"旧校对版"}]'
+                    WHERE episode_id = 'ep-sec'
+                    """
+                )
+            client.post(
+                "/api/v1/podcasts/episodes/ep-sec/transcribe",
+                json={"force": True},
+                headers={"X-Wildstring-Client": "web"},
+            )
+            job2 = client.post(
+                "/api/v1/podcasts/transcription-jobs/claim",
+                json={"worker_name": "sec-worker"},
+                headers=w_hdr,
+            ).json()["job_id"]
+            ok_done2 = client.post(
+                f"/api/v1/podcasts/transcription-jobs/{job2}/complete",
+                json={
+                    "job_type": "transcribe",
+                    "segments": [{"start": 0.5, "end": 2.0, "speaker": "S01", "text": "重转新版"}],
+                },
+                headers=w_hdr,
+            )
+            assert ok_done2.status_code == 200
+            refreshed = client.get("/api/v1/podcasts/episodes/ep-sec/transcript").json()
+            assert refreshed["transcript"]["segments"][0]["text"] == "重转新版"
+
+            # P1-1 & P1-3: opportunistic lease expiry on GET transcript -> failed after max attempts,
+            # and listener does NOT receive raw error_detail
+            client.post(
+                "/api/v1/podcasts/episodes/ep-sec/transcribe",
+                json={"force": True},
+                headers={"X-Wildstring-Client": "web"},
+            )
+            job3 = client.post(
+                "/api/v1/podcasts/transcription-jobs/claim",
+                json={"worker_name": "sec-worker"},
+                headers=w_hdr,
+            ).json()["job_id"]
+            expired_iso = (datetime.now(UTC) - timedelta(minutes=20)).isoformat()
+            with Database(settings.data_dir).connect(write=True) as db:
+                db.execute(
+                    "UPDATE podcast_transcription_jobs SET attempt_count = 3, lease_expires_at = ? WHERE id = ?",
+                    (expired_iso, job3),
+                )
+            after_read = client.get("/api/v1/podcasts/episodes/ep-sec/transcript").json()
+            assert after_read["job"]["status"] == "failed"
+            assert after_read["job"]["error_code"] == "lease_expired"
+            assert after_read["job"]["error_detail"] is not None
+
+            # Switch to allowed listener -> error_detail must be redacted
+            client.post("/api/v1/auth/logout", headers={"X-Wildstring-Client": "web"})
+            client.post(
+                "/api/v1/auth/login",
+                json={"username": "allowed1", "password": "listener-password-123"},
+                headers={"X-Wildstring-Client": "web"},
+            )
+            listener_view = client.get("/api/v1/podcasts/episodes/ep-sec/transcript").json()
+            assert listener_view["job"]["error_code"] == "lease_expired"
+            assert listener_view["job"]["error_detail"] is None
+        finally:
+            events._subscribers.get(u_ok, set()).discard(sub_ok)
+            events._subscribers.get(u_no, set()).discard(sub_no)
+            loop.close()

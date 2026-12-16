@@ -77,7 +77,7 @@ export function TranscriptionWorkerSettings() {
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-server';
   const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
   const startCommand = revealed
-    ? `wildstring-transcribe worker --server ${quote(origin)} --token ${quote(revealed.token)} --worker-name ${quote(revealed.worker.name)}`
+    ? `WILDSTRING_WORKER_TOKEN=${quote(revealed.token)} wildstring-transcribe worker --server ${quote(origin)} --worker-name ${quote(revealed.worker.name)}`
     : '';
 
   return (

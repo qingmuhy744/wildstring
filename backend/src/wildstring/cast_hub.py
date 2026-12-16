@@ -169,10 +169,17 @@ class AccountEventBroker:
             elif not loop.is_closed():
                 loop.call_soon_threadsafe(self._push_bounded, queue, item)
 
-    def publish_all(self, event: str, data: dict[str, Any]) -> None:
+    def publish_many(
+        self,
+        user_ids: Any,
+        event: str,
+        data: dict[str, Any],
+    ) -> None:
         if self._closed:
             return
-        targets = [sub for group in list(self._subscribers.values()) for sub in list(group)]
+        targets = []
+        for user_id in set(user_ids):
+            targets.extend(self._subscribers.get(user_id, ()))
         if not targets:
             return
         try:

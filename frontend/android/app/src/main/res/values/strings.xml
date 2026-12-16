@@ -1309,10 +1309,12 @@
     <string name="pod_transcript_cancel">Cancel</string>
     <string name="pod_transcript_retry">Retry</string>
     <string name="pod_transcript_queued">Queued for transcription, waiting for a worker node…</string>
+    <string name="pod_transcript_queued_offline">Queued for transcription. No worker node is online yet.</string>
     <string name="pod_transcript_running">Transcribing episode audio…</string>
     <string name="pod_transcript_running_chunks">Transcribing episode audio (chunk %1$d / %2$d)…</string>
     <string name="pod_transcript_failed">Transcription failed: %1$s</string>
     <string name="pod_transcript_action_failed">Unable to update transcription job.</string>
+    <string name="pod_transcript_load_failed">Unable to load the server transcript right now.</string>
     <string name="pod_player_tab_transcript">Transcript</string>
     <string name="pod_player_tab_cover">Cover</string>
     <string name="pod_prog_conflict_resolution_notice">Another device updated this episode’s progress. This device’s progress is not syncing to the server.</string>
