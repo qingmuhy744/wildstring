@@ -361,5 +361,5 @@ test('候选标注专辑日期匹配度，左右滚动保持标题操作区和�
   });
   await dialog.getByRole('button', { name: '关闭批量核对' }).click();
   await expect(dialog).not.toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.style.overflow)).not.toBe('hidden');
+  await expect(page.locator('html')).not.toHaveCSS('overflow-y', 'hidden');
 });

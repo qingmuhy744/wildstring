@@ -8,6 +8,7 @@
   color: var(--text);
   --bg: #181614;
   background: var(--bg);
+  scrollbar-gutter: stable;
   scroll-padding-block-start: 8px;
   scroll-padding-block-end: calc(var(--player-bar-height, 0px) + 8px);
   font-synthesis: none;
@@ -129,6 +130,10 @@ input[type='range']:disabled {
 input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--accent);
+}
+/* Only actual modal dialogs lock the page, including nested dialogs. */
+html:has(dialog:modal) {
+  overflow: hidden;
 }
 dialog[tabindex='-1']:focus {
   outline: none;

@@ -1168,15 +1168,7 @@ export function MetadataReviewDialog({
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const previous = document.documentElement.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
-    const closeDialog = openModalDialog(dialog.current);
-    return () => {
-      document.documentElement.style.overflow = previous;
-      closeDialog();
-    };
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   return (
     <dialog
       className="metadata-review-dialog"
