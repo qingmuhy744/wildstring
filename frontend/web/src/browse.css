@@ -85,7 +85,7 @@
   height: 80px;
   border-radius: 22px;
   background: var(--accent);
-  color: #211b17;
+  color: var(--on-accent);
   box-shadow: 0 8px 32px #0003;
   font-size: 34px;
   font-weight: 650;

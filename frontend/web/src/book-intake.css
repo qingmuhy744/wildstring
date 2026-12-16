@@ -29,13 +29,6 @@
   width: auto;
 }
 
-.music-library-manager select.book-intake-mode,
-.book-intake .book-intake-header select,
-:root[data-theme] .book-intake .book-intake-confirm select {
-  appearance: auto;
-  background-image: none;
-}
-
 .book-intake-detail > summary,
 .book-intake-file > summary {
   padding-block: 0.75rem;
@@ -84,8 +77,11 @@
   padding: 0.7rem;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  background: var(--surface-input);
+  background-color: var(--surface-input);
   color: var(--text);
+}
+.book-intake-confirm select {
+  padding-right: 36px;
 }
 
 .book-intake-actions button,

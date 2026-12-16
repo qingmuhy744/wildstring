@@ -33,7 +33,7 @@
   font-size: 1.5rem;
   font-family: var(--font-display);
   font-weight: 600;
-  color: var(--text-color, #f3f4f6);
+  color: var(--text);
 }
 
 .podcasts-badge {
@@ -47,8 +47,8 @@
 
 .podcast-back-btn {
   background: transparent;
-  border: 1px solid var(--border-color, #374151);
-  color: var(--text-color, #e5e7eb);
+  border: 1px solid var(--border);
+  color: var(--text);
   padding: 0.4rem 0.8rem;
   border-radius: 8px;
   font-size: 0.875rem;
@@ -56,7 +56,7 @@
 }
 
 .podcast-back-btn:hover {
-  background: var(--bg-hover, rgba(255, 255, 255, 0.08));
+  background: var(--bg-hover);
 }
 
 .podcasts-actions {
@@ -83,28 +83,28 @@
   font-size: 0.875rem;
   font-weight: 500;
   border-radius: 8px;
-  border: 1px solid var(--border-color, #374151);
-  background: var(--card-bg, #1f2937);
-  color: var(--text-color, #f3f4f6);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
   cursor: pointer;
 }
 
 .podcasts-action-btn:hover:not(:disabled) {
-  background: var(--bg-hover, #374151);
+  background: var(--bg-hover);
 }
 
 .podcasts-action-btn.subtle {
   background: transparent;
   border-color: transparent;
-  color: var(--podcast-subtle, var(--muted, #9ca3af));
+  color: var(--podcast-subtle, var(--muted));
   padding: 0.45rem 0.7rem;
   font-weight: 400;
 }
 
 .podcasts-action-btn.subtle:hover:not(:disabled) {
-  background: var(--podcast-panel-hover, rgba(255, 255, 255, 0.06));
-  border-color: var(--podcast-line, var(--border-color, #374151));
-  color: var(--podcast-ink, var(--text-color, #f3f4f6));
+  background: var(--podcast-panel-hover, var(--bg-hover));
+  border-color: var(--podcast-line, var(--border));
+  color: var(--podcast-ink, var(--text));
 }
 
 .podcasts-action-btn.primary {
@@ -126,8 +126,8 @@
 }
 
 .podcast-card {
-  background: var(--card-bg, #181f2a);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
   cursor: pointer;
@@ -138,15 +138,15 @@
 
 .podcast-card:hover {
   transform: translateY(-3px);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
-  border-color: rgba(var(--accent-rgb, 16, 185, 129), 0.3);
+  box-shadow: var(--modal-shadow);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 
 .podcast-card-cover {
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
-  background: #111827;
+  background: var(--surface-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -202,7 +202,7 @@
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
-  color: var(--text-color, #f3f4f6);
+  color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -211,7 +211,7 @@
 .podcast-card-author {
   margin: 4px 0 0;
   font-size: 0.8rem;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -232,7 +232,7 @@
   justify-content: space-between;
   align-items: center;
   font-size: 0.75rem;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
 }
 
 .podcast-card-ep-count {
@@ -283,27 +283,27 @@
 .podcasts-empty-state {
   text-align: center;
   padding: 4rem 1rem;
-  background: var(--card-bg, #181f2a);
+  background: var(--surface);
   border-radius: 16px;
-  border: 1px dashed var(--border-color, rgba(255, 255, 255, 0.15));
+  border: 1px dashed var(--border);
 }
 
 .podcasts-empty-state h3 {
   margin: 0 0 0.5rem;
   font-size: 1.25rem;
-  color: var(--text-color, #f3f4f6);
+  color: var(--text);
 }
 
 .podcasts-empty-state p {
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   margin: 0 0 1.5rem;
   font-size: 0.9rem;
 }
 
 .modal-error-message {
-  color: #f87171;
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: var(--on-danger-container);
+  background: var(--danger-container);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
   padding: 0.6rem 0.8rem;
   border-radius: 8px;
   font-size: 0.85rem;
@@ -507,8 +507,8 @@
 
 .podcast-refresh-btn {
   background: transparent;
-  border: 1px solid var(--border-color, #374151);
-  color: var(--text-color, #e5e7eb);
+  border: 1px solid var(--border);
+  color: var(--text);
   padding: 0.35rem 0.75rem;
   border-radius: 6px;
   font-size: 0.8rem;
@@ -516,7 +516,7 @@
 }
 
 .podcast-refresh-btn:hover:not(:disabled) {
-  background: var(--bg-hover, rgba(255, 255, 255, 0.08));
+  background: var(--bg-hover);
 }
 
 /* Episodes Section */
@@ -537,7 +537,7 @@
   font-variant-numeric: tabular-nums;
   margin: 0;
   font-size: 1.1rem;
-  color: var(--text-color, #f3f4f6);
+  color: var(--text);
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -551,9 +551,9 @@
 }
 
 .podcast-search-input {
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
-  color: var(--text-color, #f3f4f6);
+  background: var(--surface-input);
+  border: 1px solid var(--border);
+  color: var(--text);
   padding: 0.35rem 0.65rem;
   border-radius: 6px;
   font-size: 0.825rem;
@@ -566,10 +566,11 @@
 }
 
 .podcast-select {
-  background: var(--card-bg, #1a2332);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.15));
-  color: var(--text-color, #f3f4f6);
-  padding: 0.35rem 0.55rem;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 0.35rem 2.1rem 0.35rem 0.65rem;
+  background-position: right 10px center;
   border-radius: 6px;
   font-size: 0.825rem;
   cursor: pointer;
@@ -579,15 +580,15 @@
   display: inline-flex;
   align-items: stretch;
   overflow: hidden;
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.15));
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--card-bg, #1a2332);
+  background: var(--surface-input);
 }
 
 .podcast-sort-control .podcast-select {
   border: 0;
   border-radius: 0;
-  background: transparent;
+  background-color: transparent;
 }
 
 .podcast-sort-direction {
@@ -597,20 +598,20 @@
   justify-content: center;
   padding: 0 0.55rem;
   border: 0;
-  border-left: 1px solid var(--border-color, rgba(255, 255, 255, 0.15));
+  border-left: 1px solid var(--border);
   background: transparent;
-  color: var(--text-color, #e5e7eb);
+  color: var(--text);
   font-size: 1rem;
   line-height: 1;
   cursor: pointer;
 }
 
 .podcast-sort-control:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-color, #555));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 
 .podcast-sort-direction:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-hover);
   color: var(--accent-text);
 }
 
@@ -627,8 +628,8 @@
 
 .podcast-toolbar-btn {
   background: transparent;
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.15));
-  color: var(--text-color, #e5e7eb);
+  border: 1px solid var(--border);
+  color: var(--text);
   padding: 0.35rem 0.65rem;
   border-radius: 6px;
   font-size: 0.825rem;
@@ -640,8 +641,8 @@
 }
 
 .podcast-toolbar-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.3);
+  background: var(--bg-hover);
+  border-color: var(--border);
 }
 
 .podcast-toolbar-btn.active {
@@ -662,13 +663,13 @@
   align-items: flex-start;
   gap: 1rem;
   padding: 1rem;
-  background: var(--card-bg, #181f2a);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.05));
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 12px;
 }
 
 .podcast-episode-row:hover {
-  background: var(--bg-hover, #1f2937);
+  background: var(--bg-hover);
 }
 
 .episode-play-btn {
@@ -751,7 +752,7 @@
 .episode-title {
   font-size: 0.95rem;
   font-weight: 600;
-  color: var(--text-color, #f3f4f6);
+  color: var(--text);
   margin-bottom: 0.25rem;
 }
 
@@ -761,7 +762,7 @@
   flex-wrap: wrap;
   gap: 0.75rem;
   font-size: 0.75rem;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   margin-bottom: 0.35rem;
   align-items: center;
 }
@@ -781,7 +782,7 @@
 .episode-desc-snippet {
   margin: 0;
   font-size: 0.8rem;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -793,7 +794,7 @@
 .podcasts-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.65);
+  background: var(--modal-backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -802,13 +803,13 @@
 }
 
 .podcasts-modal {
-  background: var(--card-bg, #1f2937);
-  border: 1px solid var(--border-color, #374151);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 16px;
   width: 90%;
   max-width: 500px;
   padding: 1.5rem;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--modal-shadow);
 }
 
 .podcasts-modal-header {
@@ -821,13 +822,13 @@
 .podcasts-modal-header h3 {
   margin: 0;
   font-size: 1.15rem;
-  color: var(--text-color, #f3f4f6);
+  color: var(--text);
 }
 
 .modal-close-btn {
   background: transparent;
   border: none;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   font-size: 1.1rem;
   cursor: pointer;
 }
@@ -841,7 +842,7 @@
 
 .modal-field label {
   font-size: 0.85rem;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
 }
 
 .modal-field input {
@@ -867,9 +868,9 @@
 .modal-cancel-btn {
   padding: 0.5rem 1rem;
   background: transparent;
-  border: 1px solid var(--border-color, #374151);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  color: var(--text-color, #e5e7eb);
+  color: var(--text);
   cursor: pointer;
 }
 
@@ -913,8 +914,8 @@
 }
 
 .podcast-context-menu .podcast-context-item.danger:hover {
-  background: rgba(239, 68, 68, 0.15);
-  color: var(--danger);
+  background: var(--danger-container);
+  color: var(--on-danger-container);
 }
 
 /* Settings Modal & Storage Box */
@@ -928,20 +929,20 @@
 .podcast-settings-title {
   font-size: 0.9rem;
   font-weight: 600;
-  color: var(--text-color, #f3f4f6);
+  color: var(--text);
 }
 
 .podcast-settings-desc {
   font-size: 0.8rem;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   line-height: 1.4;
   margin: 0;
 }
 
 .storage-copy-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.15));
-  color: var(--text-color, #e5e7eb);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text);
   padding: 0.15rem 0.55rem;
   border-radius: 4px;
   font-size: 0.75rem;
@@ -960,14 +961,14 @@
   align-items: center;
   gap: 0.5rem;
   font-size: 0.85rem;
-  color: var(--text-color, #e5e7eb);
+  color: var(--text);
   cursor: pointer;
   padding: 0.35rem 0.5rem;
   border-radius: 6px;
 }
 
 .podcast-radio-label:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-hover);
 }
 
 .podcast-checkbox-label {
@@ -976,12 +977,12 @@
   gap: 0.55rem;
   padding: 0.35rem 0.5rem;
   border-radius: 6px;
-  color: var(--text-color, #e5e7eb);
+  color: var(--text);
   cursor: pointer;
 }
 
 .podcast-checkbox-label:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-hover);
 }
 
 .podcast-clean-btn {
@@ -1016,8 +1017,8 @@
 
 .ep-download-btn {
   background: transparent;
-  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.2));
-  color: var(--muted, #9ca3af);
+  border: 1px solid var(--border);
+  color: var(--muted);
   font-size: 0.75rem;
   padding: 0.15rem 0.55rem;
   border-radius: 6px;
@@ -1033,7 +1034,7 @@
   padding: 0;
   background: transparent;
   border: none;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   font-size: 1rem;
   cursor: pointer;
   border-radius: 4px;
@@ -1061,23 +1062,24 @@
 }
 
 .queue-pill-count.failed {
-  background: #ef4444;
+  background: var(--danger);
+  color: var(--on-accent);
 }
 
 .podcasts-action-btn.highlight-pulse {
-  border-color: rgba(var(--accent-rgb, 16, 185, 129), 0.6);
-  box-shadow: 0 0 10px rgba(var(--accent-rgb, 16, 185, 129), 0.25);
+  border-color: rgba(var(--accent-rgb), 0.6);
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.25);
   animation: pulseQueue 2s infinite;
 }
 
 @keyframes pulseQueue {
   0%,
   100% {
-    border-color: rgba(var(--accent-rgb, 16, 185, 129), 0.4);
+    border-color: rgba(var(--accent-rgb), 0.4);
   }
   50% {
-    border-color: rgba(var(--accent-rgb, 16, 185, 129), 0.9);
-    box-shadow: 0 0 14px rgba(var(--accent-rgb, 16, 185, 129), 0.45);
+    border-color: rgba(var(--accent-rgb), 0.9);
+    box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.45);
   }
 }
 
@@ -1086,16 +1088,16 @@
   flex-wrap: wrap;
   gap: 0.5rem;
   padding: 0.75rem 1.25rem;
-  background: rgba(0, 0, 0, 0.2);
-  border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
 }
 
 .queue-badge {
   font-size: 0.75rem;
   padding: 0.2rem 0.6rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-color, #e5e7eb);
+  background: var(--tag-bg);
+  color: var(--text);
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -1108,8 +1110,8 @@
 }
 
 .queue-badge.failed {
-  background: rgba(239, 68, 68, 0.15);
-  color: #f87171;
+  background: var(--danger-container);
+  color: var(--on-danger-container);
   font-weight: 600;
 }
 
@@ -1127,7 +1129,7 @@
   font-size: 0.85rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1156,12 +1158,8 @@
 }
 
 .queue-task-card.failed {
-  border-color: color-mix(in srgb, var(--danger, #f87171) 45%, var(--podcast-line, var(--border)));
-  background: color-mix(
-    in srgb,
-    var(--danger, #f87171) 6%,
-    var(--podcast-panel-raised, var(--surface))
-  );
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--podcast-line, var(--border)));
+  background: color-mix(in srgb, var(--danger) 6%, var(--podcast-panel-raised, var(--surface)));
 }
 
 .queue-task-main {
@@ -1262,7 +1260,7 @@
 .queue-clear-btn {
   background: transparent;
   border: none;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   font-size: 0.75rem;
   cursor: pointer;
   text-decoration: underline;
@@ -1271,7 +1269,7 @@
 .queue-empty-state {
   padding: 2.5rem 1rem;
   text-align: center;
-  color: var(--muted, #9ca3af);
+  color: var(--muted);
   font-size: 0.875rem;
   display: flex;
   flex-direction: column;
@@ -1294,7 +1292,7 @@
 .queue-progress-bar-bg {
   width: 100%;
   height: 6px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--border);
   border-radius: 999px;
   overflow: hidden;
   position: relative;
@@ -1326,8 +1324,9 @@
   justify-content: space-between;
   align-items: center;
   font-size: 0.725rem;
-  color: var(--muted, #9ca3af);
-  font-family: ui-monospace, SFMono-Regular, monospace;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .queue-task-speed {
@@ -1356,7 +1355,8 @@
   .podcast-download-content,
   .podcast-download-modal,
   .podcast-cleanup-dialog,
-  .podcast-context-menu
+  .podcast-context-menu,
+  .podcast-programmes-admin
 ) {
   --podcast-panel: var(--surface);
   --podcast-panel-raised: var(--surface-subtle);
@@ -1374,14 +1374,15 @@
     .podcast-download-content,
     .podcast-download-modal,
     .podcast-cleanup-dialog,
-    .podcast-context-menu
+    .podcast-context-menu,
+    .podcast-programmes-admin
   ) {
-  --podcast-panel: #eeeee5;
-  --podcast-panel-raised: #f5f4ed;
-  --podcast-panel-hover: #e6e7dc;
-  --podcast-ink: #2a2b25;
-  --podcast-subtle: #626457;
-  --podcast-line: #deded2;
+  --podcast-panel: var(--surface);
+  --podcast-panel-raised: var(--surface-subtle);
+  --podcast-panel-hover: var(--bg-hover);
+  --podcast-ink: var(--text);
+  --podcast-subtle: var(--muted);
+  --podcast-line: var(--border);
   --podcast-accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--podcast-ink);
 }
@@ -1392,7 +1393,8 @@
     .podcast-download-content,
     .podcast-download-modal,
     .podcast-cleanup-dialog,
-    .podcast-context-menu
+    .podcast-context-menu,
+    .podcast-programmes-admin
   ) {
   --podcast-panel: var(--surface);
   --podcast-panel-raised: var(--surface-subtle);
@@ -1508,7 +1510,7 @@
 }
 
 .podcasts-page :is(.podcast-search-input, .podcast-select) {
-  background: var(--podcast-panel-raised);
+  background-color: var(--podcast-panel-raised);
   border-color: var(--podcast-line);
   color: var(--podcast-ink);
 }
@@ -1537,24 +1539,22 @@
 /* Playback settings share the podcast desk palette. The legacy modal used
    undefined global text tokens, which made its light theme nearly unreadable. */
 .podcasts-page .podcasts-modal-backdrop {
-  background: rgb(34 30 24 / 58%);
-  backdrop-filter: blur(10px) saturate(0.82);
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 
 .podcasts-page .podcasts-modal {
   --modal-ink: var(--podcast-ink);
   --modal-muted: var(--podcast-subtle);
   --modal-line: var(--podcast-line);
-  --modal-surface: var(--podcast-panel-raised);
+  --modal-surface: var(--podcast-panel);
   width: min(500px, calc(100% - 32px));
   padding: 24px;
   border: 1px solid var(--modal-line);
-  border-radius: 18px;
-  background: linear-gradient(145deg, var(--modal-surface), var(--podcast-panel));
+  border-radius: 16px;
+  background: var(--modal-surface);
   color: var(--modal-ink);
-  box-shadow:
-    0 22px 55px rgb(20 18 12 / 24%),
-    inset 0 1px rgb(255 255 255 / 38%);
+  box-shadow: var(--modal-shadow);
 }
 
 .podcasts-page .podcasts-modal-header {
@@ -1896,13 +1896,9 @@
 
 .podcasts-page .modal-submit-btn {
   background: var(--accent);
-  border-color: var(--accent-text);
-  color: #211b17;
-  box-shadow: 0 5px 12px color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
-[data-theme='light'] .podcasts-page .modal-submit-btn {
-  color: #fffaf3;
+  border-color: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
 }
 
 /* Storage settings keep the summary and save action visible while options scroll. */
@@ -2185,10 +2181,10 @@
 .storage-retry-options select {
   width: 100%;
   min-height: 40px;
-  padding: 8px;
+  padding: 8px 36px 8px 12px;
   border: 1px solid var(--modal-line);
   border-radius: 8px;
-  background: var(--podcast-panel);
+  background-color: var(--surface-input);
   color: var(--modal-ink);
 }
 
@@ -2335,12 +2331,15 @@
 .podcast-publisher-form select {
   width: 100%;
   min-height: 44px;
-  padding: 10px;
+  padding: 10px 12px;
   color: inherit;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background-color: var(--surface-input);
+  border: 1px solid var(--border);
   border-radius: 8px;
   font: inherit;
+}
+.podcast-publisher-form select {
+  padding-right: 36px;
 }
 
 .publisher-form-actions {
@@ -2529,6 +2528,7 @@
 .podcast-cleanup-dialog-badge {
   font-size: 0.78rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--podcast-panel-raised);
@@ -2627,6 +2627,12 @@
   background: var(--accent-container);
   color: var(--on-accent-container);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.candidate-pill.is-dormant {
+  background: var(--surface);
+  color: var(--muted);
+  border-color: var(--border);
 }
 
 .podcast-cleanup-empty-state {
@@ -3214,10 +3220,11 @@
 }
 
 .queue-continuation-header select {
-  padding: 4px 8px;
+  padding: 4px 30px 4px 8px;
+  background-position: right 8px center;
   border-radius: 6px;
-  border: 1px solid var(--border, #3a352f);
-  background: var(--surface-input, transparent);
+  border: 1px solid var(--border);
+  background-color: var(--surface-input);
   color: inherit;
   font-size: 0.78rem;
 }

@@ -128,7 +128,7 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 10px 30px #0004;
+  box-shadow: var(--modal-shadow);
 }
 .sleep-popover p {
   margin: 0 0 15px;
@@ -191,10 +191,13 @@
   }
 }
 
-[data-theme='light'] .recommendation-feedback div,
+[data-theme='light'] .recommendation-feedback div {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
 [data-theme='light'] .sleep-popover {
-  background: #eeeee5;
-  color: #2a2b25;
+  background: var(--surface);
+  color: var(--text);
 }
 [data-theme='light'] .completion-page input,
 [data-theme='light'] .completion-page textarea {

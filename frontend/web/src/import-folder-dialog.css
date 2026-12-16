@@ -63,11 +63,14 @@
   width: 100%;
   min-width: 0;
   color: var(--text);
-  background: var(--surface-subtle);
+  background-color: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: 7px;
   padding: 9px 11px;
   font: inherit;
+}
+.import-folder-dialog select {
+  padding-right: 36px;
 }
 .import-folder-dialog button {
   font: inherit;

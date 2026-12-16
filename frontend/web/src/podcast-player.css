@@ -863,10 +863,11 @@
 .programme-settings select {
   width: 100%;
   max-width: 210px;
-  padding: 5px 22px 5px 8px;
+  padding: 5px 30px 5px 8px;
+  background-position: right 8px center;
   border: 1px solid var(--paper-line);
   border-radius: 4px;
-  background: var(--desk);
+  background-color: var(--desk);
   color: var(--paper-body);
   font: inherit;
   font-size: 12px;

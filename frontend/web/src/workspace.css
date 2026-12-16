@@ -342,11 +342,16 @@
 .workspace-card :is(input:not([type='checkbox']):not([type='range']), select, textarea),
 .workspace-form :is(input:not([type='checkbox']), select, textarea),
 .assistant-research :is(input:not([type='checkbox']), select, textarea) {
-  background: var(--workspace-bg);
+  background-color: var(--workspace-bg);
   color: var(--workspace-text);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
+}
+.workspace-card select,
+.workspace-form select,
+.assistant-research select {
+  padding-right: 36px;
 }
 .assistant-research > h2:not(:first-child) {
   margin-top: 32px;
@@ -1688,7 +1693,6 @@
 .assistant-send-mode select {
   min-width: 0;
   max-width: 100%;
-  appearance: auto;
 }
 
 .model-connection-choice.compact .model-connection-label {
