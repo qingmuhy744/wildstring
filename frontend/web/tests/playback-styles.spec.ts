@@ -66,11 +66,18 @@ test('三种样式共用音频，暂停保留进度，开关歌词不重开串�
 
   await dialog.getByRole('button', { name: '播放', exact: true }).click();
   await expect(visual).toHaveAttribute('data-moving', 'true');
-  const phase = () => visual.evaluate((node) => node.style.getPropertyValue('--spin'));
+  const phase = () =>
+    dialog
+      .locator('.visual-vinyl .visual-platter, .visual-cassette .tape-hub.tape-left')
+      .evaluate((rotor) => getComputedStyle(rotor).transform);
   const initial = await phase();
+  await expect(visual.locator('.visual-platter')).not.toHaveCSS('animation-name', 'none');
+  const styleBefore = await visual.getAttribute('style');
   const sheen = visual.locator('.record-sheen');
   const lightTransform = await sheen.evaluate((node) => getComputedStyle(node).transform);
   await expect.poll(phase).not.toBe(initial);
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(paused.time + 0.35);
+  expect(await visual.getAttribute('style')).toBe(styleBefore);
   expect(await sheen.evaluate((node) => getComputedStyle(node).transform)).toBe(lightTransform);
   await expect(sheen).toHaveCSS('transform', 'none');
   await chooseStyle(page, 'cassette');
@@ -79,6 +86,10 @@ test('三种样式共用音频，暂停保留进度，开关歌词不重开串�
   await dialog.getByRole('button', { name: '暂停', exact: true }).click();
   await expect(visual).toHaveAttribute('data-moving', 'false');
   const stopped = await phase();
+  const pack = visual.locator('.tape-pack.tape-left');
+  const width = await pack.evaluate((node) => node.clientWidth);
+  await dialog.locator('.timeline input').fill('9');
+  await expect.poll(() => pack.evaluate((node) => node.clientWidth)).toBeLessThan(width);
   await page.waitForTimeout(150);
   expect(await phase()).toBe(stopped);
   await dialog.getByRole('button', { name: '收起全屏播放' }).click();
@@ -149,9 +160,10 @@ test('减少动态、页面隐藏与缓冲会停止拟物动画，恢复后继�
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await expect(visual).toHaveAttribute('data-moving', 'false');
-  const hiddenPhase = await visual.evaluate((node) => node.style.getPropertyValue('--spin'));
+  const platter = visual.locator('.visual-platter');
+  const hiddenPhase = await platter.evaluate((node) => getComputedStyle(node).transform);
   await page.waitForTimeout(150);
-  expect(await visual.evaluate((node) => node.style.getPropertyValue('--spin'))).toBe(hiddenPhase);
+  await expect(platter).toHaveCSS('transform', hiddenPhase);
   await page.evaluate(() => {
     delete (document as unknown as { hidden?: boolean }).hidden;
     document.dispatchEvent(new Event('visibilitychange'));
