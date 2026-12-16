@@ -14,7 +14,7 @@ import type { Player } from './player';
 import i18n from './i18n';
 
 import { modeKey, playbackSyncMode, type SyncMode } from './sync-mode';
-import { bookDeviceId, type BookAudioSession, type BookHandoff } from './book-reader';
+import { bookDeviceId, type BookAudioSession, type BookHandoff } from './book-session';
 import { getPodcastQueue, resolveQueuedTracks } from './podcast-remote';
 
 interface LongFormPause {
@@ -311,6 +311,7 @@ export function PlaybackSync({
       const originalEpoch = epoch;
       const original = latest.current;
       const originalBook = book.current;
+      const originalBookMs = originalBook.positionMs.read();
       const intent = original.currentPodcastIntent();
       const abandoned = () =>
         controller.signal.aborted ||
@@ -318,7 +319,7 @@ export function PlaybackSync({
         busyHere() ||
         originalBook.book !== book.current.book ||
         originalBook.index !== book.current.index ||
-        originalBook.positionMs !== book.current.positionMs ||
+        originalBookMs !== book.current.positionMs.read() ||
         !latest.current.isPodcastIntentCurrent(intent) ||
         original.queue !== latest.current.queue ||
         original.index !== latest.current.index ||

@@ -1,3 +1,4 @@
+import { visibleInterval } from './visible-interval';
 import type { OpenDrafts } from './agent-api';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -288,10 +289,10 @@ export function BookLibraryManager({
       });
     if (selected?.storage_backend !== 'gdrive') loadMigrations();
     const timer =
-      selected?.storage_backend === 'gdrive' ? undefined : window.setInterval(loadMigrations, 2500);
+      selected?.storage_backend === 'gdrive' ? undefined : visibleInterval(loadMigrations, 2500);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      timer?.();
     };
   }, [canOwner, detailId, selected?.storage_backend, currentMode, currentRoot, loadLibraries]);
 

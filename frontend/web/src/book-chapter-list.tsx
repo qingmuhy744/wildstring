@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
 import { openModalDialog } from './modal-dialog';
-import type { AudioChapter } from './book-reader';
+import type { AudioChapter } from './book-session';
 import './book-chapters-editor.css';
 
 interface Visit {

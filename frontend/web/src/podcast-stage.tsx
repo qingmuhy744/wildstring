@@ -66,9 +66,13 @@ function Radio({
     const element = vu.current;
     if (!element) return;
     const set = (level: number, peak: number, clipped = false) => {
-      element.style.setProperty('--level-current', level.toFixed(3));
-      element.style.setProperty('--level-peak', peak.toFixed(3));
-      element.dataset.clipped = String(clipped);
+      const current = level.toFixed(3);
+      const held = peak.toFixed(3);
+      if (element.style.getPropertyValue('--level-current') !== current)
+        element.style.setProperty('--level-current', current);
+      if (element.style.getPropertyValue('--level-peak') !== held)
+        element.style.setProperty('--level-peak', held);
+      if (element.dataset.clipped !== String(clipped)) element.dataset.clipped = String(clipped);
     };
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let frame = 0,
@@ -108,16 +112,19 @@ function Radio({
       holdUntil = 0;
       clippedUntil = 0;
       set(0, 0);
-      if (live && !motion.matches) frame = requestAnimationFrame(tick);
+      if (active && live && !cast && !document.hidden && !motion.matches)
+        frame = requestAnimationFrame(tick);
     };
+    document.addEventListener('visibilitychange', update);
     motion.addEventListener('change', update);
     update();
     return () => {
+      document.removeEventListener('visibilitychange', update);
       motion.removeEventListener('change', update);
       cancelAnimationFrame(frame);
       set(0, 0);
     };
-  }, [live]);
+  }, [live, active, !!cast]);
   return (
     <section
       className="retro-radio"

@@ -1007,6 +1007,7 @@
       "nameAria": "Candidate playlist name",
       "preview": "Preview picks",
       "save": "Save playlist",
+      "retrySave": "Retry save",
       "saving": "Saving playlist…",
       "saved": "Saved. You can keep organizing it in Playlists.",
       "localTitle": "Local library finds",

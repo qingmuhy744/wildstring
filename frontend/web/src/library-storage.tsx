@@ -1,3 +1,4 @@
+import { visibleInterval } from './visible-interval';
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, errorCodeMessage } from './api';
@@ -82,7 +83,7 @@ export function LibraryStorage({
   useEffect(() => {
     if (!moving || !jobId) return;
     let active = true;
-    const timer = window.setInterval(() => {
+    const timer = visibleInterval(() => {
       void api<{ items: Migration[] }>(endpoint)
         .then(async (value) => {
           if (!active) return;
@@ -97,7 +98,7 @@ export function LibraryStorage({
     }, 1500);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      timer?.();
     };
   }, [moving, jobId, endpoint, onChanged]);
   async function configure() {

@@ -53,7 +53,7 @@ import { AlbumMenu } from './album-menu';
 import { PlaybackSync } from './playback-sync';
 import { PodcastProgressDialog } from './podcast-progress-dialog';
 import { QueuePanel } from './queue-panel';
-import { Management, type ManagementTab } from './management';
+import type { ManagementTab } from './management';
 import { hasDriveCallback } from './remote-storage';
 import { PersonalSettings, type PersonalSection } from './personal-settings';
 import type { AssistantSettingsTab } from './assistant-settings';
@@ -62,10 +62,9 @@ import { MetadataRefreshDialog, type RefreshTarget } from './metadata-refresh';
 import { MetadataReviewDialog } from './metadata-review';
 import { LyricScanDialog } from './lyric-scans';
 import { TrackFileInfoDialog } from './track-file-info-dialog';
-import { PodcastsPage } from './podcasts';
+
 import { resetWorkspaceDetail } from './workspace-history';
-import { Bookshelf, readingBookId } from './bookshelf';
-import { BookAudioElement, useBookAudioSession, type Book } from './book-reader';
+import { readingBookId, BookAudioElement, useBookAudioSession, type Book } from './book-session';
 import { ThemeToggleCompact } from './theme';
 import { TrackList } from './track-list';
 import type { TrackBlockMeasurements } from './track-window';
@@ -91,6 +90,15 @@ import {
 } from './playback-state';
 import { saveDownloads, usingOfflineAccess } from './offline';
 
+const Bookshelf = lazy(() =>
+  import('./bookshelf').then((module) => ({ default: module.Bookshelf })),
+);
+const PodcastsPage = lazy(() =>
+  import('./podcasts').then((module) => ({ default: module.PodcastsPage })),
+);
+const Management = lazy(() =>
+  import('./management').then((module) => ({ default: module.Management })),
+);
 const Assistant = lazy(() =>
   import('./assistant').then((module) => ({ default: module.Assistant })),
 );
@@ -1733,40 +1741,51 @@ export function Library({
           </div>
         </aside>
         {manageOpen && (
-          <Management
-            onOpenDrafts={openDrafts}
-            key={
-              ['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(managementTab)
-                ? selectedLibrary()
-                : 'instance-management'
+          <Suspense
+            fallback={
+              <p role="status" className="workspace-empty">
+                {t('library.openingWorkspace')}
+              </p>
             }
-            initialTab={managementTab}
-            onTabChanged={(tab) => {
-              setManagementTab(tab);
-              setManagementAction(null);
-            }}
-            revision={revision}
-            onBack={closeSettingsWorkspace}
-            onEdit={setEditingTrack}
-            onChanged={refreshLibrary}
-            onRefresh={() =>
-              setMetadataRefresh({ scope: 'library', label: t('library.entireLibrary') })
-            }
-            onOpenConnections={openModelConnections}
-            onViewPodcast={openPodcastShow}
-            onOpenMusicLibrary={(id) => {
-              setFocusPodcastId(null);
-              selectLibrary(id);
-              switchView('tracks');
-            }}
-            onOpenBookLibrary={(id) => {
-              setFocusPodcastId(null);
-              setBookLibraryTarget((previous) => ({ id, revision: (previous?.revision ?? 0) + 1 }));
-              switchView('books');
-            }}
-            profile={profile}
-            initialAction={managementAction}
-          />
+          >
+            <Management
+              onOpenDrafts={openDrafts}
+              key={
+                ['overview', 'tracks', 'intake', 'jobs', 'library-settings'].includes(managementTab)
+                  ? selectedLibrary()
+                  : 'instance-management'
+              }
+              initialTab={managementTab}
+              onTabChanged={(tab) => {
+                setManagementTab(tab);
+                setManagementAction(null);
+              }}
+              revision={revision}
+              onBack={closeSettingsWorkspace}
+              onEdit={setEditingTrack}
+              onChanged={refreshLibrary}
+              onRefresh={() =>
+                setMetadataRefresh({ scope: 'library', label: t('library.entireLibrary') })
+              }
+              onOpenConnections={openModelConnections}
+              onViewPodcast={openPodcastShow}
+              onOpenMusicLibrary={(id) => {
+                setFocusPodcastId(null);
+                selectLibrary(id);
+                switchView('tracks');
+              }}
+              onOpenBookLibrary={(id) => {
+                setFocusPodcastId(null);
+                setBookLibraryTarget((previous) => ({
+                  id,
+                  revision: (previous?.revision ?? 0) + 1,
+                }));
+                switchView('books');
+              }}
+              profile={profile}
+              initialAction={managementAction}
+            />
+          </Suspense>
         )}
         {accountOpen && (
           <PersonalSettings
@@ -1905,21 +1924,21 @@ export function Library({
             )}
           </header>
           <BookAudioElement session={bookAudio} />
-          {view === 'discover' && (
-            <Discover
-              owner={profile === 'owner'}
-              onOpenMusicLibraries={() => openManagement('libraries')}
-              playlists={operations.playlists}
-              onOpenAlbum={operations.onOpenAlbum!}
-              player={player}
-              favorites={favorites}
-              onConnections={openModelConnections}
-              onSaved={(list) => {
-                setCollectionRevision((v) => v + 1);
-                setNotice(t('library.savedName', { name: list.name }));
-              }}
-            />
-          )}
+          <Discover
+            key={JSON.stringify([currentUser.id, selectedLibrary()])}
+            active={view === 'discover'}
+            owner={profile === 'owner'}
+            onOpenMusicLibraries={() => openManagement('libraries')}
+            playlists={operations.playlists}
+            onOpenAlbum={operations.onOpenAlbum!}
+            player={player}
+            favorites={favorites}
+            onConnections={openModelConnections}
+            onSaved={(list) => {
+              setCollectionRevision((v) => v + 1);
+              setNotice(t('library.savedName', { name: list.name }));
+            }}
+          />
           {view === 'offline' && (
             <OfflinePanel
               player={player}

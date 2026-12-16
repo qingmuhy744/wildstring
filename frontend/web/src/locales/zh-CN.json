@@ -1007,6 +1007,7 @@
       "nameAria": "候选歌单名称",
       "preview": "试听候选",
       "save": "确认保存歌单",
+      "retrySave": "重试保存",
       "saving": "正在保存歌单…",
       "saved": "已保存，可以在歌单中继续整理。",
       "localTitle": "曲库里的发现",

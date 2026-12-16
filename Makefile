@@ -55,7 +55,9 @@ BENCH_TARGETS ?= python-1w=wildstring:dev
 export BENCH_SIZE BENCH_TARGETS BENCH_OUT BENCH_COMPARE BENCH_CACHE BENCH_TRACKS BENCH_SECONDS BENCH_RATE
 export K6_BIN K6_IMAGE BENCH_POSTGRES_IMAGE
 
-.PHONY: bench bench-compare
+.PHONY: bench bench-compare bench-web
+bench-web: build-web ## Measure Web playback and large lists with an isolated Chromium fixture
+	cd frontend/web && WILDSTRING_TEST_PODCAST=1 WILDSTRING_TEST_BOOKSHELF=1 npm exec -- playwright test --config=playwright.bench.ts --project=desktop
 bench: ## Run the isolated k6 benchmark manually
 	$(RUN) python benchmarks/run.py
 

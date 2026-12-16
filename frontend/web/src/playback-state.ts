@@ -42,7 +42,9 @@ export function playbackPosition(initial: number) {
 export type PlaybackPosition = ReturnType<typeof playbackPosition>;
 const idlePosition = playbackPosition(0);
 
-export function usePlaybackPosition(position = idlePosition, enabled = true) {
+export type PositionSource = Pick<PlaybackPosition, 'read' | 'subscribe'>;
+
+export function usePlaybackPosition(position: PositionSource = idlePosition, enabled = true) {
   const source = enabled ? position : idlePosition;
   return useSyncExternalStore(source.subscribe, source.read);
 }

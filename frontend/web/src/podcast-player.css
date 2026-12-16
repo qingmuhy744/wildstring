@@ -1382,10 +1382,11 @@
     .fullscreen-player[data-player-kind='podcast'] .timeline input[type='range']:enabled {
       appearance: none;
       background: linear-gradient(
-        to right,
-        var(--accent) var(--played),
-        var(--paper-line) var(--played)
-      );
+          to right,
+          var(--accent) var(--played),
+          var(--paper-line) var(--played)
+        )
+        center / 100% 4px no-repeat;
       border-radius: 999px;
     }
     .fullscreen-player[data-player-kind='podcast'] .timeline input:enabled::-webkit-slider-thumb {

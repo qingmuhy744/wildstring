@@ -52,6 +52,16 @@
 .visual-cassette[data-moving='true'] .tape-hub {
   animation: playback-turn calc(var(--turn-duration) / var(--speed, 1)) linear infinite;
 }
+.visual-vinyl::before {
+  content: '';
+  position: absolute;
+  inset: 10% 7% 4%;
+  pointer-events: none;
+  border-radius: 50%;
+  box-shadow:
+    1px 3px 5px rgb(20 16 12 / 16%),
+    4px 12px 24px rgb(20 16 12 / 12%);
+}
 .visual-vinyl .visual-platter {
   inset: 10% 7% 4% 7%;
   aspect-ratio: 1;

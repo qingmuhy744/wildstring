@@ -1,3 +1,4 @@
+import { visibleInterval } from './visible-interval';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -100,10 +101,10 @@ export function IntakePanel({
       }
     }
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 2000);
+    const timer = visibleInterval(() => void refresh(), 2000);
     return () => {
       controller.abort();
-      window.clearInterval(timer);
+      timer?.();
     };
   }, [offset, tick, onTotalChange, libraryId]);
   function edit(item: Item) {

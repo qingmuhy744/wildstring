@@ -3,7 +3,17 @@ import './recommendations.css';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { api, ApiError, eventId, artist, time, type Playlist, type Track, type User } from './api';
+import {
+  api,
+  ApiError,
+  eventId,
+  artist,
+  time,
+  type Playlist,
+  type TrackPage,
+  type Track,
+  type User,
+} from './api';
 import { Cover } from './cover';
 import { Icon } from './icons';
 import { FavoriteButton, type Favorites } from './favorites';
@@ -295,16 +305,7 @@ function Choices({
     </div>
   );
 }
-export function Discover({
-  player,
-  favorites,
-  onSaved,
-  onConnections,
-  playlists,
-  onOpenAlbum,
-  owner,
-  onOpenMusicLibraries,
-}: {
+type DiscoverProps = {
   owner: boolean;
   onOpenMusicLibraries: () => void;
   player: Player;
@@ -313,7 +314,37 @@ export function Discover({
   onConnections: () => void;
   playlists: Playlist[];
   onOpenAlbum: (track: Track) => void;
-}) {
+};
+
+// Retain edits while navigating within this library, never persist prompts or track data to disk.
+export function Discover({ active, ...props }: DiscoverProps & { active: boolean }) {
+  const draft = useDiscoveryDraft();
+  return active ? <DiscoveryPage {...props} draft={draft} /> : null;
+}
+
+function useDiscoveryDraft() {
+  const prompt = useState('');
+  const discovery = useState<(Discovery & { query: string }) | null>(null);
+  const editing = useState(false);
+  const name = useState('');
+  const saving = useState('');
+  const pendingLists = useRef(new Map<string, Playlist>());
+  const busy = useState('');
+  const pending = useRef(false);
+  return { prompt, discovery, editing, name, saving, pendingLists, busy, pending };
+}
+
+function DiscoveryPage({
+  draft,
+  player,
+  favorites,
+  onSaved,
+  onConnections,
+  playlists,
+  onOpenAlbum,
+  owner,
+  onOpenMusicLibraries,
+}: DiscoverProps & { draft: ReturnType<typeof useDiscoveryDraft> }) {
   const { t, i18n } = useTranslation();
   const connections = useModelConnections();
   const [section, setSection] = useState('daily');
@@ -352,19 +383,22 @@ export function Discover({
   const [daily, setDaily] = useState<Daily | null>(null),
     [preferences, setPreferences] = useState<Preferences | null>(null);
   const [draftPreferences, setDraftPreferences] = useState<Preferences | null>(null);
-  const [prompt, setPrompt] = useState(''),
-    [discovery, setDiscovery] = useState<(Discovery & { query: string }) | null>(null);
-  const [editingPrompt, setEditingPrompt] = useState(false);
+  const {
+    prompt: [prompt, setPrompt],
+    discovery: [discovery, setDiscovery],
+    editing: [editingPrompt, setEditingPrompt],
+    name: [name, setName],
+    saving: [saveError, setSaveError],
+    pendingLists,
+    busy: [busy, setBusy],
+    pending,
+  } = draft;
   const hasPicks = !!discovery?.items.length;
   const showPrompt = !hasPicks || editingPrompt;
-  const [busy, setBusy] = useState(''),
-    [message, setMessage] = useState(''),
-    [error, setError] = useState('');
-  const [name, setName] = useState(''),
+  const [message, setMessage] = useState(''),
+    [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
-  const pending = useRef(false),
-    feedbackPending = useRef(new Set<string>());
-  const pendingLists = useRef(new Map<string, Playlist>());
+  const feedbackPending = useRef(new Set<string>());
   const chosen =
     daily?.items.filter(({ track }) => selected.has(track.id)).map(({ track }) => track) || [];
   function selectTrack(id: string) {
@@ -409,7 +443,21 @@ export function Discover({
       });
       pendingLists.current.delete(key);
       return updated;
-    } catch {
+    } catch (reason) {
+      // A lost POST response can leave a committed playlist behind. Verify its order before accepting it.
+      if (reason instanceof ApiError && reason.status === 409) {
+        const current = await api<Playlist>('/playlists/' + list.id);
+        if (current.track_count === ids.length) {
+          const page = await api<TrackPage>('/playlists/' + list.id + '/tracks?limit=200&offset=0');
+          if (
+            page.items.length === ids.length &&
+            page.items.every((item, i) => item.id === ids[i])
+          ) {
+            pendingLists.current.delete(key);
+            return current;
+          }
+        }
+      }
       throw new Error(t('discover.messages.savePlaylistError'));
     }
   }
@@ -451,12 +499,15 @@ export function Discover({
     if (pending.current) return;
     pending.current = true;
     setBusy(labelKey);
+    setSaveError('');
     setError('');
     setMessage('');
     try {
       await fn();
     } catch (reason) {
-      showFailure(reason, t('discover.messages.actionError'));
+      if (labelKey === 'discover.ai.saving')
+        setSaveError(reason instanceof Error ? reason.message : t('discover.messages.actionError'));
+      else showFailure(reason, t('discover.messages.actionError'));
     } finally {
       pending.current = false;
       setBusy('');
@@ -608,7 +659,7 @@ export function Discover({
       {((busy && busy !== 'discover.ai.busy' && busy !== 'discover.ai.saving') || message) && (
         <p role="status">{busy ? t(busy) : message}</p>
       )}
-      <details className="ai-discover">
+      <details className="ai-discover" open={!!(prompt || discovery)}>
         <summary>
           <Icon name="assistant" />
           <span className="discovery-prompt-title" title={discovery?.query}>
@@ -700,18 +751,27 @@ export function Discover({
                           discovery.items.map((i) => i.track.id),
                         );
                         setDiscovery(null);
+                        setPrompt('');
+                        setEditingPrompt(false);
                         onSaved(list);
                         setMessage(t('discover.ai.saved'));
                       })
                     }
                   >
                     <Icon name="playlist" />
-                    {busy === 'discover.ai.saving' ? t(busy) : t('discover.ai.save')}
+                    {busy === 'discover.ai.saving'
+                      ? t(busy)
+                      : t(saveError ? 'discover.ai.retrySave' : 'discover.ai.save')}
                   </button>
                 </div>
               </div>
             ) : (
               <h3>{discoveryTitle(discovery.title, t)}</h3>
+            )}
+            {saveError && (
+              <p className="error" role="alert">
+                {saveError}
+              </p>
             )}
             <div className="candidate-summary">
               <span role="status">
