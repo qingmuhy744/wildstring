@@ -172,6 +172,12 @@ const paths = {
     </>
   ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
+  keyboard: (
+    <>
+      <rect x="2" y="5" width="20" height="14" rx="2.5" />
+      <path d="M6.5 9.5h.01M12 9.5h.01M17.5 9.5h.01M6.5 12.5h.01M12 12.5h.01M17.5 12.5h.01M8 15.5h8" />
+    </>
+  ),
   close: (
     <>
       <path d="M18 6 6 18M6 6l12 12" />

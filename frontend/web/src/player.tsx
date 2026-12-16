@@ -34,6 +34,7 @@ import {
   restrictedRange,
   VolumeRange,
 } from './cast-output';
+import { fineVolumeKey } from './shortcuts';
 import type { CastController } from './cast';
 import { maybePlayRadioClick } from './radio-click';
 import { FavoriteButton, type Favorites } from './favorites';
@@ -189,10 +190,14 @@ export function usePlayer(userId: string) {
   const [position] = useState(() => playbackPosition(saved?.position || 0));
   const [duration, setDuration] = useState(0);
   const [volume, setVolumeState] = useState(saved?.volume ?? 0.8);
+  const volumeRef = useRef(volume);
   const beforeMute = useRef(volume || 0.8);
   function setVolume(value: number) {
-    if (value > 0) beforeMute.current = value;
-    setVolumeState(value);
+    if (!Number.isFinite(value)) return;
+    const clamped = Math.max(0, Math.min(1, Math.round(value * 100) / 100));
+    if (clamped > 0) beforeMute.current = clamped;
+    volumeRef.current = clamped;
+    setVolumeState(clamped);
   }
   const [podcastPlaybackRate, setPlaybackRateState] = useState<PlaybackRate>(
     normalizePlaybackRate(saved?.playbackRate),
@@ -2516,7 +2521,11 @@ export function usePlayer(userId: string) {
     resume,
     pause: pauseUser,
     setVolume,
-    toggleMute: () => setVolume(volume === 0 ? beforeMute.current : 0),
+    stepVolume: (deltaPercent: number) => {
+      const next = Math.max(0, Math.min(100, Math.round(volumeRef.current * 100) + deltaPercent));
+      setVolume(next / 100);
+    },
+    toggleMute: () => setVolume(volumeRef.current === 0 ? beforeMute.current : 0),
     refreshTrack,
     addToQueue,
     playNext: (track: Track) => addToQueue([track], true),
@@ -3575,7 +3584,9 @@ export function VolumeControl({ player, cast }: { player: Player; cast?: CastCon
       <VolumeRange
         aria-label={t(casting ? 'cast.remoteVolume' : 'playerPage.volume')}
         aria-valuetext={readout}
-        data-help={t(restricted ? 'cast.noVolume' : 'playerPage.volumeHelp')}
+        data-help={t(restricted ? 'cast.noVolume' : 'playerPage.volumeHelp', {
+          fineKey: fineVolumeKey,
+        })}
         value={(percent ?? (restricted ? 0 : 25)) / 100}
         {...restrictedRange(restricted && t('cast.noVolume'))}
         onAdjust={(value) =>

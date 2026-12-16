@@ -33,7 +33,7 @@ const AssistantSettings = lazy(() =>
 
 export type PersonalSection =
   'account' | 'appearance' | 'playback' | 'downloads' | 'assistant' | 'about';
-function AboutSettings() {
+function AboutSettings({ onOpenShortcuts }: { onOpenShortcuts?: () => void }) {
   const { t } = useTranslation();
   const [server, setServer] = useState<{ version: string; build?: BuildInfo | null } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -85,26 +85,42 @@ function AboutSettings() {
     );
   };
   return (
-    <div className="management-card">
-      <DesktopInstall />
-      {details(t('settings.buildWeb'), version, __WILDSTRING_BUILD__)}
-      {server && details(t('settings.buildServer'), server.version, server.build)}
-      {!server && !failed && (
-        <p role="status" className="about-status">
-          {t('settings.buildLoading')}
-        </p>
+    <>
+      <div className="management-card">
+        <DesktopInstall />
+        {details(t('settings.buildWeb'), version, __WILDSTRING_BUILD__)}
+        {server && details(t('settings.buildServer'), server.version, server.build)}
+        {!server && !failed && (
+          <p role="status" className="about-status">
+            {t('settings.buildLoading')}
+          </p>
+        )}
+        {failed && (
+          <p role="status" className="about-status">
+            {t('settings.serverVersionFailed')}
+          </p>
+        )}
+        {copyNotice && (
+          <p role="status" className="about-status">
+            {copyNotice}
+          </p>
+        )}
+      </div>
+      {onOpenShortcuts && (
+        <section
+          className="management-card about-shortcuts"
+          aria-label={t('settings.shortcutsHeading')}
+        >
+          <div>
+            <h3>{t('settings.shortcutsHeading')}</h3>
+            <p>{t('settings.shortcutsDescription')}</p>
+          </div>
+          <button type="button" onClick={onOpenShortcuts}>
+            {t('settings.shortcutsOpen')}
+          </button>
+        </section>
       )}
-      {failed && (
-        <p role="status" className="about-status">
-          {t('settings.serverVersionFailed')}
-        </p>
-      )}
-      {copyNotice && (
-        <p role="status" className="about-status">
-          {copyNotice}
-        </p>
-      )}
-    </div>
+    </>
   );
 }
 export function PersonalSettings({
@@ -116,6 +132,7 @@ export function PersonalSettings({
   onUserChange,
   onBack,
   onPodcasts,
+  onOpenShortcuts,
 }: {
   user: User;
   player: Player;
@@ -125,6 +142,7 @@ export function PersonalSettings({
   onUserChange: (user: User) => void;
   onBack: () => void;
   onPodcasts: () => void;
+  onOpenShortcuts?: () => void;
 }) {
   const { t } = useTranslation();
   const [section, setSection] = useState<PersonalSection | null>(initialSection);
@@ -185,7 +203,7 @@ export function PersonalSettings({
             <AssistantSettings user={user} initialTab={initialAssistantTab} embedded />
           </Suspense>
         )}
-        {section === 'about' && <AboutSettings />}
+        {section === 'about' && <AboutSettings onOpenShortcuts={onOpenShortcuts} />}
       </SettingsLayout>
     </main>
   );

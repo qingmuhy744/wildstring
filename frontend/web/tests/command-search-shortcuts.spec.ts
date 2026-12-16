@@ -1,5 +1,14 @@
 import { expect } from '@playwright/test';
-import { audio, captureExperience, captureThemes, login, section, test } from './helpers';
+import {
+  audio,
+  captureExperience,
+  captureThemes,
+  leaveSettings,
+  login,
+  personalSettings,
+  section,
+  test,
+} from './helpers';
 
 const headers = { 'X-Wildstring-Client': 'web' };
 test('从搜索框进入当前高亮歌曲并用左右键选择下一首播放', async ({ page }, info) => {
@@ -303,4 +312,88 @@ test('长列表滚动位置、迟到的请求、失权与全屏打开专辑', as
   await page.locator('.command-open').getByText('合成测试专辑', { exact: true }).click();
   await expect(page.locator('.fullscreen-player')).toBeHidden();
   await expect(page.getByRole('heading', { name: '合成测试专辑', exact: true })).toBeVisible();
+});
+
+test('侧栏与关于页打开键盘快捷键，中文问号与输入态保护正确', async ({ page }, info) => {
+  await login(page);
+  const helpEntry = page.locator('.sidebar-bottom .shortcut-help-entry');
+  const helpDialog = page.getByRole('dialog', { name: '键盘快捷键' });
+
+  await helpEntry.click();
+  await expect(helpDialog).toBeVisible();
+  await expect(helpDialog).toContainText('全局快捷键');
+  await expect(helpDialog).toContainText('聚焦音量滑杆后');
+  await expect(helpDialog).toContainText('Shift + ↑ / ↓');
+  await expect(helpDialog).toContainText(/Option \+ ↑ \/ ↓|Alt \+ ↑ \/ ↓/);
+  await expect(helpDialog).toContainText('M');
+  await captureThemes(page, helpDialog, info, 'shortcut-help');
+  await page.keyboard.press('Escape');
+  await expect(helpDialog).toHaveCount(0);
+  await expect(helpEntry).toBeFocused();
+
+  await helpEntry.evaluate((el: HTMLElement) => el.blur());
+  const dispatchChineseQuestion = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: '？',
+          code: 'Slash',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  await dispatchChineseQuestion();
+  await expect(helpDialog).toBeVisible();
+  await dispatchChineseQuestion();
+  await expect(helpDialog).toHaveCount(0);
+
+  const filter = page.locator('#search');
+  await filter.focus();
+  await filter.press('Shift+ArrowUp');
+  await filter.press('Alt+ArrowUp');
+  await filter.pressSequentially('m？');
+  await expect(filter).toHaveValue('m？');
+  await expect(page.locator('.player .volume')).toContainText('80%');
+  await expect(helpDialog).toHaveCount(0);
+  await filter.fill('');
+  await filter.blur();
+
+  await page.evaluate(() => {
+    for (const init of [
+      { key: 'ArrowUp', shiftKey: true },
+      { key: 'ArrowUp', altKey: true },
+      { key: 'm' },
+      { key: '？', code: 'Slash', shiftKey: true },
+    ]) {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          ...init,
+          isComposing: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+  });
+  await expect(page.locator('.player .volume')).toContainText('80%');
+  await expect(helpDialog).toHaveCount(0);
+
+  const about = await personalSettings(page, 'about');
+  const shortcutsCard = about.locator('.about-shortcuts');
+  await expect(shortcutsCard).toContainText('键盘快捷键');
+  await captureThemes(page, about, info, 'about-shortcuts');
+  const openBtn = shortcutsCard.getByRole('button', { name: '查看快捷键', exact: true });
+  await openBtn.click();
+  await expect(helpDialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(helpDialog).toHaveCount(0);
+  await expect(openBtn).toBeFocused();
+
+  await leaveSettings(page);
+  await section(page, '全部歌曲');
+  await captureThemes(page, page.locator('.sidebar'), info, 'sidebar-shortcuts');
+  await page.setViewportSize({ width: 900, height: 800 });
+  await captureThemes(page, page.locator('.sidebar'), info, 'sidebar-shortcuts-900');
 });

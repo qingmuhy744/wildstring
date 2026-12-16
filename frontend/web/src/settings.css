@@ -284,7 +284,8 @@
   padding-top: 8px;
 }
 .sidebar-bottom .manage-entry,
-.sidebar-bottom .account-entry {
+.sidebar-bottom .account-entry,
+.sidebar-bottom .shortcut-help-entry {
   margin-bottom: 4px;
 }
 @media (max-width: 1100px) {
@@ -414,6 +415,29 @@
   color: var(--muted);
   font-size: 14px;
   line-height: 1.5;
+}
+.about-shortcuts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.about-shortcuts > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.about-shortcuts h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.about-shortcuts p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.about-shortcuts button {
+  flex-shrink: 0;
 }
 .about-build + .about-build {
   border-top: 1px solid var(--border);

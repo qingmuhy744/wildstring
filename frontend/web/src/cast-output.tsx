@@ -49,9 +49,39 @@ export function restrictedRange(
 /** Keep wheel gestures for scrolling until the listener focuses this particular slider. */
 export function VolumeRange({
   onAdjust,
+  onPointerDown,
+  onClick,
+  onKeyDown,
+  min = 0,
+  max = 1,
+  step = 0.01,
   ...props
 }: React.InputHTMLAttributes<HTMLInputElement> & { onAdjust: (value: number) => void }) {
   const ref = useRef<HTMLInputElement>(null);
+  const minNum = Number(min);
+  const maxNum = Number(max);
+  const stepNum = Number(step) || 0.01;
+  const totalSteps = Math.max(1, Math.round((maxNum - minNum) / stepNum));
+
+  const currentIndex = () => {
+    const input = ref.current;
+    const raw =
+      props.value !== undefined ? Number(props.value) : input ? input.valueAsNumber : minNum;
+    const current = Number.isFinite(raw) ? raw : minNum;
+    return Math.max(0, Math.min(totalSteps, Math.round((current - minNum) / stepNum)));
+  };
+
+  const emitStep = (nextIndex: number) => {
+    const input = ref.current;
+    const current =
+      props.value !== undefined ? Number(props.value) : input ? input.valueAsNumber : minNum;
+    const clamped = Math.max(0, Math.min(totalSteps, nextIndex));
+    const nextValue = Number((minNum + clamped * stepNum).toFixed(4));
+    if (!Number.isFinite(current) || nextValue !== Number(current.toFixed(4))) {
+      onAdjust(nextValue);
+    }
+  };
+
   const adjust = useEffectEvent((event: WheelEvent) => {
     const input = ref.current!;
     if (
@@ -65,10 +95,7 @@ export function VolumeRange({
     )
       return;
     event.preventDefault();
-    const previous = input.valueAsNumber;
-    if (event.deltaY < 0) input.stepUp();
-    else input.stepDown();
-    if (input.valueAsNumber !== previous) onAdjust(input.valueAsNumber);
+    emitStep(currentIndex() + (event.deltaY < 0 ? 1 : -1));
   });
   useEffect(() => {
     const input = ref.current!;
@@ -79,10 +106,49 @@ export function VolumeRange({
     <input
       ref={ref}
       type="range"
-      min="0"
-      max="1"
-      step="0.01"
+      min={min}
+      max={max}
+      step={step}
       {...props}
+      onPointerDown={(event) => {
+        onPointerDown?.(event);
+        if (!event.defaultPrevented && !props['aria-disabled'] && event.pointerType !== 'touch') {
+          event.currentTarget.focus({ preventScroll: true });
+        }
+      }}
+      onClick={(event) => {
+        onClick?.(event);
+        if (
+          !event.defaultPrevented &&
+          !props['aria-disabled'] &&
+          document.activeElement !== event.currentTarget
+        ) {
+          event.currentTarget.focus({ preventScroll: true });
+        }
+      }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        if (event.defaultPrevented || props['aria-disabled'] || event.ctrlKey || event.metaKey)
+          return;
+        const idx = currentIndex();
+        let nextIndex: number | null = null;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+          nextIndex = idx + (event.shiftKey && !event.altKey ? 5 : 1);
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+          nextIndex = idx - (event.shiftKey && !event.altKey ? 5 : 1);
+        } else if (event.key === 'PageUp' && !event.shiftKey && !event.altKey) {
+          nextIndex = idx + 10;
+        } else if (event.key === 'PageDown' && !event.shiftKey && !event.altKey) {
+          nextIndex = idx - 10;
+        } else if (event.key === 'Home' && !event.shiftKey && !event.altKey) {
+          nextIndex = 0;
+        } else if (event.key === 'End' && !event.shiftKey && !event.altKey) {
+          nextIndex = totalSteps;
+        }
+        if (nextIndex === null) return;
+        event.preventDefault();
+        emitStep(nextIndex);
+      }}
       onChange={(event) => onAdjust(event.target.valueAsNumber)}
     />
   );

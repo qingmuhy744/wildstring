@@ -67,17 +67,40 @@ html:has(.desktop-dialog[open]) {
   color: var(--text);
 }
 .shortcut-help {
-  width: min(440px, 94vw);
+  width: min(520px, 94vw);
+}
+.shortcut-help-body {
+  overflow: auto;
+}
+.shortcut-help-group + .shortcut-help-group {
+  border-top: 1px solid var(--border);
+}
+.shortcut-help-group h3 {
+  margin: 0;
+  padding: 14px 20px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
 }
 .shortcut-help dl {
   margin: 0;
-  overflow: auto;
+}
+.shortcut-help dl > div {
+  padding: 12px 20px;
+  flex-wrap: wrap;
+}
+.shortcut-help dd {
+  margin: 0;
 }
 .shortcut-help kbd {
   background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 4px 8px;
+  white-space: normal;
+  display: inline-block;
+  max-width: 100%;
+  text-align: right;
 }
 .command-search header input {
   flex: 1;
