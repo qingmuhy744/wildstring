@@ -98,16 +98,18 @@ export function ApplicationPolicySettings() {
             ))}
           </fieldset>
           <p className="muted">{t('applicationPolicy.safetyHint')}</p>
-          <button
-            className="primary"
-            disabled={busy || (form.mode === 'automatic' && !form.kinds.length)}
-            onClick={() => void save()}
-          >
-            {busy ? t('applicationPolicy.saving') : t('applicationPolicy.savePolicy')}
-          </button>
-          <button disabled={busy} onClick={() => void resource.reload()}>
-            {t('applicationPolicy.reloadPolicy')}
-          </button>
+          <div className="workspace-actions">
+            <button
+              className="primary"
+              disabled={busy || (form.mode === 'automatic' && !form.kinds.length)}
+              onClick={() => void save()}
+            >
+              {busy ? t('applicationPolicy.saving') : t('applicationPolicy.savePolicy')}
+            </button>
+            <button disabled={busy} onClick={() => void resource.reload()}>
+              {t('applicationPolicy.reloadPolicy')}
+            </button>
+          </div>
         </>
       ) : (
         <button disabled={resource.loading} onClick={() => void resource.reload()}>

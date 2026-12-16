@@ -94,6 +94,12 @@ button:disabled {
   gap: 12px;
   min-width: 0;
 }
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -2803,7 +2809,7 @@ textarea {
 }
 .track-popover {
   width: 240px;
-  max-height: min(420px, 80dvh);
+  max-height: min(580px, calc(100dvh - 32px));
   overflow: auto;
   margin: 0;
   padding: 10px;
@@ -2818,6 +2824,9 @@ textarea {
   flex-direction: column;
   gap: 4px;
 }
+.track-popover > * {
+  flex-shrink: 0;
+}
 .track-popover > p {
   margin: 4px 9px 8px;
   color: var(--muted);
@@ -2827,10 +2836,10 @@ textarea {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 42px;
+  min-height: 36px;
   border: 0;
   text-align: left;
-  padding: 10px 9px;
+  padding: 7px 9px;
   font-size: 12px;
 }
 .track-popover button > .ui-icon {
@@ -4130,7 +4139,7 @@ textarea {
   padding: 12px;
 }
 .account-form select {
-  padding-right: 32px;
+  padding-right: 36px;
 }
 .account-form textarea {
   resize: vertical;
@@ -5027,12 +5036,25 @@ textarea {
   margin: 0;
   font-size: 22px;
 }
-.metadata-refresh-dialog fieldset {
+.metadata-refresh-dialog fieldset:not(.settings-section-card) {
   border: 0;
   padding: 0;
   display: grid;
   gap: 12px;
   margin: 24px 0;
+}
+.metadata-refresh-dialog fieldset.settings-section-card {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.metadata-refresh-dialog .settings-section-card .check-label {
+  margin-block: 0;
 }
 .metadata-refresh-dialog label {
   display: grid;
@@ -5319,6 +5341,12 @@ textarea {
   max-height: 90dvh;
   overflow-y: auto;
 }
+.lyric-scan-dialog .lyric-scans {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+}
 
 .lyric-scans input[type='checkbox'] {
   width: 18px;
@@ -5361,26 +5389,35 @@ textarea {
 /* Track File Info Dialog */
 .track-file-info-dialog {
   width: min(600px, 94vw);
-  max-height: 88dvh;
+  max-height: 90dvh;
   border: 1px solid var(--border);
-  border-radius: 18px;
-  background: var(--surface, #1e1e22);
-  color: var(--text, #f0f0f3);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--modal-shadow);
   padding: 0;
   overflow: hidden;
+}
+.track-file-info-dialog .scroll-dialog-body {
+  padding: 16px var(--dialog-gutter, 24px);
 }
 .file-info-content {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
+}
+.file-info-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 .file-info-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  padding: 14px var(--dialog-gutter, 24px);
+  border-bottom: 1px solid var(--border);
 }
 .file-info-title-group h3 {
   margin: 0 0 4px;
@@ -5541,8 +5578,7 @@ textarea {
 .file-info-footer {
   display: flex;
   justify-content: flex-end;
-  border-top: 1px solid var(--border, rgba(255, 255, 255, 0.08));
-  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 
 /* Music Uploader & Dropzone */
@@ -5736,6 +5772,9 @@ dialog.scroll-dialog[open],
 }
 dialog.scroll-dialog[open] {
   padding: 0;
+}
+dialog.scroll-dialog > .scroll-dialog-frame {
+  flex: 1 1 auto;
 }
 .scroll-dialog-header,
 .scroll-dialog-footer {
@@ -6334,10 +6373,11 @@ dialog.scroll-dialog[open] {
   max-height: 85dvh;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 20px;
+  border-radius: 16px;
   padding: 24px;
   background: var(--surface);
   color: var(--text);
+  box-shadow: var(--modal-shadow);
 }
 .podcast-progress-dialog::backdrop {
   background: var(--modal-backdrop);

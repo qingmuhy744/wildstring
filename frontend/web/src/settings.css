@@ -128,6 +128,28 @@
   background: var(--surface);
   border-color: var(--border);
 }
+.settings-control-card .theme-control:first-child {
+  padding-top: 0;
+}
+.settings-control-card > :last-child:is(.theme-control) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.providers-fieldset {
+  display: grid;
+  gap: 16px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.settings-section .settings-section-card > label:not(.check-label) {
+  display: grid;
+  gap: 8px;
+}
+.settings-section .settings-section-card .check-label {
+  margin-block: 0;
+}
 .settings-content :is(form, fieldset, .management-card, .completion-page, .workspace-page) {
   min-width: 0;
   max-width: 100%;
@@ -217,7 +239,7 @@
 .settings-content .podcast-resource-list {
   max-height: none;
 }
-.settings-content .podcast-download-content {
+.settings-content .podcast-download-content:not(.management-card) {
   padding: 0;
 }
 .settings-content .queue-list-container {
@@ -225,15 +247,20 @@
   overflow: visible;
 }
 .settings-content .completion-page {
-  padding: 0;
-  margin-top: 28px;
+  margin: 0 0 20px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
 }
 .settings-content .completion-page > .eyebrow {
   display: none;
 }
 .settings-content .completion-page > h1 {
-  font-size: 20px;
-  margin-bottom: 12px;
+  font-size: 18px;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  margin: 0 0 12px;
 }
 .settings-content .workspace-heading {
   margin-bottom: 18px;
@@ -347,7 +374,8 @@
   .settings-tabs button {
     padding: 9px 10px;
   }
-  .settings-content .management-card {
+  .settings-content .management-card,
+  .settings-content .completion-page {
     padding: 16px;
   }
   .settings-content :is(.music-library-configuration, .management-settings) {
@@ -370,7 +398,11 @@
   flex: 1 1 220px;
   max-width: 340px;
 }
-.podcast-admin-programme-row {
+.podcast-programmes-admin .podcast-resource-list {
+  display: grid;
+  gap: 12px;
+}
+.podcast-programmes-admin .podcast-admin-programme-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;

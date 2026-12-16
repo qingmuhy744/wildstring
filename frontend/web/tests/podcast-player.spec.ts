@@ -219,7 +219,7 @@ test('服务器下载设置可保存重试选项，个人策略另设入口', as
     );
     await expect(item).toHaveCSS(
       'background-color',
-      theme === 'light' ? 'rgb(230, 231, 220)' : 'rgb(52, 48, 42)',
+      theme === 'light' ? 'rgb(228, 231, 219)' : 'rgb(52, 48, 42)',
     );
     const contrast = await item.evaluate((element) => {
       const style = getComputedStyle(element);

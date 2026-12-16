@@ -238,7 +238,11 @@ export function PodcastResourceManager() {
   }
 
   return (
-    <section aria-labelledby="podcast-resources-title" aria-busy={loading}>
+    <section
+      className="management-card"
+      aria-labelledby="podcast-resources-title"
+      aria-busy={loading}
+    >
       <div className="podcast-resource-manager">
         <div className="podcast-resource-heading">
           <h2 id="podcast-resources-title">{t('podcastResources.heading')}</h2>

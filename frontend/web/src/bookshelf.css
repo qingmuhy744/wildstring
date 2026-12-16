@@ -1686,11 +1686,13 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 16px;
+  box-shadow: var(--modal-shadow);
 }
 
 .book-batch-dialog::backdrop {
   background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 
 .book-batch-dialog form,

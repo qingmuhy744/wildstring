@@ -171,17 +171,21 @@ export function PersonalSettings({
         {section === 'appearance' && (
           <>
             <p className="settings-scope">{t('settings.languageScope')}</p>
-            <LanguageControl user={user} onUserChange={onUserChange} />
-            <ThemeControl />
-            <TrackListSizeControl />
+            <section className="management-card settings-control-card">
+              <LanguageControl user={user} onUserChange={onUserChange} />
+              <ThemeControl />
+              <TrackListSizeControl />
+            </section>
           </>
         )}
         {section === 'playback' && (
           <>
             <p className="settings-scope">{t('settings.localScope')}</p>
-            <PlaybackStyleControl />
-            <RadioClickControl />
-            <LyricPreferenceControls />
+            <section className="management-card settings-control-card">
+              <PlaybackStyleControl />
+              <RadioClickControl />
+              <LyricPreferenceControls />
+            </section>
             <CastNodesSettings cast={cast} />
           </>
         )}
@@ -195,7 +199,9 @@ export function PersonalSettings({
               <button onClick={onPodcasts}>{t('settings.openPodcasts')}</button>
             </section>
             <Devices player={player} user={user} />
-            <SyncModeControl userId={user.id} />
+            <section className="management-card settings-control-card">
+              <SyncModeControl userId={user.id} />
+            </section>
           </>
         )}
         {section === 'assistant' && (
