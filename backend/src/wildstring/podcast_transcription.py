@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import uuid4
@@ -72,6 +73,23 @@ def _safe_json_loads(raw: str | None, fallback: Any) -> Any:
         return json.loads(raw)
     except (TypeError, ValueError):
         return fallback
+
+
+@lru_cache(maxsize=4)
+def _ffmpeg_supports_libopus(ffmpeg_bin: str) -> bool:
+    try:
+        proc = subprocess.run(
+            [ffmpeg_bin, "-v", "error", "-encoders"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and "libopus" in proc.stdout
 
 
 def _file_sha256(path: Path) -> str:
@@ -322,8 +340,35 @@ class PodcastTranscriptionService:
         self.podcasts = podcasts
         self.events = events
 
-    def _emit_job_event(self, episode_id: str, job_row: dict[str, Any] | None) -> None:
-        if self.events is None or not hasattr(self.events, "publish_all"):
+    def _episode_audience_user_ids(self, db: sqlite3.Connection, episode_id: str) -> set[str]:
+        rows = db.execute(
+            """
+            SELECT c.user_id AS uid
+            FROM podcast_user_catalog c
+            JOIN podcast_episodes e ON e.podcast_id = c.podcast_id
+            WHERE e.id = ?
+            UNION
+            SELECT id AS uid
+            FROM users
+            WHERE enabled = 1 AND profile IN ('owner', 'librarian')
+            """,
+            (episode_id,),
+        ).fetchall()
+        return {str(row["uid"]) for row in rows if row["uid"]}
+
+    def _emit_job_event(
+        self,
+        episode_id: str,
+        job_row: dict[str, Any] | None,
+        *,
+        audience_user_ids: set[str] | None = None,
+    ) -> None:
+        if self.events is None or not hasattr(self.events, "publish_many"):
+            return
+        if audience_user_ids is None:
+            with self.database.connect() as db:
+                audience_user_ids = self._episode_audience_user_ids(db, episode_id)
+        if not audience_user_ids:
             return
         payload: dict[str, Any] = {
             "episode_id": episode_id,
@@ -332,10 +377,8 @@ class PodcastTranscriptionService:
             "stage": job_row["stage"] if job_row else "none",
             "progress_chunk": int(job_row["progress_chunk"]) if job_row else 0,
             "total_chunks": int(job_row["total_chunks"]) if job_row else 0,
-            "error_code": job_row.get("error_code") if job_row else None,
-            "error_detail": job_row.get("error_detail") if job_row else None,
         }
-        self.events.publish_all("podcast.transcription", payload)
+        self.events.publish_many(audience_user_ids, "podcast.transcription", payload)
 
     @staticmethod
     def _public_worker(
@@ -359,7 +402,11 @@ class PodcastTranscriptionService:
         }
 
     @staticmethod
-    def _public_job(row: sqlite3.Row | dict[str, Any] | None) -> dict[str, Any] | None:
+    def _public_job(
+        row: sqlite3.Row | dict[str, Any] | None,
+        *,
+        include_error_detail: bool = True,
+    ) -> dict[str, Any] | None:
         if row is None:
             return None
         return {
@@ -373,7 +420,7 @@ class PodcastTranscriptionService:
             "total_chunks": int(row["total_chunks"] or 0),
             "elapsed_sec": round(float(row["elapsed_sec"] or 0.0), 2),
             "error_code": row["error_code"],
-            "error_detail": row["error_detail"],
+            "error_detail": row["error_detail"] if include_error_detail else None,
             "retryable": bool(row["retryable"]),
             "attempt_count": int(row["attempt_count"] or 0),
             "created_at": row["created_at"],
@@ -491,13 +538,18 @@ class PodcastTranscriptionService:
         return len(rows), online
 
     def get_episode_transcript(self, episode_id: str, user: dict[str, Any]) -> dict[str, Any]:
+        reclaimed_event: tuple[dict[str, Any], set[str]] | None = None
         with self.database.connect() as db:
             require_episode(db, user["id"], episode_id)
             can_transcribe = catalog_manager(db, user["id"])
             configured_workers, online_workers = self._worker_counts(db)
             job_row = db.execute(
                 """
-                SELECT * FROM podcast_transcription_jobs
+                SELECT id, episode_id, job_type, status, stage, worker_name,
+                       progress_chunk, total_chunks, elapsed_sec, lease_expires_at,
+                       error_code, error_detail, retryable, attempt_count,
+                       created_at, updated_at, started_at, completed_at
+                FROM podcast_transcription_jobs
                 WHERE episode_id = ?
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -505,11 +557,51 @@ class PodcastTranscriptionService:
                 (episode_id,),
             ).fetchone()
             tr_row = db.execute(
-                "SELECT * FROM podcast_episode_transcripts WHERE episode_id = ?",
+                """
+                SELECT status, transcription_model, embedding_model, audio_source,
+                       updated_at, raw_segments_json, polished_segments_json, speaker_map_json
+                FROM podcast_episode_transcripts
+                WHERE episode_id = ?
+                """,
                 (episode_id,),
             ).fetchone()
 
-        job_public = self._public_job(job_row)
+        if (
+            job_row is not None
+            and job_row["status"] == "running"
+            and job_row["lease_expires_at"]
+            and job_row["lease_expires_at"] < _now_iso()
+        ):
+            now_iso = _now_iso()
+            with self.database.connect(write=True) as db:
+                self._reclaim_expired_leases(db, now_iso, episode_id=episode_id)
+                job_row = db.execute(
+                    """
+                    SELECT id, episode_id, job_type, status, stage, worker_name,
+                           progress_chunk, total_chunks, elapsed_sec, lease_expires_at,
+                           error_code, error_detail, retryable, attempt_count,
+                           created_at, updated_at, started_at, completed_at
+                    FROM podcast_transcription_jobs
+                    WHERE episode_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT 1
+                    """,
+                    (episode_id,),
+                ).fetchone()
+                if job_row is not None:
+                    reclaimed_event = (
+                        dict(job_row),
+                        self._episode_audience_user_ids(db, episode_id),
+                    )
+
+        if reclaimed_event is not None:
+            self._emit_job_event(
+                episode_id,
+                reclaimed_event[0],
+                audience_user_ids=reclaimed_event[1],
+            )
+
+        job_public = self._public_job(job_row, include_error_detail=can_transcribe)
         transcript_public: dict[str, Any] | None = None
         if tr_row is not None and tr_row["status"] == "ready":
             polished = _safe_json_loads(tr_row["polished_segments_json"], None)
@@ -647,15 +739,34 @@ class PodcastTranscriptionService:
 
     # --- Worker Protocol v1 Endpoints ---
 
-    def _reclaim_expired_leases(self, db: sqlite3.Connection, now_iso: str) -> None:
-        expired = db.execute(
-            """
-            SELECT id, episode_id, attempt_count
-            FROM podcast_transcription_jobs
-            WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < ?
-            """,
-            (now_iso,),
-        ).fetchall()
+    def _reclaim_expired_leases(
+        self,
+        db: sqlite3.Connection,
+        now_iso: str,
+        *,
+        episode_id: str | None = None,
+    ) -> list[tuple[str, dict[str, Any], set[str]]]:
+        if episode_id is not None:
+            expired = db.execute(
+                """
+                SELECT id, episode_id, attempt_count
+                FROM podcast_transcription_jobs
+                WHERE episode_id = ? AND status = 'running'
+                  AND lease_expires_at IS NOT NULL AND lease_expires_at < ?
+                """,
+                (episode_id, now_iso),
+            ).fetchall()
+        else:
+            expired = db.execute(
+                """
+                SELECT id, episode_id, attempt_count
+                FROM podcast_transcription_jobs
+                WHERE status = 'running'
+                  AND lease_expires_at IS NOT NULL AND lease_expires_at < ?
+                """,
+                (now_iso,),
+            ).fetchall()
+        events: list[tuple[str, dict[str, Any], set[str]]] = []
         for row in expired:
             if int(row["attempt_count"] or 0) < MAX_JOB_ATTEMPTS:
                 db.execute(
@@ -679,12 +790,29 @@ class PodcastTranscriptionService:
                     """,
                     (now_iso, now_iso, row["id"]),
                 )
+            updated = db.execute(
+                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (row["id"],)
+            ).fetchone()
+            if updated is not None:
+                events.append(
+                    (
+                        str(row["episode_id"]),
+                        dict(updated),
+                        self._episode_audience_user_ids(db, str(row["episode_id"])),
+                    )
+                )
+        return events
 
     def claim_job(self, worker: dict[str, Any], body: ClaimJobRequest) -> dict[str, Any] | None:
+        if int(body.protocol_version or PROTOCOL_VERSION) != PROTOCOL_VERSION:
+            raise HTTPException(426, "unsupported_worker_protocol_version")
         now_dt = _now_utc()
         now_iso = _now_iso(now_dt)
         lease_iso = _now_iso(now_dt + timedelta(seconds=DEFAULT_LEASE_SEC))
         caps = body.capabilities if isinstance(body.capabilities, dict) else {}
+        caps_json = json.dumps(caps, ensure_ascii=False)
+        if len(caps_json) > 16384:
+            raise HTTPException(413, "capabilities_payload_too_large")
         raw_types = caps.get("job_types")
         if isinstance(raw_types, list) and raw_types:
             advertised = [
@@ -694,12 +822,13 @@ class PodcastTranscriptionService:
             ]
         else:
             advertised = ["transcribe", "voiceprint_only"]
-        worker_name = (body.worker_name or worker["name"]).strip() or worker["name"]
+        worker_name = ((body.worker_name or worker["name"]).strip() or worker["name"])[:80]
         prefer_compact = bool(caps.get("prefer_compact_nas_audio", True))
 
         claimed_row: dict[str, Any] | None = None
         ep_row: dict[str, Any] | None = None
         input_segments: list[dict[str, Any]] = []
+        reclaimed_events: list[tuple[str, dict[str, Any], set[str]]] = []
 
         with self.database.connect(write=True) as db:
             db.execute(
@@ -710,12 +839,12 @@ class PodcastTranscriptionService:
                 """,
                 (
                     now_iso,
-                    json.dumps(caps, ensure_ascii=False),
+                    caps_json,
                     int(body.protocol_version or PROTOCOL_VERSION),
                     worker["id"],
                 ),
             )
-            self._reclaim_expired_leases(db, now_iso)
+            reclaimed_events = self._reclaim_expired_leases(db, now_iso)
             if not advertised:
                 return None
 
@@ -784,6 +913,10 @@ class PodcastTranscriptionService:
                 ).fetchone()
                 if tr is not None:
                     input_segments = _safe_json_loads(tr["raw_segments_json"], [])
+
+        for rec_ep_id, rec_job, rec_audience in reclaimed_events:
+            if claimed_row is None or rec_job["id"] != claimed_row["id"]:
+                self._emit_job_event(rec_ep_id, rec_job, audience_user_ids=rec_audience)
 
         if claimed_row is None or ep_row is None:
             return None
@@ -856,7 +989,7 @@ class PodcastTranscriptionService:
 
         if local_path is not None and lease_token is not None:
             ffmpeg_bin = shutil.which("ffmpeg") if compact else None
-            if compact and ffmpeg_bin:
+            if compact and ffmpeg_bin and _ffmpeg_supports_libopus(ffmpeg_bin):
                 return self._stream_compact_opus(local_path, ffmpeg_bin, lease_token)
             media_type = mimetypes.guess_type(local_path.name)[0] or "application/octet-stream"
             return FileResponse(
@@ -900,7 +1033,11 @@ class PodcastTranscriptionService:
             "ogg",
             "pipe:1",
         ]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except Exception:
+            self.podcasts.resources.release_lease(lease_token)
+            raise
 
         def _iter_chunks() -> Iterator[bytes]:
             try:
@@ -995,9 +1132,11 @@ class PodcastTranscriptionService:
         body: CompleteJobRequest,
         idempotency_key: str | None,
     ) -> dict[str, Any]:
+        if int(body.protocol_version or PROTOCOL_VERSION) != PROTOCOL_VERSION:
+            raise HTTPException(426, "unsupported_worker_protocol_version")
         now_iso = _now_iso()
-        job_type = body.job_type.strip().lower()
-        if job_type not in _ALLOWED_JOB_TYPES:
+        body_job_type = body.job_type.strip().lower()
+        if body_job_type not in _ALLOWED_JOB_TYPES:
             raise HTTPException(422, "invalid_job_type")
 
         segments = validate_protocol_segments(body.segments)
@@ -1031,7 +1170,13 @@ class PodcastTranscriptionService:
             ):
                 raise HTTPException(409, "job_cancelled_or_lease_lost")
 
+            job_type = str(job["job_type"]).strip().lower()
+            if body_job_type != job_type:
+                raise HTTPException(422, "job_type_mismatch")
+
             episode_id = job["episode_id"]
+            if job_type == "transcribe" and not segments:
+                raise HTTPException(422, "empty_transcript")
             if job_type == "voiceprint_only" and not segments:
                 existing_tr = db.execute(
                     "SELECT raw_segments_json FROM podcast_episode_transcripts WHERE episode_id = ?",
@@ -1041,6 +1186,8 @@ class PodcastTranscriptionService:
                     segments = validate_protocol_segments(
                         _safe_json_loads(existing_tr["raw_segments_json"], [])
                     )
+                if not segments:
+                    raise HTTPException(422, "empty_transcript")
 
             speaker_map = resolve_local_speaker_map(segments, cluster_embeddings, cue_seeds)
             rendered = render_player_segments(segments, speaker_map)
@@ -1072,6 +1219,10 @@ class PodcastTranscriptionService:
                     segment_count = excluded.segment_count,
                     speaker_count = excluded.speaker_count,
                     raw_segments_json = excluded.raw_segments_json,
+                    polished_segments_json = CASE
+                        WHEN ? = 'transcribe' THEN NULL
+                        ELSE podcast_episode_transcripts.polished_segments_json
+                    END,
                     cluster_embeddings_json = excluded.cluster_embeddings_json,
                     cue_seeds_json = excluded.cue_seeds_json,
                     speaker_map_json = excluded.speaker_map_json,
@@ -1097,6 +1248,7 @@ class PodcastTranscriptionService:
                     json.dumps(speaker_map, ensure_ascii=False),
                     json.dumps(metrics, ensure_ascii=False),
                     now_iso,
+                    job_type,
                 ),
             )
             total_chunks = int(metrics.get("total_chunks") or job["total_chunks"] or 1)

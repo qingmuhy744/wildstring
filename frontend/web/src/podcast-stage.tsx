@@ -557,6 +557,8 @@ export function PodcastStage({
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState('');
   const [transcriptBusy, setTranscriptBusy] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
+  const fetchSeq = useRef(0);
   const epId = rawEpisodeId(track.id);
   const currentRemote = epId && remoteTranscript?.episode_id === epId ? remoteTranscript : null;
   const hasLocalOverride = loaded?.episode === track.id;
@@ -566,33 +568,40 @@ export function PodcastStage({
   useEffect(() => {
     if (!transcript || !epId) return;
     let cancelled = false;
-    setRemoteLoading(true);
-    setRemoteError('');
-    void fetchEpisodeTranscript(epId)
-      .then((data) => {
-        if (!cancelled) setRemoteTranscript(data);
-      })
-      .catch(() => {
-        if (!cancelled) setRemoteTranscript(null);
-      })
-      .finally(() => {
-        if (!cancelled) setRemoteLoading(false);
-      });
+    const loadRemote = (showLoading: boolean) => {
+      const seq = ++fetchSeq.current;
+      if (showLoading) {
+        setRemoteLoading(true);
+        setRemoteError('');
+      }
+      void fetchEpisodeTranscript(epId)
+        .then((data) => {
+          if (!cancelled && seq === fetchSeq.current) {
+            setRemoteTranscript(data);
+            setRemoteError('');
+          }
+        })
+        .catch(() => {
+          if (!cancelled && seq === fetchSeq.current && showLoading) {
+            setRemoteError(t('podcastStage.loadTranscriptFailed'));
+          }
+        })
+        .finally(() => {
+          if (!cancelled && seq === fetchSeq.current && showLoading) setRemoteLoading(false);
+        });
+    };
+    loadRemote(true);
     const onEvent = (event: Event) => {
       const detail = (event as CustomEvent<TranscriptionEventPayload>).detail;
       if (!detail || detail.episode_id !== epId) return;
-      void fetchEpisodeTranscript(epId)
-        .then((data) => {
-          if (!cancelled) setRemoteTranscript(data);
-        })
-        .catch(() => {});
+      loadRemote(false);
     };
     window.addEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
     return () => {
       cancelled = true;
       window.removeEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
     };
-  }, [transcript, epId]);
+  }, [transcript, epId, reloadTick, t]);
   useEffect(() => {
     if (
       !transcript ||
@@ -823,6 +832,7 @@ export function PodcastStage({
                 actionBusy={transcriptBusy}
                 onStartTranscription={(force) => void handleStartTranscription(force)}
                 onCancelTranscription={() => void handleCancelTranscription()}
+                onReloadRemote={() => setReloadTick((v) => v + 1)}
                 onLoad={(rows) => setLoaded(rows ? { episode: track.id, segments: rows } : null)}
                 timeline={timeline}
                 position={position}

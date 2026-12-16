@@ -58,17 +58,22 @@ internal fun PodcastTranscript(
     }
     var remote by remember(owner, serverEpisodeId) { mutableStateOf<EpisodeTranscriptResponse?>(null) }
     var remoteActionError by remember(owner, serverEpisodeId) { mutableStateOf<String?>(null) }
+    var reloadTick by remember(owner, serverEpisodeId) { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
+    val actionFailedText = stringResource(R.string.pod_transcript_action_failed)
+    val loadFailedText = stringResource(R.string.pod_transcript_load_failed)
 
-    LaunchedEffect(owner, serverEpisodeId) {
+    LaunchedEffect(owner, serverEpisodeId, reloadTick) {
         if (owner == null || serverEpisodeId == null) return@LaunchedEffect
         try {
             remote = vm.repository.podcastTranscript(serverEpisodeId)
+            remoteActionError = null
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             remote = null
+            remoteActionError = loadFailedText
         }
     }
 
@@ -112,7 +117,7 @@ internal fun PodcastTranscript(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                remoteActionError = e.message ?: context.getString(R.string.pod_transcript_action_failed)
+                remoteActionError = e.message ?: actionFailedText
             } finally {
                 busy = false
             }
@@ -127,7 +132,7 @@ internal fun PodcastTranscript(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                remoteActionError = e.message ?: context.getString(R.string.pod_transcript_action_failed)
+                remoteActionError = e.message ?: actionFailedText
             } finally {
                 busy = false
             }
@@ -164,7 +169,20 @@ internal fun PodcastTranscript(
     Column(Modifier.fillMaxSize().testTag("podcast-transcript")) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(stringResource(it), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-        remoteActionError?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }
+        remoteActionError?.let { msg ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(msg, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                if (serverEpisodeId != null) {
+                    TextButton(tactile { reloadTick++ }) {
+                        Text(stringResource(R.string.pod_transcript_retry))
+                    }
+                }
+            }
+        }
         if (segments == null) {
             val timeline = remember(description, duration) {
                 val text = buildPodcastArticleText(description, duration) {}
@@ -176,7 +194,11 @@ internal fun PodcastTranscript(
             val timeWidth = with(LocalDensity.current) { (if ((timeline.lastOrNull()?.first ?: 0) >= 3_600_000L) 72.sp else 48.sp).toDp() }
             val job = remote?.job
             val statusMessage = when (remoteStatus) {
-                "queued" -> stringResource(R.string.pod_transcript_queued)
+                "queued" -> if ((remote?.onlineWorkers ?: 0) == 0) {
+                    stringResource(R.string.pod_transcript_queued_offline)
+                } else {
+                    stringResource(R.string.pod_transcript_queued)
+                }
                 "running" -> if (job != null && job.totalChunks > 0) {
                     stringResource(R.string.pod_transcript_running_chunks, job.progressChunk, job.totalChunks)
                 } else {
