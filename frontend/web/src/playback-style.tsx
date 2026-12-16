@@ -4,7 +4,14 @@ import {
   readPreference,
   writePreference,
 } from './user-preferences';
-import { useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MutableRefObject,
+} from 'react';
 import { artist, type Track } from './api';
 import { Cover } from './cover';
 import { useTranslation } from 'react-i18next';
@@ -87,6 +94,19 @@ export function PlaybackStyleControl() {
   );
 }
 
+const TURN_MS = 20_000;
+
+function TapePacks({ source, duration }: { source: PlaybackPosition; duration: number }) {
+  const position = usePlaybackPosition(source);
+  const progress = duration > 0 ? Math.max(0, Math.min(position / duration, 1)) : 0;
+  return (
+    <>
+      <span className="tape-pack tape-left" style={{ width: `${38 - progress * 13}%` }} />
+      <span className="tape-pack tape-right" style={{ width: `${25 + progress * 13}%` }} />
+    </>
+  );
+}
+
 export function PlaybackVisual({
   track,
   style,
@@ -110,7 +130,8 @@ export function PlaybackVisual({
 }) {
   const { t } = useTranslation();
   const root = useRef<HTMLDivElement>(null);
-  const [motion, setMotion] = useState(false);
+  const [motionAllowed, setMotionAllowed] = useState(false);
+  const moving = playing && style !== 'cover' && motionAllowed;
   const [settled, setSettled] = useState(false);
   useEffect(() => {
     setSettled(false);
@@ -119,51 +140,38 @@ export function PlaybackVisual({
   }, [track.id]);
   useEffect(() => {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    let frame = 0;
-    let last = 0;
-    const draw = () => root.current?.style.setProperty('--spin', `${phase.current}deg`);
-    const tick = (now: number) => {
-      if (last) phase.current = (phase.current + Math.min(now - last, 64) * 0.018) % 360;
-      last = now;
-      draw();
-      frame = requestAnimationFrame(tick);
-    };
-    const update = () => {
-      cancelAnimationFrame(frame);
-      last = 0;
-      const active = playing && style !== 'cover' && !document.hidden && !reduced.matches;
-      setMotion(active);
-      draw();
-      if (active) frame = requestAnimationFrame(tick);
-    };
+    const update = () => setMotionAllowed(!document.hidden && !reduced.matches);
     update();
     document.addEventListener('visibilitychange', update);
     reduced.addEventListener('change', update);
     return () => {
-      cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', update);
       reduced.removeEventListener('change', update);
     };
-  }, [playing, style, phase]);
-  const position = usePlaybackPosition(progressSource, active);
-  const progress = duration > 0 ? Math.max(0, Math.min(position / duration, 1)) : 0;
+  }, []);
+  useLayoutEffect(() => {
+    // CSS owns every frame. Carry the angle across pauses, style changes and remounts.
+    root.current!.style.setProperty('--spin', `${phase.current}turn`);
+    if (!moving) return;
+    const started = Number(document.timeline.currentTime);
+    return () => {
+      // Two disc turns are a whole number of turns for both cassette hubs.
+      phase.current =
+        (phase.current + (Number(document.timeline.currentTime) - started) / TURN_MS) % 2;
+    };
+  }, [moving, style, phase]);
   return (
     <div
       ref={root}
       className={`playback-visual visual-${style}`}
       data-style={style}
-      data-moving={motion}
+      data-moving={moving}
       data-engaged={playing && settled}
       role="img"
       tabIndex={0}
       aria-label={t('playbackStyle.trackCoverAria')}
       data-help={t('playbackStyle.trackCoverHelp')}
-      style={
-        {
-          '--left-pack': `${38 - progress * 13}%`,
-          '--right-pack': `${25 + progress * 13}%`,
-        } as CSSProperties
-      }
+      style={{ '--turn-duration': `${TURN_MS}ms` } as CSSProperties}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
@@ -179,8 +187,9 @@ export function PlaybackVisual({
           <span className="cassette-artist">{artist(track)}</span>
         </span>
         <span className="tape-window">
-          <span className="tape-pack tape-left" />
-          <span className="tape-pack tape-right" />
+          {active && style === 'cassette' && (
+            <TapePacks source={progressSource} duration={duration} />
+          )}
           <span className="tape-guide" />
           <span className="tape-hub tape-left" />
           <span className="tape-hub tape-right" />

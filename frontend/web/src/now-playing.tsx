@@ -6,6 +6,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -142,7 +143,7 @@ export function NowPlaying({
   const queueIndex = casting ? (cast.remoteQueue?.index ?? -1) : player.index;
   const queueLength = casting ? (cast.remoteQueue?.tracks.length ?? 0) : player.queue.length;
   const positionSource = casting ? cast.position : player.position;
-  const playing = casting ? cast.playing : player.playing;
+  const playing = casting ? cast.playing : player.playing && !player.buffering && !player.error;
   const duration = casting ? cast.duration : player.duration;
   const canSeek = duration > 0 && (!casting || !!cast.activeDevice?.capabilities.can_seek);
   const isPodcast = current?.id.startsWith('podcast_ep_') || false;
@@ -386,11 +387,7 @@ export function NowPlaying({
                   track={current}
                   style={style}
                   playing={
-                    active &&
-                    playing &&
-                    (casting || (!player.buffering && !player.error)) &&
-                    !(landscape && (panel || queueOpen)) &&
-                    !artwork
+                    active && present && playing && !(landscape && (panel || queueOpen)) && !artwork
                   }
                   progressSource={positionSource}
                   active={active}
@@ -459,8 +456,10 @@ export function NowPlaying({
                   libraryId={current.library_id}
                   positionSource={positionSource}
                   playing={playing}
+                  playbackTime={!casting && player.playing ? player.playbackTime : undefined}
+                  playbackRate={casting ? 1 : player.playbackRate}
                   canSeek={canSeek}
-                  visible={active}
+                  visible={active && present && !artwork}
                   onSeek={(seconds) =>
                     casting ? void cast.seekRemote(seconds) : player.seek(seconds)
                   }
@@ -733,6 +732,8 @@ function LyricsPanel({
   libraryId,
   positionSource,
   playing,
+  playbackTime,
+  playbackRate,
   canSeek,
   visible,
   onSeek,
@@ -742,6 +743,8 @@ function LyricsPanel({
   libraryId?: string;
   positionSource: PlaybackPosition;
   playing: boolean;
+  playbackTime?: () => number;
+  playbackRate: number;
   canSeek: boolean;
   visible: boolean;
   onSeek: (seconds: number) => void;
@@ -778,47 +781,68 @@ function LyricsPanel({
     },
     [coarse, onTogglePanel, onSeek],
   );
+  const localTime = useEffectEvent(() => playbackTime?.());
   useEffect(() => {
     if (!visible || lyrics?.kind !== 'synced') {
       setActive(-1);
       return;
     }
-    let frame = 0,
-      previous = -1;
-    setActive(-1);
-    const sync = () => {
+    let frame = 0;
+    let timer = 0;
+    let previous: number | undefined;
+    const stop = () => {
       cancelAnimationFrame(frame);
-      const anchor = positionSource.read(),
-        started = performance.now();
-      const tick = () => {
-        const seconds = anchor + (performance.now() - started) / 1000;
-        let active = -1;
-        let low = 0,
-          high = lyrics.lines.length - 1;
-        while (low <= high) {
+      clearTimeout(timer);
+    };
+    const sync = () => {
+      stop();
+      if (document.hidden) return;
+      // Local audio includes the transcoding offset. Between speaker reports
+      // interpolate from the most recent position, including after a seek.
+      const anchor = positionSource.read();
+      const started = performance.now();
+      const readTime = () =>
+        localTime() ?? (playing ? anchor + (performance.now() - started) / 1000 : anchor);
+      const update = () => {
+        const seconds = readTime();
+        const now = seconds * 1000;
+        let low = 0;
+        let high = lyrics.lines.length;
+        while (low < high) {
           const middle = Math.floor((low + high) / 2);
-          if ((lyrics.lines[middle].time_ms ?? Infinity) <= seconds * 1000) {
-            active = middle;
-            low = middle + 1;
-          } else high = middle - 1;
+          if ((lyrics.lines[middle].time_ms ?? Infinity) <= now) low = middle + 1;
+          else high = middle;
         }
+        const index = low - 1;
+        if (index !== previous) {
+          previous = index;
+          setActive(index);
+        }
+        const words = lyrics.lines[index]?.words;
+        if (words?.length) clock.set(seconds);
+        if (!playing) return;
 
-        if (active !== previous) {
-          previous = active;
-          setActive(active);
+        const nextLine = lyrics.lines[low]?.time_ms;
+        const word = words?.find((part) => part.end_ms > now);
+        if (word && word.start_ms <= now) {
+          frame = requestAnimationFrame(update);
+        } else {
+          const next = Math.min(nextLine ?? Infinity, word?.start_ms ?? Infinity);
+          if (next < Infinity)
+            timer = window.setTimeout(update, Math.ceil((next - now) / playbackRate));
         }
-        if (lyrics.lines[active]?.words?.length) clock.set(seconds);
-        if (playing) frame = requestAnimationFrame(tick);
       };
-      tick();
+      update();
     };
     sync();
     const unsubscribe = positionSource.subscribe(sync);
+    document.addEventListener('visibilitychange', sync);
     return () => {
       unsubscribe();
-      cancelAnimationFrame(frame);
+      stop();
+      document.removeEventListener('visibilitychange', sync);
     };
-  }, [lyrics, visible, playing, positionSource, clock]);
+  }, [lyrics, visible, playing, playbackRate, positionSource, clock]);
   useEffect(() => {
     const query = matchMedia('(pointer: coarse)');
     const changed = () => setCoarse(query.matches);
