@@ -246,6 +246,7 @@ Acceptance for any change to a transition: record the animated edges per frame a
   - **Left**: `84×84` **2×2 Cover Mosaic** (`12px` outer radius, `6px` inner cell radius, `4px` gap) composed from the first 4 recommended tracks.
   - **Center**: Date badge capsule (`11月3日 · 今日推荐`), optional `AI 整理` sage capsule, display serif title (`今天，听点喜欢的`), and source breakdown subtitle (`15 首 · 6 首来自收藏与常听，9 首来自曲库探索`).
   - **Right**: Prominent `播放全部` coral button above secondary compact buttons (`换一批`, `保存歌单…`, `挑选歌曲`).
+- **Web 找歌预览**：生成后收起请求表单，保留原文。可编辑歌单名、首数、总时长、试听与保存放在曲目滚动区上方。候选行以 64px 为最小高度，封面 44px，双行显示歌名与艺人、理由。列表按窗口高度的 44% 向下取整到完整行，显示 3–7 行的空间，短歌单按内容收缩。可用宽度不超过 600px 时收起编号和时长，封面改为 40px；不超过 360px 时收起封面。移除放入行菜单，调序入口在悬停、键盘聚焦或触屏时显示。
 - **Per-Track Recommendation Reason**:
   - Each track row displays its specific provenance (`来自红心曲目的同专辑作品`, `探索曲库中尚未听过的歌曲`) in `var(--olive)` directly beneath the track title, using the Recommendation Reason / Tag size from §4.
 
