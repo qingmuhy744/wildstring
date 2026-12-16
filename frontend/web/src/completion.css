@@ -216,15 +216,6 @@
   left: calc(50% + 105px);
 }
 
-.candidate-actions {
-  grid-column: 2 / -1;
-  display: flex;
-  gap: 8px;
-}
-.candidate-actions button {
-  padding: 6px 12px;
-}
-
 [data-theme='light'] .mobile-section,
 [data-theme='light'] .sleep-popover select {
   background-color: #fffdf8;

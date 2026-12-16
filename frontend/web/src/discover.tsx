@@ -138,7 +138,7 @@ function Choices({
         <RowMenu
           key={track.id}
           label={track.title}
-          className={`discovery-track ${feedback ? 'daily-track' : ''} ${player.current?.id === track.id ? 'is-current' : ''} ${selected?.has(track.id) ? 'is-selected' : ''}`}
+          className={`discovery-track ${feedback ? 'daily-track' : 'candidate-track'} ${player.current?.id === track.id ? 'is-current' : ''} ${selected?.has(track.id) ? 'is-selected' : ''}`}
           actions={[
             {
               label: t('discover.row.next'),
@@ -197,27 +197,45 @@ function Choices({
                   },
                 ]
               : []),
+            ...(onChange
+              ? [
+                  {
+                    label: t('discover.row.remove'),
+                    icon: 'remove' as const,
+                    danger: true,
+                    run: () => onChange(items.filter((item) => item.track.id !== track.id)),
+                  },
+                ]
+              : []),
           ]}
         >
-          {feedback && (
-            <span className="daily-track-number">
-              {onSelect ? (
-                <input
-                  type="checkbox"
-                  aria-label={t('discover.row.select', { title: track.title })}
-                  checked={selected?.has(track.id) ?? false}
-                  onChange={() => onSelect(track.id)}
-                />
-              ) : player.current?.id === track.id ? (
-                <PlaybackIndicator playing={player.playing} buffering={player.buffering} />
-              ) : (
-                String(index + 1).padStart(2, '0')
-              )}
-            </span>
-          )}
+          <span className="daily-track-number">
+            {onSelect ? (
+              <input
+                type="checkbox"
+                aria-label={t('discover.row.select', { title: track.title })}
+                checked={selected?.has(track.id) ?? false}
+                onChange={() => onSelect(track.id)}
+              />
+            ) : player.current?.id === track.id ? (
+              <PlaybackIndicator playing={player.playing} buffering={player.buffering} />
+            ) : (
+              String(index + 1).padStart(2, '0')
+            )}
+          </span>
           <Cover trackId={track.id} title={track.title} />
           <button
             className="track-title"
+            title={
+              feedback
+                ? undefined
+                : [
+                    track.title,
+                    artist(track),
+                    explanation(t, reason),
+                    ...(source_ids?.map((id) => recommendationSourceName(t, id)) ?? []),
+                  ].join(' · ')
+            }
             aria-current={player.current?.id === track.id ? 'true' : undefined}
             onClick={() => {
               if (onSelect) {
@@ -235,62 +253,43 @@ function Choices({
             })}
             aria-pressed={onSelect ? (selected?.has(track.id) ?? false) : undefined}
           >
-            <strong>
-              {!feedback && player.current?.id === track.id && (
-                <PlaybackIndicator playing={player.playing} buffering={player.buffering} />
-              )}
-              {track.title}
-            </strong>
+            <strong>{track.title}</strong>
             <small title={feedback ? explanation(t, reason) : undefined}>
               {artist(track)}
               {feedback && (dailySource(source_ids, t) || track.album)
                 ? ` · ${dailySource(source_ids, t) || track.album}`
                 : ''}
+              {!feedback && <span className="candidate-reason"> · {explanation(t, reason)}</span>}
             </small>
-            {!feedback && <small>{explanation(t, reason)}</small>}
-            {!feedback && !!source_ids?.length && (
-              <span className="recommendation-source-pills">
-                {source_ids.slice(0, 3).map((id) => (
-                  <span key={id}>{recommendationSourceName(t, id)}</span>
-                ))}
-              </span>
-            )}
           </button>
-          {!feedback && <FavoriteButton track={track} favorites={favorites} />}
           {onChange && (
             <div className="candidate-actions">
-              <button
-                aria-label={t('discover.row.moveUp', { title: track.title })}
-                disabled={index === 0}
-                onClick={() => {
-                  const next = [...items];
-                  [next[index - 1], next[index]] = [next[index], next[index - 1]];
-                  onChange(next);
-                }}
-              >
-                ↑
-              </button>
-              <button
-                aria-label={t('discover.row.moveDown', { title: track.title })}
-                disabled={index === items.length - 1}
-                onClick={() => {
-                  const next = [...items];
-                  [next[index], next[index + 1]] = [next[index + 1], next[index]];
-                  onChange(next);
-                }}
-              >
-                ↓
-              </button>
-              <button
-                aria-label={t('discover.row.remove', { title: track.title })}
-                onClick={() => onChange(items.filter((i) => i.track.id !== track.id))}
-              >
-                ×
-              </button>
+              {([-1, 1] as const).map((step) => {
+                const target = index + step;
+                const label = t(step < 0 ? 'discover.row.moveUp' : 'discover.row.moveDown', {
+                  title: track.title,
+                });
+                return (
+                  <button
+                    key={step}
+                    className="icon-button"
+                    aria-label={label}
+                    title={label}
+                    disabled={target < 0 || target >= items.length}
+                    onClick={() => {
+                      const next = [...items];
+                      [next[index], next[target]] = [next[target], next[index]];
+                      onChange(next);
+                    }}
+                  >
+                    <Icon name={step < 0 ? 'up' : 'down'} />
+                  </button>
+                );
+              })}
             </div>
           )}
-
-          {feedback && <span className="daily-track-time">{time(track.duration_ms / 1000)}</span>}
+          <span className="daily-track-time">{time(track.duration_ms / 1000)}</span>
+          {!feedback && <FavoriteButton track={track} favorites={favorites} />}
         </RowMenu>
       ))}
     </div>
@@ -354,7 +353,10 @@ export function Discover({
     [preferences, setPreferences] = useState<Preferences | null>(null);
   const [draftPreferences, setDraftPreferences] = useState<Preferences | null>(null);
   const [prompt, setPrompt] = useState(''),
-    [discovery, setDiscovery] = useState<Discovery | null>(null);
+    [discovery, setDiscovery] = useState<(Discovery & { query: string }) | null>(null);
+  const [editingPrompt, setEditingPrompt] = useState(false);
+  const hasPicks = !!discovery?.items.length;
+  const showPrompt = !hasPicks || editingPrompt;
   const [busy, setBusy] = useState(''),
     [message, setMessage] = useState(''),
     [error, setError] = useState('');
@@ -523,8 +525,9 @@ export function Discover({
             sources: draftPreferences?.sources || preferences.sources,
           }),
         });
-      setDiscovery(result);
-      setName(result.title);
+      setDiscovery({ ...result, query: prompt.trim() });
+      setEditingPrompt(false);
+      setName(discoveryTitle(result.title, t));
     });
   }
   function openPreferences() {
@@ -602,85 +605,79 @@ export function Discover({
           {error} <button onClick={() => setRefresh((v) => v + 1)}>{t('discover.reload')}</button>
         </p>
       )}
-      {(busy || message) && <p role="status">{busy ? t(busy) : message}</p>}
+      {((busy && busy !== 'discover.ai.busy' && busy !== 'discover.ai.saving') || message) && (
+        <p role="status">{busy ? t(busy) : message}</p>
+      )}
       <details className="ai-discover">
         <summary>
           <Icon name="assistant" />
-          <span className="discovery-prompt-title">{t('discover.ai.title')}</span>
+          <span className="discovery-prompt-title" title={discovery?.query}>
+            {hasPicks ? discovery?.query : t('discover.ai.title')}
+          </span>
           <Icon name="down" />
         </summary>
-        <form onSubmit={discover}>
-          <label>
-            {t('discover.ai.formLabel')}
-            <textarea
-              aria-label={t('discover.ai.formLabel')}
-              placeholder={t('discover.ai.placeholder')}
-              value={prompt}
-              maxLength={2000}
-              required
-              onChange={(e) => setPrompt(e.target.value)}
-            />
-          </label>
-          {draftPreferences && (
-            <ModelConnectionChoice
-              items={connections.items}
-              value={draftPreferences.connection_id || 'local'}
-              onChange={(id) =>
-                setDraftPreferences({
-                  ...draftPreferences,
-                  connection_id: id,
-                  use_ai: id !== 'local',
-                  ...(id === 'local' ? { external_use_ai: false } : {}),
-                })
-              }
-              label={t('discover.ai.connection')}
-              disabled={!!busy || connections.loading || !Array.isArray(preferences?.sources)}
-              onManage={onConnections}
-            />
-          )}
-          <button className="primary" disabled={!!busy || !prompt.trim()}>
-            {busy === 'discover.ai.busy' ? t(busy) : t('discover.ai.generate')}
-          </button>
-        </form>
+        {showPrompt && (
+          <form onSubmit={discover}>
+            <label>
+              {t('discover.ai.formLabel')}
+              <textarea
+                aria-label={t('discover.ai.formLabel')}
+                autoFocus={editingPrompt}
+                placeholder={t('discover.ai.placeholder')}
+                value={prompt}
+                disabled={busy === 'discover.ai.busy'}
+                maxLength={2000}
+                required
+                onChange={(e) => setPrompt(e.target.value)}
+              />
+            </label>
+            {draftPreferences && (
+              <ModelConnectionChoice
+                items={connections.items}
+                value={draftPreferences.connection_id || 'local'}
+                onChange={(id) =>
+                  setDraftPreferences({
+                    ...draftPreferences,
+                    connection_id: id,
+                    use_ai: id !== 'local',
+                    ...(id === 'local' ? { external_use_ai: false } : {}),
+                  })
+                }
+                label={t('discover.ai.connection')}
+                disabled={!!busy || connections.loading || !Array.isArray(preferences?.sources)}
+                onManage={onConnections}
+              />
+            )}
+            <button className="primary" aria-live="polite" disabled={!!busy || !prompt.trim()}>
+              {busy === 'discover.ai.busy' ? t(busy) : t('discover.ai.generate')}
+            </button>
+          </form>
+        )}
         {discovery && (
-          <div aria-label={t('discover.ai.previewAria')}>
-            <h3>{discoveryTitle(discovery.title, t)}</h3>
-            <p role="status">
-              {discovery.mode === 'local'
-                ? t('discover.ai.localFallback')
-                : t('discover.ai.aiPicked')}{' '}
-              {discovery.warning === 'no_local_matches'
-                ? t('discover.ai.noMatches')
-                : discovery.warning === 'ai_unavailable_local_fallback'
-                  ? t('discover.ai.aiUnavailable')
-                  : ''}
-            </p>
-            <RecommendationSources
-              items={discovery.source_status}
-              warnings={discovery.warnings}
-              degraded={discovery.degraded}
-            />
-            <Choices
-              items={discovery.items}
-              player={player}
-              favorites={favorites}
-              {...choiceActions}
-              onChange={(items) => setDiscovery((current) => current && { ...current, items })}
-            />
-            {!discovery.items.length ? (
-              <p>{t('discover.ai.empty')}</p>
-            ) : (
-              <>
-                <label>
-                  {t('discover.ai.name')}
+          <section className="candidate-preview" aria-label={t('discover.ai.previewAria')}>
+            {hasPicks ? (
+              <div className="candidate-toolbar">
+                <label className="candidate-name">
+                  <Icon name="edit" />
                   <input
                     aria-label={t('discover.ai.nameAria')}
+                    placeholder={t('discover.ai.name')}
+                    title={name}
                     value={name}
                     maxLength={100}
+                    disabled={!!busy}
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
-                <div className="toolbar-actions">
+                <div className="candidate-controls">
+                  <button
+                    className="text-button"
+                    aria-expanded={editingPrompt}
+                    disabled={!!busy}
+                    onClick={() => setEditingPrompt(!editingPrompt)}
+                  >
+                    {t(editingPrompt ? 'discover.ai.hidePrompt' : 'discover.ai.editPrompt')}
+                  </button>
                   <button
                     onClick={() =>
                       player.start(
@@ -689,9 +686,12 @@ export function Discover({
                       )
                     }
                   >
+                    <Icon name="play" />
                     {t('discover.ai.preview')}
                   </button>
                   <button
+                    className="primary"
+                    aria-live="polite"
                     disabled={!!busy || !name.trim()}
                     onClick={() =>
                       void action('discover.ai.saving', async () => {
@@ -705,12 +705,58 @@ export function Discover({
                       })
                     }
                   >
-                    {t('discover.ai.save')}
+                    <Icon name="playlist" />
+                    {busy === 'discover.ai.saving' ? t(busy) : t('discover.ai.save')}
                   </button>
                 </div>
-              </>
+              </div>
+            ) : (
+              <h3>{discoveryTitle(discovery.title, t)}</h3>
             )}
-          </div>
+            <div className="candidate-summary">
+              <span role="status">
+                {hasPicks && (
+                  <b>
+                    {t('discover.daily.count', { count: discovery.items.length })} ·{' '}
+                    {time(
+                      discovery.items.reduce((sum, { track }) => sum + track.duration_ms, 0) / 1000,
+                    )}
+                  </b>
+                )}
+                {discovery.mode === 'local'
+                  ? t('discover.ai.localFallback')
+                  : hasPicks && t('discover.ai.aiPicked')}
+                {discovery.warning === 'ai_unavailable_local_fallback' &&
+                  t('discover.ai.aiUnavailable')}
+              </span>
+              <RecommendationSources
+                items={discovery.source_status}
+                warnings={discovery.warnings}
+                degraded={discovery.degraded}
+              />
+            </div>
+            {hasPicks ? (
+              <Choices
+                key={discovery.query}
+                items={discovery.items}
+                player={player}
+                favorites={favorites}
+                {...choiceActions}
+                onChange={(items) => {
+                  if (items.length) setDiscovery({ ...discovery, items });
+                  else setDiscovery(null);
+                }}
+              />
+            ) : (
+              <p>
+                {t(
+                  discovery.warning === 'no_local_matches'
+                    ? 'discover.ai.noMatches'
+                    : 'discover.ai.empty',
+                )}
+              </p>
+            )}
+          </section>
         )}
       </details>
       {tabs}
