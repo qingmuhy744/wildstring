@@ -8,7 +8,6 @@
   color: var(--text);
   --bg: #181614;
   background: var(--bg);
-  scrollbar-gutter: stable;
   scroll-padding-block-start: 8px;
   scroll-padding-block-end: calc(var(--player-bar-height, 0px) + 8px);
   font-synthesis: none;
