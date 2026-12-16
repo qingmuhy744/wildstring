@@ -27,6 +27,7 @@ import { PodcastIdentityAdmin } from './podcast-identity-admin';
 import { PodcastProgrammesAdmin } from './podcast-programmes-admin';
 import { PodcastSearchSettings } from './podcast-search-settings';
 import { PodcastCatalogSettings } from './podcast-catalog-settings';
+import { TranscriptionWorkerSettings } from './transcription-worker-settings';
 import { useTranslation } from 'react-i18next';
 import { useWorkspaceResource } from './workspace-ui';
 
@@ -293,6 +294,7 @@ export type ManagementTab =
   | 'search'
   | 'identity'
   | 'resources'
+  | 'transcription'
   | 'downloads'
   | 'book-libraries'
   | 'book-metadata'
@@ -535,6 +537,7 @@ export function Management({
                 ? [
                     { id: 'catalog' as const, label: t('management.tabCatalog') },
                     { id: 'resources' as const, label: t('management.tabResources') },
+                    { id: 'transcription' as const, label: t('management.tabTranscription') },
                   ]
                 : []),
             ],
@@ -644,6 +647,7 @@ export function Management({
         {tab === 'search' && canPodcastAdmin && <PodcastSearchSettings />}
         {tab === 'identity' && canPodcastAdmin && <PodcastIdentityAdmin />}
         {tab === 'resources' && canOwner && <PodcastResourceManager />}
+        {tab === 'transcription' && canOwner && <TranscriptionWorkerSettings />}
         {tab === 'downloads' && canPodcastAdmin && <PodcastDownloadManager />}
         {tab === 'book-libraries' && canImport && (
           <BookLibraryManager

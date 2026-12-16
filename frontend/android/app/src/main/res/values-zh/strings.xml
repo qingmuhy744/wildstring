@@ -1305,6 +1305,14 @@
     <string name="pod_transcript_invalid">逐字稿为空或格式有误，请重新选择 MOSS 导出的 segments.json。</string>
     <string name="pod_transcript_timeline">简介时间轴</string>
     <string name="pod_transcript_no_timeline">本集简介没有可跳转的时间码。</string>
+    <string name="pod_transcript_generate">生成逐字稿</string>
+    <string name="pod_transcript_cancel">取消转写</string>
+    <string name="pod_transcript_retry">重试</string>
+    <string name="pod_transcript_queued">已加入转写队列，等待算力节点认领…</string>
+    <string name="pod_transcript_running">正在转写本集音频…</string>
+    <string name="pod_transcript_running_chunks">正在转写本集音频（第 %1$d / %2$d 段）…</string>
+    <string name="pod_transcript_failed">转写失败：%1$s</string>
+    <string name="pod_transcript_action_failed">暂时无法更新转写任务。</string>
     <string name="pod_player_tab_transcript">逐字稿</string>
     <string name="pod_player_tab_cover">封面</string>
     <string name="pod_prog_conflict_resolution_notice">另一台设备更新了这一集的进度。本机进度暂不同步到服务器。</string>

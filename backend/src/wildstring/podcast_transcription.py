@@ -1,0 +1,1309 @@
+"""Podcast transcription worker protocol v1, job queue, and transcript API."""
+
+import hashlib
+import json
+import logging
+import math
+import mimetypes
+import secrets
+import shutil
+import sqlite3
+import subprocess
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Any
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
+
+from wildstring.auth import Auth, token_hash
+from wildstring.database import Database
+from wildstring.podcast_access import catalog_manager, require_episode
+
+LOGGER = logging.getLogger(__name__)
+
+PROTOCOL_VERSION = 1
+DEFAULT_LEASE_SEC = 600
+MAX_JOB_ATTEMPTS = 3
+WORKER_ONLINE_WINDOW_SEC = 120
+WORKER_TOKEN_PREFIX = "wstw_"
+_ALLOWED_JOB_TYPES = frozenset({"transcribe", "voiceprint_only"})
+_ALLOWED_FETCH_MODES = frozenset({"source_first", "nas_only"})
+_ALLOWED_STAGES = frozenset(
+    {
+        "queued",
+        "downloading",
+        "chunking",
+        "transcribing",
+        "voiceprint",
+        "completed",
+        "failed",
+        "cancelled",
+    }
+)
+
+
+def _now_utc() -> datetime:
+    return datetime.now(UTC)
+
+
+def _now_iso(dt: datetime | None = None) -> str:
+    return (dt or _now_utc()).isoformat()
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _safe_json_loads(raw: str | None, fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(262144)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _to_unit_vector(values: Any) -> list[float] | None:
+    if not isinstance(values, list) or not values:
+        return None
+    floats: list[float] = []
+    sq_sum = 0.0
+    for item in values:
+        try:
+            v = float(item)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(v):
+            return None
+        floats.append(v)
+        sq_sum += v * v
+    norm = math.sqrt(sq_sum)
+    if not math.isfinite(norm) or norm <= 1e-12:
+        return None
+    return [v / norm for v in floats]
+
+
+def _dot(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b):
+        return -1.0
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def _segment_cluster_id(seg: dict[str, Any]) -> str:
+    cid = seg.get("cluster_id")
+    if isinstance(cid, str) and cid.strip():
+        return cid.strip()
+    chunk = seg.get("chunk")
+    speaker = str(seg.get("speaker") or "说话人").strip() or "说话人"
+    if isinstance(chunk, int):
+        return f"{chunk}:{speaker}"
+    return speaker
+
+
+def validate_protocol_segments(raw_segments: Any) -> list[dict[str, Any]]:
+    """Validate and sort segments while preserving optional chunk/cluster/confidence metadata."""
+    if not isinstance(raw_segments, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for row in raw_segments:
+        if not isinstance(row, dict):
+            continue
+        try:
+            start = float(row["start"])
+            end = float(row["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (math.isfinite(start) and math.isfinite(end)):
+            continue
+        start = round(max(0.0, start), 3)
+        end = round(end, 3)
+        if end <= start:
+            continue
+        text = str(row.get("text") or "").strip()
+        if not text:
+            continue
+        speaker = str(row.get("speaker") or "").strip() or "说话人"
+        item: dict[str, Any] = {
+            "start": start,
+            "end": end,
+            "speaker": speaker,
+            "text": text,
+        }
+        if isinstance(row.get("chunk"), int) and not isinstance(row.get("chunk"), bool):
+            item["chunk"] = row["chunk"]
+        if isinstance(row.get("cluster_id"), str) and row["cluster_id"].strip():
+            item["cluster_id"] = row["cluster_id"].strip()
+        if row.get("confidence") is not None:
+            try:
+                conf = float(row["confidence"])
+                if math.isfinite(conf):
+                    item["confidence"] = round(conf, 4)
+            except (TypeError, ValueError):
+                pass
+        cleaned.append(item)
+    cleaned.sort(key=lambda s: (s["start"], s["end"]))
+    return cleaned
+
+
+def resolve_local_speaker_map(
+    segments: list[dict[str, Any]],
+    cluster_embeddings: dict[str, Any],
+    cue_seeds: list[dict[str, Any]],
+    *,
+    seed_threshold: float = 0.60,
+    cluster_threshold: float = 0.68,
+) -> dict[str, str]:
+    """Map local chunk clusters to cue seed names or episode-stable fallback labels."""
+    seed_vecs: list[tuple[str, list[float]]] = []
+    for seed in cue_seeds:
+        if not isinstance(seed, dict):
+            continue
+        name = str(seed.get("name") or "").strip()
+        vec = _to_unit_vector(seed.get("embedding"))
+        if name and vec is not None:
+            seed_vecs.append((name, vec))
+
+    cluster_entries: list[tuple[str, float, list[float]]] = []
+    for cid, row in cluster_embeddings.items():
+        if not isinstance(row, dict):
+            continue
+        vec = _to_unit_vector(row.get("embedding"))
+        if vec is None:
+            continue
+        try:
+            dur = max(0.5, float(row.get("duration") or 0.5))
+        except (TypeError, ValueError):
+            dur = 0.5
+        cluster_entries.append((str(cid), dur, vec))
+
+    cluster_map: dict[str, str] = {}
+    if seed_vecs:
+        for cid, _dur, vec in cluster_entries:
+            best_score = -1.0
+            best_name = ""
+            for s_name, s_vec in seed_vecs:
+                score = _dot(vec, s_vec)
+                if score > best_score:
+                    best_score = score
+                    best_name = s_name
+            if best_score >= seed_threshold and best_name:
+                cluster_map[cid] = best_name
+
+    unmatched = [entry for entry in cluster_entries if entry[0] not in cluster_map]
+    unmatched.sort(key=lambda item: (-item[1], item[0]))
+
+    unnamed_groups: list[tuple[str, list[float], float]] = []
+    next_idx = 1
+    for cid, weight, vec in unmatched:
+        best_idx = -1
+        best_score = -1.0
+        for g_idx, (_label, g_vec, _gw) in enumerate(unnamed_groups):
+            score = _dot(vec, g_vec)
+            if score > best_score:
+                best_score = score
+                best_idx = g_idx
+
+        if best_idx >= 0 and best_score >= cluster_threshold:
+            label, g_vec, g_weight = unnamed_groups[best_idx]
+            cluster_map[cid] = label
+            combined = [
+                g_val * g_weight + v_val * weight for g_val, v_val in zip(g_vec, vec, strict=True)
+            ]
+            unit = _to_unit_vector(combined) or g_vec
+            unnamed_groups[best_idx] = (label, unit, g_weight + weight)
+        else:
+            label = f"说话人 {next_idx}"
+            next_idx += 1
+            cluster_map[cid] = label
+            unnamed_groups.append((label, vec, weight))
+
+    for seg in segments:
+        cid = _segment_cluster_id(seg)
+        if cid not in cluster_map:
+            cluster_map[cid] = f"说话人 {next_idx}"
+            next_idx += 1
+
+    return cluster_map
+
+
+def render_player_segments(
+    raw_segments: list[dict[str, Any]],
+    speaker_map: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Project stored protocol segments into strict Web/Android player format."""
+    out: list[dict[str, Any]] = []
+    for seg in raw_segments:
+        cid = _segment_cluster_id(seg)
+        speaker = speaker_map.get(cid) or str(seg.get("speaker") or "说话人")
+        out.append(
+            {
+                "start": seg["start"],
+                "end": seg["end"],
+                "speaker": speaker,
+                "text": seg["text"],
+            }
+        )
+    return out
+
+
+class WorkerCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+class EnqueueTranscriptionRequest(BaseModel):
+    force: bool = False
+    audio_fetch_mode: str | None = None
+    hotwords: list[str] = Field(default_factory=list)
+    prompt: str | None = None
+    language: str | None = None
+    extract_voiceprints: bool = True
+
+
+class ClaimJobRequest(BaseModel):
+    worker_name: str | None = None
+    protocol_version: int = PROTOCOL_VERSION
+    capabilities: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProgressRequest(BaseModel):
+    worker_name: str | None = None
+    stage: str = "transcribing"
+    chunk: int = 0
+    total_chunks: int = 0
+    elapsed_sec: float = 0.0
+
+
+class CompleteJobRequest(BaseModel):
+    protocol_version: int = PROTOCOL_VERSION
+    job_type: str = "transcribe"
+    worker_name: str | None = None
+    transcription_model: str | None = None
+    embedding_model: str | None = None
+    segments: list[dict[str, Any]] = Field(default_factory=list)
+    cluster_embeddings: dict[str, Any] = Field(default_factory=dict)
+    cue_seeds: list[dict[str, Any]] = Field(default_factory=list)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+
+
+class FailJobRequest(BaseModel):
+    worker_name: str | None = None
+    error_code: str = "worker_internal_error"
+    error: str = ""
+    retryable: bool = True
+
+
+class PodcastTranscriptionService:
+    """Stateless-worker job coordinator and episode transcript storage service."""
+
+    def __init__(self, database: Database, podcasts: Any, *, events: Any = None):
+        self.database = database
+        self.podcasts = podcasts
+        self.events = events
+
+    def _emit_job_event(self, episode_id: str, job_row: dict[str, Any] | None) -> None:
+        if self.events is None or not hasattr(self.events, "publish_all"):
+            return
+        payload: dict[str, Any] = {
+            "episode_id": episode_id,
+            "job_id": job_row["id"] if job_row else None,
+            "status": job_row["status"] if job_row else "none",
+            "stage": job_row["stage"] if job_row else "none",
+            "progress_chunk": int(job_row["progress_chunk"]) if job_row else 0,
+            "total_chunks": int(job_row["total_chunks"]) if job_row else 0,
+            "error_code": job_row.get("error_code") if job_row else None,
+            "error_detail": job_row.get("error_detail") if job_row else None,
+        }
+        self.events.publish_all("podcast.transcription", payload)
+
+    @staticmethod
+    def _public_worker(
+        row: sqlite3.Row | dict[str, Any], *, now: datetime | None = None
+    ) -> dict[str, Any]:
+        current = now or _now_utc()
+        last_seen_dt = _parse_iso(row["last_seen_at"])
+        online = bool(
+            last_seen_dt is not None
+            and (current - last_seen_dt).total_seconds() <= WORKER_ONLINE_WINDOW_SEC
+        )
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "token_prefix": row["token_prefix"],
+            "protocol_version": int(row["protocol_version"]),
+            "capabilities": _safe_json_loads(row["capabilities_json"], {}),
+            "online": online,
+            "created_at": row["created_at"],
+            "last_seen_at": row["last_seen_at"],
+        }
+
+    @staticmethod
+    def _public_job(row: sqlite3.Row | dict[str, Any] | None) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        return {
+            "id": row["id"],
+            "episode_id": row["episode_id"],
+            "job_type": row["job_type"],
+            "status": row["status"],
+            "stage": row["stage"],
+            "worker_name": row["worker_name"],
+            "progress_chunk": int(row["progress_chunk"] or 0),
+            "total_chunks": int(row["total_chunks"] or 0),
+            "elapsed_sec": round(float(row["elapsed_sec"] or 0.0), 2),
+            "error_code": row["error_code"],
+            "error_detail": row["error_detail"],
+            "retryable": bool(row["retryable"]),
+            "attempt_count": int(row["attempt_count"] or 0),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "started_at": row["started_at"],
+            "completed_at": row["completed_at"],
+        }
+
+    # --- Worker Token Management ---
+
+    def list_workers(self) -> list[dict[str, Any]]:
+        now = _now_utc()
+        with self.database.connect() as db:
+            rows = db.execute(
+                """
+                SELECT id, name, token_prefix, protocol_version, capabilities_json,
+                       created_at, last_seen_at
+                FROM transcription_workers
+                WHERE revoked_at IS NULL
+                ORDER BY created_at DESC
+                """
+            ).fetchall()
+        return [self._public_worker(row, now=now) for row in rows]
+
+    def create_worker(self, owner_user_id: str, name: str) -> dict[str, Any]:
+        cleaned_name = name.strip()
+        if not cleaned_name:
+            raise HTTPException(422, "worker_name_required")
+        raw_token = f"{WORKER_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
+        worker_id = uuid4().hex
+        now = _now_iso()
+        with self.database.connect(write=True) as db:
+            db.execute(
+                """
+                INSERT INTO transcription_workers (
+                    id, owner_user_id, name, token_prefix, token_hash,
+                    capabilities_json, protocol_version, created_at
+                ) VALUES (?, ?, ?, ?, ?, '{}', ?, ?)
+                """,
+                (
+                    worker_id,
+                    owner_user_id,
+                    cleaned_name,
+                    raw_token[:12],
+                    token_hash(raw_token),
+                    PROTOCOL_VERSION,
+                    now,
+                ),
+            )
+            row = db.execute(
+                """
+                SELECT id, name, token_prefix, protocol_version, capabilities_json,
+                       created_at, last_seen_at
+                FROM transcription_workers WHERE id = ?
+                """,
+                (worker_id,),
+            ).fetchone()
+        return {
+            "worker": self._public_worker(row),
+            "token": raw_token,
+        }
+
+    def revoke_worker(self, worker_id: str) -> dict[str, Any]:
+        now = _now_iso()
+        with self.database.connect(write=True) as db:
+            cur = db.execute(
+                """
+                UPDATE transcription_workers
+                SET revoked_at = ?
+                WHERE id = ? AND revoked_at IS NULL
+                """,
+                (now, worker_id),
+            )
+            if cur.rowcount == 0:
+                raise HTTPException(404, "worker_not_found")
+        return {"status": "revoked", "id": worker_id}
+
+    def authenticate_worker(self, request: Request) -> dict[str, Any]:
+        raw_auth = (request.headers.get("authorization") or "").strip()
+        scheme, _, token = raw_auth.partition(" ")
+        token = token.strip()
+        if scheme.lower() != "bearer" or not token or len(token) > 128:
+            raise HTTPException(401, "worker_auth_required")
+        digest = token_hash(token)
+        with self.database.connect() as db:
+            row = db.execute(
+                """
+                SELECT w.id, w.owner_user_id, w.name, w.token_prefix,
+                       w.capabilities_json, w.protocol_version
+                FROM transcription_workers w
+                JOIN users u ON u.id = w.owner_user_id
+                WHERE w.token_hash = ?
+                  AND w.revoked_at IS NULL
+                  AND u.enabled = 1
+                  AND u.password_hash IS NOT NULL
+                """,
+                (digest,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(401, "invalid_worker_token")
+        return dict(row)
+
+    # --- Client Transcript & Job Control ---
+
+    def _worker_counts(self, db: sqlite3.Connection) -> tuple[int, int]:
+        rows = db.execute(
+            "SELECT last_seen_at FROM transcription_workers WHERE revoked_at IS NULL"
+        ).fetchall()
+        now = _now_utc()
+        online = 0
+        for row in rows:
+            ts = _parse_iso(row["last_seen_at"])
+            if ts is not None and (now - ts).total_seconds() <= WORKER_ONLINE_WINDOW_SEC:
+                online += 1
+        return len(rows), online
+
+    def get_episode_transcript(self, episode_id: str, user: dict[str, Any]) -> dict[str, Any]:
+        with self.database.connect() as db:
+            require_episode(db, user["id"], episode_id)
+            can_transcribe = catalog_manager(db, user["id"])
+            configured_workers, online_workers = self._worker_counts(db)
+            job_row = db.execute(
+                """
+                SELECT * FROM podcast_transcription_jobs
+                WHERE episode_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (episode_id,),
+            ).fetchone()
+            tr_row = db.execute(
+                "SELECT * FROM podcast_episode_transcripts WHERE episode_id = ?",
+                (episode_id,),
+            ).fetchone()
+
+        job_public = self._public_job(job_row)
+        transcript_public: dict[str, Any] | None = None
+        if tr_row is not None and tr_row["status"] == "ready":
+            polished = _safe_json_loads(tr_row["polished_segments_json"], None)
+            raw_segments = _safe_json_loads(tr_row["raw_segments_json"], [])
+            speaker_map = _safe_json_loads(tr_row["speaker_map_json"], {})
+            source_segments = polished if isinstance(polished, list) and polished else raw_segments
+            segments = render_player_segments(source_segments, speaker_map)
+            transcript_public = {
+                "transcription_model": tr_row["transcription_model"],
+                "embedding_model": tr_row["embedding_model"],
+                "segment_count": len(segments),
+                "speaker_count": len({s["speaker"] for s in segments if s.get("speaker")}),
+                "audio_source": tr_row["audio_source"],
+                "updated_at": tr_row["updated_at"],
+                "segments": segments,
+            }
+
+        if job_public is not None and job_public["status"] in {"queued", "running"}:
+            status = job_public["status"]
+        elif transcript_public is not None:
+            status = "ready"
+        elif job_public is not None and job_public["status"] == "failed":
+            status = "failed"
+        else:
+            status = "none"
+
+        return {
+            "episode_id": episode_id,
+            "status": status,
+            "can_transcribe": can_transcribe,
+            "configured_workers": configured_workers,
+            "online_workers": online_workers,
+            "job": job_public,
+            "transcript": transcript_public,
+        }
+
+    def enqueue_transcription(
+        self,
+        episode_id: str,
+        user: dict[str, Any],
+        body: EnqueueTranscriptionRequest,
+    ) -> dict[str, Any]:
+        fetch_mode = (body.audio_fetch_mode or "source_first").strip().lower()
+        if fetch_mode not in _ALLOWED_FETCH_MODES:
+            raise HTTPException(422, "invalid_audio_fetch_mode")
+        hotwords = [w.strip() for w in body.hotwords if w and w.strip()][:80]
+        now = _now_iso()
+
+        with self.database.connect(write=True) as db:
+            require_episode(db, user["id"], episode_id)
+            if not catalog_manager(db, user["id"]):
+                raise HTTPException(403, "transcription_forbidden")
+            existing = db.execute(
+                """
+                SELECT * FROM podcast_transcription_jobs
+                WHERE episode_id = ? AND status IN ('queued', 'running')
+                LIMIT 1
+                """,
+                (episode_id,),
+            ).fetchone()
+            if existing is not None:
+                job_dict = dict(existing)
+            else:
+                if not body.force:
+                    tr_row = db.execute(
+                        "SELECT status FROM podcast_episode_transcripts WHERE episode_id = ?",
+                        (episode_id,),
+                    ).fetchone()
+                    if tr_row is not None and tr_row["status"] == "ready":
+                        return self.get_episode_transcript(episode_id, user)
+                job_id = uuid4().hex
+                db.execute(
+                    """
+                    INSERT INTO podcast_transcription_jobs (
+                        id, episode_id, requested_by_user_id, job_type, status, stage,
+                        audio_fetch_mode, extract_voiceprints, hotwords_json, prompt,
+                        language, extra_options_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, 'transcribe', 'queued', 'queued', ?, ?, ?, ?, ?, '{}', ?, ?)
+                    """,
+                    (
+                        job_id,
+                        episode_id,
+                        user["id"],
+                        fetch_mode,
+                        1 if body.extract_voiceprints else 0,
+                        json.dumps(hotwords, ensure_ascii=False),
+                        body.prompt.strip() if body.prompt else None,
+                        body.language.strip() if body.language else None,
+                        now,
+                        now,
+                    ),
+                )
+                job_dict = dict(
+                    db.execute(
+                        "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
+                    ).fetchone()
+                )
+
+        self._emit_job_event(episode_id, job_dict)
+        return self.get_episode_transcript(episode_id, user)
+
+    def cancel_transcription(self, episode_id: str, user: dict[str, Any]) -> dict[str, Any]:
+        now = _now_iso()
+        cancelled_job: dict[str, Any] | None = None
+        with self.database.connect(write=True) as db:
+            require_episode(db, user["id"], episode_id)
+            if not catalog_manager(db, user["id"]):
+                raise HTTPException(403, "transcription_forbidden")
+            row = db.execute(
+                """
+                SELECT id FROM podcast_transcription_jobs
+                WHERE episode_id = ? AND status IN ('queued', 'running')
+                LIMIT 1
+                """,
+                (episode_id,),
+            ).fetchone()
+            if row is not None:
+                db.execute(
+                    """
+                    UPDATE podcast_transcription_jobs
+                    SET status = 'cancelled', stage = 'cancelled',
+                        updated_at = ?, completed_at = ?
+                    WHERE id = ?
+                    """,
+                    (now, now, row["id"]),
+                )
+                cancelled_job = dict(
+                    db.execute(
+                        "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (row["id"],)
+                    ).fetchone()
+                )
+        if cancelled_job is not None:
+            self._emit_job_event(episode_id, cancelled_job)
+        return self.get_episode_transcript(episode_id, user)
+
+    # --- Worker Protocol v1 Endpoints ---
+
+    def _reclaim_expired_leases(self, db: sqlite3.Connection, now_iso: str) -> None:
+        expired = db.execute(
+            """
+            SELECT id, episode_id, attempt_count
+            FROM podcast_transcription_jobs
+            WHERE status = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < ?
+            """,
+            (now_iso,),
+        ).fetchall()
+        for row in expired:
+            if int(row["attempt_count"] or 0) < MAX_JOB_ATTEMPTS:
+                db.execute(
+                    """
+                    UPDATE podcast_transcription_jobs
+                    SET status = 'queued', stage = 'queued', worker_id = NULL,
+                        worker_name = NULL, lease_expires_at = NULL, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now_iso, row["id"]),
+                )
+            else:
+                db.execute(
+                    """
+                    UPDATE podcast_transcription_jobs
+                    SET status = 'failed', stage = 'failed',
+                        error_code = 'lease_expired',
+                        error_detail = 'Worker lease expired repeatedly',
+                        retryable = 0, updated_at = ?, completed_at = ?
+                    WHERE id = ?
+                    """,
+                    (now_iso, now_iso, row["id"]),
+                )
+
+    def claim_job(self, worker: dict[str, Any], body: ClaimJobRequest) -> dict[str, Any] | None:
+        now_dt = _now_utc()
+        now_iso = _now_iso(now_dt)
+        lease_iso = _now_iso(now_dt + timedelta(seconds=DEFAULT_LEASE_SEC))
+        caps = body.capabilities if isinstance(body.capabilities, dict) else {}
+        raw_types = caps.get("job_types")
+        if isinstance(raw_types, list) and raw_types:
+            advertised = [
+                str(t).strip().lower()
+                for t in raw_types
+                if str(t).strip().lower() in _ALLOWED_JOB_TYPES
+            ]
+        else:
+            advertised = ["transcribe", "voiceprint_only"]
+        worker_name = (body.worker_name or worker["name"]).strip() or worker["name"]
+        prefer_compact = bool(caps.get("prefer_compact_nas_audio", True))
+
+        claimed_row: dict[str, Any] | None = None
+        ep_row: dict[str, Any] | None = None
+        input_segments: list[dict[str, Any]] = []
+
+        with self.database.connect(write=True) as db:
+            db.execute(
+                """
+                UPDATE transcription_workers
+                SET last_seen_at = ?, capabilities_json = ?, protocol_version = ?
+                WHERE id = ?
+                """,
+                (
+                    now_iso,
+                    json.dumps(caps, ensure_ascii=False),
+                    int(body.protocol_version or PROTOCOL_VERSION),
+                    worker["id"],
+                ),
+            )
+            self._reclaim_expired_leases(db, now_iso)
+            if not advertised:
+                return None
+
+            allow_transcribe = 1 if "transcribe" in advertised else 0
+            allow_voiceprint = 1 if "voiceprint_only" in advertised else 0
+            candidate = db.execute(
+                """
+                SELECT * FROM podcast_transcription_jobs
+                WHERE status = 'queued'
+                  AND (
+                    (? = 1 AND job_type = 'transcribe')
+                    OR (? = 1 AND job_type = 'voiceprint_only')
+                  )
+                ORDER BY created_at ASC
+                LIMIT 1
+                """,
+                (allow_transcribe, allow_voiceprint),
+            ).fetchone()
+            if candidate is None:
+                return None
+
+            ep = db.execute(
+                """
+                SELECT id, podcast_id, title, audio_url, duration_seconds, local_path
+                FROM podcast_episodes WHERE id = ?
+                """,
+                (candidate["episode_id"],),
+            ).fetchone()
+            if ep is None:
+                db.execute(
+                    """
+                    UPDATE podcast_transcription_jobs
+                    SET status = 'failed', stage = 'failed',
+                        error_code = 'episode_not_found',
+                        error_detail = 'Episode no longer exists',
+                        retryable = 0, updated_at = ?, completed_at = ?
+                    WHERE id = ?
+                    """,
+                    (now_iso, now_iso, candidate["id"]),
+                )
+                return None
+
+            db.execute(
+                """
+                UPDATE podcast_transcription_jobs
+                SET status = 'running', stage = 'downloading',
+                    worker_id = ?, worker_name = ?, lease_expires_at = ?,
+                    attempt_count = attempt_count + 1,
+                    started_at = COALESCE(started_at, ?), updated_at = ?
+                WHERE id = ? AND status = 'queued'
+                """,
+                (worker["id"], worker_name, lease_iso, now_iso, now_iso, candidate["id"]),
+            )
+            claimed = db.execute(
+                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (candidate["id"],)
+            ).fetchone()
+            if claimed is None or claimed["worker_id"] != worker["id"]:
+                return None
+            claimed_row = dict(claimed)
+            ep_row = dict(ep)
+
+            if claimed_row["job_type"] == "voiceprint_only":
+                tr = db.execute(
+                    "SELECT raw_segments_json FROM podcast_episode_transcripts WHERE episode_id = ?",
+                    (ep_row["id"],),
+                ).fetchone()
+                if tr is not None:
+                    input_segments = _safe_json_loads(tr["raw_segments_json"], [])
+
+        if claimed_row is None or ep_row is None:
+            return None
+        self._emit_job_event(ep_row["id"], claimed_row)
+
+        cached = self.podcasts.resources.cached_path(ep_row.get("local_path"))
+        audio_sha256: str | None = None
+        if cached is not None:
+            try:
+                audio_sha256 = _file_sha256(cached)
+            except OSError:
+                audio_sha256 = None
+
+        compact_q = "1" if prefer_compact else "0"
+        duration_val = float(ep_row["duration_seconds"]) if ep_row.get("duration_seconds") else None
+        return {
+            "job_id": claimed_row["id"],
+            "episode_id": ep_row["id"],
+            "job_type": claimed_row["job_type"],
+            "extract_voiceprints": bool(claimed_row["extract_voiceprints"]),
+            "audio_fetch_mode": claimed_row["audio_fetch_mode"],
+            "source_audio_url": ep_row["audio_url"] or None,
+            "nas_audio_url": f"/api/v1/podcasts/transcription-jobs/{claimed_row['id']}/audio?compact={compact_q}",
+            "audio_sha256": audio_sha256,
+            "audio_duration_sec": duration_val,
+            "hotwords": _safe_json_loads(claimed_row["hotwords_json"], []),
+            "chunk_target_sec": None,
+            "lease_sec": DEFAULT_LEASE_SEC,
+            "prompt": claimed_row["prompt"],
+            "language": claimed_row["language"],
+            "extra_options": _safe_json_loads(claimed_row["extra_options_json"], {}),
+            "input_segments": input_segments,
+        }
+
+    def stream_job_audio(
+        self, job_id: str, worker: dict[str, Any], *, compact: bool = True
+    ) -> Response:
+        now_dt = _now_utc()
+        lease_token: str | None = None
+        local_path: Path | None = None
+        remote_url: str | None = None
+        ep_title: str = "episode"
+
+        with self.database.connect(write=True) as db:
+            job = db.execute(
+                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            if job is None:
+                raise HTTPException(404, "job_not_found")
+            if job["worker_id"] != worker["id"]:
+                raise HTTPException(403, "job_owned_by_other_worker")
+            if job["status"] != "running":
+                raise HTTPException(409, "job_not_running")
+            expires = _parse_iso(job["lease_expires_at"])
+            if expires is not None and expires < now_dt:
+                raise HTTPException(409, "job_lease_expired")
+
+            ep = db.execute(
+                "SELECT id, title, audio_url, local_path FROM podcast_episodes WHERE id = ?",
+                (job["episode_id"],),
+            ).fetchone()
+            if ep is None:
+                raise HTTPException(404, "episode_not_found")
+            ep_title = ep["title"] or "episode"
+            remote_url = ep["audio_url"] or None
+            cached = self.podcasts.resources.cached_path(ep["local_path"])
+            if cached is not None:
+                lease_token = self.podcasts.resources.acquire(db, ep["id"])
+                local_path = cached
+
+        if local_path is not None and lease_token is not None:
+            ffmpeg_bin = shutil.which("ffmpeg") if compact else None
+            if compact and ffmpeg_bin:
+                return self._stream_compact_opus(local_path, ffmpeg_bin, lease_token)
+            media_type = mimetypes.guess_type(local_path.name)[0] or "application/octet-stream"
+            return FileResponse(
+                path=str(local_path),
+                media_type=media_type,
+                headers={
+                    "X-Wildstring-Audio-Mode": "original",
+                    "X-Content-Type-Options": "nosniff",
+                },
+                background=BackgroundTask(self.podcasts.resources.release_lease, lease_token),
+            )
+
+        if not remote_url:
+            raise HTTPException(404, "episode_audio_unavailable")
+        resp = self.podcasts.stream_remote_audio(remote_url, None, download_title=ep_title)
+        resp.headers["X-Wildstring-Audio-Mode"] = "original"
+        return resp
+
+    def _stream_compact_opus(
+        self,
+        local_path: Path,
+        ffmpeg_bin: str,
+        lease_token: str,
+    ) -> StreamingResponse:
+        cmd = [
+            ffmpeg_bin,
+            "-v",
+            "error",
+            "-i",
+            str(local_path),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "libopus",
+            "-b:a",
+            "32k",
+            "-f",
+            "ogg",
+            "pipe:1",
+        ]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+        def _iter_chunks() -> Iterator[bytes]:
+            try:
+                stdout = proc.stdout
+                if stdout is None:
+                    return
+                while True:
+                    chunk = stdout.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.poll() is None:
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                self.podcasts.resources.release_lease(lease_token)
+
+        return StreamingResponse(
+            _iter_chunks(),
+            media_type="audio/ogg",
+            headers={
+                "X-Wildstring-Audio-Mode": "compact",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    def report_progress(
+        self,
+        job_id: str,
+        worker: dict[str, Any],
+        body: ProgressRequest,
+    ) -> dict[str, Any]:
+        now_dt = _now_utc()
+        now_iso = _now_iso(now_dt)
+        lease_iso = _now_iso(now_dt + timedelta(seconds=DEFAULT_LEASE_SEC))
+        stage = body.stage.strip().lower()
+        if stage not in _ALLOWED_STAGES:
+            stage = "transcribing"
+
+        job_dict: dict[str, Any] | None = None
+        with self.database.connect(write=True) as db:
+            db.execute(
+                "UPDATE transcription_workers SET last_seen_at = ? WHERE id = ?",
+                (now_iso, worker["id"]),
+            )
+            job = db.execute(
+                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            if job is None:
+                raise HTTPException(404, "job_not_found")
+            if job["status"] == "cancelled":
+                return {"ok": False, "cancelled": True}
+            if job["worker_id"] != worker["id"] or job["status"] != "running":
+                raise HTTPException(409, "job_lease_lost")
+
+            db.execute(
+                """
+                UPDATE podcast_transcription_jobs
+                SET stage = ?, progress_chunk = ?, total_chunks = ?,
+                    elapsed_sec = ?, lease_expires_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    stage,
+                    max(0, int(body.chunk)),
+                    max(0, int(body.total_chunks)),
+                    max(0.0, float(body.elapsed_sec)),
+                    lease_iso,
+                    now_iso,
+                    job_id,
+                ),
+            )
+            job_dict = dict(
+                db.execute(
+                    "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
+                ).fetchone()
+            )
+
+        self._emit_job_event(job_dict["episode_id"], job_dict)
+        return {"ok": True, "cancelled": False, "lease_expires_at": lease_iso}
+
+    def complete_job(
+        self,
+        job_id: str,
+        worker: dict[str, Any],
+        body: CompleteJobRequest,
+        idempotency_key: str | None,
+    ) -> dict[str, Any]:
+        now_iso = _now_iso()
+        job_type = body.job_type.strip().lower()
+        if job_type not in _ALLOWED_JOB_TYPES:
+            raise HTTPException(422, "invalid_job_type")
+
+        segments = validate_protocol_segments(body.segments)
+        cluster_embeddings = (
+            body.cluster_embeddings if isinstance(body.cluster_embeddings, dict) else {}
+        )
+        cue_seeds = body.cue_seeds if isinstance(body.cue_seeds, list) else []
+        metrics = body.metrics if isinstance(body.metrics, dict) else {}
+
+        job_dict: dict[str, Any] | None = None
+        with self.database.connect(write=True) as db:
+            db.execute(
+                "UPDATE transcription_workers SET last_seen_at = ? WHERE id = ?",
+                (now_iso, worker["id"]),
+            )
+            job = db.execute(
+                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            if job is None:
+                raise HTTPException(404, "job_not_found")
+            if (
+                job["status"] == "completed"
+                and idempotency_key
+                and job["complete_idempotency_key"] == idempotency_key
+            ):
+                return {"ok": True, "idempotent": True}
+            if (
+                job["status"] == "cancelled"
+                or job["worker_id"] != worker["id"]
+                or job["status"] != "running"
+            ):
+                raise HTTPException(409, "job_cancelled_or_lease_lost")
+
+            episode_id = job["episode_id"]
+            if job_type == "voiceprint_only" and not segments:
+                existing_tr = db.execute(
+                    "SELECT raw_segments_json FROM podcast_episode_transcripts WHERE episode_id = ?",
+                    (episode_id,),
+                ).fetchone()
+                if existing_tr is not None:
+                    segments = validate_protocol_segments(
+                        _safe_json_loads(existing_tr["raw_segments_json"], [])
+                    )
+
+            speaker_map = resolve_local_speaker_map(segments, cluster_embeddings, cue_seeds)
+            rendered = render_player_segments(segments, speaker_map)
+            speaker_count = len({s["speaker"] for s in rendered if s.get("speaker")})
+            embedding_dim = metrics.get("embedding_dim")
+            if embedding_dim is None and cluster_embeddings:
+                first_row = next(iter(cluster_embeddings.values()))
+                if isinstance(first_row, dict) and isinstance(first_row.get("embedding"), list):
+                    embedding_dim = len(first_row["embedding"])
+
+            db.execute(
+                """
+                INSERT INTO podcast_episode_transcripts (
+                    episode_id, job_id, status, transcription_model, embedding_model,
+                    embedding_dim, audio_source, audio_sha256, audio_duration_sec,
+                    segment_count, speaker_count, raw_segments_json, polished_segments_json,
+                    cluster_embeddings_json, cue_seeds_json, speaker_map_json,
+                    metrics_json, updated_at
+                ) VALUES (?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+                ON CONFLICT(episode_id) DO UPDATE SET
+                    job_id = excluded.job_id,
+                    status = 'ready',
+                    transcription_model = COALESCE(excluded.transcription_model, podcast_episode_transcripts.transcription_model),
+                    embedding_model = COALESCE(excluded.embedding_model, podcast_episode_transcripts.embedding_model),
+                    embedding_dim = COALESCE(excluded.embedding_dim, podcast_episode_transcripts.embedding_dim),
+                    audio_source = COALESCE(excluded.audio_source, podcast_episode_transcripts.audio_source),
+                    audio_sha256 = COALESCE(excluded.audio_sha256, podcast_episode_transcripts.audio_sha256),
+                    audio_duration_sec = COALESCE(excluded.audio_duration_sec, podcast_episode_transcripts.audio_duration_sec),
+                    segment_count = excluded.segment_count,
+                    speaker_count = excluded.speaker_count,
+                    raw_segments_json = excluded.raw_segments_json,
+                    cluster_embeddings_json = excluded.cluster_embeddings_json,
+                    cue_seeds_json = excluded.cue_seeds_json,
+                    speaker_map_json = excluded.speaker_map_json,
+                    metrics_json = excluded.metrics_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    episode_id,
+                    job_id,
+                    body.transcription_model,
+                    body.embedding_model,
+                    int(embedding_dim) if embedding_dim is not None else None,
+                    str(metrics["audio_source"]) if metrics.get("audio_source") else None,
+                    str(metrics["audio_sha256"]) if metrics.get("audio_sha256") else None,
+                    float(metrics["audio_duration_sec"])
+                    if metrics.get("audio_duration_sec") is not None
+                    else None,
+                    len(rendered),
+                    speaker_count,
+                    json.dumps(segments, ensure_ascii=False),
+                    json.dumps(cluster_embeddings, ensure_ascii=False),
+                    json.dumps(cue_seeds, ensure_ascii=False),
+                    json.dumps(speaker_map, ensure_ascii=False),
+                    json.dumps(metrics, ensure_ascii=False),
+                    now_iso,
+                ),
+            )
+            total_chunks = int(metrics.get("total_chunks") or job["total_chunks"] or 1)
+            db.execute(
+                """
+                UPDATE podcast_transcription_jobs
+                SET status = 'completed', stage = 'completed',
+                    progress_chunk = ?, total_chunks = ?,
+                    elapsed_sec = ?, complete_idempotency_key = ?,
+                    error_code = NULL, error_detail = NULL,
+                    updated_at = ?, completed_at = ?
+                WHERE id = ?
+                """,
+                (
+                    total_chunks,
+                    total_chunks,
+                    float(metrics.get("elapsed_sec") or job["elapsed_sec"] or 0.0),
+                    idempotency_key,
+                    now_iso,
+                    now_iso,
+                    job_id,
+                ),
+            )
+            job_dict = dict(
+                db.execute(
+                    "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
+                ).fetchone()
+            )
+
+        self._emit_job_event(job_dict["episode_id"], job_dict)
+        return {
+            "ok": True,
+            "episode_id": job_dict["episode_id"],
+            "segment_count": len(rendered),
+            "speaker_count": speaker_count,
+        }
+
+    def fail_job(
+        self,
+        job_id: str,
+        worker: dict[str, Any],
+        body: FailJobRequest,
+        idempotency_key: str | None,
+    ) -> dict[str, Any]:
+        now_iso = _now_iso()
+        job_dict: dict[str, Any] | None = None
+        with self.database.connect(write=True) as db:
+            db.execute(
+                "UPDATE transcription_workers SET last_seen_at = ? WHERE id = ?",
+                (now_iso, worker["id"]),
+            )
+            job = db.execute(
+                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
+            ).fetchone()
+            if job is None:
+                raise HTTPException(404, "job_not_found")
+            if (
+                job["status"] == "failed"
+                and idempotency_key
+                and job["fail_idempotency_key"] == idempotency_key
+            ):
+                return {"ok": True, "idempotent": True}
+            if job["status"] == "cancelled":
+                return {"ok": True, "cancelled": True}
+            if job["worker_id"] != worker["id"] or job["status"] != "running":
+                raise HTTPException(409, "job_lease_lost")
+
+            db.execute(
+                """
+                UPDATE podcast_transcription_jobs
+                SET status = 'failed', stage = 'failed',
+                    error_code = ?, error_detail = ?, retryable = ?,
+                    fail_idempotency_key = ?, updated_at = ?, completed_at = ?
+                WHERE id = ?
+                """,
+                (
+                    (body.error_code or "worker_internal_error").strip()[:64],
+                    (body.error or "").strip()[:2000],
+                    1 if body.retryable else 0,
+                    idempotency_key,
+                    now_iso,
+                    now_iso,
+                    job_id,
+                ),
+            )
+            job_dict = dict(
+                db.execute(
+                    "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
+                ).fetchone()
+            )
+
+        self._emit_job_event(job_dict["episode_id"], job_dict)
+        return {"ok": True}
+
+    # --- FastAPI Router ---
+
+    def router(self, auth: Auth) -> APIRouter:
+        router = APIRouter(prefix="/api/v1/podcasts", tags=["podcast-transcription"])
+        service = self
+
+        @router.get(
+            "/transcription-workers",
+            dependencies=[Depends(auth.require_owner)],
+        )
+        def list_workers_route(response: Response):
+            response.headers["Cache-Control"] = "no-store"
+            return {"workers": service.list_workers()}
+
+        @router.post(
+            "/transcription-workers",
+            dependencies=[Depends(auth.require_client), Depends(auth.require_owner)],
+        )
+        def create_worker_route(
+            body: WorkerCreateRequest,
+            response: Response,
+            user: Annotated[dict, Depends(auth.require_session)],
+        ):
+            response.headers["Cache-Control"] = "no-store"
+            return service.create_worker(user["id"], body.name)
+
+        @router.delete(
+            "/transcription-workers/{worker_id}",
+            dependencies=[Depends(auth.require_client), Depends(auth.require_owner)],
+        )
+        def revoke_worker_route(worker_id: str, response: Response):
+            response.headers["Cache-Control"] = "no-store"
+            return service.revoke_worker(worker_id)
+
+        @router.get("/episodes/{episode_id}/transcript")
+        def get_episode_transcript_route(
+            episode_id: str,
+            user: Annotated[dict, Depends(auth.require_session)],
+        ):
+            return service.get_episode_transcript(episode_id, user)
+
+        @router.post(
+            "/episodes/{episode_id}/transcribe",
+            dependencies=[Depends(auth.require_client)],
+        )
+        def enqueue_transcription_route(
+            episode_id: str,
+            user: Annotated[dict, Depends(auth.require_session)],
+            body: EnqueueTranscriptionRequest | None = None,
+        ):
+            return service.enqueue_transcription(
+                episode_id,
+                user,
+                body or EnqueueTranscriptionRequest(),
+            )
+
+        @router.delete(
+            "/episodes/{episode_id}/transcribe",
+            dependencies=[Depends(auth.require_client)],
+        )
+        def cancel_transcription_route(
+            episode_id: str,
+            user: Annotated[dict, Depends(auth.require_session)],
+        ):
+            return service.cancel_transcription(episode_id, user)
+
+        @router.post("/transcription-jobs/claim")
+        def claim_job_route(
+            request: Request,
+            body: ClaimJobRequest,
+        ):
+            worker = service.authenticate_worker(request)
+            claimed = service.claim_job(worker, body)
+            if claimed is None:
+                return Response(status_code=204)
+            return claimed
+
+        @router.get("/transcription-jobs/{job_id}/audio")
+        def stream_job_audio_route(
+            job_id: str,
+            request: Request,
+            compact: int = Query(default=1, ge=0, le=1),
+        ):
+            worker = service.authenticate_worker(request)
+            return service.stream_job_audio(job_id, worker, compact=bool(compact))
+
+        @router.post("/transcription-jobs/{job_id}/progress")
+        def progress_job_route(
+            job_id: str,
+            request: Request,
+            body: ProgressRequest,
+        ):
+            worker = service.authenticate_worker(request)
+            return service.report_progress(job_id, worker, body)
+
+        @router.post("/transcription-jobs/{job_id}/complete")
+        def complete_job_route(
+            job_id: str,
+            request: Request,
+            body: CompleteJobRequest,
+            idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+        ):
+            worker = service.authenticate_worker(request)
+            return service.complete_job(job_id, worker, body, idempotency_key)
+
+        @router.post("/transcription-jobs/{job_id}/fail")
+        def fail_job_route(
+            job_id: str,
+            request: Request,
+            body: FailJobRequest,
+            idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+        ):
+            worker = service.authenticate_worker(request)
+            return service.fail_job(job_id, worker, body, idempotency_key)
+
+        return router
