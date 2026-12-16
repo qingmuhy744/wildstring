@@ -321,11 +321,22 @@ test('侧栏与关于页打开键盘快捷键，中文问号与输入态保护�
 
   await helpEntry.click();
   await expect(helpDialog).toBeVisible();
-  await expect(helpDialog).toContainText('全局快捷键');
+  await expect(helpDialog).toContainText('播放与导航');
+  await expect(helpDialog).toContainText('全局音量');
   await expect(helpDialog).toContainText('聚焦音量滑杆后');
   await expect(helpDialog).toContainText('Shift + ↑ / ↓');
   await expect(helpDialog).toContainText(/Option \+ ↑ \/ ↓|Alt \+ ↑ \/ ↓/);
   await expect(helpDialog).toContainText('M');
+  await expect(helpDialog).toContainText('PageUp / PageDown');
+  await expect(helpDialog).toContainText('Home / End');
+  await expect
+    .poll(() =>
+      helpDialog
+        .locator('.shortcut-help-body')
+        .evaluate((el) => el.scrollHeight <= el.clientHeight),
+    )
+    .toBe(true);
+  await expect(helpDialog.getByText('调至静音或最大')).toBeInViewport({ ratio: 1 });
   await captureThemes(page, helpDialog, info, 'shortcut-help');
   await page.keyboard.press('Escape');
   await expect(helpDialog).toHaveCount(0);
@@ -390,6 +401,14 @@ test('侧栏与关于页打开键盘快捷键，中文问号与输入态保护�
   await page.keyboard.press('Escape');
   await expect(helpDialog).toHaveCount(0);
   await expect(openBtn).toBeFocused();
+
+  const defaultViewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const shortcutsBox = (await shortcutsCard.boundingBox())!;
+  const playerBox = (await page.locator('.player').boundingBox())!;
+  expect(shortcutsBox.y + shortcutsBox.height).toBeLessThan(playerBox.y);
+  await page.setViewportSize(defaultViewport);
 
   await leaveSettings(page);
   await section(page, '全部歌曲');

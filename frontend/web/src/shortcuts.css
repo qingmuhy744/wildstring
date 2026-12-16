@@ -67,10 +67,19 @@ html:has(.desktop-dialog[open]) {
   color: var(--text);
 }
 .shortcut-help {
-  width: min(520px, 94vw);
+  width: min(820px, 94vw);
 }
 .shortcut-help-body {
   overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: start;
+}
+.shortcut-help-column {
+  min-width: 0;
+}
+.shortcut-help-column + .shortcut-help-column {
+  border-left: 1px solid var(--border);
 }
 .shortcut-help-group + .shortcut-help-group {
   border-top: 1px solid var(--border);
@@ -86,7 +95,7 @@ html:has(.desktop-dialog[open]) {
   margin: 0;
 }
 .shortcut-help dl > div {
-  padding: 12px 20px;
+  padding: 10px 20px;
   flex-wrap: wrap;
 }
 .shortcut-help dd {
@@ -189,4 +198,13 @@ html:has(.desktop-dialog[open]) {
 }
 [data-browse-id] {
   scroll-margin-block: 48px;
+}
+@media (max-width: 760px) {
+  .shortcut-help-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shortcut-help-column + .shortcut-help-column {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
 }
