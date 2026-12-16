@@ -225,6 +225,8 @@ class RecommendationExperienceTest {
             val vm = connect(fixture)
             try {
                 compose.runOnIdle { vm.openAlbum(fixture.album) }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-info").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("album-info").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-edit").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("album-edit").performClick()
                 compose.onNodeWithTag("album-draft").performTextReplacement("保留我的草稿")
@@ -262,14 +264,18 @@ class RecommendationExperienceTest {
                     vm.settings.playbackStyle("cover")
                     vm.openAlbum(Album("a", "晚风里的歌", listOf("青山乐队"), 1, "local-a"))
                 }
-                compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-expand").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-description").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("album-meta").assertTextEquals("2024 · 山野唱片 · 民谣")
+                if (compose.onNodeWithTag("bottom-navigation").isDisplayed()) {
+                    compose.onNodeWithTag("track-subtitle-0", useUnmergedTree = true).assertTextEquals("合成艺人")
+                }
                 auditShot("album")
-                compose.onNodeWithTag("album-expand").performClick()
+                val before = compose.onNodeWithTag("catalog-play-all").fetchSemanticsNode().boundsInRoot
+                compose.onNodeWithTag("album-description").performClick()
+                compose.onNodeWithTag("album-full-description").assertIsDisplayed()
                 compose.waitForIdle()
-                auditShot("album-expanded")
-                compose.onNodeWithTag("album-expand").performScrollTo().performClick()
-                compose.onNodeWithTag("album-edit").performClick()
+                auditShot("album-info")
+                compose.onNodeWithTag("album-edit").performScrollTo().performClick()
                 compose.onNodeWithTag("album-draft").performTextReplacement("录于山间")
                 compose.onNodeWithTag("album-save").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("来自另一台设备").fetchSemanticsNodes().isNotEmpty() }
@@ -277,7 +283,11 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("album-save").performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("album-draft").fetchSemanticsNodes().isEmpty() }
                 compose.onNodeWithTag("album-description").assertTextEquals("录于山间")
-                compose.onNodeWithTag("album-expand").assertDoesNotExist()
+                compose.onNodeWithTag("album-info-sheet").assertDoesNotExist()
+                compose.onNodeWithTag("album-description").performClick()
+                compose.onNodeWithTag("album-full-description").assertTextEquals("录于山间")
+                compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
+                assertTrue(compose.onNodeWithTag("catalog-play-all").fetchSemanticsNode().boundsInRoot.top <= before.top)
                 val edits = fixture.requests.filter { it.first.startsWith("PUT /api/v1/manage/metadata/albums") }
                     .map { JsonParser.parseString(it.second).asJsonObject }
                 assertEquals(listOf(2L, 3L), edits.map { it.number("album_metadata_version") })

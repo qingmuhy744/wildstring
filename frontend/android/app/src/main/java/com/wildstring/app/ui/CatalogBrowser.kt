@@ -62,6 +62,7 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
     vm: MusicViewModel, state: MusicState, tabReselections: Flow<String>, header: @Composable () -> Unit,
     play: (Track, Int) -> Unit, actions: (Track) -> Unit, select: (Track) -> Unit,
     selectedIds: Set<String>?, selectionEnabled: Boolean, toggleSelection: (Track) -> Unit,
+    albumArtist: String?,
     playlistActions: (Playlist) -> Unit = {},
     albumActions: (Album) -> Unit = {},
 ) {
@@ -187,7 +188,7 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
                                         DiscHeading(disc)
                                     }
                                 }
-                                TrackRow(vm, display, state, index, indexed, { play(display, index) }, { actions(display) }, columns = trackColumns, select = { select(display) },
+                                TrackRow(vm, display, state, index, indexed, { play(display, index) }, { actions(display) }, columns = trackColumns, albumArtist = albumArtist, select = { select(display) },
                                     checked = selectedIds?.contains(display.id), selectionEnabled = selectionEnabled, toggle = { toggleSelection(display) })
                             }
                         } ?: CatalogPlaceholder(vm, state, index)

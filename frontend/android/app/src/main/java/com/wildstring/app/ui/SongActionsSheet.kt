@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,6 +40,15 @@ import com.wildstring.app.data.Track
 import kotlinx.coroutines.launch
 
 internal data class SongActionTarget(val track: Track, val fromPlayer: Boolean)
+
+internal data class SongDownloadStatus(val label: Int, val icon: ImageVector, val enabled: Boolean = false)
+
+internal fun songDownloadStatus(state: String?) = when (state) {
+    "complete" -> SongDownloadStatus(R.string.song_saved, Icons.Default.DownloadDone)
+    "queued" -> SongDownloadStatus(R.string.download_waiting, Icons.Default.Schedule)
+    "downloading" -> SongDownloadStatus(R.string.song_downloading, Icons.Default.Schedule)
+    else -> SongDownloadStatus(R.string.ws_app_offline_save, Icons.Default.Download, enabled = true)
+}
 
 @Composable
 internal fun SongActionsSheet(
@@ -107,18 +117,8 @@ internal fun SongActionsSheet(
                     onDismiss()
                 }
                 val save = stringResource(R.string.ws_app_offline_save)
-                val label = when (offline) {
-                    "complete" -> stringResource(R.string.song_saved)
-                    "queued" -> stringResource(R.string.download_waiting)
-                    "downloading" -> stringResource(R.string.song_downloading)
-                    else -> save
-                }
-                val icon = when (offline) {
-                    "complete" -> Icons.Default.DownloadDone
-                    "queued", "downloading" -> Icons.Default.Schedule
-                    else -> Icons.Default.Download
-                }
-                QuickAction(label, icon, motion, tag = save, enabled = offline !in listOf("complete", "queued", "downloading")) { vm.download(listOf(track)) }
+                val download = songDownloadStatus(offline)
+                QuickAction(stringResource(download.label), download.icon, motion, tag = save, enabled = download.enabled) { vm.download(listOf(track)) }
             }
             Spacer(Modifier.height(8.dp))
             SongGridRow {
@@ -132,7 +132,7 @@ internal fun SongActionsSheet(
                 }
             }
             SongGridRow {
-                if (!track.isPodcast) ActionCell(stringResource(R.string.track_info), Icons.Default.Info, navigate = true) {
+                if (!track.isPodcast) ActionCell(stringResource(R.string.track_info), Icons.Outlined.Info, navigate = true) {
                     scope.launch { sheet.hide(); onInfo() }
                 }
                 ActionCell(stringResource(R.string.playlist_add), Icons.AutoMirrored.Filled.PlaylistAdd, navigate = true, onClick = onPlaylist)

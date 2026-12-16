@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -513,7 +514,10 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     var albumActions by remember { mutableStateOf<Album?>(null) }
     val playlistAction = remember { FeatureAction() }
     var actions by remember { mutableStateOf<SongActionTarget?>(null) }
-    var trackInfoTarget by remember { mutableStateOf<Track?>(null) }
+    var trackInfoTarget by remember { mutableStateOf<SongActionTarget?>(null) }
+    val albumId = state.albumFilter ?: state.collectionId?.takeIf { state.collection == "albums" }
+    val albumDetail = albumId?.let { rememberAlbumDetail(vm, it, state.selectedLibraryId) }
+    var showAlbumInfo by rememberSaveable(albumId, state.selectedLibraryId) { mutableStateOf(false) }
     val offlineConfirmation by vm.offlineConfirmation.collectAsStateWithLifecycle()
     var selectedTracks by remember(state.contentKey, state.server, state.account?.id) {
         mutableStateOf<Map<String, Track>?>(null)
@@ -968,13 +972,9 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             horizontalPadding = if (rail) 20.dp else 16.dp, search = vm::search)
                                     }
                                 }
-                                var albumRefresh by remember { mutableIntStateOf(0) }
-                                val albumId = state.albumFilter ?: state.collectionId?.takeIf { state.collection == "albums" }
                                 val header: @Composable () -> Unit = {
                                 Column(Modifier.fillMaxWidth()) {
-                                    if (albumId != null) key(albumId, state.selectedLibraryId) {
-                                        AlbumDetailHeader(vm, albumId, state, rail, albumRefresh)
-                                    }
+                                    if (albumDetail != null) AlbumDetailHeader(vm, albumDetail, state, rail) { showAlbumInfo = true }
                                     if (state.tab == "mine" && state.collection == null && state.kind != "recent") {
                                         val openShortcut: (String) -> Unit = { route ->
                                             if (route == "recent") vm.recent() else feature = route
@@ -1061,16 +1061,8 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         edit = { featurePlaylist = state.activePlaylist; feature = "playlist" },
                                         order = { featurePlaylist = state.activePlaylist; feature = "order" },
                                         delete = { deletingPlaylist = state.activePlaylist },
-                                        albumLyrics = null,
-                                        albumRefresh = null,
-                                        ask = if (albumId != null || state.collection == "playlists") {
-                                            {
-                                                askAssistant(AssistantTopic(
-                                                    if (albumId != null) Topic.Album else Topic.Playlist,
-                                                    state.title,
-                                                    albumId ?: state.collectionId.orEmpty(),
-                                                ))
-                                            }
+                                        ask = if (state.collection == "playlists" && albumId == null) {
+                                            { askAssistant(AssistantTopic(Topic.Playlist, state.title, state.collectionId.orEmpty())) }
                                         } else null,
                                         clearMetadataFilter = vm::clearMetadataFilter)
                                 }
@@ -1079,7 +1071,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             fun refreshCatalog(): Boolean {
                                 if (state.loading) return false
                                 manualRefresh = true
-                                if (albumId != null) albumRefresh++
+                                albumDetail?.let { it.refresh++ }
                                 vm.load()
                                 return true
                             }
@@ -1101,7 +1093,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                             albumActions = { albumActions = it })
                                         else CatalogBrowser(vm, state, tabReselections, header,
                                             play = { track, index -> vm.playCollection(track.id, index) { playerReturnDepth = -1; expanded = true; lyrics = false; queue = false } },
-                                            actions = { actions = SongActionTarget(it, fromPlayer = false) }, select = ::selectTracks, selectedIds = selectedTracks?.keys, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
+                                            albumArtist = albumDetail?.album?.artists?.singleOrNull(),
+                                            actions = {
+                                                val target = SongActionTarget(it, fromPlayer = false)
+                                                if (it.isPodcast) actions = target else trackInfoTarget = target
+                                            }, select = ::selectTracks, selectedIds = selectedTracks?.keys, selectionEnabled = !selectionBusy, toggleSelection = ::toggleTrackSelection, playlistActions = { playlistActions = it }, albumActions = { albumActions = it })
                                     }
                                 }
                             }
@@ -1183,6 +1179,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                         onLyrics = { lyrics = !lyrics; queue = false }, onQueue = { queue = !queue }, onCast = { outputPicker = OutputPicker.Player },
                         onAlbum = { shownTrack?.let(::openTrackAlbum) },
                         onArtist = { name -> shownTrack?.let { openTrackArtist(it, name) } },
+                        onInfo = { shownTrack?.let { trackInfoTarget = SongActionTarget(it, fromPlayer = true) } },
                         onAdd = { shownTrack?.let { actions = SongActionTarget(it, fromPlayer = true) } }, onSleep = { sleepDialog = true },
                         onOpenShow = ::openPlayingShowFromPlayer)
                 }
@@ -1282,8 +1279,32 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
     if (sleepDialog) SleepDialog(vm) { sleepDialog = false }
     if (crashReportOpen) CrashReportsDialog { crashReportOpen = false }
     deletingPlaylist?.let { playlist -> AlertDialog(onDismissRequest = { if (!playlistAction.busy) deletingPlaylist = null }, title = { Text(stringResource(R.string.playlist_delete_title)) }, text = { Column { Text(playlist.name); ActionStatus(playlistAction) } }, confirmButton = { TextButton({ scope.launch { playlistAction.run { vm.deletePlaylist(playlist); deletingPlaylist = null } } }, enabled = !playlistAction.busy, destructive = true) { Text(stringResource(R.string.delete)) } }, dismissButton = { TextButton({ deletingPlaylist = null }, enabled = !playlistAction.busy) { Text(stringResource(R.string.cancel)) } }) }
-    trackInfoTarget?.let { track ->
-        TrackInfoSheet(vm, track, state.supportsRichMetadataFilters, onDismiss = { trackInfoTarget = null }, onAlbum = { openTrackAlbum(track) },
+    fun addSongToPlaylist(track: Track) {
+        chooseTrack = track
+        scope.launch {
+            try { playlistChoices = vm.playlistsForAdd() }
+            catch (e: Exception) { localError = friendlyError(e) }
+        }
+    }
+    if (showAlbumInfo && albumDetail != null) {
+        AlbumInfoSheet(vm, albumDetail, state,
+            close = { showAlbumInfo = false; trackInfoTarget = null },
+            back = if (trackInfoTarget != null) ({ showAlbumInfo = false }) else null,
+            onMulti = { selectTracks() },
+            onAsk = { askAssistant(AssistantTopic(Topic.Album, albumDetail.album?.title ?: state.title, albumId)) },
+        )
+    } else trackInfoTarget?.let { target ->
+        val track = target.track
+        TrackInfoSheet(vm, track, state, shownTrack,
+            onDismiss = { trackInfoTarget = null },
+            onAlbum = {
+                if (!target.fromPlayer && albumId != null && albumId == track.albumId) showAlbumInfo = true
+                else {
+                    trackInfoTarget = null
+                    openTrackAlbum(track)
+                }
+            },
+            onMore = { actions = target }, onPlaylist = { addSongToPlaylist(track) },
             onArtist = { name, role -> openTrackArtist(track, name, role) },
             onTag = { tag -> openTrackDestination { _, opened -> vm.openTagFilter(tag, opened) } },
             onGenre = { genre -> openTrackDestination { _, opened -> vm.openGenreFilter(genre, opened) } },
@@ -1297,18 +1318,11 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
             onDismiss = { actions = null },
             onAlbum = { openTrackAlbum(track) },
             onArtist = { openTrackArtist(track, it) },
-            onInfo = { actions = null; trackInfoTarget = track },
+            onInfo = { actions = null; trackInfoTarget = target },
             onSleep = { sleepDialog = true; actions = null },
             onSelect = { selectTracks(track) },
             onFeature = { featureTrack = track; feature = it; actions = null },
-            onPlaylist = {
-                chooseTrack = track
-                actions = null
-                scope.launch {
-                    try { playlistChoices = vm.playlistsForAdd() }
-                    catch (e: Exception) { localError = friendlyError(e) }
-                }
-            },
+            onPlaylist = { actions = null; addSongToPlaylist(track) },
             onRemove = { playlist ->
                 actions = null
                 scope.launch {
@@ -1652,7 +1666,7 @@ internal fun Cover(vm: MusicViewModel, id: String?, title: String, modifier: Mod
         contentScale = contentScale, modifier = modifier.clip(RoundedCornerShape(10.dp)))
 }
 @Composable
-internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index: Int, indexed: Boolean, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
+internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index: Int, indexed: Boolean, play: () -> Unit, actions: () -> Unit, columns: Boolean = false, albumArtist: String? = null, select: (() -> Unit)? = null, checked: Boolean? = null, selectionEnabled: Boolean = true, toggle: () -> Unit = {}) {
     val current = state.current?.id == track.id
     val preparing = state.preparingTrackId == track.id
     val album = state.collection == "albums" || state.albumFilter != null
@@ -1669,7 +1683,10 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
             onLongClickLabel = select?.let { stringResource(R.string.track_select_multiple) },
             onLongClick = select,
         )
-    Row(Modifier.fillMaxWidth().heightIn(min = size.rowDp.dp).testTag("catalog-item-$index")
+    val sameArtist = album && albumArtist != null && track.artists.singleOrNull() == albumArtist &&
+        (track.artistCredit.isBlank() || track.artistCredit == albumArtist)
+    val compact = !columns && sameArtist && track.unavailableReason == null && metric == null
+    Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else size.rowDp.dp).testTag("catalog-item-$index")
         .background(if (current || checked == true) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
         .then(interaction)
         .padding(start = 16.dp, end = if (indexed) 0.dp else 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1694,7 +1711,7 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
         }
         Column(Modifier.weight(if (columns) 2.4f else 1f).padding(start = 14.dp, end = 8.dp)) {
             Text(track.title, Modifier.testTag("track-title-$index"), color = if (!track.isAvailable) Muted else MaterialTheme.colorScheme.onSurface, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium, style = MaterialTheme.typography.bodyLarge, fontSize = size.titleSp.sp, lineHeight = size.titleLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val subtitle = listOfNotNull(track.unavailableReason, if (album && state.discs.size > 1 && state.sort !in listOf("title", "track_number")) "Disc ${track.discNumber ?: 1}" else null, if (!columns) track.artist else null, metric).joinToString(" · ")
+            val subtitle = listOfNotNull(track.unavailableReason, if (album && state.discs.size > 1 && state.sort !in listOf("title", "track_number")) "Disc ${track.discNumber ?: 1}" else null, if (!columns && !sameArtist) track.artist else null, metric).joinToString(" · ")
             if (subtitle.isNotBlank()) Text(subtitle, Modifier.testTag("track-subtitle-$index"), color = Muted,
                 style = MaterialTheme.typography.bodySmall, fontSize = size.artistSp.sp, lineHeight = size.artistLineSp.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -1704,7 +1721,11 @@ internal fun TrackRow(vm: MusicViewModel, track: Track, state: MusicState, index
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End)
         }
         if (checked != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Checkbox(checked, null) }
-        else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) { Icon(Icons.Default.MoreVert, stringResource(R.string.track_actions_named, track.title), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        else IconButton(actions, Modifier.size(48.dp).testTag("track-action-$index")) {
+            Icon(if (track.isPodcast) Icons.Default.MoreVert else Icons.Outlined.Info,
+                stringResource(if (track.isPodcast) R.string.track_actions_named else R.string.song_info_named, track.title),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -1773,7 +1794,7 @@ private fun ArtistRoleChips(role: String, onRoleSelected: (String) -> Unit, modi
 @Composable
 internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) -> Unit, reverse: () -> Unit, multi: () -> Unit,
     download: () -> Unit, edit: () -> Unit, order: () -> Unit, delete: () -> Unit,
-    albumLyrics: (() -> Unit)? = null, albumRefresh: (() -> Unit)? = null, ask: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}) {
+    ask: (() -> Unit)? = null, clearMetadataFilter: () -> Unit = {}) {
     val filter = when {
         state.tagFilter != null -> stringResource(R.string.track_info_filter_tag, state.tagFilter)
         state.genreFilter != null -> stringResource(R.string.track_info_filter_genre, state.genreFilter)
@@ -1781,7 +1802,8 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
         else -> null
     }
     var more by remember { mutableStateOf(false) }
-    val showMore = state.collection != null || state.albumFilter != null || albumLyrics != null || albumRefresh != null
+    val album = state.collection == "albums" || state.albumFilter != null
+    val showMore = state.collection != null && !album
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = CATALOG_TOOLBAR_HEIGHT).testTag("catalog-toolbar")) {
         // Measure the current labels with the actual font scale. Use one row
         // whenever all controls and the full count fit, including the rail gutter.
@@ -1795,12 +1817,12 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
             state.total > MUSIC_QUEUE_LIMIT -> R.string.play_from_start
             else -> R.string.play_all
         })
-        val countInHeader = state.collection == "albums" || state.albumFilter != null
+        val countInHeader = album
         val countLabel = if (countInHeader) "" else stringResource(R.string.track_count, state.total)
         val sortContext = catalogSortContext(state.kind, state.collection, state.albumFilter)
         val sortLabel = sortContext?.let { stringResource(catalogSortLabel(state.sort, it)) }
         val requiredWidth = maxOf(64.dp, textWidth(playLabel, MaterialTheme.typography.labelLarge) + 50.dp) +
-            textWidth(countLabel, MaterialTheme.typography.labelMedium) + (if (showMore) 64.dp else 16.dp) +
+            textWidth(countLabel, MaterialTheme.typography.labelMedium) + (if (album) textWidth(stringResource(R.string.info_download), MaterialTheme.typography.labelLarge) + 54.dp else if (showMore) 64.dp else 16.dp) +
             (if (ask != null) 48.dp else 0.dp) +
             (if (state.collection != "playlists" && sortLabel != null) maxOf(64.dp, textWidth(sortLabel, MaterialTheme.typography.labelLarge) + 36.dp) else 0.dp)
         val stacked = maxWidth < requiredWidth
@@ -1820,12 +1842,17 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
                     Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
                 }
             }
+            if (album) {
+                TextButton(onClick = download, enabled = state.total > 0 && !state.collecting,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("album-download")) {
+                    Icon(Icons.Default.Download, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.info_download), maxLines = 1)
+                }
+            }
             if (showMore) Box {
                 IconButton({ more = true }, Modifier.testTag("catalog-more")) { Icon(Icons.Default.MoreVert, stringResource(R.string.list_actions)) }
                 DropdownMenu(more, { more = false }) {
-                    albumLyrics?.let { open -> DropdownMenuItem(text = { Text(stringResource(R.string.lyrics_scan)) }, leadingIcon = { Icon(Icons.Default.Lyrics, null) }, onClick = { more = false; open() }) }
-                    albumRefresh?.let { update -> DropdownMenuItem(text = { Text(stringResource(R.string.album_refresh)) }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { more = false; update() }) }
-                    if (albumLyrics != null || albumRefresh != null) HorizontalDivider()
                     DropdownMenuItem(text = { Text(stringResource(R.string.multi_select_add)) }, onClick = { more = false; multi() })
                     DropdownMenuItem(text = { Text(stringResource(R.string.offline_save)) }, onClick = { more = false; download() }, enabled = !state.collecting)
                     state.activePlaylist?.takeIf { it.kind != "favorites" }?.let { playlist ->
@@ -1859,7 +1886,7 @@ internal fun CatalogToolbar(state: MusicState, play: () -> Unit, sort: (String) 
 private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, landscape: Boolean, landscapeWindow: Boolean, tabletWindow: Boolean, lyrics: Boolean, queue: Boolean, rotation: PlaybackRotation,
     onUpdateDrag: (Float, Boolean) -> Unit,
     onBack: () -> Unit, onDismiss: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onAlbum: () -> Unit, onArtist: (String) -> Unit,
-    onAdd: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}) {
+    onInfo: () -> Unit, onAdd: () -> Unit, onSleep: () -> Unit, onOpenShow: () -> Unit = {}) {
     val preferences by vm.settings.state.collectAsStateWithLifecycle()
     val sleep by vm.sleep.state.collectAsStateWithLifecycle()
     val sleepActive = sleep.deadline != null || sleep.entryId != null
@@ -1945,6 +1972,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                 IconButton(tactile(onSleep), Modifier.testTag("music-sleep-timer").semantics { selected = sleepActive }) {
                     Icon(Icons.Default.Bedtime, stringResource(R.string.sleep_timer), tint = if (sleepActive) Accent else Muted)
                 }
+                PlayerInfoButton(onInfo)
                 PlayerMoreButton(onAdd)
             }
         }
@@ -1958,7 +1986,7 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
                     onPrevious = { feedback(TactileKind.Tap); vm.previous() },
                     onNext = { feedback(TactileKind.Tap); vm.next() }),
             onBack = { if (vm.playerLandscape.value) vm.playerLandscape.value = false else onBack() },
-            onLyrics = onLyrics, onQueue = onQueue, onCast = onCast, onSleep = onSleep, onMore = onAdd, onAlbum = onAlbum, onArtist = onArtist, onArtwork = showArtwork)
+            onLyrics = onLyrics, onQueue = onQueue, onCast = onCast, onSleep = onSleep, onInfo = onInfo, onMore = onAdd, onAlbum = onAlbum, onArtist = onArtist, onArtwork = showArtwork)
         else if (landscape) Row(Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().testTag("player-visual-stage")
                 .pointerInput(onLyrics, showArtwork, queue) {
@@ -2064,6 +2092,11 @@ private fun PlayerScreen(vm: MusicViewModel, state: MusicState, wide: Boolean, l
 }
 
 @Composable private fun PlayerCollapseButton(onBack: () -> Unit, modifier: Modifier = Modifier) = IconButton(onBack, modifier) { Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.player_collapse)) }
+@Composable private fun PlayerInfoButton(onInfo: () -> Unit) {
+    IconButton(onInfo, Modifier.testTag("player-info")) {
+        Icon(Icons.Outlined.Info, stringResource(R.string.current_song_info), tint = Muted)
+    }
+}
 @Composable private fun PlayerMoreButton(onAdd: () -> Unit) = IconButton(onAdd) { Icon(Icons.Default.MoreVert, stringResource(R.string.current_track_actions)) }
 
 @Composable
@@ -2350,7 +2383,7 @@ internal fun PlaybackSeekSection(vm: MusicViewModel, duration: Long, inline: Boo
 @Composable
 private fun CassetteDeckScreen(vm: MusicViewModel, track: Track, state: MusicState, playing: Boolean, rotation: PlaybackRotation,
     queue: Boolean, lyrics: Boolean, sleepActive: Boolean, tabletWindow: Boolean, stageGestures: Modifier,
-    onBack: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onSleep: () -> Unit, onMore: () -> Unit,
+    onBack: () -> Unit, onLyrics: () -> Unit, onQueue: () -> Unit, onCast: () -> Unit, onSleep: () -> Unit, onInfo: () -> Unit, onMore: () -> Unit,
     onAlbum: () -> Unit, onArtist: (String) -> Unit, onArtwork: () -> Unit) {
     val dark = LocalDarkAppearance.current
     val immersive by vm.playerLandscape.collectAsStateWithLifecycle()
@@ -2383,6 +2416,7 @@ private fun CassetteDeckScreen(vm: MusicViewModel, track: Track, state: MusicSta
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     CastHeaderButton(vm, onCast)
                     PlaybackModeButton(vm, state)
+                    PlayerInfoButton(onInfo)
                     PlayerMoreButton(onMore)
                     PlayerCollapseButton(onBack)
                 }

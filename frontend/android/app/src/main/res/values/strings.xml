@@ -2021,7 +2021,7 @@
     <string name="cast_initial_seek_failed">Playback started. Seeking failed. Use the progress slider to try again.</string>
     <string name="cast_initial_seek_timeout">Playback started. Seeking timed out. Use the progress slider to try again.</string>
     <string name="cast_err_invalid_name">Enter a node name between 1 and 64 characters.</string>
-    <string name="track_info">Track info</string>
+    <string name="track_info">Song details</string>
     <string name="track_info_catalog_number">Catalog number</string>
     <string name="track_info_clear_filter">Clear filter</string>
     <string name="track_info_empty">No other track information</string>
@@ -2037,8 +2037,6 @@
     <string name="daily_generating">Recommendations are being prepared. Pull down to check again in a moment.</string>
     <string name="album_description">Album description</string>
     <string name="album_description_edit">Edit album description</string>
-    <string name="album_more">Show more</string>
-    <string name="album_less">Show less</string>
     <string name="album_conflict">This description has changed. Compare the latest text with your draft before saving again.</string>
     <string name="album_latest">Latest description</string>
     <string name="album_before">Previous description</string>

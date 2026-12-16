@@ -72,7 +72,8 @@ class SongAlbumNavigationTest {
                 compose.waitUntil(15_000) { login.isCompleted && vm.state.value.account?.id == "album-user" && !vm.state.value.loading }
                 compose.runOnIdle { vm.openArtist(Artist("guest", "客席", 1, null)); vm.kind("tracks") }
                 compose.waitUntil(10_000) { vm.state.value.tracks.size == 1 && !vm.state.value.loading }
-                compose.onNodeWithContentDescription(uiString(R.string.track_actions_named, "第一首")).performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.song_info_named, "第一首")).performClick()
+                compose.onNodeWithTag("track-info-more").assertIsDisplayed().performClick()
                 compose.onNodeWithTag("song-action-离线保存").assertIsDisplayed()
                 val sheet = compose.onNodeWithTag("song-actions-sheet")
                 val tops = mutableListOf(sheet.fetchSemanticsNode().positionOnScreen.y)

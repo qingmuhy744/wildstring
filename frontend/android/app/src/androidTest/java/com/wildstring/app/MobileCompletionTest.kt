@@ -614,12 +614,13 @@ class MobileCompletionTest {
                 dismissKeyboard()
                 compose.onNode(isToggleable()).performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.pl_tools_only_loved)).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithText(uiString(R.string.pl_tools_only_loved)).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.pl_tools_only_loved)).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.pl_tools_save_playlist)).performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { click -> assertTrue(click()) }
                 compose.waitUntil(10_000) { fixture.mutations.any { it.first.endsWith("/playlists") && it.second.contains("\"kind\":\"smart\"") } }
                 compose.runOnIdle { vm.openAlbum(Album("completion-album", "手机测试专辑", listOf("测试艺人"), 3, null)) }
-                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(uiString(R.string.track_actions_named, "手机测试歌曲 0")).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithContentDescription(uiString(R.string.track_actions_named, "手机测试歌曲 0")).performClick(); compose.onNodeWithText(uiString(R.string.track_edit)).performScrollTo().performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(uiString(R.string.song_info_named, "手机测试歌曲 0")).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription(uiString(R.string.song_info_named, "手机测试歌曲 0")).performClick()
+                compose.onNodeWithTag("track-info-more").assertIsDisplayed().performClick(); compose.onNodeWithText(uiString(R.string.track_edit)).performScrollTo().performClick()
                 val titleField = hasText(uiString(R.string.lib_mgmt_field_title)) and hasSetTextAction()
                 compose.waitUntil(10_000) { compose.onAllNodes(titleField).fetchSemanticsNodes().isNotEmpty() }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(uiString(R.string.lib_mgmt_save_changes)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -642,8 +643,9 @@ class MobileCompletionTest {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
                 compose.runOnIdle { vm.openAlbum(Album("completion-album", "手机测试专辑", listOf("测试艺人"), 3, null)) }
-                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(uiString(R.string.track_actions_named, "手机测试歌曲 0")).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithContentDescription(uiString(R.string.track_actions_named, "手机测试歌曲 0")).performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(uiString(R.string.song_info_named, "手机测试歌曲 0")).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription(uiString(R.string.song_info_named, "手机测试歌曲 0")).performClick()
+                compose.onNodeWithTag("track-info-more").assertIsDisplayed().performClick()
                 compose.onNodeWithText(uiString(R.string.lyrics_edit_timing)).performScrollTo().performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.lib_mgmt_paste_lyrics_label)).fetchSemanticsNodes().isNotEmpty() }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(uiString(R.string.lib_mgmt_save_lyrics)) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -677,8 +679,9 @@ class MobileCompletionTest {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
                 compose.runOnIdle { vm.openAlbum(Album("completion-album", "手机测试专辑", listOf("测试艺人"), 3, null)) }
-                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(uiString(R.string.track_actions_named, "手机测试歌曲 0")).fetchSemanticsNodes().isNotEmpty() }
-                compose.onNodeWithContentDescription(uiString(R.string.track_actions_named, "手机测试歌曲 0")).performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(uiString(R.string.song_info_named, "手机测试歌曲 0")).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithContentDescription(uiString(R.string.song_info_named, "手机测试歌曲 0")).performClick()
+                compose.onNodeWithTag("track-info-more").assertIsDisplayed().performClick()
                 compose.onNodeWithText(uiString(R.string.track_edit)).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.lyrics_edit_timing)).performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.metadata_suggestions)).assertDoesNotExist()
