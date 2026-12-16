@@ -1,6 +1,3 @@
-html:has(.desktop-dialog[open]) {
-  overflow: hidden;
-}
 .desktop-dialog {
   width: min(700px, 94vw);
   padding: 0;
