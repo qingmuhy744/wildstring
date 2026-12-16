@@ -621,3 +621,26 @@ def test_p0_sse_isolation_empty_rejection_polished_reset_and_libopus_fallback(
             events._subscribers.get(u_ok, set()).discard(sub_ok)
             events._subscribers.get(u_no, set()).discard(sub_no)
             loop.close()
+
+
+def test_validate_protocol_segments_confidence_handling() -> None:
+    from wildstring.podcast_transcription import validate_protocol_segments
+
+    segments = validate_protocol_segments(
+        [
+            {"start": 0.0, "end": 1.0, "text": "rounded", "confidence": 0.91234},
+            {"start": 1.0, "end": 2.0, "text": "string-num", "confidence": "0.5"},
+            {"start": 2.0, "end": 3.0, "text": "bad-str", "confidence": "bad"},
+            {"start": 3.0, "end": 4.0, "text": "bad-dict", "confidence": {}},
+            {"start": 4.0, "end": 5.0, "text": "nan-val", "confidence": float("nan")},
+            {"start": 5.0, "end": 6.0, "text": "inf-val", "confidence": float("inf")},
+            {"start": 6.0, "end": 7.0, "text": "none-val", "confidence": None},
+        ]
+    )
+
+    by_text = {seg["text"]: seg for seg in segments}
+    assert by_text["rounded"]["confidence"] == 0.9123
+    assert by_text["string-num"]["confidence"] == 0.5
+    for key in ("bad-str", "bad-dict", "nan-val", "inf-val", "none-val"):
+        assert key in by_text
+        assert "confidence" not in by_text[key]
