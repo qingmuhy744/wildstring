@@ -69,9 +69,30 @@ button {
 button:where(:not(:disabled)):hover {
   background: var(--bg-hover);
 }
+button.danger:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+button.danger:not(:disabled):hover {
+  border-color: var(--danger);
+  background: var(--danger-container);
+  color: var(--on-danger-container);
+}
 button:disabled {
   opacity: 0.35;
   cursor: default;
+}
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+.settings-section-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
 }
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -2687,9 +2708,9 @@ textarea {
   border: 1px solid #574c41;
 }
 .smart .playlist-art {
-  background: linear-gradient(145deg, #4b414f, #27232e);
-  color: #d7b1c7;
-  border-color: #57475c;
+  background: linear-gradient(145deg, #5d4a35, #34291f);
+  color: #e8cfa6;
+  border-color: #6f583f;
 }
 .favorites-art {
   background: linear-gradient(140deg, #a56857, #5b382e);
@@ -2734,6 +2755,7 @@ textarea {
   font-weight: 500;
   color: #e9dcc1;
   line-height: 1.4;
+  font-variant-numeric: tabular-nums;
 }
 .listening-summary span {
   color: var(--muted);
@@ -2785,11 +2807,11 @@ textarea {
   overflow: auto;
   margin: 0;
   padding: 10px;
-  border: 1px solid #4d4741;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  color: #eee7d7;
-  background: #2b2723;
-  box-shadow: 0 12px 40px #0006;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--modal-shadow);
 }
 .track-popover:popover-open {
   display: flex;
@@ -2837,7 +2859,7 @@ textarea {
 .track-popover select {
   width: calc(100% - 32px);
   margin-left: 32px;
-  color: #eee7d7;
+  color: var(--text);
 }
 .playlist-move {
   display: flex;
@@ -3496,6 +3518,7 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 18px;
+  font-variant-numeric: tabular-nums;
 }
 .run-counters span {
   font-size: 12px;
@@ -3525,14 +3548,14 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  border-top: 1px solid #3e3730;
+  border-top: 1px solid var(--border);
   padding: 12px 0;
-  color: #dfa085;
+  color: var(--danger);
   font-size: 12px;
 }
 .run-errors code {
   overflow-wrap: anywhere;
-  color: #c1bdb0;
+  color: var(--muted);
 }
 .management-empty {
   text-align: center;
@@ -3541,7 +3564,7 @@ textarea {
   font-size: 13px;
 }
 .management-job {
-  border-top: 1px solid #3b342e;
+  border-top: 1px solid var(--border);
   padding: 20px 0;
 }
 .management-job summary {
@@ -3568,30 +3591,30 @@ textarea {
   font-size: 12px;
 }
 .job-status {
-  color: #c8d0ad;
+  color: var(--success);
   font-size: 12px;
   padding: 7px 10px;
   border-radius: 6px;
-  background: #3c3329;
+  background: color-mix(in srgb, var(--success) 15%, var(--surface));
   white-space: nowrap;
 }
 .job-status.failed,
 .job-status.completed_with_errors,
 .job-status.interrupted {
-  color: #e9b49d;
-  background: #49372b;
+  color: var(--on-danger-container);
+  background: var(--danger-container);
 }
 .job-status.queued,
 .job-status.running {
-  color: #efd19b;
-  background: #463e28;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 16%, var(--surface));
 }
 .management-job-body {
   padding: 12px 0 0;
 }
 .management-job-body > p[role='status'] {
   font-size: 13px;
-  color: #dab89d;
+  color: var(--muted);
 }
 .manage-search {
   display: flex;
@@ -3672,6 +3695,7 @@ textarea {
 .management-settings dd {
   margin: 0;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 .metadata-editor {
   max-width: 760px;
@@ -4446,14 +4470,20 @@ textarea {
 [data-theme='light'] textarea {
   color: inherit;
 }
-[data-theme='light'] :is(.sidebar, .login-card, .management-card, .track-popover) {
-  background: #eeeee5;
-  color: #2a2b25;
+[data-theme='light'] .sidebar {
+  background: var(--surface-subtle);
+  color: var(--text);
   border-color: var(--border);
 }
-[data-theme='light'] :is(.queue-panel:not(.embedded-queue), .smart-builder, .search) {
+[data-theme='light']
+  :is(.login-card, .management-card, .track-popover, .queue-panel:not(.embedded-queue)) {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+[data-theme='light'] :is(.smart-builder, .search) {
   background: #f0f0e8;
-  color: #2a2b25;
+  color: var(--text);
   border-color: var(--border);
 }
 [data-theme='light']
@@ -4474,7 +4504,7 @@ textarea {
 }
 [data-theme='light']
   button:where(
-    :not(:disabled, .primary, .play-button, .track-title, .track-artist-link, .nav-button)
+    :not(:disabled, .primary, .danger, .play-button, .track-title, .track-artist-link, .nav-button)
   ):hover {
   background: #e0e3d4;
 }
@@ -4553,10 +4583,6 @@ textarea {
 }
 [data-theme='light'] .ai-status {
   color: #4d672f;
-}
-[data-theme='light'] .job-status {
-  background: #dae7c8;
-  color: #40592d;
 }
 [data-theme='light'] .fullscreen-player button {
   border-color: #ffffff28;
@@ -4680,13 +4706,15 @@ textarea {
   white-space: nowrap;
 }
 .playback-rate-control select {
-  padding: 0.4rem;
+  padding: 0.35rem 1.75rem 0.35rem 0.5rem;
+  background-position: right 6px center;
   width: auto;
   min-width: 0;
   font-size: 0.75rem;
 }
 .quality-control select {
-  padding: 0.4rem;
+  padding: 0.35rem 1.75rem 0.35rem 0.5rem;
+  background-position: right 6px center;
   width: auto;
   min-width: 0;
   font-size: 0.75rem;
@@ -5246,6 +5274,9 @@ textarea {
   align-items: center;
   margin-block: 12px;
 }
+.lyric-scan-counts {
+  font-variant-numeric: tabular-nums;
+}
 .lyric-scan-counts span {
   padding: 5px 10px;
   border-radius: 20px;
@@ -5366,10 +5397,11 @@ textarea {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 12px;
-  background: var(--surface-subtle, rgba(255, 255, 255, 0.04));
+  background: var(--surface-subtle);
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
 .meta-item {
   display: flex;
@@ -5963,6 +5995,7 @@ dialog.scroll-dialog[open] {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .album-tracks-table th,
