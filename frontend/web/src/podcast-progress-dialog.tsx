@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import { time } from './api';
 import type { Player } from './player';
 export interface PodcastProgressPrompt {
@@ -28,11 +29,7 @@ export function PodcastProgressDialog({ player }: { player: Player }) {
 function ProgressPrompt({ player, prompt }: { player: Player; prompt: PodcastProgressPrompt }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   return (
     <dialog
       ref={dialog}

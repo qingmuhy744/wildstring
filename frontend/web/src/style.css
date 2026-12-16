@@ -35,6 +35,8 @@
   --danger: #f2a392;
   --danger-container: #3f241e;
   --on-danger-container: #f2a392;
+  --modal-backdrop: rgb(13 12 11 / 60%);
+  --modal-shadow: 0 18px 44px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 28%);
   /* Shared semantic aliases for settings, workspaces and podcast panels. */
   --text-color: var(--text);
   --fg: var(--text);
@@ -96,6 +98,13 @@ input[type='range'] {
 }
 input[type='range']:disabled {
   cursor: default;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+}
+dialog[tabindex='-1']:focus {
+  outline: none;
 }
 a {
   color: inherit;
@@ -2584,13 +2593,13 @@ select {
   font-size: 13px;
   line-height: 1.4;
   min-height: 38px;
-  padding: 8px 32px 8px 12px;
+  padding: 8px 36px 8px 12px;
   appearance: none;
   -webkit-appearance: none;
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239e9d8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-image: var(--select-chevron);
   background-repeat: no-repeat;
-  background-position: right 10px center;
+  background-position: right 12px center;
   background-size: 14px 14px;
   vertical-align: middle;
 }
@@ -2938,15 +2947,15 @@ textarea {
   width: min(760px, calc(100vw - 32px));
   max-height: calc(100dvh - 40px);
   padding: 30px;
-  border: 1px solid #554e48;
-  border-radius: 14px;
-  color: #eee7d7;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  color: var(--text);
   background: var(--surface);
-  box-shadow: 0 30px 100px #0008;
+  box-shadow: var(--modal-shadow);
 }
 .playlist-editor::backdrop {
-  background: #0d0c0bbf;
-  backdrop-filter: blur(6px);
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 .playlist-editor form > label,
 .playlist-editor .scroll-dialog-body > label {
@@ -2960,7 +2969,7 @@ textarea {
 .playlist-editor input,
 .playlist-editor select,
 .playlist-editor textarea {
-  color: #eee7d7;
+  color: var(--text);
 }
 .editor-heading {
   display: flex;
@@ -4422,6 +4431,8 @@ textarea {
   --danger: #a64027;
   --danger-container: #f5d8ce;
   --on-danger-container: #7a2815;
+  --modal-backdrop: rgb(24 22 20 / 34%);
+  --modal-shadow: 0 12px 32px rgb(24 22 20 / 14%), 0 2px 6px rgb(24 22 20 / 8%);
 }
 [data-theme='light'] button {
   border-color: #c9cbbd;
@@ -4435,14 +4446,7 @@ textarea {
 [data-theme='light'] textarea {
   color: inherit;
 }
-[data-theme='light']
-  :is(
-    .sidebar,
-    .login-card,
-    .management-card,
-    .playlist-editor:not(.metadata-editor),
-    .track-popover
-  ) {
+[data-theme='light'] :is(.sidebar, .login-card, .management-card, .track-popover) {
   background: #eeeee5;
   color: #2a2b25;
   border-color: var(--border);
@@ -4976,8 +4980,8 @@ textarea {
   color: var(--text);
 }
 .metadata-refresh-dialog::backdrop {
-  background: #0009;
-  backdrop-filter: blur(8px);
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 .metadata-refresh-dialog header,
 .metadata-refresh-dialog footer {
@@ -5049,8 +5053,8 @@ textarea {
   font-size: 12px;
 }
 :root[data-theme='light'] .metadata-refresh-dialog {
-  background: #f7f7f2;
-  color: #25271f;
+  background: var(--surface);
+  color: var(--text);
 }
 :root[data-theme='light'] .metadata-refresh-dialog select {
   background-color: var(--surface-input);
@@ -6303,8 +6307,8 @@ dialog.scroll-dialog[open] {
   color: var(--text);
 }
 .podcast-progress-dialog::backdrop {
-  background: #0008;
-  backdrop-filter: blur(6px);
+  background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 .podcast-progress-dialog header,
 .podcast-progress-dialog footer {

@@ -176,7 +176,7 @@
   background-color: var(--surface-input);
   border: 1px solid var(--border);
   border-radius: 7px;
-  padding: 8px 32px 8px 12px;
+  padding: 8px 36px 8px 12px;
   font: inherit;
   max-width: 100%;
 }

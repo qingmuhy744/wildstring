@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Playlist, type SmartDefinition } from './api';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import { useTranslation } from 'react-i18next';
 
 type Row = { field: string; operator: string; value: string; end: string };
@@ -113,9 +114,7 @@ export function PlaylistEditor({
   );
   const [saving, setSaving] = useState(false),
     [error, setError] = useState('');
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   function definition(): SmartDefinition {
     if (advanced) return JSON.parse(json);
     return {
@@ -197,6 +196,7 @@ export function PlaylistEditor({
             {t('playlistEditor.nameLabel')}
             <input
               autoFocus
+              data-initial-focus
               required
               maxLength={100}
               aria-label={t('playlistEditor.nameAria')}

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, artist, type Track } from './api';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import { TrackSourceRebind } from './music-rebind';
 
 interface TrackFileInfo {
@@ -74,12 +75,9 @@ export function TrackFileInfoDialog({
   }
 
   useEffect(() => {
-    const node = dialogRef.current;
-    node?.showModal();
+    const closeDialog = openModalDialog(dialogRef.current);
     void load();
-    return () => {
-      node?.close();
-    };
+    return closeDialog;
   }, [track.id]);
 
   async function copyText(text: string, key: string) {

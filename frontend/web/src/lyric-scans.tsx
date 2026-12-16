@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { openModalDialog } from './modal-dialog';
 import { OnlineLyrics } from './source-plugins';
 
 const levelKeys = [
@@ -716,14 +717,7 @@ export function LyricScanDialog({
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.showModal();
-    return () => {
-      dialog.current?.close();
-      previous?.focus();
-    };
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   return (
     <dialog
       ref={dialog}

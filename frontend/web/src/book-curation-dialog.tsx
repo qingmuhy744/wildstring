@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AgentConnection, AgentDraft, BookCurationRun } from './agent-api';
 import { api, ApiError, eventId } from './api';
+import { openModalDialog } from './modal-dialog';
 import { BookCurationDraftPreview } from './book-curation-draft';
 import { connectionLabel, useModelConnections } from './model-connection';
 import { notifyInboxChanged } from './notifications';
@@ -73,8 +74,11 @@ function BookCurationDialog({
   const draft = run?.draft;
 
   useEffect(() => {
-    dialog.current?.showModal();
-    return () => request.current?.abort();
+    const closeDialog = openModalDialog(dialog.current, { restoreFocus: false });
+    return () => {
+      request.current?.abort();
+      closeDialog();
+    };
   }, []);
   useEffect(() => {
     if (draft) previewHeading.current?.focus();

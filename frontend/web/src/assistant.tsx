@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
 import { api } from './api';
+import { openModalDialog } from './modal-dialog';
 import type { AssistantContext, OpenDrafts, AgentPage, AgentRun, Conversation } from './agent-api';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
 import { RowMenu } from './row-menu';
@@ -801,11 +802,7 @@ function ConversationActionDialog({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const rename = action.kind === 'rename';
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   return (
     <dialog
       ref={dialog}
@@ -834,6 +831,7 @@ function ConversationActionDialog({
             {t('assistant.dialogName')}
             <input
               autoFocus
+              data-initial-focus
               required
               maxLength={200}
               value={title}

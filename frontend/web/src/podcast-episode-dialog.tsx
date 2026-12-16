@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 import { Icon } from './icons';
 import { renderPodcastDescription } from './podcast-description';
 import type { EpisodeFavorites } from './podcast-favorites';
@@ -30,15 +31,7 @@ export function PodcastEpisodeDialog({
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const node = dialog.current;
-    node?.showModal();
-    return () => {
-      node?.close();
-      previous?.focus({ preventScroll: true });
-    };
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   const extension = new URL(episode.audio_url).pathname.match(
     /\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i,
   )?.[1];

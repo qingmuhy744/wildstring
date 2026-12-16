@@ -18,6 +18,7 @@ import type { CastController } from './cast';
 import { CastOutputControl } from './cast-output';
 import { Icon } from './icons';
 import { Cover, coverUrl } from './cover';
+import { openModalDialog } from './modal-dialog';
 import { playbackPosition, usePlaybackPosition, type PlaybackPosition } from './playback-state';
 import { PlaybackVisual, usePlaybackStyle } from './playback-style';
 import { FavoriteButton, type Favorites } from './favorites';
@@ -151,13 +152,7 @@ export function NowPlaying({
   useEffect(() => () => clearTimeout(holdTimer.current), []);
   useEffect(() => {
     if (!artwork) return;
-    const preview = artworkDialog.current;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    preview?.showModal();
-    return () => {
-      preview?.close();
-      previous?.focus({ preventScroll: true });
-    };
+    return openModalDialog(artworkDialog.current);
   }, [artwork]);
   useEffect(() => {
     const query = matchMedia('(orientation: landscape) and (max-height: 540px)');
@@ -612,7 +607,6 @@ export function NowPlaying({
             </a>
           )}
           <button
-            autoFocus
             className="artwork-preview-close"
             aria-label={t('nowPlaying.closeArtwork')}
             onClick={() => setArtwork(false)}

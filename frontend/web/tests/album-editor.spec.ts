@@ -57,6 +57,8 @@ test('专辑编辑滚到末尾仍能保存和关闭，未保存时询问', async
   // 专辑编辑弹窗应弹出
   const dialog = page.getByRole('dialog', { name: '编辑专辑', exact: true });
   await expect(dialog).toBeVisible();
+  await expect(dialog).toBeFocused();
+  await expect(dialog.locator('.dialog-close')).not.toBeFocused();
   await expect(dialog).toContainText('专辑名称 (ALBUM)');
   await expect(dialog).toContainText('专辑艺人 (ALBUMARTIST)');
   await expect(dialog).toContainText('发行日期 (DATE)');
@@ -90,6 +92,8 @@ test('歌曲编辑的关闭和预览操作保持可达，歌词草稿也会受�
   await page.getByRole('button', { name: '歌曲操作 晴天测试曲', exact: true }).click();
   await page.getByRole('button', { name: '编辑歌曲信息', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '编辑歌曲信息', exact: true });
+  await expect(dialog).toBeFocused();
+  await expect(dialog.locator('.dialog-close')).not.toBeFocused();
   const preview = dialog.getByRole('button', { name: '预览修改', exact: true });
   await expect(preview).toBeEnabled();
   await checkFixedActions(dialog, preview);

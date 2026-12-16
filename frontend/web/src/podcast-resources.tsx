@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 
 type Resource = {
   id: string;
@@ -47,15 +48,7 @@ export function PodcastCleanupCandidatesDialog({
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const node = dialog.current;
-    node?.showModal();
-    return () => {
-      node?.close();
-      previous?.focus({ preventScroll: true });
-    };
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
 
   const candidates = preview.candidates ?? [];
 

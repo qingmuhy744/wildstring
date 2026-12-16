@@ -14,7 +14,7 @@
   flex-direction: column;
 }
 .import-folder-dialog::backdrop {
-  background: #0009;
+  background: var(--modal-backdrop);
   backdrop-filter: blur(4px);
 }
 .import-folder-heading {

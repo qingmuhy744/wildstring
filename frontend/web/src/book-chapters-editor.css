@@ -16,7 +16,7 @@
 }
 
 .book-chapter-dialog::backdrop {
-  background: rgb(0 0 0 / 45%);
+  background: var(--modal-backdrop);
 }
 
 .book-chapter-dialog-header,

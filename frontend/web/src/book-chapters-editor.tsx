@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
+import { openModalDialog } from './modal-dialog';
 import type { AudioChapter, AudioManifest } from './book-reader';
 import './book-chapters-editor.css';
 
@@ -36,9 +37,7 @@ export function BookChaptersEditor({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const prefix = `/books/${bookId}/audiobook`;
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
 
   const query = search.trim().toLocaleLowerCase();
   const chapters = manifest.chapters.map((chapter) => ({

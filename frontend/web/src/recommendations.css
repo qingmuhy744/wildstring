@@ -699,7 +699,7 @@
   color: var(--workspace-text);
 }
 .recommendation-dialog::backdrop {
-  background: #0006;
+  background: var(--modal-backdrop);
 }
 .recommendation-dialog form {
   display: grid;

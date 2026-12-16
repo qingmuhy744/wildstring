@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { OpenDrafts, AgentConnection, BookCurationJob } from './agent-api';
 import { api, errorCodeMessage } from './api';
+import { openModalDialog } from './modal-dialog';
 import { connectionLabel } from './model-connection';
 import { notifyInboxChanged } from './notifications';
 import { errorText } from './workspace-ui';
@@ -228,9 +229,7 @@ export function BookCurationBatchDialog({
     mixed || !libraryId || books.length > 50 || !connectionId || parsedMaxCalls === null;
   const completed = batch.job?.status === 'completed';
 
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
 
   function submit(event: FormEvent) {
     event.preventDefault();

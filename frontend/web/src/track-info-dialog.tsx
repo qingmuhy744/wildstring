@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Track } from './api';
 import { Cover } from './cover';
 import { DialogCloseButton } from './dialog-close';
+import { openModalDialog } from './modal-dialog';
 
 export type TrackFilter = 'tag' | 'genre' | 'label';
 
@@ -33,11 +34,7 @@ export function TrackInfoDialog({
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
+  useEffect(() => openModalDialog(dialog.current), []);
   const dates = [
     ['metadataEditor.fieldReleaseDate', track.release_date],
     ['metadataEditor.fieldOriginalDate', track.original_date],
