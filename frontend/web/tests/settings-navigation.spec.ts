@@ -21,6 +21,7 @@ test('设置目录标题对齐，侧栏随设置分类和返回同步当前页',
     await section(page, center);
     await expect(current).toHaveAccessibleName(center);
     const directory = page.locator('.settings-directory');
+    await expect(directory).toBeVisible();
     for (const width of [1360, 935]) {
       await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });
       const titles = await directory
