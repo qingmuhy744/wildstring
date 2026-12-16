@@ -40,7 +40,7 @@ class ContinuousCatalogTest {
     private val failAlbum = AtomicBoolean(false)
     private val multiDisc = AtomicBoolean(false)
 
-    private fun fixture(server: MockWebServer, selectionAdds: MutableList<String>? = null, albumTitle: String = "V") {
+    private fun fixture(server: MockWebServer, selectionAdds: MutableList<String>? = null, albumTitle: String = "V", role: String = "owner") {
         val login = AtomicBoolean(false)
         val audio = InstrumentationRegistry.getInstrumentation().context.assets.open("playback.mp3").use { it.readBytes() }
         server.dispatcher = object : Dispatcher() {
@@ -60,7 +60,7 @@ class ContinuousCatalogTest {
                         selectionAdds.addAll(gson.fromJson(request.body.readUtf8(), AddTracks::class.java).trackIds)
                         json(emptyMap<String, String>())
                     }
-                    path == "/api/v1/auth/status" -> json(mapOf("configured" to true, "authenticated" to login.get(), "user" to if (login.get()) Account("browse-user", "listener", "owner") else null))
+                    path == "/api/v1/auth/status" -> json(mapOf("configured" to true, "authenticated" to login.get(), "user" to if (login.get()) Account("browse-user", "listener", role) else null))
                     path == "/api/v1/auth/login" -> { login.set(true); json(emptyMap<String, String>()).setHeader("Set-Cookie", "wildstring_session=browse-test; Path=/; HttpOnly") }
                     path == "/api/v1/browse-index" -> {
                         val keys = listOf("0–9") + ('A'..'Z').map { it.toString() } + "#"
@@ -358,8 +358,8 @@ class ContinuousCatalogTest {
                 compose.onNodeWithTag("catalog-item-149").assertIsDisplayed()
                 compose.onNodeWithTag("alphabet-M").assertIsSelected()
                 compose.onNodeWithTag("alphabet-Z").performClick()
-                compose.onNodeWithContentDescription(uiString(R.string.track_actions_named, "Z 旋律 160")).performClick()
-                compose.onNodeWithText(uiString(R.string.open_album)).performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.song_info_named, "Z 旋律 160")).performClick()
+                compose.onNodeWithTag("header-album").performScrollTo().performClick()
                 compose.waitUntil(10_000) { vm.state.value.collectionId == "album-v" && !vm.state.value.loading }
                 compose.onNodeWithTag("alphabet-rail").assertDoesNotExist()
                 compose.onNodeWithContentDescription(uiString(R.string.back_previous)).performClick()
@@ -457,10 +457,10 @@ class ContinuousCatalogTest {
         }
     }
 
-    @Test fun longAlbumTitleCanExpandNextToTheCover() {
+    @Test fun albumTitleOpensFullDetailsWithoutMovingTracks() {
         val title = "1989 (Big City Radio Release Special – Studio Sessions, Commentary and Bonus Tracks)"
         MockWebServer().use { server ->
-            fixture(server, albumTitle = title)
+            fixture(server, albumTitle = title, role = "listener")
             val vm = connect(server)
             try {
                 compose.runOnIdle { vm.openAlbum(Album("album-v", title, listOf("演唱者"), 12, null)) }
@@ -472,16 +472,36 @@ class ContinuousCatalogTest {
                 val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
                 heading.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 assertEquals(2, layouts.single().layoutInput.maxLines)
-                if (!layouts.single().hasVisualOverflow) {
-                    heading.assertHasNoClickAction()
-                    return@use
-                }
-                heading.performClick()
-                assertTrue(heading.fetchSemanticsNode().boundsInRoot.height > collapsed)
+                val firstTrack = compose.onNodeWithTag("track-title-0", useUnmergedTree = true)
+                val before = firstTrack.fetchSemanticsNode().boundsInRoot
+                val tracks = mutableListOf(before.top)
+                val play = compose.onNodeWithTag("catalog-play-all")
+                val buttons = mutableListOf(play.fetchSemanticsNode().boundsInRoot.top)
+                compose.mainClock.autoAdvance = false
+                try {
+                    heading.performClick()
+                    repeat(35) {
+                        compose.mainClock.advanceTimeByFrame()
+                        tracks += firstTrack.fetchSemanticsNode().boundsInRoot.top
+                        buttons += play.fetchSemanticsNode().boundsInRoot.top
+                    }
+                } finally { compose.mainClock.autoAdvance = true }
+                val drift = MotionAssertions.staysPut("first track", tracks, 1f) +
+                    MotionAssertions.staysPut("play all", buttons, 1f)
+                assertTrue("$drift", drift.isEmpty())
+                compose.onNodeWithTag("album-full-title").assertTextEquals(title)
+                compose.onNodeWithTag("album-edit").assertDoesNotExist()
                 compose.runOnIdle { vm.settings.appearance("dark") }
-                capture("long-album-expanded-dark.png")
-                heading.performClick()
+                capture("long-album-detail-dark.png")
+                compose.onNodeWithContentDescription(uiString(R.string.info_copy_album)).performClick()
+                val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+                assertEquals(title, compose.runOnIdle { clipboard.primaryClip?.getItemAt(0)?.text?.toString() })
+                compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
                 assertEquals(collapsed, heading.fetchSemanticsNode().boundsInRoot.height, 1f)
+                assertEquals(before, firstTrack.fetchSemanticsNode().boundsInRoot)
+                compose.onNodeWithTag("album-info").performClick()
+                compose.onNodeWithTag("album-select").performScrollTo().performClick()
+                compose.onNodeWithTag("catalog-exit-selection").assertIsDisplayed().performClick()
             } finally { compose.runOnIdle { vm.settings.appearance("light"); vm.repository.session.invalidate() } }
         }
     }
@@ -498,7 +518,9 @@ class ContinuousCatalogTest {
                 compose.onNodeWithText("0 次 · 0 分钟").assertDoesNotExist()
                 val mini = compose.onNodeWithTag("mini-player").fetchSemanticsNode().boundsInRoot
                 val listTop = compose.onNodeWithTag("catalog-list").fetchSemanticsNode().boundsInRoot.top
-                val rowHeight = 64 * compose.activity.resources.displayMetrics.density
+                compose.onNodeWithTag("track-subtitle-0", useUnmergedTree = true).assertDoesNotExist()
+                val rowHeight = compose.onNodeWithTag("catalog-item-0").fetchSemanticsNode().boundsInRoot.height
+                assertTrue(rowHeight >= 48 * compose.activity.resources.displayMetrics.density)
                 val fullyVisible = compose.onAllNodes(hasTestTagPrefix("catalog-item-")).fetchSemanticsNodes().count {
                     it.boundsInRoot.top >= listTop && it.boundsInRoot.bottom <= mini.top && it.boundsInRoot.height >= rowHeight - 1
                 }
@@ -512,15 +534,24 @@ class ContinuousCatalogTest {
                 val expected = (available / rowHeight).toInt().coerceAtMost(6)
                 assertTrue("Expected $expected full rows; actual=$fullyVisible", fullyVisible >= expected)
                 capture("compact-album-light.png")
-                compose.onNodeWithTag("catalog-ask-assistant").assertIsDisplayed()
+                compose.onNodeWithTag("catalog-more").assertDoesNotExist()
+                compose.onNodeWithTag("album-download").assertIsDisplayed()
                 compose.onNodeWithTag("catalog-global-more").assertDoesNotExist()
-                compose.onNodeWithTag("catalog-more").performClick()
+                compose.onNodeWithTag("album-info").performClick()
+                compose.onNodeWithTag("catalog-ask-assistant").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithText(uiString(R.string.album_refresh)).assertDoesNotExist()
                 compose.onNodeWithText(uiString(R.string.lyrics_scan)).assertDoesNotExist()
-                compose.onNodeWithText("刷新曲库").assertDoesNotExist()
                 InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-                compose.onNodeWithText(uiString(R.string.album_refresh)).assertDoesNotExist()
+                compose.onNodeWithTag("album-info-sheet").assertDoesNotExist()
                 assertEquals("album-v", vm.state.value.collectionId)
+                val depth = vm.state.value.navigationDepth
+                compose.onNodeWithTag("track-action-0").performClick()
+                compose.onNodeWithTag("header-album").performScrollTo().performClick()
+                compose.onNodeWithTag("album-full-title").assertTextEquals("V")
+                compose.onNodeWithContentDescription(uiString(R.string.back)).performClick()
+                compose.onNodeWithTag("music-sheet-title").assertTextEquals(albumSongs.first().title)
+                compose.onNodeWithContentDescription(uiString(R.string.close)).performClick()
+                assertEquals(depth, vm.state.value.navigationDepth)
                 val beforeRefresh = requests.count { it.startsWith("/api/v1/albums/album-v/tracks?") }
                 compose.onNodeWithTag("catalog-list").performTouchInput { swipeDown(startY = 40f, endY = 650f, durationMillis = 600) }
                 compose.waitUntil(10_000) { requests.count { it.startsWith("/api/v1/albums/album-v/tracks?") } > beforeRefresh && !vm.state.value.loading }
@@ -776,6 +807,7 @@ class ContinuousCatalogTest {
 
                 compose.runOnIdle { vm.settings.appearance("dark") }
                 compose.onNodeWithTag("track-action-160").performClick()
+                compose.onNodeWithTag("track-info-more").assertIsDisplayed().performClick()
                 compose.onNodeWithText(uiString(R.string.track_select_multiple)).performScrollTo().performClick()
                 later.assertIsOn()
                 capture("inline-selection-dark.png")

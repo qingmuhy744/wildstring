@@ -157,6 +157,8 @@ class CatalogBrowseLayoutTest {
                     assertTrue(action.right <= compose.onNodeWithTag("alphabet-rail").fetchSemanticsNode().boundsInRoot.left + 1f)
                     capture("catalog-$profile-tracks-$mode")
                     compose.onNodeWithTag("track-action-0").performClick()
+                    compose.onNodeWithTag("track-info-sheet").assertIsDisplayed()
+                    compose.onNodeWithTag("track-info-more").assertIsDisplayed().performClick()
                     compose.onNodeWithTag("song-actions-sheet").assertIsDisplayed()
                     compose.onNodeWithText(uiString(R.string.queue_add)).performScrollTo().performClick()
                     compose.waitUntil(15_000) { vm.state.value.queue.any { it.trackId == "track-0" } }

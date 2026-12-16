@@ -2029,7 +2029,7 @@
     <string name="cast_initial_seek_failed">已开始播放，定位失败。可拖动进度条重试。</string>
     <string name="cast_initial_seek_timeout">已开始播放，定位超时。可拖动进度条重试。</string>
     <string name="cast_err_invalid_name">请输入 1 到 64 个字符的节点名称。</string>
-    <string name="track_info">曲目资料</string>
+    <string name="track_info">歌曲详情</string>
     <string name="track_info_catalog_number">目录编号</string>
     <string name="track_info_clear_filter">清除筛选</string>
     <string name="track_info_empty">暂无更多曲目资料</string>
@@ -2045,8 +2045,6 @@
     <string name="daily_generating">推荐正在生成，稍后下拉即可查看。</string>
     <string name="album_description">专辑简介</string>
     <string name="album_description_edit">编辑专辑简介</string>
-    <string name="album_more">展开</string>
-    <string name="album_less">收起</string>
     <string name="album_conflict">专辑简介已更新，请对照最新内容确认草稿后再保存。</string>
     <string name="album_latest">最新简介</string>
     <string name="album_before">原简介</string>
