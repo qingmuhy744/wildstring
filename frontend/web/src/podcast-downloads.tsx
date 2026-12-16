@@ -119,7 +119,10 @@ export function PodcastDownloadManager() {
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <section className="podcast-download-content" aria-label={t('podcastDownloads.title')}>
+    <section
+      className="management-card podcast-download-content"
+      aria-label={t('podcastDownloads.title')}
+    >
       <h2>{t('podcastDownloads.title')}</h2>
       <p className="muted">{t('podcastDownloads.description')}</p>
       {notice && <p role="status">{notice}</p>}

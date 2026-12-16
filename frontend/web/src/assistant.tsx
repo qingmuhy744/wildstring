@@ -847,7 +847,10 @@ function ConversationActionDialog({
           <button type="button" disabled={busy} onClick={onClose}>
             {t('assistant.cancel')}
           </button>
-          <button className="primary" disabled={busy || (rename && !title.trim())}>
+          <button
+            className={rename ? 'primary' : 'danger'}
+            disabled={busy || (rename && !title.trim())}
+          >
             {busy
               ? t('assistant.processing')
               : rename

@@ -225,12 +225,14 @@
   background: var(--workspace-bg);
   color: var(--workspace-text);
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 16px;
+  box-shadow: var(--modal-shadow);
   padding: 20px;
   overflow: auto;
 }
 .metadata-review-dialog::backdrop {
   background: var(--modal-backdrop);
+  backdrop-filter: blur(4px);
 }
 @media (max-width: 760px) {
   .review-layout {

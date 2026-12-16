@@ -390,7 +390,7 @@
   border-radius: 14px;
   background: var(--surface);
   color: var(--text);
-  box-shadow: 0 12px 40px #0005;
+  box-shadow: var(--modal-shadow);
 }
 .playlist-context > strong {
   display: block;

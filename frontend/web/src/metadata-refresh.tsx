@@ -175,7 +175,7 @@ export function MetadataRefreshDialog({
       <div className="scroll-dialog-body">
         <p>{target.label}</p>
         {!done ? (
-          <fieldset disabled={busy}>
+          <fieldset className="settings-section-card" disabled={busy}>
             <label>
               {t('metadataRefresh.updateMode')}
               <select value={mode} onChange={(e) => setMode(e.target.value)}>

@@ -110,7 +110,11 @@ export function RecommendationPlaylistDialog({
         )}
         {error && <p role="alert">{error}</p>}
         <div className="toolbar-actions">
-          <button type="submit" disabled={busy || (target === 'new' && !name.trim())}>
+          <button
+            type="submit"
+            className="primary"
+            disabled={busy || (target === 'new' && !name.trim())}
+          >
             {busy ? t('discover.dialog.playlist.saving') : t('discover.dialog.playlist.save')}
           </button>
         </div>

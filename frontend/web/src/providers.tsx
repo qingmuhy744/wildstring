@@ -82,139 +82,149 @@ export function ProviderSettings() {
       <h2>{t('providersPage.title')}</h2>
       <p className="muted">{t('providersPage.description')}</p>
       {config && (
-        <fieldset disabled={busy}>
-          {(
-            [
-              ['enabled', t('providersPage.enableOnlineMetadata')],
-              ['auto_new', t('providersPage.autoQueryNew')],
-              ['musicbrainz', t('providersPage.musicbrainz')],
-              ['lastfm', t('providersPage.lastfmData')],
-              ['caa', t('providersPage.caaWhenMissingCover')],
-            ] as const
-          ).map(([field, label]) => (
-            <label className="check-label" key={field}>
+        <fieldset className="providers-fieldset" disabled={busy}>
+          <div className="settings-section-card">
+            {(
+              [
+                ['enabled', t('providersPage.enableOnlineMetadata')],
+                ['auto_new', t('providersPage.autoQueryNew')],
+                ['musicbrainz', t('providersPage.musicbrainz')],
+                ['lastfm', t('providersPage.lastfmData')],
+                ['caa', t('providersPage.caaWhenMissingCover')],
+              ] as const
+            ).map(([field, label]) => (
+              <label className="check-label" key={field}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(config[field])}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      [field]: e.target.checked,
+                      ...(field === 'musicbrainz' && !e.target.checked ? { acoustid: false } : {}),
+                    })
+                  }
+                />
+                {label}
+              </label>
+            ))}
+            <label className="check-label">
               <input
                 type="checkbox"
-                checked={Boolean(config[field])}
+                checked={config.acoustid}
+                disabled={!config.fingerprint_available}
                 onChange={(e) =>
                   setConfig({
                     ...config,
-                    [field]: e.target.checked,
-                    ...(field === 'musicbrainz' && !e.target.checked ? { acoustid: false } : {}),
+                    acoustid: e.target.checked,
+                    ...(e.target.checked ? { musicbrainz: true } : {}),
                   })
                 }
               />
-              {label}
+              {t('providersPage.acoustidRecognition')}
             </label>
-          ))}
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={config.acoustid}
-              disabled={!config.fingerprint_available}
-              onChange={(e) =>
-                setConfig({
-                  ...config,
-                  acoustid: e.target.checked,
-                  ...(e.target.checked ? { musicbrainz: true } : {}),
-                })
-              }
+            <p className="muted">{t('providersPage.acoustidDescription')}</p>
+            {!config.fingerprint_available && (
+              <p role="status">{t('providersPage.missingChromaprint')}</p>
+            )}
+            <label>
+              <HelpLabel hint="acoustid">{t('providersPage.acoustidKeyLabel')}</HelpLabel>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={acoustidKey}
+                onChange={(e) => setAcoustidKey(e.target.value)}
+                placeholder={
+                  config.acoustid_configured
+                    ? t('providersPage.configuredPlaceholder')
+                    : t('providersPage.acoustidPlaceholder')
+                }
+              />
+            </label>
+            <p className="muted">{t('providersPage.acoustidKeyHint')}</p>
+          </div>
+          <div className="settings-section-card">
+            <ProviderPriority
+              value={config.priority}
+              onChange={(priority) => setConfig({ ...config, priority })}
             />
-            {t('providersPage.acoustidRecognition')}
-          </label>
-          <p className="muted">{t('providersPage.acoustidDescription')}</p>
-          {!config.fingerprint_available && (
-            <p role="status">{t('providersPage.missingChromaprint')}</p>
-          )}
-          <label>
-            <HelpLabel hint="acoustid">{t('providersPage.acoustidKeyLabel')}</HelpLabel>
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={acoustidKey}
-              onChange={(e) => setAcoustidKey(e.target.value)}
-              placeholder={
-                config.acoustid_configured
-                  ? t('providersPage.configuredPlaceholder')
-                  : t('providersPage.acoustidPlaceholder')
-              }
-            />
-          </label>
-          <p className="muted">{t('providersPage.acoustidKeyHint')}</p>
-          <ProviderPriority
-            value={config.priority}
-            onChange={(priority) => setConfig({ ...config, priority })}
-          />
-          <p className="muted">{t('providersPage.priorityHint')}</p>
-          <label>
-            <HelpLabel hint="proxy">{t('providersPage.proxyLabel')}</HelpLabel>
-            <select
-              aria-label={t('providersPage.proxyAria')}
-              value={config.proxy_mode}
-              onChange={(e) =>
-                setConfig({ ...config, proxy_mode: e.target.value as Config['proxy_mode'] })
-              }
-            >
-              <option value="environment">{t('providersPage.proxyEnv')}</option>
-              <option value="custom">{t('providersPage.proxyCustom')}</option>
-              <option value="direct">{t('providersPage.proxyDirect')}</option>
-            </select>
-          </label>
-          <p className="muted">
-            {config.environment_proxy_configured
-              ? t('providersPage.proxyEnvConfigured')
-              : t('providersPage.proxyEnvNotConfigured')}
-          </p>
-          <label>
-            <HelpLabel hint="proxy">{t('providersPage.proxyUrlLabel')}</HelpLabel>
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={proxy}
-              onChange={(e) => setProxy(e.target.value)}
-              placeholder={
-                config.proxy_configured
-                  ? t('providersPage.configuredPlaceholder')
-                  : 'http://127.0.0.1:7890'
-              }
-            />
-          </label>
-          <p className="muted">{t('providersPage.proxyHint')}</p>
-          <ProviderNetworkTest mode={config.proxy_mode} proxy={proxy} disabled={busy} />
-          <label>
-            <HelpLabel hint="publicUrl">{t('providersPage.publicUrlLabel')}</HelpLabel>
-            <input
-              type="url"
-              placeholder="https://music.example.com"
-              value={config.public_url}
-              onChange={(e) => setConfig({ ...config, public_url: e.target.value })}
-            />
-          </label>
-          <p className="muted">{t('providersPage.publicUrlHint')}</p>
-          <label>
-            <HelpLabel hint="savedSecret">{t('providersPage.lastfmKeyLabel')}</HelpLabel>
-            <input
-              autoComplete="off"
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              placeholder={
-                config.lastfm_configured
-                  ? t('providersPage.configuredPlaceholder')
-                  : t('providersPage.lastfmKeyPlaceholder')
-              }
-            />
-          </label>
-          <label>
-            <HelpLabel hint="savedSecret">{t('providersPage.lastfmSecretLabel')}</HelpLabel>
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-              placeholder={t('providersPage.leaveEmptyPlaceholder')}
-            />
-          </label>
-          <button onClick={() => void save()}>{t('providersPage.saveSettings')}</button>
+            <p className="muted">{t('providersPage.priorityHint')}</p>
+            <label>
+              <HelpLabel hint="proxy">{t('providersPage.proxyLabel')}</HelpLabel>
+              <select
+                aria-label={t('providersPage.proxyAria')}
+                value={config.proxy_mode}
+                onChange={(e) =>
+                  setConfig({ ...config, proxy_mode: e.target.value as Config['proxy_mode'] })
+                }
+              >
+                <option value="environment">{t('providersPage.proxyEnv')}</option>
+                <option value="custom">{t('providersPage.proxyCustom')}</option>
+                <option value="direct">{t('providersPage.proxyDirect')}</option>
+              </select>
+            </label>
+            <p className="muted">
+              {config.environment_proxy_configured
+                ? t('providersPage.proxyEnvConfigured')
+                : t('providersPage.proxyEnvNotConfigured')}
+            </p>
+            <label>
+              <HelpLabel hint="proxy">{t('providersPage.proxyUrlLabel')}</HelpLabel>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={proxy}
+                onChange={(e) => setProxy(e.target.value)}
+                placeholder={
+                  config.proxy_configured
+                    ? t('providersPage.configuredPlaceholder')
+                    : 'http://127.0.0.1:7890'
+                }
+              />
+            </label>
+            <p className="muted">{t('providersPage.proxyHint')}</p>
+            <ProviderNetworkTest mode={config.proxy_mode} proxy={proxy} disabled={busy} />
+          </div>
+          <div className="settings-section-card">
+            <label>
+              <HelpLabel hint="publicUrl">{t('providersPage.publicUrlLabel')}</HelpLabel>
+              <input
+                type="url"
+                placeholder="https://music.example.com"
+                value={config.public_url}
+                onChange={(e) => setConfig({ ...config, public_url: e.target.value })}
+              />
+            </label>
+            <p className="muted">{t('providersPage.publicUrlHint')}</p>
+            <label>
+              <HelpLabel hint="savedSecret">{t('providersPage.lastfmKeyLabel')}</HelpLabel>
+              <input
+                autoComplete="off"
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                placeholder={
+                  config.lastfm_configured
+                    ? t('providersPage.configuredPlaceholder')
+                    : t('providersPage.lastfmKeyPlaceholder')
+                }
+              />
+            </label>
+            <label>
+              <HelpLabel hint="savedSecret">{t('providersPage.lastfmSecretLabel')}</HelpLabel>
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder={t('providersPage.leaveEmptyPlaceholder')}
+              />
+            </label>
+          </div>
+          <div className="editor-footer">
+            <button className="primary" onClick={() => void save()}>
+              {t('providersPage.saveSettings')}
+            </button>
+          </div>
         </fieldset>
       )}
       <p role="status">{message}</p>

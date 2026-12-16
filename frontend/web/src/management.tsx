@@ -749,14 +749,14 @@ export function Management({
                         <section className="management-card">
                           <h2>{overview.preferences.name}</h2>
                           {canOwner && (
-                            <>
+                            <div className="button-row">
                               <button onClick={onRefresh}>
                                 {t('management.refreshLibraryMetadata')}
                               </button>
                               <button onClick={() => setReviewOpen(true)}>
                                 {t('management.batchMetadataReview')}
                               </button>
-                            </>
+                            </div>
                           )}
                           {overview.storage_backend === 'gdrive' ? (
                             <p className="muted">

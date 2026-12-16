@@ -409,6 +409,7 @@ export function BookChaptersEditor({
                   <p role="status">{t('bookshelf.resetChaptersConfirm')}</p>
                   <button
                     type="button"
+                    className="danger"
                     disabled={pending || drafts.size > 0}
                     onClick={() =>
                       void save('/chapters/reset-from-tracks', 'POST', undefined, true)

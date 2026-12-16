@@ -3,6 +3,7 @@ import { HelpLabel, HelpText } from './desktop-help';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { openModalDialog } from './modal-dialog';
+import { DialogCloseButton } from './dialog-close';
 import { OnlineLyrics } from './source-plugins';
 
 const levelKeys = [
@@ -517,39 +518,43 @@ export function LyricScans({
                   ? t('lyricScans.confirmApplyPrompt', { count: selected.length })
                   : t('lyricScans.confirmCancelPrompt')}
               </p>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  confirmation === 'cancel'
-                    ? void control('cancel')
-                    : void run(async () => {
-                        const result = await api<{ items: { status: string }[] }>(
-                          `${endpoint}/${batch.id}/apply`,
-                          { method: 'POST', body: JSON.stringify({ item_ids: selected }) },
-                        );
-                        setMessage(
-                          t('lyricScans.appliedResultNotice', {
-                            appliedCount: result.items.filter((i) => i.status === 'applied').length,
-                            conflictCount: result.items.filter((i) => i.status === 'conflict')
-                              .length,
-                          }),
-                        );
-                        setSelected([]);
-                        setConfirmation(null);
-                        batch.items.forEach((i) =>
-                          window.dispatchEvent(
-                            new CustomEvent('wildstring:lyrics-updated', { detail: i.track_id }),
-                          ),
-                        );
-                        await load();
-                      })
-                }
-              >
-                {t('lyricScans.confirmButton')}
-              </button>
-              <button disabled={busy} onClick={() => setConfirmation(null)}>
-                {t('lyricScans.backButton')}
-              </button>
+              <div className="button-row">
+                <button
+                  className={confirmation === 'cancel' ? 'danger' : 'primary'}
+                  disabled={busy}
+                  onClick={() =>
+                    confirmation === 'cancel'
+                      ? void control('cancel')
+                      : void run(async () => {
+                          const result = await api<{ items: { status: string }[] }>(
+                            `${endpoint}/${batch.id}/apply`,
+                            { method: 'POST', body: JSON.stringify({ item_ids: selected }) },
+                          );
+                          setMessage(
+                            t('lyricScans.appliedResultNotice', {
+                              appliedCount: result.items.filter((i) => i.status === 'applied')
+                                .length,
+                              conflictCount: result.items.filter((i) => i.status === 'conflict')
+                                .length,
+                            }),
+                          );
+                          setSelected([]);
+                          setConfirmation(null);
+                          batch.items.forEach((i) =>
+                            window.dispatchEvent(
+                              new CustomEvent('wildstring:lyrics-updated', { detail: i.track_id }),
+                            ),
+                          );
+                          await load();
+                        })
+                  }
+                >
+                  {t('lyricScans.confirmButton')}
+                </button>
+                <button disabled={busy} onClick={() => setConfirmation(null)}>
+                  {t('lyricScans.backButton')}
+                </button>
+              </div>
             </div>
           )}
           <ul className="lyric-scan-items">
@@ -733,9 +738,7 @@ export function LyricScanDialog({
           <strong>{albumId ? t('lyricScans.albumHeader') : t('lyricScans.libraryHeader')}</strong>
           {albumTitle && <p className="muted lyric-scan-album-title">{albumTitle}</p>}
         </div>
-        <button onClick={onClose} aria-label={t('lyricScans.closeAria')}>
-          {t('lyricScans.close')}
-        </button>
+        <DialogCloseButton aria-label={t('lyricScans.closeAria')} onClick={onClose} />
       </header>
       <div className="scroll-dialog-body">
         <LyricScans albumId={albumId} initialBatchId={batchId} />

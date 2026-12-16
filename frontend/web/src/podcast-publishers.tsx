@@ -166,71 +166,74 @@ function PublisherEditor({
         />
       </header>
       <form
-        className="podcast-publisher-form scroll-dialog-body"
+        className="scroll-dialog-frame"
         onSubmit={(event) => {
           event.preventDefault();
           void save();
         }}
       >
-        <p>{podcast.title}</p>
-        <p className="publisher-help">
-          {t('podcastPublishers.sourceAuthorNotice', {
-            author: podcast.author || t('podcastPublishers.notProvided'),
-          })}
-        </p>
-        <p className="publisher-help">
-          {t('podcastPublishers.currentAffiliation', {
-            name: current.publisher?.name || t('podcastPublishers.unconfirmed'),
-          })}
-        </p>
-        <div className="publisher-field">
-          <label htmlFor={choiceId}>{t('podcastPublishers.selectPublisher')}</label>
-          <select
-            id={choiceId}
-            value={choice}
-            onChange={(event) => setChoice(event.target.value)}
-            disabled={busy}
-          >
-            <option value="new">{t('podcastPublishers.inputPublisherName')}</option>
-            {current.publisher && !publishers.some((item) => item.id === current.publisher!.id) && (
-              <option value={current.publisher.id}>{current.publisher.name}</option>
-            )}
-            {publishers.map((item) => (
-              <option key={item.id} value={item.id}>
-                {t('podcastPublishers.publisherItem', {
-                  name: item.name,
-                  count: item.podcast_count,
-                })}
-              </option>
-            ))}
-            <option value="none">{t('podcastPublishers.unlinkPublisher')}</option>
-          </select>
-        </div>
-        {choice === 'new' && (
+        <div className="podcast-publisher-form scroll-dialog-body">
+          <p>{podcast.title}</p>
+          <p className="publisher-help">
+            {t('podcastPublishers.sourceAuthorNotice', {
+              author: podcast.author || t('podcastPublishers.notProvided'),
+            })}
+          </p>
+          <p className="publisher-help">
+            {t('podcastPublishers.currentAffiliation', {
+              name: current.publisher?.name || t('podcastPublishers.unconfirmed'),
+            })}
+          </p>
           <div className="publisher-field">
-            <label htmlFor={nameId}>{t('podcastPublishers.publisherNameLabel')}</label>
-            <input
-              id={nameId}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-              maxLength={120}
+            <label htmlFor={choiceId}>{t('podcastPublishers.selectPublisher')}</label>
+            <select
+              id={choiceId}
+              value={choice}
+              onChange={(event) => setChoice(event.target.value)}
               disabled={busy}
-            />
+            >
+              <option value="new">{t('podcastPublishers.inputPublisherName')}</option>
+              {current.publisher &&
+                !publishers.some((item) => item.id === current.publisher!.id) && (
+                  <option value={current.publisher.id}>{current.publisher.name}</option>
+                )}
+              {publishers.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {t('podcastPublishers.publisherItem', {
+                    name: item.name,
+                    count: item.podcast_count,
+                  })}
+                </option>
+              ))}
+              <option value="none">{t('podcastPublishers.unlinkPublisher')}</option>
+            </select>
           </div>
-        )}
-        {error && <p role="alert">{error}</p>}
-        {conflict && (
-          <button
-            type="button"
-            className="modal-cancel-btn"
-            disabled={busy}
-            onClick={() => void reload()}
-          >
-            {t('podcastPublishers.reloadCurrent')}
-          </button>
-        )}
-        <div className="publisher-form-actions">
+          {choice === 'new' && (
+            <div className="publisher-field">
+              <label htmlFor={nameId}>{t('podcastPublishers.publisherNameLabel')}</label>
+              <input
+                id={nameId}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+                maxLength={120}
+                disabled={busy}
+              />
+            </div>
+          )}
+          {error && <p role="alert">{error}</p>}
+          {conflict && (
+            <button
+              type="button"
+              className="modal-cancel-btn"
+              disabled={busy}
+              onClick={() => void reload()}
+            >
+              {t('podcastPublishers.reloadCurrent')}
+            </button>
+          )}
+        </div>
+        <footer className="publisher-form-actions scroll-dialog-footer">
           <button type="button" className="modal-cancel-btn" disabled={busy} onClick={onClose}>
             {t('podcastPublishers.cancel')}
           </button>
@@ -241,7 +244,7 @@ function PublisherEditor({
           >
             {busy ? t('podcastPublishers.saving') : t('podcastPublishers.confirmAndSave')}
           </button>
-        </div>
+        </footer>
       </form>
     </dialog>
   );

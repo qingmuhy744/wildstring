@@ -320,13 +320,12 @@ export function TrackFileInfoDialog({
             )}
           </div>
         ) : null}
-
-        <footer className="file-info-footer">
-          <button type="button" onClick={onClose}>
-            {t('trackFileInfoDialog.close')}
-          </button>
-        </footer>
       </div>
+      <footer className="file-info-footer scroll-dialog-footer">
+        <button type="button" onClick={onClose}>
+          {t('trackFileInfoDialog.close')}
+        </button>
+      </footer>
     </dialog>
   );
 }
