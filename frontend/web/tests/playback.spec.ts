@@ -69,7 +69,7 @@ test('桌面音量支持键盘和聚焦后的滚轮微调，静音跨页面和�
   await expect(page.getByRole('dialog', { name: '响度均衡与手动调整' })).toBeVisible();
 });
 
-test('点击音量滑杆自动聚焦，全局快捷键与全屏下可粗调、微调和静音', async ({ page }) => {
+test('点击音量滑杆自动聚焦，全局音量按键与全屏下可粗调、微调和静音', async ({ page }) => {
   await login(page);
   await page.getByRole('button', { name: '播放全部', exact: true }).click();
   await expect.poll(async () => (await audio(page)).paused).toBe(false);

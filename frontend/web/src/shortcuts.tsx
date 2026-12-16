@@ -60,34 +60,46 @@ export interface VolumeShortcutActions {
 
 export function ShortcutHelp({ close }: { close: () => void }) {
   const { t } = useTranslation();
-  const sections: { title: string; items: [string, string][] }[] = [
-    {
-      title: t('commands.globalSection'),
-      items: [
-        [searchKey, 'commands.search'],
-        [t('commands.spaceKey'), 'commands.toggle'],
-        ['Shift + ↑ / ↓', 'commands.volumeStep'],
-        [fineVolumeKey, 'commands.volumeFine'],
-        ['M', 'commands.muteToggle'],
-        ['J / K', 'commands.move'],
-        ['Enter', 'commands.open'],
-        ['Shift + Enter', 'trackActions.playNext'],
-        ['Esc', 'common.close'],
-        ['?', 'commands.help'],
-      ],
-    },
-    {
-      title: t('commands.volumeSliderSection'),
-      items: [
-        [t('commands.sliderFineKey'), 'commands.volumeFine'],
-        [t('commands.sliderStepKey'), 'commands.volumeStep'],
-        [
-          t(isMac ? 'commands.sliderLargeKeyMac' : 'commands.sliderLargeKey'),
-          'commands.volumeLarge',
+  const columns: { title: string; items: [string, string][] }[][] = [
+    [
+      {
+        title: t('commands.navigationSection'),
+        items: [
+          [searchKey, 'commands.search'],
+          [t('commands.spaceKey'), 'commands.toggle'],
+          ['J / K', 'commands.move'],
+          ['Enter', 'commands.open'],
+          ['Shift + Enter', 'trackActions.playNext'],
+          ['Esc', 'common.close'],
+          ['?', 'commands.help'],
         ],
-        [t(isMac ? 'commands.sliderEdgeKeyMac' : 'commands.sliderEdgeKey'), 'commands.volumeEdge'],
-      ],
-    },
+      },
+    ],
+    [
+      {
+        title: t('commands.globalVolumeSection'),
+        items: [
+          ['Shift + ↑ / ↓', 'commands.volumeStep'],
+          [fineVolumeKey, 'commands.volumeFine'],
+          ['M', 'commands.muteToggle'],
+        ],
+      },
+      {
+        title: t('commands.volumeSliderSection'),
+        items: [
+          [t('commands.sliderFineKey'), 'commands.volumeFine'],
+          [t('commands.sliderStepKey'), 'commands.volumeStep'],
+          [
+            t(isMac ? 'commands.sliderLargeKeyMac' : 'commands.sliderLargeKey'),
+            'commands.volumeLarge',
+          ],
+          [
+            t(isMac ? 'commands.sliderEdgeKeyMac' : 'commands.sliderEdgeKey'),
+            'commands.volumeEdge',
+          ],
+        ],
+      },
+    ],
   ];
   return (
     <DesktopDialog title={t('commands.help')} close={close} className="shortcut-help">
@@ -98,20 +110,24 @@ export function ShortcutHelp({ close }: { close: () => void }) {
         <DialogCloseButton aria-label={t('common.close')} onClick={close} />
       </header>
       <div className="shortcut-help-body">
-        {sections.map((section) => (
-          <section key={section.title} className="shortcut-help-group">
-            <h3>{section.title}</h3>
-            <dl>
-              {section.items.map(([key, label]) => (
-                <div key={`${section.title}:${label}:${key}`}>
-                  <dt>{t(label)}</dt>
-                  <dd>
-                    <kbd>{key}</kbd>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
+        {columns.map((column, columnIndex) => (
+          <div key={columnIndex} className="shortcut-help-column">
+            {column.map((section) => (
+              <section key={section.title} className="shortcut-help-group">
+                <h3>{section.title}</h3>
+                <dl>
+                  {section.items.map(([key, label]) => (
+                    <div key={`${section.title}:${label}:${key}`}>
+                      <dt>{t(label)}</dt>
+                      <dd>
+                        <kbd>{key}</kbd>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))}
+          </div>
         ))}
       </div>
     </DesktopDialog>
