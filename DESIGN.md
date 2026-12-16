@@ -42,8 +42,8 @@ WildString supports two themes: **Light (Warm Paper — Daylight)** and **Dark (
 | Token | Hex | Role & Usage |
 | :--- | :--- | :--- |
 | `--bg` / `canvas` | `#F6F3ED` | Primary page canvas (warm unbleached paper) |
-| `--surface-subtle` / `sidebar` | `#EEEEE5` | Left navigation sidebar, inspector drawer, secondary chrome |
-| `--surface` / `panel` | `#FAF9F4` | Cards, track rows, hero panels, bottom transport bar |
+| `--surface-subtle` / `sidebar` | `#EEEEE5` | Left navigation sidebar, inspector drawer, inner grouping cards inside modals/forms, secondary chrome |
+| `--surface` / `panel` | `#FAF9F4` | Cards, track rows, hero panels, bottom transport bar, modals, popovers |
 | `--surface-input` / `raised` | `#FFFDF8` | Search inputs, active form fields, slider thumbs, elevated modals |
 | `--bg-hover` | `#E4E7DB` | Hover state for buttons, chips, and interactive surfaces |
 | `--row-active` / `accentSoft` | `#DDE2D0` | Selected sidebar item & currently playing track row background |
@@ -66,6 +66,8 @@ WildString supports two themes: **Light (Warm Paper — Daylight)** and **Dark (
 | `--tag-bg` | `#E0E5D6` | Neutral tag and chip fill |
 | `--accent-hover` | `#A8472E` | Hover state for primary accent controls |
 | `--accent-tint` | `--accent` at 14% | Currently playing podcast episode row fill |
+| `--modal-backdrop` | `rgb(24 22 20 / 34%)` | Scrim behind native `<dialog>` modals (paired with `backdrop-filter: blur(4px)`) |
+| `--modal-shadow` | `0 12px 32px rgb(24 22 20 / 14%), 0 2px 6px rgb(24 22 20 / 8%)` | Restrained elevation shadow for Web dialogs and popovers |
 
 ### 3.2 Dark Theme (Warm Carbon & Warm Coral)
 
@@ -75,8 +77,8 @@ Dark shares the hue family of Light: every neutral sits at hue 25°–35° with 
 | :--- | :--- | :--- |
 | `--bg` / `canvas` | `#181614` | Primary page canvas (warm carbon black) |
 | `--sidebar` | `#1D1A18` | Left navigation sidebar & right inspector background |
-| `--surface` / `panel` | `#211E1B` | Cards, track rows, hero panels, bottom transport bar |
-| `--surface-subtle` / `raised` | `#2A2622` | Elevated cards, menus, dialogs |
+| `--surface` / `panel` | `#211E1B` | Cards, track rows, hero panels, bottom transport bar, modals, popovers |
+| `--surface-subtle` / `raised` | `#2A2622` | Elevated cards, menus, inner grouping cards inside modals/forms |
 | `--surface-input` | `#131110` | Search inputs and form fields (recessed below the canvas) |
 | `--bg-hover` | `#34302A` | Hover state for rows and secondary controls |
 | `--row-active` / `accentSoft` | `#2B2521` | Currently playing track row fill |
@@ -96,6 +98,8 @@ Dark shares the hue family of Light: every neutral sits at hue 25°–35° with 
 | `--danger-container` | `#3F241E` | Muted fill behind danger chips/actions |
 | `--on-danger-container` | `#F2A392` | Text/icon on `--danger-container` |
 | `--accent-tint` | `--accent` at 14% | Currently playing podcast episode row fill and selected states that need warmth |
+| `--modal-backdrop` | `rgb(13 12 11 / 60%)` | Scrim behind native `<dialog>` modals (paired with `backdrop-filter: blur(4px)`) |
+| `--modal-shadow` | `0 18px 44px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 28%)` | Restrained elevation shadow for Web dialogs and popovers |
 
 Dark has no `--border-strong`; secondary button and input outlines use `--border`. Verified contrast: `--text` ≥ 10.2:1, `--muted` ≥ 5.3:1 and `--olive` ≥ 6.8:1 on every surface above; `--accent` ≥ 5.2:1.
 
@@ -137,13 +141,12 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 ### 5.1 Desktop & Web Shell (Three-Zone + Bottom Bar)
 - **Window Minimum**: `1100px × 720px`
 - **Left Sidebar (`228px–240px` fixed)**:
-  - Top brand header (`waveform` badge + `撒野` serif title + `个人声音档案` subtitle).
+  - Top brand header (`撒野`) + global search trigger (`搜索音乐`, `⌘ K` / `Ctrl + K`).
   - Grouped navigation:
-    - Primary: `首页`, `搜索`
-    - `曲库`: `全部歌曲`, `专辑`, `艺人`, `歌单`, `我喜欢` (with count badge)
-    - `发现与电台`: `每日推荐`, `电台` (Podcasts), `音乐助手` (AI), `播放队列` (with count badge)
-    - `更多音乐`: `收听记录`, `跨设备继续`, `通知`, `待确认草案`
-  - Bottom pinned area: Segmented Appearance Switcher (`自动 | 浅色 | 深色`), `管理`, `设置`, `退出登录`.
+    - `发现`: `推荐`, `播客`, `书架`
+    - `工作台`: `助手`, `整理`
+    - `我的音乐`: `全部歌曲`, `专辑`, `艺人`, `歌单`, `我喜欢`, `收听记录`, `离线音乐`
+  - Bottom pinned area: `管理中心` (for managers), `个人设置`, `快捷键 ?` (opens the two-column non-scrolling shortcut help modal with macOS physical key notes where applicable; also linked from Personal Settings → About), compact appearance cycle toggle + `退出 ↗`.
 - **Main Content Area (`flex: 1`, `background: var(--bg)`)**:
   - Content max-width `1180px` (`860px` for reading-heavy podcast detail panes), `24px` horizontal padding.
 - **Right Inspector & Queue Overlay**:
@@ -162,7 +165,7 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 - **Text contrast**: body and metadata text must reach 4.5:1 against the surface it sits on, in both themes. `--accent` is for fills, progress and large icons; accent-coloured text uses `--accent-text`. On `--row-active` use `--muted`, not `--faint`.
 - **Type size**: functional text is at least 11px. Chinese body copy, control labels, metadata and state labels are at least 12px; micro kickers and table headers may use 11px. Only purely decorative lettering, such as non-informational markings on analog artwork, may be smaller. This exception never applies to actions, playback times, counts, audio formats or status information.
 - **Touch targets**: interactive controls are at least 48×48dp on Android. Visually smaller controls (such as the `32×32` `⋯` button) expand their hit area on touch platforms. Desktop controls are at least 28×28.
-- **Focus**: on Web every focusable control shows a 2px `--accent` focus ring with a 2px offset. The ring is never removed without a replacement. Android is touch-first and do not target keyboard focus (see §5.3).
+- **Focus**: on Web every focusable control shows a 2px `--accent` focus ring with a 2px offset. The ring is never removed without a replacement. For native `<dialog>.showModal()` dialogs on Web, dialogs with a primary text/search input focus `[data-initial-focus]`; read/settings dialogs place programmatic initial focus on `<dialog tabindex="-1">` (suppressing programmatic outline on the non-interactive dialog shell via `dialog[tabindex='-1']:focus { outline: none }`) so pointer opens never flash a focus ring on the close (`×`) button, while closing restores trigger focus and pressing `Tab` highlights interactive controls with the `2px --accent` ring. Android is touch-first and do not target keyboard focus (see §5.3).
 - **Playback state**: play/pause, favorite, shuffle, repeat and mute expose their current state to assistive technology (`aria-pressed` on Web and `selected` / `stateDescription` on Android). Progress sliders announce elapsed and total time.
 - **Colour is never the only signal**: completed episodes keep the checkmark and `已听完`; in-progress episodes keep `剩 N 分钟`; errors keep their text.
 
@@ -324,7 +327,8 @@ Acceptance for any change to a transition: record the animated edges per frame a
 ## 7. Guardrails for UI Generation (Do's & Don'ts)
 
 - **DO** use the exact warm paper (`#F6F3ED`) / olive stone (`#EEEEE5`) / warm carbon (`#181614`) / terracotta (`#BC5438` & `#E98A6D`) palette across all screens.
-- **DO** keep border radii consistent: `16px` for hero panels, `14px` for cards, `10px–12px` for track/episode rows, `999px` (capsule) for filter chips and primary pill CTAs. When nesting rounded shapes with `gap < 32px`, follow `inner radius = outer radius - gap` (for values `> 2px`) so concentric corners align cleanly.
+- **DO** keep border radii consistent: `16px` for hero panels and Web dialogs (`var(--surface)` body, `var(--modal-backdrop)` + `blur(4px)`, `var(--modal-shadow)`, circular close button, and `--surface-subtle` `12px`-radius grouping sub-cards for multi-section setting/tool dialogs with clear primary / secondary / danger hierarchy), `14px` for cards, `10px–12px` for track/episode rows, `999px` (capsule) for filter chips and primary pill CTAs. When nesting rounded shapes with `gap < 32px`, follow `inner radius = outer radius - gap` (for values `> 2px`) so concentric corners align cleanly.
+- **DO** style native Web form controls consistently: native checkboxes and radios use `accent-color: var(--accent)`; native `<select>` controls use `appearance: none` with `var(--select-chevron)` at `right 12px center` and `padding-right: 36px` (local rules use `background-color` and preserve trailing padding, never clobbering the chevron with `background:` / `padding:` shorthands or `appearance: auto`).
 - **DO** maintain strict visual and baseline alignment across side-by-side cards, table columns, and action bars; apply `1px–2px` optical centering adjustments for play triangles inside circles and icons beside text.
 - **DO** ship every interactive surface with complete states (`Hover` and visible keyboard `Focus` on Web only, `Active`, layout-matched `Loading`, actionable `Empty`, and inline `Error` / permission feedback). System and error messages must stay calm and specific ("what failed + what to do next"), without exclamation marks or filler copy.
 - **DO** grey out completed podcast episodes and hide their progress bars so only partially played episodes show progress bars.
