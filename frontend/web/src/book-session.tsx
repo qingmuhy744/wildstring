@@ -6,6 +6,7 @@ import type { CastController, CastDevice } from './cast';
 import { CastFixedRate, CastOutputControl, castHint, restrictedRange } from './cast-output';
 import { playbackPosition, usePlaybackPosition, type PositionSource } from './playback-state';
 import { AudioChapterDrawer } from './book-chapter-list';
+import { useSeekPreview } from './seek-preview';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
 
 export interface Book {
@@ -1100,7 +1101,11 @@ export function BookAudioElement({ session }: { session: BookAudioSession }) {
 
 export function BookAudio({ book, session }: { book: Book; session: BookAudioSession }) {
   const { t } = useTranslation();
-  const positionMs = usePlaybackPosition(session.positionMs);
+  const { position: positionMs, input } = useSeekPreview(
+    usePlaybackPosition(session.positionMs),
+    `${book.id}:${session.index}:${session.cast.activeTargetId}`,
+    session.seekToChapterMs,
+  );
   const openedBookId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -1165,6 +1170,7 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
         <input
           type="range"
           className="book-audio-scrubber"
+          {...input}
           {...restrictedRange(!session.canSeek && t('cast.noSeek'))}
           aria-label={current.title}
           aria-valuetext={t('playerPage.progressTimeAria', {
@@ -1174,7 +1180,6 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
           min={0}
           max={Math.max(1, current.duration_ms)}
           value={Math.min(current.duration_ms, positionMs)}
-          onInput={(event) => session.seekToChapterMs(Number(event.currentTarget.value))}
         />
         <span className="book-time tnum">{time(current.duration_ms / 1000)}</span>
       </div>

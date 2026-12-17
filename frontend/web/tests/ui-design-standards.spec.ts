@@ -287,6 +287,17 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
     await expectReadableText(page.getByText('跳过已听完', { exact: true }), 12);
     await expectReadableText(page.locator('.newspaper-edition span').last(), 12);
     await expectReadableText(page.locator('.newspaper-byline span').first(), 12);
+    // Measure the text itself. The show button has a taller hit area than its label.
+    const [showY, durationY] = await page
+      .locator('.newspaper-byline > :is(button, span)')
+      .evaluateAll((items) =>
+        items.map((item) => {
+          const range = document.createRange();
+          range.selectNodeContents(item);
+          return range.getBoundingClientRect().top;
+        }),
+      );
+    expect(Math.abs(showY - durationY)).toBeLessThanOrEqual(1);
     await expectReadableText(page.getByText(/滚动阅读/), 12);
     await page.locator('.retro-radio').scrollIntoViewIfNeeded();
     await page.screenshot({

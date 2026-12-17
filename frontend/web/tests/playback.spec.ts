@@ -1,6 +1,41 @@
 import { expect } from '@playwright/test';
 import { audio, captureThemes, login, test, section } from './helpers';
 
+test('拖动时只预览，离开滑道松手只定位一次，键盘仍直接定位', async ({ page }) => {
+  await login(page);
+  await page.getByRole('button', { name: '播放全部', exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0);
+  await page.getByRole('button', { name: '暂停', exact: true }).click();
+  const before = await audio(page);
+  const bar = page.locator('.player .timeline');
+  const slider = bar.getByRole('slider', { name: '播放进度' });
+  const box = (await slider.boundingBox())!;
+  const media = page.locator('audio').first();
+  await media.evaluate((element) => {
+    element.dataset.seeks = '0';
+    element.addEventListener('seeking', () => {
+      element.dataset.seeks = String(Number(element.dataset.seeks) + 1);
+    });
+  });
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.7, y - 50, { steps: 12 });
+  const target = Number(await slider.inputValue());
+  expect(target).toBeGreaterThan(before.duration * 0.6);
+  await expect(bar.locator('time').first()).toHaveText(
+    `0:${String(Math.floor(target)).padStart(2, '0')}`,
+  );
+  expect((await audio(page)).time).toBeCloseTo(before.time, 1);
+  await expect(media).toHaveAttribute('data-seeks', '0');
+  await page.mouse.up();
+  await expect(media).toHaveAttribute('data-seeks', '1');
+  expect((await audio(page)).time).toBeCloseTo(target, 1);
+  expect((await audio(page)).paused).toBe(true);
+  await slider.press('ArrowLeft');
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(target - 0.1, 1);
+});
+
 test('登录、中文搜索、空结果与退出', async ({ page }) => {
   await login(page);
   await page.getByLabel('搜索曲库').fill('晴天');

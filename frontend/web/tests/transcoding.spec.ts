@@ -53,6 +53,41 @@ test('真实 FLAC 转 AAC，变码率与跳转保持完整进度及同一收听�
   expect((await audio(page)).paused).toBe(true);
 });
 
+test('AAC 拖动仅请求最终位置，换源不发布跨设备暂停', async ({ page }) => {
+  await login(page, { automaticSync: true });
+  const dialog = await openPlayer(page, '夜晚测试曲');
+  await dialog.getByLabel('播放音质', { exact: true }).selectOption('320');
+  await expect.poll(async () => (await audio(page)).source).toContain('format=aac');
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(0.1);
+
+  const starts: number[] = [];
+  const states: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/playback') && url.searchParams.has('start_ms'))
+      starts.push(Number(url.searchParams.get('start_ms')));
+    if (url.pathname.endsWith('/playback/state') && request.method() === 'PUT')
+      states.push(request.postDataJSON().playback_state);
+  });
+  const slider = dialog.getByRole('slider', { name: '播放进度' });
+  const box = (await slider.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, y, { steps: 12 });
+  const target = Math.round(Number(await slider.inputValue()) * 1000);
+  expect(target).toBeGreaterThan(10000);
+  expect((await audio(page)).paused).toBe(false);
+  expect(starts).toEqual([]);
+  await page.mouse.up();
+  await expect.poll(async () => (await audio(page)).source).toContain(`start_ms=${target}`);
+  await expect.poll(() => states).toContain('playing');
+  expect(starts).toEqual([target]);
+  expect(states).not.toContain('paused');
+  await dialog.getByRole('button', { name: '暂停', exact: true }).click();
+  await expect.poll(() => states.at(-1)).toBe('paused');
+});
+
 test('有损音源选择 AAC 仍保持原音及播放位置', async ({ page }) => {
   await login(page);
   const dialog = await openPlayer(page, '晴天测试曲');
