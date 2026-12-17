@@ -12,7 +12,12 @@ from wildstring.agent_book_models import (
 from wildstring.agent_common import TRACK_FILTER_LENGTHS, TRACK_SEARCH_ROLES
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import AlbumMetadataPayload, Evidence, PlaylistPayload
-from wildstring.agent_music_models import IntakePayload, LyricsBatchPayload, LyricsPayload
+from wildstring.agent_music_models import (
+    IntakePayload,
+    LyricsBatchPayload,
+    LyricsPayload,
+    LyricsRevision,
+)
 from wildstring.agent_podcast_review import KIND as TRANSCRIPT_REVIEW
 from wildstring.agent_podcast_review import TranscriptReview
 from wildstring.library.artwork import CoverProposal
@@ -113,6 +118,7 @@ def describe(name, schema):
             "intake",
             "lyrics",
             "lyrics_batch",
+            "lyrics_revision",
             "cover",
             "metadata_batch",
             "album_metadata",
@@ -142,16 +148,20 @@ def describe(name, schema):
                 ("book_curation_batch", model_schema(BookCurationBatchPayload)),
             )
         ]
-        one_of_schemas.append(
-            {
-                "properties": {
-                    "kind": {"const": TRANSCRIPT_REVIEW},
-                    "payload": model_schema(TranscriptReview),
-                    "evidence": {"minItems": 1},
-                },
-                "required": ["kind", "payload", "evidence"],
-            }
-        )
+        for kind, model in (
+            (TRANSCRIPT_REVIEW, TranscriptReview),
+            ("lyrics_revision", LyricsRevision),
+        ):
+            one_of_schemas.append(
+                {
+                    "properties": {
+                        "kind": {"const": kind},
+                        "payload": model_schema(model),
+                        "evidence": {"minItems": 1},
+                    },
+                    "required": ["kind", "payload", "evidence"],
+                }
+            )
         if '"#/$defs/CoverSelection"' not in json.dumps(one_of_schemas):
             definitions.pop("CoverSelection", None)
         schema["oneOf"] = one_of_schemas

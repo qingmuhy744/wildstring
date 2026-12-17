@@ -14,7 +14,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -22,18 +22,20 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from wildstring import compute, worker_load
 from wildstring.auth import Auth, token_hash
+from wildstring.compute import PROTOCOL_VERSION, WORKER_ONLINE_WINDOW_SEC
 from wildstring.database import Database
-from wildstring.podcast_access import catalog_manager, require_episode
+from wildstring.library.streaming import AudioResponse
+from wildstring.podcast_access import catalog_manager, require_episode, require_programme
+from wildstring.podcast_catalog import EpisodeBatch
 
 LOGGER = logging.getLogger(__name__)
 
-PROTOCOL_VERSION = 1
 DEFAULT_LEASE_SEC = 600
 MAX_JOB_ATTEMPTS = 3
-WORKER_ONLINE_WINDOW_SEC = 120
 WORKER_TOKEN_PREFIX = "wstw_"
-_ALLOWED_JOB_TYPES = frozenset({"transcribe", "voiceprint_only"})
+_ALLOWED_JOB_TYPES = frozenset({"transcribe", "voiceprint_only", "lyrics_align"})
 _ALLOWED_FETCH_MODES = frozenset({"source_first", "nas_only"})
 _ALLOWED_STAGES = frozenset(
     {
@@ -42,6 +44,8 @@ _ALLOWED_STAGES = frozenset(
         "chunking",
         "transcribing",
         "voiceprint",
+        "separating",
+        "aligning",
         "completed",
         "failed",
         "cancelled",
@@ -193,14 +197,14 @@ def resolve_local_speaker_map(
     cluster_threshold: float = 0.68,
 ) -> dict[str, str]:
     """Map local chunk clusters to cue seed names or episode-stable fallback labels."""
-    seed_vecs: list[tuple[str, list[float]]] = []
+    seed_vecs: list[tuple[str, list[float], str | None]] = []
     for seed in cue_seeds:
         if not isinstance(seed, dict):
             continue
         name = str(seed.get("name") or "").strip()
         vec = _to_unit_vector(seed.get("embedding"))
         if name and vec is not None:
-            seed_vecs.append((name, vec))
+            seed_vecs.append((name, vec, seed.get("embedding_model")))
 
     cluster_entries: list[tuple[str, float, list[float]]] = []
     for cid, row in cluster_embeddings.items():
@@ -218,15 +222,17 @@ def resolve_local_speaker_map(
     cluster_map: dict[str, str] = {}
     if seed_vecs:
         for cid, _dur, vec in cluster_entries:
-            best_score = -1.0
-            best_name = ""
-            for s_name, s_vec in seed_vecs:
-                score = _dot(vec, s_vec)
-                if score > best_score:
-                    best_score = score
-                    best_name = s_name
-            if best_score >= seed_threshold and best_name:
-                cluster_map[cid] = best_name
+            scores = {}
+            for name, seed_vec, model in seed_vecs:
+                if model == cluster_embeddings[cid].get("embedding_model"):
+                    scores[name] = max(scores.get(name, -1.0), _dot(vec, seed_vec))
+            top = sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+            if (
+                top
+                and top[0][1] >= seed_threshold
+                and (len(top) == 1 or top[0][1] - top[1][1] >= 0.15)
+            ):
+                cluster_map[cid] = top[0][0]
 
     unmatched = [entry for entry in cluster_entries if entry[0] not in cluster_map]
     unmatched.sort(key=lambda item: (-item[1], item[0]))
@@ -296,7 +302,12 @@ class WorkerCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
 
 
+class LibraryGrants(BaseModel):
+    library_ids: set[str]
+
+
 class EnqueueTranscriptionRequest(BaseModel):
+    job_type: Literal["transcribe", "voiceprint_only"] = "transcribe"
     force: bool = False
     audio_fetch_mode: str | None = None
     hotwords: list[str] = Field(default_factory=list)
@@ -308,10 +319,12 @@ class EnqueueTranscriptionRequest(BaseModel):
 class ClaimJobRequest(BaseModel):
     worker_name: str | None = None
     protocol_version: int = PROTOCOL_VERSION
-    capabilities: dict[str, Any] = Field(default_factory=dict)
+    capabilities: worker_load.Capabilities = Field(default_factory=worker_load.Capabilities)
+    telemetry: worker_load.Sample | None = None
 
 
 class ProgressRequest(BaseModel):
+    telemetry: worker_load.Sample | None = None
     worker_name: str | None = None
     stage: str = "transcribing"
     chunk: int = 0
@@ -328,6 +341,7 @@ class CompleteJobRequest(BaseModel):
     segments: list[dict[str, Any]] = Field(default_factory=list)
     cluster_embeddings: dict[str, Any] = Field(default_factory=dict)
     cue_seeds: list[dict[str, Any]] = Field(default_factory=list)
+    lyrics_result: dict[str, Any] | None = None
     metrics: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -336,6 +350,67 @@ class FailJobRequest(BaseModel):
     error_code: str = "worker_internal_error"
     error: str = ""
     retryable: bool = True
+
+
+def _insert_job(
+    db: sqlite3.Connection,
+    episode_id: str,
+    user_id: str,
+    body: EnqueueTranscriptionRequest,
+    fetch_mode: str,
+    batch_id: str | None = None,
+) -> dict:
+    hotwords = [w.strip() for w in body.hotwords if w and w.strip()][:80]
+    now = _now_iso()
+    return dict(
+        db.execute(
+            """
+        INSERT INTO compute_jobs (
+            id, episode_id, requested_by_user_id, job_type, status, stage,
+            audio_fetch_mode, extract_voiceprints, hotwords_json, prompt,
+            language, extra_options_json, created_at, updated_at,batch_id
+        ) VALUES (?, ?, ?, ?, 'queued', 'queued', ?, ?, ?, ?, ?, '{}', ?, ?, ?)
+        RETURNING id, status, stage, progress_chunk, total_chunks
+        """,
+            (
+                uuid4().hex,
+                episode_id,
+                user_id,
+                body.job_type,
+                fetch_mode,
+                int(body.extract_voiceprints),
+                json.dumps(hotwords, ensure_ascii=False),
+                body.prompt.strip() if body.prompt else None,
+                body.language.strip() if body.language else None,
+                now,
+                now,
+                batch_id,
+            ),
+        ).fetchone()
+    )
+
+
+def _batch_states(db: sqlite3.Connection, podcast_id: str, user_id: str, body: EpisodeBatch):
+    require_programme(db, user_id, podcast_id)
+    if not catalog_manager(db, user_id):
+        raise HTTPException(403, "transcription_forbidden")
+    ids = list(dict.fromkeys(body.episode_ids))
+    rows = db.execute(
+        """
+        SELECT e.id, e.duration_seconds, CASE
+            WHEN t.status = 'ready' THEN 'ready'
+            WHEN EXISTS (SELECT 1 FROM compute_jobs j
+                         WHERE j.episode_id=e.id AND j.status IN ('queued','running')) THEN 'busy'
+            ELSE 'available' END AS state
+        FROM json_each(?) item JOIN podcast_episodes e ON e.id=item.value
+        LEFT JOIN podcast_episode_transcripts t ON t.episode_id=e.id
+        WHERE e.podcast_id=? ORDER BY item.key
+        """,
+        (json.dumps(ids), podcast_id),
+    ).fetchall()
+    if len(rows) != len(ids):
+        raise HTTPException(404, "episode_not_found")
+    return rows
 
 
 class PodcastTranscriptionService:
@@ -369,7 +444,7 @@ class PodcastTranscriptionService:
         *,
         audience_user_ids: set[str] | None = None,
     ) -> None:
-        if self.events is None or not hasattr(self.events, "publish_many"):
+        if not episode_id or self.events is None or not hasattr(self.events, "publish_many"):
             return
         if audience_user_ids is None:
             with self.database.connect() as db:
@@ -393,7 +468,8 @@ class PodcastTranscriptionService:
         current = now or _now_utc()
         last_seen_dt = _parse_iso(row["last_seen_at"])
         online = bool(
-            last_seen_dt is not None
+            row["protocol_version"] == PROTOCOL_VERSION
+            and last_seen_dt is not None
             and (current - last_seen_dt).total_seconds() <= WORKER_ONLINE_WINDOW_SEC
         )
         return {
@@ -502,6 +578,7 @@ class PodcastTranscriptionService:
             )
             if cur.rowcount == 0:
                 raise HTTPException(404, "worker_not_found")
+            db.execute("DELETE FROM worker_samples WHERE worker_id=?", (worker_id,))
         return {"status": "revoked", "id": worker_id}
 
     def authenticate_worker(self, request: Request) -> dict[str, Any]:
@@ -520,20 +597,25 @@ class PodcastTranscriptionService:
                 JOIN users u ON u.id = w.owner_user_id
                 WHERE w.token_hash = ?
                   AND w.revoked_at IS NULL
-                  AND u.enabled = 1
+                  AND u.enabled = 1 AND u.profile='owner'
                   AND u.password_hash IS NOT NULL
                 """,
                 (digest,),
             ).fetchone()
         if row is None:
             raise HTTPException(401, "invalid_worker_token")
+        if request.headers.get("X-WildString-Worker-Protocol") != str(PROTOCOL_VERSION):
+            raise HTTPException(426, "unsupported_worker_protocol_version")
         return dict(row)
 
     # --- Client Transcript & Job Control ---
 
     def _worker_counts(self, db: sqlite3.Connection) -> tuple[int, int]:
         rows = db.execute(
-            "SELECT last_seen_at FROM transcription_workers WHERE revoked_at IS NULL"
+            """SELECT last_seen_at FROM transcription_workers WHERE revoked_at IS NULL
+               AND protocol_version=? AND (last_seen_at IS NULL OR EXISTS(
+               SELECT 1 FROM json_each(capabilities_json,'$.job_types') WHERE value='transcribe'))""",
+            (PROTOCOL_VERSION,),
         ).fetchall()
         now = _now_utc()
         online = 0
@@ -555,7 +637,7 @@ class PodcastTranscriptionService:
                        progress_chunk, total_chunks, elapsed_sec, lease_expires_at,
                        error_code, error_detail, retryable, attempt_count,
                        created_at, updated_at, started_at, completed_at
-                FROM podcast_transcription_jobs
+                FROM compute_jobs
                 WHERE episode_id = ?
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -587,7 +669,7 @@ class PodcastTranscriptionService:
                            progress_chunk, total_chunks, elapsed_sec, lease_expires_at,
                            error_code, error_detail, retryable, attempt_count,
                            created_at, updated_at, started_at, completed_at
-                    FROM podcast_transcription_jobs
+                    FROM compute_jobs
                     WHERE episode_id = ?
                     ORDER BY created_at DESC
                     LIMIT 1
@@ -644,6 +726,45 @@ class PodcastTranscriptionService:
             "transcript": transcript_public,
         }
 
+    def preview_batch(self, podcast_id: str, user_id: str, body: EpisodeBatch) -> dict:
+        with self.database.connect() as db:
+            rows = _batch_states(db, podcast_id, user_id, body)
+            configured, online = self._worker_counts(db)
+        available = [row for row in rows if row["state"] == "available"]
+        return {
+            "episode_ids": [row["id"] for row in available],
+            "duration_seconds": sum(row["duration_seconds"] for row in available),
+            "unknown": sum(not row["duration_seconds"] for row in available),
+            "ready": sum(row["state"] == "ready" for row in rows),
+            "busy": sum(row["state"] == "busy" for row in rows),
+            "configured_workers": configured,
+            "online_workers": online,
+        }
+
+    def enqueue_batch(self, podcast_id: str, user_id: str, body: EpisodeBatch) -> dict:
+        with self.database.connect(write=True) as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = _batch_states(db, podcast_id, user_id, body)
+            if not self._worker_counts(db)[0]:
+                raise HTTPException(409, "transcription_worker_required")
+            options = EnqueueTranscriptionRequest()
+            queued = [row["id"] for row in rows if row["state"] == "available"]
+            batch_id = uuid4().hex if queued else None
+            if batch_id:
+                db.execute(
+                    "INSERT INTO compute_batches(id,podcast_id,created_by,skipped,created_at) VALUES(?,?,?,?,?)",
+                    (batch_id, podcast_id, user_id, len(rows) - len(queued), _now_iso()),
+                )
+                for key in queued:
+                    _insert_job(db, key, user_id, options, "source_first", batch_id)
+            # Single programme, single notification so a batch cannot flood the shared SSE queue.
+            audience = self._episode_audience_user_ids(db, queued[0]) if queued else set()
+        if audience and self.events is not None:
+            self.events.publish_many(
+                audience, "podcast.transcription", {"episode_ids": queued, "status": "queued"}
+            )
+        return {"queued": len(queued), "skipped": len(rows) - len(queued), "batch_id": batch_id}
+
     def enqueue_transcription(
         self,
         episode_id: str,
@@ -653,8 +774,6 @@ class PodcastTranscriptionService:
         fetch_mode = (body.audio_fetch_mode or "source_first").strip().lower()
         if fetch_mode not in _ALLOWED_FETCH_MODES:
             raise HTTPException(422, "invalid_audio_fetch_mode")
-        hotwords = [w.strip() for w in body.hotwords if w and w.strip()][:80]
-        now = _now_iso()
 
         with self.database.connect(write=True) as db:
             require_episode(db, user["id"], episode_id)
@@ -662,7 +781,7 @@ class PodcastTranscriptionService:
                 raise HTTPException(403, "transcription_forbidden")
             existing = db.execute(
                 """
-                SELECT * FROM podcast_transcription_jobs
+                SELECT * FROM compute_jobs
                 WHERE episode_id = ? AND status IN ('queued', 'running')
                 LIMIT 1
                 """,
@@ -671,40 +790,15 @@ class PodcastTranscriptionService:
             if existing is not None:
                 job_dict = dict(existing)
             else:
-                if not body.force:
-                    tr_row = db.execute(
-                        "SELECT status FROM podcast_episode_transcripts WHERE episode_id = ?",
-                        (episode_id,),
-                    ).fetchone()
-                    if tr_row is not None and tr_row["status"] == "ready":
-                        return self.get_episode_transcript(episode_id, user)
-                job_id = uuid4().hex
-                db.execute(
-                    """
-                    INSERT INTO podcast_transcription_jobs (
-                        id, episode_id, requested_by_user_id, job_type, status, stage,
-                        audio_fetch_mode, extract_voiceprints, hotwords_json, prompt,
-                        language, extra_options_json, created_at, updated_at
-                    ) VALUES (?, ?, ?, 'transcribe', 'queued', 'queued', ?, ?, ?, ?, ?, '{}', ?, ?)
-                    """,
-                    (
-                        job_id,
-                        episode_id,
-                        user["id"],
-                        fetch_mode,
-                        1 if body.extract_voiceprints else 0,
-                        json.dumps(hotwords, ensure_ascii=False),
-                        body.prompt.strip() if body.prompt else None,
-                        body.language.strip() if body.language else None,
-                        now,
-                        now,
-                    ),
-                )
-                job_dict = dict(
-                    db.execute(
-                        "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
-                    ).fetchone()
-                )
+                ready = db.execute(
+                    "SELECT 1 FROM podcast_episode_transcripts WHERE episode_id=? AND status='ready'",
+                    (episode_id,),
+                ).fetchone()
+                if body.job_type == "voiceprint_only" and not ready:
+                    raise HTTPException(409, "transcript_required")
+                if ready and body.job_type == "transcribe" and not body.force:
+                    return self.get_episode_transcript(episode_id, user)
+                job_dict = _insert_job(db, episode_id, user["id"], body, fetch_mode)
 
         self._emit_job_event(episode_id, job_dict)
         return self.get_episode_transcript(episode_id, user)
@@ -718,7 +812,7 @@ class PodcastTranscriptionService:
                 raise HTTPException(403, "transcription_forbidden")
             row = db.execute(
                 """
-                SELECT id FROM podcast_transcription_jobs
+                SELECT id FROM compute_jobs
                 WHERE episode_id = ? AND status IN ('queued', 'running')
                 LIMIT 1
                 """,
@@ -727,7 +821,7 @@ class PodcastTranscriptionService:
             if row is not None:
                 db.execute(
                     """
-                    UPDATE podcast_transcription_jobs
+                    UPDATE compute_jobs
                     SET status = 'cancelled', stage = 'cancelled',
                         updated_at = ?, completed_at = ?
                     WHERE id = ?
@@ -735,9 +829,7 @@ class PodcastTranscriptionService:
                     (now, now, row["id"]),
                 )
                 cancelled_job = dict(
-                    db.execute(
-                        "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (row["id"],)
-                    ).fetchone()
+                    db.execute("SELECT * FROM compute_jobs WHERE id = ?", (row["id"],)).fetchone()
                 )
         if cancelled_job is not None:
             self._emit_job_event(episode_id, cancelled_job)
@@ -751,35 +843,23 @@ class PodcastTranscriptionService:
         now_iso: str,
         *,
         episode_id: str | None = None,
+        job_id: str | None = None,
     ) -> list[tuple[str, dict[str, Any], set[str]]]:
-        if episode_id is not None:
-            expired = db.execute(
-                """
-                SELECT id, episode_id, attempt_count
-                FROM podcast_transcription_jobs
-                WHERE episode_id = ? AND status = 'running'
-                  AND lease_expires_at IS NOT NULL AND lease_expires_at < ?
-                """,
-                (episode_id, now_iso),
-            ).fetchall()
-        else:
-            expired = db.execute(
-                """
-                SELECT id, episode_id, attempt_count
-                FROM podcast_transcription_jobs
-                WHERE status = 'running'
-                  AND lease_expires_at IS NOT NULL AND lease_expires_at < ?
-                """,
-                (now_iso,),
-            ).fetchall()
+        expired = db.execute(
+            """SELECT id, episode_id, attempt_count FROM compute_jobs
+                WHERE status='running' AND lease_expires_at < ?
+                AND (? IS NULL OR episode_id=?) AND (? IS NULL OR id=?)""",
+            (now_iso, episode_id, episode_id, job_id, job_id),
+        ).fetchall()
         events: list[tuple[str, dict[str, Any], set[str]]] = []
         for row in expired:
             if int(row["attempt_count"] or 0) < MAX_JOB_ATTEMPTS:
                 db.execute(
                     """
-                    UPDATE podcast_transcription_jobs
+                    UPDATE compute_jobs
                     SET status = 'queued', stage = 'queued', worker_id = NULL,
-                        worker_name = NULL, lease_expires_at = NULL, updated_at = ?
+                        worker_name = NULL, lease_expires_at = NULL, updated_at = ?,version=version+1,
+                        prefetched=0,switch_chunk=NULL,progress_chunk=0,total_chunks=0
                     WHERE id = ?
                     """,
                     (now_iso, row["id"]),
@@ -787,7 +867,7 @@ class PodcastTranscriptionService:
             else:
                 db.execute(
                     """
-                    UPDATE podcast_transcription_jobs
+                    UPDATE compute_jobs
                     SET status = 'failed', stage = 'failed',
                         error_code = 'lease_expired',
                         error_detail = 'Worker lease expired repeatedly',
@@ -796,10 +876,8 @@ class PodcastTranscriptionService:
                     """,
                     (now_iso, now_iso, row["id"]),
                 )
-            updated = db.execute(
-                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (row["id"],)
-            ).fetchone()
-            if updated is not None:
+            updated = db.execute("SELECT * FROM compute_jobs WHERE id = ?", (row["id"],)).fetchone()
+            if updated is not None and row["episode_id"]:
                 events.append(
                     (
                         str(row["episode_id"]),
@@ -810,24 +888,30 @@ class PodcastTranscriptionService:
         return events
 
     def claim_job(self, worker: dict[str, Any], body: ClaimJobRequest) -> dict[str, Any] | None:
-        if int(body.protocol_version or PROTOCOL_VERSION) != PROTOCOL_VERSION:
+        if body.protocol_version != PROTOCOL_VERSION:
             raise HTTPException(426, "unsupported_worker_protocol_version")
         now_dt = _now_utc()
         now_iso = _now_iso(now_dt)
         lease_iso = _now_iso(now_dt + timedelta(seconds=DEFAULT_LEASE_SEC))
-        caps = body.capabilities if isinstance(body.capabilities, dict) else {}
+        caps = body.capabilities.model_dump(exclude_unset=True, exclude_none=True)
         caps_json = json.dumps(caps, ensure_ascii=False)
         if len(caps_json) > 16384:
             raise HTTPException(413, "capabilities_payload_too_large")
-        raw_types = caps.get("job_types")
-        if isinstance(raw_types, list) and raw_types:
-            advertised = [
-                str(t).strip().lower()
-                for t in raw_types
-                if str(t).strip().lower() in _ALLOWED_JOB_TYPES
-            ]
-        else:
-            advertised = ["transcribe", "voiceprint_only"]
+        types = caps.get("job_types")
+        if not types or not set(types).issubset(_ALLOWED_JOB_TYPES):
+            raise HTTPException(422, "invalid_worker_job_types")
+        temporary = any(
+            caps.get(flag) is True for flag in ("priority_only", "before_prefetch", "prefetch_only")
+        )
+        if temporary:
+            if caps.get("before_prefetch") and types != ["lyrics_align"]:
+                raise HTTPException(422, "invalid_worker_job_types")
+            declared = json.loads(worker["capabilities_json"])
+            if not set(types).issubset(declared.get("job_types", [])) or (
+                caps.get("priority_only") and not declared.get("after_chunk")
+            ):
+                raise HTTPException(409, "worker_capability_required")
+            caps["after_chunk"] = declared.get("after_chunk")
         worker_name = ((body.worker_name or worker["name"]).strip() or worker["name"])[:80]
         prefer_compact = bool(caps.get("prefer_compact_nas_audio", True))
 
@@ -840,81 +924,93 @@ class PodcastTranscriptionService:
             db.execute(
                 """
                 UPDATE transcription_workers
-                SET last_seen_at = ?, capabilities_json = ?, protocol_version = ?
+                SET last_seen_at = ?, capabilities_json = COALESCE(?,capabilities_json), protocol_version = ?
                 WHERE id = ?
                 """,
                 (
                     now_iso,
-                    caps_json,
-                    int(body.protocol_version or PROTOCOL_VERSION),
+                    None if temporary else caps_json,
+                    body.protocol_version,
                     worker["id"],
                 ),
             )
+            worker_load.record(db, worker["id"], body.telemetry, now_iso)
             reclaimed_events = self._reclaim_expired_leases(db, now_iso)
-            if not advertised:
-                return None
-
-            allow_transcribe = 1 if "transcribe" in advertised else 0
-            allow_voiceprint = 1 if "voiceprint_only" in advertised else 0
-            candidate = db.execute(
-                """
-                SELECT * FROM podcast_transcription_jobs
-                WHERE status = 'queued'
-                  AND (
-                    (? = 1 AND job_type = 'transcribe')
-                    OR (? = 1 AND job_type = 'voiceprint_only')
-                  )
-                ORDER BY created_at ASC
-                LIMIT 1
-                """,
-                (allow_transcribe, allow_voiceprint),
-            ).fetchone()
+            candidate = compute.next_job(db, worker["id"], caps, now_iso)
             if candidate is None:
                 return None
 
-            ep = db.execute(
-                """
-                SELECT id, podcast_id, title, audio_url, duration_seconds, local_path
-                FROM podcast_episodes WHERE id = ?
-                """,
-                (candidate["episode_id"],),
-            ).fetchone()
-            if ep is None:
-                db.execute(
-                    """
-                    UPDATE podcast_transcription_jobs
-                    SET status = 'failed', stage = 'failed',
-                        error_code = 'episode_not_found',
-                        error_detail = 'Episode no longer exists',
-                        retryable = 0, updated_at = ?, completed_at = ?
-                    WHERE id = ?
-                    """,
-                    (now_iso, now_iso, candidate["id"]),
-                )
-                return None
-
+            switched = None
+            if caps.get("priority_only"):
+                switched = db.execute(
+                    """SELECT progress_chunk FROM compute_jobs
+                    WHERE worker_id=? AND status='running' AND stage='transcribing'
+                    AND episode_id IS NOT NULL AND progress_chunk>0 AND progress_chunk<total_chunks
+                    ORDER BY updated_at DESC LIMIT 1""",
+                    (worker["id"],),
+                ).fetchone()
             db.execute(
                 """
-                UPDATE podcast_transcription_jobs
+                UPDATE compute_jobs
                 SET status = 'running', stage = 'downloading',
+                    switch_chunk=?,prefetched=?,chunk_finished_at=NULL,
+                    total_chunks=0,progress_chunk=0,elapsed_sec=0,
                     worker_id = ?, worker_name = ?, lease_expires_at = ?,
-                    attempt_count = attempt_count + 1,
+                    attempt_count = attempt_count + 1, version=version+1,
+                    fail_idempotency_key=NULL,retry_at=NULL,error_code=NULL,error_detail=NULL,
                     started_at = COALESCE(started_at, ?), updated_at = ?
                 WHERE id = ? AND status = 'queued'
                 """,
-                (worker["id"], worker_name, lease_iso, now_iso, now_iso, candidate["id"]),
+                (
+                    switched[0] if switched else None,
+                    caps.get("prefetch_only") is True,
+                    worker["id"],
+                    worker_name,
+                    lease_iso,
+                    now_iso,
+                    now_iso,
+                    candidate["id"],
+                ),
             )
             claimed = db.execute(
-                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (candidate["id"],)
+                "SELECT * FROM compute_jobs WHERE id = ?", (candidate["id"],)
             ).fetchone()
             if claimed is None or claimed["worker_id"] != worker["id"]:
                 return None
             claimed_row = dict(claimed)
-            ep_row = dict(ep)
+            if claimed["track_id"]:
+                payload = json.loads(claimed["extra_options_json"])
+                return {
+                    "job_id": claimed["id"],
+                    "job_type": "lyrics_align",
+                    "track_id": claimed["track_id"],
+                    "lease_sec": DEFAULT_LEASE_SEC,
+                    "audio_fetch_mode": "nas_only",
+                    "nas_audio_url": f"/api/v1/podcasts/transcription-jobs/{claimed['id']}/audio",
+                    "audio_duration_sec": (payload["snapshot"]["duration_ms"] or 0) / 1000,
+                    **{
+                        k: payload[k]
+                        for k in (
+                            "lyrics_text",
+                            "lyrics_line_ids",
+                            "lyrics_lead_ms",
+                            "lyrics_mode",
+                            "track_title",
+                            "track_artists",
+                        )
+                    },
+                }
+            ep_row = dict(
+                db.execute(
+                    """SELECT id,podcast_id,title,audio_url,duration_seconds,local_path
+                FROM podcast_episodes WHERE id=?""",
+                    (claimed["episode_id"],),
+                ).fetchone()
+            )
 
             if claimed_row["job_type"] == "voiceprint_only":
                 tr = db.execute(
-                    "SELECT raw_segments_json FROM podcast_episode_transcripts WHERE episode_id = ?",
+                    "SELECT COALESCE(polished_segments_json,raw_segments_json) AS raw_segments_json FROM podcast_episode_transcripts WHERE episode_id = ?",
                     (ep_row["id"],),
                 ).fetchone()
                 if tr is not None:
@@ -958,7 +1054,7 @@ class PodcastTranscriptionService:
         }
 
     def stream_job_audio(
-        self, job_id: str, worker: dict[str, Any], *, compact: bool = True
+        self, job_id: str, worker: dict[str, Any], *, request: Request, compact: bool = True
     ) -> Response:
         now_dt = _now_utc()
         lease_token: str | None = None
@@ -967,9 +1063,7 @@ class PodcastTranscriptionService:
         ep_title: str = "episode"
 
         with self.database.connect(write=True) as db:
-            job = db.execute(
-                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
-            ).fetchone()
+            job = db.execute("SELECT * FROM compute_jobs WHERE id = ?", (job_id,)).fetchone()
             if job is None:
                 raise HTTPException(404, "job_not_found")
             if job["worker_id"] != worker["id"]:
@@ -980,6 +1074,19 @@ class PodcastTranscriptionService:
             if expires is not None and expires < now_dt:
                 raise HTTPException(409, "job_lease_expired")
 
+            if job["track_id"]:
+                source = compute.authorized_audio(db, job, worker["id"])
+                if source["storage_backend"] == "gdrive":
+                    return request.app.state.remote_storage.response(
+                        "track",
+                        job["track_id"],
+                        source["format"],
+                        request,
+                        library_id=source["library_id"],
+                    )
+                return AudioResponse(
+                    Path(source["library_root"]), source, request
+                ).with_small_range()
             ep = db.execute(
                 "SELECT id, title, audio_url, local_path FROM podcast_episodes WHERE id = ?",
                 (job["episode_id"],),
@@ -1095,24 +1202,34 @@ class PodcastTranscriptionService:
                 "UPDATE transcription_workers SET last_seen_at = ? WHERE id = ?",
                 (now_iso, worker["id"]),
             )
-            job = db.execute(
-                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
-            ).fetchone()
+            job = db.execute("SELECT * FROM compute_jobs WHERE id = ?", (job_id,)).fetchone()
             if job is None:
                 raise HTTPException(404, "job_not_found")
             if job["status"] == "cancelled":
                 return {"ok": False, "cancelled": True}
-            if job["worker_id"] != worker["id"] or job["status"] != "running":
+            if (
+                job["worker_id"] != worker["id"]
+                or job["status"] != "running"
+                or job["lease_expires_at"] < now_iso
+            ):
                 raise HTTPException(409, "job_lease_lost")
 
+            worker_load.record(db, worker["id"], body.telemetry, now_iso)
             db.execute(
                 """
-                UPDATE podcast_transcription_jobs
-                SET stage = ?, progress_chunk = ?, total_chunks = ?,
+                UPDATE compute_jobs
+                SET chunk_finished_at = CASE WHEN ?='transcribing' AND ?>progress_chunk
+                           THEN ? ELSE chunk_finished_at END,
+                    prefetched=CASE WHEN ?='downloading' THEN prefetched ELSE 0 END,
+                    stage = ?, progress_chunk = ?, total_chunks = ?,
                     elapsed_sec = ?, lease_expires_at = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
+                    stage,
+                    body.chunk,
+                    now_iso,
+                    stage,
                     stage,
                     max(0, int(body.chunk)),
                     max(0, int(body.total_chunks)),
@@ -1123,13 +1240,23 @@ class PodcastTranscriptionService:
                 ),
             )
             job_dict = dict(
-                db.execute(
-                    "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
-                ).fetchone()
+                db.execute("SELECT * FROM compute_jobs WHERE id = ?", (job_id,)).fetchone()
             )
 
+            caps = json.loads(worker["capabilities_json"])
+            priority_pending = bool(
+                job["episode_id"]
+                and caps.get("after_chunk") is True
+                and "lyrics_align" in caps["job_types"]
+                and compute.next_job(db, worker["id"], caps | {"priority_only": True}, now_iso)
+            )
         self._emit_job_event(job_dict["episode_id"], job_dict)
-        return {"ok": True, "cancelled": False, "lease_expires_at": lease_iso}
+        return {
+            "ok": True,
+            "cancelled": False,
+            "lease_expires_at": lease_iso,
+            "priority_pending": priority_pending,
+        }
 
     def complete_job(
         self,
@@ -1138,33 +1265,27 @@ class PodcastTranscriptionService:
         body: CompleteJobRequest,
         idempotency_key: str | None,
     ) -> dict[str, Any]:
-        if int(body.protocol_version or PROTOCOL_VERSION) != PROTOCOL_VERSION:
+        if body.protocol_version != PROTOCOL_VERSION:
             raise HTTPException(426, "unsupported_worker_protocol_version")
         now_iso = _now_iso()
         body_job_type = body.job_type.strip().lower()
         if body_job_type not in _ALLOWED_JOB_TYPES:
             raise HTTPException(422, "invalid_job_type")
 
-        segments = validate_protocol_segments(body.segments)
-        cluster_embeddings = (
-            body.cluster_embeddings if isinstance(body.cluster_embeddings, dict) else {}
-        )
-        cue_seeds = body.cue_seeds if isinstance(body.cue_seeds, list) else []
-        metrics = body.metrics if isinstance(body.metrics, dict) else {}
-
+        metrics = body.metrics
+        result = {}
         job_dict: dict[str, Any] | None = None
         with self.database.connect(write=True) as db:
             db.execute(
                 "UPDATE transcription_workers SET last_seen_at = ? WHERE id = ?",
                 (now_iso, worker["id"]),
             )
-            job = db.execute(
-                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
-            ).fetchone()
+            job = db.execute("SELECT * FROM compute_jobs WHERE id = ?", (job_id,)).fetchone()
             if job is None:
                 raise HTTPException(404, "job_not_found")
             if (
                 job["status"] == "completed"
+                and job["worker_id"] == worker["id"]
                 and idempotency_key
                 and job["complete_idempotency_key"] == idempotency_key
             ):
@@ -1173,6 +1294,7 @@ class PodcastTranscriptionService:
                 job["status"] == "cancelled"
                 or job["worker_id"] != worker["id"]
                 or job["status"] != "running"
+                or job["lease_expires_at"] < now_iso
             ):
                 raise HTTPException(409, "job_cancelled_or_lease_lost")
 
@@ -1180,90 +1302,112 @@ class PodcastTranscriptionService:
             if body_job_type != job_type:
                 raise HTTPException(422, "job_type_mismatch")
 
-            episode_id = job["episode_id"]
-            if job_type == "transcribe" and not segments:
-                raise HTTPException(422, "empty_transcript")
-            if job_type == "voiceprint_only" and not segments:
-                existing_tr = db.execute(
-                    "SELECT raw_segments_json FROM podcast_episode_transcripts WHERE episode_id = ?",
-                    (episode_id,),
-                ).fetchone()
-                if existing_tr is not None:
-                    segments = validate_protocol_segments(
-                        _safe_json_loads(existing_tr["raw_segments_json"], [])
+            if job_type == "lyrics_align":
+                from wildstring.lyrics_alignment import validate_result
+
+                compute.authorized_audio(db, job, worker["id"])
+                if body.lyrics_result is None:
+                    raise HTTPException(422, "invalid_lyrics_result")
+                validate_result(json.loads(job["extra_options_json"]), body.lyrics_result)
+                result = {"track_id": job["track_id"]}
+            else:
+                from wildstring.podcast_people import reset_episode
+
+                episode_id = job["episode_id"]
+                cluster_embeddings = body.cluster_embeddings
+                cue_seeds = body.cue_seeds
+                embedding_dim = metrics.get("embedding_dim")
+                for entry in [*cluster_embeddings.values(), *cue_seeds]:
+                    if not isinstance(entry, dict) or not _to_unit_vector(entry.get("embedding")):
+                        raise HTTPException(422, "invalid_embedding")
+                    embedding_dim = embedding_dim or len(entry["embedding"])
+                    if (
+                        not body.embedding_model
+                        or entry.get("embedding_model", body.embedding_model)
+                        != body.embedding_model
+                        or len(entry["embedding"]) != embedding_dim
+                    ):
+                        raise HTTPException(422, "embedding_model_mismatch")
+                result = {"episode_id": episode_id}
+                if job_type == "voiceprint_only":
+                    if not cluster_embeddings:
+                        raise HTTPException(422, "empty_voiceprints")
+                    db.execute(
+                        """UPDATE podcast_episode_transcripts SET embedding_model=?,embedding_dim=?,
+                       cluster_embeddings_json=?,cue_seeds_json=? WHERE episode_id=?""",
+                        (
+                            body.embedding_model,
+                            embedding_dim,
+                            json.dumps(cluster_embeddings),
+                            json.dumps(cue_seeds),
+                            episode_id,
+                        ),
                     )
-                if not segments:
-                    raise HTTPException(422, "empty_transcript")
-
-            speaker_map = resolve_local_speaker_map(segments, cluster_embeddings, cue_seeds)
-            rendered = render_player_segments(segments, speaker_map)
-            speaker_count = len({s["speaker"] for s in rendered if s.get("speaker")})
-            embedding_dim = metrics.get("embedding_dim")
-            if embedding_dim is None and cluster_embeddings:
-                first_row = next(iter(cluster_embeddings.values()))
-                if isinstance(first_row, dict) and isinstance(first_row.get("embedding"), list):
-                    embedding_dim = len(first_row["embedding"])
-
-            db.execute(
-                """
-                INSERT INTO podcast_episode_transcripts (
-                    episode_id, job_id, status, transcription_model, embedding_model,
-                    embedding_dim, audio_source, audio_sha256, audio_duration_sec,
-                    segment_count, speaker_count, raw_segments_json, polished_segments_json,
-                    cluster_embeddings_json, cue_seeds_json, speaker_map_json,
-                    metrics_json, updated_at
-                ) VALUES (?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-                ON CONFLICT(episode_id) DO UPDATE SET
-                    job_id = excluded.job_id,
-                    transcript_version = podcast_episode_transcripts.transcript_version + 1,
-                    review_scope = 'none',
-                    status = 'ready',
-                    transcription_model = COALESCE(excluded.transcription_model, podcast_episode_transcripts.transcription_model),
-                    embedding_model = COALESCE(excluded.embedding_model, podcast_episode_transcripts.embedding_model),
-                    embedding_dim = COALESCE(excluded.embedding_dim, podcast_episode_transcripts.embedding_dim),
-                    audio_source = COALESCE(excluded.audio_source, podcast_episode_transcripts.audio_source),
-                    audio_sha256 = COALESCE(excluded.audio_sha256, podcast_episode_transcripts.audio_sha256),
-                    audio_duration_sec = COALESCE(excluded.audio_duration_sec, podcast_episode_transcripts.audio_duration_sec),
-                    segment_count = excluded.segment_count,
-                    speaker_count = excluded.speaker_count,
-                    raw_segments_json = excluded.raw_segments_json,
-                    polished_segments_json = CASE
-                        WHEN ? = 'transcribe' THEN NULL
-                        ELSE podcast_episode_transcripts.polished_segments_json
-                    END,
-                    cluster_embeddings_json = excluded.cluster_embeddings_json,
-                    cue_seeds_json = excluded.cue_seeds_json,
-                    speaker_map_json = excluded.speaker_map_json,
-                    metrics_json = excluded.metrics_json,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    episode_id,
-                    job_id,
-                    body.transcription_model,
-                    body.embedding_model,
-                    int(embedding_dim) if embedding_dim is not None else None,
-                    str(metrics["audio_source"]) if metrics.get("audio_source") else None,
-                    str(metrics["audio_sha256"]) if metrics.get("audio_sha256") else None,
-                    float(metrics["audio_duration_sec"])
-                    if metrics.get("audio_duration_sec") is not None
-                    else None,
-                    len(rendered),
-                    speaker_count,
-                    json.dumps(segments, ensure_ascii=False),
-                    json.dumps(cluster_embeddings, ensure_ascii=False),
-                    json.dumps(cue_seeds, ensure_ascii=False),
-                    json.dumps(speaker_map, ensure_ascii=False),
-                    json.dumps(metrics, ensure_ascii=False),
-                    now_iso,
-                    job_type,
-                ),
-            )
+                else:
+                    segments = validate_protocol_segments(body.segments)
+                    if not segments:
+                        raise HTTPException(422, "empty_transcript")
+                    reset_episode(db, episode_id)
+                    speaker_map = resolve_local_speaker_map(segments, cluster_embeddings, cue_seeds)
+                    rendered = render_player_segments(segments, speaker_map)
+                    speaker_count = len({s["speaker"] for s in rendered if s.get("speaker")})
+                    db.execute(
+                        """
+                        INSERT INTO podcast_episode_transcripts (
+                            episode_id, job_id, status, transcription_model, embedding_model,
+                            embedding_dim, audio_source, audio_sha256, audio_duration_sec,
+                            segment_count, speaker_count, raw_segments_json, polished_segments_json,
+                            cluster_embeddings_json, cue_seeds_json, speaker_map_json,
+                            metrics_json, updated_at
+                        ) VALUES (?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+                        ON CONFLICT(episode_id) DO UPDATE SET
+                            job_id = excluded.job_id,
+                            transcript_version = podcast_episode_transcripts.transcript_version + 1,
+                            review_scope = 'none',
+                            status = 'ready',
+                            transcription_model = COALESCE(excluded.transcription_model, podcast_episode_transcripts.transcription_model),
+                            embedding_model = excluded.embedding_model,
+                            embedding_dim = excluded.embedding_dim,
+                            audio_source = COALESCE(excluded.audio_source, podcast_episode_transcripts.audio_source),
+                            audio_sha256 = COALESCE(excluded.audio_sha256, podcast_episode_transcripts.audio_sha256),
+                            audio_duration_sec = COALESCE(excluded.audio_duration_sec, podcast_episode_transcripts.audio_duration_sec),
+                            segment_count = excluded.segment_count,
+                            speaker_count = excluded.speaker_count,
+                            raw_segments_json = excluded.raw_segments_json,
+                            polished_segments_json = NULL,
+                            cluster_embeddings_json = excluded.cluster_embeddings_json,
+                            cue_seeds_json = excluded.cue_seeds_json,
+                            speaker_map_json = excluded.speaker_map_json,
+                            metrics_json = excluded.metrics_json,
+                            updated_at = excluded.updated_at
+                        """,
+                        (
+                            episode_id,
+                            job_id,
+                            body.transcription_model,
+                            body.embedding_model,
+                            int(embedding_dim) if embedding_dim is not None else None,
+                            str(metrics["audio_source"]) if metrics.get("audio_source") else None,
+                            str(metrics["audio_sha256"]) if metrics.get("audio_sha256") else None,
+                            float(metrics["audio_duration_sec"])
+                            if metrics.get("audio_duration_sec") is not None
+                            else None,
+                            len(rendered),
+                            speaker_count,
+                            json.dumps(segments, ensure_ascii=False),
+                            json.dumps(cluster_embeddings, ensure_ascii=False),
+                            json.dumps(cue_seeds, ensure_ascii=False),
+                            json.dumps(speaker_map, ensure_ascii=False),
+                            json.dumps(metrics, ensure_ascii=False),
+                            now_iso,
+                        ),
+                    )
+                    result.update(segment_count=len(rendered), speaker_count=speaker_count)
             total_chunks = int(metrics.get("total_chunks") or job["total_chunks"] or 1)
             db.execute(
                 """
-                UPDATE podcast_transcription_jobs
-                SET status = 'completed', stage = 'completed',
+                UPDATE compute_jobs
+                SET status = 'completed', stage = 'completed',result_json=?,metrics_json=?,lease_expires_at=NULL,
                     progress_chunk = ?, total_chunks = ?,
                     elapsed_sec = ?, complete_idempotency_key = ?,
                     error_code = NULL, error_detail = NULL,
@@ -1271,6 +1415,10 @@ class PodcastTranscriptionService:
                 WHERE id = ?
                 """,
                 (
+                    json.dumps(body.lyrics_result, ensure_ascii=False)
+                    if job_type == "lyrics_align"
+                    else None,
+                    json.dumps(metrics, ensure_ascii=False),
                     total_chunks,
                     total_chunks,
                     float(metrics.get("elapsed_sec") or job["elapsed_sec"] or 0.0),
@@ -1281,18 +1429,11 @@ class PodcastTranscriptionService:
                 ),
             )
             job_dict = dict(
-                db.execute(
-                    "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
-                ).fetchone()
+                db.execute("SELECT * FROM compute_jobs WHERE id = ?", (job_id,)).fetchone()
             )
 
         self._emit_job_event(job_dict["episode_id"], job_dict)
-        return {
-            "ok": True,
-            "episode_id": job_dict["episode_id"],
-            "segment_count": len(rendered),
-            "speaker_count": speaker_count,
-        }
+        return {"ok": True, **result}
 
     def fail_job(
         self,
@@ -1308,44 +1449,66 @@ class PodcastTranscriptionService:
                 "UPDATE transcription_workers SET last_seen_at = ? WHERE id = ?",
                 (now_iso, worker["id"]),
             )
-            job = db.execute(
-                "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
-            ).fetchone()
+            job = db.execute("SELECT * FROM compute_jobs WHERE id = ?", (job_id,)).fetchone()
             if job is None:
                 raise HTTPException(404, "job_not_found")
             if (
-                job["status"] == "failed"
+                job["status"] in ("failed", "queued")
+                and job["worker_id"] == worker["id"]
                 and idempotency_key
                 and job["fail_idempotency_key"] == idempotency_key
             ):
                 return {"ok": True, "idempotent": True}
             if job["status"] == "cancelled":
                 return {"ok": True, "cancelled": True}
-            if job["worker_id"] != worker["id"] or job["status"] != "running":
+            if (
+                job["worker_id"] != worker["id"]
+                or job["status"] != "running"
+                or job["lease_expires_at"] < now_iso
+            ):
                 raise HTTPException(409, "job_lease_lost")
 
+            retry = (
+                body.retryable
+                and job["attempt_count"] < MAX_JOB_ATTEMPTS
+                and body.error_code
+                in {
+                    "download_failed",
+                    "audio_download_failed",
+                    "network_error",
+                    "download_timeout",
+                    "upload_failed",
+                }
+            )
+            retry_at = (
+                _now_iso(_now_utc() + timedelta(seconds=30 * job["attempt_count"]))
+                if retry
+                else None
+            )
+            status = "queued" if retry else "failed"
             db.execute(
                 """
-                UPDATE podcast_transcription_jobs
-                SET status = 'failed', stage = 'failed',
+                UPDATE compute_jobs
+                SET status=?,stage=?,retry_at=?,lease_expires_at=NULL,
                     error_code = ?, error_detail = ?, retryable = ?,
                     fail_idempotency_key = ?, updated_at = ?, completed_at = ?
                 WHERE id = ?
                 """,
                 (
+                    status,
+                    status,
+                    retry_at,
                     (body.error_code or "worker_internal_error").strip()[:64],
                     (body.error or "").strip()[:2000],
                     1 if body.retryable else 0,
                     idempotency_key,
                     now_iso,
-                    now_iso,
+                    None if retry else now_iso,
                     job_id,
                 ),
             )
             job_dict = dict(
-                db.execute(
-                    "SELECT * FROM podcast_transcription_jobs WHERE id = ?", (job_id,)
-                ).fetchone()
+                db.execute("SELECT * FROM compute_jobs WHERE id = ?", (job_id,)).fetchone()
             )
 
         self._emit_job_event(job_dict["episode_id"], job_dict)
@@ -1363,7 +1526,43 @@ class PodcastTranscriptionService:
         )
         def list_workers_route(response: Response):
             response.headers["Cache-Control"] = "no-store"
-            return {"workers": service.list_workers()}
+            workers = service.list_workers()
+            with service.database.connect() as db:
+                libraries = [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT id,name FROM libraries WHERE enabled=1 ORDER BY name"
+                    )
+                ]
+                grants = db.execute("SELECT worker_id,library_id FROM worker_libraries").fetchall()
+                for w in workers:
+                    w["library_ids"] = [
+                        r["library_id"] for r in grants if r["worker_id"] == w["id"]
+                    ]
+                queue = worker_load.overview(db, workers, _now_utc())
+            return {"workers": workers, "libraries": libraries, "queue": queue}
+
+        @router.put(
+            "/transcription-workers/{worker_id}/libraries",
+            dependencies=[Depends(auth.require_client), Depends(auth.require_owner)],
+        )
+        def set_libraries(worker_id: str, body: LibraryGrants):
+            with service.database.connect(write=True) as db:
+                if not db.execute(
+                    "SELECT 1 FROM transcription_workers WHERE id=? AND revoked_at IS NULL",
+                    (worker_id,),
+                ).fetchone():
+                    raise HTTPException(404, "worker_not_found")
+                if not body.library_ids.issubset(
+                    r[0] for r in db.execute("SELECT id FROM libraries WHERE enabled=1")
+                ):
+                    raise HTTPException(404, "library_not_found")
+                db.execute("DELETE FROM worker_libraries WHERE worker_id=?", (worker_id,))
+                db.executemany(
+                    "INSERT INTO worker_libraries(worker_id,library_id) VALUES(?,?)",
+                    [(worker_id, key) for key in body.library_ids],
+                )
+            return {"library_ids": sorted(body.library_ids)}
 
         @router.post(
             "/transcription-workers",
@@ -1384,6 +1583,26 @@ class PodcastTranscriptionService:
         def revoke_worker_route(worker_id: str, response: Response):
             response.headers["Cache-Control"] = "no-store"
             return service.revoke_worker(worker_id)
+
+        @router.post(
+            "/{podcast_id}/transcription-batch/preview", dependencies=[Depends(auth.require_client)]
+        )
+        def preview_batch_route(
+            podcast_id: str,
+            body: EpisodeBatch,
+            user: Annotated[dict, Depends(auth.require_session)],
+        ):
+            return service.preview_batch(podcast_id, user["id"], body)
+
+        @router.post(
+            "/{podcast_id}/transcription-batch", dependencies=[Depends(auth.require_client)]
+        )
+        def enqueue_batch_route(
+            podcast_id: str,
+            body: EpisodeBatch,
+            user: Annotated[dict, Depends(auth.require_session)],
+        ):
+            return service.enqueue_batch(podcast_id, user["id"], body)
 
         @router.get("/episodes/{episode_id}/transcript")
         def get_episode_transcript_route(
@@ -1435,7 +1654,7 @@ class PodcastTranscriptionService:
             compact: int = Query(default=1, ge=0, le=1),
         ):
             worker = service.authenticate_worker(request)
-            return service.stream_job_audio(job_id, worker, compact=bool(compact))
+            return service.stream_job_audio(job_id, worker, request=request, compact=bool(compact))
 
         @router.post("/transcription-jobs/{job_id}/progress")
         def progress_job_route(

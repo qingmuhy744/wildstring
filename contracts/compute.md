@@ -1,0 +1,71 @@
+# 转写与歌词校准任务
+
+路径均相对 `/api/v1`。服务端与 Worker 使用协议 V1，须同步更新。升级前停旧节点，备份数据库。迁移保留旧的任务 ID、逐字稿和审核记录，将运行中的旧任务退回队列。未升级的节点不参与派发。需要回退时停止派发，使用升级前备份并同步恢复节点版本。
+
+## 授权与领取
+
+- 实例所有者在「管理中心 → 转写节点」管理令牌。通过 `PUT /podcasts/transcription-workers/{worker_id}/libraries` 提交完整的 `library_ids` 列表。新节点无音乐授权，空列表收回全部。节点声明支持 `lyrics_align` 后，还需此项曲库授权。
+- Worker 在 `/podcasts/transcription-jobs` 下使用独立 Bearer 凭据，每次发送 `X-WildString-Worker-Protocol: 1`。领取和提交结果时，节点同时发送 `protocol_version: 1`。请求头缺失、版本不匹配或请求体声明不同版本均返回 426。早期实现即使标注为 V1，未发送协议头也需更新。HTTP 路由的 `v1` 只表示应用 API 路径。令牌仅用于节点协议。
+- `POST /claim` 通过 `capabilities.job_types` 声明支持的任务类型。没有任务返回 204。单次领取返回一个任务、租期和任务音频入口。节点通过 `/{job_id}/progress` 更新阶段、分片和用时，续租期间仍应检查取消。失去租约返回 409。使用 `Idempotency-Key` 重发同一结果可得到幂等确认。
+- `transcribe` 和 `voiceprint_only` 使用单集 ID。补声纹时传当前已校订的分组，缺少校订稿才用原稿。补提取不写回文字、时间、人工绑定及审核状态。详见[播客人物](podcast-people.md)。
+- `lyrics_align` 使用曲目 ID。领取、下载和提交时核对请求人的编辑权限、曲库访问、节点授权、曲目状态和文件签名。任务只携带实际唱词、对应行 ID 和必要元数据，音频仅能通过绑定节点和任务租约的 `/{job_id}/audio` 获取。完成后校验 `lyrics_result` 并保存候选。站内确认才生效，详见[歌词编辑](lyrics-editing.md)。
+
+## 调度
+
+`GET /compute/workers?track_id=...` 仅返回该曲目可用的歌词节点。歌词任务支持整集结束后接手（默认 `after_episode`）、分片后优先（`after_chunk`）、指定节点（`dedicated` 和 `worker_id`）。指定节点离线时保留选择。版本冲突或已开始的任务不可改派。
+
+| 临时领取声明 | 时机及限制 |
+| --- | --- |
+| `priority_only` | 播客进度响应给出 `priority_pending=true` 后，在分片落盘处领取一首 `after_chunk` 歌曲。须已声明支持安全切换并续租原任务。 |
+| `prefetch_only` | 只取未暂停的批量播客。预取已占用租约，切换前确认任务未被取消。 |
+| `before_prefetch` | 上一集已经结束、下一集已预取时，只查询当前节点可处理的歌词任务。包括整集后执行和指定节点的任务。 |
+
+临时声明只缩小本次领取范围，不修改常驻能力。常规领取先处理符合条件的单项，再处理批量任务。下载等临时错误可限次退避，永久错误保留失败原因。节点可在 `metrics.stage_seconds` 上报各阶段用时。服务端保存领取和确认时间。时间重叠的阶段不可直接累加为端到端耗时。
+
+## 站内任务管理
+
+- `GET /compute/jobs/{job_id}` 返回业务状态、版本、阶段和等待原因。音乐任务只允许提交者在仍有对应权限时查看，不返回私有快照。使用 `PATCH /compute/jobs/{job_id}/schedule` 提交版本及新模式，使用 `POST /compute/jobs/{job_id}/cancel` 取消未完成任务。
+- [节目页多选](podcast-progress.md#服务端逐字稿)在确认时创建批次。节目管理者可在「转写任务」查看，`GET /compute/batches?podcast_id=...` 读取最近批次，`GET /compute/batches/{batch_id}?offset=...` 读取单集详情。预取已领取的任务计为运行中。
+- `POST /compute/batches/{batch_id}/actions` 支持 `pause`、`resume`、`cancel_waiting` 和 `retry_failed`。暂停只阻止后续派发，取消等待项不会中止已领取任务。重试跳过该集已有更新任务的记录。任务总数包含提交时跳过项。待完成音频按未完成单集的完整时长统计，缺时长独立计数。预计耗时根据近期完成任务粗估，暂停或样本不足时不显示。
+
+## 节点负载
+
+实例所有者可在「管理中心 → 播客 → 转写节点」查看。沿用 `GET /podcasts/transcription-workers`。管理页可见时定期刷新，重回页面立即读取。刷新保留展开状态、正在填写的名称和未保存的授权。失权清空列表及刚创建的令牌。无权查看监控的用户仍可用曲目授权范围内的 `/compute/workers` 选择节点。
+
+- `queue` 统计可派发的转写、补声纹和歌词任务。暂停、退避、租约过期、已预取单列。未分配的任务只在全局统计一次。读取页面不会触发派发、续租或回收。
+- `workers[].jobs` 只包含有效租约，角色为当前任务、暂挂或预取。分片插入校准时保留原集的进度。离线但租约尚未过期时显示待重新连接。标题来自服务端，不回传任务中的歌词、音频地址或声纹。
+- `recent` 列出近期转写倍率、最近一集从领取到完成的时间和已上报的阶段耗时。按最近最多 10 集的有效音频秒数除以处理时间计算倍率，重叠的预取时间只计一次。歌词和补声纹任务不混入。显卡名称或总显存变化时重新统计，短暂无传感器读数时保留上次硬件标识。
+- `/claim` 和 `/progress` 请求体的可选顶层 `telemetry` 携带 `version`、`models_loaded`、`active_job_id`、`gpu` 与 `tuning`。仅接受[采样模型](../backend/src/wildstring/worker_load.py)定义的指标。节点提供的任务 ID 只能协助排列自己的有效租约。每台节点只存一份最新采样，吊销时删除。页面的更新时间指读取时间，节点采样时间指服务端接收时间。超过在线窗口后不展示硬件数值，零利用率属于有效数据。
+- GPU 利用率、整卡显存和温度取决于传感器。分配量和峰值属于节点进程，整卡使用量还包括其他进程。缺少硬件数据不阻断任务。节点无需开放本机状态页。不要将日志、地址、路径、凭据或环境文件上传为采样。
+
+### 节点本地配置
+
+在独立 Worker 的配置文件中设置 `WILDSTRING_TUNING_MODE`。管理中心只显示节点实际上报的模式、参数和来源，无法远程写入设置。
+
+| 模式 | 用途 |
+| --- | --- |
+| `auto` | 沿用硬件默认值和本机可用的测量结果，保留手工指定的参数。 |
+| `bounded` | 用 `WILDSTRING_VRAM_LIMIT_MIB` 给出显存预算，`WILDSTRING_WAIT_LIMIT_SEC` 给出可接受的单曲等待目标。它们用于选择参数，无法保证硬件峰值或排队时延。 |
+| `fixed` | 固定参数，适合复现实验或手动管理设备。 |
+
+在 `auto` 或 `bounded` 下，使用 `WILDSTRING_TUNING_PREFERENCE` 或 `--tuning-preference` 选择偏好。下面的分片秒数是目标值，实际切点会寻找邻近停顿。
+
+| 偏好 | 行为 |
+| --- | --- |
+| `auto` | 在[已测的本机 MOSS 配置](../docs/research/worker-benchmark-round1.md)或积累了足够有效转写样本后优先考虑批量策略。按转写速度和单曲等待目标缩短分片。其他配置从设备基线开始。 |
+| `batch` | 批量优先，目标 360 秒，允许预取下一集。 |
+| `interactive` | 交互优先，目标 180 秒，允许预取下一集。 |
+
+例如以下配置让节点按本机转写速度和一分钟等待目标选择策略。单曲提交者仍须选择“分片后优先”才会在播客分片边界插入。只需在节点本地修改配置，重启该 Worker 后生效。
+
+```dotenv
+WILDSTRING_TUNING_MODE=bounded
+WILDSTRING_TUNING_PREFERENCE=auto
+WILDSTRING_WAIT_LIMIT_SEC=60
+```
+
+- 显式指定的分片、预取和驻留值优先。希望自动选择时，移除这些覆盖项。设置 `WILDSTRING_WORKER_PREFETCH=0` 会锁定关闭预取。设备基线、显存预算、显存不足回退与等待目标会约束自动选择。策略在任务边界重算，停止新预取时仍处理已领取的任务。
+- `telemetry.tuning.preference` 表示本地偏好，`strategy` 为生效策略（`baseline`、`batch`、`interactive`、`custom`）。实际分片和预取以 `chunk_target_sec`、`prefetch` 为准。管理页在偏好和策略不同时分开显示，固定模式显示手动指定。没有新鲜采样时不推断策略。
+- `vocal_cache_enabled` 表示人声缓存开关，不代表每次请求命中。启用歌词校准的节点默认可在本地复用同一音频、同一人声分离配置的结果。改词后重新对齐，不复用旧时间轴。使用 `--no-vocal-cache` 禁用。
+
+更换显卡后，先比较同模型、同精度的处理倍率、单曲等待和异常重试。时长和显存预算不足以预测提速比例。模型和声纹库不会因管理页刷新而切换。

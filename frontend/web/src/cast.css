@@ -561,3 +561,28 @@
     display: none;
   }
 }
+
+.worker-grants {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.worker-grants summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  padding: 8px 0;
+}
+.worker-grant-options,
+.worker-grant-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.worker-grant-options {
+  gap: 8px 16px;
+  margin-block: 8px;
+}
+.worker-grant-options label {
+  min-height: 36px;
+  cursor: pointer;
+}

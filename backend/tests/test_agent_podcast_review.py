@@ -409,7 +409,7 @@ def test_retranscription_invalidates_old_review_and_undo(settings, authenticated
         claim = api.post(
             PODCASTS + "/transcription-jobs/claim",
             headers=worker_headers,
-            json={"worker_name": "local"},
+            json={"worker_name": "local", "capabilities": {"job_types": ["transcribe"]}},
         ).json()
         done = api.post(
             PODCASTS + "/transcription-jobs/" + claim["job_id"] + "/complete",

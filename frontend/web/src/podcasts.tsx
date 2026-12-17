@@ -20,6 +20,8 @@ import {
   PodcastSearchPage,
   prefetchPodcastDiscover,
 } from './podcast-search';
+import { BatchMonitor } from './podcast-batches';
+import { EpisodeBatchBar, type EpisodeSelection } from './podcast-episode-batch';
 import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
 import { openModalDialog } from './modal-dialog';
@@ -318,6 +320,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const visiblePodcasts = overviewPodcasts.filter((podcast) => podcast.followed);
   const [showTranscript, setShowTranscript] = useState(false);
   const [selectedEpisode, setSelectedEpisode] = useState<PodcastEpisode | null>(null);
+  const [monitor, setMonitor] = useState<string>();
+  const [selection, setSelection] = useState<EpisodeSelection | null>(null);
+  const selectButton = useRef<HTMLButtonElement>(null);
+  const exitSelection = () => {
+    setSelection(null);
+    requestAnimationFrame(() => selectButton.current?.focus({ preventScroll: true }));
+  };
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTarget, setDetailTarget] = useState<string | null>(null);
   const detailRequestSeqRef = useRef(0);
@@ -536,6 +545,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   );
 
   useEffect(() => {
+    setSelection(null);
     if (detailTarget) void loadDetail(detailTarget);
     return cancelDetail;
   }, [detailTarget, loadDetail, cancelDetail]);
@@ -606,6 +616,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   function clearShow() {
     cancelDetail();
+    setSelection(null);
     setDetailLoading(false);
     setDetailError(null);
     setDetailTarget(null);
@@ -776,6 +787,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     (id: string) => {
       setShowSearch(false);
       if (detailTarget === id) return loadDetail(id);
+      setSelection(null);
       setSelectedPodcast(null);
       setSelectedDetail(null);
       setDetailTarget(id);
@@ -1442,7 +1454,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   aria-label={t('podcasts.searchEpisodesPlaceholder')}
                   placeholder={t('podcasts.searchEpisodesPlaceholder')}
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSelection(null);
+                    setSearchQuery(e.target.value);
+                  }}
                 />
 
                 <div
@@ -1515,35 +1530,89 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               </div>
             </div>
 
-            <div
-              className="podcast-episode-scope"
-              role="group"
-              aria-label={t('podcasts.scopeGroupLabel')}
-            >
-              <button
-                type="button"
-                aria-pressed={episodeScope === 'saved'}
-                onClick={() => changeEpisodeScope('saved')}
+            <div className="episode-scope-row">
+              <div
+                className="podcast-episode-scope"
+                role="group"
+                aria-label={t('podcasts.scopeGroupLabel')}
               >
-                {t('podcasts.myDownloads')} <span>{personalDownloadCount ?? '—'}</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={episodeScope === 'downloaded'}
-                onClick={() => changeEpisodeScope('downloaded')}
-                title={t('podcasts.serverDownloadsTitle')}
-              >
-                {t('podcasts.serverDownloads')} <span>{downloadedCount}</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={episodeScope === 'all'}
-                onClick={() => changeEpisodeScope('all')}
-              >
-                {t('podcasts.allEpisodes')} <span>{selectedPodcast.total_episodes}</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  aria-pressed={episodeScope === 'saved'}
+                  onClick={() => changeEpisodeScope('saved')}
+                >
+                  {t('podcasts.myDownloads')} <span>{personalDownloadCount ?? '—'}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={episodeScope === 'downloaded'}
+                  onClick={() => changeEpisodeScope('downloaded')}
+                  title={t('podcasts.serverDownloadsTitle')}
+                >
+                  {t('podcasts.serverDownloads')} <span>{downloadedCount}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={episodeScope === 'all'}
+                  onClick={() => changeEpisodeScope('all')}
+                >
+                  {t('podcasts.allEpisodes')} <span>{selectedPodcast.total_episodes}</span>
+                </button>
+              </div>
 
+              {!selection && (
+                <div className="episode-scope-actions">
+                  {canManageSources && (
+                    <button
+                      type="button"
+                      className="podcast-toolbar-btn"
+                      aria-expanded={monitor === selectedPodcast.id}
+                      onClick={() =>
+                        setMonitor(monitor === selectedPodcast.id ? undefined : selectedPodcast.id)
+                      }
+                    >
+                      {t('compute.batches')}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    ref={selectButton}
+                    className="podcast-toolbar-btn"
+                    disabled={
+                      detailLoading ||
+                      !!detailError ||
+                      !selectedDetail?.total ||
+                      searchQuery.trim() !== searchTerm
+                    }
+                    onClick={() => setSelection({ ids: new Set(), locked: true })}
+                  >
+                    <Icon name="select" />
+                    {t('episodeBatch.select')}
+                  </button>
+                </div>
+              )}
+            </div>
+            {canManageSources && !selection && monitor === selectedPodcast.id && (
+              <BatchMonitor key={monitor} podcastId={monitor} />
+            )}
+            {selection && (
+              <EpisodeBatchBar
+                key={selectedPodcast.id + episodeQuery}
+                podcastId={selectedPodcast.id}
+                userId={userId}
+                canTranscribe={canManageSources}
+                query={episodeQuery}
+                selection={selection}
+                setSelection={setSelection}
+                onExit={exitSelection}
+                favorites={favorites}
+                onNotice={showNotice}
+                onRefresh={(downloads) => {
+                  void loadDetail(selectedPodcast.id, undefined, displayedEpisodes.length);
+                  if (downloads) void fetchQueue();
+                }}
+              />
+            )}
             {episodeScope === 'saved' && (
               <p className="download-records-note">{t('podcasts.savedScopeNote')}</p>
             )}
@@ -1590,10 +1659,47 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   episodes
                   page={{ items: displayedEpisodes, offset: 0 }}
                   measurements={measurements}
-                  listSize="episodes"
+                  listSize={selection ? 'select-episodes' : 'episodes'}
                   discOffsets={noDiscs}
                   renderTrack={(index) => {
                     const ep = displayedEpisodes[index];
+                    if (selection) {
+                      return (
+                        <label className="podcast-episode-row episode-select-row" key={ep.id}>
+                          <input
+                            type="checkbox"
+                            checked={selection.ids.has(ep.id)}
+                            disabled={selection.locked}
+                            aria-label={ep.title}
+                            onChange={(event) => {
+                              const ids = new Set(selection.ids);
+                              if (event.target.checked) ids.add(ep.id);
+                              else ids.delete(ep.id);
+                              setSelection({ ids, locked: false });
+                            }}
+                          />
+                          <span className="episode-main-info">
+                            <span className="episode-title">{ep.title}</span>
+                            <span className="episode-sub-meta">
+                              {ep.pub_date && <span>{formatEpisodeDate(ep.pub_date)}</span>}
+                              {ep.duration_seconds > 0 && (
+                                <span>{formatDuration(ep.duration_seconds)}</span>
+                              )}
+                              {ep.completed && <span>{t('episodeBatch.completed')}</span>}
+                              {ep.resource_saved && <span>{t('episodeBatch.saved')}</span>}
+                              {favorites.isFavorite(ep) && (
+                                <span>{t('podcasts.filterFavorited')}</span>
+                              )}
+                            </span>
+                            {ep.description && (
+                              <span className="episode-desc-snippet">
+                                {cleanPodcastDescription(ep.description)}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      );
+                    }
                     return (
                       <RowMenu
                         className={`podcast-episode-row${ep.completed ? ' completed' : ''}`}

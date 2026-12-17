@@ -457,13 +457,7 @@ export class PodcastProgressStore {
   }
 }
 
-export async function setEpisodeCompleted(
-  user: string,
-  id: string,
-  durationSeconds: number,
-  completed: boolean,
-): Promise<EpisodeProgress> {
-  const prefix = `wildstring:podcast-progress:${user}:`;
+export function progressDeviceId(user: string) {
   const deviceKey = `wildstring:device:${user}`;
   let device = eventId();
   try {
@@ -472,6 +466,16 @@ export async function setEpisodeCompleted(
   } catch {
     /* Playback remains available when storage is disabled. */
   }
+  return device;
+}
+
+export async function setEpisodeCompleted(
+  user: string,
+  id: string,
+  durationSeconds: number,
+  completed: boolean,
+): Promise<EpisodeProgress> {
+  const device = progressDeviceId(user);
   const currentResp = await fetch(`/api/v1/podcasts/episodes/${encodeURIComponent(id)}/progress`, {
     method: 'GET',
     credentials: 'same-origin',
@@ -507,18 +511,24 @@ export async function setEpisodeCompleted(
   });
   if (!saveResp.ok) throw new Error(`progress_${saveResp.status}`);
   const saved: EpisodeProgress = await saveResp.json();
+  storeManualProgress(user, saved);
+  window.dispatchEvent(new CustomEvent('wildstring:podcast-progress-updated', { detail: saved }));
+  return saved;
+}
+
+export function storeManualProgress(user: string, saved: EpisodeProgress) {
   try {
     localStorage.setItem(
-      prefix + id,
+      `wildstring:podcast-progress:${user}:${saved.episode_id}`,
       JSON.stringify({
         remote: saved,
-        session_id: sessionId,
+        session_id: saved.session_id,
         base_version: saved.version,
         sequence: 1,
         position_seconds: saved.position_seconds,
         duration_seconds: saved.duration_seconds,
-        event,
-        intent: completed ? 'resume' : 'restart',
+        event: saved.completed ? 'ended' : 'stop',
+        intent: saved.completed ? 'resume' : 'restart',
         dirty: false,
         conflict: false,
       } satisfies EpisodeCheckpoint),
@@ -526,7 +536,5 @@ export async function setEpisodeCompleted(
   } catch {
     /* Ignore local storage errors. */
   }
-  window.dispatchEvent(new CustomEvent('wildstring:podcast-progress-updated', { detail: saved }));
   window.dispatchEvent(new CustomEvent('wildstring:podcast-progress-manual', { detail: saved }));
-  return saved;
 }

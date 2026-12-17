@@ -579,9 +579,9 @@ def test_owner_tool_catalog_budget(settings, authenticated_client):
         def size(value):
             return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
-        assert len(tools) == 68
-        assert size(catalog) < 62_398 + 1024
-        assert size(schema) < 15_580 + 1024
+        assert len(tools) == 69
+        assert size(catalog) < 65_341 + 1024
+        assert size(schema) < 15_625 + 1024
 
 
 def test_native_http_decodes_json_string_structured_arguments_and_guides_lazy_errors(

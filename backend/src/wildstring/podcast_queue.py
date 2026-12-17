@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from wildstring.podcast_access import catalog_manager, require_programme
@@ -409,6 +409,31 @@ def routes(router: APIRouter, auth: Any, database: Any) -> None:
                 connection.execute("BEGIN IMMEDIATE")
                 snapshot, _ = _queue_view(connection, user["id"], repair=True)
         return snapshot
+
+    @router.post("/queue/resolve", dependencies=[Depends(auth.require_client)])
+    def resolve_queue(
+        episode_ids: Annotated[list[str], Body(embed=True, max_length=QUEUE_CAP)],
+        user: Annotated[dict, Depends(session)],
+    ):
+        with database.connect() as connection:
+            visible = _visible_episodes(connection, user["id"], episode_ids)
+            rows = connection.execute(
+                """
+                SELECT e.id,e.podcast_id,e.title,e.pub_date,e.episode_number,e.season_number,
+                       e.created_at,e.duration_seconds,p.title AS podcast_title,p.author,p.cover_url,
+                       COALESCE(pr.position_seconds,0) AS position_seconds,
+                       COALESCE(pr.completed,0) AS completed,f.episode_id IS NOT NULL AS favorite
+                FROM json_each(?) item JOIN podcast_episodes e ON e.id=item.value
+                JOIN podcasts p ON p.id=e.podcast_id
+                LEFT JOIN podcast_progress pr ON pr.episode_id=e.id AND pr.user_id=?
+                LEFT JOIN podcast_episode_favorites f ON f.episode_id=e.id AND f.user_id=?
+                """,
+                (json.dumps(list(visible)), user["id"], user["id"]),
+            )
+            return [
+                {**row, "completed": bool(row["completed"]), "favorite": bool(row["favorite"])}
+                for row in rows
+            ]
 
     @router.put("/queue", dependencies=[Depends(auth.require_client)])
     def put_queue(body: QueueUpdate, user: Annotated[dict, Depends(session)]):

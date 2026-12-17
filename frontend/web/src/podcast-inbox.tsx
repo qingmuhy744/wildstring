@@ -5,10 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import { Icon } from './icons';
 import { DesktopDialog } from './shortcuts';
-import type { PodcastEpisode, PodcastSummary } from './podcasts';
+import type { PodcastSummary } from './podcasts';
 import {
   getPodcastQueue,
-  readPodcastEpisode,
+  readQueueEpisodes,
   getQueuePreferences,
   isQueueConflict,
   normalizeDeliveryAction,
@@ -186,7 +186,7 @@ interface UnifiedPendingRow {
   origin: 'manual' | 'rule';
   title: string;
   showTitle?: string;
-  episode?: PodcastEpisode;
+  playable: boolean;
 }
 
 export function PodcastInboxDialog({
@@ -239,28 +239,18 @@ export function PodcastInboxDialog({
       const followed = followedResult.ok
         ? followedResult.value.filter((show) => show.followed)
         : [];
-      const resolvedQueue = await Promise.all(
-        remoteQueue.items.map(async (item): Promise<UnifiedPendingRow> => {
-          try {
-            const episode = await readPodcastEpisode(item.episode_id);
-            return {
-              episode_id: item.episode_id,
-              addedAt: item.added_at ?? '',
-              origin: item.origin,
-              title: episode.title,
-              showTitle: episode.podcast_title,
-              episode,
-            };
-          } catch {
-            return {
-              episode_id: item.episode_id,
-              addedAt: item.added_at ?? '',
-              origin: item.origin,
-              title: t('podcastInbox.unreadableEpisode'),
-            };
-          }
-        }),
-      );
+      const episodes = await readQueueEpisodes(remoteQueue.items);
+      const resolvedQueue = remoteQueue.items.map((item): UnifiedPendingRow => {
+        const episode = episodes.get(item.episode_id);
+        return {
+          episode_id: item.episode_id,
+          addedAt: item.added_at ?? '',
+          origin: item.origin,
+          title: episode?.title ?? t('podcastInbox.unreadableEpisode'),
+          showTitle: episode?.podcast_title,
+          playable: !!episode,
+        };
+      });
       if (generation !== loadGeneration.current) return;
       setRows(resolvedQueue);
       setQueueVersion(remoteQueue.version);
@@ -483,7 +473,7 @@ export function PodcastInboxDialog({
     );
   }
 
-  const playableCount = rows.filter((item) => item.episode).length;
+  const playableCount = rows.filter((item) => item.playable).length;
 
   return (
     <DesktopDialog
@@ -659,7 +649,7 @@ export function PodcastInboxDialog({
                         ↓
                       </button>
                     </span>
-                    {item.episode && (
+                    {item.playable && (
                       <button
                         type="button"
                         className="podcasts-action-btn"

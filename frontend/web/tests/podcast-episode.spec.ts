@@ -225,3 +225,267 @@ test('预览逐字稿不影响正在播放的内容，加载失败可重试，�
   expect(after.paused).toBe(false);
   expect(after.time).toBeGreaterThan(before.time);
 });
+
+test('单集多选沿用筛选，按列表顺序转写，失败时保留选择，不影响播放', async ({ page }) => {
+  await login(page);
+  const calls: string[][] = [];
+  const unexpected: string[] = [];
+  const previews: string[][] = [];
+  const queries: URLSearchParams[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      path.includes('/podcasts/episodes/') &&
+      (path.endsWith('/stream') ||
+        path.endsWith('/transcript') ||
+        (path.endsWith('/progress') && request.method() !== 'GET'))
+    )
+      unexpected.push(path);
+    if (path.endsWith('/episode-selection')) queries.push(new URL(request.url()).searchParams);
+  });
+  const routePath = '**/podcasts/radio-test/transcription-batch';
+  await page.route(routePath + '/preview', (route) => {
+    const ids = route.request().postDataJSON().episode_ids;
+    previews.push(ids);
+    return route.fulfill({
+      json: {
+        episode_ids: ids.slice(0, 1),
+        duration_seconds: 180,
+        unknown: 0,
+        ready: 1,
+        busy: 0,
+        configured_workers: 1,
+        online_workers: 0,
+      },
+    });
+  });
+  await page.route(routePath, (route) => {
+    calls.push(route.request().postDataJSON().episode_ids);
+    return calls.length === 1
+      ? route.fulfill({ status: 503, json: { detail: 'unavailable' } })
+      : route.fulfill({ json: { queued: 1, skipped: 0 } });
+  });
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await page.getByRole('button', { name: /^全部单集/ }).click();
+  await page.getByRole('button', { name: '未听完', exact: true }).click();
+  await page.locator('.podcast-search-input').fill('第');
+  const enter = page.getByRole('button', { name: '多选', exact: true });
+  const bar = page.getByRole('group', { name: '单集批量操作' });
+  const rows = page.locator('.podcast-episode-row');
+  await expect(enter).toBeEnabled();
+  expect(queries).toHaveLength(0);
+  await enter.click();
+  const transcribe = bar.getByRole('button', { name: '生成逐字稿' });
+  await expect(transcribe).toBeDisabled();
+  expect(Object.fromEntries(queries[0])).toMatchObject({
+    scope: 'all',
+    filter: 'unplayed',
+    q: '第',
+  });
+  await rows.nth(1).getByRole('checkbox').check();
+  await rows.first().locator('.episode-title').click();
+  await expect(bar.getByRole('status')).toContainText('已选 2 集');
+  const dialog = page.getByRole('dialog', { name: '生成逐字稿' });
+  await transcribe.click();
+  await expect(dialog).toContainText('节点离线');
+  await expect(dialog).toContainText('1 集已有逐字稿');
+  await expect(dialog).toContainText('可生成 1 集逐字稿 · 3:00');
+  expect(calls).toHaveLength(0);
+  const submit = dialog.getByRole('button', { name: '加入转写队列' });
+  await submit.click();
+  await expect(dialog.getByRole('alert')).toContainText('已保留选择');
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(enter).toBeFocused();
+  expect(previews[0]).toHaveLength(2);
+  expect(calls).toEqual([[previews[0][0]], [previews[0][0]]]);
+  expect(unexpected).toEqual([]);
+});
+
+test('跨页全选按顺序追加待播，保留重复单集原来的位置和来源', async ({ page }) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  const pending = Array.from({ length: 619 }, (_, i) => ({
+    id: 'test-' + i,
+    version: 0,
+    saved: false,
+    completed: false,
+    favorite: false,
+  }));
+  await page.route('**/radio-test/episode-selection?*', (route) =>
+    route.fulfill({ json: pending }),
+  );
+  let queue = [{ episode_id: 'test-4', origin: 'rule' }];
+  const writes: string[][] = [];
+  await page.route('**/api/v1/podcasts/queue', (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { items: queue, version: 13 } });
+    const body = route.request().postDataJSON();
+    expect(body.version).toBe(13);
+    expect(body.items[0]).toEqual(queue[0]);
+    queue = body.items;
+    writes.push(body.items.map((item: { episode_id: string }) => item.episode_id));
+    return route.fulfill({ json: { items: body.items, version: 14 } });
+  });
+  await page.getByRole('button', { name: '多选', exact: true }).click();
+  const bar = page.getByRole('group', { name: '单集批量操作' });
+  await bar.getByRole('checkbox').check();
+  await expect(bar.getByRole('status')).toHaveText('已选 619 集');
+  await bar.getByRole('button', { name: '加入待播' }).click();
+  await expect(bar).toHaveCount(0);
+  expect(writes).toEqual([
+    ['test-4', ...pending.filter((item) => item.id !== 'test-4').map((item) => item.id)],
+  ]);
+
+  const lookups: string[][] = [];
+  await page.route('**/api/v1/podcasts/queue/resolve', (route) => {
+    const ids: string[] = route.request().postDataJSON().episode_ids;
+    lookups.push(ids);
+    return route.fulfill({
+      json: ids
+        .slice()
+        .reverse()
+        .map((id) => ({ id, title: '第 ' + id + ' 集', podcast_title: '样例节目' })),
+    });
+  });
+  await page.getByRole('button', { name: '待播列表', exact: true }).click();
+  const titles = page.locator('.podcast-inbox-item strong');
+  await expect(titles).toHaveCount(619);
+  await expect(titles.first()).toHaveText('第 test-4 集');
+  await expect(titles.last()).toHaveText('第 test-618 集');
+  expect(lookups).toEqual(writes);
+});
+
+test('单集多选可批量收藏和标记，取消个人保存必须确认，切换范围退出多选', async ({ page }) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  const enter = page.getByRole('button', { name: '多选', exact: true });
+  const bar = page.getByRole('group', { name: '单集批量操作' });
+  const rows = page.locator('.podcast-episode-row');
+  const actions: string[] = [];
+  const flags = { saved: false, completed: false, favorite: false, version: 0 };
+  await page.route('**/radio-test/episode-selection?*', (route) =>
+    route.fulfill({
+      json: [
+        { id: 'radio-6', ...flags },
+        { id: 'radio-5', ...flags },
+      ],
+    }),
+  );
+  await page.route('**/radio-test/episode-actions', (route) => {
+    const { action, episode_ids } = route.request().postDataJSON();
+    expect(episode_ids).toEqual(['radio-6', 'radio-5']);
+    actions.push(action);
+    if (action === 'save' || action === 'release') flags.saved = action === 'save';
+    if (action === 'complete' || action === 'uncomplete') flags.completed = action === 'complete';
+    if (action === 'favorite' || action === 'unfavorite') flags.favorite = action === 'favorite';
+    return route.fulfill({ json: { progress: [], conflicts: {} } });
+  });
+  const choose = async () => {
+    await enter.click();
+    await bar.getByRole('checkbox').check();
+  };
+  const menu = async (label: string) => {
+    await bar.getByRole('button', { name: '更多批量操作' }).click();
+    await page.getByRole('menuitem', { name: label, exact: true }).click();
+  };
+  for (const label of ['收藏', '取消收藏', '标为已听完', '标为未听完']) {
+    await choose();
+    await menu(label);
+    await expect(bar).toHaveCount(0);
+  }
+  await choose();
+  await bar.getByRole('button', { name: '保存到服务器' }).click();
+  const modal = page.getByRole('dialog');
+  await modal.getByRole('button', { name: '保存到服务器' }).click();
+  await expect(bar).toHaveCount(0);
+  await choose();
+  await menu('取消个人保存');
+  await expect(modal).toContainText('共享音频');
+  await page.keyboard.press('Escape');
+  await expect(rows.first().getByRole('checkbox')).toBeChecked();
+  expect(actions).toEqual(['favorite', 'unfavorite', 'complete', 'uncomplete', 'save']);
+  await menu('取消个人保存');
+  await modal.getByRole('button', { name: '取消个人保存' }).click();
+  await expect(bar).toHaveCount(0);
+  expect(actions.at(-1)).toBe('release');
+  await choose();
+  await page.getByRole('button', { name: /^全部单集/ }).click();
+  await expect(bar).toHaveCount(0);
+});
+test('批量进度冲突仅保留变化的单集，确认后用最新版本重试', async ({ page }) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await page.route('**/radio-test/episode-selection?*', (route) =>
+    route.fulfill({
+      json: ['radio-6', 'radio-5'].map((id) => ({
+        id,
+        version: 0,
+        saved: false,
+        completed: false,
+        favorite: false,
+      })),
+    }),
+  );
+  const writes: { episode_ids: string[]; versions: Record<string, number> }[] = [];
+  await page.route('**/radio-test/episode-actions', (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { progress: [], conflicts: writes.length === 1 ? { 'radio-5': 2 } : {} },
+    });
+  });
+  await page.getByRole('button', { name: '多选', exact: true }).click();
+  const bar = page.getByRole('group', { name: '单集批量操作' });
+  await bar.getByRole('checkbox').check();
+  const mark = async () => {
+    await bar.getByRole('button', { name: '更多批量操作' }).click();
+    await page.getByRole('menuitem', { name: '标为已听完' }).click();
+  };
+  await mark();
+  await expect(bar.getByRole('alert')).toContainText('1 集的进度发生变化');
+  await expect(bar.getByRole('status')).toHaveText('已选 1 集');
+  await mark();
+  await expect(bar).toHaveCount(0);
+  expect(writes[1]).toMatchObject({ episode_ids: ['radio-5'], versions: { 'radio-5': 2 } });
+});
+
+test('多选读取失败可重试，缺少节点只提示配置，关闭后保留勾选和焦点', async ({ page }) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  await page.route(
+    '**/radio-test/episode-selection?*',
+    (route) => route.fulfill({ status: 503, json: { detail: 'unavailable' } }),
+    { times: 1 },
+  );
+  await page.route('**/radio-test/transcription-batch/preview', (route) =>
+    route.fulfill({
+      json: {
+        episode_ids: ['radio-6'],
+        duration_seconds: 25,
+        unknown: 0,
+        ready: 0,
+        busy: 0,
+        configured_workers: 0,
+        online_workers: 0,
+      },
+    }),
+  );
+  await page.getByRole('button', { name: '多选', exact: true }).click();
+  const bar = page.getByRole('group', { name: '单集批量操作' });
+  await bar.getByRole('button', { name: '重试' }).click();
+  const box = page.locator('.podcast-episode-row').first().getByRole('checkbox');
+  await box.check();
+  const trigger = bar.getByRole('button', { name: '生成逐字稿' });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '生成逐字稿' });
+  await expect(dialog.getByRole('status')).toContainText('配置算力节点');
+  await expect(dialog.getByRole('button', { name: '加入转写队列' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(box).toBeChecked();
+});

@@ -35,6 +35,7 @@ PROFILE_SCOPES = {
     ),
     "librarian": frozenset(
         {
+            "lyrics:review",
             "books:read",
             "books:write",
             "books:upload_ebook",
@@ -61,6 +62,7 @@ PROFILE_SCOPES = {
     ),
     "editor": frozenset(
         {
+            "lyrics:review",
             "books:read",
             "books:write",
             "books:scrape_metadata",

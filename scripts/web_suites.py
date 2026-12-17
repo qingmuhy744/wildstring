@@ -21,6 +21,8 @@ SUITES: dict[str, tuple[dict[str, str], list[str]]] = {
             "podcast-presentation.spec.ts",
             "ui-design-standards.spec.ts",
             "podcast-episode.spec.ts",
+            "podcast-people.spec.ts",
+            "podcast-compute.spec.ts",
             "podcast-favorite-challenge.spec.ts",
             "podcast-progress.spec.ts",
             "personal-settings.spec.ts",

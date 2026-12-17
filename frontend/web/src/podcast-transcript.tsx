@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
+import { PodcastPeople } from './podcast-people';
 import type { PlaybackPosition } from './playback-state';
 import {
   cancelEpisodeTranscription,
@@ -70,7 +71,12 @@ export function useEpisodeTranscript(episodeId: string | null) {
     if (!episodeId) return;
     void refresh();
     const onEvent = (event: Event) => {
-      if ((event as CustomEvent<TranscriptionEventPayload>).detail?.episode_id === episodeId)
+      const detail = (event as CustomEvent<TranscriptionEventPayload>).detail;
+      if (
+        'episode_ids' in detail
+          ? detail.episode_ids.includes(episodeId)
+          : detail.episode_id === episodeId
+      )
         void refresh();
     };
     window.addEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
@@ -132,6 +138,7 @@ export function PodcastTranscript({
     [segments],
   );
   const [error, setError] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
   const [following, setFollowing] = useState(true);
   const [loading, setLoading] = useState(false);
   const job = remote?.job ?? null;
@@ -260,6 +267,21 @@ export function PodcastTranscript({
               }
             }}
           />
+        )}
+        {!hasLocalOverride && remote?.can_transcribe && remote.transcript && (
+          <>
+            <button type="button" onClick={() => setPeopleOpen(true)}>
+              {t('podcastPeople.title')}
+            </button>
+            {peopleOpen && (
+              <PodcastPeople
+                key={remote.episode_id}
+                episodeId={remote.episode_id}
+                canExtract={canStart && !canCancel}
+                onClose={() => setPeopleOpen(false)}
+              />
+            )}
+          </>
         )}
         {position && segments && (
           <button type="button" aria-pressed={following} onClick={() => setFollowing(!following)}>

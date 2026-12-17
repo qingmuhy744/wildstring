@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.1-alpha.5](docs/releases/v0.9.1-alpha.5.md)** · Web adds paged podcast browsing, smooth transcript following and local seek previews. Optional Apple Music charts and ListenBrainz artist recommendations, plus human approval for MCP transcript edits. Back up before upgrading to SQLite schema 81.
+- **Pre-release [v0.9.1-alpha.6](docs/releases/v0.9.1-alpha.6.md)** · Batch podcast actions, speaker review, lyric timing and worker monitoring on the Web. Back up before migrating to SQLite schema 83 and update the server and worker together.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 

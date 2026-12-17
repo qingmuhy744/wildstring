@@ -41,7 +41,13 @@ from wildstring.podcast_access import (
     require_episode,
     require_programme,
 )
-from wildstring.podcast_catalog import EpisodePageQuery, episode_page
+from wildstring.podcast_catalog import (
+    EpisodeAction,
+    EpisodePageQuery,
+    EpisodeSelection,
+    episode_page,
+    select_episodes,
+)
 from wildstring.podcast_catalog_policy import PodcastCatalogPolicy
 from wildstring.podcast_download_settings import (
     DownloadSettingsUpdate,
@@ -50,7 +56,13 @@ from wildstring.podcast_download_settings import (
 )
 from wildstring.podcast_follows import FollowUpdate, follow, followed_ids
 from wildstring.podcast_identity import feed_keys, normalize_feed_url
-from wildstring.podcast_progress import ProgressState, ProgressWrite, get_progress, save_progress
+from wildstring.podcast_progress import (
+    ProgressState,
+    ProgressWrite,
+    get_progress,
+    mark_episodes,
+    save_progress,
+)
 from wildstring.podcast_publishers import (
     PodcastPublishers,
     PublisherAssignment,
@@ -2683,38 +2695,81 @@ class PodcastManager:
             podcast_id = require_episode(db, user_id, episode_id)
             if favorite:
                 admit(db, user_id, podcast_id)
-                db.execute(
-                    "INSERT OR IGNORE INTO podcast_episode_favorites(user_id, episode_id, created_at) VALUES (?, ?, ?)",
-                    (user_id, episode_id, datetime.now(UTC).isoformat()),
-                )
-                db.execute(
-                    "INSERT OR IGNORE INTO podcast_resource_state(episode_id) VALUES (?)",
-                    (episode_id,),
-                )
-                db.execute(
-                    "UPDATE podcast_resource_state SET zero_since=NULL WHERE episode_id=?",
-                    (episode_id,),
-                )
-            else:
-                db.execute(
-                    "DELETE FROM podcast_episode_favorites WHERE user_id=? AND episode_id=?",
-                    (user_id, episode_id),
-                )
-                stamp = time.time()
-                db.execute(
-                    """UPDATE podcast_resource_state SET zero_since=COALESCE(zero_since, ?)
-                    WHERE episode_id=?
-                      AND NOT EXISTS(SELECT 1 FROM podcast_resource_refs WHERE episode_id=?)
-                      AND NOT EXISTS(SELECT 1 FROM podcast_episode_favorites WHERE episode_id=?)""",
-                    (stamp, episode_id, episode_id, episode_id),
-                )
+            self._write_favorite(db, episode_id, user_id, favorite)
         return {"episode_id": episode_id, "favorite": favorite, "loved": favorite}
+
+    def _write_favorite(self, db, episode_id, user_id, favorite):
+        if favorite:
+            db.execute(
+                "INSERT OR IGNORE INTO podcast_episode_favorites(user_id, episode_id, created_at) VALUES (?, ?, ?)",
+                (user_id, episode_id, datetime.now(UTC).isoformat()),
+            )
+            db.execute(
+                "INSERT OR IGNORE INTO podcast_resource_state(episode_id) VALUES (?)",
+                (episode_id,),
+            )
+            db.execute(
+                "UPDATE podcast_resource_state SET zero_since=NULL WHERE episode_id=?",
+                (episode_id,),
+            )
+        else:
+            db.execute(
+                "DELETE FROM podcast_episode_favorites WHERE user_id=? AND episode_id=?",
+                (user_id, episode_id),
+            )
+            stamp = time.time()
+            db.execute(
+                """UPDATE podcast_resource_state SET zero_since=COALESCE(zero_since, ?)
+                WHERE episode_id=?
+                  AND NOT EXISTS(SELECT 1 FROM podcast_resource_refs WHERE episode_id=?)
+                  AND NOT EXISTS(SELECT 1 FROM podcast_episode_favorites WHERE episode_id=?)""",
+                (stamp, episode_id, episode_id, episode_id),
+            )
+
+    def apply_episode_action(self, podcast_id: str, user_id: str, request: EpisodeAction):
+        ids = list(dict.fromkeys(request.episode_ids))
+        action = request.action
+        downloads = []
+        progress = []
+        conflicts = {}
+        with self.database.connect(write=True) as db:
+            db.execute("BEGIN IMMEDIATE")
+            require_programme(db, user_id, podcast_id)
+            rows = db.execute(
+                """SELECT e.id,e.duration_seconds,e.local_path,e.download_status
+                   FROM json_each(?) item JOIN podcast_episodes e ON e.id=item.value
+                   WHERE e.podcast_id=? ORDER BY item.key""",
+                (json.dumps(ids), podcast_id),
+            ).fetchall()
+            if len(rows) != len(ids):
+                raise HTTPException(404, "episode_not_found")
+            if action not in ("unfavorite", "release"):
+                admit(db, user_id, podcast_id)
+            if action in ("complete", "uncomplete"):
+                progress, conflicts = mark_episodes(
+                    db, user_id, rows, request.versions, request.device_id, action == "complete"
+                )
+            elif action in ("favorite", "unfavorite"):
+                for key in ids:
+                    self._write_favorite(db, key, user_id, action == "favorite")
+            elif action == "release":
+                for key in ids:
+                    self.resources.release_manual(db, key, user_id)
+            elif action == "save":
+                downloads = [
+                    row["id"] for row in rows if not self.resources.retain(db, row, user_id)
+                ]
+        if progress:
+            self.auto_downloads.reconcile(user_id, podcast_id)
+        for key in downloads:
+            self.queue_download_episode(key)
+        return {"progress": progress, "conflicts": conflicts}
 
 
 def podcast_router(
     manager: PodcastManager, auth: Auth, *, search: Any, identity_backfill: Any
 ) -> APIRouter:
-    from wildstring import podcast_opml
+    from wildstring import podcast_opml, podcast_people
 
     router = APIRouter(prefix="/api/v1/podcasts", tags=["podcasts"])
     publishers = PodcastPublishers(manager.database)
@@ -2724,6 +2779,7 @@ def podcast_router(
     identity_backfill.routes(router, auth)
     # The application lifespan schedules the automatic start-up run on this instance.
     manager.identity_backfill = identity_backfill
+    podcast_people.routes(router, auth, manager.database)
     podcast_opml.routes(
         router,
         auth,
@@ -3041,6 +3097,34 @@ def podcast_router(
         page: Annotated[EpisodePageQuery, Query()],
     ):
         return manager.get_podcast_detail(podcast_id, user["id"], page)
+
+    @router.get("/{podcast_id}/episode-selection")
+    def get_episode_selection(
+        podcast_id: str,
+        user: Annotated[dict, Depends(auth.require_session)],
+        query: Annotated[EpisodeSelection, Query()],
+    ):
+        with manager.database.connect() as db:
+            require_programme(db, user["id"], podcast_id)
+            rows, *_ = select_episodes(db, podcast_id, user["id"], query)
+            return [
+                {
+                    "id": row["id"],
+                    "version": row["progress_version"],
+                    "saved": bool(row["resource_saved"]),
+                    "completed": bool(row["completed"]),
+                    "favorite": bool(row["favorite"]),
+                }
+                for row in rows
+            ]
+
+    @router.post("/{podcast_id}/episode-actions", dependencies=[Depends(auth.require_client)])
+    def episode_actions(
+        podcast_id: str,
+        body: EpisodeAction,
+        user: Annotated[dict, Depends(auth.require_session)],
+    ):
+        return manager.apply_episode_action(podcast_id, user["id"], body)
 
     @router.get("/{podcast_id}/playback")
     def get_playback_order(podcast_id: str, user: Annotated[dict, Depends(auth.require_session)]):

@@ -30,6 +30,7 @@ EXEMPT_PREFIXES = (
     "users",
     "manage/users",
     "podcasts",
+    "compute/batches",
     "libraries",
     "remote-storage",
     "site-access",

@@ -3,9 +3,11 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { BookRuleDraftPreview, GenerateRule } from './book-library-rules';
 import { Icon } from './icons';
+import { LyricsAlignment } from './lyrics-alignment';
 import {
   CurationDraftPreview,
   TranscriptDraftPreview,
+  LyricsRevisionPreview,
   DraftEvidence,
   LyricLinesDiff,
   lyricQualityLabel,
@@ -122,6 +124,7 @@ function DraftDetail({
     [error, setError] = useState(''),
     [ruleStale, setRuleStale] = useState(false),
     [editing, setEditing] = useState(false),
+    [aligning, setAligning] = useState(false),
     [confirmRevert, setConfirmRevert] = useState(false),
     [coverReady, setCoverReady] = useState(false),
     [name, setName] = useState(draft.title),
@@ -148,6 +151,7 @@ function DraftDetail({
     );
     setRuleStale(false);
     setEditing(false);
+    setAligning(false);
     setConfirmRevert(false);
     setCoverReady(false);
     setError('');
@@ -163,6 +167,10 @@ function DraftDetail({
         body: JSON.stringify({ version: draft.version }),
       });
       setConfirmRevert(false);
+      if (draft.kind === 'lyrics_revision')
+        window.dispatchEvent(
+          new CustomEvent('wildstring:lyrics-updated', { detail: draft.payload.track_id }),
+        );
       onApplied();
       notifyInboxChanged();
       await onUpdated(result, 'revert');
@@ -211,7 +219,17 @@ function DraftDetail({
     }
     return () => controller.abort();
   }, [draft.id, draft.version]);
-  async function action(kind: 'accept' | 'reject' | 'edit') {
+  async function aligned() {
+    onApplied();
+    notifyInboxChanged();
+    try {
+      const saved = await api<AgentDraft>(`/agent/drafts/${draft.id}`);
+      await onUpdated(saved, 'accept');
+    } catch (reason) {
+      setError(errorText(reason));
+    }
+  }
+  async function action(kind: 'accept' | 'reject' | 'edit' | 'approve') {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -257,7 +275,7 @@ function DraftDetail({
           method: kind === 'edit' ? 'PATCH' : 'POST',
           body: JSON.stringify({
             version: draft.version,
-            ...(kind === 'accept' && draft.preview_digest
+            ...((kind === 'accept' || kind === 'approve') && draft.preview_digest
               ? { preview_digest: draft.preview_digest }
               : {}),
             ...(kind === 'accept' ? { idempotency_key: idempotency.current } : {}),
@@ -270,9 +288,14 @@ function DraftDetail({
           }),
         },
       );
-      if (result.status === 'applied') onApplied();
-      else notifyInboxChanged();
-      await onUpdated(result, kind);
+      if (result.status === 'applied') {
+        if (draft.kind === 'lyrics_revision')
+          window.dispatchEvent(
+            new CustomEvent('wildstring:lyrics-updated', { detail: draft.payload.track_id }),
+          );
+        onApplied();
+      } else notifyInboxChanged();
+      await onUpdated(result, kind === 'approve' ? 'edit' : kind);
     } catch (reason) {
       if (
         draft.kind === 'book_rule' &&
@@ -296,7 +319,7 @@ function DraftDetail({
     ((draft.kind === 'book_rule' || draft.kind === 'podcast_transcript_review') && ruleManager) ||
     draft.kind === 'playlist' ||
     user.profile === 'owner' ||
-    (bookCuration && user.profile !== 'listener');
+    ((bookCuration || draft.kind === 'lyrics_revision') && user.profile !== 'listener');
   return (
     <article
       className={bookCuration ? 'workspace-card book-curation-workbench' : 'workspace-card'}
@@ -313,6 +336,7 @@ function DraftDetail({
                 intake: t('agentWorkbench.kindIntake'),
                 lyrics: t('agentWorkbench.kindLyrics'),
                 lyrics_batch: t('agentWorkbench.kindLyricsBatch'),
+                lyrics_revision: t('lyricsRevision.title'),
                 podcast_transcript_review: t('transcriptReview.title'),
                 cover: t('agentWorkbench.kindCover'),
                 album_metadata: t('agentWorkbench.kindAlbumMetadata'),
@@ -508,6 +532,8 @@ function DraftDetail({
             </ol>
           </>
         )
+      ) : draft.kind === 'lyrics_revision' ? (
+        <LyricsRevisionPreview draft={draft} />
       ) : draft.kind === 'podcast_transcript_review' ? (
         <TranscriptDraftPreview draft={draft} />
       ) : draft.kind === 'book_rule' ? (
@@ -608,6 +634,22 @@ function DraftDetail({
         </p>
       )}
       {!bookCuration && draft.kind !== 'book_rule' && <DraftEvidence evidence={draft.evidence} />}
+      {draft.kind === 'lyrics_revision' &&
+        draft.status === 'approved' &&
+        permitted &&
+        draft.preview_digest && (
+          <LyricsAlignment
+            key={draft.id}
+            trackId={String(draft.payload.track_id)}
+            revision={{
+              draft_id: draft.id,
+              draft_version: draft.version,
+              preview_digest: draft.preview_digest,
+            }}
+            onOpen={setAligning}
+            onApplied={() => void aligned()}
+          />
+        )}
       {needsRuleRefresh && permitted && (
         <div className="workspace-actions">
           <button disabled={busy} onClick={() => void action('edit')}>
@@ -621,7 +663,7 @@ function DraftDetail({
           </button>
         </div>
       )}
-      {!needsRuleRefresh && (draft.status === 'pending' || draft.status === 'approved') && (
+      {!aligning && !needsRuleRefresh && actionable(draft) && (
         <div className="workspace-actions">
           {editing ? (
             <>
@@ -645,9 +687,17 @@ function DraftDetail({
               >
                 {busy
                   ? t('agentWorkbench.applying')
-                  : t(onDefer ? 'review.accept' : 'agentWorkbench.acceptAndApply')}
+                  : draft.kind === 'lyrics_revision'
+                    ? t('lyricsRevision.apply')
+                    : t(onDefer ? 'review.accept' : 'agentWorkbench.acceptAndApply')}
               </button>
+              {draft.kind === 'lyrics_revision' && draft.status === 'pending' && (
+                <button disabled={busy || !permitted} onClick={() => void action('approve')}>
+                  {t('lyricsAlignment.revise')}
+                </button>
+              )}
               {draft.kind !== 'book_rule' &&
+                draft.kind !== 'lyrics_revision' &&
                 draft.kind !== 'album_metadata' &&
                 draft.kind !== 'podcast_transcript_review' && (
                   <button
@@ -1300,6 +1350,7 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
                       intake: t('agentWorkbench.kindIntakeShort'),
                       lyrics: t('agentWorkbench.kindLyricsShort'),
                       lyrics_batch: t('agentWorkbench.kindLyricsBatchShort'),
+                      lyrics_revision: t('lyricsRevision.title'),
                       podcast_transcript_review: t('transcriptReview.title'),
                       cover: t('agentWorkbench.kindCoverShort'),
                       album_metadata: t('albumEditor.fieldDescription'),

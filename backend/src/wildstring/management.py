@@ -1863,5 +1863,8 @@ def management_router(service, auth):
         refresh_music_track(service.repository, track_id)
         return result
 
+    from wildstring.lyrics_alignment import alignment_routes
+
+    alignment_routes(router, auth, lyrics)
     track_history_routes(router, auth, editor, lyrics)
     return router

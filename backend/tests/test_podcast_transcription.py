@@ -287,6 +287,18 @@ def test_worker_tokens_and_full_transcription_flow(settings, authenticated_clien
         # 9. Client reads final transcript with resolved speaker names
         ready = client.get("/api/v1/podcasts/episodes/ep-407/transcript").json()
         assert ready["status"] == "ready"
+        batch = "/api/v1/podcasts/pod-1/transcription-batch"
+        assert (
+            client.post(
+                batch + "/preview",
+                json={"episode_ids": ["ep-407"]},
+                headers={"X-Wildstring-Client": "web"},
+            ).json()["ready"]
+            == 1
+        )
+        assert client.post(
+            batch, json={"episode_ids": ["ep-407"]}, headers={"X-Wildstring-Client": "web"}
+        ).json() == {"queued": 0, "skipped": 1, "batch_id": None}
         segs = ready["transcript"]["segments"]
         assert len(segs) == 2
         assert segs[0]["speaker"] == "徐涛"
@@ -301,7 +313,7 @@ def test_worker_tokens_and_full_transcription_flow(settings, authenticated_clien
         assert rev.status_code == 200
         denied = client.post(
             "/api/v1/podcasts/transcription-jobs/claim",
-            json={"worker_name": "rtx5060-home"},
+            json={"worker_name": "rtx5060-home", "capabilities": {"job_types": ["transcribe"]}},
             headers=worker_headers,
         )
         assert denied.status_code == 401
@@ -325,7 +337,7 @@ def test_cancellation_fail_and_lease_requeue(settings, authenticated_client) -> 
         )
         job_id = client.post(
             "/api/v1/podcasts/transcription-jobs/claim",
-            json={"worker_name": "mac-m1"},
+            json={"worker_name": "mac-m1", "capabilities": {"job_types": ["transcribe"]}},
             headers=headers,
         ).json()["job_id"]
 
@@ -356,7 +368,7 @@ def test_cancellation_fail_and_lease_requeue(settings, authenticated_client) -> 
         )
         job2 = client.post(
             "/api/v1/podcasts/transcription-jobs/claim",
-            json={"worker_name": "mac-m1"},
+            json={"worker_name": "mac-m1", "capabilities": {"job_types": ["transcribe"]}},
             headers=headers,
         ).json()["job_id"]
 
@@ -378,19 +390,19 @@ def test_cancellation_fail_and_lease_requeue(settings, authenticated_client) -> 
         )
         job3 = client.post(
             "/api/v1/podcasts/transcription-jobs/claim",
-            json={"worker_name": "mac-m1"},
+            json={"worker_name": "mac-m1", "capabilities": {"job_types": ["transcribe"]}},
             headers=headers,
         ).json()["job_id"]
         expired_iso = (datetime.now(UTC) - timedelta(minutes=20)).isoformat()
         with Database(settings.data_dir).connect(write=True) as db:
             db.execute(
-                "UPDATE podcast_transcription_jobs SET lease_expires_at = ? WHERE id = ?",
+                "UPDATE compute_jobs SET lease_expires_at = ? WHERE id = ?",
                 (expired_iso, job3),
             )
             assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         reclaimed = client.post(
             "/api/v1/podcasts/transcription-jobs/claim",
-            json={"worker_name": "mac-m1"},
+            json={"worker_name": "mac-m1", "capabilities": {"job_types": ["transcribe"]}},
             headers=headers,
         )
         assert reclaimed.status_code == 200
@@ -436,6 +448,22 @@ def test_listener_cannot_enqueue_or_manage_workers(settings, authenticated_clien
             headers={"X-Wildstring-Client": "web"},
         )
         assert denied_enqueue.status_code == 403
+
+        batch = "/api/v1/podcasts/pod-rbac/transcription-batch"
+        assert (
+            owner_client.post(
+                batch + "/preview",
+                json={"episode_ids": ["ep-rbac"]},
+                headers={"X-Wildstring-Client": "web"},
+            ).status_code
+            == 403
+        )
+        assert (
+            owner_client.post(
+                batch, json={"episode_ids": ["ep-rbac"]}, headers={"X-Wildstring-Client": "web"}
+            ).status_code
+            == 403
+        )
 
         denied_workers = owner_client.get("/api/v1/podcasts/transcription-workers")
         assert denied_workers.status_code == 403
@@ -509,7 +537,7 @@ def test_p0_sse_isolation_empty_rejection_polished_reset_and_libopus_fallback(
             )
             job_id = client.post(
                 "/api/v1/podcasts/transcription-jobs/claim",
-                json={"worker_name": "sec-worker"},
+                json={"worker_name": "sec-worker", "capabilities": {"job_types": ["transcribe"]}},
                 headers=w_hdr,
             ).json()["job_id"]
 
@@ -569,7 +597,7 @@ def test_p0_sse_isolation_empty_rejection_polished_reset_and_libopus_fallback(
             )
             job2 = client.post(
                 "/api/v1/podcasts/transcription-jobs/claim",
-                json={"worker_name": "sec-worker"},
+                json={"worker_name": "sec-worker", "capabilities": {"job_types": ["transcribe"]}},
                 headers=w_hdr,
             ).json()["job_id"]
             ok_done2 = client.post(
@@ -593,13 +621,13 @@ def test_p0_sse_isolation_empty_rejection_polished_reset_and_libopus_fallback(
             )
             job3 = client.post(
                 "/api/v1/podcasts/transcription-jobs/claim",
-                json={"worker_name": "sec-worker"},
+                json={"worker_name": "sec-worker", "capabilities": {"job_types": ["transcribe"]}},
                 headers=w_hdr,
             ).json()["job_id"]
             expired_iso = (datetime.now(UTC) - timedelta(minutes=20)).isoformat()
             with Database(settings.data_dir).connect(write=True) as db:
                 db.execute(
-                    "UPDATE podcast_transcription_jobs SET attempt_count = 3, lease_expires_at = ? WHERE id = ?",
+                    "UPDATE compute_jobs SET attempt_count = 3, lease_expires_at = ? WHERE id = ?",
                     (expired_iso, job3),
                 )
             after_read = client.get("/api/v1/podcasts/episodes/ep-sec/transcript").json()
@@ -644,3 +672,82 @@ def test_validate_protocol_segments_confidence_handling() -> None:
     for key in ("bad-str", "bad-dict", "nan-val", "inf-val", "none-val"):
         assert key in by_text
         assert "confidence" not in by_text[key]
+
+
+def test_batch_preview_and_atomic_enqueue(settings, authenticated_client, monkeypatch):
+    headers = {"X-Wildstring-Client": "web"}
+    path = "/api/v1/podcasts/pod-1/transcription-batch"
+    with authenticated_client(settings) as client:
+        db = Database(settings.data_dir)
+        _seed_episode(settings)
+        _seed_episode(settings, episode_id="ep-2")
+        _seed_episode(settings, episode_id="ep-3")
+        with db.connect(write=True) as conn:
+            conn.execute(
+                "UPDATE podcast_episodes SET title='第二集', download_status='downloaded' WHERE id='ep-2'"
+            )
+            conn.execute(
+                "INSERT INTO podcasts (id,title,author,feed_url,created_at) SELECT 'other',title,author,'https://example.com/other',created_at FROM podcasts WHERE id='pod-1'"
+            )
+            conn.execute("UPDATE podcast_episodes SET podcast_id='other' WHERE id='ep-3'")
+        selection = "/api/v1/podcasts/pod-1/episode-selection"
+        assert [
+            ep["id"]
+            for ep in client.get(selection, params={"scope": "downloaded", "q": "开场"}).json()
+        ] == ["ep-2"]
+        preview = client.post(
+            path + "/preview", json={"episode_ids": ["ep-2"]}, headers=headers
+        ).json()
+        assert preview == {
+            "episode_ids": ["ep-2"],
+            "duration_seconds": 180,
+            "unknown": 0,
+            "configured_workers": 0,
+            "online_workers": 0,
+            "ready": 0,
+            "busy": 0,
+        }
+        assert client.get(selection, params={"filter": "favorited"}).json() == []
+        assert client.get(selection, params={"q": "不存在"}).json() == []
+
+        def submit(*ids):
+            return client.post(path, json={"episode_ids": ids}, headers=headers)
+
+        assert submit().status_code == 422
+        assert submit("ep-2").status_code == 409
+        created = client.post(
+            "/api/v1/podcasts/transcription-workers", json={"name": "batch"}, headers=headers
+        )
+        assert created.status_code == 200
+        assert submit("ep-1", "ep-3").status_code == 404
+        assert submit("ep-1", "missing").status_code == 404
+        with db.connect() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM compute_jobs").fetchone()[0] == 0
+        events = []
+        monkeypatch.setattr(
+            client.app.state.cast_hub.events,
+            "publish_many",
+            lambda users, name, data: events.append((name, data)),
+        )
+        batch = submit("ep-2", "ep-1", "ep-2").json()
+        assert batch.pop("batch_id") and batch == {"queued": 2, "skipped": 0}
+        assert events == [
+            ("podcast.transcription", {"episode_ids": ["ep-2", "ep-1"], "status": "queued"})
+        ]
+        claimed = client.post(
+            "/api/v1/podcasts/transcription-jobs/claim",
+            json={"worker_name": "batch", "capabilities": {"job_types": ["transcribe"]}},
+            headers={
+                "Authorization": "Bearer " + created.json()["token"],
+                "X-WildString-Worker-Protocol": "1",
+            },
+        )
+        assert claimed.json()["episode_id"] == "ep-2"
+        assert submit("ep-2", "ep-1").json() == {"queued": 0, "skipped": 2, "batch_id": None}
+        preview = client.post(
+            path + "/preview", json={"episode_ids": ["ep-2", "ep-1"]}, headers=headers
+        ).json()
+        assert preview["episode_ids"] == [] and preview["busy"] == 2
+        client.delete("/api/v1/podcasts/episodes/ep-1/transcribe", headers=headers)
+        batch = submit("ep-1", "ep-2").json()
+        assert batch.pop("batch_id") and batch == {"queued": 1, "skipped": 1}

@@ -1383,14 +1383,14 @@ for (const lateRead of [false, true]) {
         .toEqual(['radio-6', 'radio-4']);
       await expect(titles).toHaveText(expected);
       if (lateRead) {
-        // Wait for both old rows to resolve so the initial load has a chance to overwrite the save.
-        const staleRows = [6, 5].map((n) =>
-          page
-            .waitForResponse((response) => response.url().endsWith(`/podcasts/episodes/radio-${n}`))
-            .then((response) => response.finished()),
+        // Wait for the stale queue snapshot to resolve before checking its generation guard.
+        const staleRows = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/podcasts/queue/resolve') &&
+            response.request().postDataJSON().episode_ids.includes('radio-5'),
         );
         releaseRead();
-        await Promise.all(staleRows);
+        await (await staleRows).finished();
         await page.evaluate(
           () =>
             new Promise<void>((resolve) => {
@@ -1928,7 +1928,7 @@ test('761px 播客页头含待播项时保持居中，读取单集失败不提�
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route('**/api/v1/podcasts/episodes/missing-wave', async (route) => {
+  await page.route('**/api/v1/podcasts/queue/resolve', async (route) => {
     await hold;
     await route.fulfill({ status: 503, json: { detail: 'fixture_unavailable' } });
   });

@@ -58,7 +58,15 @@ export function useEpisodeFavorites(
     }
   }
 
-  return { isFavorite, pending, toggle };
+  function applyMany(ids: string[], value: boolean) {
+    setChanges((previous) => {
+      const next = new Map(previous);
+      for (const id of ids) next.set(id, value);
+      return next;
+    });
+  }
+
+  return { isFavorite, pending, toggle, applyMany };
 }
 
 export type EpisodeFavorites = ReturnType<typeof useEpisodeFavorites>;

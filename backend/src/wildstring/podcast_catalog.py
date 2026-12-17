@@ -14,12 +14,25 @@ from wildstring.podcast_download_settings import date_value
 SNIPPET_LENGTH = 160
 
 
-class EpisodePageQuery(BaseModel):
+class EpisodeBatch(BaseModel):
+    episode_ids: list[str] = Field(min_length=1)
+
+
+class EpisodeAction(EpisodeBatch):
+    action: Literal["save", "release", "favorite", "unfavorite", "complete", "uncomplete"]
+    versions: dict[str, int] = Field(default_factory=dict)
+    device_id: str = Field(default="web", min_length=1, max_length=128)
+
+
+class EpisodeSelection(BaseModel):
     scope: Literal["all", "downloaded", "saved"] = "all"
     filter: Literal["all", "unplayed", "favorited"] = "all"
     sort: Literal["pub_date", "episode_number", "duration", "title"] = "pub_date"
     order: Literal["asc", "desc"] = "desc"
     q: str = ""
+
+
+class EpisodePageQuery(EpisodeSelection):
     after: str | None = None
     limit: int = Field(25, ge=1, le=100)
 
@@ -31,13 +44,21 @@ def episode_number(row: Row) -> int:
     return int((match[1] or match[2])[:18]) if match else 0
 
 
-def episode_page(db: Connection, show: str, user: str, query: EpisodePageQuery) -> dict:
+def select_episodes(
+    db: Connection,
+    show: str,
+    user: str,
+    query: EpisodeSelection,
+    *,
+    after: str | None = None,
+    limit: int | None = None,
+) -> tuple[list[Row], int, int, Row | None]:
     term = query.q.strip().casefold()
     db.create_function("podcast_casefold", 1, str.casefold)
     rows = db.execute(
         """
         SELECT e.id,e.pub_date,e.episode_number,e.title,e.created_at,e.duration_seconds,
-               e.download_status,pr.last_listened_at,COALESCE(pr.position_seconds,0) AS position_seconds,
+               e.download_status,COALESCE(pr.version,0) AS progress_version,pr.last_listened_at,COALESCE(pr.position_seconds,0) AS position_seconds,
                COALESCE(pr.completed,0) AS completed,COALESCE(r.manual,0) AS resource_saved,
                COALESCE(r.automatic,0) AS resource_automatic,c.episode_id IS NOT NULL AS resource_playback_cached,
                f.episode_id IS NOT NULL AS favorite,
@@ -84,7 +105,6 @@ def episode_page(db: Connection, show: str, user: str, query: EpisodePageQuery) 
 
     # Locate the cursor before filtering. Marking the last visible episode completed or
     # removing its favorite must not skip the following episode.
-    after = query.after
     page = []
     count = saved_count = 0
     for row in rows:
@@ -106,13 +126,20 @@ def episode_page(db: Connection, show: str, user: str, query: EpisodePageQuery) 
             )
         ):
             count += 1
-            if after is None and len(page) <= query.limit:
+            if after is None and (limit is None or len(page) <= limit):
                 page.append(row)
         if row["id"] == after:
             after = None
     if after is not None:
         raise HTTPException(422, "invalid_episode_cursor")
 
+    return page, count, saved_count, resume
+
+
+def episode_page(db: Connection, show: str, user: str, query: EpisodePageQuery) -> dict:
+    page, count, saved_count, resume = select_episodes(
+        db, show, user, query, after=query.after, limit=query.limit
+    )
     next_cursor = None
     if len(page) > query.limit:
         page.pop()
