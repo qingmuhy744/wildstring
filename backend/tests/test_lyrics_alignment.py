@@ -58,6 +58,12 @@ def aligned(ids):
     }
 
 
+def test_section_markers_and_sung_lines_with_whitespace():
+    lines = ["[ Verse 2 ]:", "Hook", "【Chorus 】", "intro 12：", "hook" + " " * 8000 + "me"]
+    _, rows = lyrics_snapshot({"lines": [{"text": s, "time_ms": 0} for s in lines]})
+    assert [row["sung"] for row in rows] == [False, False, False, False, True]
+
+
 def test_alignment_rejects_wrong_ids_lyrics_words_and_bounds():
     _, rows = lyrics_snapshot(source())
     assert [r["sung"] for r in rows] == [False, True, True]

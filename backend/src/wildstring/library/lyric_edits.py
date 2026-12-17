@@ -20,7 +20,7 @@ _CREDIT = re.compile(
     r"OP|SP|Lyrics?|Composed|Arranged|Producer|Produced|Mixed|Mastered|Recorded|"
     r"Vocal|Music|Bass|Guitar|Drums?)[^:：]{0,48}[:：]|"
     r"[\[(【]?\s*(?:hook|verse|chorus|bridge|intro|outro|pre-?chorus|interlude|solo)"
-    r"\s*\d*\s*[\])】]?\s*[:：]?$|纯音乐[，,\s]*请欣赏$|instrumental$)",
+    r"\s*(?:\d+\s*)?(?:[\])】]\s*)?[:：]?$|纯音乐[，,\s]*请欣赏$|instrumental$)",
     re.IGNORECASE,
 )
 
