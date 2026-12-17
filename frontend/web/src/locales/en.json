@@ -4723,6 +4723,7 @@
     "reasonLastfmError14": "Last.fm authorization is not complete; start the connection again.",
     "reasonLastfmError15": "The Last.fm authorization token has expired; start the connection again.",
     "reasonLastfmError26": "The Last.fm application key has been disabled; check the application status.",
+    "reasonLastfmError33": "Last.fm requires the API key owner to have Pro. Ask your WildString administrator to check the account that created the key.",
     "reasonLastfmError29": "Last.fm requests are too frequent; please retry later.",
     "reasonLastfmError6": "Last.fm found no matching track or rejected the query parameters; check the title and artist.",
     "reasonLastfmErrorUnmatched": "Last.fm rejected the request; check the saved API settings or service status.",
@@ -4959,6 +4960,7 @@
       "ok": "Used",
       "disabled": "Not enabled",
       "empty": "No candidates available",
+      "proRequired": "Pro required",
       "unavailable": "Unavailable"
     },
     "warnings": {

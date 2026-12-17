@@ -282,6 +282,9 @@ export function RecommendationSources({
 }) {
   const { t } = useTranslation();
   if (!items?.length && !warnings?.length && !degraded) return null;
+  const proRequired =
+    items?.some((item) => item.error_code === 'lastfm_error_33') ||
+    warnings?.some((warning) => warning.code === 'lastfm_error_33');
   return (
     <details className="recommendation-provenance">
       <summary>
@@ -289,13 +292,19 @@ export function RecommendationSources({
           ? t('recommendations.provenance.degradedSummary')
           : t('recommendations.provenance.summary')}
       </summary>
-      {degraded && <p className="muted">{t('recommendations.provenance.degradedNote')}</p>}
+      {proRequired ? (
+        <p className="muted">{t('providerDiagnostics.reasonLastfmError33')}</p>
+      ) : (
+        degraded && <p className="muted">{t('recommendations.provenance.degradedNote')}</p>
+      )}
       <ul>
         {items?.map((item) => (
           <li key={item.id}>
             <strong>{recommendationSourceName(t, item.id)}</strong>
             <span>
-              {t(`recommendations.states.${item.status}`, { defaultValue: item.status })}
+              {item.error_code === 'lastfm_error_33'
+                ? t('recommendations.states.proRequired')
+                : t(`recommendations.states.${item.status}`, { defaultValue: item.status })}
               {item.matched > 0
                 ? t('recommendations.provenance.matched', { count: item.matched })
                 : ''}
@@ -310,14 +319,16 @@ export function RecommendationSources({
           </li>
         ))}
       </ul>
-      {warnings?.map((warning, index) => (
-        <p className="muted" key={index}>
-          {t('recommendations.provenance.warning', {
-            source: recommendationSourceName(t, warning.source),
-            message: t(`recommendations.warnings.${recommendationWarningKey(warning.code)}`),
-          })}
-        </p>
-      ))}
+      {warnings
+        ?.filter((warning) => warning.code !== 'lastfm_error_33')
+        .map((warning, index) => (
+          <p className="muted" key={index}>
+            {t('recommendations.provenance.warning', {
+              source: recommendationSourceName(t, warning.source),
+              message: t(`recommendations.warnings.${recommendationWarningKey(warning.code)}`),
+            })}
+          </p>
+        ))}
     </details>
   );
 }

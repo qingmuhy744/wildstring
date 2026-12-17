@@ -48,4 +48,6 @@ want 保存当时安全元数据，换批后仍出现在 items 和独立 wanted_
 
 官方来源：chart.getTopTracks（公共热门榜）、tag.getTopTracks（按标签计数排序，不能声称近期播放榜）、track.getSimilar（关系）、artist.getSimilar/artist.getTopTracks（关联艺人与热门歌曲）。均使用服务器 Last.fm 应用 API key，不表示已经读取用户授权的 Last.fm 个人历史。来源候选先轮转再限量，模型只能返回已提供的 external_id，事实字段全部取来源数据，拒绝伪造 ID 后以规则选择降级。
 
+Last.fm 的[应用密钥规则](https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030)适用于实例配置的 API Key。Web 仅对 `lastfm_error_33` 显示密钥所属账号需要 Pro 的提示。超时、未启用和普通 HTTP 403 不推断为订阅限制。
+
 来源网络总预算约 25 秒，单次含 provider 锁/限速等待最多 5 秒，模型最多 30 秒且不能放大连接本身的超时。端点最长约 55 秒加少量本地处理，客户端用长请求策略并禁止自动重试付费 POST。公共来源候选缓存 6/24 小时、失败缓存 5 分钟，配置版本参与 key，修改代理/凭据后不会命中旧失败。表最多 300 条并清理过期；来源失败可保留陈旧批次并显示警告，15 分钟后允许惰性重试。未启用外部功能不会后台预热或收费。

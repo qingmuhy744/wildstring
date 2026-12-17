@@ -932,3 +932,83 @@ test('每日推荐加入已有歌单失败保留所选，可重试且不重复�
   expect(creates).toBe(1);
   expect(writes).toBe(2);
 });
+
+test('找歌首次拼音选词不重写面板，支持续输、插入、清空和切页恢复', async ({ page }) => {
+  const { calls } = await fixture(page);
+  const panel = page.locator('.ai-discover');
+  await panel.locator('summary').click();
+  const input = panel.getByLabel('找歌或生成歌单', { exact: true });
+  await input.click();
+  const changes = await input.evaluateHandle((el) => {
+    const writes: string[] = [];
+    const observer = new MutationObserver((entries) => {
+      for (const entry of entries) writes.push(entry.attributeName ?? entry.type);
+    });
+    observer.observe(el.closest('details')!, { attributeFilter: ['open'] });
+    observer.observe(el, { childList: true });
+    return writes;
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const compose = async (pinyin: string, text: string) => {
+    await cdp.send('Input.imeSetComposition', {
+      text: pinyin,
+      selectionStart: pinyin.length,
+      selectionEnd: pinyin.length,
+    });
+    await cdp.send('Input.insertText', { text });
+  };
+  await compose('xusong', '许嵩');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveJSProperty('selectionStart', 2);
+  await compose('dege', '的歌');
+  await input.press('ArrowLeft');
+  await compose('xin', '新');
+  await expect(input).toHaveValue('许嵩的新歌');
+  await expect(input).toHaveJSProperty('selectionStart', 4);
+  expect(await changes.jsonValue()).toEqual([]);
+  await changes.dispose();
+  await input.fill('');
+  await expect(input).toBeFocused();
+  await expect(panel.getByRole('button', { name: '生成候选' })).toBeDisabled();
+  await compose('xusong', '许嵩');
+  await section(page, '全部歌曲');
+  await section(page, '推荐');
+  await expect(input).toHaveValue('许嵩');
+  expect(calls.discover).toHaveLength(0);
+});
+
+test('找歌仅在 Last.fm 返回 33 时说明应用密钥的 Pro 限制', async ({ page }) => {
+  const { daily } = await fixture(page);
+  const sources = ['lastfm_similar', 'lastfm_charts'];
+  let code = 'lastfm_error_33';
+  await page.route('**/api/v1/ai/discover', (route) =>
+    route.fulfill({
+      json: {
+        ...daily,
+        title: '本地结果',
+        mode: 'local',
+        degraded: true,
+        source_status: [
+          ...daily.source_status,
+          ...sources.map((id) => ({ id, status: 'unavailable', error_code: code, matched: 0 })),
+        ],
+        warnings: sources.map((source) => ({ source, code })),
+      },
+    }),
+  );
+  const panel = page.locator('.ai-discover');
+  await panel.locator('summary').click();
+  await panel.locator('textarea').fill('许嵩');
+  const generate = panel.getByRole('button', { name: '生成候选', exact: true });
+  await generate.click();
+  const provenance = panel.locator('.recommendation-provenance');
+  await provenance.locator('summary').click();
+  await expect(provenance.getByText(/API Key.*Pro/)).toHaveCount(1);
+  await expect(provenance).not.toContainText('本次来源查询未完成');
+  await expect(panel.getByRole('button', { name: '试听候选' })).toBeEnabled();
+  code = 'provider_request_timeout';
+  await panel.getByRole('button', { name: '修改需求' }).click();
+  await generate.click();
+  await expect(provenance).toContainText('本次来源查询未完成');
+  await expect(provenance).not.toContainText('Pro');
+});

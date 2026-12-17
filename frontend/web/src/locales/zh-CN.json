@@ -4723,6 +4723,7 @@
     "reasonLastfmError14": "尚未在 Last.fm 完成授权，请重新发起连接。",
     "reasonLastfmError15": "Last.fm 授权令牌已过期，请重新发起连接。",
     "reasonLastfmError26": "Last.fm 应用密钥已被停用，请检查应用状态。",
+    "reasonLastfmError33": "Last.fm 要求创建 API Key 的账号订阅 Pro。请联系撒野管理员核对密钥所属账号。",
     "reasonLastfmError29": "Last.fm 请求过于频繁，请稍后重试。",
     "reasonLastfmError6": "Last.fm 未找到对应歌曲，或不接受当前查询参数，请核对歌名和艺人。",
     "reasonLastfmErrorUnmatched": "Last.fm 拒绝请求，请核对已保存的 API 设置或服务状态。",
@@ -4959,6 +4960,7 @@
       "ok": "已使用",
       "disabled": "未启用",
       "empty": "没有可用候选",
+      "proRequired": "需要 Pro",
       "unavailable": "暂不可用"
     },
     "warnings": {
