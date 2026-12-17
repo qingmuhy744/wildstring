@@ -137,6 +137,8 @@ test('逐字稿认领需明确记住声音，跨集预览选中后才应用，�
   });
   await profile.getByRole('button', { name: '撤销这批修改' }).click();
   await expect(profile.getByRole('status')).toContainText('保留后续修改 1 组');
+  // Undo reports its result before the profile refresh allows Escape again.
+  await expect(profile.getByRole('button', { name: '关闭', exact: true })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(open).toBeFocused();
   await expect(page.locator('.episode-reading-lines')).toContainText('小林');
