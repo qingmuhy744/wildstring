@@ -237,8 +237,8 @@ test-affected: ## Detect stale test assertions and run backend/Web tests affecte
 test-affected-desktop: ## Fast local run of affected backend tests and desktop Playwright specs
 	$(RUN) python scripts/test_affected.py --fail-on-stale --run --desktop-only
 
-test-web: build-web ## Run the desktop suite and mobile fallback smoke tests with an isolated fixture library
-	npm --prefix frontend/web run test $(if $(WEB_TEST_ARGS),-- $(WEB_TEST_ARGS))
+test-web: build-web ## Run default desktop and mobile smoke specs (special fixtures have separate targets)
+	$(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS)
 
 .PHONY: test-podcast-web test-gdrive-web
 test-gdrive-web: build-web ## Verify Google Drive storage with the isolated fixture

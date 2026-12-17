@@ -15,7 +15,6 @@ SUITES: dict[str, tuple[dict[str, str], list[str]]] = {
     "test-podcast-web": (
         {"WILDSTRING_TEST_PODCAST": "1"},
         [
-            "podcast-continuation.spec.ts",
             "organize-inbox-and-web-fixes.spec.ts",
             "podcast-player.spec.ts",
             "podcast-presentation.spec.ts",
@@ -54,8 +53,15 @@ SUITES: dict[str, tuple[dict[str, str], list[str]]] = {
 }
 
 if __name__ == "__main__":
-    env, specs = SUITES[sys.argv[1]]
-    os.environ.update(env)
+    if sys.argv[1] == "test-web":
+        # Mixed files run in their assigned fixture, including their general cases.
+        os.environ["WILDSTRING_WEB_EXCLUDE_SPECS"] = ",".join(
+            spec for _, files in SUITES.values() for spec in files
+        )
+        specs = []
+    else:
+        env, specs = SUITES[sys.argv[1]]
+        os.environ.update(env)
     os.execvp(
         "npm",
         ["npm", "--prefix", "frontend/web", "run", "test", "--", *specs, *sys.argv[2:]],
