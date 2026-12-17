@@ -1,8 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
 import type { PlaybackPosition } from './playback-state';
-import type { EpisodeTranscriptResponse } from './podcast-transcription';
+import {
+  cancelEpisodeTranscription,
+  fetchEpisodeTranscript,
+  PODCAST_TRANSCRIPTION_EVENT,
+  startEpisodeTranscription,
+  type EpisodeTranscriptResponse,
+  type TranscriptionEventPayload,
+} from './podcast-transcription';
+
+import { visibleInterval } from './visible-interval';
 
 export interface Segment {
   start: number;
@@ -33,16 +42,74 @@ async function readSegments(file: File): Promise<Segment[]> {
   return rows.sort((a, b) => a.start - b.start);
 }
 
+// The dialog and player observe just the open episode. Neither owns the server job.
+export function useEpisodeTranscript(episodeId: string | null) {
+  const { t } = useTranslation();
+  const [data, setData] = useState<EpisodeTranscriptResponse | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const request = useRef(0);
+  const remote = data?.episode_id === episodeId ? data : null;
+  const refresh = useCallback(async () => {
+    if (!episodeId) return;
+    const seq = ++request.current;
+    try {
+      const result = await fetchEpisodeTranscript(episodeId);
+      if (seq !== request.current) return;
+      setData(result);
+      setError('');
+    } catch {
+      if (seq === request.current) setError(t('podcastStage.loadTranscriptFailed'));
+    }
+  }, [episodeId, t]);
+
+  useEffect(() => {
+    setError('');
+    setData(null);
+    setBusy(false);
+    if (!episodeId) return;
+    void refresh();
+    const onEvent = (event: Event) => {
+      if ((event as CustomEvent<TranscriptionEventPayload>).detail?.episode_id === episodeId)
+        void refresh();
+    };
+    window.addEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
+    return () => {
+      request.current++;
+      window.removeEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
+    };
+  }, [episodeId, refresh]);
+
+  const pending = remote?.status === 'queued' || remote?.status === 'running';
+  useEffect(() => {
+    if (pending && !busy) return visibleInterval(refresh, 5000);
+  }, [pending, busy, refresh]);
+
+  async function submit(action: 'generate' | 'cancel') {
+    if (!episodeId || busy) return;
+    const seq = ++request.current;
+    setBusy(true);
+    setError('');
+    try {
+      const response =
+        action === 'cancel'
+          ? await cancelEpisodeTranscription(episodeId)
+          : await startEpisodeTranscription(episodeId, { force: remote?.status === 'failed' });
+      if (seq === request.current) setData(response);
+    } catch (reason) {
+      if (seq === request.current)
+        setError(reason instanceof Error ? reason.message : t('common.actionError'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { remote, error, busy, refresh, submit };
+}
+
 export function PodcastTranscript({
   segments,
   hasLocalOverride = false,
-  remote,
-  remoteLoading = false,
-  remoteError = '',
-  actionBusy = false,
-  onStartTranscription,
-  onCancelTranscription,
-  onReloadRemote,
+  session,
   onLoad,
   position,
   seek,
@@ -50,18 +117,13 @@ export function PodcastTranscript({
 }: {
   segments: Segment[] | null;
   hasLocalOverride?: boolean;
-  remote?: EpisodeTranscriptResponse | null;
-  remoteLoading?: boolean;
-  remoteError?: string;
-  actionBusy?: boolean;
-  onStartTranscription?: (force?: boolean) => void;
-  onCancelTranscription?: () => void;
-  onReloadRemote?: () => void;
-  onLoad: (segments: Segment[] | null) => void;
-  position: PlaybackPosition;
+  session: ReturnType<typeof useEpisodeTranscript>;
+  onLoad?: (segments: Segment[] | null) => void;
+  position?: PlaybackPosition;
   seek?: (seconds: number) => void;
-  timeline: Map<number, string>;
+  timeline?: Map<number, string>;
 }) {
+  const { remote, error: remoteError, busy: actionBusy, refresh, submit } = session;
   const { t } = useTranslation();
   const file = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -74,13 +136,9 @@ export function PodcastTranscript({
   const [loading, setLoading] = useState(false);
   const job = remote?.job ?? null;
   const status = remote?.status ?? 'none';
-  const canStart = Boolean(
-    remote?.can_transcribe && remote.configured_workers > 0 && onStartTranscription,
-  );
+  const canStart = Boolean(remote?.can_transcribe && remote.configured_workers > 0);
   const canCancel = Boolean(
-    remote?.can_transcribe &&
-    (status === 'queued' || status === 'running') &&
-    onCancelTranscription,
+    remote?.can_transcribe && (status === 'queued' || status === 'running'),
   );
   const progressText =
     status === 'queued'
@@ -96,7 +154,7 @@ export function PodcastTranscript({
           : t('podcastStage.transcriptRunning')
         : '';
   useEffect(() => {
-    if (!segments || !list.current) return;
+    if (!position || !segments || !list.current) return;
     const root = list.current;
     const reader = root.closest<HTMLElement>('.newspaper-reader')!;
     const toolbar = reader.querySelector<HTMLElement>('.transcript-toolbar')!;
@@ -159,59 +217,67 @@ export function PodcastTranscript({
   }, [segments, position, following]);
   return (
     <section className="episode-transcript" aria-label={t('podcastStage.transcript')}>
-      <div className="transcript-toolbar">
-        <strong>
-          {segments ? t('podcastStage.speakers', { count: speakers }) : t('podcastStage.timeline')}
-        </strong>
-        <input
-          hidden
-          type="file"
-          accept=".json,application/json"
-          ref={file}
-          aria-label={t('podcastStage.openFile')}
-          onChange={async (event) => {
-            const source = event.target.files?.[0];
-            if (!source) return;
-            event.target.value = '';
-            setError(false);
-            setLoading(true);
-            try {
-              const rows = await readSegments(source);
-              if (file.current) {
-                onLoad(rows);
-                setFollowing(true);
+      <div className="transcript-toolbar" aria-busy={actionBusy}>
+        {(segments || position) && (
+          <strong>
+            {segments
+              ? t('podcastStage.speakers', { count: speakers })
+              : t('podcastStage.timeline')}
+          </strong>
+        )}
+        {onLoad && (
+          <input
+            hidden
+            type="file"
+            accept=".json,application/json"
+            ref={file}
+            aria-label={t('podcastStage.openFile')}
+            onChange={async (event) => {
+              const source = event.target.files?.[0];
+              if (!source) return;
+              event.target.value = '';
+              setError(false);
+              setLoading(true);
+              try {
+                const rows = await readSegments(source);
+                if (file.current) {
+                  onLoad(rows);
+                  setFollowing(true);
+                }
+              } catch {
+                setError(true);
+              } finally {
+                setLoading(false);
               }
-            } catch {
-              setError(true);
-            } finally {
-              setLoading(false);
-            }
-          }}
-        />
-        {segments && (
+            }}
+          />
+        )}
+        {position && segments && (
           <button type="button" aria-pressed={following} onClick={() => setFollowing(!following)}>
             {t(following ? 'podcastStage.follow' : 'podcastStage.return')}
           </button>
         )}
-        {!hasLocalOverride && canStart && status === 'none' && (
-          <button type="button" disabled={actionBusy} onClick={() => onStartTranscription?.(false)}>
-            {t('podcastStage.generateTranscript')}
-          </button>
-        )}
-        {!hasLocalOverride && canStart && status === 'failed' && (
-          <button type="button" disabled={actionBusy} onClick={() => onStartTranscription?.(true)}>
-            {t('podcastStage.retry')}
+        {!hasLocalOverride && canStart && (status === 'none' || status === 'failed') && (
+          <button
+            type="button"
+            className={position ? undefined : 'primary'}
+            disabled={actionBusy}
+            onClick={() => void submit('generate')}
+          >
+            {t(status === 'failed' ? 'podcastStage.retry' : 'podcastStage.generateTranscript')}
           </button>
         )}
         {!hasLocalOverride && canCancel && (
-          <button type="button" disabled={actionBusy} onClick={() => onCancelTranscription?.()}>
+          <button type="button" disabled={actionBusy} onClick={() => void submit('cancel')}>
             {t('podcastStage.cancelTranscript')}
           </button>
         )}
-        <button type="button" disabled={loading} onClick={() => file.current?.click()}>
-          {t(loading ? 'podcastStage.readingFile' : 'podcastStage.openFile')}
-        </button>
-        {hasLocalOverride && (
+        {onLoad && (
+          <button type="button" disabled={loading} onClick={() => file.current?.click()}>
+            {t(loading ? 'podcastStage.readingFile' : 'podcastStage.openFile')}
+          </button>
+        )}
+        {onLoad && hasLocalOverride && (
           <button
             type="button"
             onClick={() => {
@@ -227,14 +293,9 @@ export function PodcastTranscript({
       {!error && remoteError && (
         <p role="alert">
           {remoteError}
-          {onReloadRemote && (
-            <>
-              {' '}
-              <button type="button" className="text-button" onClick={onReloadRemote}>
-                {t('podcastStage.retry')}
-              </button>
-            </>
-          )}
+          <button type="button" className="text-button" onClick={() => void refresh()}>
+            {t('podcastStage.retry')}
+          </button>
         </p>
       )}
       {!hasLocalOverride && progressText && (
@@ -249,16 +310,33 @@ export function PodcastTranscript({
           })}
         </p>
       )}
-      {!segments && !progressText && status !== 'failed' && (
-        <p className="transcript-help">
-          {remoteLoading ? t('podcastStage.loadingTranscript') : t('podcastStage.transcriptEmpty')}
-          {!remoteLoading &&
-            remote?.can_transcribe &&
+      {!segments && !progressText && status !== 'failed' && !remoteError && (
+        <p className="transcript-help" role="status">
+          {!remote
+            ? t('podcastStage.loadingTranscript')
+            : position
+              ? t('podcastStage.transcriptEmpty')
+              : !remote.can_transcribe
+                ? t('podcastEpisodeDialog.transcriptRestricted')
+                : canStart
+                  ? t('podcastEpisodeDialog.prepareTranscript')
+                  : null}
+          {remote?.can_transcribe &&
             remote.configured_workers === 0 &&
             ` ${t('podcastStage.transcriptNoWorkers')}`}
         </p>
       )}
-      {segments ? (
+      {segments && !position ? (
+        <ol className="episode-reading-lines">
+          {segments.map(({ start, speaker, text }, i) => (
+            <li key={i}>
+              <time>{time(start)}</time>
+              <span>{speaker}</span>
+              <p>{text}</p>
+            </li>
+          ))}
+        </ol>
+      ) : segments ? (
         <ol ref={list} className="transcript-lines">
           {segments.map(({ start, end, speaker, text }, i) => (
             <li key={i}>
@@ -273,7 +351,7 @@ export function PodcastTranscript({
             </li>
           ))}
         </ol>
-      ) : timeline.size ? (
+      ) : timeline?.size ? (
         <ol className="notes-timeline transcript-lines">
           {[...timeline]
             .sort(([a], [b]) => a - b)
@@ -291,9 +369,9 @@ export function PodcastTranscript({
               </li>
             ))}
         </ol>
-      ) : (
+      ) : timeline ? (
         <p>{t('podcastStage.noTimeline')}</p>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -114,3 +114,113 @@ test('单集详情可阅读长标题、下载原音频，关闭后返回原入�
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
+
+test('单集列表与详情可以预生成逐字稿，关闭保留任务，不播放也不记收听', async ({ page }) => {
+  await login(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const workers = '/api/v1/podcasts/transcription-workers';
+  const created = await page.request.post(workers, {
+    headers,
+    data: { name: 'episode-preview-test' },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { worker } = await created.json();
+  const episode = '/api/v1/podcasts/episodes/radio-2';
+  const calls: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      path.startsWith('/api/v1/podcasts/episodes/') &&
+      (path.endsWith('/transcript') ||
+        path.endsWith('/transcribe') ||
+        path.endsWith('/stream') ||
+        (path.endsWith('/progress') && request.method() !== 'GET'))
+    )
+      calls.push(request.method() + ' ' + path);
+  });
+  try {
+    await podcastCatalog(page);
+    await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+    const row = page.locator('.podcast-episode-row').filter({ hasText: '第 2 集' }).first();
+    const trigger = row.getByRole('button', { name: '逐字稿', exact: true });
+    await expect(trigger).toBeVisible();
+    expect(calls).toEqual([]);
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: /第 2 集/ });
+    const generate = dialog.getByRole('button', { name: '生成逐字稿' });
+    await expect(generate).toBeVisible();
+    expect(calls).toEqual(['GET ' + episode + '/transcript']);
+    await generate.click();
+    await expect(dialog.getByRole('status')).toContainText('已加入转写队列');
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await row
+      .getByRole('button', { name: /第 2 集：/ })
+      .first()
+      .click();
+    await dialog.getByRole('button', { name: '逐字稿', exact: true }).click();
+    await dialog.getByRole('button', { name: '取消转写' }).click();
+    await expect(generate).toBeVisible();
+    expect(calls.filter((c) => !c.endsWith('/transcript'))).toEqual([
+      'POST ' + episode + '/transcribe',
+      'DELETE ' + episode + '/transcribe',
+    ]);
+    expect((await audio(page)).source).toBe('');
+  } finally {
+    await page.request.delete(workers + '/' + worker.id, { headers });
+  }
+});
+
+test('预览逐字稿不影响正在播放的内容，加载失败可重试，只读账号可读已有结果', async ({ page }) => {
+  await login(page);
+  await podcastCatalog(page);
+  await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
+  const rows = page.locator('.podcast-episode-row');
+  await rows.nth(1).locator('.episode-play-btn').click();
+  await expect.poll(async () => (await audio(page)).paused).toBe(false);
+  const before = await audio(page);
+  const path = '**/api/v1/podcasts/episodes/radio-6/transcript';
+  const data = {
+    episode_id: 'radio-6',
+    status: 'none',
+    can_transcribe: false,
+    configured_workers: 1,
+    online_workers: 1,
+    job: null,
+    transcript: null,
+  };
+  await page.route(path, (route) =>
+    route.fulfill({
+      json: {
+        ...data,
+        status: 'ready',
+        transcript: {
+          segments: [{ speaker: '嘉宾', start: 1, end: 3, text: '一段可直接阅读的文字' }],
+        },
+      },
+    }),
+  );
+  await page.route(
+    path,
+    (route) => route.fulfill({ status: 503, json: { detail: 'unavailable' } }),
+    { times: 1 },
+  );
+  await page.route(path, (route) => route.fulfill({ json: data }), { times: 1 });
+  const trigger = rows.first().getByRole('button', { name: '逐字稿', exact: true });
+  const dialog = page.getByRole('dialog', { name: /第 6 集/ });
+  await trigger.click();
+  await expect(dialog.getByRole('status')).toContainText('请联系节目管理员');
+  await expect(dialog.getByRole('button', { name: '生成逐字稿' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await trigger.click();
+  await expect(dialog.getByRole('alert')).toContainText('暂时无法读取');
+  await dialog.getByRole('button', { name: '重试' }).click();
+  await expect(dialog).toContainText('一段可直接阅读的文字');
+  await expect(dialog.getByText('嘉宾')).toBeVisible();
+  await expect(dialog.getByText('0:01', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const after = await audio(page);
+  expect(after.source).toBe(before.source);
+  expect(after.paused).toBe(false);
+  expect(after.time).toBeGreaterThan(before.time);
+});
