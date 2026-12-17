@@ -50,24 +50,35 @@ test('桌面应用清单和本机图标完整，缓存仅包含页面资源', as
     icons.map((icon) => icon.src),
   );
   expect(sizes).toEqual(icons.map((icon) => icon.sizes));
+  // The old shell is removed during activation, just before the worker claims the page.
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   const cached = await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-    const key = (await caches.keys()).find((name) => name.startsWith('wildstring-shell-'))!;
-    return (await (await caches.open(key)).keys()).map((request) => new URL(request.url).pathname);
+    const keys = (await caches.keys()).filter((name) => name.startsWith('wildstring-shell-'));
+    const shell = await caches.open(keys[0]);
+    return {
+      keys,
+      paths: (await shell.keys()).map((request) => new URL(request.url).pathname),
+    };
   });
-  expect(cached).toEqual(expect.arrayContaining([manifest, ...icons.map((icon) => icon.src)]));
-  expect(cached.some((path) => path.startsWith('/api/') || path.startsWith('/oauth/'))).toBe(false);
+  expect(cached.keys).toHaveLength(1);
+  expect(cached.keys).not.toContain('wildstring-shell-fixture');
+  expect(cached.paths).toEqual(
+    expect.arrayContaining([manifest, ...icons.map((icon) => icon.src)]),
+  );
+  expect(cached.paths.some((path) => path.startsWith('/api/') || path.startsWith('/oauth/'))).toBe(
+    false,
+  );
   expect(
-    await page.evaluate(async (path) => {
-      const key = (await caches.keys()).find(
-        (name) => name.startsWith('wildstring-shell-') && name !== 'wildstring-shell-fixture',
-      )!;
-      const shell = await caches.open(key);
-      return [
-        (await shell.match(path))?.headers.get('X-Test-Shell'),
-        (await (await shell.match('/index.html'))?.text())?.includes(path),
-      ];
-    }, previous),
+    await page.evaluate(
+      async ({ path, key }) => {
+        const shell = await caches.open(key);
+        return [
+          (await shell.match(path))?.headers.get('X-Test-Shell'),
+          (await (await shell.match('/index.html'))?.text())?.includes(path),
+        ];
+      },
+      { path: previous, key: cached.keys[0] },
+    ),
   ).toEqual(['previous', true]);
 });
 

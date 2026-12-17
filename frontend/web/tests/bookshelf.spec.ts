@@ -1210,13 +1210,13 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
+  // The grouped shelf loads first. A flat request may follow to find the resume target.
   await page.route(
-    /\/api\/v1\/books\?limit=100$/,
+    (url) => url.pathname === '/api/v1/books' && url.searchParams.get('group_by_series') === 'true',
     async (route) => {
       await hold;
       await route.continue();
     },
-    { times: 1 },
   );
   await openShelf();
   await expect(page.getByText('正在加载…', { exact: true })).toBeVisible();
