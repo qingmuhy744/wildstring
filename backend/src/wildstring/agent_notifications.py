@@ -229,6 +229,7 @@ class Notifications:
             is_en = bool(user_row and user_row["language"] == "en")
             visible = """n.user_id=?
                 AND (e.draft_id IS NULL OR (d.id IS NOT NULL AND CASE
+                    WHEN d.kind='podcast_transcript_review' THEN ?
                     WHEN d.kind='book_rule' AND ? NOT IN ('owner','librarian') THEN 0
                     WHEN d.kind IN ('book_curation','book_curation_batch','book_rule') THEN
                         COALESCE(json_array_length(CASE WHEN d.library_id IS NULL
@@ -261,7 +262,12 @@ class Notifications:
                 "CASE WHEN d.status='applied' AND d.revert_values IS NOT NULL THEN 1 ELSE 0 END AS draft_revertible"
             )
             query = "SELECT " + columns + base  # nosec B608
-            filter_params = (actor.user_id, user_profile, actor.profile)
+            filter_params = (
+                actor.user_id,
+                int("library:manage" in actor.scopes),
+                user_profile,
+                actor.profile,
+            )
             if cursor is not None:
                 query += " AND n.changed_seq>? ORDER BY n.changed_seq,n.id LIMIT ?"
                 rows = connection.execute(query, (*filter_params, seq, limit)).fetchall()

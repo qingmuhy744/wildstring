@@ -16,7 +16,7 @@ from wildstring.provider_schema import SCHEMA as PROVIDER_SCHEMA
 from wildstring.server_timing import TimedConnection, TimedReader, current_timing, measure_sqlite
 from wildstring.sqlite_reads import Reader, read_pool
 
-SCHEMA_VERSION = 80
+SCHEMA_VERSION = 81
 PODCAST_SCHEMA = """
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS podcasts (
@@ -1009,6 +1009,29 @@ class Database:
                 from wildstring import podcast_transcription_schema
 
                 podcast_transcription_schema.migrate(connection)
+            if current < 81:
+                connection.execute("BEGIN IMMEDIATE")
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(podcast_episode_transcripts)")
+                }
+                if "transcript_version" not in columns:
+                    connection.execute(
+                        "ALTER TABLE podcast_episode_transcripts "
+                        "ADD COLUMN transcript_version INTEGER NOT NULL DEFAULT 1"
+                    )
+                if "review_scope" not in columns:
+                    connection.execute(
+                        "ALTER TABLE podcast_episode_transcripts "
+                        "ADD COLUMN review_scope TEXT NOT NULL DEFAULT 'none'"
+                    )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS podcast_transcripts_pending "
+                    "ON podcast_episode_transcripts(updated_at DESC,episode_id) "
+                    "WHERE status='ready' AND review_scope!='complete'"
+                )
+                connection.execute("PRAGMA user_version = 81")
+                connection.commit()
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS tracks_by_album ON tracks(album_id, status)"
             )

@@ -13,6 +13,8 @@ from wildstring.agent_common import TRACK_FILTER_LENGTHS, TRACK_SEARCH_ROLES
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import AlbumMetadataPayload, Evidence, PlaylistPayload
 from wildstring.agent_music_models import IntakePayload, LyricsBatchPayload, LyricsPayload
+from wildstring.agent_podcast_review import KIND as TRANSCRIPT_REVIEW
+from wildstring.agent_podcast_review import TranscriptReview
 from wildstring.library.artwork import CoverProposal
 from wildstring.library.edits import Overrides
 
@@ -22,6 +24,21 @@ class MetadataPayload(BaseModel):
     track_id: str = Field(min_length=1, max_length=128)
     metadata_version: int = Field(ge=1)
     overrides: Overrides
+
+
+def compact_schema(model):
+    """Omit generated display titles without removing fields named title."""
+    schema = model.model_json_schema()
+    pending = [schema]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            if isinstance(node.get("title"), str):
+                del node["title"]
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
+    return schema
 
 
 def describe(name, schema):
@@ -76,7 +93,7 @@ def describe(name, schema):
         definitions = {}
 
         def model_schema(model):
-            value = model.model_json_schema()
+            value = compact_schema(model)
             definitions.update(value.pop("$defs", {}))
             return value
 
@@ -102,6 +119,7 @@ def describe(name, schema):
             "book_curation",
             "book_curation_batch",
             "book_rule",
+            TRANSCRIPT_REVIEW,
         ]
         properties["title"].update(minLength=1, maxLength=200)
         properties["evidence"] = {"type": "array", "maxItems": 20, "items": evidence}
@@ -124,6 +142,16 @@ def describe(name, schema):
                 ("book_curation_batch", model_schema(BookCurationBatchPayload)),
             )
         ]
+        one_of_schemas.append(
+            {
+                "properties": {
+                    "kind": {"const": TRANSCRIPT_REVIEW},
+                    "payload": model_schema(TranscriptReview),
+                    "evidence": {"minItems": 1},
+                },
+                "required": ["kind", "payload", "evidence"],
+            }
+        )
         if '"#/$defs/CoverSelection"' not in json.dumps(one_of_schemas):
             definitions.pop("CoverSelection", None)
         schema["oneOf"] = one_of_schemas

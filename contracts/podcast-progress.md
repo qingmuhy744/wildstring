@@ -198,6 +198,7 @@ Android 直连音箱首次投放、切换设备或恢复暂停的单集时，若
 - 有单集访问权的用户通过 `GET /api/v1/podcasts/episodes/{episode_id}/transcript` 读取任务、转写权限、节点可用情况与结果。播放和查看不自动提交任务。具备节目管理权限的用户对同一单集的 `/transcribe` 使用 POST 提交、DELETE 取消。
 - 实例所有者在管理中心通过 `/api/v1/podcasts/transcription-workers` 查询、创建节点，按节点 ID 撤销。新节点令牌只在创建时显示。仅将其交给受信任的独立节点。
 - Worker 协议 v1 的入口是 `/api/v1/podcasts/transcription-jobs`。节点通过 `POST /claim` 领取任务，使用任务 ID 下的 `/audio` 获取音频、`/progress` 续租和汇报进度，通过 `/complete` 或 `/fail` 结束任务。具体字段、租约与校验规则见[服务实现](../backend/src/wildstring/podcast_transcription.py)。
+- 节目管理者可在站内确认[逐字稿审校草案](agent-platform.md#播客逐字稿审校)。播放器读取校订稿，未校订时读取转写原稿。单段说话人覆盖优先于分组别名和原始标签。审校保留时间、顺序及转写原稿，重转写替换结果并使旧草案失效。
 - 转写依赖另行部署的节点。没有在线节点时可继续播放和查看已有内容。本机选择文件不会向节点提交任务。
 
 Web 可从单集行或详情中的「逐字稿」预生成并直接阅读。打开逐字稿只读取该集的状态，用户明确点击生成才提交。切页或关闭详情不会取消任务。生成和阅读均不启动播放，不修改收听进度或待播队列。播放器中仍可按时间码跟读。

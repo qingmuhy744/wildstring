@@ -31,6 +31,7 @@ export interface AgentDraft {
     | 'intake'
     | 'lyrics'
     | 'lyrics_batch'
+    | 'podcast_transcript_review'
     | 'cover'
     | 'album_metadata'
     | 'metadata_batch'

@@ -1071,6 +1071,17 @@
   color: var(--muted);
   font-weight: 400;
 }
+.transcript-review {
+  overflow-wrap: anywhere;
+}
+.transcript-review thead th:first-child {
+  width: 22%;
+}
+.transcript-review td div {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
 .workspace-error {
   white-space: pre-wrap;
 }

@@ -5,6 +5,7 @@ import { BookRuleDraftPreview, GenerateRule } from './book-library-rules';
 import { Icon } from './icons';
 import {
   CurationDraftPreview,
+  TranscriptDraftPreview,
   DraftEvidence,
   LyricLinesDiff,
   lyricQualityLabel,
@@ -292,7 +293,7 @@ function DraftDetail({
     (ruleStale && draft.status !== 'rejected' && draft.status !== 'reverted') ||
     (draft.kind === 'book_rule' && draft.result?.reason === 'book_rule_preview_stale');
   const permitted =
-    (draft.kind === 'book_rule' && ruleManager) ||
+    ((draft.kind === 'book_rule' || draft.kind === 'podcast_transcript_review') && ruleManager) ||
     draft.kind === 'playlist' ||
     user.profile === 'owner' ||
     (bookCuration && user.profile !== 'listener');
@@ -312,6 +313,7 @@ function DraftDetail({
                 intake: t('agentWorkbench.kindIntake'),
                 lyrics: t('agentWorkbench.kindLyrics'),
                 lyrics_batch: t('agentWorkbench.kindLyricsBatch'),
+                podcast_transcript_review: t('transcriptReview.title'),
                 cover: t('agentWorkbench.kindCover'),
                 album_metadata: t('agentWorkbench.kindAlbumMetadata'),
                 metadata_batch: t('agentWorkbench.kindMetadataBatch'),
@@ -506,6 +508,8 @@ function DraftDetail({
             </ol>
           </>
         )
+      ) : draft.kind === 'podcast_transcript_review' ? (
+        <TranscriptDraftPreview draft={draft} />
       ) : draft.kind === 'book_rule' ? (
         <BookRuleDraftPreview draft={draft} />
       ) : draft.kind === 'book_curation_batch' ? (
@@ -643,19 +647,21 @@ function DraftDetail({
                   ? t('agentWorkbench.applying')
                   : t(onDefer ? 'review.accept' : 'agentWorkbench.acceptAndApply')}
               </button>
-              {draft.kind !== 'book_rule' && draft.kind !== 'album_metadata' && (
-                <button
-                  disabled={
-                    busy ||
-                    !permitted ||
-                    bookCuration ||
-                    ['lyrics', 'lyrics_batch', 'cover', 'metadata_batch'].includes(draft.kind)
-                  }
-                  onClick={() => setEditing(true)}
-                >
-                  {t('agentWorkbench.editDraft')}
-                </button>
-              )}
+              {draft.kind !== 'book_rule' &&
+                draft.kind !== 'album_metadata' &&
+                draft.kind !== 'podcast_transcript_review' && (
+                  <button
+                    disabled={
+                      busy ||
+                      !permitted ||
+                      bookCuration ||
+                      ['lyrics', 'lyrics_batch', 'cover', 'metadata_batch'].includes(draft.kind)
+                    }
+                    onClick={() => setEditing(true)}
+                  >
+                    {t('agentWorkbench.editDraft')}
+                  </button>
+                )}
               {onDefer && (
                 <button disabled={busy} onClick={onDefer}>
                   {t('review.skip')}
@@ -1294,6 +1300,7 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
                       intake: t('agentWorkbench.kindIntakeShort'),
                       lyrics: t('agentWorkbench.kindLyricsShort'),
                       lyrics_batch: t('agentWorkbench.kindLyricsBatchShort'),
+                      podcast_transcript_review: t('transcriptReview.title'),
                       cover: t('agentWorkbench.kindCoverShort'),
                       album_metadata: t('albumEditor.fieldDescription'),
                       metadata_batch: t('agentWorkbench.kindMetadataBatchShort'),

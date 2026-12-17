@@ -345,7 +345,7 @@
     "scopeDraftsApply": "应用草案（遵循我的整理方式）",
     "scopeDraftsWrite": "创建和修改草案",
     "scopeLabel": "连接归属",
-    "scopeLibraryManage": "管理导入、歌词和分析（管理员）",
+    "scopeLibraryManage": "管理导入、歌词、分析和播客逐字稿",
     "scopeLibraryRead": "读取共享曲库",
     "scopeNotificationsRead": "读取我的通知",
     "scopeOptionInstance": "实例",
@@ -367,6 +367,16 @@
     "tokenRevokeConfirm": "撤销“{{name}}”的工具访问？",
     "tokenRevokedNotice": "凭据已撤销，后续请求立即失效。",
     "tokenSecretNotice": "凭据只显示这一次，请保存到安全的位置。"
+  },
+  "transcriptReview": {
+    "title": "逐字稿审校",
+    "range": "修改范围",
+    "complete": "整集审校 · 应用后标记为已审校",
+    "partial": "局部审校 · 应用后仍列入待审节目",
+    "alias": "说话人名称",
+    "unchanged": "仅确认整集已核对，保留现有文字和说话人。",
+    "revert": "将恢复本次审校前的文字、说话人和审核状态。",
+    "disclosure": "外部客户端可读取节目简介和逐字稿，并可能将内容发送给所用模型。逐字稿修改须由你确认。"
   },
   "agentWorkbench": {
     "openInspectionAlbum": "打开专辑",
@@ -1618,6 +1628,7 @@
     "book_rule_alias_cycle": "系列别名形成循环，请修改指向。",
     "book_rule_noise_word_invalid": "清洗词无效，请修改后重试。",
     "book_rule_preview_stale": "书库已变化，请重新预览。",
+    "podcast_transcript_conflict": "逐字稿已更新。请重新读取本集内容，再提交审校。",
     "book_rule_evidence_invalid": "证据书目不可用，请重新生成草案。",
     "book_rule_model_response_invalid": "模型返回的规则无效，请重新生成。",
     "book_rule_library_mismatch": "草案所属书库不匹配，请重新打开草案。"

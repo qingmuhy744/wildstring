@@ -110,7 +110,7 @@ TOOLS = {
         {},
     ),
     "create_draft": (
-        "生成有版本和依据的草案（修改曲库前先读 get_application_policy；可传 idempotency_key，同键重试须匹配初次提交的类型、作用库、标题与 payload；metadata_batch 支持 shared_overrides；playlist 增量修改可传 operation='patch'；lyrics_batch 基于 lyric_scan 且固定待站内人工确认；cover 支持 suggestion_id 或同专辑 source_track_id 复用）；默认 summary=true 省略 payload/before/evidence，返回已知批量目标计数并折叠批量 result（传 summary=false 或调用 get_draft 获取完整明细）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
+        "生成有版本和依据的草案（修改曲库前先读 get_application_policy；可传 idempotency_key，同键重试须匹配初次提交的类型、作用库、标题与 payload；metadata_batch 支持 shared_overrides；playlist 增量修改可传 operation='patch'；lyrics_batch 基于 lyric_scan；podcast_transcript_review 需 library:manage 与至少一条 evidence，按原稿版本和从 0 开始的段落编号，partial 必须有修改，complete 可无修改，文字共限 2 万字；两者均需站内人工确认；cover 支持 suggestion_id 或同专辑 source_track_id 复用）；默认 summary=true 省略 payload/before/evidence，返回已知批量目标计数并折叠批量 result（传 summary=false 或调用 get_draft 获取完整明细）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
         "drafts:write",
         False,
         {
@@ -217,7 +217,8 @@ REQUIRED_TOOL_FIELDS: dict[str, tuple[str, ...]] = {
 def _cached_tool_definitions() -> tuple[dict, ...]:
     from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
     from wildstring.agent_music_models import DEFINITIONS as MUSIC_TOOLS
-    from wildstring.agent_tool_schemas import describe
+    from wildstring.agent_podcast_review import DEFINITIONS as PODCAST_TOOLS
+    from wildstring.agent_tool_schemas import compact_schema, describe
 
     definitions = [
         {
@@ -273,9 +274,11 @@ def _cached_tool_definitions() -> tuple[dict, ...]:
                 "description": desc,
                 "scope": scope,
                 "read_only": readonly,
-                "input_schema": model.model_json_schema(),
+                "input_schema": compact_schema(model)
+                if name in PODCAST_TOOLS
+                else model.model_json_schema(),
             }
-            for name, (desc, scope, readonly, model) in BOOK_TOOLS.items()
+            for name, (desc, scope, readonly, model) in (BOOK_TOOLS | PODCAST_TOOLS).items()
         ]
     )
 

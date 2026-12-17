@@ -130,7 +130,7 @@ def _dot(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b, strict=True))
 
 
-def _segment_cluster_id(seg: dict[str, Any]) -> str:
+def segment_cluster_id(seg: dict[str, Any]) -> str:
     cid = seg.get("cluster_id")
     if isinstance(cid, str) and cid.strip():
         return cid.strip()
@@ -257,12 +257,20 @@ def resolve_local_speaker_map(
             unnamed_groups.append((label, vec, weight))
 
     for seg in segments:
-        cid = _segment_cluster_id(seg)
+        cid = segment_cluster_id(seg)
         if cid not in cluster_map:
             cluster_map[cid] = f"说话人 {next_idx}"
             next_idx += 1
 
     return cluster_map
+
+
+def player_speaker(seg: dict[str, Any], speaker_map: dict[str, str]) -> str:
+    return (
+        seg.get("speaker_override")
+        or speaker_map.get(segment_cluster_id(seg))
+        or str(seg.get("speaker") or "说话人")
+    )
 
 
 def render_player_segments(
@@ -272,8 +280,7 @@ def render_player_segments(
     """Project stored protocol segments into strict Web/Android player format."""
     out: list[dict[str, Any]] = []
     for seg in raw_segments:
-        cid = _segment_cluster_id(seg)
-        speaker = speaker_map.get(cid) or str(seg.get("speaker") or "说话人")
+        speaker = player_speaker(seg, speaker_map)
         out.append(
             {
                 "start": seg["start"],
@@ -1208,6 +1215,8 @@ class PodcastTranscriptionService:
                 ) VALUES (?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
                 ON CONFLICT(episode_id) DO UPDATE SET
                     job_id = excluded.job_id,
+                    transcript_version = podcast_episode_transcripts.transcript_version + 1,
+                    review_scope = 'none',
                     status = 'ready',
                     transcription_model = COALESCE(excluded.transcription_model, podcast_episode_transcripts.transcription_model),
                     embedding_model = COALESCE(excluded.embedding_model, podcast_episode_transcripts.embedding_model),
