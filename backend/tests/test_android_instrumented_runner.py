@@ -109,6 +109,39 @@ def test_invalid_shard_arguments_are_rejected() -> None:
         run_android_instrumented.shard(CLASSES, 0, 0)
 
 
+def test_isolated_failure_retries_only_that_method_and_counts_each_result_once(
+    monkeypatch, tmp_path
+):
+    runner = run_android_instrumented
+    klass = "com.wildstring.app.CatalogTest"
+    calls = []
+
+    def attempt(options, selector, expected, iteration, attempt):
+        calls.append(selector)
+        run = _class_run(klass, attempt=attempt, passed=True)
+        if attempt == 1:
+            run.tests[0].status = "failed"
+            run.tests.append(runner.TestCase(klass, "other", "passed"))
+        return run
+
+    monkeypatch.setattr(runner, "device_ready", lambda: True)
+    monkeypatch.setattr(runner, "run_class", attempt)
+    options = _options(tmp_path)
+    runs = []
+    runner.execute(options, {klass: ["case", "other"]}, runs)
+    assert calls == [klass, klass + "#case"]
+    assert runner.summarize(runs, options)
+    assert "Passed tests after retries: 2" in (tmp_path / "summary.md").read_text()
+
+
+@pytest.mark.parametrize("other", ["failed", "not-run", "crashed"])
+def test_multiple_or_incomplete_failures_repeat_the_class(other):
+    run = _class_run("CatalogTest", attempt=1, passed=True)
+    run.tests[0].status = "failed"
+    run.tests.append(run_android_instrumented.TestCase(run.klass, "other", other))
+    assert run.retry_method() is None
+
+
 def test_execute_recovers_device_and_finishes_remaining_and_retried_classes(
     monkeypatch, tmp_path: Path
 ) -> None:
