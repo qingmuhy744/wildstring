@@ -861,7 +861,8 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
     .filter({ has: page.getByRole('button', { name: `播放 ${tracks[0].title}`, exact: true }) });
   if (info.project.name === 'desktop') await first.click({ button: 'right' });
   else await first.getByRole('button', { name: /更多操作/ }).click();
-  await page.getByRole('menuitem', { name: '查看歌词', exact: true }).click();
+  const firstMenu = page.getByRole('menu', { name: tracks[0].title + '的操作', exact: true });
+  await firstMenu.getByRole('menuitem', { name: '查看歌词', exact: true }).click();
   const lyrics = page.getByRole('dialog', { name: `歌词 · ${tracks[0].title}` });
   await expect(lyrics).toContainText('第一行');
   await page.getByRole('button', { name: '关闭歌词预览' }).click();
@@ -871,10 +872,12 @@ test('每日推荐单曲菜单和多选保留当前播放，可预览歌词并�
 
   await panel
     .locator('.daily-track')
-    .last()
+    .filter({ has: page.getByRole('button', { name: '播放 ' + tracks[1].title, exact: true }) })
     .getByRole('button', { name: /更多操作/ })
     .click();
-  await page.getByRole('menuitem', { name: '下一首播放', exact: true }).click();
+  const secondMenu = page.getByRole('menu', { name: tracks[1].title + '的操作', exact: true });
+  await secondMenu.getByRole('menuitem', { name: '下一首播放', exact: true }).click();
+  await expect(firstMenu).toBeHidden();
   await expect
     .poll(async () => (await savedQueue())?.tracks.map((track: any) => track.id))
     .toEqual([tracks[0].id, tracks[1].id, tracks[1].id]);
