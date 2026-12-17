@@ -61,7 +61,6 @@ def test_shards_cover_every_class_exactly_once() -> None:
     for index in range(3):
         seen.extend(run_android_instrumented.shard(CLASSES, index, 3))
     assert sorted(seen) == sorted(CLASSES)
-    assert len(seen) == len(set(seen))
 
 
 def test_shards_stay_balanced() -> None:
