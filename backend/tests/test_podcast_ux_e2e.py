@@ -1,14 +1,6 @@
-"""End-to-End & Integration Test Suite for WildString Podcast UX & Episode Favoriting.
+"""Queue delivery, completion and the interaction of favorites with other podcast features.
 
-Covers:
-- Tier 1: Unified pending queue & 3-option delivery actions (ignore, queue_last, queue_next),
-  episode completion progress toggling, episode favoriting API, audio cleanup retention guard.
-- Tier 2: Boundary conditions (favoriting non-existent episode, unauthorized catalog access,
-  toggle idempotency, empty queue operations, multiple users favoriting the same episode).
-- Tier 3: Cross-feature interactions (episode favorited and queued; episode completed and
-  favorited; unplayed count updates).
-- Tier 4: Full lifecycle scenario (user favorites episode, download occurs, references dropped,
-  cleanup runs -> file is strictly preserved; user unfavorites -> file becomes eligible for cleanup).
+Single-feature favorites contracts live in test_podcast_favorites and its adversarial suite.
 """
 
 from pathlib import Path
@@ -84,7 +76,6 @@ def e2e_context(settings, authenticated_client):
             duration: int = 3600,
             pub_date: str = "2026-01-01",
             audio_bytes: bytes | None = None,
-            show_id: str = SHOW_ID,
         ) -> Path | None:
             audio_path = None
             if audio_bytes is not None:
@@ -98,7 +89,7 @@ def e2e_context(settings, authenticated_client):
                        VALUES (?,?,?,?,?,?,?,?,?,?)""",
                     (
                         ep_id,
-                        show_id,
+                        SHOW_ID,
                         f"guid-{ep_id}",
                         title or ep_id,
                         f"https://example.test/{ep_id}.mp3",
@@ -113,19 +104,17 @@ def e2e_context(settings, authenticated_client):
                     manager.resources.downloaded(conn, ep_id)
             return audio_path
 
-        def set_preference(
-            client: TestClient, action: str, auto_limit: int = 3, show_id: str = SHOW_ID
-        ):
+        def set_preference(client: TestClient, action: str):
             response = client.put(
                 "/api/v1/podcasts/queue/preferences",
                 headers=HEADERS,
                 json={
                     "default_action": "queue_last",
-                    "auto_limit": auto_limit,
+                    "auto_limit": 3,
                     "shows": {
-                        show_id: {
+                        SHOW_ID: {
                             "action": action,
-                            "auto_limit": auto_limit,
+                            "auto_limit": 3,
                             "order": "follow",
                             "skip_completed": True,
                             "auto_continue": True,
@@ -135,24 +124,21 @@ def e2e_context(settings, authenticated_client):
             )
             assert response.status_code == 200, response.text
 
-        def deliver(ep_ids: list[str], show_id: str = SHOW_ID):
+        def deliver(ep_ids: list[str]):
             with database.connect(write=True) as conn:
-                return distribute_new_episodes(conn, show_id, ep_ids)
+                return distribute_new_episodes(conn, SHOW_ID, ep_ids)
 
-        def follow_show(client: TestClient, show_id: str = SHOW_ID):
+        def follow_show(client: TestClient):
             return client.put(
-                f"/api/v1/podcasts/{show_id}/follow", headers=HEADERS, json={"followed": True}
+                f"/api/v1/podcasts/{SHOW_ID}/follow", headers=HEADERS, json={"followed": True}
             )
 
         try:
             yield {
                 "owner": owner_client,
                 "listener": listener_client,
-                "owner_id": owner_id,
-                "listener_id": listener_id,
                 "database": database,
                 "manager": manager,
-                "settings": settings,
                 "add_episode": add_episode,
                 "set_preference": set_preference,
                 "deliver": deliver,
@@ -335,177 +321,9 @@ def test_tier1_episode_completion_progress_toggle(e2e_context):
     assert ep_after_stop["position_seconds"] == 0
 
 
-def test_tier1_episode_favorite_api_crud(e2e_context):
-    """Verify PUT /favorite, GET /favorites/ids, GET /favorites, and PodcastEpisodeResponse enrichment."""
-    client = e2e_context["owner"]
-    e2e_context["add_episode"]("ep-fav-crud", title="CRUD Episode")
-
-    # Initial: not favorited
-    initial_ids = client.get("/api/v1/podcasts/favorites/ids", headers=HEADERS)
-    assert initial_ids.status_code == 200
-    assert "ep-fav-crud" not in initial_ids.json().get("ids", [])
-
-    # 1. Favorite via {"favorite": True}
-    fav_resp = client.put(
-        "/api/v1/podcasts/episodes/ep-fav-crud/favorite",
-        headers=HEADERS,
-        json={"favorite": True},
-    )
-    assert fav_resp.status_code == 200, fav_resp.text
-    fav_data = fav_resp.json()
-    assert fav_data["episode_id"] == "ep-fav-crud"
-    assert fav_data["favorite"] is True
-    assert fav_data.get("loved") is True
-
-    # 2. Check /favorites/ids
-    ids_resp = client.get("/api/v1/podcasts/favorites/ids", headers=HEADERS)
-    assert ids_resp.status_code == 200
-    assert "ep-fav-crud" in ids_resp.json()["ids"]
-
-    # 3. Check /favorites list
-    favs_resp = client.get("/api/v1/podcasts/favorites", headers=HEADERS)
-    assert favs_resp.status_code == 200
-    fav_items = favs_resp.json()
-    if isinstance(fav_items, dict) and "items" in fav_items:
-        fav_items = fav_items["items"]
-    assert any(item["id"] == "ep-fav-crud" for item in fav_items)
-    matched_fav = next(item for item in fav_items if item["id"] == "ep-fav-crud")
-    assert matched_fav["podcast_id"] == SHOW_ID
-    assert matched_fav["podcast_title"] == SHOW_TITLE
-    assert matched_fav.get("favorite") is True or matched_fav.get("loved") is True
-
-    # 4. Check show detail and episode detail enrichment
-    show_detail = client.get(f"/api/v1/podcasts/{SHOW_ID}", headers=HEADERS).json()
-    matched_ep = next(e for e in show_detail["episodes"] if e["id"] == "ep-fav-crud")
-    assert matched_ep.get("favorite") is True or matched_ep.get("loved") is True
-
-    ep_detail = client.get("/api/v1/podcasts/episodes/ep-fav-crud", headers=HEADERS).json()
-    assert ep_detail.get("favorite") is True or ep_detail.get("loved") is True
-
-    # 5. Unfavorite via {"favorite": False}
-    unfav_resp = client.put(
-        "/api/v1/podcasts/episodes/ep-fav-crud/favorite",
-        headers=HEADERS,
-        json={"favorite": False},
-    )
-    assert unfav_resp.status_code == 200, unfav_resp.text
-    assert unfav_resp.json()["favorite"] is False
-
-    # Check /favorites/ids no longer contains it
-    ids_after = client.get("/api/v1/podcasts/favorites/ids", headers=HEADERS).json()["ids"]
-    assert "ep-fav-crud" not in ids_after
-
-
-def test_tier1_audio_cleanup_retention_guard_direct(e2e_context):
-    """Verify audio file is preserved during cleanup if favorited with 0 download references."""
-    client = e2e_context["owner"]
-    manager = e2e_context["manager"]
-    path = e2e_context["add_episode"]("ep-cleanup-guard", audio_bytes=b"guarded audio content")
-    assert path.is_file()
-
-    # Favorite the episode
-    fav_resp = client.put(
-        "/api/v1/podcasts/episodes/ep-cleanup-guard/favorite",
-        headers=HEADERS,
-        json={"favorite": True},
-    )
-    assert fav_resp.status_code == 200
-
-    # Ensure zero resource download references exist
-    with e2e_context["database"].connect() as conn:
-        refs_count = conn.execute(
-            "SELECT count(*) FROM podcast_resource_refs WHERE episode_id='ep-cleanup-guard'"
-        ).fetchone()[0]
-        assert refs_count == 0
-
-    # Execute cleanup (not dry run)
-    cleanup_result = manager.resources.cleanup(dry_run=False)
-    assert cleanup_result["deleted_count"] == 0
-
-    # File MUST be strictly preserved
-    assert path.exists()
-
-
 # ==============================================================================
 # Tier 2: Boundary Conditions & Edge Cases
 # ==============================================================================
-
-
-def test_tier2_favorite_non_existent_episode(e2e_context):
-    """Favoriting a non-existent episode must return 404 or 422, not 500."""
-    client = e2e_context["owner"]
-    resp = client.put(
-        "/api/v1/podcasts/episodes/ep-does-not-exist/favorite",
-        headers=HEADERS,
-        json={"favorite": True},
-    )
-    assert resp.status_code in (404, 422)
-
-
-def test_tier2_favorite_unauthorized_catalog_episode(e2e_context):
-    """A user cannot favorite an episode from a show outside their catalog."""
-    listener = e2e_context["listener"]
-    database = e2e_context["database"]
-
-    # Create a secret show accessible ONLY to admin
-    with database.connect(write=True) as conn:
-        conn.execute(
-            """INSERT OR IGNORE INTO podcasts(id, title, author, feed_url, auto_update, download_policy, created_at)
-               VALUES ('show-secret', 'Secret', 'Secret Author', 'https://example.test/secret.xml', 0, 'none', '2026-01-01')"""
-        )
-        conn.execute(
-            "INSERT OR IGNORE INTO podcast_user_catalog(user_id, podcast_id) VALUES (?, 'show-secret')",
-            (e2e_context["owner_id"],),
-        )
-
-    e2e_context["add_episode"]("ep-secret-1", show_id="show-secret")
-
-    # Listener tries to favorite the secret episode
-    resp = listener.put(
-        "/api/v1/podcasts/episodes/ep-secret-1/favorite",
-        headers=HEADERS,
-        json={"favorite": True},
-    )
-    assert resp.status_code in (403, 404)
-
-
-def test_tier2_favorite_toggle_idempotency(e2e_context):
-    """Favoriting or unfavoriting multiple times is idempotent with clean state."""
-    client = e2e_context["owner"]
-    database = e2e_context["database"]
-    e2e_context["add_episode"]("ep-idemp")
-
-    # 1. Favorite twice
-    resp1 = client.put(
-        "/api/v1/podcasts/episodes/ep-idemp/favorite", headers=HEADERS, json={"favorite": True}
-    )
-    assert resp1.status_code == 200
-    resp2 = client.put(
-        "/api/v1/podcasts/episodes/ep-idemp/favorite", headers=HEADERS, json={"favorite": True}
-    )
-    assert resp2.status_code == 200
-
-    with database.connect() as conn:
-        rows = conn.execute(
-            "SELECT count(*) FROM podcast_episode_favorites WHERE episode_id='ep-idemp'"
-        ).fetchone()[0]
-        assert rows == 1
-
-    # 2. Unfavorite twice
-    resp3 = client.put(
-        "/api/v1/podcasts/episodes/ep-idemp/favorite", headers=HEADERS, json={"favorite": False}
-    )
-    assert resp3.status_code == 200
-    resp4 = client.put(
-        "/api/v1/podcasts/episodes/ep-idemp/favorite", headers=HEADERS, json={"favorite": False}
-    )
-    assert resp4.status_code == 200
-
-    with database.connect() as conn:
-        rows = conn.execute(
-            "SELECT count(*) FROM podcast_episode_favorites WHERE episode_id='ep-idemp'"
-        ).fetchone()[0]
-        assert rows == 0
 
 
 def test_tier2_empty_queue_operations(e2e_context):
