@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.1-alpha.7](docs/releases/v0.9.1-alpha.7.md)** · 加快播客下载线程退出，配套 [Worker v0.1.0](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.0)。从 .6 升级沿用协议 V1 和 SQLite schema 83。
+- **预发布 [v0.9.1-alpha.8](docs/releases/v0.9.1-alpha.8.md)** · 支持同节目声纹自动归名和常驻声音发现，修复节点倍率与预取状态。使用 SQLite schema 84，沿用 Worker 协议 V1。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 

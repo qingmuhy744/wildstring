@@ -371,13 +371,6 @@ function WorkerGrants({
               {t('compute.save')}
             </button>
           </div>
-          {worker.library_ids.length > 0 &&
-            !worker.capabilities.job_types?.includes('lyrics_align') && (
-              <p className="muted">
-                {t('compute.start')}{' '}
-                <code>--job-types transcribe,voiceprint_only,lyrics_align</code>
-              </p>
-            )}
           {error && <p role="alert">{t('compute.saveError')}</p>}
         </>
       )}

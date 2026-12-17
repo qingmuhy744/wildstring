@@ -4,10 +4,10 @@
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.1-alpha.7 使用服务端 SQLite schema 83、Android Room v3（[发布说明](../releases/v0.9.1-alpha.7.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。电子书支持跨段选取、批注和本机排版偏好。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
+- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.1-alpha.8 使用服务端 SQLite schema 84、Android Room v3（[发布说明](../releases/v0.9.1-alpha.8.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。电子书支持跨段选取、批注和本机排版偏好。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
-- Web 节目页支持跨页多选和批量生成逐字稿。可在站内核对说话人、校准歌词并确认逐行修订。实例所有者可查看转写节点的负载与生效策略。SQLite schema 82 引入共享队列，83 保存最新节点采样。配套 [Worker v0.1.0](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.0) 使用[节点协议 V1](../../contracts/compute.md)。
+- Schema 84 记录可撤销的同节目自动归名。管理者可在 Web [节目人物](../../contracts/podcast-people.md)中核对候选和发现常驻声音。Web 节目页支持跨页多选和批量生成逐字稿。可在站内核对说话人、校准歌词并确认逐行修订。实例所有者可查看转写节点的负载与生效策略。SQLite schema 82 引入共享队列，83 保存最新节点采样。配套 [Worker v0.1.0](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.0) 使用[节点协议 V1](../../contracts/compute.md)。
 - Web 播客按范围分页，支持预生成逐字稿、平滑跟读和拖动预览。schema 81 记录逐字稿版本与审校状态，外部 MCP 提议的修订经站内人工确认后生效，详见[草案契约](../../contracts/agent-platform.md)。Web 与 Android 可选用 [Apple Music 地区榜单和 ListenBrainz 相似艺人](../../contracts/recommendations.md)。
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
 - 播客暂停恢复在 Web、Android、macOS、iOS 统一：主动恢复有界读取最新书签，自动音频恢复保留本机位置，失权或结束未确认时不自动改待播／开后继。规则与实际验收见[单集进度契约](../../contracts/podcast-progress.md)及[0.8.20 说明](../releases/v0.8.20.md)。

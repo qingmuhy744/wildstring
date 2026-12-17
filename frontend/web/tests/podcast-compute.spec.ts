@@ -230,6 +230,7 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
   await mismatched.click();
   await row.getByRole('button', { name: /工作站/ }).click();
   await expect(row).toContainText('7 / 12');
+  await expect(row.locator('.worker-detail')).toContainText('8.4×');
   await expect(row).toContainText('自动并设上限');
   const metric = (name: string) => row.getByText(name, { exact: true }).locator('..').locator('dd');
   await expect(metric('策略偏好')).toHaveText('自动选择');

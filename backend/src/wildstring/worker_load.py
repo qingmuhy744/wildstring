@@ -81,13 +81,18 @@ def record(db, worker_id, sample, now):
     # A cold GPU sensor returns no sample for the first poll. Do not discard the
     # previous baseline or mistake the first complete reading for a new card.
     gpu = sample.gpu
+    # NVML and CUDA can report different usable MiB on one card. Compare
+    # nominal GiB, keeping the actual measurement for display and tuning.
     key = json.dumps([gpu.name, gpu.total_mib]) if gpu and gpu.name and gpu.total_mib else None
     db.execute(
         """INSERT INTO worker_samples(worker_id,received_at,hardware_since,hardware_key,sample)
         VALUES (?,?,?,?,?)
         ON CONFLICT(worker_id) DO UPDATE SET
             received_at=excluded.received_at,
-            hardware_since=CASE WHEN hardware_key<>excluded.hardware_key
+            hardware_since=CASE WHEN
+                json_extract(hardware_key,'$[0]') <> json_extract(excluded.hardware_key,'$[0]')
+                OR round(json_extract(hardware_key,'$[1]') / 1024.0)
+                   <> round(json_extract(excluded.hardware_key,'$[1]') / 1024.0)
                 THEN excluded.received_at ELSE hardware_since END,
             hardware_key=COALESCE(excluded.hardware_key,hardware_key),
             sample=excluded.sample""",

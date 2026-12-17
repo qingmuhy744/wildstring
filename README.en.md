@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.1-alpha.7](docs/releases/v0.9.1-alpha.7.md)** · Faster shutdown for podcast downloads. [Worker v0.1.0](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.0) uses the same protocol v1 and server schema 83 as alpha.6.
+- **Pre-release [v0.9.1-alpha.8](docs/releases/v0.9.1-alpha.8.md)** · Identify returning speakers within a podcast and review recurring voices. Fixes worker speed and prefetch status. Uses SQLite schema 84 and Worker protocol V1.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 

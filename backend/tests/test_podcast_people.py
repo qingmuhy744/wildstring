@@ -202,6 +202,9 @@ def test_readers_only_see_permitted_appearances(settings, authenticated_client):
         client.post("/api/v1/auth/login", json=login, headers=WEB)
         assert client.get(_speakers("b")).status_code == 404
         assert client.get(_speakers("a")).status_code == 403
+        for suffix in ("/people", "/people/discovery"):
+            assert client.get(API + "/show" + suffix).status_code == 403
+            assert client.get(API + "/private" + suffix).status_code == 404
         assert _patch(client, "a", "rename", 2, name="越权").status_code == 403
         assert client.get(API + "/people/" + hidden).status_code == 404
         path = API + "/people/" + person
@@ -297,3 +300,108 @@ def test_worker_reuses_polished_groups_and_full_replacement_invalidates_claims(
         worker("transcribe")
         assert client.get(_speakers("b")).json()["speakers"][0]["reason"] == "no_samples"
         assert client.get(_speakers("a")).json()["speakers"][0]["person_id"] is None
+
+
+def test_full_transcription_recognizes_only_clear_same_show_matches(settings, authenticated_client):
+    with authenticated_client(settings) as client:
+        for episode in ("trusted", "new", "later", "tie"):
+            _seed(settings, episode)
+        _seed(settings, "other", "private")
+        _claim(client, "other", "其他节目")
+        person = _claim(client, "trusted")
+        token = client.post(
+            API + "/transcription-workers", json={"name": "recognizer"}, headers=WEB
+        ).json()["token"]
+        headers = {"Authorization": "Bearer " + token, "X-WildString-Worker-Protocol": "1"}
+
+        def replace(episode):
+            client.post(
+                API + f"/episodes/{episode}/transcribe", json={"force": True}, headers=WEB
+            ).raise_for_status()
+            claim = client.post(
+                API + "/transcription-jobs/claim",
+                json={
+                    "worker_name": "recognizer",
+                    "protocol_version": 1,
+                    "capabilities": {"job_types": ["transcribe"]},
+                },
+                headers=headers,
+            ).json()
+            vectors = {"clear": [4, 3], "maybe": [1, 1], "unknown": [0, 1], "short": [1, 0]}
+            body = {
+                "protocol_version": 1,
+                "worker_name": "recognizer",
+                "job_type": "transcribe",
+                "embedding_model": "voice-v1",
+                "cluster_embeddings": {
+                    cid: {"embedding": v, "duration": 1 if cid == "short" else 4}
+                    for cid, v in vectors.items()
+                },
+                "segments": [
+                    {"start": i * 5, "end": i * 5 + 4, "speaker": cid, "text": cid}
+                    for i, cid in enumerate(vectors)
+                ],
+            }
+            job = claim["job_id"]
+            for _ in range(2):
+                client.post(
+                    f"{API}/transcription-jobs/{job}/complete",
+                    json=body,
+                    headers=headers | {"Idempotency-Key": job},
+                ).raise_for_status()
+            return client.get(_speakers(episode)).json()
+
+        result = replace("new")
+        clear, maybe, unknown, short = result["speakers"]
+        assert result["transcript_version"] == 2
+        assert clear["person_id"] == person and clear["auto_score"] == 0.8
+        assert not clear["remembered"]
+        assert maybe["person_id"] is None and maybe["candidates"][0]["name"] == "小林"
+        assert unknown["reason"] == "low_similarity" and short["reason"] == "short_speech"
+        playback = client.get(API + "/episodes/new/transcript").json()["transcript"]["segments"]
+        assert [s["speaker"] == "小林" for s in playback] == [True, False, False, False]
+        directory = client.get(API + "/show/people").json()
+        assert directory["people"][0]["episodes"] == 2 and directory["people"][0]["samples"] == 1
+        assert [a["speaker_id"] for a in directory["automatic"]] == ["clear"]
+        # Removing the only trusted sample leaves no sample for another episode.
+        _patch(client, "trusted", "bind", 2, person_id=person, remember=False).raise_for_status()
+        assert replace("later")["speakers"][0]["reason"] == "no_samples"
+        _patch(client, "trusted", "bind", 3, person_id=person, remember=True).raise_for_status()
+        undo = client.patch(
+            _speakers("new"),
+            headers=WEB,
+            json={
+                "transcript_version": 2,
+                "changes": [{"action": "reject", "person_id": person, "speaker_id": "clear"}],
+            },
+        )
+        restored = undo.json()["speakers"][0]
+        assert restored["name"].startswith("说话人 ") and restored["reason"] == "rejected"
+        assert not client.get(API + "/show/people").json()["automatic"]
+        _seed(settings, "second")
+        _claim(client, "second", "另一位")
+        tied = replace("tie")["speakers"][0]
+        assert tied["reason"] == "ambiguous" and tied["person_id"] is None
+
+
+def test_discovery_counts_distinct_episodes_and_only_suggests(settings, authenticated_client):
+    with authenticated_client(settings) as client:
+        for episode in ("a", "b", "c"):
+            _seed(settings, episode, vector=(0, 1))
+        _seed(settings, "incompatible", model="voice-v2", vector=(0, 1))
+        _seed(settings, "elsewhere", "private", vector=(0, 1))
+        url = API + "/show/people"
+        report = client.get(url + "/discovery")
+        assert "embedding" not in report.text and "https:" not in report.text
+        assert [v["episodes"] for v in report.json()["recurring"]] == [3]
+        assert client.get(url).json() == {"people": [], "automatic": []}
+        person = _claim(client, "a")
+        report = client.get(url + "/discovery").json()
+        assert not report["recurring"]
+        assert {s["episode_id"] for s in report["pending"]} == {"a", "b", "c"}
+        assert all(s["candidate"] == "小林" for s in report["pending"])
+        assert _patch(client, "b", "reject", person_id=person).is_success
+        assert _patch(client, "c", "rename", name="人工修正").is_success
+        report = client.get(url + "/discovery").json()
+        assert not any(s["speaker_id"] == "A" for s in report["pending"])
+        assert client.get(url).json()["people"][0]["episodes"] == 1

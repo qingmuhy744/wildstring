@@ -12,6 +12,7 @@ import { copyTextToClipboard } from './clipboard';
 import { PodcastDownloadDialog } from './podcast-download-settings';
 import { localizeTaskError } from './podcast-downloads';
 import { PodcastCleanupCandidatesDialog, type Cleanup } from './podcast-resources';
+import { ShowPeople } from './podcast-show-people';
 import { PodcastFollowMenu, PodcastInboxDialog } from './podcast-inbox';
 import { useCanAddPodcast } from './podcast-catalog-settings';
 import { OPML_EXPORT_URL, PodcastOpmlImportDialog } from './podcast-opml';
@@ -320,6 +321,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const visiblePodcasts = overviewPodcasts.filter((podcast) => podcast.followed);
   const [showTranscript, setShowTranscript] = useState(false);
   const [selectedEpisode, setSelectedEpisode] = useState<PodcastEpisode | null>(null);
+  const [peopleShow, setPeopleShow] = useState<string>();
   const [monitor, setMonitor] = useState<string>();
   const [selection, setSelection] = useState<EpisodeSelection | null>(null);
   const selectButton = useRef<HTMLButtonElement>(null);
@@ -1420,7 +1422,20 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   {t('podcasts.follow')}
                 </button>
               )}
+              {canManageSources && (
+                <button type="button" onClick={() => setPeopleShow(selectedPodcast.id)}>
+                  <Icon name="artist" />
+                  {t('podcastPeople.directory')}
+                </button>
+              )}
             </RowMenu>
+            {canManageSources && peopleShow === selectedPodcast.id && (
+              <ShowPeople
+                podcastId={peopleShow}
+                title={selectedPodcast.title}
+                onClose={() => setPeopleShow(undefined)}
+              />
+            )}
             {selectedPodcast.description && (
               <ShowDescription key={selectedPodcast.id} text={selectedPodcast.description} />
             )}
