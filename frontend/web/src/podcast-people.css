@@ -95,3 +95,62 @@ dialog.people-dialog {
   flex: 1 0 100%;
   min-width: 0;
 }
+
+dialog.show-people {
+  width: min(680px, calc(100vw - 32px));
+}
+.show-people .scroll-dialog-header {
+  display: block;
+}
+.show-people .editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.show-people .editor-heading h2 {
+  margin: 0;
+}
+.show-people .muted,
+.show-people-item > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.show-people-filters,
+.show-people-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.show-people-filters {
+  margin-top: 16px;
+}
+.show-people-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.show-people-filters button[aria-pressed='true'] {
+  background: var(--row-active);
+  color: var(--text);
+  font-weight: 600;
+  border-color: var(--border-strong);
+}
+.show-people-item {
+  padding-block: 12px;
+  column-gap: 16px;
+}
+.show-people-item + .show-people-item {
+  border-top: 1px solid var(--border);
+}
+.show-people-item > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.show-people-item p {
+  margin-top: 4px;
+}

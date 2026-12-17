@@ -203,7 +203,10 @@ export function WorkerRow({
       </button>
       <div className="worker-detail" id={infoId} hidden={!open}>
         <div className="worker-detail-grid">
-          {(jobs.length > 0 || recent.elapsed_sec != null || recent.failure) && (
+          {(jobs.length > 0 ||
+            recent.speed != null ||
+            recent.elapsed_sec != null ||
+            recent.failure) && (
             <div>
               {jobs.length > 0 && (
                 <>
@@ -225,6 +228,12 @@ export function WorkerRow({
                     </p>
                   ))}
                 </>
+              )}
+              {recent.speed != null && (
+                <p className="worker-timing">
+                  {t('workerLoad.speed')} · {t('workerLoad.runs', { total: recent.count })}
+                  <strong>{recent.speed}×</strong>
+                </p>
               )}
               {recent.elapsed_sec != null && (
                 <>

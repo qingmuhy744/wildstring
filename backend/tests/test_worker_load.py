@@ -134,6 +134,19 @@ def test_queue_leases_samples_and_realtime_factor(settings, authenticated_client
         assert load["telemetry"]["gpu"]["used_mib"] == 5000
         assert load["telemetry"]["tuning"]["strategy"] == "batch"
         assert "active_job_id" not in load["telemetry"]
+        # A ready prefetch keeps sending chunking heartbeats while another episode runs.
+        prepare = J + "/" + prefetched["job_id"] + "/progress"
+        beat = {
+            "stage": "chunking",
+            "chunk": 0,
+            "total_chunks": 0,
+            "telemetry": {"active_job_id": active["job_id"]},
+        }
+        client.post(prepare, headers=headers, json=beat).raise_for_status()
+        assert client.get(W).json()["queue"]["prefetched"] == 1
+        beat["telemetry"]["active_job_id"] = prefetched["job_id"]
+        client.post(prepare, headers=headers, json=beat).raise_for_status()
+        assert client.get(W).json()["queue"]["prefetched"] == 0
         db = Database(settings.data_dir)
         now = datetime.now(UTC)
 
@@ -161,13 +174,14 @@ def test_queue_leases_samples_and_realtime_factor(settings, authenticated_client
         recent = client.get(W).json()["workers"][0]["recent"]
         assert recent["speed"] == 6 and recent["count"] == 2
         assert recent["stages"] == {"download": 10, "inference": 20}
-        for sensor in (None, gpu):
+        # NVML total vs CUDA-visible memory for the same 8 GiB card.
+        for sensor in (None, gpu | {"total_mib": 8151}, gpu | {"total_mib": 7708}, gpu):
             body["telemetry"]["gpu"] = sensor
             body["capabilities"]["job_types"] = ["voiceprint_only"]
             assert client.post(J + "/claim", headers=headers, json=body).status_code == 204
             assert client.get(W).json()["workers"][0]["recent"]["speed"] == 6
         body["capabilities"]["job_types"] = ["transcribe"]
-        body["telemetry"]["gpu"] = {"name": "card B", "total_mib": 16384}
+        body["telemetry"]["gpu"] = {"name": "card A", "total_mib": 16384}
         assert client.post(J + "/claim", headers=headers, json=body).is_success
         assert client.get(W).json()["workers"][0]["recent"]["speed"] is None
         with db.connect(write=True) as conn:

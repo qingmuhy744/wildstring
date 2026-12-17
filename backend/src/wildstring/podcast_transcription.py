@@ -1215,12 +1215,17 @@ class PodcastTranscriptionService:
                 raise HTTPException(409, "job_lease_lost")
 
             worker_load.record(db, worker["id"], body.telemetry, now_iso)
+            # Background preparation sends chunking heartbeats before the worker
+            # switches to this job. It still owns only the prefetch slot.
+            preparing = stage in {"downloading", "chunking"} and (
+                not body.telemetry or body.telemetry.active_job_id != job_id
+            )
             db.execute(
                 """
                 UPDATE compute_jobs
                 SET chunk_finished_at = CASE WHEN ?='transcribing' AND ?>progress_chunk
                            THEN ? ELSE chunk_finished_at END,
-                    prefetched=CASE WHEN ?='downloading' THEN prefetched ELSE 0 END,
+                    prefetched=CASE WHEN ? THEN prefetched ELSE 0 END,
                     stage = ?, progress_chunk = ?, total_chunks = ?,
                     elapsed_sec = ?, lease_expires_at = ?, updated_at = ?
                 WHERE id = ?
@@ -1229,7 +1234,7 @@ class PodcastTranscriptionService:
                     stage,
                     body.chunk,
                     now_iso,
-                    stage,
+                    preparing,
                     stage,
                     max(0, int(body.chunk)),
                     max(0, int(body.total_chunks)),
@@ -1311,7 +1316,7 @@ class PodcastTranscriptionService:
                 validate_result(json.loads(job["extra_options_json"]), body.lyrics_result)
                 result = {"track_id": job["track_id"]}
             else:
-                from wildstring.podcast_people import reset_episode
+                from wildstring.podcast_people import recognize_new_transcript, reset_episode
 
                 episode_id = job["episode_id"]
                 cluster_embeddings = body.cluster_embeddings
@@ -1402,6 +1407,8 @@ class PodcastTranscriptionService:
                             now_iso,
                         ),
                     )
+                    if cluster_embeddings:
+                        speaker_count = recognize_new_transcript(db, episode_id) or speaker_count
                     result.update(segment_count=len(rendered), speaker_count=speaker_count)
             total_chunks = int(metrics.get("total_chunks") or job["total_chunks"] or 1)
             db.execute(

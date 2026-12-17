@@ -1,8 +1,9 @@
-"""Human-confirmed podcast identities. Voiceprints stay on the server."""
+"""Podcast identities and same-show voice matching. Voiceprints stay on the server."""
 
 import hashlib
 import json
 from collections import defaultdict
+from math import sumprod
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -10,9 +11,13 @@ from fastapi import Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from wildstring.library.repository import now
-from wildstring.podcast_access import catalog_manager, personal_ids, require_episode
+from wildstring.podcast_access import (
+    catalog_manager,
+    personal_ids,
+    require_episode,
+    require_programme,
+)
 from wildstring.podcast_transcription import (
-    _dot,
     _to_unit_vector,
     player_speaker,
     segment_cluster_id,
@@ -25,9 +30,10 @@ def reset_episode(db, episode_id):
     db.execute("DELETE FROM podcast_speaker_rejections WHERE episode_id=?", (episode_id,))
 
 
-# These gates filter suggestions only. They never authorize a name change.
+# Suggestions are reviewed manually. Only a new full transcript may use the higher gate.
 MIN_SPEECH_SECONDS = 3
-MIN_SIMILARITY = 0.75
+MIN_SIMILARITY = 0.65
+AUTO_SIMILARITY = 0.80
 MIN_MARGIN = 0.05
 
 Identifier = Annotated[str, Field(min_length=1, max_length=256)]
@@ -111,21 +117,27 @@ def _person(db, person_id):
     return row["name"]
 
 
-def _registry(db, podcast_id):
-    """Only explicitly enrolled samples whose current alias still agrees with the identity."""
-    people = {}
-    samples = defaultdict(list)
+def _identities(db, podcast_id, *, samples_only=False):
+    """Only associations whose current alias still agrees with the identity."""
     rows = db.execute(
-        """SELECT a.*,e.podcast_id,e.title,t.speaker_map_json
+        """SELECT a.*,e.podcast_id,e.title,t.speaker_map_json,t.review_scope
            FROM podcast_episode_people a JOIN podcast_episodes e ON e.id=a.episode_id
            JOIN podcast_episode_transcripts t ON t.episode_id=e.id
            WHERE a.person_id IS NOT NULL AND (? IS NULL OR e.podcast_id=?)
+           AND (NOT ? OR a.sample_json IS NOT NULL)
            ORDER BY a.name,a.person_id,a.episode_id,a.speaker_id""",
-        (podcast_id, podcast_id),
+        (podcast_id, podcast_id, samples_only),
     )
     for row in rows:
         if json.loads(row["speaker_map_json"]).get(row["speaker_id"]) != row["name"]:
             continue
+        yield row
+
+
+def _registry(db, podcast_id, *, samples_only=False):
+    people = {}
+    samples = defaultdict(list)
+    for row in _identities(db, podcast_id, samples_only=samples_only):
         person_id = row["person_id"]
         people[person_id] = row["name"]
         if row["sample_json"]:
@@ -150,7 +162,7 @@ def _suggest(voice, registry, denied):
     for person_id, sample, episode_id, podcast_id, title in pool:
         if person_id in denied:
             continue
-        score = _dot(vector, sample)
+        score = sumprod(vector, sample)
         if person_id not in best or score > best[person_id]["score"]:
             best[person_id] = {
                 "person_id": person_id,
@@ -166,7 +178,7 @@ def _suggest(voice, registry, denied):
         return [], "rejected"
     if ranked[0]["score"] < MIN_SIMILARITY:
         return [], "low_similarity"
-    if len(ranked) == 2 and ranked[0]["score"] - ranked[1]["score"] < MIN_MARGIN:
+    if len(ranked) == 2 and round(ranked[0]["score"] - ranked[1]["score"], 5) < MIN_MARGIN:
         return ranked, "ambiguous"
     return ranked, "confirm"
 
@@ -250,6 +262,7 @@ class Transcript:
             "duration": round(duration, 3),
             "clip": {"start": clip["start"], "end": min(clip["start"] + 12, clip["end"])},
             "person_id": binding["person_id"] if binding else None,
+            "auto_score": binding["auto_score"] if binding and not self.reviewed else None,
             "remembered": bool(binding and binding["sample_json"]),
             "can_remember": bool(voice and reason not in {"short_speech", "line_override"}),
             "has_voice": bool(voice),
@@ -257,7 +270,17 @@ class Transcript:
             "candidates": candidates,
         }
 
-    def assign(self, db, speaker_id, name, person_id=None, *, remember=False, batch_id=None):
+    def assign(
+        self,
+        db,
+        speaker_id,
+        name,
+        person_id=None,
+        *,
+        remember=False,
+        batch_id=None,
+        auto_score=None,
+    ):
         model, sample = None, None
         if remember:
             if not self.describe(speaker_id, ({}, {}))["can_remember"]:
@@ -266,8 +289,8 @@ class Transcript:
             sample = json.dumps(vector)
         db.execute(
             """INSERT OR REPLACE INTO podcast_episode_people
-               (episode_id,speaker_id,name,person_id,sample_model,sample_json,batch_id,previous_name)
-               VALUES (?,?,?,?,?,?,?,?)""",
+               (episode_id,speaker_id,name,person_id,sample_model,sample_json,batch_id,previous_name,auto_score)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
             (
                 self.id,
                 speaker_id,
@@ -276,7 +299,8 @@ class Transcript:
                 model,
                 sample,
                 batch_id,
-                self.aliases.get(speaker_id) if batch_id else None,
+                self.aliases.get(speaker_id) if batch_id or auto_score is not None else None,
+                auto_score,
             ),
         )
         self.aliases[speaker_id] = name
@@ -303,6 +327,19 @@ class Transcript:
             )
         elif isinstance(item, Reject):
             _person(db, item.person_id)
+            binding = self.bindings.get(speaker)
+            if (
+                binding
+                and binding["auto_score"] is not None
+                and binding["person_id"] == item.person_id
+            ):
+                if self.reviewed or self.aliases.get(speaker) != binding["name"]:
+                    raise HTTPException(409, "podcast_transcript_conflict")
+                self.aliases[speaker] = binding["previous_name"]
+                db.execute(
+                    "DELETE FROM podcast_episode_people WHERE episode_id=? AND speaker_id=?",
+                    (self.id, speaker),
+                )
             db.execute(
                 "INSERT OR IGNORE INTO podcast_speaker_rejections VALUES (?,?,?)",
                 (self.id, speaker, item.person_id),
@@ -336,17 +373,23 @@ class Transcript:
                 self.vectors.pop(cid, None)
             db.execute(
                 """UPDATE podcast_episode_people SET sample_json=NULL,sample_model=NULL,
-                   batch_id=NULL,previous_name=NULL WHERE episode_id=? AND speaker_id IN (?,?)""",
+                   batch_id=NULL,previous_name=NULL,auto_score=NULL WHERE episode_id=? AND speaker_id IN (?,?)""",
                 (self.id, speaker, target),
             )
             self.regrouped = True
 
-    def save(self, db):
+    def save(self, db, *, advance_version=True):
         count = len({player_speaker(line, self.aliases) for line in self.segments})
         db.execute(
-            """UPDATE podcast_episode_transcripts SET transcript_version=transcript_version+1,
+            """UPDATE podcast_episode_transcripts SET transcript_version=transcript_version+?,
                speaker_map_json=?,speaker_count=?,updated_at=? WHERE episode_id=?""",
-            (json.dumps(self.aliases, ensure_ascii=False), count, now(), self.id),
+            (
+                int(advance_version),
+                json.dumps(self.aliases, ensure_ascii=False),
+                count,
+                now(),
+                self.id,
+            ),
         )
         if self.regrouped:
             db.execute(
@@ -354,6 +397,127 @@ class Transcript:
                    cluster_embeddings_json=? WHERE episode_id=?""",
                 (json.dumps(self.segments, ensure_ascii=False), json.dumps(self.vectors), self.id),
             )
+        return count
+
+
+def recognize_new_transcript(db, episode_id):
+    """Run only inside full completion, after removing the previous episode's samples."""
+    show = db.execute(
+        "SELECT podcast_id FROM podcast_episodes WHERE id=?", (episode_id,)
+    ).fetchone()[0]
+    registry = _registry(db, show, samples_only=True)
+    if not registry[1]:
+        return None
+    transcript = Transcript(db, episode_id)
+    changed = False
+    for speaker in transcript.groups:
+        item = transcript.describe(speaker, registry)
+        if item["reason"] != "confirm":
+            continue
+        best = item["candidates"][0]
+        if best["score"] >= AUTO_SIMILARITY:
+            transcript.assign(
+                db, speaker, best["name"], best["person_id"], auto_score=best["score"]
+            )
+            changed = True
+    if changed:
+        # The INSERT / replacement already advanced the transcript version.
+        return transcript.save(db, advance_version=False)
+    return None
+
+
+def _show_people(db, podcast_id):
+    people = {}
+    appearances = defaultdict(set)
+    automatic = []
+    for row in _identities(db, podcast_id):
+        person = row["person_id"]
+        point = {
+            "episode_id": row["episode_id"],
+            "episode_title": row["title"],
+            "speaker_id": row["speaker_id"],
+            "name": row["name"],
+        }
+        appearances[person].add(row["episode_id"])
+        entry = people.setdefault(person, {**point, "person_id": person, "samples": 0})
+        if row["sample_json"]:
+            entry.update(point)
+            entry["samples"] += 1
+        if row["auto_score"] is not None and row["review_scope"] == "none":
+            automatic.append({**point, "score": row["auto_score"]})
+    for person, entry in people.items():
+        entry["episodes"] = len(appearances[person])
+    return {
+        "people": sorted(people.values(), key=lambda x: -x["episodes"]),
+        "automatic": automatic,
+    }
+
+
+def _discover(db, podcast_id):
+    """On-demand, read-only. Compare to fixed exemplars, never friends of friends."""
+    registry = _registry(db, podcast_id, samples_only=True)
+    pending = []
+    anchors = defaultdict(list)
+    rows = db.execute(
+        """SELECT e.id,e.title FROM podcast_episode_transcripts t
+           JOIN podcast_episodes e ON e.id=t.episode_id
+           WHERE e.podcast_id=? AND t.status='ready' AND t.review_scope='none'
+           AND t.embedding_model IS NOT NULL AND t.cluster_embeddings_json!='{}'
+           ORDER BY e.pub_date DESC,e.id""",
+        (podcast_id,),
+    )
+    for row in rows:
+        transcript = Transcript(db, row["id"])
+        # The worker may produce many local clusters per voice over a long episode.
+        # Use the longest eligible example per local label for discovery only.
+        unknown = {}
+        for speaker in transcript.groups:
+            if speaker in transcript.bindings:
+                continue
+            item = transcript.describe(speaker, registry)
+            point = {
+                "episode_id": row["id"],
+                "episode_title": row["title"],
+                "speaker_id": speaker,
+                "name": item["name"],
+                "clip": item["clip"],
+            }
+            if item["candidates"]:
+                best = item["candidates"][0]
+                pending.append(
+                    {
+                        **point,
+                        "candidate": best["name"],
+                        "score": best["score"],
+                        "ambiguous": item["reason"] == "ambiguous",
+                    }
+                )
+            elif item["reason"] in {"low_similarity", "no_samples", "incompatible_model"}:
+                prev = unknown.get(item["name"])
+                if not prev or item["duration"] > prev[0]:
+                    unknown[item["name"]] = (item["duration"], point)
+
+        pool = anchors[transcript.model, transcript.dim]
+        for _, point in unknown.values():
+            _, vector = transcript.voice(point["speaker_id"])
+            best = max(pool, key=lambda a: sumprod(vector, a[0]), default=None)
+            if best and sumprod(vector, best[0]) >= AUTO_SIMILARITY:
+                best[1].add(row["id"])
+                continue
+            # Bound comparison work on guest-heavy shows. Keep recurrent voices first.
+            if len(pool) >= 64:
+                pool.remove(min(pool, key=lambda a: len(a[1])))
+            pool.append((vector, {row["id"]}, point))
+    recurring = [
+        {**point, "episodes": len(episodes)}
+        for pool in anchors.values()
+        for _, episodes, point in pool
+        if len(episodes) >= 3
+    ]
+    return {
+        "pending": pending,
+        "recurring": sorted(recurring, key=lambda x: -x["episodes"]),
+    }
 
 
 def _speakers(db, episode_id, scope):
@@ -477,6 +641,22 @@ def _profile(db, user, person_id):
 def routes(router, auth, database):
     session = Annotated[dict, Depends(auth.require_session)]
     client = [Depends(auth.require_client)]
+
+    @router.get("/{podcast_id}/people")
+    def show_people(podcast_id: str, user: session, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with database.connect() as db:
+            require_programme(db, user["id"], podcast_id)
+            _manager(db, user)
+            return _show_people(db, podcast_id)
+
+    @router.get("/{podcast_id}/people/discovery")
+    def discovery(podcast_id: str, user: session, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with database.connect() as db:
+            require_programme(db, user["id"], podcast_id)
+            _manager(db, user)
+            return _discover(db, podcast_id)
 
     @router.get("/episodes/{episode_id}/speakers")
     def speakers(episode_id: str, user: session, response: Response, cross_podcast: bool = False):

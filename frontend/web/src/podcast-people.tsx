@@ -18,6 +18,7 @@ type Speaker = {
   duration: number;
   clip: Clip;
   person_id: string | null;
+  auto_score?: number | null;
   remembered: boolean;
   can_remember: boolean;
   has_voice: boolean;
@@ -55,7 +56,15 @@ type Change = {
   segment_indices?: number[];
   remember?: boolean;
 };
-type Props = { episodeId: string; canExtract: boolean; onClose: () => void };
+type Props = {
+  episodeId: string;
+  canExtract: boolean;
+  initialSpeaker?: string;
+  initialProfile?: string;
+  createPerson?: boolean;
+  onChange?: () => void;
+  onClose: () => void;
+};
 const personPath = (id: string) => '/podcasts/people/' + encodeURIComponent(id);
 const episodePath = (id: string) => '/podcasts/episodes/' + encodeURIComponent(id);
 const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) });
@@ -70,6 +79,7 @@ function refreshTranscripts(episode_ids: string[], status: 'ready' | 'queued' = 
 function SpeakerEditor({
   data,
   speaker,
+  createPerson,
   save,
   openProfile,
   canExtract,
@@ -78,6 +88,7 @@ function SpeakerEditor({
 }: {
   data: Speakers;
   speaker: Speaker;
+  createPerson: boolean;
   save: (change: Change) => void;
   openProfile: (id: string) => void;
   canExtract: boolean;
@@ -86,8 +97,10 @@ function SpeakerEditor({
 }) {
   const { t } = useTranslation();
   const others = data.speakers.filter((s) => s !== speaker);
-  const [action, setAction] = useState(speaker.person_id ? 'bind' : 'rename');
-  const [name, setName] = useState(speaker.name);
+  const [action, setAction] = useState(
+    speaker.person_id ? 'bind' : createPerson ? 'create' : 'rename',
+  );
+  const [name, setName] = useState(createPerson ? '' : speaker.name);
   const [person, setPerson] = useState(speaker.person_id || data.people[0]?.id);
   const [remember, setRemember] = useState(speaker.remembered);
   const [target, setTarget] = useState(others[0]?.speaker_id);
@@ -117,6 +130,19 @@ function SpeakerEditor({
           </span>
         </div>
         <p>{speaker.segments.find((s) => s.start === speaker.clip.start)?.text}</p>
+        {speaker.auto_score != null && speaker.person_id && (
+          <div className="people-row">
+            <strong>
+              {t('podcastPeople.autoScore', { score: speaker.auto_score.toFixed(2) })}
+            </strong>
+            <button
+              type="button"
+              onClick={() => save({ action: 'reject', person_id: speaker.person_id! })}
+            >
+              {t('podcastPeople.undoAuto')}
+            </button>
+          </div>
+        )}
         {speaker.reason !== 'confirmed' && (
           <p className="muted">{t('podcastPeople.reason.' + speaker.reason)}</p>
         )}
@@ -269,13 +295,21 @@ export function PodcastPeople(props: Props) {
   return createPortal(<PeopleDialog {...props} />, document.body);
 }
 
-function PeopleDialog({ episodeId, canExtract, onClose }: Props) {
+function PeopleDialog({
+  episodeId,
+  canExtract,
+  initialSpeaker,
+  initialProfile,
+  createPerson,
+  onChange,
+  onClose,
+}: Props) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState('');
   const [data, setData] = useState<Speakers | null>(null);
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState(initialSpeaker ?? '');
   const [cross, setCross] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -291,7 +325,7 @@ function PeopleDialog({ episodeId, canExtract, onClose }: Props) {
   useLayoutEffect(() => openModalDialog(dialog.current), []);
   useEffect(() => {
     const player = audio.current;
-    void load(false);
+    void load(false, initialProfile);
     return () => player?.pause();
   }, []);
 
@@ -318,12 +352,17 @@ function PeopleDialog({ episodeId, canExtract, onClose }: Props) {
       setPending(false);
     }
   }
-  function load(all: boolean) {
+  function load(all: boolean, person?: string) {
     return perform(async () => {
       const fresh = await api<Speakers>(endpoint + '?cross_podcast=' + all);
+      if (initialSpeaker && !fresh.speakers.some((s) => s.speaker_id === initialSpeaker) && !data) {
+        setError(t('podcastPeople.stale'));
+        onChange?.();
+        return;
+      }
       setData(fresh);
       setCross(all);
-      setProfile(null);
+      setProfile(person ? await api<Profile>(personPath(person)) : null);
       setPreview(null);
     });
   }
@@ -370,6 +409,7 @@ function PeopleDialog({ episodeId, canExtract, onClose }: Props) {
       if (change.target_speaker_id) setSelected(change.target_speaker_id);
       setNotice(t('podcastPeople.saved'));
       refreshTranscripts([episodeId]);
+      onChange?.();
     });
   }
   function openProfile(id: string) {
@@ -387,6 +427,9 @@ function PeopleDialog({ episodeId, canExtract, onClose }: Props) {
         skipped?: number;
       }>(url, post(body));
       refreshTranscripts(result.episode_ids);
+      onChange?.();
+      if (result.episode_ids.includes(episodeId))
+        setData(await api<Speakers>(endpoint + '?cross_podcast=' + cross));
       setPreview(null);
       setNotice(
         result.applied
@@ -440,6 +483,7 @@ function PeopleDialog({ episodeId, canExtract, onClose }: Props) {
                       {data.speakers.map((s) => (
                         <option key={s.speaker_id} value={s.speaker_id}>
                           {s.name} · {time(s.clip.start)}
+                          {s.auto_score != null ? ' · ' + t('podcastPeople.automatic') : ''}
                         </option>
                       ))}
                     </select>
@@ -448,6 +492,9 @@ function PeopleDialog({ episodeId, canExtract, onClose }: Props) {
                     key={speaker.speaker_id + ':' + data.transcript_version + ':' + cross}
                     data={data}
                     speaker={speaker}
+                    createPerson={
+                      !!createPerson && speaker.speaker_id === initialSpeaker && !speaker.person_id
+                    }
                     save={save}
                     openProfile={openProfile}
                     canExtract={canExtract}
@@ -505,6 +552,18 @@ function PeopleDialog({ episodeId, canExtract, onClose }: Props) {
                   <p role="status">{t('podcastPeople.none')}</p>
                 ) : (
                   <>
+                    {preview.matches.length > 1 && (
+                      <label className="people-choice">
+                        <input
+                          type="checkbox"
+                          checked={checked.length === preview.matches.length}
+                          onChange={(e) =>
+                            setChecked(e.target.checked ? preview.matches.map((_, i) => i) : [])
+                          }
+                        />
+                        {t('podcastPeople.selectAll', { n: preview.matches.length })}
+                      </label>
+                    )}
                     {preview.matches.map((hit, index) => (
                       <div className="people-row" key={index}>
                         <label className="people-choice">
