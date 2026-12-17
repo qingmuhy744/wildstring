@@ -230,6 +230,7 @@ class Notifications:
             visible = """n.user_id=?
                 AND (e.draft_id IS NULL OR (d.id IS NOT NULL AND CASE
                     WHEN d.kind='podcast_transcript_review' THEN ?
+                    WHEN d.kind='lyrics_revision' AND ?=0 THEN 0
                     WHEN d.kind='book_rule' AND ? NOT IN ('owner','librarian') THEN 0
                     WHEN d.kind IN ('book_curation','book_curation_batch','book_rule') THEN
                         COALESCE(json_array_length(CASE WHEN d.library_id IS NULL
@@ -265,6 +266,7 @@ class Notifications:
             filter_params = (
                 actor.user_id,
                 int("library:manage" in actor.scopes),
+                int("lyrics:review" in actor.scopes),
                 user_profile,
                 actor.profile,
             )

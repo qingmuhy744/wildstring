@@ -284,6 +284,10 @@ def execute(service, actor, name, arguments):
         return intake_tool(service, name, body)
     providers = service.providers
     sources = providers.sources
+    if name == "get_lyrics_for_review":
+        from wildstring.agent_lyrics_review import read
+
+        return read(service.repository_for(actor), body)
     if name == "get_lyrics_quality":
         actor.require("library:read")
         record = LyricsEditor(service.repository_for(actor)).read(body.track_id)

@@ -4,6 +4,51 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
 
+export function LyricsRevisionPreview({ draft }: { draft: AgentDraft }) {
+  const { t } = useTranslation();
+  const before = draft.before as {
+    title: string;
+    artists: string[];
+    patches: { index: number; text: string; time_ms: number | null; word_timed: boolean }[];
+  };
+  const patches = draft.payload.patches as { line_id: string; after: string; reason: string }[];
+  return (
+    <section className="transcript-review" aria-label={t('lyricsRevision.title')}>
+      <strong>{[before.title, ...before.artists].join(' · ')}</strong>
+      <table className="workspace-diff">
+        <thead>
+          <tr>
+            <th scope="col">{t('lyricsRevision.line')}</th>
+            <th scope="col">{t('agentWorkbench.tableCurrent')}</th>
+            <th scope="col">{t('agentWorkbench.tableSuggested')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {patches.map((patch, index) => {
+            const line = before.patches[index];
+            return (
+              <tr key={patch.line_id}>
+                <th scope="row" className="tnum">
+                  {line.index + 1}
+                  {line.time_ms != null && <div>{time(line.time_ms / 1000)}</div>}
+                </th>
+                <td>{line.text}</td>
+                <td>
+                  <strong>{patch.after}</strong>
+                  <div className="muted">{patch.reason}</div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {before.patches.some((line) => line.word_timed) && (
+        <p className="muted">{t('lyricsRevision.timing')}</p>
+      )}
+    </section>
+  );
+}
+
 interface SpeakerAlias {
   cluster_id: string;
   speaker: string;

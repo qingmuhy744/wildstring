@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from contextlib import suppress
 
 from fastapi import HTTPException
@@ -9,6 +10,53 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from wildstring.library.assets import TrackAssets
 from wildstring.library.lyrics import MAX_TEXT_BYTES, lyric_text, parse_lyrics, validate_lyrics_text
+
+# Only send the sung part to an aligner or review client. A local LRC may
+# carry its translations inside the same row, separated by newlines.
+_CREDIT = re.compile(
+    r"^(?:(?:作?词|作?曲|编曲|制作|出品|监制|录音|混音|母带|和声|合声|和音|配唱|"
+    r"电?吉他|木吉他|电?贝斯|贝司|爵士?鼓|鼓手?|弦乐|键盘|钢琴|笛|箫|琵琶|古筝|二胡|唢呐|"
+    r"打击乐|采样|合成器|企划|统筹|发行|版权|宣发|视觉|封面|文案|演唱|原唱|翻唱|人声|声乐|"
+    r"OP|SP|Lyrics?|Composed|Arranged|Producer|Produced|Mixed|Mastered|Recorded|"
+    r"Vocal|Music|Bass|Guitar|Drums?)[^:：]{0,48}[:：]|"
+    r"[\[(【]?\s*(?:hook|verse|chorus|bridge|intro|outro|pre-?chorus|interlude|solo)"
+    r"\s*\d*\s*[\])】]?\s*[:：]?$|纯音乐[，,\s]*请欣赏$|instrumental$)",
+    re.IGNORECASE,
+)
+
+
+def lyric_digest(value) -> str:
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def lyrics_snapshot(effective: dict) -> tuple[str, list[dict]]:
+    digest = lyric_digest(effective)
+    lines = []
+    for index, line in enumerate(effective["lines"]):
+        text = line["text"].partition("\n")[0].strip()
+        lines.append(
+            {
+                "line_id": f"{digest[:16]}-{index + 1}",
+                "text": text,
+                "time_ms": line["time_ms"],
+                "sung": any(c.isalpha() for c in text)
+                and not _CREDIT.match(text)
+                and not any(
+                    marker in text for marker in ("工作室", "录音棚", "Copyright", "版权所有")
+                ),
+            }
+        )
+    return digest, lines
+
+
+def portable_lyrics(effective: dict) -> dict:
+    from wildstring.library.online_lyrics import build_portable_lyric_bundle
+
+    return build_portable_lyric_bundle(
+        effective, source_id=effective.get("source_id"), source_url=effective.get("source_url")
+    )
 
 
 class LyricsText(BaseModel):
@@ -71,6 +119,7 @@ class LyricsEditor:
             "observed": observed,
             "observed_text": lyric_text(observed),
             "effective": effective,
+            "source_digest": lyric_digest(effective),
             "text": override if override is not None else lyric_text(effective),
         }
 
@@ -103,7 +152,7 @@ class LyricsEditor:
             if body.text is not None and not keep_candidate and row and row["portable_bundle"]:
                 with suppress(ValueError, KeyError, TypeError):
                     existing_bundle = json.loads(row["portable_bundle"])
-                    if lyric_text(existing_bundle) == body.text:
+                    if body.text == row["text"] or lyric_text(existing_bundle) == body.text:
                         keep_bundle = True
 
             write_lyrics(

@@ -6,4 +6,5 @@
 
 后续调研记录应附来源、核验日期和实际测试结果。
 
+- [转写 Worker 首轮单卡基准](worker-benchmark-round1.md)（2026-12-17）记录 RTX 5060 Laptop 的 18 批队列实测、单曲插队、断点恢复、模型驻留和逐字时间对照。
 - [Cast Bridge 真机协议与格式互通调研](cast-bridge-device-interop.md)（2026-12-11）：记录 OpenWrt ARM64 环境下 **小爱音箱-7972**（DLNA）、**漫步者 EDIFIER S260**（AirPlay 2）与局域网其它设备的实测格式兼容矩阵、UPnP/PTP 协议怪癖与 Phase 2 工程约束。

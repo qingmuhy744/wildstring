@@ -38,6 +38,8 @@ make test-affected-desktop # 受影响的后端与 Web 桌面用例
 make ci                   # 全量后端、Web 与构建检查
 ```
 
+转写节点的测试素材、单卡测量步骤和分批结果见[Worker 首轮基准](research/worker-benchmark-round1.md)。调优和运行参数见[节点本地配置](../contracts/compute.md#节点本地配置)。
+
 运行 `make bench-web` 可在独立的 Chromium 合成曲库中测量收起播放条、黑胶、暂停、播客电平、长逐字稿和后台听书时的长列表。每个场景输出一行 JSON，记录采样时长、主线程和脚本耗时、样式、布局、长任务、请求及 DOM 规模。比较同机多次运行的中位数，耗时和回调数不能代替真机功耗。服务端并发压测仍使用 `make bench`。
 
 原生端、容器和发布验收按 `AGENTS.md` §3 选择对应命令。Web 浏览器测试以 Playwright `desktop` 项目为主，`mobile` 项目只运行登录与 MCP OAuth 2.1 授权的兜底冒烟（`mcp-oauth.spec.ts`）。浏览器测试使用隔离数据库与合成曲库，不读取个人音乐或运行数据；失败产物写入已忽略的 `artifacts/`。

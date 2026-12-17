@@ -1972,11 +1972,22 @@ test.describe('播客投放书签', () => {
       return route.fulfill({ json: { ok: true, command_id: commands.length } });
     });
     if (size > 2) {
-      await page.route('**/api/v1/podcasts/episodes/extra-*', (route) => {
-        const id = new URL(route.request().url()).pathname.split('/').at(-1);
-        return route.fulfill({
-          json: { id, title: id, podcast_id: 'radio-test', duration_seconds: 1800 },
+      await page.route('**/api/v1/podcasts/queue/resolve', async (route) => {
+        const requested: string[] = route.request().postDataJSON().episode_ids;
+        const response = await route.fetch({
+          postData: { episode_ids: requested.filter((id) => !id.startsWith('extra-')) },
         });
+        const extras = requested
+          .filter((id) => id.startsWith('extra-'))
+          .map((id) => ({
+            id,
+            title: id,
+            podcast_id: 'radio-test',
+            duration_seconds: 1800,
+            position_seconds: 0,
+            completed: false,
+          }));
+        return route.fulfill({ response, json: [...(await response.json()), ...extras] });
       });
     }
     await login(page);

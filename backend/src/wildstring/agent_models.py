@@ -22,6 +22,7 @@ from wildstring.library.inspection import Rule
 
 SCOPES = (
     "library:read",
+    "lyrics:review",
     "personal:read",
     "drafts:write",
     "drafts:apply",
@@ -130,6 +131,7 @@ DraftKind = Literal[
     "intake",
     "lyrics",
     "lyrics_batch",
+    "lyrics_revision",
     "cover",
     "metadata_batch",
     "book_curation",

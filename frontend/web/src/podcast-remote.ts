@@ -1,7 +1,7 @@
 import { api, ApiError, type Track } from './api';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
 import type { PodcastPreference } from './podcast-continuation';
-import { podcastEpisodeToTrack } from './podcast-track';
+import { podcastEpisodeToTrack, type PodcastEpisodeTrackSource } from './podcast-track';
 
 export type QueueOrigin = 'manual' | 'rule';
 export type NewEpisodeAction = 'queue_last' | 'queue_next' | 'ignore';
@@ -223,8 +223,14 @@ export function readPodcastEpisode(id: string, signal?: AbortSignal) {
   );
 }
 
-export async function readPodcastTrack(id: string, signal?: AbortSignal) {
-  const episode = await readPodcastEpisode(id, signal);
+type QueueEpisode = PodcastEpisodeTrackSource & {
+  podcast_id: string;
+  podcast_title: string;
+  author: string;
+  cover_url: string;
+};
+
+function queueTrack(episode: QueueEpisode) {
   return podcastEpisodeToTrack(episode, {
     id: episode.podcast_id,
     title: episode.podcast_title,
@@ -233,15 +239,28 @@ export async function readPodcastTrack(id: string, signal?: AbortSignal) {
   });
 }
 
+export async function readPodcastTrack(id: string, signal?: AbortSignal) {
+  return queueTrack(await readPodcastEpisode(id, signal));
+}
+
+export async function readQueueEpisodes(items: RemoteQueueItem[], signal?: AbortSignal) {
+  if (!items.length) return new Map<string, QueueEpisode>();
+  const episodes = await api<QueueEpisode[]>('/podcasts/queue/resolve', {
+    method: 'POST',
+    body: JSON.stringify({ episode_ids: items.map((item) => item.episode_id) }),
+    signal,
+  });
+  return new Map(episodes.map((episode) => [episode.id, episode]));
+}
+
 export async function resolveQueuedTracks(
   items: RemoteQueueItem[],
   signal?: AbortSignal,
 ): Promise<Track[]> {
-  const tracks: Track[] = [];
-  for (const item of items) {
-    const track = await readPodcastTrack(item.episode_id, signal);
-    track.podcast_queue_origin = item.origin;
-    tracks.push(track);
-  }
-  return tracks;
+  const episodes = await readQueueEpisodes(items, signal);
+  return items.map((item) => {
+    const episode = episodes.get(item.episode_id);
+    if (!episode) throw new Error('episode_not_found');
+    return { ...queueTrack(episode), podcast_queue_origin: item.origin };
+  });
 }

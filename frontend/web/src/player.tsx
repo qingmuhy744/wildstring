@@ -479,29 +479,35 @@ export function usePlayer(userId: string) {
   }, [current?.podcast_id, userId]);
   useEffect(() => {
     const updated = (event: Event) => {
-      const progress = (
-        event as CustomEvent<{ episode_id: string; position_seconds: number; completed: boolean }>
-      ).detail;
-      if (!progress) return;
-      setPodcastDetail((detail) =>
-        detail
-          ? {
-              ...detail,
-              episodes: detail.episodes.map((episode) =>
-                episode.id === progress.episode_id
-                  ? {
-                      ...episode,
-                      position_seconds: progress.position_seconds,
-                      completed: progress.completed,
-                    }
-                  : episode,
-              ),
-            }
-          : detail,
+      type Position = { episode_id: string; position_seconds: number; completed: boolean };
+      const detail = (event as CustomEvent<Position | Position[]>).detail;
+      if (!detail) return;
+      const byId = new Map(
+        (Array.isArray(detail) ? detail : [detail]).map((p) => [p.episode_id, p]),
+      );
+      setPodcastDetail(
+        (current) =>
+          current && {
+            ...current,
+            episodes: current.episodes.map((episode) => {
+              const progress = byId.get(episode.id);
+              return progress
+                ? {
+                    ...episode,
+                    position_seconds: progress.position_seconds,
+                    completed: progress.completed,
+                  }
+                : episode;
+            }),
+          },
       );
     };
     window.addEventListener('wildstring:podcast-progress-updated', updated);
-    return () => window.removeEventListener('wildstring:podcast-progress-updated', updated);
+    window.addEventListener('wildstring:podcast-progress-batch', updated);
+    return () => {
+      window.removeEventListener('wildstring:podcast-progress-updated', updated);
+      window.removeEventListener('wildstring:podcast-progress-batch', updated);
+    };
   }, []);
   const podcastPreview = useMemo(() => {
     if (!current?.podcast_id || podcastDetail?.podcast.id !== current.podcast_id) return [];

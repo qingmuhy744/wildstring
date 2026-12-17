@@ -9,9 +9,9 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from wildstring import agent_book_curation, agent_podcast_review
+from wildstring import agent_book_curation, agent_lyrics_review, agent_podcast_review
 from wildstring.agent_ai import Assistant
-from wildstring.agent_application import Application
+from wildstring.agent_application import Application, record_application
 from wildstring.agent_automation import Automation
 from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
 from wildstring.agent_book_models import SKIPPED_TOOL
@@ -47,9 +47,12 @@ from wildstring.permissions import profile_for, scopes_for
 
 BOOK_DRAFTS = {"book_curation", "book_curation_batch", "book_rule"}
 TRANSCRIPT_REVIEW = agent_podcast_review.KIND
+LYRICS_REVISION = agent_lyrics_review.KIND
+HUMAN_REVIEWS = {TRANSCRIPT_REVIEW, LYRICS_REVISION}
 NON_MUSIC_DRAFTS = BOOK_DRAFTS | {TRANSCRIPT_REVIEW}
 PREVIEW_REQUIRED = frozenset(
-    {"cover", "album_metadata", "metadata_batch", "lyrics_batch"} | NON_MUSIC_DRAFTS
+    {"cover", "album_metadata", "metadata_batch", "lyrics_batch", LYRICS_REVISION}
+    | NON_MUSIC_DRAFTS
 )
 DESTRUCTIVE_TOOLS = frozenset(
     {
@@ -224,6 +227,8 @@ class Core:
         }
 
     def create_credential(self, actor, body):
+        if "lyrics:review" in body.scopes and "lyrics:write" not in scopes_for(actor):
+            raise HTTPException(403, "permission_required")
         if (
             "diagnostics:read" in body.scopes
             and actor.profile != "owner"
@@ -566,6 +571,9 @@ class Core:
         )
 
     def check_draft_payload(self, actor, kind, payload):
+        if kind == LYRICS_REVISION:
+            actor.require("lyrics:review")
+            return agent_lyrics_review.check(self.repository_for(actor), payload)
         if kind == TRANSCRIPT_REVIEW:
             return agent_podcast_review.check(self, actor, payload)
         if kind == "book_rule":
@@ -763,8 +771,8 @@ class Core:
     ):
         actor.require("drafts:write")
         creation_key = body.idempotency_key
-        if body.kind == TRANSCRIPT_REVIEW and not body.evidence:
-            raise input_error("evidence", "missing", "Transcript review requires evidence")
+        if body.kind in HUMAN_REVIEWS and not body.evidence:
+            raise input_error("evidence", "missing", "Review requires evidence")
         library_id = None if body.kind in NON_MUSIC_DRAFTS else self.library_id
         fingerprint = self._creation_fingerprint(body.kind, library_id, body.title, body.payload)
         if creation_key:
@@ -804,7 +812,7 @@ class Core:
             raise HTTPException(409, "music_library_required")
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            if body.kind in {TRANSCRIPT_REVIEW, "book_rule"}:
+            if body.kind in HUMAN_REVIEWS | {"book_rule"}:
                 self.check_application_actor(actor, connection)
             if body.kind == "book_rule":
                 library = agent_book_curation.rule_library(connection, actor, library_id)
@@ -879,6 +887,8 @@ class Core:
         ).fetchone()
         if row is None or (row["status"] == "preview" and actor.credential_id):
             raise HTTPException(404, "draft_not_found")
+        if row["kind"] == LYRICS_REVISION:
+            actor.require("lyrics:review")
         if row["kind"] == TRANSCRIPT_REVIEW:
             agent_podcast_review.require_manager(connection, actor)
         elif row["kind"] == "book_rule":
@@ -1030,6 +1040,8 @@ class Core:
                 summary["track_count"] = len(payload["track_ids"])
             elif kind == "book_curation_batch":
                 summary["book_count"] = len(payload["items"])
+            elif kind == LYRICS_REVISION:
+                summary.update(track_id=payload["track_id"], patch_count=len(payload["patches"]))
             elif kind == TRANSCRIPT_REVIEW:
                 summary.update(
                     episode_id=payload["episode_id"],
@@ -1108,6 +1120,7 @@ class Core:
             OR (kind='playlist' AND library_id IS NULL)
             OR (kind='podcast_transcript_review' AND ?=1)
             OR (kind NOT IN ('book_curation','book_curation_batch','book_rule','podcast_transcript_review')
+                AND (kind!='lyrics_revision' OR ?=1)
                 AND library_id IN (SELECT value FROM json_each(?))))
             AND status!='preview' AND (? IS NULL OR status=? OR (?='history'
             AND status IN ('approved','applied','rejected','reverted')))"""
@@ -1130,7 +1143,7 @@ class Core:
             END AS track_count,
             CASE WHEN status IN ('pending','approved') AND kind='book_curation_batch'
                  THEN json_array_length(payload,'$.items') END AS book_count,
-            CASE WHEN kind='podcast_transcript_review'
+            CASE WHEN kind IN ('podcast_transcript_review','lyrics_revision')
                  THEN json_array_length(payload,'$.patches') END AS patch_count,
             CASE WHEN kind='podcast_transcript_review'
                  THEN json_array_length(payload,'$.speaker_aliases') END AS alias_count"""
@@ -1146,6 +1159,7 @@ class Core:
                 actor.profile,
                 actor.profile,
                 int("library:manage" in actor.scopes),
+                int("lyrics:review" in actor.scopes),
                 visible_json,
                 status,
                 status,
@@ -1190,8 +1204,8 @@ class Core:
         ):
             raise HTTPException(422, "cover_snapshot_server_owned")
         proposal = body.payload if body.payload is not None else existing["payload"]
-        if existing["kind"] == TRANSCRIPT_REVIEW and body.evidence == []:
-            raise input_error("evidence", "missing", "Transcript review requires evidence")
+        if existing["kind"] in HUMAN_REVIEWS and body.evidence == []:
+            raise input_error("evidence", "missing", "Review requires evidence")
         if existing["kind"] == "book_rule":
             if proposal.get("library_id") != existing["payload"]["library_id"]:
                 raise HTTPException(422, "book_rule_library_mismatch")
@@ -1247,6 +1261,12 @@ class Core:
                     actor,
                     "books:manage_libraries" if needs_management else "books:write",
                 )
+            elif record["kind"] == LYRICS_REVISION:
+                self.check_application_actor(actor, connection)
+                if not reject:
+                    if actor.credential_id:
+                        raise HTTPException(403, "draft_approval_required")
+                    agent_lyrics_review.check_current(self.repository_for(actor), record["payload"])
             elif record["kind"] == TRANSCRIPT_REVIEW:
                 self.check_application_actor(actor, connection)
                 if not reject:
@@ -1284,7 +1304,7 @@ class Core:
         actor = self.refresh_actor(actor)
         actor.require("drafts:apply")
         existing = self.draft(actor, identity)
-        if existing["kind"] == TRANSCRIPT_REVIEW and (via_tool or actor.credential_id):
+        if existing["kind"] in HUMAN_REVIEWS and (via_tool or actor.credential_id):
             raise HTTPException(403, "draft_apply_session_required")
         locked_version = existing["version"]
         lock = (
@@ -1304,7 +1324,7 @@ class Core:
                 self.check_application_actor(actor, connection)
                 record = self.draft(actor, identity, connection)
                 if (
-                    record["kind"] not in NON_MUSIC_DRAFTS | {"playlist"}
+                    record["kind"] not in NON_MUSIC_DRAFTS | {"playlist", LYRICS_REVISION}
                     and actor.profile != "owner"
                 ):
                     raise HTTPException(403, "admin_required")
@@ -1368,6 +1388,10 @@ class Core:
                     result, books = agent_book_curation.apply_batch(
                         self, actor, connection, payload
                     )
+                elif record["kind"] == LYRICS_REVISION:
+                    result, revert_snapshot = agent_lyrics_review.apply(
+                        connection, self.repository_for(actor), actor.user_id, identity, payload
+                    )
                 elif record["kind"] == TRANSCRIPT_REVIEW:
                     result, revert_snapshot = agent_podcast_review.apply(connection, payload)
                 elif record["kind"] == "album_metadata":
@@ -1428,19 +1452,6 @@ class Core:
                         or result.get("library_id")
                     ]
                 )
-                for object_id in object_ids:
-                    connection.execute(
-                        "INSERT INTO agent_audit VALUES (?,?,?,?,?,?,?)",
-                        (
-                            uuid4().hex,
-                            actor.user_id,
-                            identity,
-                            "apply",
-                            object_id,
-                            record["trace_id"],
-                            now(),
-                        ),
-                    )
                 if books or record["kind"] == "book_rule":
                     superseded = agent_book_curation.retire_stale_drafts(
                         self,
@@ -1454,29 +1465,15 @@ class Core:
                     )
                     if superseded:
                         result["superseded_draft_ids"] = superseded
-                stamp = now()
-                if revert_snapshot is not None:
-                    revert_snapshot["applied_at"] = stamp
-                connection.execute(
-                    "UPDATE agent_drafts SET status='applied',result=?,idempotency_key=?,updated_at=?,revert_values=? WHERE id=?",
-                    (
-                        encoded(result),
-                        body.idempotency_key,
-                        stamp,
-                        encoded(revert_snapshot) if revert_snapshot is not None else None,
-                        identity,
-                    ),
-                )
-                self.settle_draft_notifications(connection, identity, stamp=stamp)
-                self.emit(
+                record_application(
+                    self,
                     connection,
                     actor.user_id,
-                    "draft.applied",
-                    f"apply:{identity}",
-                    "草案已应用",
-                    record["title"],
-                    draft_id=identity,
-                    trace_id=record["trace_id"],
+                    record,
+                    object_ids,
+                    result,
+                    revert_snapshot,
+                    idempotency_key=body.idempotency_key,
                     read=not automatic and not actor.credential_id,
                 )
                 for book in books:

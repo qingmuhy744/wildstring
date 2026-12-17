@@ -95,27 +95,7 @@ class PodcastResources:
             row = self._episode(db, identity)
             podcast_id = require_episode(db, user_id, identity)
             admit(db, user_id, podcast_id)
-            reused = self.cached_path(row["local_path"]) is not None
-            db.execute(
-                "INSERT INTO podcast_resource_refs(user_id,episode_id,created_at,manual,automatic) VALUES (?,?,?,1,0) ON CONFLICT(user_id,episode_id) DO UPDATE SET manual=1",
-                (user_id, identity, time.time()),
-            )
-            db.execute(
-                "INSERT OR IGNORE INTO podcast_resource_state(episode_id) VALUES (?)", (identity,)
-            )
-            db.execute(
-                "UPDATE podcast_resource_state SET zero_since=NULL WHERE episode_id=?", (identity,)
-            )
-            if reused:
-                db.execute(
-                    "UPDATE podcast_episodes SET download_status='downloaded' WHERE id=?",
-                    (identity,),
-                )
-            elif row["download_status"] == "downloaded":
-                db.execute(
-                    "UPDATE podcast_episodes SET local_path=NULL,download_status='none' WHERE id=?",
-                    (identity,),
-                )
+            reused = self.retain(db, row, user_id)
         if not reused:
             self.manager.queue_download_episode(identity)
         return {
@@ -125,25 +105,53 @@ class PodcastResources:
             "reused": reused,
         }
 
+    def retain(self, db, row, user_id):
+        identity = row["id"]
+        reused = self.cached_path(row["local_path"]) is not None
+        db.execute(
+            "INSERT INTO podcast_resource_refs(user_id,episode_id,created_at,manual,automatic) VALUES (?,?,?,1,0) ON CONFLICT(user_id,episode_id) DO UPDATE SET manual=1",
+            (user_id, identity, time.time()),
+        )
+        db.execute(
+            "INSERT OR IGNORE INTO podcast_resource_state(episode_id) VALUES (?)", (identity,)
+        )
+        db.execute(
+            "UPDATE podcast_resource_state SET zero_since=NULL WHERE episode_id=?", (identity,)
+        )
+        if reused:
+            db.execute(
+                "UPDATE podcast_episodes SET download_status='downloaded' WHERE id=?",
+                (identity,),
+            )
+        elif row["download_status"] == "downloaded":
+            db.execute(
+                "UPDATE podcast_episodes SET local_path=NULL,download_status='none' WHERE id=?",
+                (identity,),
+            )
+        return reused
+
     def release(self, identity, user_id):
         with self.database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute(
-                "UPDATE podcast_resource_refs SET manual=0 WHERE user_id=? AND episode_id=?",
-                (user_id, identity),
-            )
-            db.execute(
-                "DELETE FROM podcast_resource_refs WHERE user_id=? AND episode_id=? AND manual=0 AND automatic=0",
-                (user_id, identity),
-            )
-            db.execute(
-                """UPDATE podcast_resource_state SET zero_since=COALESCE(zero_since,?)
-                WHERE episode_id=?
-                  AND NOT EXISTS(SELECT 1 FROM podcast_resource_refs WHERE episode_id=?)
-                  AND NOT EXISTS(SELECT 1 FROM podcast_episode_favorites WHERE episode_id=?)""",
-                (time.time(), identity, identity, identity),
-            )
+            self.release_manual(db, identity, user_id)
         return {"id": identity, "saved": False, "status": "released"}
+
+    def release_manual(self, db, identity, user_id):
+        db.execute(
+            "UPDATE podcast_resource_refs SET manual=0 WHERE user_id=? AND episode_id=?",
+            (user_id, identity),
+        )
+        db.execute(
+            "DELETE FROM podcast_resource_refs WHERE user_id=? AND episode_id=? AND manual=0 AND automatic=0",
+            (user_id, identity),
+        )
+        db.execute(
+            """UPDATE podcast_resource_state SET zero_since=COALESCE(zero_since,?)
+            WHERE episode_id=?
+              AND NOT EXISTS(SELECT 1 FROM podcast_resource_refs WHERE episode_id=?)
+              AND NOT EXISTS(SELECT 1 FROM podcast_episode_favorites WHERE episode_id=?)""",
+            (time.time(), identity, identity, identity),
+        )
 
     def saved_ids(self, user_id):
         with self.database.connect() as db:

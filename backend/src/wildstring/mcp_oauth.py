@@ -507,7 +507,7 @@ class MCPOAuth:
             "resource": normalized_resource,
             "requested_scopes": requested_scopes,
             "allowed_scopes": allowed,
-            "default_scopes": effective_default,
+            "default_scopes": [scope for scope in effective_default if scope != "lyrics:review"],
             "user": {
                 "id": user["id"],
                 "username": user["username"],

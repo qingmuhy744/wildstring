@@ -5,6 +5,7 @@ import { HelpLabel } from './desktop-help';
 import { useEffect, useRef, useState } from 'react';
 import { api, NetworkError, time, type Lyrics, type Track } from './api';
 import type { Player } from './player';
+import { LyricsAlignment } from './lyrics-alignment';
 import { OnlineLyrics } from './source-plugins';
 import { needsRecovery, RecoveryPanel, type Recovery } from './edit-recovery';
 
@@ -13,6 +14,7 @@ interface Record {
   track_id: string;
   version: number;
   file_version: string;
+  source_digest: string;
   override: string | null;
   observed: Lyrics;
   observed_text: string;
@@ -51,6 +53,7 @@ export function LyricsEditor({
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
   const [mode, setMode] = useState<'text' | 'timing' | 'preview'>('text');
+  const [aligning, setAligning] = useState(false);
   const [reloading, setReloading] = useState(false);
   const formBusy = busy || reloading;
   const [previewFrom, setPreviewFrom] = useState<'text' | 'timing'>('text');
@@ -79,6 +82,7 @@ export function LyricsEditor({
   const request = useRef<AbortController | null>(null);
   function loadRecord(result: Record) {
     setRecord(result);
+    setAligning(false);
     setText(result.text);
     setRestore(false);
     setMode('text');
@@ -346,27 +350,29 @@ export function LyricsEditor({
       ) : (
         <>
           <div hidden={serverPreview} inert={formBusy || recovery?.kind === 'unchecked'}>
-            <div className="lyrics-edit-heading">
-              <div>
-                <h3>
-                  {mode === 'timing'
-                    ? t('lyricsEditor.modeTimingTitle')
-                    : mode === 'preview'
-                      ? t('lyricsEditor.modePreviewTitle')
-                      : t('lyricsEditor.modeTextTitle')}
-                </h3>
-                <p className="muted">
-                  {mode === 'timing'
-                    ? t('lyricsEditor.modeTimingHelp')
-                    : t('lyricsEditor.modeTextHelp')}
-                </p>
+            {!aligning && (
+              <div className="lyrics-edit-heading">
+                <div>
+                  <h3>
+                    {mode === 'timing'
+                      ? t('lyricsEditor.modeTimingTitle')
+                      : mode === 'preview'
+                        ? t('lyricsEditor.modePreviewTitle')
+                        : t('lyricsEditor.modeTextTitle')}
+                  </h3>
+                  <p className="muted">
+                    {mode === 'timing'
+                      ? t('lyricsEditor.modeTimingHelp')
+                      : t('lyricsEditor.modeTextHelp')}
+                  </p>
+                </div>
+                <span className="metadata-source">
+                  {record.override !== null
+                    ? t('lyricsEditor.sourceManual')
+                    : t('lyricsEditor.sourceFile')}
+                </span>
               </div>
-              <span className="metadata-source">
-                {record.override !== null
-                  ? t('lyricsEditor.sourceManual')
-                  : t('lyricsEditor.sourceFile')}
-              </span>
-            </div>
+            )}
             <div className="lyric-editor-player">
               <button
                 type="button"
@@ -402,7 +408,7 @@ export function LyricsEditor({
                 {player.error}
               </p>
             )}
-            {mode === 'text' && (
+            {mode === 'text' && !aligning && (
               <label className="metadata-field">
                 {t('lyricsEditor.fieldContent')}
                 <textarea
@@ -602,51 +608,73 @@ export function LyricsEditor({
                 {notice}
               </p>
             )}
-            <div className="editor-footer lyric-editor-footer">
-              <button
-                disabled={formBusy}
-                onClick={() => {
-                  if (timingDraft && allTimed) setText(content);
-                  setMode('text');
-                  setError('');
-                }}
-              >
-                {t('lyricsEditor.textEditMode')}
-              </button>
-              <button disabled={formBusy || !text.trim()} onClick={prepare}>
-                {t('lyricsEditor.timingMode')}
-              </button>
-              {mode === 'text' && (
-                <button
-                  className="text-button"
-                  disabled={formBusy}
-                  onClick={() => {
-                    setText((latest ?? record).observed_text);
-                    setRestore(true);
-                    setLines([]);
-                    setHistory([]);
-                    setNotice('');
+            <div className={aligning ? undefined : 'editor-footer lyric-editor-footer'}>
+              {mode === 'text' && !restore && !recovery && (
+                <LyricsAlignment
+                  trackId={track.id}
+                  record={record}
+                  text={text}
+                  onOpen={setAligning}
+                  onListen={(at) => {
+                    if (mine) {
+                      player.seek(at / 1000);
+                      if (!player.playing) player.toggle();
+                    } else void player.start([track], 0, at / 1000);
                   }}
-                >
-                  {t('lyricsEditor.restoreFileLyrics')}
-                </button>
+                  onApplied={() => {
+                    setNotice(t('lyricsEditor.savedNotice'));
+                    void load();
+                  }}
+                />
               )}
-              {mode === 'preview' && preview?.kind === 'synced' && (
-                <button disabled={formBusy} onClick={exportLrc}>
-                  {t('lyricsEditor.exportLrc')}
-                </button>
+              {!aligning && (
+                <>
+                  <button
+                    disabled={formBusy}
+                    onClick={() => {
+                      if (timingDraft && allTimed) setText(content);
+                      setMode('text');
+                      setError('');
+                    }}
+                  >
+                    {t('lyricsEditor.textEditMode')}
+                  </button>
+                  <button disabled={formBusy || !text.trim()} onClick={prepare}>
+                    {t('lyricsEditor.timingMode')}
+                  </button>
+                  {mode === 'text' && (
+                    <button
+                      className="text-button"
+                      disabled={formBusy}
+                      onClick={() => {
+                        setText((latest ?? record).observed_text);
+                        setRestore(true);
+                        setLines([]);
+                        setHistory([]);
+                        setNotice('');
+                      }}
+                    >
+                      {t('lyricsEditor.restoreFileLyrics')}
+                    </button>
+                  )}
+                  {mode === 'preview' && preview?.kind === 'synced' && (
+                    <button disabled={formBusy} onClick={exportLrc}>
+                      {t('lyricsEditor.exportLrc')}
+                    </button>
+                  )}
+                  <button
+                    className="primary"
+                    disabled={formBusy || !!recovery || (mode === 'timing' && !validTiming)}
+                    onClick={() => (mode === 'preview' ? void save(record) : checkPreview())}
+                  >
+                    {busy
+                      ? t('lyricsEditor.processing')
+                      : mode === 'preview'
+                        ? t('lyricsEditor.saveLyrics')
+                        : t('lyricsEditor.previewLyrics')}
+                  </button>
+                </>
               )}
-              <button
-                className="primary"
-                disabled={formBusy || !!recovery || (mode === 'timing' && !validTiming)}
-                onClick={() => (mode === 'preview' ? void save(record) : checkPreview())}
-              >
-                {busy
-                  ? t('lyricsEditor.processing')
-                  : mode === 'preview'
-                    ? t('lyricsEditor.saveLyrics')
-                    : t('lyricsEditor.previewLyrics')}
-              </button>
             </div>
           </div>
           {recovery && (
@@ -719,7 +747,7 @@ export function LyricsEditor({
           )}
         </>
       )}
-      <div hidden={!!recovery} inert={reloading}>
+      <div hidden={!!recovery || aligning} inert={reloading}>
         <OnlineLyrics
           trackId={track.id}
           track={track}

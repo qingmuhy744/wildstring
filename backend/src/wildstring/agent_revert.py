@@ -29,6 +29,7 @@ REVERTIBLE_KINDS = frozenset(
         "metadata_batch",
         "lyrics",
         "lyrics_batch",
+        "lyrics_revision",
         "cover",
         "playlist",
         agent_podcast_review.KIND,
@@ -369,6 +370,10 @@ def _check_draft_access(
     kind = raw["kind"]
     if kind == "playlist" and raw["library_id"] is None:
         return
+    if kind == "lyrics_revision":
+        actor.require("lyrics:review")
+        if actor.credential_id:
+            raise HTTPException(403, "draft_revert_session_required")
     if kind == agent_podcast_review.KIND:
         agent_podcast_review.require_manager(connection, actor)
         return
@@ -773,7 +778,7 @@ def _revert_one_in_tx(
                 connection, child_id, stamp=stamp, mark_applied_read=True
             )
 
-    elif kind == "lyrics":
+    elif kind in {"lyrics", "lyrics_revision"}:
         conflicts = []
         physical, file_changed = _validate_and_check_lyric_item(
             connection, repo, library_id, snapshot, alias, conflicts
@@ -942,7 +947,8 @@ def revert_draft(service, actor, identity: str, version: int, *, via_mcp: bool =
         raw = connection.execute("SELECT * FROM agent_drafts WHERE id=?", (identity,)).fetchone()
         _check_draft_access(connection, actor, raw, visible, enforce_current_library=via_mcp)
         if (
-            raw["kind"] not in _BOOK_KINDS | {"playlist", agent_podcast_review.KIND}
+            raw["kind"]
+            not in _BOOK_KINDS | {"playlist", "lyrics_revision", agent_podcast_review.KIND}
             and actor.profile != "owner"
         ):
             raise HTTPException(403, "admin_required")
@@ -1000,7 +1006,8 @@ def revert_drafts_batch(service, actor, draft_ids: list[str]) -> dict:
             ).fetchone()
             _check_draft_access(connection, actor, raw, visible, enforce_current_library=False)
             if (
-                raw["kind"] not in _BOOK_KINDS | {"playlist", agent_podcast_review.KIND}
+                raw["kind"]
+                not in _BOOK_KINDS | {"playlist", "lyrics_revision", agent_podcast_review.KIND}
                 and actor.profile != "owner"
             ):
                 raise HTTPException(403, "admin_required")
