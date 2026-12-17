@@ -23,7 +23,15 @@ import {
 import { PodcastEpisodeDialog } from './podcast-episode-dialog';
 import { DialogCloseButton } from './dialog-close';
 import { openModalDialog } from './modal-dialog';
-import React, { useCallback, useEffect, useLayoutEffect, useState, useRef, useMemo } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+  useRef,
+  useMemo,
+} from 'react';
 import { setEpisodeCompleted, type EpisodeProgress } from './podcast-progress';
 import { api, ApiError, localizedErrorCodeMessage, podcastNetwork, type Track } from './api';
 import { Icon } from './icons';
@@ -79,6 +87,7 @@ export interface PodcastEpisode {
   guid: string;
   title: string;
   description: string;
+  description_truncated?: boolean;
   audio_url: string;
   duration_seconds: number;
   pub_date: string;
@@ -112,6 +121,13 @@ export interface PodcastStorageInfo {
 export interface PodcastDetail {
   podcast: PodcastSummary;
   episodes: PodcastEpisode[];
+}
+
+interface EpisodePage extends PodcastDetail {
+  total: number;
+  saved_episodes: number;
+  resume_episode: PodcastEpisode | null;
+  next_cursor: string | null;
 }
 
 export interface DownloadTaskItem {
@@ -181,6 +197,7 @@ interface PodcastsProps {
   canEditPublishers?: boolean;
   canManageSources?: boolean;
   canManageResources?: boolean;
+  currentPodcastId?: string;
   currentEpisodeId?: string | null;
   isPlayingPodcast?: boolean;
   queuedEpisodeIds?: string[];
@@ -267,6 +284,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   canEditPublishers = false,
   canManageSources = false,
   canManageResources = false,
+  currentPodcastId,
   currentEpisodeId = null,
   isPlayingPodcast = false,
   queuedEpisodeIds = [],
@@ -290,7 +308,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [podcasts, setPodcasts] = useState<PodcastSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPodcast, setSelectedPodcast] = useState<PodcastSummary | null>(null);
-  const [selectedDetail, setSelectedDetail] = useState<PodcastDetail | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<EpisodePage | null>(null);
+  const loadMoreButton = useRef<HTMLButtonElement>(null);
+  const [pageError, setPageError] = useState<PodcastLoadError | null>(null);
+  const [appending, setAppending] = useState(false);
   const [publisherView, setPublisherView] = useState<PublisherDetail | null>(null);
   const [followBusy, setFollowBusy] = useState<string | null>(null);
   const overviewPodcasts = publisherView?.podcasts ?? podcasts;
@@ -364,50 +385,6 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   useEffect(() => setEpisodeScope(readEpisodeScope(userId)), [userId]);
   useEffect(() => {
-    const updated = (event: Event) => {
-      const progress = (event as CustomEvent<EpisodeProgress>).detail;
-      if (!progress) return;
-      setSelectedDetail((detail) => {
-        if (!detail) return detail;
-        const episodes = detail.episodes.map((episode) =>
-          episode.id === progress.episode_id
-            ? {
-                ...episode,
-                position_seconds: progress.position_seconds,
-                last_listened_at: progress.updated_at,
-                completed: progress.completed,
-              }
-            : episode,
-        );
-        const unplayed = episodes.filter((episode) => !episode.completed).length;
-        const nextPodcast = { ...detail.podcast, unplayed_episodes: unplayed };
-        setSelectedPodcast((current) => (current?.id === nextPodcast.id ? nextPodcast : current));
-        setPodcasts((items) =>
-          items.map((item) =>
-            item.id === nextPodcast.id ? { ...item, unplayed_episodes: unplayed } : item,
-          ),
-        );
-        return {
-          ...detail,
-          podcast: nextPodcast,
-          episodes,
-        };
-      });
-      setSelectedEpisode((current) =>
-        current?.id === progress.episode_id
-          ? {
-              ...current,
-              position_seconds: progress.position_seconds,
-              completed: progress.completed,
-            }
-          : current,
-      );
-    };
-    window.addEventListener('wildstring:podcast-progress-updated', updated);
-    return () => window.removeEventListener('wildstring:podcast-progress-updated', updated);
-  }, [userId]);
-
-  useEffect(() => {
     const dialog = settingsDialog.current;
     if (!settingsPodcast || !dialog) return;
     const closeDialog = openModalDialog(dialog);
@@ -437,16 +414,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
         if (active) setPodcasts(items);
       })
       .catch(() => {});
-    if (selectedPodcast?.id && !detailLoading && !detailError) {
-      const seq = detailRequestSeqRef.current;
-      void api<PodcastDetail>(`/podcasts/${encodeURIComponent(selectedPodcast.id)}`)
-        .then((detail) => {
-          if (!active || seq !== detailRequestSeqRef.current) return;
-          setSelectedDetail(detail);
-          setSelectedPodcast(detail.podcast);
-        })
-        .catch(() => {});
-    }
+    refreshEpisodes();
     return () => {
       active = false;
     };
@@ -454,21 +422,14 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   const changeEpisodeScope = (scope: EpisodeScope) => {
     setEpisodeScope(scope);
-    if (scope === 'saved' && selectedPodcast) void openDetail(selectedPodcast);
     try {
       localStorage.setItem(`wildstring:podcast-scope:${userId}`, scope);
     } catch {
       // Keep browsing usable when the browser does not allow local storage.
     }
   };
-  const downloadedCount =
-    selectedDetail?.episodes.filter((episode) => episode.download_status === 'downloaded').length ||
-    0;
-  const personalDownloadCount =
-    selectedDetail?.episodes.filter(
-      (episode) =>
-        episode.resource_saved || episode.resource_automatic || episode.resource_playback_cached,
-    ).length || 0;
+  const downloadedCount = selectedPodcast?.downloaded_episodes ?? 0;
+  const personalDownloadCount = selectedDetail?.saved_episodes ?? 0;
   const sortOrderLabels: Record<typeof sortField, { asc: string; desc: string }> = {
     pub_date: { asc: t('podcasts.sortPubDateAsc'), desc: t('podcasts.sortPubDateDesc') },
     episode_number: { asc: t('podcasts.sortEpisodeAsc'), desc: t('podcasts.sortEpisodeDesc') },
@@ -478,90 +439,21 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const currentSortOrderLabel = sortOrderLabels[sortField][sortOrder];
   const nextSortOrderLabel = sortOrderLabels[sortField][sortOrder === 'desc' ? 'asc' : 'desc'];
 
-  const nextEpisode = useMemo(() => {
-    const episodes = selectedDetail?.episodes ?? [];
-    // The detail API returns newest first, independent of the local list sort and filters.
-    let resume: PodcastEpisode | undefined;
-    for (const episode of episodes) {
-      if (episode.completed || !episode.position_seconds) continue;
-      if (
-        !resume ||
-        safeParseDate(episode.last_listened_at) > safeParseDate(resume.last_listened_at)
-      )
-        resume = episode;
-    }
-    return resume ?? episodes.find((episode) => !episode.completed) ?? episodes[0];
-  }, [selectedDetail?.episodes]);
-
-  const displayedEpisodes = useMemo(() => {
-    if (!selectedDetail?.episodes) return [];
-    let list = [...selectedDetail.episodes];
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      list = list.filter(
-        (ep) =>
-          ep.title.toLowerCase().includes(q) ||
-          (ep.description && ep.description.toLowerCase().includes(q)),
-      );
-    }
-
-    if (filterMode === 'unplayed') {
-      list = list.filter((ep) => !ep.completed);
-    } else if (filterMode === 'favorited') {
-      list = list.filter((ep) => favorites.isFavorite(ep));
-    }
-
-    if (episodeScope === 'saved')
-      list = list.filter(
-        (ep) => ep.resource_saved || ep.resource_automatic || ep.resource_playback_cached,
-      );
-    if (episodeScope === 'downloaded') {
-      list = list.filter((ep) => ep.download_status === 'downloaded');
-    }
-
-    const parseEpisodeNum = (ep: PodcastEpisode): number => {
-      if (ep.episode_number !== null && ep.episode_number !== undefined) {
-        return ep.episode_number;
-      }
-      const m = ep.title.match(/#(\s*\d+)|第\s*(\d+)\s*期/);
-      if (m) {
-        const raw = (m[1] || m[2]).trim();
-        return parseInt(raw, 10) || 0;
-      }
-      return 0;
-    };
-
-    list.sort((a, b) => {
-      let cmp = 0;
-      if (sortField === 'pub_date') {
-        const tA = safeParseDate(a.pub_date);
-        const tB = safeParseDate(b.pub_date);
-        if (tA !== tB) {
-          cmp = tA - tB;
-        } else {
-          cmp = parseEpisodeNum(a) - parseEpisodeNum(b);
-        }
-      } else if (sortField === 'episode_number') {
-        cmp = parseEpisodeNum(a) - parseEpisodeNum(b);
-      } else if (sortField === 'duration') {
-        cmp = (a.duration_seconds || 0) - (b.duration_seconds || 0);
-      } else if (sortField === 'title') {
-        cmp = a.title.localeCompare(b.title, 'zh-CN');
-      }
-      return sortOrder === 'desc' ? -cmp : cmp;
-    });
-
-    return list;
-  }, [
-    selectedDetail?.episodes,
-    sortField,
-    sortOrder,
-    filterMode,
-    episodeScope,
-    searchQuery,
-    favorites.isFavorite,
-  ]);
+  const nextEpisode = selectedDetail?.resume_episode;
+  const displayedEpisodes = selectedDetail?.episodes ?? [];
+  const nextCursor = selectedDetail?.next_cursor;
+  const [searchTerm, setSearchTerm] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchTerm(searchQuery.trim()), 180);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+  const episodeQuery = new URLSearchParams({
+    scope: episodeScope,
+    sort: sortField,
+    order: sortOrder,
+    filter: filterMode,
+    q: searchTerm,
+  }).toString();
 
   const loadPodcasts = async (background = false) => {
     try {
@@ -584,36 +476,133 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   }, []);
 
   const loadDetail = useCallback(
-    async (id: string, background = false) => {
+    async (id: string, after?: string, refreshCount?: number) => {
       cancelDetail();
       const seq = detailRequestSeqRef.current;
       const request = new AbortController();
       detailAbortRef.current = request;
       lastDetailFetch.current = Date.now();
-      if (!background) {
+      setPageError(null);
+      setAppending(!!after);
+      if (!after && refreshCount === undefined) {
         setDetailError(null);
         setDetailLoading(true);
-        setDetailTarget(id);
       }
       try {
-        const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}`, {
-          signal: request.signal,
-        });
-        if (seq !== detailRequestSeqRef.current) return;
-        setSelectedDetail(detail);
-        setSelectedPodcast(detail.podcast);
+        const params = new URLSearchParams(episodeQuery);
+        if (after) params.set('after', after);
+        const episodes: PodcastEpisode[] = [];
+        let page: EpisodePage;
+        // An in-place refresh keeps the already loaded range and scroll position.
+        do {
+          if (refreshCount)
+            params.set('limit', String(Math.min(100, refreshCount - episodes.length)));
+          page = await api<EpisodePage>(`/podcasts/${encodeURIComponent(id)}/episodes?${params}`, {
+            signal: request.signal,
+          });
+          if (request.signal.aborted) return;
+          episodes.push(...page.episodes);
+          if (page.next_cursor) params.set('after', page.next_cursor);
+        } while (page.next_cursor && refreshCount && episodes.length < refreshCount);
+        setSelectedDetail((old) => ({
+          ...page,
+          episodes: after && old ? [...old.episodes, ...episodes] : episodes,
+        }));
+        setSelectedPodcast(page.podcast);
+        setPodcasts((items) => items.map((item) => (item.id === id ? page.podcast : item)));
         setDetailError(null);
       } catch (error) {
-        if (seq === detailRequestSeqRef.current && !background)
-          setDetailError(
-            loadError(error, t('podcasts.loadEpisodeFailed'), t('podcasts.accessDenied')),
-          );
+        if (request.signal.aborted) return;
+        const failure = loadError(
+          error,
+          t('podcasts.loadEpisodeFailed'),
+          t('podcasts.accessDenied'),
+        );
+        if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
+          setSelectedDetail(null);
+          setSelectedPodcast(null);
+          setSelectedEpisode(null);
+          setDetailError(failure);
+        } else if (after) setPageError(failure);
+        else if (refreshCount === undefined) setDetailError(failure);
       } finally {
-        if (seq === detailRequestSeqRef.current && !background) setDetailLoading(false);
+        if (seq === detailRequestSeqRef.current) {
+          setAppending(false);
+          setDetailLoading(false);
+        }
       }
     },
-    [cancelDetail, t],
+    [cancelDetail, episodeQuery, t],
   );
+
+  useEffect(() => {
+    if (detailTarget) void loadDetail(detailTarget);
+    return cancelDetail;
+  }, [detailTarget, loadDetail, cancelDetail]);
+
+  const refreshEpisodes = useEffectEvent(() => {
+    if (detailTarget && selectedDetail && !detailLoading && !detailError) {
+      void loadDetail(detailTarget, undefined, selectedDetail.episodes.length);
+    }
+  });
+
+  useEffect(() => {
+    const button = loadMoreButton.current;
+    if (!button || !detailTarget || !nextCursor || pageError || appending || detailLoading) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) void loadDetail(detailTarget, nextCursor);
+      },
+      { rootMargin: '640px 0px' },
+    );
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [detailTarget, nextCursor, pageError, appending, detailLoading, loadDetail]);
+
+  const favoritesPending = useRef(false);
+  useEffect(() => {
+    if (filterMode === 'favorited' && favoritesPending.current && favorites.pending.size === 0)
+      refreshEpisodes();
+    favoritesPending.current = favorites.pending.size > 0;
+  }, [filterMode, favorites.pending]);
+
+  const updateProgress = useEffectEvent((progress: EpisodeProgress) => {
+    if (!selectedDetail) return;
+    const previous =
+      displayedEpisodes.find((ep) => ep.id === progress.episode_id) ??
+      (nextEpisode?.id === progress.episode_id ? nextEpisode : null);
+    if (!previous && currentPodcastId !== detailTarget) return;
+    if (
+      !previous ||
+      previous.completed !== progress.completed ||
+      (previous.position_seconds && !progress.position_seconds)
+    ) {
+      refreshEpisodes();
+      return;
+    }
+    const updated = {
+      ...previous,
+      position_seconds: progress.position_seconds,
+      last_listened_at: progress.updated_at,
+    };
+    setSelectedDetail(
+      (detail) =>
+        detail && {
+          ...detail,
+          episodes: detail.episodes.map((episode) =>
+            episode.id === updated.id ? updated : episode,
+          ),
+          resume_episode:
+            !progress.completed && progress.position_seconds ? updated : detail.resume_episode,
+        },
+    );
+  });
+  useEffect(() => {
+    const updated = (event: Event) =>
+      updateProgress((event as CustomEvent<EpisodeProgress>).detail);
+    window.addEventListener('wildstring:podcast-progress-updated', updated);
+    return () => window.removeEventListener('wildstring:podcast-progress-updated', updated);
+  }, []);
 
   function clearShow() {
     cancelDetail();
@@ -638,7 +627,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     pushWorkspaceDetail({ view: 'podcasts', show: podcast.id });
     if (selectedPodcast?.id !== podcast.id) setSelectedDetail(null);
     setSelectedPodcast(podcast);
-    return loadDetail(podcast.id);
+    if (detailTarget === podcast.id) return loadDetail(podcast.id);
+    setDetailTarget(podcast.id);
   };
 
   useEffect(() => {
@@ -650,7 +640,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       const publisher = params.get('publisher');
       if (publisher) void loadPublisher(publisher);
       else clearPublisher();
-      if (show) void loadDetail(show);
+      setDetailTarget(show);
     };
     restore();
     window.addEventListener('popstate', restore);
@@ -670,7 +660,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     if (!id || detailLoading || detailError) return;
     const refresh = () => {
       if (document.visibilityState === 'visible' && Date.now() - lastDetailFetch.current >= 30000)
-        void loadDetail(id, true);
+        refreshEpisodes();
     };
     document.addEventListener('visibilitychange', refresh);
     return () => document.removeEventListener('visibilitychange', refresh);
@@ -728,7 +718,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
 
   const publisherSaved = (detail: PodcastDetail) => {
     setSelectedPodcast(detail.podcast);
-    setSelectedDetail(detail);
+    setSelectedDetail((old) => old && { ...old, podcast: detail.podcast });
     setPodcasts((items) =>
       items.map((item) => (item.id === detail.podcast.id ? detail.podcast : item)),
     );
@@ -753,13 +743,11 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     const seq = detailRequestSeqRef.current;
     try {
       if (inDetail) setDetailLoading(true);
-      const detail = await api<PodcastDetail>(`/podcasts/${encodeURIComponent(id)}/refresh`, {
+      await api(`/podcasts/${encodeURIComponent(id)}/refresh`, {
         method: 'POST',
       });
       if (inDetail && seq === detailRequestSeqRef.current) {
-        setSelectedDetail(detail);
-        setSelectedPodcast(detail.podcast);
-        setDetailError(null);
+        await loadDetail(id);
       }
       showNotice(t('podcasts.refreshDone'));
     } catch (e) {
@@ -787,11 +775,12 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const openById = useCallback(
     (id: string) => {
       setShowSearch(false);
+      if (detailTarget === id) return loadDetail(id);
       setSelectedPodcast(null);
       setSelectedDetail(null);
-      return loadDetail(id);
+      setDetailTarget(id);
     },
-    [loadDetail],
+    [detailTarget, loadDetail],
   );
 
   useEffect(() => {
@@ -876,7 +865,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       showNotice(t('podcasts.serverSettingsSaved', { title: updated.podcast.title }));
       if (selectedPodcast?.id === updated.podcast.id) {
         setSelectedPodcast(updated.podcast);
-        setSelectedDetail(updated);
+        setSelectedDetail((old) => old && { ...old, podcast: updated.podcast });
       }
       setPodcasts((items) =>
         items.map((item) => (item.id === updated.podcast.id ? updated.podcast : item)),
@@ -997,6 +986,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     forceSave = false,
   ) => {
     e?.stopPropagation();
+    const seq = detailRequestSeqRef.current;
     try {
       const saved = forceSave ? true : !ep.resource_saved;
       const result = await api<{ saved: boolean; reused?: boolean }>(
@@ -1013,6 +1003,13 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
           : item;
       setSelectedDetail((detail) => detail && { ...detail, episodes: detail.episodes.map(patch) });
       setSelectedEpisode((item) => item && patch(item));
+      if (
+        selectedDetail &&
+        selectedPodcast?.id === ep.podcast_id &&
+        seq === detailRequestSeqRef.current
+      ) {
+        void loadDetail(ep.podcast_id, undefined, selectedDetail.episodes.length);
+      }
       void fetchQueue();
       showNotice(
         !saved
@@ -1429,9 +1426,10 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                     fontWeight: 'normal',
                   }}
                 >
-                  ({displayedEpisodes.length}
-                  {displayedEpisodes.length !== (selectedDetail?.episodes.length || 0) &&
-                    ` / ${selectedDetail?.episodes.length || 0}`}
+                  ({selectedDetail?.total ?? 0}
+                  {selectedDetail &&
+                    selectedDetail.total !== selectedPodcast.total_episodes &&
+                    ` / ${selectedPodcast.total_episodes}`}
                   )
                 </span>
               </h4>
@@ -1541,7 +1539,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 aria-pressed={episodeScope === 'all'}
                 onClick={() => changeEpisodeScope('all')}
               >
-                {t('podcasts.allEpisodes')} <span>{selectedDetail?.episodes.length || 0}</span>
+                {t('podcasts.allEpisodes')} <span>{selectedPodcast.total_episodes}</span>
               </button>
             </div>
 
@@ -1549,7 +1547,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
               <p className="download-records-note">{t('podcasts.savedScopeNote')}</p>
             )}
 
-            {detailError ? null : detailLoading && !selectedDetail ? (
+            {detailError ? null : detailLoading ? (
               <div className="podcasts-loading" role="status">
                 {t('podcasts.loadingEpisodes')}
               </div>
@@ -1579,7 +1577,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                       {t('podcasts.browseAllEpisodes')}
                     </button>
                   </>
-                ) : selectedDetail?.episodes.length === 0 ? (
+                ) : selectedPodcast.total_episodes === 0 ? (
                   t('podcasts.noEpisodes')
                 ) : (
                   t('podcasts.noMatchingEpisodes')
@@ -1839,6 +1837,25 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                     );
                   }}
                 />
+                {nextCursor && (
+                  <div className="podcasts-empty">
+                    {pageError && <p role="alert">{pageError.message}</p>}
+                    <button
+                      type="button"
+                      ref={loadMoreButton}
+                      disabled={appending}
+                      onClick={() => void loadDetail(selectedPodcast.id, nextCursor)}
+                    >
+                      {t(
+                        pageError
+                          ? 'podcasts.retry'
+                          : appending
+                            ? 'library.loadingMore'
+                            : 'library.loadMore',
+                      )}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

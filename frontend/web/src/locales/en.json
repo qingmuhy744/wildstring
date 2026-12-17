@@ -4540,6 +4540,7 @@
     "inboxTitle": "Manage your queue and auto-queue rules for new episodes",
     "retry": "Retry",
     "accessDenied": "This account cannot access podcasts. Ask the server administrator for access.",
+    "loadDescriptionFailed": "Could not load the episode description. Check your connection and try again.",
     "loadEpisodeFailed": "Episodes could not load. Check your connection and retry.",
     "loadSubscriptionsFailed": "Subscriptions could not load. Check your connection and retry.",
     "loadingEpisodes": "Fetching latest episodes…",

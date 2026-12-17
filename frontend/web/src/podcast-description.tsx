@@ -1,5 +1,39 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { readPodcastEpisode } from './podcast-remote';
 import i18n from './i18n';
+
+export function useEpisodeDescription(id: string | null, initial: string | undefined) {
+  const { t } = useTranslation();
+  const [result, setResult] = useState<{ id: string; text?: string } | null>(null);
+  const loaded = result?.id === id ? result : null;
+  useEffect(() => {
+    if (!id || initial !== undefined || loaded) return;
+    const controller = new AbortController();
+    void readPodcastEpisode(id, controller.signal)
+      .then(({ description }) => {
+        if (!controller.signal.aborted) setResult({ id, text: description ?? '' });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ id });
+      });
+    return () => controller.abort();
+  }, [id, initial, loaded]);
+
+  const description = initial ?? loaded?.text;
+  const status =
+    description !== undefined ? null : loaded ? (
+      <div role="alert">
+        <p>{t('podcasts.loadDescriptionFailed')}</p>
+        <button type="button" onClick={() => setResult(null)}>
+          {t('podcasts.retry')}
+        </button>
+      </div>
+    ) : (
+      <p role="status">{t('common.loading')}</p>
+    );
+  return { description, status };
+}
 
 const ALLOWED_TAGS = new Set([
   'P',

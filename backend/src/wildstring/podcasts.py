@@ -25,7 +25,7 @@ from uuid import uuid4
 
 from defusedxml import ElementTree as SafeET
 from defusedxml.common import DefusedXmlException
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -41,6 +41,7 @@ from wildstring.podcast_access import (
     require_episode,
     require_programme,
 )
+from wildstring.podcast_catalog import EpisodePageQuery, episode_page
 from wildstring.podcast_catalog_policy import PodcastCatalogPolicy
 from wildstring.podcast_download_settings import (
     DownloadSettingsUpdate,
@@ -502,6 +503,16 @@ class PodcastEpisodeResponse(BaseModel):
     loved: bool = False
 
 
+class EpisodeDetailResponse(PodcastEpisodeResponse):
+    podcast_title: str
+    author: str
+    cover_url: str
+
+
+class EpisodeSnippet(PodcastEpisodeResponse):
+    description_truncated: bool
+
+
 class EpisodeFavoriteUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     loved: bool | None = None
@@ -559,6 +570,15 @@ class PodcastSummaryResponse(BaseModel):
 class PodcastDetailResponse(BaseModel):
     podcast: PodcastSummaryResponse
     episodes: list[PodcastEpisodeResponse]
+
+
+class EpisodePageResponse(BaseModel):
+    podcast: PodcastSummaryResponse
+    episodes: list[EpisodeSnippet]
+    resume_episode: EpisodeSnippet | None
+    saved_episodes: int
+    total: int
+    next_cursor: str | None
 
 
 class PublisherDetailResponse(BaseModel):
@@ -2356,11 +2376,9 @@ class PodcastManager:
                 if visible is None or r["id"] in visible
             ]
 
-    def get_podcast_detail(self, podcast_id: str, user_id: str | None) -> dict[str, Any]:
-        saved = self.resources.saved_ids(user_id)
-        automatic = self.resources.automatic_ids(user_id)
-        playback = self.resources.playback_ids(user_id)
-        favorites = set(self.favorite_ids(user_id)) if user_id is not None else set()
+    def get_podcast_detail(
+        self, podcast_id: str, user_id: str | None, page: EpisodePageQuery | None = None
+    ) -> dict[str, Any]:
         policy = self.auto_downloads.settings(user_id, podcast_id)
         with self.database.connect() as conn:
             if user_id is not None:
@@ -2392,6 +2410,36 @@ class PodcastManager:
             if not p:
                 raise HTTPException(status_code=404, detail="podcast_not_found")
 
+            podcast = {
+                "id": p["id"],
+                "title": p["title"],
+                "author": p["author"],
+                "description": p["description"],
+                "feed_url": p["feed_url"],
+                "cover_url": p["cover_url"],
+                "auto_update": bool(p["auto_update"]),
+                "update_interval_minutes": p["update_interval_minutes"],
+                "download_policy": policy["download_policy"],
+                "retention_policy": policy["retention_policy"],
+                "slow_download": bool(p["slow_download"]),
+                "max_retries": int(p["max_retries"]),
+                "retry_backoff_base": int(p["retry_backoff_base"]),
+                "last_updated_at": p["last_updated_at"],
+                "created_at": p["created_at"],
+                "total_episodes": p["total_episodes"] or 0,
+                "unplayed_episodes": p["unplayed_episodes"] or 0,
+                "downloaded_episodes": p["downloaded_episodes"] or 0,
+                "storage_path": podcast_folder_name(p["id"]),
+                **publisher_fields(p),
+                "followed": podcast_id in followed_ids(self.database, user_id),
+            }
+            if page is not None:
+                return {"podcast": podcast, **episode_page(conn, podcast_id, user_id, page)}
+
+            saved = self.resources.saved_ids(user_id)
+            automatic = self.resources.automatic_ids(user_id)
+            playback = self.resources.playback_ids(user_id)
+            favorites = set(self.favorite_ids(user_id)) if user_id is not None else set()
             ep_rows = conn.execute(
                 """
                 SELECT
@@ -2438,29 +2486,7 @@ class PodcastManager:
             sorted_ep_rows = sorted(ep_rows, key=ep_sort_key, reverse=True)
 
             return {
-                "podcast": {
-                    "id": p["id"],
-                    "title": p["title"],
-                    "author": p["author"],
-                    "description": p["description"],
-                    "feed_url": p["feed_url"],
-                    "cover_url": p["cover_url"],
-                    "auto_update": bool(p["auto_update"]),
-                    "update_interval_minutes": p["update_interval_minutes"],
-                    "download_policy": policy["download_policy"],
-                    "retention_policy": policy["retention_policy"],
-                    "slow_download": bool(p["slow_download"]),
-                    "max_retries": int(p["max_retries"]),
-                    "retry_backoff_base": int(p["retry_backoff_base"]),
-                    "last_updated_at": p["last_updated_at"],
-                    "created_at": p["created_at"],
-                    "total_episodes": p["total_episodes"] or 0,
-                    "unplayed_episodes": p["unplayed_episodes"] or 0,
-                    "downloaded_episodes": p["downloaded_episodes"] or 0,
-                    "storage_path": podcast_folder_name(p["id"]),
-                    **publisher_fields(p),
-                    "followed": podcast_id in followed_ids(self.database, user_id),
-                },
+                "podcast": podcast,
                 "episodes": [
                     {
                         "id": ep["id"],
@@ -3008,6 +3034,41 @@ def podcast_router(
     ):
         return save_resume_preference(manager.database, user["id"], payload)
 
+    @router.get("/{podcast_id}/episodes", response_model=EpisodePageResponse)
+    def get_episode_page(
+        podcast_id: str,
+        user: Annotated[dict, Depends(auth.require_session)],
+        page: Annotated[EpisodePageQuery, Query()],
+    ):
+        return manager.get_podcast_detail(podcast_id, user["id"], page)
+
+    @router.get("/{podcast_id}/playback")
+    def get_playback_order(podcast_id: str, user: Annotated[dict, Depends(auth.require_session)]):
+        with manager.database.connect() as db:
+            require_programme(db, user["id"], podcast_id)
+            podcast = db.execute(
+                "SELECT id,title,author,cover_url FROM podcasts WHERE id=?", (podcast_id,)
+            ).fetchone()
+            episodes = db.execute(
+                """
+                SELECT e.id,e.title,e.duration_seconds,e.pub_date,e.episode_number,e.season_number,
+                       e.created_at,COALESCE(pr.position_seconds,0) AS position_seconds,
+                       COALESCE(pr.completed,0) AS completed,f.episode_id IS NOT NULL AS favorite
+                FROM podcast_episodes e
+                LEFT JOIN podcast_progress pr ON pr.episode_id=e.id AND pr.user_id=:user
+                LEFT JOIN podcast_episode_favorites f ON f.episode_id=e.id AND f.user_id=:user
+                WHERE e.podcast_id=:show
+                """,
+                {"user": user["id"], "show": podcast_id},
+            )
+            return {
+                "podcast": dict(podcast),
+                "episodes": [
+                    {**row, "favorite": bool(row["favorite"]), "completed": bool(row["completed"])}
+                    for row in episodes
+                ],
+            }
+
     @router.get("/{podcast_id}", response_model=PodcastDetailResponse)
     def get_podcast(
         podcast_id: str,
@@ -3045,7 +3106,7 @@ def podcast_router(
             raise HTTPException(status_code=404, detail="podcast_not_found")
         return {"status": "deleted", "id": podcast_id}
 
-    @router.get("/episodes/{episode_id}", response_model=PodcastEpisodeResponse)
+    @router.get("/episodes/{episode_id}", response_model=EpisodeDetailResponse)
     def get_episode(
         episode_id: str,
         user: Annotated[dict, Depends(auth.require_session)],

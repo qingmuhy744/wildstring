@@ -8,6 +8,7 @@ import { DesktopDialog } from './shortcuts';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
 import {
   getPodcastQueue,
+  readPodcastEpisode,
   getQueuePreferences,
   isQueueConflict,
   normalizeDeliveryAction,
@@ -186,7 +187,6 @@ interface UnifiedPendingRow {
   title: string;
   showTitle?: string;
   episode?: PodcastEpisode;
-  show?: PodcastSummary;
 }
 
 export function PodcastInboxDialog({
@@ -239,34 +239,17 @@ export function PodcastInboxDialog({
       const followed = followedResult.ok
         ? followedResult.value.filter((show) => show.followed)
         : [];
-      const podcastCache = new Map<string, Promise<PodcastSummary>>();
-      for (const show of followed) {
-        podcastCache.set(show.id, Promise.resolve(show));
-      }
-      const fetchShow = (podcastId: string) => {
-        const cached = podcastCache.get(podcastId);
-        if (cached) return cached;
-        const request = api<{ podcast: PodcastSummary }>(
-          `/podcasts/${encodeURIComponent(podcastId)}`,
-        ).then((detail) => detail.podcast);
-        podcastCache.set(podcastId, request);
-        return request;
-      };
       const resolvedQueue = await Promise.all(
         remoteQueue.items.map(async (item): Promise<UnifiedPendingRow> => {
           try {
-            const episode = await api<PodcastEpisode>(
-              `/podcasts/episodes/${encodeURIComponent(item.episode_id)}`,
-            );
-            const show = await fetchShow(episode.podcast_id);
+            const episode = await readPodcastEpisode(item.episode_id);
             return {
               episode_id: item.episode_id,
               addedAt: item.added_at ?? '',
               origin: item.origin,
               title: episode.title,
-              showTitle: show.title,
+              showTitle: episode.podcast_title,
               episode,
-              show,
             };
           } catch {
             return {
@@ -500,7 +483,7 @@ export function PodcastInboxDialog({
     );
   }
 
-  const playableCount = rows.filter((item) => item.episode && item.show).length;
+  const playableCount = rows.filter((item) => item.episode).length;
 
   return (
     <DesktopDialog
@@ -676,7 +659,7 @@ export function PodcastInboxDialog({
                         ↓
                       </button>
                     </span>
-                    {item.episode && item.show && (
+                    {item.episode && (
                       <button
                         type="button"
                         className="podcasts-action-btn"

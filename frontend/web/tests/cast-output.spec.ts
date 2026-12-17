@@ -3380,7 +3380,7 @@ test.describe('播客投放书签', () => {
         },
       }),
     );
-    await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+    await page.route('**/api/v1/podcasts/radio-test/playback', async (route) => {
       const response = await route.fetch();
       const body = await response.json();
       body.episodes = body.episodes.map((ep: { id: string; completed: boolean }) =>

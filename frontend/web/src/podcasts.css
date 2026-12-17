@@ -3065,8 +3065,9 @@
   font-weight: 600;
 }
 
-.episode-queue-btn.active {
-  background: transparent;
+.episode-queue-btn.active:disabled {
+  opacity: 1;
+  background: var(--podcast-panel);
   border-color: color-mix(in srgb, var(--accent) 35%, var(--podcast-line));
   color: var(--accent-text);
   cursor: default;

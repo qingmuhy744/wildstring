@@ -11,8 +11,7 @@ import i18n from './i18n';
 import { playbackPosition } from './playback-state';
 import type { AutoAdvanceResolution, Player, PodcastStartIntent } from './player';
 import { episodeId } from './podcast-progress';
-import { podcastEpisodeToTrack, type PodcastTrackSource } from './podcast-track';
-import type { PodcastEpisode, PodcastSummary } from './podcasts';
+import { readPodcastTrack } from './podcast-remote';
 
 export type CastProtocol = 'dlna' | 'airplay2';
 
@@ -175,27 +174,7 @@ function positionSeconds(state: CastPlaybackState, playing: boolean) {
 
 async function getCastTrack(trackId: string, signal?: AbortSignal): Promise<Track> {
   const epId = episodeId(trackId);
-  if (epId) {
-    const episode = await api<PodcastEpisode>(`/podcasts/episodes/${encodeURIComponent(epId)}`, {
-      signal,
-    });
-    let show: PodcastTrackSource = {
-      id: episode.podcast_id,
-      title: '',
-      author: '',
-      cover_url: '',
-    };
-    try {
-      const detail = await api<{ podcast: PodcastSummary }>(
-        `/podcasts/${encodeURIComponent(episode.podcast_id)}`,
-        { signal },
-      );
-      show = detail.podcast;
-    } catch (reason) {
-      if (signal?.aborted) throw reason;
-    }
-    return podcastEpisodeToTrack(episode, show);
-  }
+  if (epId) return readPodcastTrack(epId, signal);
   return api<Track>(`/tracks/${encodeURIComponent(trackId)}`, {
     signal,
     headers: { 'X-Wildstring-Library': 'all' },

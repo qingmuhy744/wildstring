@@ -14,7 +14,7 @@ import { readAudioPeak } from './playback-gain';
 import { PodcastSkipButton, type Player } from './player';
 import { maybePlayRadioClick } from './radio-click';
 import type { PodcastOrder } from './podcast-continuation';
-import { renderPodcastDescription } from './podcast-description';
+import { renderPodcastDescription, useEpisodeDescription } from './podcast-description';
 import { episodeId as rawEpisodeId } from './podcast-progress';
 function date(value?: string | null) {
   const parsed = Date.parse(value || '');
@@ -557,6 +557,15 @@ export function PodcastStage({
   const segments = hasLocalOverride
     ? loaded.segments
     : (session.remote?.transcript?.segments ?? null);
+  const { description, status } = useEpisodeDescription(
+    rawEpisodeId(track.id),
+    track.podcast_description_truncated ? undefined : (track.description ?? ''),
+  );
+  useEffect(() => {
+    if (description !== undefined && track.podcast_description_truncated && !cast) {
+      player.refreshTrack({ ...track, description, podcast_description_truncated: false });
+    }
+  }, [description, track, cast]);
   const timeline = new Map<number, string>();
   const seek = canSeek
     ? (seconds: number) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
@@ -564,7 +573,7 @@ export function PodcastStage({
   const notes =
     transcript && segments
       ? null
-      : renderPodcastDescription(track.description ?? '', {
+      : renderPodcastDescription(description ?? '', {
           duration,
           timeline: transcript ? timeline : undefined,
           onTimecode: seek,
@@ -616,7 +625,7 @@ export function PodcastStage({
       observer.disconnect();
       current?.removeAttribute('aria-current');
     };
-  }, [active, position, track.id, track.description, duration, canSeek, transcript, segments]);
+  }, [active, position, track.id, description, duration, canSeek, transcript, segments]);
   const listeningStatus = (cast ? cast.activeState?.state === 'buffering' : player.buffering)
     ? t('podcastStage.tuning')
     : (cast ? cast.playing : player.playing)
@@ -743,7 +752,9 @@ export function PodcastStage({
                 position={position}
                 seek={seek}
               />
-            ) : track.description ? (
+            ) : status ? (
+              status
+            ) : description ? (
               notes
             ) : (
               <p>{t('podcastStage.noDescriptionText')}</p>
@@ -777,9 +788,7 @@ export function PodcastStage({
             {t('podcastStage.scrollRead', {
               timecodeJump:
                 canSeek &&
-                (transcript
-                  ? !!segments || timeline.size > 0
-                  : track.description?.match(/\d+:\d{2}/))
+                (transcript ? !!segments || timeline.size > 0 : description?.match(/\d+:\d{2}/))
                   ? t('podcastStage.timecodeJump')
                   : '',
             })}

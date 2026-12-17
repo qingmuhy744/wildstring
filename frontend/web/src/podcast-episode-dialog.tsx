@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from './dialog-close';
 import { openModalDialog } from './modal-dialog';
 import { Icon } from './icons';
-import { renderPodcastDescription } from './podcast-description';
+import { renderPodcastDescription, useEpisodeDescription } from './podcast-description';
 import type { EpisodeFavorites } from './podcast-favorites';
 import type { PodcastEpisode, PodcastSummary } from './podcasts';
 import './podcast-episode-dialog.css';
@@ -35,6 +35,10 @@ export function PodcastEpisodeDialog({
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const [transcript, setTranscript] = useState(initialTranscript);
+  const { description, status } = useEpisodeDescription(
+    transcript ? null : episode.id,
+    episode.description_truncated ? undefined : (episode.description ?? ''),
+  );
   const session = useEpisodeTranscript(transcript ? episode.id : null);
   useEffect(() => openModalDialog(dialog.current), []);
   const extension = new URL(episode.audio_url).pathname.match(
@@ -102,7 +106,8 @@ export function PodcastEpisodeDialog({
             segments={session.remote?.transcript?.segments ?? null}
           />
         ) : (
-          renderPodcastDescription(episode.description) || (
+          status ||
+          renderPodcastDescription(description ?? '') || (
             <p>{t('podcastEpisodeDialog.noDescription')}</p>
           )
         )}

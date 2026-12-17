@@ -1124,7 +1124,11 @@ test('切回标签页刷新节目并限制 30 秒内重复请求', async ({ page
   await episodes(page);
   let requests = 0;
   page.on('request', (req) => {
-    if (req.method() === 'GET' && req.url().endsWith('/api/v1/podcasts/radio-test')) requests++;
+    if (
+      req.method() === 'GET' &&
+      new URL(req.url()).pathname === '/api/v1/podcasts/radio-test/episodes'
+    )
+      requests++;
   });
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.waitForTimeout(250);

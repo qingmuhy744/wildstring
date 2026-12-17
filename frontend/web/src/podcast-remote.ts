@@ -216,21 +216,30 @@ export function saveQueueDefaults(action: NewEpisodeAction, followed: PodcastSum
   });
 }
 
+export function readPodcastEpisode(id: string, signal?: AbortSignal) {
+  return api<PodcastEpisode & { podcast_title: string; author: string; cover_url: string }>(
+    `/podcasts/episodes/${encodeURIComponent(id)}`,
+    { signal },
+  );
+}
+
+export async function readPodcastTrack(id: string, signal?: AbortSignal) {
+  const episode = await readPodcastEpisode(id, signal);
+  return podcastEpisodeToTrack(episode, {
+    id: episode.podcast_id,
+    title: episode.podcast_title,
+    author: episode.author,
+    cover_url: episode.cover_url,
+  });
+}
+
 export async function resolveQueuedTracks(
   items: RemoteQueueItem[],
   signal?: AbortSignal,
 ): Promise<Track[]> {
   const tracks: Track[] = [];
   for (const item of items) {
-    const episode = await api<PodcastEpisode>(
-      `/podcasts/episodes/${encodeURIComponent(item.episode_id)}`,
-      { signal },
-    );
-    const detail = await api<{ podcast: PodcastSummary }>(
-      `/podcasts/${encodeURIComponent(episode.podcast_id)}`,
-      { signal },
-    );
-    const track = podcastEpisodeToTrack(episode, detail.podcast);
+    const track = await readPodcastTrack(item.episode_id, signal);
     track.podcast_queue_origin = item.origin;
     tracks.push(track);
   }

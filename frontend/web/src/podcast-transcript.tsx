@@ -183,18 +183,26 @@ export function PodcastTranscript({
       next = segments[cursor]?.start ?? Infinity;
       for (const i of current) next = Math.min(next, segments[i].end);
       if (!following || !current.size) return;
-      const firstLine = root.children[Math.min(...current)];
-      const first = firstLine.getBoundingClientRect();
+      const first = root.children[Math.min(...current)].getBoundingClientRect();
       const last = root.children[Math.max(...current)].getBoundingClientRect();
       const area = reader.getBoundingClientRect();
       const top = area.top + toolbar.offsetHeight;
-      if (first.top < top || last.bottom > area.bottom) {
-        const previousLine = firstLine.previousElementSibling?.getBoundingClientRect();
-        const showPrevious = previousLine && last.bottom - previousLine.top <= area.bottom - top;
-        reader.scrollTop += (showPrevious ? previousLine.top : first.top) - top;
-      }
+      // Center overlapping speakers together. Keep the start of a tall paragraph readable.
+      const available = area.bottom - top;
+      const delta = first.top - top - Math.max(0, (available - (last.bottom - first.top)) / 2);
+      reader.scrollTo({
+        top: reader.scrollTop + delta,
+        behavior:
+          Math.abs(delta) > available || matchMedia('(prefers-reduced-motion: reduce)').matches
+            ? 'instant'
+            : 'smooth',
+      });
     };
-    const stop = () => setFollowing(false);
+    const stop = () => {
+      if (!following) return;
+      reader.scrollTo({ top: reader.scrollTop, behavior: 'instant' });
+      setFollowing(false);
+    };
     const key = (event: KeyboardEvent) => {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) stop();
     };
@@ -209,6 +217,7 @@ export function PodcastTranscript({
     const unsubscribe = position.subscribe(update);
     return () => {
       unsubscribe();
+      for (const i of current) root.children[i]?.removeAttribute('aria-current');
       reader.removeEventListener('pointerdown', scrollbar);
       reader.removeEventListener('wheel', stop);
       reader.removeEventListener('touchmove', stop);
