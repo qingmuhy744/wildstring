@@ -4,10 +4,10 @@
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.1-alpha.6 使用服务端 SQLite schema 83、Android Room v3（[发布说明](../releases/v0.9.1-alpha.6.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。电子书支持跨段选取、批注和本机排版偏好。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
+- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.1-alpha.7 使用服务端 SQLite schema 83、Android Room v3（[发布说明](../releases/v0.9.1-alpha.7.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。电子书支持跨段选取、批注和本机排版偏好。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
-- Web 节目页支持跨页多选和批量生成逐字稿。可在站内核对说话人、校准歌词并确认逐行修订。实例所有者可查看转写节点的负载与生效策略。SQLite schema 82 引入共享队列，83 保存最新节点采样。请按[节点协议](../../contracts/compute.md)同步更新 Worker 和服务端。
+- Web 节目页支持跨页多选和批量生成逐字稿。可在站内核对说话人、校准歌词并确认逐行修订。实例所有者可查看转写节点的负载与生效策略。SQLite schema 82 引入共享队列，83 保存最新节点采样。配套 [Worker v0.1.0](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.0) 使用[节点协议 V1](../../contracts/compute.md)。
 - Web 播客按范围分页，支持预生成逐字稿、平滑跟读和拖动预览。schema 81 记录逐字稿版本与审校状态，外部 MCP 提议的修订经站内人工确认后生效，详见[草案契约](../../contracts/agent-platform.md)。Web 与 Android 可选用 [Apple Music 地区榜单和 ListenBrainz 相似艺人](../../contracts/recommendations.md)。
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
 - 播客暂停恢复在 Web、Android、macOS、iOS 统一：主动恢复有界读取最新书签，自动音频恢复保留本机位置，失权或结束未确认时不自动改待播／开后继。规则与实际验收见[单集进度契约](../../contracts/podcast-progress.md)及[0.8.20 说明](../releases/v0.8.20.md)。
@@ -31,7 +31,7 @@
 
 ## 电台书架与存储扩展
 
-[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.34](../releases/v0.9.1-alpha.6.md) 发布说明。
+[自托管书架](../../contracts/bookshelf.md)已接入服务端、Web 与 Android，覆盖独立电子书、有声书及双载体配对。书库管理和访问使用独立来源与授权。硬链接、模式迁移与[便携侧车](../../contracts/wildstring-sidecar.md)同步覆盖音乐库与书库，交付与验证记录见 [0.9.0-alpha.1](../releases/v0.9.0-alpha.1.md) 至 [0.9.0-alpha.34](../releases/v0.9.0-alpha.34.md) 发布说明。
 
 ## 首版范围与验收
 
