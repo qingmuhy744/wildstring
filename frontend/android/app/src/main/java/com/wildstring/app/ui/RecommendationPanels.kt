@@ -49,6 +49,8 @@ import java.time.format.DateTimeFormatter
 
 internal val recommendationSourceLabels = linkedMapOf("personal" to R.string.recommendation_source_personal, "community" to R.string.recommendation_source_community,
     "discovery" to R.string.recommendation_source_discovery, "revisit" to R.string.recommendation_source_revisit,
+    "apple_music_charts" to R.string.recommendation_source_apple_music,
+    "listenbrainz_artists" to R.string.recommendation_source_listenbrainz,
     "lastfm_similar" to R.string.recommendation_source_lastfm_similar, "lastfm_charts" to R.string.recommendation_source_lastfm_charts, "lastfm_tags" to R.string.recommendation_source_lastfm_tags)
 internal fun localizeDiscoveryTitle(title: String): String = when (title) {
     "曲库里的发现" -> AppLanguage.string(R.string.rec_panel_discover_title_library)
@@ -64,6 +66,8 @@ internal fun localizeRecommendationReason(reason: String): String = when (reason
     "探索曲库中尚未听过的歌曲", "探索本曲库中你尚未听过的歌曲" -> AppLanguage.string(R.string.rec_panel_reason_unplayed)
     "来自曲库用户近30天的实际收听热度" -> AppLanguage.string(R.string.rec_panel_reason_community_30d)
     "你已超过30天没有重听这首歌" -> AppLanguage.string(R.string.rec_panel_reason_revisit_30d)
+    "这首歌登上了 Apple Music 地区榜单" -> AppLanguage.string(R.string.rec_panel_reason_apple_music)
+    "ListenBrainz 找到了与你常听或收藏的艺人相似的艺人" -> AppLanguage.string(R.string.rec_panel_reason_listenbrainz)
     "Last.fm 公共来源中找到与本库标题、艺人一致的歌曲" -> AppLanguage.string(R.string.rec_panel_reason_lastfm_public)
     "根据你听过或收藏歌曲的 Last.fm 相似关系，在本地曲库找到" -> AppLanguage.string(R.string.rec_panel_reason_lastfm_similar)
     "从本地曲库中选取" -> AppLanguage.string(R.string.rec_panel_reason_local_pick)
@@ -71,6 +75,11 @@ internal fun localizeRecommendationReason(reason: String): String = when (reason
 }
 @Composable internal fun recommendationSource(id: String): String = recommendationSourceLabels[id]?.let { stringResource(it) } ?: if (id == "ai") "AI" else id
 internal fun recommendationIssue(code: String): String = when {
+    code == "provider_disabled" -> AppLanguage.string(R.string.rec_provider_disabled)
+    code == "musicbrainz_disabled" -> AppLanguage.string(R.string.rec_musicbrainz_disabled)
+    code == "musicbrainz_no_match" -> AppLanguage.string(R.string.rec_artist_unknown)
+    code == "listenbrainz_empty_seed" -> AppLanguage.string(R.string.rec_no_artist)
+    code == "source_call_budget_exhausted" -> AppLanguage.string(R.string.rec_source_budget)
     code.contains("budget") -> AppLanguage.string(R.string.rec_panel_issue_budget)
     code.contains("connection") || code.contains("not_found") -> AppLanguage.string(R.string.rec_panel_issue_connection)
     code.contains("unavailable") || code.contains("failed") || code.contains("timeout") -> AppLanguage.string(R.string.rec_panel_issue_unavailable)
@@ -81,7 +90,7 @@ internal fun recommendationIssue(code: String): String = when {
 
 @Composable private fun RecommendationEvidence(statuses: List<RecommendationSourceStatus>, warnings: List<RecommendationWarning>, degraded: Boolean, engine: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(if (engine == "ai") stringResource(R.string.rec_panel_evidence_engine_ai) else stringResource(R.string.rec_panel_evidence_engine_local), style = MaterialTheme.typography.labelMedium)
+        Text(if (engine.startsWith("ai")) stringResource(R.string.rec_panel_evidence_engine_ai) else stringResource(R.string.rec_panel_evidence_engine_local), style = MaterialTheme.typography.labelMedium)
         statuses.filter { it.status != "disabled" }.forEach { source ->
             val status = when (source.status) { "ok" -> stringResource(R.string.rec_panel_evidence_status_matched, source.matched); "empty" -> stringResource(R.string.rec_panel_evidence_status_empty); else -> stringResource(R.string.rec_panel_evidence_status_unavailable) }
             Text("${recommendationSource(source.id)} · $status${if (source.cached) stringResource(R.string.rec_panel_evidence_cached_suffix) else ""}", style = MaterialTheme.typography.bodySmall)
@@ -321,6 +330,9 @@ internal fun recommendationIssue(code: String): String = when {
             }
             Text(stringResource(R.string.rec_panel_sources_title), style = MaterialTheme.typography.titleSmall)
             recommendationSourceLabels.forEach { (id, name) ->
+                if (id == "apple_music_charts") {
+                    Text(stringResource(R.string.rec_online_hint), style = MaterialTheme.typography.bodySmall)
+                }
                 val checked = id in value.sources
                 val toggle = { next: Boolean -> value = value.copy(sources = if (next) (value.sources + id).distinct() else value.sources - id) }
                 Row(Modifier.fillMaxWidth().clickable { toggle(!checked) }, verticalAlignment = Alignment.CenterVertically) {

@@ -32,12 +32,16 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private fun externalSourceLabels(): Map<String, String> = linkedMapOf(
+    "apple_music_charts" to AppLanguage.string(R.string.recommendation_source_apple_music),
     "lastfm_similar" to AppLanguage.string(R.string.ext_music_src_lastfm_similar),
     "lastfm_charts" to AppLanguage.string(R.string.ext_music_src_lastfm_charts),
     "lastfm_tags" to AppLanguage.string(R.string.ext_music_src_lastfm_tags),
     "lastfm_artists" to AppLanguage.string(R.string.ext_music_src_lastfm_artists)
 )
 private fun localizeExternalSummary(summary: String): String = when (summary) {
+    "Apple Music 中国大陆榜" -> AppLanguage.string(R.string.rec_apple_cn)
+    "Apple Music 香港榜" -> AppLanguage.string(R.string.rec_apple_hk)
+    "Apple Music 台湾榜" -> AppLanguage.string(R.string.rec_apple_tw)
     "Last.fm 歌曲相似关系" -> AppLanguage.string(R.string.ext_music_src_lastfm_similar)
     "Last.fm 公共热门榜" -> AppLanguage.string(R.string.ext_music_src_lastfm_charts)
     "Last.fm 标签热门歌曲" -> AppLanguage.string(R.string.ext_music_src_lastfm_tags)
@@ -51,7 +55,7 @@ private fun localizeExternalReason(reason: String): String {
 }
 private fun musicDate(value: String?): String? = value?.let { runCatching { DateTimeFormatter.ofPattern(AppLanguage.string(R.string.ext_music_date_format), java.util.Locale.getDefault()).withZone(ZoneId.systemDefault()).format(Instant.parse(it)) }.getOrNull() }
 internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
-    runCatching { val uri = java.net.URI(it); uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null }.getOrDefault(false)
+    runCatching { val uri = java.net.URI(it); uri.scheme == "https" && uri.host in setOf("music.apple.com", "last.fm", "www.last.fm") && uri.userInfo == null }.getOrDefault(false)
 }
 
 @Composable internal fun ExternalMusicPanel(vm: MusicViewModel, back: (() -> Unit)? = null) {
@@ -179,10 +183,15 @@ internal fun musicSourceUrl(value: String?): String? = value?.takeIf {
             Text(stringResource(R.string.ext_music_refresh_interval_title), style = MaterialTheme.typography.titleSmall)
             Text(stringResource(R.string.ext_music_refresh_interval_hint), style = MaterialTheme.typography.bodySmall)
             SimpleRecommendationChoice(listOf("0" to stringResource(R.string.ext_music_interval_manual), "1" to stringResource(R.string.ext_music_interval_daily), "3" to stringResource(R.string.ext_music_interval_3d), "7" to stringResource(R.string.ext_music_interval_7d), "14" to stringResource(R.string.ext_music_interval_14d), "30" to stringResource(R.string.ext_music_interval_30d)), value.externalRefreshDays.toString()) { value = value.copy(externalRefreshDays = it.toInt()) }
-            externalSourceLabels().forEach { (id, name) -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(id in value.externalSources, { checked -> value = value.copy(externalSources = if (checked) (value.externalSources + id).distinct() else value.externalSources - id) })
-                Text(name)
-            } }
+            Text(stringResource(R.string.rec_apple_hint), style = MaterialTheme.typography.bodySmall)
+            externalSourceLabels().forEach { (id, name) ->
+                val checked = id in value.externalSources
+                val toggle = { next: Boolean -> value = value.copy(externalSources = if (next) (value.externalSources + id).distinct() else value.externalSources - id) }
+                Row(Modifier.fillMaxWidth().clickable { toggle(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked, toggle, Modifier.testTag("external-source-$id"))
+                    Text(name, Modifier.weight(1f))
+                }
+            }
             if ("lastfm_tags" in value.externalSources) OutlinedTextField(tags, { tags = it.take(200) }, label = { Text(stringResource(R.string.ext_music_public_tags_label)) }, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(value.externalUseAi, { value = value.copy(externalUseAi = it) }); Text(stringResource(R.string.ext_music_ai_curate_label)) }
             if (value.externalUseAi) {

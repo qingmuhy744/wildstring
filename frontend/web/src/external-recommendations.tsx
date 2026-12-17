@@ -13,6 +13,9 @@ import {
   type SourceStatus,
 } from './recommendation-types';
 const externalSummaryKeys: Record<string, string> = {
+  'Apple Music 中国大陆榜': 'external.appleCn',
+  'Apple Music 香港榜': 'external.appleHk',
+  'Apple Music 台湾榜': 'external.appleTw',
   'Last.fm 歌曲相似关系': 'external.sourceLabelSimilar',
   'Last.fm 公共热门榜': 'external.sourceLabelCharts',
   'Last.fm 标签热门歌曲': 'external.sourceLabelTags',
@@ -33,7 +36,7 @@ interface ExternalSuggestion {
   name: string;
   artists: string[];
   album: string | null;
-  source_url: string;
+  source_url: string | null;
   reason: string;
   evidence: { source: string; summary: string; url?: string }[];
   local_track: Track | null;
@@ -54,14 +57,17 @@ interface ExternalBatch {
   source_status: SourceStatus[];
   connection_id: string;
 }
-function sourceLink(raw: string) {
+function sourceLink(raw: string | null) {
+  if (!raw) return null;
   try {
     const url = new URL(raw);
     return url.protocol === 'https:' &&
       !url.username &&
       !url.password &&
-      (url.hostname === 'last.fm' || url.hostname.endsWith('.last.fm'))
-      ? url.toString()
+      (url.hostname === 'music.apple.com' ||
+        url.hostname === 'last.fm' ||
+        url.hostname.endsWith('.last.fm'))
+      ? url
       : null;
   } catch {
     return null;
@@ -360,11 +366,13 @@ export function ExternalRecommendations({
                     {link && (
                       <a
                         className="external-source-link"
-                        href={link}
+                        href={link.href}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        {t('external.lastfm')}
+                        {link.hostname === 'music.apple.com'
+                          ? t('external.appleMusic')
+                          : t('external.lastfm')}
                       </a>
                     )}
                     <button

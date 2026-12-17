@@ -59,6 +59,8 @@ const reasonKeys: Record<string, string> = {
   来自曲库用户近30天的实际收听热度: 'discover.reasons.community',
   探索本曲库中你尚未听过的歌曲: 'discover.reasons.discovery',
   你已超过30天没有重听这首歌: 'discover.reasons.revisit30',
+  '这首歌登上了 Apple Music 地区榜单': 'discover.reasons.appleMusic',
+  'ListenBrainz 找到了与你常听或收藏的艺人相似的艺人': 'discover.reasons.listenbrainz',
   'Last.fm 公共来源中找到与本库标题、艺人一致的歌曲': 'discover.reasons.lastfm',
   '根据你听过或收藏歌曲的 Last.fm 相似关系，在本地曲库找到': 'discover.reasons.lastfmSimilar',
   从本地曲库中选取: 'discover.reasons.localPick',

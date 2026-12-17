@@ -139,6 +139,15 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   await panel.getByText('推荐偏好', { exact: true }).click();
   await expect(panel.getByLabel('找歌与推荐模型连接', { exact: true })).toHaveValue('shared');
   await panel.getByLabel('我常听', { exact: true }).uncheck();
+  const online = panel.getByRole('group', { name: '本库推荐的可选联网来源' });
+  const apple = online.getByLabel('Apple Music 地区榜单');
+  const similar = online.getByLabel('ListenBrainz 相似艺人');
+  await expect(apple).not.toBeChecked();
+  await expect(similar).not.toBeChecked();
+  await apple.check();
+  await similar.check();
+  await online.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'recommendation-providers');
   await panel.getByLabel('Last.fm 公共标签', { exact: true }).check();
   await panel
     .getByLabel('Last.fm 推荐标签', { exact: true })
@@ -148,6 +157,12 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
   );
   await panel.getByLabel('每日首数', { exact: true }).fill('12');
   await panel.getByLabel('启用库外收歌建议', { exact: true }).check();
+  const outside = panel.getByRole('group', { name: '库外推荐，留给自己慢慢收' });
+  await expect(outside.getByLabel('Apple Music 地区榜单')).not.toBeChecked();
+  await expect(outside.getByLabel('ListenBrainz 相似艺人')).toHaveCount(0);
+  await outside.getByLabel('Apple Music 地区榜单').check();
+  await outside.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'recommendation-external-sources');
   await panel.getByLabel('收歌建议更新频率', { exact: true }).selectOption('14');
   await panel.getByRole('button', { name: '保存推荐偏好', exact: true }).click();
   await expect(panel.getByRole('status').first()).toContainText('偏好已保存');
@@ -163,6 +178,10 @@ test('统一连接和来源：保存不执行模型，显式请求共用连接�
     external_use_ai: false,
   });
   expect(getPreferences().sources).not.toContain('personal');
+  expect(getPreferences().sources).toEqual(
+    expect.arrayContaining(['apple_music_charts', 'listenbrainz_artists']),
+  );
+  expect(getPreferences().external_sources).toContain('apple_music_charts');
   const refresh = panel.getByRole('button', { name: '换一批', exact: true });
   await refresh.click();
   await expect.poll(() => calls.daily.length).toBe(1);
@@ -513,7 +532,16 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
     batch = {
       ...batch,
       id: 'external-2',
-      items: [{ ...outside, external_id: 'lastfm:another', name: '下一盒磁带的声音' }],
+      items: [
+        {
+          ...outside,
+          external_id: 'apple_music:another',
+          name: '下一盒磁带的声音',
+          source_url: 'https://music.apple.com/tw/album/synthetic/1?i=2',
+          reason: 'Apple Music 台湾榜；尚未与本库精确匹配',
+          evidence: [{ source: 'apple_music_charts', summary: 'Apple Music 台湾榜' }],
+        },
+      ],
     };
     return route.fulfill({ json: { ...batch, wanted_items: wanted } });
   });
@@ -586,6 +614,20 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
   const other = panel
     .locator('.external-suggestion')
     .filter({ has: page.getByRole('heading', { name: '下一盒磁带的声音', exact: true }) });
+  await expect(other.getByRole('link', { name: '在 Apple Music 查看 ↗' })).toHaveAttribute(
+    'href',
+    'https://music.apple.com/tw/album/synthetic/1?i=2',
+  );
+  await expect(other.getByRole('link', { name: /Last.fm/ })).toHaveCount(0);
+  if (process.env.WILDSTRING_EXPERIENCE_SHOTS) {
+    const initial = page.viewportSize()!;
+    for (const width of [1360, 900]) {
+      await page.setViewportSize({ width, height: width === 900 ? 720 : 900 });
+      await other.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await captureExperience(page, 'recommendation-apple-card', [width]);
+    }
+    await page.setViewportSize(initial);
+  }
   await other.getByRole('button', { name: '不再推荐', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('trace-external-feedback');
   await expect(other).toBeVisible();
@@ -1011,4 +1053,49 @@ test('找歌仅在 Last.fm 返回 33 时说明应用密钥的 Pro 限制', async
   await generate.click();
   await expect(provenance).toContainText('本次来源查询未完成');
   await expect(provenance).not.toContainText('Pro');
+});
+
+test('相似艺人未获授权或未找到唯一艺人时说明下一步，保留本库试听', async ({ page }) => {
+  const { daily } = await fixture(page);
+  const warnings = [
+    { source: 'apple_music_charts', code: 'provider_disabled' },
+    { source: 'listenbrainz_artists', code: 'musicbrainz_disabled' },
+    { source: 'listenbrainz_artists', code: 'musicbrainz_no_match' },
+    { source: 'listenbrainz_artists', code: 'listenbrainz_empty_seed' },
+    { source: 'apple_music_charts', code: 'source_call_budget_exhausted' },
+  ];
+  await page.route('**/api/v1/ai/discover', (route) =>
+    route.fulfill({
+      json: {
+        ...daily,
+        title: '本地结果',
+        mode: 'local',
+        degraded: true,
+        source_status: [
+          ...daily.source_status,
+          { id: 'apple_music_charts', status: 'unavailable', matched: 0 },
+          { id: 'listenbrainz_artists', status: 'unavailable', matched: 0 },
+        ],
+        warnings,
+      },
+    }),
+  );
+  const panel = page.locator('.ai-discover');
+  await panel.locator('summary').click();
+  await panel.locator('textarea').fill('找歌');
+  await panel.getByRole('button', { name: '生成候选', exact: true }).click();
+  const provenance = panel.locator('.recommendation-provenance');
+  await provenance.locator('summary').click();
+  for (const reason of [
+    '启用联网资料',
+    '启用 MusicBrainz',
+    '未能确认唯一艺人',
+    '先收听或收藏',
+    '联网次数或时间已用完',
+  ])
+    await expect(provenance).toContainText(reason);
+  await expect(provenance).not.toContainText('Pro');
+  await expect(panel.getByRole('button', { name: '试听候选' })).toBeEnabled();
+  await provenance.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await captureExperience(page, 'recommendation-source-failures');
 });

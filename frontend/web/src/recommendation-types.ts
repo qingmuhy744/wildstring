@@ -59,6 +59,12 @@ export const recommendationSources: Record<string, string> = {
   get revisit() {
     return i18n.t('recommendationTypes.sources.revisit');
   },
+  get apple_music_charts() {
+    return i18n.t('recommendationTypes.sources.apple_music_charts');
+  },
+  get listenbrainz_artists() {
+    return i18n.t('recommendationTypes.sources.listenbrainz_artists');
+  },
   get lastfm_similar() {
     return i18n.t('recommendationTypes.sources.lastfm_similar');
   },

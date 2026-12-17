@@ -581,7 +581,11 @@ def test_schema51_moves_legacy_preferences_and_conversations_to_local(
 def test_official_tag_json_root_cache_call_cap_and_ambiguous_local_versions(
     settings, authenticated_client, monkeypatch
 ):
-    from wildstring.recommendation_sources import LastfmSources, SourceUnavailable, local_matches
+    from wildstring.recommendation_sources import (
+        RecommendationSources,
+        SourceUnavailable,
+        local_matches,
+    )
 
     seed(settings, 2)
     calls = []
@@ -593,7 +597,7 @@ def test_official_tag_json_root_cache_call_cap_and_ambiguous_local_versions(
     source_provider(monkeypatch, respond)
     with authenticated_client(settings) as client:
         platform = client.app.state.agent_platform
-        adapter = LastfmSources(client.app.state.providers)
+        adapter = RecommendationSources(client.app.state.providers)
         adapter.max_calls = 1
         result, hit = adapter.collect("lastfm_tags", tags=["rock"])
         assert len(result) == 1 and not hit and calls[0]["method"] == "tag.getTopTracks"
@@ -629,7 +633,7 @@ def test_source_negative_cache_configuration_change_and_deadline_are_bounded(
     settings, authenticated_client, monkeypatch
 ):
     from wildstring.providers import ProviderError
-    from wildstring.recommendation_sources import LastfmSources, SourceUnavailable
+    from wildstring.recommendation_sources import RecommendationSources, SourceUnavailable
 
     seed(settings, 1)
     config = {"version": 1, "enabled": True, "lastfm": True, "lastfm_configured": True}
@@ -647,12 +651,12 @@ def test_source_negative_cache_configuration_change_and_deadline_are_bounded(
         provider = client.app.state.providers
         for _ in range(2):
             with pytest.raises(SourceUnavailable):
-                LastfmSources(provider).collect("lastfm_charts")
+                RecommendationSources(provider).collect("lastfm_charts")
         assert len(calls) == 1
         config["version"] = 2
-        assert LastfmSources(provider).collect("lastfm_charts")[0]
+        assert RecommendationSources(provider).collect("lastfm_charts")[0]
         assert len(calls) == 2  # Proxy/credential correction invalidated old failure.
-        expired = LastfmSources(provider)
+        expired = RecommendationSources(provider)
         expired.deadline = time.monotonic() - 1
         with pytest.raises(SourceUnavailable) as failure:
             expired.collect("lastfm_tags", tags=["uncached"])
@@ -663,7 +667,7 @@ def test_source_negative_cache_configuration_change_and_deadline_are_bounded(
 def test_partial_artist_source_keeps_real_candidates_when_batch_budget_ends(
     settings, authenticated_client, monkeypatch
 ):
-    from wildstring.recommendation_sources import LastfmSources
+    from wildstring.recommendation_sources import RecommendationSources
 
     seed(settings, 1)
 
@@ -674,7 +678,7 @@ def test_partial_artist_source_keeps_real_candidates_when_batch_budget_ends(
 
     source_provider(monkeypatch, respond)
     with authenticated_client(settings) as client:
-        adapter = LastfmSources(client.app.state.providers)
+        adapter = RecommendationSources(client.app.state.providers)
         adapter.max_calls = 2
         candidates, cached = adapter.collect("lastfm_artists", seeds=tracks(client))
         assert len(candidates) == 1 and not cached and adapter.calls == 2
