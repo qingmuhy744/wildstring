@@ -212,7 +212,8 @@ test('书库从空列表进入创建、详情和编辑，失败可重读并保�
   expect(memberResponse.status()).toBe(201);
   const memberId = (await memberResponse.json()).id;
   await page.reload();
-  await manageTab(page, '书库与存储');
+  // Reload restores this tab. Wait for its lazy module instead of toggling management again.
+  await expect(panel).toBeVisible();
   const card = panel.getByRole('button', { name, exact: true });
   const trigger = panel.getByRole('button', { name: `${name}的更多操作`, exact: true });
   await expect(card).toBeVisible();
