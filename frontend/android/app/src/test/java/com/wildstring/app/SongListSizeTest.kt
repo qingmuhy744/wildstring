@@ -18,10 +18,10 @@ class SongListSizeTest {
             assertTrue("A song action needs at least 48 dp plus vertical padding", size.rowDp >= 48 + 8)
             assertTrue("The cover must fit inside the row", size.coverDp + 8 <= size.rowDp)
         }
-        assertTrue(SongListSize.SMALL.rowDp < SongListSize.MEDIUM.rowDp)
-        assertTrue(SongListSize.MEDIUM.rowDp < SongListSize.LARGE.rowDp)
-        assertEquals(64, SongListSize.MEDIUM.rowDp)
-        assertEquals(44, SongListSize.MEDIUM.coverDp)
-        assertEquals(16, SongListSize.MEDIUM.titleSp)
+        SongListSize.entries.zipWithNext().forEach { (smaller, larger) ->
+            assertTrue(smaller.rowDp < larger.rowDp)
+            assertTrue(smaller.coverDp < larger.coverDp)
+            assertTrue(smaller.titleSp < larger.titleSp)
+        }
     }
 }

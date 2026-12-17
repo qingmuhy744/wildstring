@@ -45,6 +45,7 @@ class AgentInboxTest {
     @Test fun fullPagesCatchConcurrentInsertExpiredCursorReadUpdatesAndAccountIsolation() = runBlocking {
         Store().use { store -> MockWebServer().use { server -> MockWebServer().use { second ->
             var clock = 0L; var inserted = false; var expire = false; val cursors = ConcurrentLinkedQueue<String>()
+            val readAllRequests = ConcurrentLinkedQueue<JsonObject>()
             val notices = linkedMapOf<String, JsonObject>(); val changes = mutableListOf<Pair<Long, JsonObject>>()
             fun put(id: String, read: Boolean = false) {
                 clock++; val current = notices[id]
@@ -57,7 +58,9 @@ class AgentInboxTest {
             server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse = synchronized(notices) {
                 val url = request.requestUrl!!; fun json(body: JsonObject) = MockResponse().setHeader("Content-Type", "application/json").setBody(body.toString())
                 if (url.encodedPath.endsWith("/read-all")) {
-                    val snapshot = JsonParser.parseString(request.body.readUtf8()).asJsonObject.number("high_watermark")
+                    val body = JsonParser.parseString(request.body.readUtf8()).asJsonObject
+                    readAllRequests.add(body)
+                    val snapshot = body.number("high_watermark")
                     put("272") // Arrives AFTER the snapshot; must remain unread.
                     val snapshotIds = changes.filter { it.first <= snapshot }.map { it.second.text("id") }.toSet()
                     snapshotIds.forEach { put(it, true) }
@@ -91,7 +94,12 @@ class AgentInboxTest {
             assertEquals(270, store.agent.inbox.value.unread); assertEquals(271, store.agent.inbox.value.items.size)
             assertTrue(store.agent.inbox.value.items.first { it.text("id") == "270" }.text("read_at").isNotBlank())
             expire = true; store.agent.refreshInbox(); assertNull(store.agent.inbox.value.error); assertEquals(271, store.agent.inbox.value.items.size)
-            store.agent.readSnapshot(); assertEquals(1, store.agent.inbox.value.unread)
+            val watermark = store.agent.inbox.value.highWatermark
+            store.agent.readSnapshot()
+            val request = readAllRequests.single()
+            assertEquals(setOf("high_watermark"), request.keySet())
+            assertEquals(watermark, request.number("high_watermark"))
+            assertEquals(1, store.agent.inbox.value.unread)
             assertTrue(store.agent.inbox.value.items.single { it.text("id") == "272" }.text("read_at").isBlank())
             val aliceOwner = store.agent.inbox.value.owner
             store.select(second, "bob"); assertTrue(store.agent.inbox.value.items.isEmpty()); store.agent.refreshInbox()
