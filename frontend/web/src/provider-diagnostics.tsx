@@ -63,6 +63,7 @@ const reasons: Record<string, string> = {
   lastfm_error_15: 'providerDiagnostics.reasonLastfmError15',
   lastfm_error_26: 'providerDiagnostics.reasonLastfmError26',
   lastfm_error_29: 'providerDiagnostics.reasonLastfmError29',
+  lastfm_error_33: 'providerDiagnostics.reasonLastfmError33',
 };
 export function providerReason(code: unknown, httpStatus?: number): string {
   if (code === 'provider_http_error') {

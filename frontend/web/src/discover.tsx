@@ -334,6 +334,37 @@ function useDiscoveryDraft() {
   return { prompt, discovery, editing, name, saving, pendingLists, busy, pending };
 }
 
+// Restore a draft once per editor mount. During composition the browser owns text and selection.
+function DiscoveryPrompt({
+  draft,
+  editingPrompt,
+  disabled,
+  onChange,
+}: {
+  draft: string;
+  editingPrompt: boolean;
+  disabled: boolean;
+  onChange: (text: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [initialText] = useState(draft);
+  return (
+    <label>
+      {t('discover.ai.formLabel')}
+      <textarea
+        aria-label={t('discover.ai.formLabel')}
+        autoFocus={editingPrompt}
+        placeholder={t('discover.ai.placeholder')}
+        defaultValue={initialText}
+        disabled={disabled}
+        maxLength={2000}
+        required
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
+  );
+}
+
 function DiscoveryPage({
   draft,
   player,
@@ -393,6 +424,8 @@ function DiscoveryPage({
     busy: [busy, setBusy],
     pending,
   } = draft;
+  // Only restore expansion on entry. Typing or clearing the prompt must never toggle its ancestor.
+  const [initiallyOpen] = useState(Boolean(prompt || discovery));
   const hasPicks = !!discovery?.items.length;
   const showPrompt = !hasPicks || editingPrompt;
   const [message, setMessage] = useState(''),
@@ -659,7 +692,7 @@ function DiscoveryPage({
       {((busy && busy !== 'discover.ai.busy' && busy !== 'discover.ai.saving') || message) && (
         <p role="status">{busy ? t(busy) : message}</p>
       )}
-      <details className="ai-discover" open={!!(prompt || discovery)}>
+      <details className="ai-discover" open={initiallyOpen}>
         <summary>
           <Icon name="assistant" />
           <span className="discovery-prompt-title" title={discovery?.query}>
@@ -669,19 +702,13 @@ function DiscoveryPage({
         </summary>
         {showPrompt && (
           <form onSubmit={discover}>
-            <label>
-              {t('discover.ai.formLabel')}
-              <textarea
-                aria-label={t('discover.ai.formLabel')}
-                autoFocus={editingPrompt}
-                placeholder={t('discover.ai.placeholder')}
-                value={prompt}
-                disabled={busy === 'discover.ai.busy'}
-                maxLength={2000}
-                required
-                onChange={(e) => setPrompt(e.target.value)}
-              />
-            </label>
+            <DiscoveryPrompt
+              key={editingPrompt ? 'edit' : 'new'}
+              draft={prompt}
+              editingPrompt={editingPrompt}
+              disabled={busy === 'discover.ai.busy'}
+              onChange={setPrompt}
+            />
             {draftPreferences && (
               <ModelConnectionChoice
                 items={connections.items}
