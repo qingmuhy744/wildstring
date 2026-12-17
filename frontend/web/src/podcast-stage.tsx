@@ -7,6 +7,7 @@ import { time } from './api';
 import { Cover } from './cover';
 import { FavoriteButton, type Favorites } from './favorites';
 import { usePlaybackPosition } from './playback-state';
+import { useSeekPreview } from './seek-preview';
 import { PlaybackGlyph } from './playback-glyph';
 import i18n from './i18n';
 import { readAudioPeak } from './playback-gain';
@@ -48,7 +49,11 @@ function Radio({
   const volume = cast
     ? (cast.activeState?.volume ?? (cast.activeDevice?.capabilities.can_set_volume ? 25 : 0)) / 100
     : player.volume;
-  const position = usePlaybackPosition(cast?.position ?? player.position, active);
+  const { position, input } = useSeekPreview(
+    usePlaybackPosition(cast?.position ?? player.position, active),
+    `${cast?.activeTargetId}:${track.id}`,
+    (seconds) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds)),
+  );
   const progress = duration > 0 ? position / duration : 0;
   const restrictedSeek = !!cast && !cast.activeDevice?.capabilities.can_seek;
   const restrictedVolume = !!cast && !cast.activeDevice?.capabilities.can_set_volume;
@@ -191,14 +196,10 @@ function Radio({
             max={duration || 1}
             step="1"
             disabled={!duration && !restrictedSeek}
+            {...input}
             {...restrictedRange(restrictedSeek && t('cast.noSeek'))}
             value={Math.min(position, duration || 0)}
             aria-valuetext={`${time(position)} / ${time(duration)}`}
-            onChange={(event) =>
-              cast
-                ? void cast.seekRemote(Number(event.target.value))
-                : player.seek(Number(event.target.value))
-            }
           />
         </div>
       </div>

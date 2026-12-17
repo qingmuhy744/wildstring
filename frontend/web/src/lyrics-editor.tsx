@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { usePlaybackPosition } from './playback-state';
+import { useSeekPreview } from './seek-preview';
 import { HelpLabel } from './desktop-help';
 import { useEffect, useRef, useState } from 'react';
 import { api, NetworkError, time, type Lyrics, type Track } from './api';
@@ -65,7 +66,11 @@ export function LyricsEditor({
   const workspace = useRef<HTMLDivElement>(null),
     selectedRow = useRef<HTMLLIElement>(null);
   const mine = player.current?.id === track.id;
-  const position = usePlaybackPosition(player.position, active && mine);
+  const { position, input } = useSeekPreview(
+    usePlaybackPosition(player.position, active && mine),
+    player.current?.id ?? '',
+    player.seek,
+  );
   const endpoint = `/manage/tracks/${encodeURIComponent(track.id)}/lyrics`;
   const allTimed = lines.length > 0 && lines.every((line) => line.time_ms !== null);
   const validTiming =
@@ -389,7 +394,7 @@ export function LyricsEditor({
                 step={0.01}
                 value={mine ? position : 0}
                 disabled={!mine || !player.duration}
-                onChange={(event) => player.seek(Number(event.target.value))}
+                {...input}
               />
             </div>
             {mine && player.error && (

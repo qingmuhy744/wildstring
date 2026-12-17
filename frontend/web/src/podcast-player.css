@@ -1287,6 +1287,7 @@
 }
 .newspaper-byline {
   display: flex;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 6px 20px;
   font-size: 12px;

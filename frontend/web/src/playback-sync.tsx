@@ -261,6 +261,7 @@ export function PlaybackSync({
       state.long_form ? pauseKey + ':' + state.long_form.kind : pauseKey;
     const busyHere = () =>
       latest.current.wantsPlayback ||
+      latest.current.pendingPlay() ||
       latest.current.audio.current?.paused === false ||
       book.current.playing ||
       book.current.pendingPlay() ||
@@ -396,7 +397,9 @@ export function PlaybackSync({
           }
           if (controller.signal.aborted || !armed || latest.current.castOutput.current) return;
           const current = latest.current;
+          // Reloading an AAC stream pauses the old element while the new position loads.
           if (
+            current.pendingPlay() ||
             !current.current ||
             !current.queue.length ||
             current.queue.some((track) => episodeId(track.id))

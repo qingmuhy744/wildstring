@@ -39,6 +39,7 @@ import type { CastController } from './cast';
 import { maybePlayRadioClick } from './radio-click';
 import { FavoriteButton, type Favorites } from './favorites';
 import { ListeningTracker } from './listening';
+import { useSeekPreview } from './seek-preview';
 import {
   PodcastProgressStore,
   episodeId,
@@ -1935,7 +1936,7 @@ export function usePlayer(userId: string) {
     return true;
   }
 
-  function seek(value: number) {
+  function seek(value: number, released = false) {
     heartRequest.current?.abort();
     if (!audio.current || !current || !duration) return;
     localAudioOwned.current = true;
@@ -1956,7 +1957,7 @@ export function usePlayer(userId: string) {
         current,
         target,
         loading.current ? desiredPlay.current : !audio.current.paused,
-        150,
+        released ? 0 : 150,
       );
     } else if (audio.current.readyState < 1 || pendingSeek.current !== null) {
       pendingSeek.current = target;
@@ -2107,6 +2108,7 @@ export function usePlayer(userId: string) {
     isDeviceDispatchAuthoritative,
     hasNewerSettledDispatch,
     hasActivePreparation,
+    pendingPlay: () => loading.current && desiredPlay.current,
     isDeviceDispatchCurrent: (epoch: number) => epoch === deviceDispatchEpoch.current,
     isPreparingCastResume: () => !!podcastRead.current,
     async prepareCastResume(track: Track, seconds: number, explicit: number | null) {
@@ -2923,8 +2925,12 @@ function BookPlayerBarContent({
     else castHint(control, t('cast.noSeek'));
   };
   const durationSeconds = (chapter?.duration_ms || 0) / 1000;
-  const positionMs = usePlaybackPosition(session.positionMs);
-  const positionSeconds = positionMs / 1000;
+  const { position: positionSeconds, input } = useSeekPreview(
+    usePlaybackPosition(session.positionMs) / 1000,
+    `${book.id}:${session.index}:${cast.activeTargetId}`,
+    (seconds) => session.seekToChapterMs(Math.round(seconds * 1000)),
+  );
+  const positionMs = Math.round(positionSeconds * 1000);
   const chaptersCount = session.chapters?.length ?? 0;
   return (
     <>
@@ -3046,10 +3052,8 @@ function BookPlayerBarContent({
               } as CSSProperties
             }
             disabled={!chapter}
+            {...input}
             {...restrictedRange(!session.canSeek && t('cast.noSeek'))}
-            onInput={(event) =>
-              session.seekToChapterMs(Math.round(Number(event.currentTarget.value) * 1000))
-            }
           />
           <time>{time(durationSeconds)}</time>
           <span className="book-bar-remaining">
@@ -3526,7 +3530,11 @@ function Timeline({
   hasTrack: boolean;
 }) {
   const { t } = useTranslation();
-  const position = usePlaybackPosition(cast?.position ?? player.position, active);
+  const { position, input } = useSeekPreview(
+    usePlaybackPosition(cast?.position ?? player.position, active),
+    `${cast?.activeTargetId}:${(cast?.activeTrack ?? player.current)?.id}`,
+    (seconds, released) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds, released)),
+  );
   const duration = cast?.duration ?? player.duration;
   const restricted = !!cast && !cast.activeDevice?.capabilities.can_seek;
   return (
@@ -3545,6 +3553,7 @@ function Timeline({
         value={Math.min(position, duration || 0)}
         style={{ '--played': duration ? `${(position / duration) * 100}%` : '0%' } as CSSProperties}
         disabled={!duration && !restricted}
+        {...input}
         {...restrictedRange(restricted && t('cast.noSeek'))}
         title={
           !hasTrack
@@ -3552,11 +3561,6 @@ function Timeline({
             : !duration
               ? t('playerPage.durationUnavailable')
               : undefined
-        }
-        onChange={(event) =>
-          cast
-            ? void cast.seekRemote(Number(event.target.value))
-            : player.seek(Number(event.target.value))
         }
       />
       <time>{time(duration)}</time>
