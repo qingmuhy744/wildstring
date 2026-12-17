@@ -730,7 +730,8 @@ def test_batch_preview_and_atomic_enqueue(settings, authenticated_client, monkey
             lambda users, name, data: events.append((name, data)),
         )
         batch = submit("ep-2", "ep-1", "ep-2").json()
-        assert batch.pop("batch_id") and batch == {"queued": 2, "skipped": 0}
+        batch_id = batch.pop("batch_id")
+        assert batch_id and batch == {"queued": 2, "skipped": 0}
         assert events == [
             ("podcast.transcription", {"episode_ids": ["ep-2", "ep-1"], "status": "queued"})
         ]
@@ -750,4 +751,5 @@ def test_batch_preview_and_atomic_enqueue(settings, authenticated_client, monkey
         assert preview["episode_ids"] == [] and preview["busy"] == 2
         client.delete("/api/v1/podcasts/episodes/ep-1/transcribe", headers=headers)
         batch = submit("ep-1", "ep-2").json()
-        assert batch.pop("batch_id") and batch == {"queued": 1, "skipped": 1}
+        batch_id = batch.pop("batch_id")
+        assert batch_id and batch == {"queued": 1, "skipped": 1}

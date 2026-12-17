@@ -72,7 +72,8 @@ def test_sample_sanitized_stale_replaced_and_revoked(settings, authenticated_cli
             )
         offline = client.get(W).json()["workers"][0]
         assert not offline["online"] and offline["telemetry"] is None
-        assert client.delete(W + "/" + worker, headers=HEADERS).is_success
+        revoked = client.delete(W + "/" + worker, headers=HEADERS)
+        assert revoked.is_success
         with db.connect() as conn:
             assert not conn.execute("SELECT 1 FROM worker_samples").fetchone()
         client.post("/api/v1/auth/logout", headers=HEADERS)
