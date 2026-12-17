@@ -174,6 +174,9 @@ export function OAuthAuthorize({
                     </label>
                   ))}
                 </div>
+                {selected.includes('library:manage') && (
+                  <p className="muted">{t('transcriptReview.disclosure')}</p>
+                )}
               </fieldset>
 
               {error && (

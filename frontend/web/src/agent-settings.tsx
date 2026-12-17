@@ -912,7 +912,9 @@ export function ToolCredentials({ user }: { user: User }) {
                   {Object.keys(scopeKeys)
                     .filter(
                       (key) =>
-                        isOwner(user) || !['diagnostics:read', 'library:manage'].includes(key),
+                        isOwner(user) ||
+                        (key !== 'diagnostics:read' &&
+                          (key !== 'library:manage' || user.profile === 'librarian')),
                     )
                     .map((key) => (
                       <label className="workspace-check" key={key}>
@@ -929,6 +931,9 @@ export function ToolCredentials({ user }: { user: User }) {
                       </label>
                     ))}
                 </div>
+                {selected.includes('library:manage') && (
+                  <p className="muted">{t('transcriptReview.disclosure')}</p>
+                )}
               </fieldset>
               <div className="span-all">
                 <button className="primary" disabled={busy || !selected.length}>

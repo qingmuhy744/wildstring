@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from wildstring import agent_book_curation
+from wildstring import agent_book_curation, agent_podcast_review
 from wildstring.agent_ai import Assistant
 from wildstring.agent_application import Application
 from wildstring.agent_automation import Automation
@@ -46,8 +46,10 @@ from wildstring.library.repository import now
 from wildstring.permissions import profile_for, scopes_for
 
 BOOK_DRAFTS = {"book_curation", "book_curation_batch", "book_rule"}
+TRANSCRIPT_REVIEW = agent_podcast_review.KIND
+NON_MUSIC_DRAFTS = BOOK_DRAFTS | {TRANSCRIPT_REVIEW}
 PREVIEW_REQUIRED = frozenset(
-    {"cover", "album_metadata", "metadata_batch", "lyrics_batch"} | BOOK_DRAFTS
+    {"cover", "album_metadata", "metadata_batch", "lyrics_batch"} | NON_MUSIC_DRAFTS
 )
 DESTRUCTIVE_TOOLS = frozenset(
     {
@@ -564,6 +566,8 @@ class Core:
         )
 
     def check_draft_payload(self, actor, kind, payload):
+        if kind == TRANSCRIPT_REVIEW:
+            return agent_podcast_review.check(self, actor, payload)
         if kind == "book_rule":
             return agent_book_curation.check_rule(self, actor, payload)
         if kind == "book_curation_batch":
@@ -759,8 +763,9 @@ class Core:
     ):
         actor.require("drafts:write")
         creation_key = body.idempotency_key
-        # Book targets already live in the payload and are independent of music-library scope.
-        library_id = None if body.kind in BOOK_DRAFTS else self.library_id
+        if body.kind == TRANSCRIPT_REVIEW and not body.evidence:
+            raise input_error("evidence", "missing", "Transcript review requires evidence")
+        library_id = None if body.kind in NON_MUSIC_DRAFTS else self.library_id
         fingerprint = self._creation_fingerprint(body.kind, library_id, body.title, body.payload)
         if creation_key:
             with self.database.connect() as connection:
@@ -795,12 +800,13 @@ class Core:
         identity, trace_id = uuid4().hex, trace_id or current_trace()
         if body.kind in BOOK_DRAFTS:
             library_id = before["library_id"]
-        if body.kind not in BOOK_DRAFTS | {"playlist"} and library_id is None:
+        if body.kind not in NON_MUSIC_DRAFTS | {"playlist"} and library_id is None:
             raise HTTPException(409, "music_library_required")
         with self.database.connect(write=True) as connection:
             connection.execute("BEGIN IMMEDIATE")
-            if body.kind == "book_rule":
+            if body.kind in {TRANSCRIPT_REVIEW, "book_rule"}:
                 self.check_application_actor(actor, connection)
+            if body.kind == "book_rule":
                 library = agent_book_curation.rule_library(connection, actor, library_id)
                 if library["version"] != payload["version"] or (
                     rule_version is not None and library["version"] != rule_version
@@ -868,12 +874,14 @@ class Core:
             with self.database.connect() as connection:
                 return self.draft(actor, identity, connection)
         row = connection.execute(
-            "SELECT * FROM agent_drafts WHERE id=? AND user_id=? AND (kind IN ('book_curation','book_curation_batch','book_rule') OR (kind='playlist' AND library_id IS NULL) OR library_id=?)",
+            "SELECT * FROM agent_drafts WHERE id=? AND user_id=? AND (kind IN ('book_curation','book_curation_batch','book_rule','podcast_transcript_review') OR (kind='playlist' AND library_id IS NULL) OR library_id=?)",
             (identity, actor.user_id, self.repository.library_id()),
         ).fetchone()
         if row is None or (row["status"] == "preview" and actor.credential_id):
             raise HTTPException(404, "draft_not_found")
-        if row["kind"] == "book_rule":
+        if row["kind"] == TRANSCRIPT_REVIEW:
+            agent_podcast_review.require_manager(connection, actor)
+        elif row["kind"] == "book_rule":
             agent_book_curation.rule_library(connection, actor, row["library_id"])
         elif row["kind"] in {"book_curation", "book_curation_batch"}:
             agent_book_curation.require_curation_draft_access(connection, actor, row)
@@ -1022,6 +1030,13 @@ class Core:
                 summary["track_count"] = len(payload["track_ids"])
             elif kind == "book_curation_batch":
                 summary["book_count"] = len(payload["items"])
+            elif kind == TRANSCRIPT_REVIEW:
+                summary.update(
+                    episode_id=payload["episode_id"],
+                    review_scope=payload["review_scope"],
+                    patch_count=len(payload["patches"]),
+                    alias_count=len(payload["speaker_aliases"]),
+                )
         return summary
 
     @staticmethod
@@ -1057,7 +1072,7 @@ class Core:
             ),
             "reverted_at": row["reverted_at"] if "reverted_at" in keys else None,
         }
-        for count in ("track_count", "book_count"):
+        for count in ("track_count", "book_count", "patch_count", "alias_count"):
             if count in keys and row[count] is not None:
                 summary[count] = row[count]
         return summary
@@ -1091,7 +1106,8 @@ class Core:
                 (?='owner' OR l.default_access='all' OR EXISTS (SELECT 1 FROM book_library_access a
                 WHERE a.library_id=l.id AND a.user_id=agent_drafts.user_id))))
             OR (kind='playlist' AND library_id IS NULL)
-            OR (kind NOT IN ('book_curation','book_curation_batch','book_rule')
+            OR (kind='podcast_transcript_review' AND ?=1)
+            OR (kind NOT IN ('book_curation','book_curation_batch','book_rule','podcast_transcript_review')
                 AND library_id IN (SELECT value FROM json_each(?))))
             AND status!='preview' AND (? IS NULL OR status=? OR (?='history'
             AND status IN ('approved','applied','rejected','reverted')))"""
@@ -1113,7 +1129,11 @@ class Core:
                 END
             END AS track_count,
             CASE WHEN status IN ('pending','approved') AND kind='book_curation_batch'
-                 THEN json_array_length(payload,'$.items') END AS book_count"""
+                 THEN json_array_length(payload,'$.items') END AS book_count,
+            CASE WHEN kind='podcast_transcript_review'
+                 THEN json_array_length(payload,'$.patches') END AS patch_count,
+            CASE WHEN kind='podcast_transcript_review'
+                 THEN json_array_length(payload,'$.speaker_aliases') END AS alias_count"""
             if summary
             else "*"
         )
@@ -1125,6 +1145,7 @@ class Core:
                 actor.profile,
                 actor.profile,
                 actor.profile,
+                int("library:manage" in actor.scopes),
                 visible_json,
                 status,
                 status,
@@ -1169,6 +1190,8 @@ class Core:
         ):
             raise HTTPException(422, "cover_snapshot_server_owned")
         proposal = body.payload if body.payload is not None else existing["payload"]
+        if existing["kind"] == TRANSCRIPT_REVIEW and body.evidence == []:
+            raise input_error("evidence", "missing", "Transcript review requires evidence")
         if existing["kind"] == "book_rule":
             if proposal.get("library_id") != existing["payload"]["library_id"]:
                 raise HTTPException(422, "book_rule_library_mismatch")
@@ -1224,6 +1247,10 @@ class Core:
                     actor,
                     "books:manage_libraries" if needs_management else "books:write",
                 )
+            elif record["kind"] == TRANSCRIPT_REVIEW:
+                self.check_application_actor(actor, connection)
+                if not reject:
+                    agent_podcast_review.require_current_version(connection, record["payload"])
             elif record["kind"] != "playlist" and actor.profile != "owner":
                 raise HTTPException(403, "admin_required")
             if (
@@ -1253,10 +1280,12 @@ class Core:
                 self.settle_draft_notifications(connection, identity, stamp=stamp)
         return self.draft(actor, identity)
 
-    def apply_draft(self, actor, identity, body, *, accept=False):
+    def apply_draft(self, actor, identity, body, *, accept=False, via_tool=False):
         actor = self.refresh_actor(actor)
         actor.require("drafts:apply")
         existing = self.draft(actor, identity)
+        if existing["kind"] == TRANSCRIPT_REVIEW and (via_tool or actor.credential_id):
+            raise HTTPException(403, "draft_apply_session_required")
         locked_version = existing["version"]
         lock = (
             agent_book_curation.write_lock(self, actor, existing)
@@ -1274,7 +1303,10 @@ class Core:
                 connection.execute("BEGIN IMMEDIATE")
                 self.check_application_actor(actor, connection)
                 record = self.draft(actor, identity, connection)
-                if record["kind"] not in BOOK_DRAFTS | {"playlist"} and actor.profile != "owner":
+                if (
+                    record["kind"] not in NON_MUSIC_DRAFTS | {"playlist"}
+                    and actor.profile != "owner"
+                ):
                     raise HTTPException(403, "admin_required")
                 raw = connection.execute(
                     "SELECT * FROM agent_drafts WHERE id=?", (identity,)
@@ -1336,6 +1368,8 @@ class Core:
                     result, books = agent_book_curation.apply_batch(
                         self, actor, connection, payload
                     )
+                elif record["kind"] == TRANSCRIPT_REVIEW:
+                    result, revert_snapshot = agent_podcast_review.apply(connection, payload)
                 elif record["kind"] == "album_metadata":
                     album_id = payload["album_id"]
                     saved = album_metadata.save(
@@ -1387,7 +1421,8 @@ class Core:
                     result.get("book_ids")
                     or result.get("track_ids")
                     or [
-                        result.get("book_id")
+                        result.get("episode_id")
+                        or result.get("book_id")
                         or result.get("album_id")
                         or result.get("playlist_id", result.get("track_id", result.get("item_id")))
                         or result.get("library_id")
@@ -1448,7 +1483,7 @@ class Core:
                     agent_book_curation.export(self, connection, book)
         except sqlite3.IntegrityError:
             raise HTTPException(409, "agent_idempotency_conflict") from None
-        if record["kind"] not in BOOK_DRAFTS | {"playlist", "intake"}:
+        if record["kind"] not in NON_MUSIC_DRAFTS | {"playlist", "intake"}:
             from wildstring.library.sidecar import refresh_music_tracks
 
             refresh_music_tracks(
@@ -1576,7 +1611,9 @@ class Core:
         arguments = _check_arguments_dict(arguments)
         if name in BOOK_TOOLS:
             return agent_book_curation.execute(self, actor, name, arguments)
-        if name == "create_draft" and arguments.get("kind") in BOOK_DRAFTS:
+        if name in agent_podcast_review.DEFINITIONS:
+            return agent_podcast_review.execute(self, actor, name, arguments)
+        if name == "create_draft" and arguments.get("kind") in NON_MUSIC_DRAFTS:
             summary = arguments.get("summary", True)
             if not isinstance(summary, bool):
                 raise input_error("summary", "bool_type", "Input should be a valid boolean")
@@ -1842,6 +1879,7 @@ class Core:
                 validate(
                     Apply, {k: v for k, v in arguments.items() if k not in {"draft_id", "summary"}}
                 ),
+                via_tool=True,
             )
             return self.draft_tool_summary(applied) if summary else applied
         if name == "submit_inspection":

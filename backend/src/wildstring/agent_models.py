@@ -135,6 +135,7 @@ DraftKind = Literal[
     "book_curation",
     "book_curation_batch",
     "book_rule",
+    "podcast_transcript_review",
 ]
 
 

@@ -7,6 +7,7 @@
   - 独立跨平台 Worker 仓库 `wildstring-transcribe-worker`（Worker Protocol v1、`MOSS-Transcribe-Diarize` HF/vLLM、默认推荐 `3D-Speaker CAM++ zh-cn` 192 维 ONNX 轻量声纹、独立 NAS 轻量 `voiceprint_only` 容器镜像）；
   - WildString 服务端 SQLite Schema v80（`transcription_workers`、`podcast_transcription_jobs`、`podcast_episode_transcripts`）、Worker Protocol v1 全套接口（含 `?compact=1` 16 kHz 32 kbps Ogg/Opus 实时压缩流、`audio_sha256`、`Idempotency-Key`、取消与租约过期重排、本地 Cue 声纹命名）、`podcast.transcription` SSE 事件广播；
   - Web（管理中心「转写节点」令牌管理 + 播客舞台服务端逐字稿状态/触发/取消/实时跟读）与 Android（服务端逐字稿拉取、触发、取消、轮询与跟读）。
+- **单集审校已落地**。外部 MCP 可按节目管理权限查询待审集、分页读取单集并提交[逐字稿审校草案](../../contracts/agent-platform.md#播客逐字稿审校)。节目管理者在站内人工确认或撤销，不会把声纹交给外部客户端。
 - **剩余范围（Phase 3–5）**：跨期人物声纹库（`podcast_people` / `podcast_episode_people`）与说话人手动认领回填、Show Notes 术语词表提取与云端 LLM 最小编辑护栏、新集自动转写规则与 AI 助手检索工具。
 
 ---
@@ -248,7 +249,7 @@ NAS 收到 Worker 回传的 JSON 后，在毫秒级内完成拼装：
 
 ## 6. 客户端与 AI 助手体验设计（吸收 `demo-407.html` 原型）
 
-已实施范围为 Web 与 Android 播放页的「简介 / 逐字稿」入口。Android 窄屏另有封面标签，宽屏保留封面与阅读并排。逐字稿页提供去重后的 RSS 时间轴和本地打开 MOSS 文件的入口。时间列、说话人、原文、当前句高亮与跟读只使用用户选择的分段数据，详见[单集播放契约](../../contracts/podcast-progress.md)。服务端转写、人物归档、识别与内容理解仍为草案。
+已实施范围为 Web 与 Android 播放页的「简介 / 逐字稿」入口。Android 窄屏另有封面标签，宽屏保留封面与阅读并排。逐字稿页提供去重后的 RSS 时间轴和本地打开 MOSS 文件的入口。时间列、说话人、原文、当前句高亮与跟读使用服务端逐字稿或本机选择的分段数据，详见[单集播放契约](../../contracts/podcast-progress.md)。跨集人物归档、识别与内容理解仍属后续范围。
 
 接入单集转写接口后，逐字稿按时间排序，每段显示起止时间、说话人和原文。无法确认姓名时使用本集内稳定的「说话人 1」等名称。跟随播放高亮，手动滚动后暂停跟随并提供「回到当前」操作。点按段落跳到起点，投放设备不支持定位时保留阅读并停用跳转。分别显示未生成、排队、处理中、加载失败及权限不足，仅在具备权限和转写能力时显示生成或重试操作。生成过程中仍可阅读简介。
 
@@ -260,7 +261,7 @@ NAS 收到 Worker 回传的 JSON 后，在毫秒级内完成拼装：
      - 支持关键词搜索、按说话人过滤 Chips、`词表 / AI校对` 徽章展示及「显示校对前原文」开关；
      - 网页端提供轻量复核入口：对 `未知` 说话人点一下即可指定名字并注册声纹；对拦截的可疑修改可一键采纳或退回。
 2. **AI 助手与 MCP 工具联动**：
-   - 新增受控工具 `search_podcast_by_person_or_topic`、`get_podcast_episode_transcript`：
+   - 按人物与主题检索属于后续设计。按集分页审校使用已落地的 `get_podcast_transcript`。
    - 支持自然语言指令，例如：*“找一下吴承瀚做客的那期播客”*、*“把《声东击西》第 407 期里聊到脑机接口的那几段找出来”*。
 
 ---

@@ -85,8 +85,10 @@ def _outside_music_scope(path: str) -> bool:
     route = path.removeprefix("/api/v1/")
     if route.startswith("agent/tools/"):
         from wildstring.agent_book_models import DEFINITIONS as BOOK_TOOLS
+        from wildstring.agent_podcast_review import DEFINITIONS as PODCAST_TOOLS
 
-        return route.removeprefix("agent/tools/") in BOOK_TOOLS
+        name = route.removeprefix("agent/tools/")
+        return name in BOOK_TOOLS or name in PODCAST_TOOLS
     return route.startswith(
         ("agent/books/", "agent/book-libraries/", "agent/book-curation-jobs/")
     ) or route.partition("/")[0] in {
@@ -95,14 +97,16 @@ def _outside_music_scope(path: str) -> bool:
     }
 
 
-def _book_draft_request(db, path, user_id, body):
+def _non_music_draft_request(db, path, user_id, body):
     prefix = "/api/v1/agent/"
     if not path.startswith(prefix):
         return False
     route = path.removeprefix(prefix)
     if route in {"drafts", "tools/create_draft"}:
         return bool(
-            body and body.get("kind") in {"book_curation", "book_curation_batch", "book_rule"}
+            body
+            and body.get("kind")
+            in {"book_curation", "book_curation_batch", "book_rule", "podcast_transcript_review"}
         )
     if route.startswith("drafts/"):
         identity = route.removeprefix("drafts/").partition("/")[0]
@@ -114,7 +118,7 @@ def _book_draft_request(db, path, user_id, body):
         return False
     return (
         db.execute(
-            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_curation','book_curation_batch','book_rule')",
+            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_curation','book_curation_batch','book_rule','podcast_transcript_review')",
             (identity, user_id),
         ).fetchone()
         is not None
@@ -151,7 +155,7 @@ class LibraryAccess:
                 value = None
             if isinstance(value, dict):
                 body = value
-        exempt = _outside_music_scope(path) or _book_draft_request(db, path, user["id"], body)
+        exempt = _outside_music_scope(path) or _non_music_draft_request(db, path, user["id"], body)
         visible: frozenset[str] = frozenset()
         try:
             ordered = visible_libraries(db, user["id"], profile=user["profile"])

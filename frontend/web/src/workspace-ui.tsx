@@ -16,6 +16,7 @@ export const localDate = (value: string | number | null | undefined) => {
 export const errorText = (reason: unknown) =>
   reason instanceof Error ? reason.message : i18n.t('common.actionError');
 export function batchRevertMessage(kind: string | undefined | null, t: TFunction) {
+  if (kind === 'podcast_transcript_review') return t('transcriptReview.revert');
   if (kind === 'lyrics_batch') return t('agentWorkbench.revertConfirmLyricsBatch');
   if (kind === 'metadata_batch') return t('agentWorkbench.revertConfirmBatch');
   return '';

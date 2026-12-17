@@ -345,7 +345,7 @@
     "scopeDraftsApply": "Apply drafts (follows my organization policy)",
     "scopeDraftsWrite": "Create and edit drafts",
     "scopeLabel": "Connection Scope",
-    "scopeLibraryManage": "Manage imports, lyrics, and analysis (admin)",
+    "scopeLibraryManage": "Manage imports, lyrics, analysis and podcast transcripts",
     "scopeLibraryRead": "Read shared music library",
     "scopeNotificationsRead": "Read my notifications",
     "scopeOptionInstance": "Instance",
@@ -367,6 +367,16 @@
     "tokenRevokeConfirm": "Revoke tool access for \"{{name}}\"?",
     "tokenRevokedNotice": "Credential revoked; subsequent requests will fail immediately.",
     "tokenSecretNotice": "This credential will only be shown once. Please save it in a safe place."
+  },
+  "transcriptReview": {
+    "title": "Transcript review",
+    "range": "Scope",
+    "complete": "Full episode · Applying marks the episode as reviewed",
+    "partial": "Partial review · The episode will stay on the review list",
+    "alias": "Speaker name",
+    "unchanged": "Confirm the full review without changing the transcript or speaker names.",
+    "revert": "Restore the text, speaker names and review status from before this review.",
+    "disclosure": "External clients can read show notes and transcripts and may send them to their model. Transcript edits require your approval."
   },
   "agentWorkbench": {
     "openInspectionAlbum": "Open album",
@@ -1618,6 +1628,7 @@
     "book_rule_alias_cycle": "Series aliases form a cycle. Change an alias target.",
     "book_rule_noise_word_invalid": "Edit the invalid noise word and try again.",
     "book_rule_preview_stale": "The library has changed. Refresh the preview.",
+    "podcast_transcript_conflict": "The transcript changed. Read the latest version and submit a new review.",
     "book_rule_evidence_invalid": "Evidence books are unavailable. Generate a new draft.",
     "book_rule_model_response_invalid": "The model returned invalid rules. Generate the draft again.",
     "book_rule_library_mismatch": "The draft belongs to a different library. Reopen the draft."

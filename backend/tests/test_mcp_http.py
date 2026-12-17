@@ -579,7 +579,7 @@ def test_owner_tool_catalog_budget(settings, authenticated_client):
         def size(value):
             return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
 
-        assert len(tools) == 66
+        assert len(tools) == 68
         assert size(catalog) < 62_398 + 1024
         assert size(schema) < 15_580 + 1024
 

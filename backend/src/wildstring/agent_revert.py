@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from wildstring import agent_podcast_review
 from wildstring.agent_common import encoded, validate
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import PlaylistPayload
@@ -22,7 +23,16 @@ from wildstring.library.repository import now
 from wildstring.library.scope import allowed_ids, current_library, library_context
 
 REVERTIBLE_KINDS = frozenset(
-    {"metadata", "album_metadata", "metadata_batch", "lyrics", "lyrics_batch", "cover", "playlist"}
+    {
+        "metadata",
+        "album_metadata",
+        "metadata_batch",
+        "lyrics",
+        "lyrics_batch",
+        "cover",
+        "playlist",
+        agent_podcast_review.KIND,
+    }
 )
 MCP_REVERTIBLE_KINDS = frozenset(
     {"metadata", "album_metadata", "metadata_batch", "lyrics", "cover", "playlist"}
@@ -359,6 +369,9 @@ def _check_draft_access(
     kind = raw["kind"]
     if kind == "playlist" and raw["library_id"] is None:
         return
+    if kind == agent_podcast_review.KIND:
+        agent_podcast_review.require_manager(connection, actor)
+        return
     if kind in _BOOK_KINDS:
         from wildstring import agent_book_curation
 
@@ -544,7 +557,25 @@ def _revert_one_in_tx(
     audited_ids: list[str] = []
     music_refresh_ids: list[str] = []
 
-    if kind == "album_metadata":
+    if kind == agent_podcast_review.KIND:
+        episode_id = snapshot["episode_id"]
+        current = connection.execute(
+            "SELECT transcript_version FROM podcast_episode_transcripts WHERE episode_id=?",
+            (episode_id,),
+        ).fetchone()
+        physical, conflict = _check_version(
+            kind,
+            episode_id,
+            snapshot["applied_version"],
+            current[0] if current else None,
+            alias,
+        )
+        if conflict:
+            raise _conflict_error([conflict])
+        agent_podcast_review.restore(connection, snapshot, stamp)
+        alias[(kind, episode_id)] = (snapshot["before_version"], physical + 1)
+        audited_ids.append(episode_id)
+    elif kind == "album_metadata":
         album_id = snapshot["album_id"]
         music_refresh_ids = album_metadata.track_ids(connection, library_id, album_id)
         current = album_metadata.read(connection, library_id, album_id)
@@ -910,7 +941,10 @@ def revert_draft(service, actor, identity: str, version: int, *, via_mcp: bool =
         visible = allowed_ids(connection, actor.user_id)
         raw = connection.execute("SELECT * FROM agent_drafts WHERE id=?", (identity,)).fetchone()
         _check_draft_access(connection, actor, raw, visible, enforce_current_library=via_mcp)
-        if raw["kind"] not in _BOOK_KINDS | {"playlist"} and actor.profile != "owner":
+        if (
+            raw["kind"] not in _BOOK_KINDS | {"playlist", agent_podcast_review.KIND}
+            and actor.profile != "owner"
+        ):
             raise HTTPException(403, "admin_required")
         if raw["status"] == "reverted":
             raise HTTPException(409, "draft_already_reverted")
@@ -965,7 +999,10 @@ def revert_drafts_batch(service, actor, draft_ids: list[str]) -> dict:
                 "SELECT * FROM agent_drafts WHERE id=?", (draft_id,)
             ).fetchone()
             _check_draft_access(connection, actor, raw, visible, enforce_current_library=False)
-            if raw["kind"] not in _BOOK_KINDS | {"playlist"} and actor.profile != "owner":
+            if (
+                raw["kind"] not in _BOOK_KINDS | {"playlist", agent_podcast_review.KIND}
+                and actor.profile != "owner"
+            ):
                 raise HTTPException(403, "admin_required")
             if raw["status"] == "reverted":
                 raise HTTPException(409, "draft_already_reverted")

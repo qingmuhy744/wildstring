@@ -2298,6 +2298,49 @@ test('服务端逐字稿任务全链路：配置转写节点、提交任务、�
   await expect(lines.nth(1)).toContainText('说话人 1');
   await captureThemes(page, paper, info, 'server-transcript');
 
+  const transcriptPath = `/api/v1/podcasts/episodes/${job.episode_id}/transcript`;
+  const readSegments = async () =>
+    (await (await page.request.get(transcriptPath)).json()).transcript.segments;
+  const original = await readSegments();
+  const draft = await page.request.post('/api/v1/agent/drafts', {
+    headers: { 'X-Wildstring-Client': 'web' },
+    data: {
+      kind: 'podcast_transcript_review',
+      title: '核对开场介绍',
+      payload: {
+        episode_id: job.episode_id,
+        transcript_version: 1,
+        review_scope: 'partial',
+        speaker_aliases: [{ cluster_id: '0:S01', speaker: '主持人' }],
+        patches: [{ index: 1, text: '欢迎收听本期服务端转写测试！' }],
+      },
+      evidence: [{ source: '节目简介', summary: '主持人开场自我介绍' }],
+    },
+  });
+  expect(draft.ok()).toBeTruthy();
+  expect(await readSegments()).toEqual(original);
+  const { id } = await draft.json();
+  await page.goto(`/#agent/drafts/${id}`);
+  await page.reload();
+  const preview = page.getByRole('region', { name: '逐字稿审校' });
+  await expect(preview).toContainText('局部审校');
+  await expect(preview.getByRole('row').last()).toContainText(original[1].text);
+  await expect(preview.getByRole('row').last()).toContainText('主持人');
+  await expect(preview.getByRole('row').last()).toContainText('转写测试！');
+  await captureThemes(page, preview, info, 'transcript-review');
+  await page.getByRole('button', { name: '接受并应用', exact: true }).click();
+  await expect
+    .poll(readSegments)
+    .toEqual([
+      original[0],
+      { ...original[1], speaker: '主持人', text: '欢迎收听本期服务端转写测试！' },
+    ]);
+  await page.goto(`/#agent/drafts/${id}`);
+  await page.reload();
+  await page.getByRole('button', { name: '撤销此变更', exact: true }).click();
+  await page.getByRole('button', { name: '确认撤销', exact: true }).click();
+  await expect.poll(readSegments).toEqual(original);
+
   const listResp = await page.request.get('/api/v1/podcasts/transcription-workers');
   const { workers } = (await listResp.json()) as { workers: { id: string; name: string }[] };
   for (const worker of workers.filter((w) => w.name === 'rtx5060-e2e')) {

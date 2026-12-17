@@ -55,7 +55,7 @@ make docker-import
 ## 版本动态
 
 - **稳定版本 [v0.8.29](docs/releases/v0.8.29.md)** · 加快单曲歌词与资料查询并支持按次选择数据来源，修复单曲在线匹配检索，Android 平板对齐骨架屏并统一宽屏悬浮队列。正式发布状态见 [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases)。
-- **预发布 [v0.9.1-alpha.2](docs/releases/v0.9.1-alpha.2.md)** · 播客可通过独立算力节点转写，Web 与 Android 支持跟读。Web 减少播放时的渲染开销，支持跨页面保留歌单候选。升级会迁移到 SQLite schema 80，请先备份。
+- **预发布 [v0.9.1-alpha.5](docs/releases/v0.9.1-alpha.5.md)** · Web 播客分页、平滑跟读和拖动预览。可选 Apple Music 地区榜单和 ListenBrainz 相似艺人，支持人工确认 MCP 逐字稿审校。升级会迁移到 SQLite schema 81，请先备份。
 
 Linux 和 Windows 的 Tauri 桌面客户端仍在规划中，见[产品范围](docs/product/scope.md#后置能力)。
 

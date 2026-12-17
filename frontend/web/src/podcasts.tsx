@@ -429,7 +429,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
     }
   };
   const downloadedCount = selectedPodcast?.downloaded_episodes ?? 0;
-  const personalDownloadCount = selectedDetail?.saved_episodes ?? 0;
+  const personalDownloadCount = selectedDetail?.saved_episodes;
   const sortOrderLabels: Record<typeof sortField, { asc: string; desc: string }> = {
     pub_date: { asc: t('podcasts.sortPubDateAsc'), desc: t('podcasts.sortPubDateDesc') },
     episode_number: { asc: t('podcasts.sortEpisodeAsc'), desc: t('podcasts.sortEpisodeDesc') },
@@ -1419,19 +1419,20 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
             <div className="podcast-episodes-header">
               <h4>
                 {t('podcasts.episodesTitle')}
-                <span
-                  style={{
-                    fontSize: '0.85rem',
-                    color: 'var(--muted, #9ca3af)',
-                    fontWeight: 'normal',
-                  }}
-                >
-                  ({selectedDetail?.total ?? 0}
-                  {selectedDetail &&
-                    selectedDetail.total !== selectedPodcast.total_episodes &&
-                    ` / ${selectedPodcast.total_episodes}`}
-                  )
-                </span>
+                {selectedDetail && !detailLoading && !detailError && (
+                  <span
+                    style={{
+                      fontSize: '0.85rem',
+                      color: 'var(--muted, #9ca3af)',
+                      fontWeight: 'normal',
+                    }}
+                  >
+                    ({selectedDetail.total}
+                    {selectedDetail.total !== selectedPodcast.total_episodes &&
+                      ` / ${selectedPodcast.total_episodes}`}
+                    )
+                  </span>
+                )}
               </h4>
 
               <div className="podcast-toolbar">
@@ -1524,7 +1525,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 aria-pressed={episodeScope === 'saved'}
                 onClick={() => changeEpisodeScope('saved')}
               >
-                {t('podcasts.myDownloads')} <span>{personalDownloadCount}</span>
+                {t('podcasts.myDownloads')} <span>{personalDownloadCount ?? '—'}</span>
               </button>
               <button
                 type="button"
