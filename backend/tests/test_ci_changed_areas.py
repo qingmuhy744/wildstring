@@ -23,6 +23,7 @@ def decide(*files: str) -> tuple[bool, bool]:
 @pytest.mark.parametrize(
     "files",
     [
+        (),
         ("frontend/android/app/src/main/java/com/wildstring/app/ui/PodcastScreen.kt",),
         ("frontend/android/app/src/main/res/values/strings.xml", "CHANGELOG.md"),
         ("README.md", "README.en.md"),
@@ -30,6 +31,7 @@ def decide(*files: str) -> tuple[bool, bool]:
         (".github/workflows/android.yml",),
         (".github/pull_request_template.md",),
     ],
+    ids=["empty", "android", "resources", "readme", "docs", "android-ci", "pr-template"],
 )
 def test_native_and_documentation_changes_skip_backend_and_web(files):
     assert decide(*files) == (False, False)
@@ -37,10 +39,23 @@ def test_native_and_documentation_changes_skip_backend_and_web(files):
 
 @pytest.mark.parametrize(
     "path",
-    ["backend/src/wildstring/main.py", "backend/uv.lock", "backend/tests/test_albums.py"],
+    [
+        # Web tests use the real backend.
+        "backend/src/wildstring/main.py",
+        "backend/uv.lock",
+        "backend/tests/test_albums.py",
+        "scripts/serve_web_tests.py",
+        "Makefile",
+        "plugins/node-runtime/package.json",
+        ".github/workflows/ci.yml",
+        # Unknown paths must fail open to both suites.
+        "newdir/thing.py",
+        "setup.cfg",
+        "tools/x.sh",
+        ".github/workflows/release.yml",
+    ],
 )
-def test_backend_changes_run_backend_and_web(path):
-    # The Web suite runs against the real backend, so backend changes also run Web.
+def test_backend_shared_and_unclassified_changes_run_both_suites(path):
     assert decide(path) == (True, True)
 
 
@@ -49,31 +64,9 @@ def test_web_changes_run_web_but_not_the_backend_suite():
     assert decide("frontend/web/package-lock.json") == (False, True)
 
 
-@pytest.mark.parametrize(
-    "path", ["scripts/serve_web_tests.py", "Makefile", "plugins/node-runtime/package.json"]
-)
-def test_shared_inputs_run_everything(path):
-    assert decide(path) == (True, True)
-
-
-def test_the_workflow_itself_runs_everything():
-    assert decide(".github/workflows/ci.yml") == (True, True)
-
-
-@pytest.mark.parametrize(
-    "path", ["newdir/thing.py", "setup.cfg", "tools/x.sh", ".github/workflows/release.yml"]
-)
-def test_unclassified_paths_run_everything(path):
-    assert decide(path) == (True, True)
-
-
 def test_a_mixed_change_runs_what_any_file_needs():
     assert decide("docs/a.md", "backend/src/wildstring/main.py") == (True, True)
     assert decide("frontend/android/a.kt", "frontend/web/src/App.tsx") == (False, True)
-
-
-def test_no_changes_skip_everything():
-    assert decide() == (False, False)
 
 
 def android(*files: str) -> bool:

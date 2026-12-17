@@ -6,7 +6,6 @@ import ipaddress
 import json
 import logging
 import os
-import queue
 import re
 import shutil
 import socket
@@ -18,7 +17,7 @@ from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event, RLock, Thread, get_ident
+from threading import Condition, Event, RLock, Thread, get_ident
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
@@ -837,39 +836,35 @@ def _parse_atom_feed(root: ET.Element, feed_url: str) -> dict[str, Any]:
 
 
 class _EpisodeLaneQueue:
-    """Thread-safe priority queue (priority=0 for interactive saves/playback, 1 for background)."""
+    """Interactive saves precede background work. Each group stays FIFO."""
 
-    def __init__(self) -> None:
-        self._q: queue.PriorityQueue[tuple[int, int, str]] = queue.PriorityQueue()
-        self._seq = 0
-        self._lock = RLock()
+    def __init__(self, stopping: Event) -> None:
+        self._stopping = stopping
+        self._ready = Condition()
+        self._interactive: deque[str] = deque()
+        self._background: deque[str] = deque()
 
     def put(self, episode_id: str, *, priority: bool = False) -> None:
-        with self._lock:
-            self._seq += 1
-            seq = self._seq
-        self._q.put((0 if priority else 1, seq, episode_id))
+        with self._ready:
+            (self._interactive if priority else self._background).append(episode_id)
+            self._ready.notify()
 
-    def get(self, timeout: float = 1.0) -> str:
-        _, _, episode_id = self._q.get(timeout=timeout)
-        return episode_id
+    def get(self) -> str | None:
+        with self._ready:
+            self._ready.wait_for(
+                lambda: self._stopping.is_set() or self._interactive or self._background
+            )
+            if self._stopping.is_set():
+                return None
+            return (self._interactive or self._background).popleft()
 
-    def task_done(self) -> None:
-        self._q.task_done()
-
-    def qsize(self) -> int:
-        return self._q.qsize()
-
-
-class _CombinedQueueView:
-    """Combined queue facade so callers checking _download_queue.qsize() see both lanes."""
-
-    def __init__(self, fast: _EpisodeLaneQueue, slow: _EpisodeLaneQueue) -> None:
-        self._fast = fast
-        self._slow = slow
+    def wake_on_stop(self) -> None:
+        with self._ready:
+            self._ready.notify_all()
 
     def qsize(self) -> int:
-        return self._fast.qsize() + self._slow.qsize()
+        with self._ready:
+            return len(self._interactive) + len(self._background)
 
 
 class PodcastManager:
@@ -891,11 +886,8 @@ class PodcastManager:
         self.identity_backfill: Any | None = None
 
         # Download queue & workers (Fast Lane: 2 workers, Slow Lane: 1 dedicated worker)
-        self._fast_download_queue = _EpisodeLaneQueue()
-        self._slow_download_queue = _EpisodeLaneQueue()
-        self._download_queue = _CombinedQueueView(
-            self._fast_download_queue, self._slow_download_queue
-        )
+        self._fast_download_queue = _EpisodeLaneQueue(self.stopping)
+        self._slow_download_queue = _EpisodeLaneQueue(self.stopping)
         self._queued_episodes: dict[str, dict[str, Any]] = {}
         self._active_downloads: dict[str, dict[str, Any]] = {}
         self._recent_completed: deque[dict[str, Any]] = deque(maxlen=40)
@@ -1049,6 +1041,8 @@ class PodcastManager:
 
     def stop(self):
         self.stopping.set()
+        self._fast_download_queue.wake_on_stop()
+        self._slow_download_queue.wake_on_stop()
         if self.identity_backfill is not None and hasattr(self.identity_backfill, "shutdown"):
             self.identity_backfill.shutdown()
         if self.thread is not None:
@@ -1061,16 +1055,10 @@ class PodcastManager:
 
     def _download_worker_loop(self, slow_lane: bool = False):
         lane_queue = self._slow_download_queue if slow_lane else self._fast_download_queue
-        while not self.stopping.is_set():
-            try:
-                episode_id = lane_queue.get(timeout=1)
-            except queue.Empty:
-                continue
-
+        while (episode_id := lane_queue.get()) is not None:
             with self._queue_lock:
                 if episode_id in self._cancelled_downloads:
                     self._cancelled_downloads.discard(episode_id)
-                    lane_queue.task_done()
                     continue
                 info = self._queued_episodes.pop(episode_id, None)
 
@@ -1088,7 +1076,6 @@ class PodcastManager:
                 self._slow_download_queue.put(
                     episode_id, priority=bool(info and info.get("interactive_priority"))
                 )
-                lane_queue.task_done()
                 continue
 
             max_retries = int(info.get("max_retries", 3)) if info else 3
@@ -1135,13 +1122,7 @@ class PodcastManager:
                                         "error": f"第 {attempt}/{max_retries} 次重试等待中 ({backoff_sec}s): {last_error}",
                                     }
                                 )
-                        # 支持快速退出的平缓休眠
-                        for _ in range(int(backoff_sec * 10)):
-                            if self.stopping.is_set():
-                                break
-                            time.sleep(0.1)
-
-                        if self.stopping.is_set():
+                        if self.stopping.wait(backoff_sec):
                             break
 
                     with self._queue_lock:
@@ -1222,13 +1203,8 @@ class PodcastManager:
                             "failed_at": datetime.now(UTC).isoformat(),
                         }
             finally:
-                if slow_lane and is_slow and not self.stopping.is_set():
-                    # 慢速防限流平缓模式：单集之间平缓延时 4 秒，防止源站并发触发频率限制
-                    for _ in range(40):
-                        if self.stopping.is_set():
-                            break
-                        time.sleep(0.1)
-                lane_queue.task_done()
+                if slow_lane and is_slow:
+                    self.stopping.wait(4)
 
     def _scheduler_loop(self):
         self.stopping.wait(timeout=5)

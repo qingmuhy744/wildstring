@@ -23,28 +23,32 @@ def login(client, password=PASSWORD):
 
 
 def test_login_hash_allows_other_writers_and_rejects_a_replaced_password(settings, monkeypatch):
-    settings.admin_password = SecretStr(PASSWORD)
-    with TestClient(create_app(settings)) as client:
-        database = Database(settings.data_dir)
-        replacement = password_hash("other-test-password")
-        attempts = []
+    # Only the login and the competing writer should hold connections during hashing.
+    database = Database(settings.data_dir)
+    database.initialize()
+    auth = Auth(database, settings)
+    auth.set_password(PASSWORD)
+    replacement = password_hash("other-test-password")
+    attempts = []
 
-        def hash_during_write(password, salt):
-            with database.connect(write=True) as db:
-                db.execute("PRAGMA busy_timeout=0")
-                db.execute("BEGIN IMMEDIATE")
-                if attempts:
-                    db.execute("UPDATE users SET password_hash=? WHERE id='admin'", (replacement,))
-            attempts.append(salt)
-            return password_hash(password, salt)
+    def hash_during_write(password, salt):
+        with database.connect(write=True) as db:
+            db.execute("PRAGMA busy_timeout=0")
+            db.execute("BEGIN IMMEDIATE")
+            if attempts:
+                db.execute("UPDATE users SET password_hash=? WHERE id='admin'", (replacement,))
+        attempts.append(salt)
+        return password_hash(password, salt)
 
-        monkeypatch.setattr("wildstring.auth.password_hash", hash_during_write)
-        assert login(client).status_code == 200
-        assert login(client).status_code == 401
-        assert len(attempts) == 2
-        with database.connect() as db:
-            assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
-            assert db.execute("SELECT failures FROM login_attempts").fetchone()[0] == 1
+    monkeypatch.setattr("wildstring.auth.password_hash", hash_during_write)
+    auth.login("admin", PASSWORD)
+    with pytest.raises(HTTPException) as denied:
+        auth.login("admin", PASSWORD)
+    assert denied.value.status_code == 401
+    assert len(attempts) == 2
+    with database.connect() as db:
+        assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+        assert db.execute("SELECT failures FROM login_attempts").fetchone()[0] == 1
 
 
 def test_schema_62_preserves_sessions_and_removes_legacy_login_guard(settings):
