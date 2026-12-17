@@ -139,7 +139,14 @@ WEB_COMPONENT_TO_SPECS: dict[str, list[str]] = {
     ],
     "playback-sync": ["playback-sync.spec.ts", "podcast-continuation.spec.ts"],
     "system-diagnostics": ["provider-diagnostics.spec.ts", "management.spec.ts"],
-    "podcasts": ["podcast-presentation.spec.ts", "ui-design-standards.spec.ts"],
+    "podcasts": [
+        "podcast-presentation.spec.ts",
+        "podcast-episode.spec.ts",
+        "ui-design-standards.spec.ts",
+    ],
+    "podcast-episode-dialog": ["podcast-episode.spec.ts"],
+    "podcast-transcript": ["podcast-episode.spec.ts", "podcast-player.spec.ts"],
+    "podcast-stage": ["podcast-player.spec.ts"],
     "podcast-player": ["podcast-player.spec.ts", "ui-design-standards.spec.ts"],
     "bookshelf": [
         "task-scoped-draft-review.spec.ts",

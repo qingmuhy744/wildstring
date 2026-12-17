@@ -295,6 +295,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
   const [followBusy, setFollowBusy] = useState<string | null>(null);
   const overviewPodcasts = publisherView?.podcasts ?? podcasts;
   const visiblePodcasts = overviewPodcasts.filter((podcast) => podcast.followed);
+  const [showTranscript, setShowTranscript] = useState(false);
   const [selectedEpisode, setSelectedEpisode] = useState<PodcastEpisode | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailTarget, setDetailTarget] = useState<string | null>(null);
@@ -1439,6 +1440,7 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                 <input
                   type="text"
                   className="podcast-search-input"
+                  aria-label={t('podcasts.searchEpisodesPlaceholder')}
                   placeholder={t('podcasts.searchEpisodesPlaceholder')}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -1478,30 +1480,39 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  className={`podcast-toolbar-btn ${filterMode === 'all' ? 'active' : ''}`}
-                  onClick={() => setFilterMode('all')}
-                  title={t('podcasts.filterAllTitle')}
+                <div
+                  className="episode-filters"
+                  role="group"
+                  aria-label={t('podcasts.filterEpisodes')}
                 >
-                  {t('podcasts.filterAll')}
-                </button>
-                <button
-                  type="button"
-                  className={`podcast-toolbar-btn ${filterMode === 'unplayed' ? 'active' : ''}`}
-                  onClick={() => setFilterMode(filterMode === 'unplayed' ? 'all' : 'unplayed')}
-                  title={t('podcasts.filterUnplayedTitle')}
-                >
-                  <Icon name="history" /> {t('podcasts.filterUnplayed')}
-                </button>
-                <button
-                  type="button"
-                  className={`podcast-toolbar-btn ${filterMode === 'favorited' ? 'active' : ''}`}
-                  onClick={() => setFilterMode(filterMode === 'favorited' ? 'all' : 'favorited')}
-                  title={t('podcasts.filterFavoritedTitle')}
-                >
-                  <Icon name="heart" /> {t('podcasts.filterFavorited')}
-                </button>
+                  <button
+                    type="button"
+                    aria-pressed={filterMode === 'all'}
+                    className={`podcast-toolbar-btn ${filterMode === 'all' ? 'active' : ''}`}
+                    onClick={() => setFilterMode('all')}
+                    title={t('podcasts.filterAllTitle')}
+                  >
+                    {t('podcasts.filterAll')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={filterMode === 'unplayed'}
+                    className={`podcast-toolbar-btn ${filterMode === 'unplayed' ? 'active' : ''}`}
+                    onClick={() => setFilterMode(filterMode === 'unplayed' ? 'all' : 'unplayed')}
+                    title={t('podcasts.filterUnplayedTitle')}
+                  >
+                    <Icon name="history" /> {t('podcasts.filterUnplayed')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={filterMode === 'favorited'}
+                    className={`podcast-toolbar-btn ${filterMode === 'favorited' ? 'active' : ''}`}
+                    onClick={() => setFilterMode(filterMode === 'favorited' ? 'all' : 'favorited')}
+                    title={t('podcasts.filterFavoritedTitle')}
+                  >
+                    <Icon name="heart" /> {t('podcasts.filterFavorited')}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1643,14 +1654,18 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                           className="episode-play-btn"
                           onClick={() => playEpisode(ep, selectedPodcast)}
                           title={t('podcasts.playEpisodeTitle')}
+                          aria-label={t('podcasts.playEpisodeTitle')}
                         >
-                          ▶
+                          <Icon name="play" />
                         </button>
                         <div className="episode-main-info">
                           <button
                             type="button"
                             className="episode-title episode-title-button"
-                            onClick={() => setSelectedEpisode(ep)}
+                            onClick={() => {
+                              setShowTranscript(false);
+                              setSelectedEpisode(ep);
+                            }}
                             title={t('podcasts.episodeDetailsTitle')}
                           >
                             {ep.title}
@@ -1757,6 +1772,17 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
                           )}
                         </div>
                         <div className="episode-row-actions">
+                          <button
+                            type="button"
+                            className="episode-transcript-btn"
+                            aria-haspopup="dialog"
+                            onClick={() => {
+                              setShowTranscript(true);
+                              setSelectedEpisode(ep);
+                            }}
+                          >
+                            {t('podcastStage.transcript')}
+                          </button>
                           <button
                             type="button"
                             className={`episode-queue-btn${
@@ -2301,6 +2327,8 @@ export const PodcastsPage: React.FC<PodcastsProps> = ({
       )}
       {selectedEpisode && selectedPodcast && (
         <PodcastEpisodeDialog
+          key={selectedEpisode.id}
+          initialTranscript={showTranscript}
           episode={selectedEpisode}
           podcast={selectedPodcast}
           date={formatEpisodeDate(selectedEpisode.pub_date)}

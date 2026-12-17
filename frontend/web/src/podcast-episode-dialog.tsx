@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { PodcastTranscript, useEpisodeTranscript } from './podcast-transcript';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from './dialog-close';
 import { openModalDialog } from './modal-dialog';
@@ -10,6 +11,7 @@ import './podcast-episode-dialog.css';
 
 export function PodcastEpisodeDialog({
   episode,
+  initialTranscript,
   podcast,
   date,
   duration,
@@ -20,6 +22,7 @@ export function PodcastEpisodeDialog({
   favorites,
 }: {
   episode: PodcastEpisode;
+  initialTranscript: boolean;
   podcast: PodcastSummary;
   date: string;
   duration: string;
@@ -31,6 +34,8 @@ export function PodcastEpisodeDialog({
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [transcript, setTranscript] = useState(initialTranscript);
+  const session = useEpisodeTranscript(transcript ? episode.id : null);
   useEffect(() => openModalDialog(dialog.current), []);
   const extension = new URL(episode.audio_url).pathname.match(
     /\.(mp3|m4a|aac|ogg|opus|flac|wav|webm)$/i,
@@ -78,17 +83,33 @@ export function PodcastEpisodeDialog({
       </header>
       <section
         className="episode-dialog-description"
-        aria-label={t('podcastEpisodeDialog.descriptionAriaLabel')}
+        aria-label={t(
+          transcript ? 'podcastStage.transcript' : 'podcastEpisodeDialog.descriptionAriaLabel',
+        )}
         tabIndex={0}
       >
-        <h3>{t('podcastEpisodeDialog.descriptionHeading')}</h3>
-        {renderPodcastDescription(episode.description) || (
-          <p>{t('podcastEpisodeDialog.noDescription')}</p>
+        <div className="episode-dialog-views">
+          <button type="button" aria-pressed={!transcript} onClick={() => setTranscript(false)}>
+            {t('podcastEpisodeDialog.descriptionHeading')}
+          </button>
+          <button type="button" aria-pressed={transcript} onClick={() => setTranscript(true)}>
+            {t('podcastStage.transcript')}
+          </button>
+        </div>
+        {transcript ? (
+          <PodcastTranscript
+            session={session}
+            segments={session.remote?.transcript?.segments ?? null}
+          />
+        ) : (
+          renderPodcastDescription(episode.description) || (
+            <p>{t('podcastEpisodeDialog.noDescription')}</p>
+          )
         )}
       </section>
       <footer className="episode-dialog-footer">
         <div className="episode-dialog-playback">
-          <button type="button" className="primary" onClick={onPlay}>
+          <button type="button" className={transcript ? undefined : 'primary'} onClick={onPlay}>
             <Icon name="play" />
             {t('podcastEpisodeDialog.playEpisode')}
           </button>

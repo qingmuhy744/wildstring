@@ -241,6 +241,16 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
     await setTheme(page, theme);
     await expectContrast(page.locator('.podcast-meta-author'));
     const sort = page.locator('.podcast-sort-control');
+    const heights = await page
+      .locator(
+        '.podcast-toolbar .podcast-search-input, .podcast-sort-control, .episode-filters button',
+      )
+      .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height));
+    expect(heights).toHaveLength(5);
+    expect(new Set(heights).size).toBe(1);
+    const play = page.locator('.episode-play-btn').first();
+    await play.hover();
+    await expectContrast(play);
     const before = await sort.boundingBox();
     await page.locator('.podcast-search-input').focus();
     await expect(page.locator('.podcast-search-input')).toHaveCSS('transition-duration', '0s');

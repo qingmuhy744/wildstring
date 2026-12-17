@@ -1,4 +1,4 @@
-import { PodcastTranscript, type Segment } from './podcast-transcript';
+import { PodcastTranscript, useEpisodeTranscript, type Segment } from './podcast-transcript';
 import type { CastController } from './cast';
 import { restrictedRange, VolumeRange } from './cast-output';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
@@ -15,15 +15,6 @@ import { maybePlayRadioClick } from './radio-click';
 import type { PodcastOrder } from './podcast-continuation';
 import { renderPodcastDescription } from './podcast-description';
 import { episodeId as rawEpisodeId } from './podcast-progress';
-import {
-  cancelEpisodeTranscription,
-  fetchEpisodeTranscript,
-  PODCAST_TRANSCRIPTION_EVENT,
-  startEpisodeTranscription,
-  type EpisodeTranscriptResponse,
-  type TranscriptionEventPayload,
-} from './podcast-transcription';
-
 function date(value?: string | null) {
   const parsed = Date.parse(value || '');
   return Number.isFinite(parsed)
@@ -560,99 +551,11 @@ export function PodcastStage({
   const transcript = transcriptFor === track.id;
   const [pinned, setPinned] = useState(false);
   const [loaded, setLoaded] = useState<{ episode: string; segments: Segment[] } | null>(null);
-  const [remoteTranscript, setRemoteTranscript] = useState<EpisodeTranscriptResponse | null>(null);
-  const [remoteLoading, setRemoteLoading] = useState(false);
-  const [remoteError, setRemoteError] = useState('');
-  const [transcriptBusy, setTranscriptBusy] = useState(false);
-  const [reloadTick, setReloadTick] = useState(0);
-  const fetchSeq = useRef(0);
-  const epId = rawEpisodeId(track.id);
-  const currentRemote = epId && remoteTranscript?.episode_id === epId ? remoteTranscript : null;
+  const session = useEpisodeTranscript(transcript ? rawEpisodeId(track.id) : null);
   const hasLocalOverride = loaded?.episode === track.id;
   const segments = hasLocalOverride
     ? loaded.segments
-    : (currentRemote?.transcript?.segments ?? null);
-  useEffect(() => {
-    if (!transcript || !epId) return;
-    let cancelled = false;
-    const loadRemote = (showLoading: boolean) => {
-      const seq = ++fetchSeq.current;
-      if (showLoading) {
-        setRemoteLoading(true);
-        setRemoteError('');
-      }
-      void fetchEpisodeTranscript(epId)
-        .then((data) => {
-          if (!cancelled && seq === fetchSeq.current) {
-            setRemoteTranscript(data);
-            setRemoteError('');
-          }
-        })
-        .catch(() => {
-          if (!cancelled && seq === fetchSeq.current && showLoading) {
-            setRemoteError(t('podcastStage.loadTranscriptFailed'));
-          }
-        })
-        .finally(() => {
-          if (!cancelled && seq === fetchSeq.current && showLoading) setRemoteLoading(false);
-        });
-    };
-    loadRemote(true);
-    const onEvent = (event: Event) => {
-      const detail = (event as CustomEvent<TranscriptionEventPayload>).detail;
-      if (!detail || detail.episode_id !== epId) return;
-      loadRemote(false);
-    };
-    window.addEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(PODCAST_TRANSCRIPTION_EVENT, onEvent);
-    };
-  }, [transcript, epId, reloadTick, t]);
-  useEffect(() => {
-    if (
-      !transcript ||
-      !epId ||
-      (currentRemote?.status !== 'queued' && currentRemote?.status !== 'running')
-    )
-      return;
-    let cancelled = false;
-    const timer = window.setInterval(() => {
-      void fetchEpisodeTranscript(epId)
-        .then((data) => {
-          if (!cancelled) setRemoteTranscript(data);
-        })
-        .catch(() => {});
-    }, 5000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [transcript, epId, currentRemote?.status]);
-  const handleStartTranscription = async (force = false) => {
-    if (!epId) return;
-    setTranscriptBusy(true);
-    setRemoteError('');
-    try {
-      setRemoteTranscript(await startEpisodeTranscription(epId, { force }));
-    } catch (reason) {
-      setRemoteError(reason instanceof Error ? reason.message : t('common.actionError'));
-    } finally {
-      setTranscriptBusy(false);
-    }
-  };
-  const handleCancelTranscription = async () => {
-    if (!epId) return;
-    setTranscriptBusy(true);
-    setRemoteError('');
-    try {
-      setRemoteTranscript(await cancelEpisodeTranscription(epId));
-    } catch (reason) {
-      setRemoteError(reason instanceof Error ? reason.message : t('common.actionError'));
-    } finally {
-      setTranscriptBusy(false);
-    }
-  };
+    : (session.remote?.transcript?.segments ?? null);
   const timeline = new Map<number, string>();
   const seek = canSeek
     ? (seconds: number) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
@@ -833,13 +736,7 @@ export function PodcastStage({
               <PodcastTranscript
                 segments={segments}
                 hasLocalOverride={hasLocalOverride}
-                remote={currentRemote}
-                remoteLoading={remoteLoading}
-                remoteError={remoteError}
-                actionBusy={transcriptBusy}
-                onStartTranscription={(force) => void handleStartTranscription(force)}
-                onCancelTranscription={() => void handleCancelTranscription()}
-                onReloadRemote={() => setReloadTick((v) => v + 1)}
+                session={session}
                 onLoad={(rows) => setLoaded(rows ? { episode: track.id, segments: rows } : null)}
                 timeline={timeline}
                 position={position}
