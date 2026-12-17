@@ -15,6 +15,7 @@ def test_startup_and_readiness_do_not_modify_music(settings: Settings):
     original = settings.library_dir / "track.txt"
     original.write_bytes(b"fixture, not an audio file")
     with TestClient(create_app(settings)) as client:
+        downloaders = list(client.app.state.podcasts._download_workers)
         assert client.get("/health").json()["status"] == "ok"
         response = client.get("/health/ready")
         assert response.status_code == 200
@@ -25,6 +26,7 @@ def test_startup_and_readiness_do_not_modify_music(settings: Settings):
         }
         assert (settings.data_dir / "wildstring.sqlite3").is_file()
         assert not list(settings.data_dir.glob("tmp*"))
+    assert downloaders and not any(thread.is_alive() for thread in downloaders)
     assert original.read_bytes() == b"fixture, not an audio file"
     assert list(settings.library_dir.iterdir()) == [original]
 

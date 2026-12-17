@@ -321,6 +321,10 @@ def test_schema39_upgrade_preserves_associations_policies_and_manual_resources(p
     assert path.read_bytes() == b"legacy audio"
 
 
+def queued_downloads(manager):
+    return manager._fast_download_queue.qsize() + manager._slow_download_queue.qsize()
+
+
 def test_two_personal_policies_use_one_download_task_per_episode(personal, settings):
     from wildstring.podcast_download_settings import DownloadSettingsUpdate
     from wildstring.podcasts import PodcastManager
@@ -333,10 +337,10 @@ def test_two_personal_policies_use_one_download_task_per_episode(personal, setti
     body = DownloadSettingsUpdate(version=1, download_policy="latest_3")
     manager.auto_downloads.configure("admin", "east", body)
     manager.auto_downloads.configure(user, "east", body)
-    assert manager._download_queue.qsize() == 3
+    assert queued_downloads(manager) == 3
     assert set(manager._queued_episodes) == {"e6", "e5", "e4"}
     manager.auto_downloads.reconcile_all()
-    assert manager._download_queue.qsize() == 3
+    assert queued_downloads(manager) == 3
     with db.connect() as conn:
         assert conn.execute("SELECT count(*) FROM podcast_resource_refs").fetchone()[0] == 6
     assert manager.auto_downloads.settings(user, "east")["download_policy"] == "latest_3"
@@ -443,7 +447,7 @@ def test_playback_cache_and_next_episode_share_tasks_but_track_each_account(pers
     assert manager.resources.playback_ids("admin") == set()
     assert manager.queue_playback_cache("e6", "admin", "wifi") == 0
     assert manager.resources.playback_ids("admin") == {"e6", "e5"}
-    assert manager._download_queue.qsize() == 2
+    assert queued_downloads(manager) == 2
     assert references(db, user) == references(db, "admin") == {}
 
 
@@ -581,7 +585,7 @@ def test_fast_and_slow_lanes_isolate_queues_and_prioritize_interactive_saves(per
     # Interactive manual save on 'e1' (same normal show) -> goes to fast lane with priority=0 (jumps to front!)
     manager.resources.save("e1", user)
     assert manager._fast_download_queue.qsize() == 4
-    first_out = manager._fast_download_queue.get(timeout=0.1)
+    first_out = manager._fast_download_queue.get()
     assert first_out == "e1"
 
     # Enable slow_download on 'east' and save 'e2' -> isolated into slow lane
@@ -589,4 +593,10 @@ def test_fast_and_slow_lanes_isolate_queues_and_prioritize_interactive_saves(per
         conn.execute("UPDATE podcasts SET slow_download = 1 WHERE id = 'east'")
     manager.resources.save("e2", "admin")
     assert manager._slow_download_queue.qsize() == 1
-    assert manager._slow_download_queue.get(timeout=0.1) == "e2"
+    # Stopping either lane must not consume work that is still queued.
+    manager.stop()
+    assert manager._fast_download_queue.get() is None
+    assert manager._slow_download_queue.get() is None
+    manager.stopping.clear()
+    assert manager._slow_download_queue.get() == "e2"
+    assert manager._fast_download_queue.qsize() == 3
