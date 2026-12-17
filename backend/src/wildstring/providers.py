@@ -59,6 +59,8 @@ from wildstring.task_notifications import metadata_result
 
 MB = "https://musicbrainz.org/ws/2/"
 FM = "https://ws.audioscrobbler.com/2.0/"
+APPLE_MUSIC = "https://rss.marketingtools.apple.com/api/v2/"
+LB_SIMILAR = "https://labs.api.listenbrainz.org/similar-artists/json"
 ACOUSTID = "https://api.acoustid.org/v2/lookup"
 UA = "WildString/0.3.3 (https://github.com/qingmuhy744/wildstring)"
 logger = logging.getLogger(__name__)
@@ -285,6 +287,10 @@ class Providers:
             if url == FM
             else "musicbrainz"
             if url.startswith(MB)
+            else "apple_music"
+            if url.startswith(APPLE_MUSIC)
+            else "listenbrainz"
+            if url == LB_SIMILAR
             else "caa"
         )
         post = url == ACOUSTID or (
@@ -351,7 +357,7 @@ class Providers:
                         http_status=error.http_status,
                     ) from None
                 result = raw if image else json.loads(raw)
-                if not image and not isinstance(result, dict):
+                if not image and not isinstance(result, list if url == LB_SIMILAR else dict):
                     raise ProviderError("provider_invalid_response")
                 if url == ACOUSTID and result.get("status") != "ok":
                     raise acoustid_failure(result)

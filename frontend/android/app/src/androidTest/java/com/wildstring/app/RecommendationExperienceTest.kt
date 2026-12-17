@@ -382,6 +382,15 @@ class RecommendationExperienceTest {
                 compose.onNodeWithTag("daily-more-actions").performClick()
                 compose.onNodeWithTag("recommendation-settings").performClick()
                 compose.onNodeWithTag("recommendation-source-community").performScrollTo().assertIsOn().performClick().assertIsOff()
+                for (source in listOf("apple_music_charts", "listenbrainz_artists")) {
+                    compose.onNodeWithTag("recommendation-source-$source").performScrollTo().assertIsOff().performClick().assertIsOn()
+                }
+                compose.onNodeWithTag("recommendation-source-lastfm_tags").performScrollTo()
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    capture("recommendation-sources-$theme.png")
+                }
+                compose.runOnIdle { vm.settings.appearance("light") }
                 compose.onNodeWithTag("ai-connection-choice").performScrollTo().performClick()
                 compose.waitUntil(10_000) { compose.onAllNodesWithTag("ai-connection-personal-one").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("ai-connection-personal-one").performClick()
@@ -392,6 +401,7 @@ class RecommendationExperienceTest {
                 compose.waitUntil(10_000) { JsonParser.parseString(fixture.preferences).asJsonObject.number("version") == 2L }
                 val saved = JsonParser.parseString(fixture.preferences).asJsonObject
                 assertEquals("personal-one", saved.text("connection_id")); assertFalse(saved["sources"].asJsonArray.any { it.asString == "community" })
+                assertTrue(saved["sources"].asJsonArray.map { it.asString }.containsAll(listOf("apple_music_charts", "listenbrainz_artists")))
                 capture("recommendation-daily-phone.png")
                 compose.onNodeWithTag("daily-recommendations").performScrollToIndex(0)
                 compose.onNodeWithTag("daily-more-actions").performClick()
@@ -653,18 +663,26 @@ class RecommendationExperienceTest {
                     capture("external-$theme.png")
                 }
                 compose.runOnIdle { vm.settings.appearance("light") }
-                compose.onAllNodesWithText("复制歌名").onFirst().performClick()
-                compose.onNodeWithText("已复制艺人和歌名").assertExists()
                 compose.onNode(hasText("想听", substring = false) and hasAnyAncestor(hasTestTag("external-item-outside"))).performScrollTo().performClick()
                 compose.waitUntil(10_000) { fixture.wanted }
                 compose.waitUntil(10_000) { compose.onAllNodesWithText("已想听").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("external-music").performScrollToNode(hasTestTag("external-music-settings"))
                 compose.onNodeWithTag("external-music-settings").performClick()
                 compose.onNodeWithText("每 7 天（推荐）").performClick(); compose.onNodeWithText("仅手动").performClick()
+                compose.onNodeWithTag("external-source-apple_music_charts").performScrollTo().assertIsOff().performClick().assertIsOn()
+                compose.onNodeWithTag("external-source-lastfm_artists").performScrollTo()
+                for (theme in listOf("light", "dark")) {
+                    compose.runOnIdle { vm.settings.appearance(theme) }
+                    capture("recommendation-external-sources-$theme.png")
+                }
+                compose.runOnIdle { vm.settings.appearance("light") }
                 compose.onNodeWithText("保存设置").performClick()
                 compose.waitUntil(10_000) { JsonParser.parseString(fixture.preferences).asJsonObject.number("external_refresh_days") == 0L }
                 val prefs = JsonParser.parseString(fixture.preferences).asJsonObject
+                assertTrue(prefs["external_sources"].asJsonArray.any { it.asString == "apple_music_charts" })
                 assertFalse(prefs.flag("external_use_ai")); assertEquals("local", prefs.text("connection_id"))
+                compose.onAllNodesWithText("复制歌名").onFirst().performClick()
+                compose.onNodeWithText("已复制艺人和歌名").assertExists()
                 compose.onNodeWithTag("external-music").performScrollToIndex(0)
                 compose.onNode(hasText(uiString(R.string.ext_music_want_to_listen), substring = false) and hasClickAction())
                     .performClick()
