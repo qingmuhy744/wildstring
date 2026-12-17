@@ -36,11 +36,6 @@ class CatalogWindowTest {
         assertEquals(artist, artists.artistAt(100))
         assertNull(albums.albumAt(99))
         assertNull(artists.artistAt(99))
-        for (kind in listOf("albums", "artists", "tracks")) {
-            val query = CatalogQuery(tab = "library", kind = kind)
-            assertTrue(query.indexed)
-            assertFalse(query.copy(order = "desc").indexed)
-        }
     }
 
     @Test fun evictedPagesRemainMissingWithoutRenumberingOtherRows() {
@@ -60,9 +55,12 @@ class CatalogWindowTest {
     }
 
     @Test fun indexIsOnlyAvailableForNameOrderedCatalogs() {
+        for (kind in listOf("albums", "artists", "tracks")) {
+            val query = CatalogQuery(tab = "library", kind = kind)
+            assertTrue(query.indexed)
+            assertFalse(query.copy(order = "desc").indexed)
+        }
         val query = CatalogQuery(tab = "library", kind = "tracks")
-        assertTrue(query.indexed)
-        assertFalse(query.copy(order = "desc").indexed)
         assertTrue(query.copy(collection = "artists", collectionId = "artist").indexed)
         assertFalse(query.copy(sort = "play_count").indexed)
         assertFalse(query.copy(kind = "recent").indexed)

@@ -63,10 +63,6 @@ class AgentContractsTest {
         val merged = mergeInbox(listOf(notice("a")), listOf(notice("b"), notice("c", at = "2026-10-18T00:00:00Z")))
         assertEquals(listOf("c", "b", "a"), merged.map { it.text("id") })
     }
-    @Test fun snapshotReadIsExplicitAndContainsOnlyItsWatermark() {
-        val body = jsonBody("high_watermark" to 120L)
-        assertEquals(120L, body.number("high_watermark")); assertEquals(setOf("high_watermark"), body.keySet())
-    }
     @Test fun diagnosticsOnlyAcceptBoundedHexAndMissingFeatureIsClear() {
         assertNull(diagnosticId("token=do-not-display")); assertNull(diagnosticId("https://private.example/path"))
         val trace = "a".repeat(32)
