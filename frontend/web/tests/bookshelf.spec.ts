@@ -2674,8 +2674,17 @@ test('混合返回历史依次恢复书架、设置、节目和出版方', async
     publisher,
   };
   await page.route('**/api/v1/podcasts?followed=true', (route) => route.fulfill({ json: [show] }));
-  await page.route('**/api/v1/podcasts/history-show', (route) =>
-    route.fulfill({ json: { podcast: show, episodes: [] } }),
+  await page.route('**/api/v1/podcasts/history-show/episodes?*', (route) =>
+    route.fulfill({
+      json: {
+        podcast: show,
+        episodes: [],
+        total: 0,
+        saved_episodes: 0,
+        resume_episode: null,
+        next_cursor: null,
+      },
+    }),
   );
   await page.route('**/api/v1/podcasts/publishers/history-publisher', (route) =>
     route.fulfill({ json: { publisher, podcasts: [show] } }),

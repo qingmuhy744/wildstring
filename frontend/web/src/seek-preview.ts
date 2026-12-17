@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type PointerEvent } from 'react';
+import { useState, type FormEvent, type PointerEvent } from 'react';
 
 // Keep pointer previews local. Only the final target belongs to the audio clock and sync.
 export function useSeekPreview(
@@ -21,7 +21,8 @@ export function useSeekPreview(
         // Let the native range thumb own capture. Capturing the input stops WebKit drags.
         setDrag({ target, pointer: event.pointerId, value: null });
       },
-      onChange(event: ChangeEvent<HTMLInputElement>) {
+      // A remote seek is asynchronous. The later change event can contain the old device position.
+      onInput(event: FormEvent<HTMLInputElement>) {
         const value = event.currentTarget.valueAsNumber;
         if (drag) setDrag({ ...drag, value });
         else seek(value, false);

@@ -1732,14 +1732,15 @@ test('失败单集显示翻译后的下载重试并重新保存', async ({ page,
   await podcastCatalog(page);
   const podcasts = await (await page.request.get('/api/v1/podcasts')).json();
   const { id } = podcasts.find((show: { title: string }) => show.title === '午后广播测试')!;
+  let retried = false;
   await page.route(`**/api/v1/podcasts/${id}/episodes?*`, async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
-    detail.episodes.find((episode: { id: string }) => episode.id === 'radio-6').download_status =
-      'failed';
+    const episode = detail.episodes.find((item: { id: string }) => item.id === 'radio-6');
+    episode.download_status = retried ? 'downloaded' : 'failed';
+    episode.resource_saved = retried;
     return route.fulfill({ response, json: detail });
   });
-  let retried = false;
   await page.route('**/api/v1/podcasts/episodes/radio-6/download', (route) => {
     retried = route.request().method() === 'POST';
     return route.fulfill({ json: { saved: true, reused: true } });
