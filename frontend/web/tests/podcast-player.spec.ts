@@ -147,10 +147,13 @@ test('待播列表可从节目列表和详情直接打开', async ({ page }, inf
 });
 
 test('广播报保留报头和页脚，无简介显示空态', async ({ page }) => {
-  await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+  await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
-    for (const episode of detail.episodes) episode.description = '';
+    for (const episode of detail.episodes) {
+      episode.description = '';
+      episode.description_truncated = false;
+    }
     await route.fulfill({ response, json: detail });
   });
   await openRadio(page);
@@ -496,6 +499,46 @@ test('真实接口：顺序切换、跳过已听完、偏好恢复，收起界�
   expect(failures).toEqual([]);
 });
 
+test('节目分页失败可重试，跨页续播跳过已听完，切集只按需读取当前简介', async ({ page }) => {
+  const show = '/api/v1/podcasts/radio-test';
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(new URL(request.url()).pathname));
+  let failNext = true;
+  await page.route(`**${show}/episodes?*`, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('after') && failNext) {
+      failNext = false;
+      await route.fulfill({ status: 503 });
+      return;
+    }
+    // Use the real cursor with two of the six local audio fixtures per page.
+    url.searchParams.set('limit', '2');
+    await route.continue({ url: url.href });
+  });
+  await page.route(
+    '**/api/v1/podcasts/episodes/radio-6',
+    (route) => route.fulfill({ status: 503 }),
+    { times: 1 },
+  );
+  await openRadio(page);
+  const article = page.locator('.newspaper-body');
+  await article.getByRole('button', { name: '重试' }).click();
+  await expect(article.getByText('本期话题')).toHaveCount(12);
+  await expect(page.locator('.programme-track').nth(1)).toContainText('第 3 集');
+  await page.getByRole('button', { name: '下一集', exact: true }).click();
+  await expect(page.locator('.newspaper-episode-title')).toContainText('第 5 集');
+  await expect(article.getByText('本期话题')).toHaveCount(12);
+  await expect(page.locator('.programme-track').first()).toContainText('第 3 集');
+  await page.getByRole('button', { name: '收音机暂停' }).click();
+  await page.getByRole('button', { name: '收起全屏播放' }).click();
+  await expect(page.locator('.podcast-episode-row')).toHaveCount(2);
+  await page.locator('.podcast-episodes-list').getByRole('button', { name: '重试' }).click();
+  await expect(page.locator('.podcast-episode-row').nth(3)).toContainText('第 3 集');
+  expect(requests.filter((path) => path === show)).toHaveLength(0);
+  expect(requests.filter((path) => path === show + '/playback')).toHaveLength(1);
+  expect(requests).not.toContain('/api/v1/podcasts/episodes/radio-4');
+});
+
 test('播客续播偏好保存失败可以重试，重试只提交偏好', async ({ page }) => {
   await openRadio(page);
   const preferencePath = '/api/v1/podcasts/queue/preferences';
@@ -587,7 +630,7 @@ test('播放中的单集收藏在全屏、迷你条、详情和筛选间同步�
 test('播客长标题换行时收藏按钮仍对齐首行右侧', async ({ page }, info) => {
   const title =
     '第 6 集：从海峡两岸的声音说起，聊聊那些年在电台里遇见的人和事 feat. TheAfternoonRadioBroadcastSpecialEdition';
-  await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+  await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
     detail.episodes.find((episode: { id: string }) => episode.id === 'radio-6').title = title;
@@ -1109,6 +1152,9 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
     episodes: [1, 2, 3].map((n) => ({
       id: `radio-${n}`,
       podcast_id: 'radio-second',
+      podcast_title: '夜间故事测试',
+      author: '撒野测试',
+      cover_url: '',
       guid: `radio-${n}`,
       title: `夜间第 ${n} 集`,
       description: '',
@@ -1133,7 +1179,7 @@ test('音乐单曲循环不接管播客结束，节目线不改走待播列表',
     ],
   };
 
-  await page.route('**/api/v1/podcasts/radio-second', async (route) => {
+  await page.route('**/api/v1/podcasts/radio-second/playback', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -1686,7 +1732,7 @@ test('失败单集显示翻译后的下载重试并重新保存', async ({ page,
   await podcastCatalog(page);
   const podcasts = await (await page.request.get('/api/v1/podcasts')).json();
   const { id } = podcasts.find((show: { title: string }) => show.title === '午后广播测试')!;
-  await page.route(`**/api/v1/podcasts/${id}`, async (route) => {
+  await page.route(`**/api/v1/podcasts/${id}/episodes?*`, async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
     detail.episodes.find((episode: { id: string }) => episode.id === 'radio-6').download_status =
@@ -1945,9 +1991,10 @@ for (const timed of [true, false]) {
   test(`文章${timed ? '按时间码高亮，手动滚动后只由读者决定返回' : '无时间码时不显示返回按钮'}`, async ({
     page,
   }) => {
-    await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+    await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
       const response = await route.fetch();
       const json = await response.json();
+      json.episodes[0].description_truncated = false;
       json.episodes[0].description =
         (timed ? '<p>00:02 片头</p><p>0:00:06 正文</p><p>00:22 尾声</p>' : '') +
         '<p>冬日午后的散步</p>'.repeat(40);
@@ -2014,6 +2061,54 @@ test('规则批量加到最前保留列表顺序和失败项', async ({ page }, 
     'queue_next',
   );
   await captureThemes(page, dialog, info, 'rules-partial');
+});
+
+test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当前句', async ({ page }) => {
+  await openRadio(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const paper = page.locator('.radio-newspaper');
+  await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
+  const segments = Array.from({ length: 32 }, (_, i) => ({
+    start: i / 2,
+    end: (i + 1) / 2,
+    speaker: 'S01',
+    text: `第 ${i + 1} 句`,
+  }));
+  await paper.locator('input[type=file]').setInputFiles({
+    name: 'segments.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(segments)),
+  });
+  const reader = paper.locator('.newspaper-reader');
+  const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
+  const centered = async (second: number) => {
+    const line = reader.locator('.transcript-lines li').nth(second * 2);
+    await expect(line).toHaveAttribute('aria-current', 'time');
+    await expect
+      .poll(() =>
+        line.evaluate((element) => {
+          const parent = element.closest('.newspaper-reader')!;
+          const top = parent.querySelector('.transcript-toolbar')!.getBoundingClientRect().bottom;
+          const bottom = parent.getBoundingClientRect().bottom;
+          const row = element.getBoundingClientRect();
+          return Math.abs((row.top + row.bottom - top - bottom) / 2);
+        }),
+      )
+      .toBeLessThan(2);
+  };
+  await tuner.fill('4');
+  await centered(4);
+  await tuner.fill('5');
+  await centered(5);
+  await reader.dispatchEvent('wheel', { deltaY: -80 });
+  const resume = paper.getByRole('button', { name: '回到当前句' });
+  await expect(resume).toBeVisible();
+  const before = await reader.evaluate((el) => el.scrollTop);
+  await tuner.fill('8');
+  await expect(reader.locator('li[aria-current="time"]')).toContainText('第 17 句');
+  expect(await reader.evaluate((el) => el.scrollTop)).toBe(before);
+  await resume.click();
+  await centered(8);
 });
 
 test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page }, info) => {

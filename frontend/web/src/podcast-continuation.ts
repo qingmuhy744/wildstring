@@ -1,6 +1,5 @@
 import type { Track } from './api';
-import type { PodcastDetail } from './podcasts';
-import { podcastEpisodeToTrack } from './podcast-track';
+import { podcastEpisodeToTrack, type PodcastPlaybackOrder } from './podcast-track';
 
 export type PodcastOrder = 'follow' | 'asc' | 'desc' | 'off';
 export type PodcastPreference = {
@@ -123,7 +122,7 @@ export function podcastAutoContinues(preference: PodcastPreference) {
 // Read-only lookahead. Never returns the current episode or a rewritten queue.
 export function nextPodcastPreview(
   currentTrackId: string | null | undefined,
-  detail: PodcastDetail | null | undefined,
+  detail: PodcastPlaybackOrder | null | undefined,
   preference: PodcastPreference,
   dismissed: ReadonlySet<string>,
   options?: { listOrder?: 'asc' | 'desc'; excludeIds?: ReadonlySet<string> },
@@ -161,7 +160,7 @@ export function nextPodcastPreview(
 /** One step along the show order. Forward skips completed episodes; back steps to the previous episode. */
 export function adjacentPodcastEpisode(
   currentTrackId: string | null | undefined,
-  detail: PodcastDetail | null | undefined,
+  detail: PodcastPlaybackOrder | null | undefined,
   preference: PodcastPreference,
   dismissed: ReadonlySet<string>,
   step: 1 | -1,
@@ -195,7 +194,7 @@ export function adjacentPodcastEpisode(
 /** Same preview, addressed by the current track instead of its id. */
 export function previewPodcastTracks(
   current: Track | undefined,
-  detail: PodcastDetail | null,
+  detail: PodcastPlaybackOrder | null,
   preference: PodcastPreference,
   blocked: ReadonlySet<string>,
 ): Track[] {

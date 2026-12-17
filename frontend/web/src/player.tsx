@@ -73,7 +73,7 @@ import type { DailyRecommendation } from './recommendation-types';
 import { libraryUser, selectedLibrary } from './library-context';
 import type { MusicLibrary } from './music-libraries';
 import { GainControls, usePlaybackGain } from './playback-gain';
-import type { PodcastDetail } from './podcasts';
+import type { PodcastPlaybackOrder } from './podcast-track';
 import {
   adjacentPodcastEpisode,
   nextPodcastPreview,
@@ -414,7 +414,7 @@ export function usePlayer(userId: string) {
   const suppressSeekCheckpoint = useRef(false);
   const current = queue[index];
   const playbackRate = current?.podcast_id ? podcastPlaybackRate : 1;
-  const [podcastDetail, setPodcastDetail] = useState<PodcastDetail | null>(null);
+  const [podcastDetail, setPodcastDetail] = useState<PodcastPlaybackOrder | null>(null);
   const [podcastPreference, setPodcastPreference] =
     useState<PodcastPreference>(defaultPodcastPreference);
   const [podcastQueueStatus, setPodcastQueueStatus] = useState<'loading' | 'ready' | 'error'>(
@@ -450,7 +450,9 @@ export function usePlayer(userId: string) {
     if (pendingPreference) preferenceShowRef.current = show;
     setPodcastQueueStatus('loading');
     const controller = new AbortController();
-    void api<PodcastDetail>(`/podcasts/${encodeURIComponent(show)}`, { signal: controller.signal })
+    void api<PodcastPlaybackOrder>(`/podcasts/${encodeURIComponent(show)}/playback`, {
+      signal: controller.signal,
+    })
       .then((detail) => {
         if (controller.signal.aborted) return;
         setPodcastDetail(detail);
@@ -474,7 +476,7 @@ export function usePlayer(userId: string) {
         });
     }
     return () => controller.abort();
-  }, [current?.id, current?.podcast_id, userId]);
+  }, [current?.podcast_id, userId]);
   useEffect(() => {
     const updated = (event: Event) => {
       const progress = (
@@ -1654,7 +1656,7 @@ export function usePlayer(userId: string) {
       const activeTrack = liveCurrent;
       const activeShow = activeTrack.podcast_id!;
       const manualCast = !!castOutput.current && !automatic;
-      const stepShow = (detail: PodcastDetail, preference: typeof podcastPreference) => {
+      const stepShow = (detail: PodcastPlaybackOrder, preference: typeof podcastPreference) => {
         const effectivePreference =
           manualCast && !podcastAutoContinues(preference)
             ? { ...preference, order: 'follow' as const, autoContinue: true }
@@ -1771,7 +1773,9 @@ export function usePlayer(userId: string) {
           const detail =
             podcastDetail?.podcast.id === activeShow
               ? podcastDetail
-              : await api<PodcastDetail>(`/podcasts/${encodeURIComponent(activeShow)}`);
+              : await api<PodcastPlaybackOrder>(
+                  `/podcasts/${encodeURIComponent(activeShow)}/playback`,
+                );
           if (intentSnapshot !== podcastIntent.current) return;
           setPodcastDetail(detail);
           setPodcastQueueStatus('ready');

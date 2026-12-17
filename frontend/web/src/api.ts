@@ -10,6 +10,7 @@ export interface Track {
   podcast_list_order?: 'asc' | 'desc';
   podcast_position_seconds?: number;
   podcast_completed?: boolean;
+  podcast_description_truncated?: boolean;
   album_id: string;
   title: string;
   artists: string[];

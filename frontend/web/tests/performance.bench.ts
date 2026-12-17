@@ -126,16 +126,21 @@ test('playback and large lists', async ({ page }, info) => {
     el.currentTime = 0;
     await el.play();
   });
-  const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
+  const detail = await (await page.request.get('/api/v1/podcasts/radio-test/episodes')).json();
   const episodes = Array.from({ length: 500 }, (_, index) => ({
     ...detail.episodes[0],
     id: 'bench-' + index,
     title: '第 ' + index + ' 集',
     episode_number: index,
   }));
-  await page.route('**/api/v1/podcasts/radio-test', (route) =>
+  await page.route('**/api/v1/podcasts/radio-test/episodes?*', (route) =>
     route.fulfill({
-      json: { ...detail, podcast: { ...detail.podcast, episode_count: episodes.length }, episodes },
+      json: {
+        ...detail,
+        total: episodes.length,
+        podcast: { ...detail.podcast, total_episodes: episodes.length },
+        episodes,
+      },
     }),
   );
   await section(page, '播客');

@@ -7,7 +7,7 @@ test.skip(process.env.WILDSTRING_TEST_PODCAST !== '1', 'Requires the isolated po
 test('节目详情可展开简介、分享链接并优先续听最近未听完的单集', async ({ page }) => {
   const errors = await simulateClipboardFallback(page);
   let resume = false;
-  await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+  await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
     detail.podcast.description = '每周午后，和来自不同城市的朋友聊聊声音与生活。'.repeat(12);
@@ -25,6 +25,7 @@ test('节目详情可展开简介、分享链接并优先续听最近未听完�
       recent.position_seconds = 3;
       recent.last_listened_at = '2028-03-13T07:00:00Z';
     }
+    detail.resume_episode = resume ? recent : latest;
     await route.fulfill({ response, json: detail });
   });
   await login(page);
@@ -54,7 +55,7 @@ test('节目详情可展开简介、分享链接并优先续听最近未听完�
 
 test('单集详情可阅读长标题、下载原音频，关闭后返回原入口', async ({ page }, info) => {
   const title = '从一段声音开始：聊聊那些陪伴我们走过漫长旅途的故事，以及下一次出发的方向';
-  await page.route('**/api/v1/podcasts/radio-test', async (route) => {
+  await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
     detail.episodes[0].title = title;

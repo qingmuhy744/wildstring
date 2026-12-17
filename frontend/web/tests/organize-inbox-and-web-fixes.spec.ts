@@ -251,8 +251,8 @@ test('节目详情支持返回时取消、失败重试、底栏及全屏跳回�
   await login(page);
   await podcastCatalog(page);
   const podcast = page.locator('.podcast-card').filter({ hasText: '午后广播测试' });
-  const path = '**/api/v1/podcasts/radio-test';
-  const detail = await (await page.request.get('/api/v1/podcasts/radio-test')).json();
+  const path = '**/api/v1/podcasts/radio-test/episodes?*';
+  const detail = await (await page.request.get('/api/v1/podcasts/radio-test/episodes')).json();
   const shows = await (await page.request.get('/api/v1/podcasts')).json();
   const second = {
     ...shows.find((show: { id: string }) => show.id === 'radio-test'),
@@ -262,7 +262,7 @@ test('节目详情支持返回时取消、失败重试、底栏及全屏跳回�
   await page.route(/\/api\/v1\/podcasts\?followed=true$/, (route) =>
     route.fulfill({ json: [...shows, second] }),
   );
-  await page.route('**/api/v1/podcasts/second-show', (route) =>
+  await page.route('**/api/v1/podcasts/second-show/episodes?*', (route) =>
     route.fulfill({ json: { ...detail, podcast: second } }),
   );
   await page.reload();

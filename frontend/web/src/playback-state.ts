@@ -203,6 +203,7 @@ export function savePlayback(userId: string, state: SavedPlayback) {
                 podcast_list_order: track.podcast_list_order,
                 podcast_position_seconds: track.podcast_position_seconds,
                 podcast_completed: track.podcast_completed,
+                podcast_description_truncated: track.podcast_description_truncated,
                 cover_url: track.cover_url,
                 description: track.description,
                 release_date: track.release_date,

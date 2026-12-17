@@ -3,7 +3,8 @@ import type { Track } from './api';
 export interface PodcastEpisodeTrackSource {
   id: string;
   title: string;
-  description: string;
+  description?: string;
+  description_truncated?: boolean;
   duration_seconds: number;
   pub_date: string;
   episode_number: number | null;
@@ -27,6 +28,11 @@ export interface PodcastTrackSource {
   title: string;
   author: string;
   cover_url: string;
+}
+
+export interface PodcastPlaybackOrder {
+  podcast: PodcastTrackSource;
+  episodes: PodcastEpisodeTrackSource[];
 }
 
 export function podcastEpisodeToTrack(
@@ -55,7 +61,9 @@ export function podcastEpisodeToTrack(
     release_date: episode.pub_date || null,
     original_date: null,
     external_ids: {},
-    description: episode.description || '',
+    description: episode.description ?? '',
+    podcast_description_truncated:
+      episode.description_truncated || episode.description === undefined,
     cover_url: podcast.cover_url || undefined,
     track_number: episode.episode_number,
     disc_number: episode.season_number,

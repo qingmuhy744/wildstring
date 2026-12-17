@@ -4540,6 +4540,7 @@
     "inboxTitle": "管理待播列表与新集自动待播规则",
     "retry": "重试",
     "accessDenied": "此账号无权访问播客，请联系服务器管理员开通权限。",
+    "loadDescriptionFailed": "单集简介未能加载，请检查连接后重试。",
     "loadEpisodeFailed": "单集列表未能加载，请检查连接后重试。",
     "loadSubscriptionsFailed": "订阅列表未能加载，请检查连接后重试。",
     "loadingEpisodes": "正在拉取最新单集…",

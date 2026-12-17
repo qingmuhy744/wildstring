@@ -1981,6 +1981,7 @@ export function Library({
                 canEditPublishers={canManage}
                 canManageSources={canImport}
                 canManageResources={currentUser.profile === 'owner'}
+                currentPodcastId={playingTrack?.podcast_id}
                 currentEpisodeId={
                   playingTrack?.podcast_id ? playingTrack.id.replace(/^podcast_ep_/, '') : null
                 }

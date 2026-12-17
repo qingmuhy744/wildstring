@@ -93,8 +93,7 @@ test.describe('Milestone 2 Adversarial Challenge: Web Episode Favoriting & Synch
     const sortBtn = page.locator('.podcast-sort-direction');
     const firstBefore = await episodeRows.first().locator('.episode-title').innerText();
     await sortBtn.click();
-    const firstAfter = await episodeRows.first().locator('.episode-title').innerText();
-    expect(firstAfter).not.toBe(firstBefore);
+    await expect(episodeRows.first().locator('.episode-title')).not.toHaveText(firstBefore);
 
     // Step 5: Search within "已收藏"
     const searchInput = page.getByPlaceholder('搜索单集...');
@@ -221,8 +220,8 @@ test.describe('Milestone 2 Adversarial Challenge: Web Episode Favoriting & Synch
     page,
   }) => {
     // Intercept podcast detail endpoint to mock all episodes favorited
-    await page.route('**/api/v1/podcasts/radio-test', async (route) => {
-      const response = await route.fetch();
+    await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
+      const response = await route.fetch({ url: route.request().url().split('?')[0] });
       const detail = await response.json();
       for (const ep of detail.episodes) {
         ep.favorite = true;
@@ -245,11 +244,14 @@ test.describe('Milestone 2 Adversarial Challenge: Web Episode Favoriting & Synch
     await expect(episodeRows).toHaveCount(7);
 
     // Verify boundary: unroute and route with 0 episodes
-    await page.unroute('**/api/v1/podcasts/radio-test');
-    await page.route('**/api/v1/podcasts/radio-test', async (route) => {
-      const response = await route.fetch();
+    await page.unroute('**/api/v1/podcasts/radio-test/episodes?*');
+    await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
+      const response = await route.fetch({ url: route.request().url().split('?')[0] });
       const detail = await response.json();
       detail.episodes = [];
+      detail.total = 0;
+      detail.podcast.total_episodes = 0;
+      detail.resume_episode = null;
       await route.fulfill({ response, json: detail });
     });
 
@@ -310,8 +312,8 @@ test.describe('Milestone 2 Adversarial Challenge: Web Episode Favoriting & Synch
     page,
   }) => {
     // Intercept podcast detail to test different property flags
-    await page.route('**/api/v1/podcasts/radio-test', async (route) => {
-      const response = await route.fetch();
+    await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
+      const response = await route.fetch({ url: route.request().url().split('?')[0] });
       const detail = await response.json();
       // Episode 0 has favorite
       detail.episodes[0].favorite = true;
@@ -324,6 +326,10 @@ test.describe('Milestone 2 Adversarial Challenge: Web Episode Favoriting & Synch
         detail.episodes[i].favorite = false;
         detail.episodes[i].favorited = false;
         detail.episodes[i].loved = false;
+      }
+      if (new URL(route.request().url()).searchParams.get('filter') === 'favorited') {
+        detail.episodes = detail.episodes.slice(0, 3);
+        detail.total = 3;
       }
       await route.fulfill({ response, json: detail });
     });
@@ -339,5 +345,10 @@ test.describe('Milestone 2 Adversarial Challenge: Web Episode Favoriting & Synch
     // All three property conventions must be recognized
     const episodeRows = page.locator('.podcast-episode-row');
     await expect(episodeRows).toHaveCount(3);
+    for (const row of await episodeRows.all()) {
+      await row.locator('.row-menu-trigger').click();
+      await expect(page.getByRole('menuitem', { name: '取消收藏' })).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
   });
 });

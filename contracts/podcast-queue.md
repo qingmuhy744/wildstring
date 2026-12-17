@@ -95,6 +95,23 @@ Web 在「待播列表 → 新集自动加入待播」顶部提供「新关注�
 
 需要登录，按当前认证用户隔离，沿用既有 Web CSRF 或 Android 认证方式。路径相对 `/api/v1`。
 
+### 节目单集与播放顺序
+
+三个读取接口都按本账号的[节目访问范围](multiple-libraries.md#播客)校验。无关联或不存在的节目、单集返回 404。Android 等客户端仍可用 `GET /podcasts/{id}` 取得原有完整详情。
+
+`GET /podcasts/{id}/episodes` 返回 `{podcast, episodes, total, saved_episodes, resume_episode, next_cursor}`。Web 用它浏览节目。列表和续听目标的 `description` 为限长简介，`description_truncated` 标明是否省略后文。页大小与摘要长度见[分页实现](../backend/src/wildstring/podcast_catalog.py)。
+
+- `scope=all|downloaded|saved` 分别表示全部单集、服务器已有和我的下载。我的下载合并个人保存、自动下载和播放缓存并去重。`filter=all|unplayed|favorited` 可叠加使用。`q` 在标题和完整简介中做不区分大小写的字面子串匹配。
+- `sort=pub_date|episode_number|duration|title` 和 `order=desc|asc` 决定顺序。默认按发布日期从新到旧，同日以集号、创建时间和 ID 排序。日期缺失按时间戳零处理，集号缺失时识别标题中的期数。标题沿用曲库拼音排序。
+- 省略 `after` 取首批，后续原样带上上一批的 `next_cursor` 并保持筛选与排序条件。游标取最后一项 ID，在全节目排好序的记录中定位后再应用筛选，允许这项已经退出当前筛选。`next_cursor=null` 表示结束。`limit` 控制每批上限。参数非法或游标不属于该节目返回 422。
+- `total` 为符合全部条件的总数。`saved_episodes` 和 `podcast` 中的全部、未听完、服务器已有计数覆盖全节目。`resume_episode` 优先取最近收听且有断点的未听完单集，再取最新未听完集，再取最新集。空节目返回 null。
+
+`GET /podcasts/{id}/playback` 返回节目基本信息和全节目续播所需的单集元数据，不带简介、音频地址或文件路径。Web 在当前节目内复用这份数据，按偏好计算跨页预览与上下集。点击单集、自动接续和待播仍按[进度契约](podcast-progress.md)读取最新书签。
+
+`GET /podcasts/episodes/{episode_id}` 返回含完整简介的单集详情，另带 `podcast_title`、`author` 和 `cover_url`。播放页、单集弹窗、投放与待播恢复可直接读取单集。
+
+### 待播、偏好与收藏
+
 没有 `/podcasts/inbox`。调用它按未注册路由处理。
 
 `GET /podcasts/queue` 返回 `{version, device_id, items:[{episode_id, origin, added_at}], updated_at, notice}`。`notice` 为空字符串，或 `queue_full`。`added_at` 为服务端入队时间，历史条目缺失时退回该队列的 `updated_at`。删除节目时一并移除各账号队列中的该节目单集。读取时清理遗留或失权条目。两种清理均保留剩余顺序，并递增实际变化的队列版本。

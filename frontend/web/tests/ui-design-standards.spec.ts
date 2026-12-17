@@ -267,6 +267,10 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
   await page.locator('.episode-play-btn').first().click();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
+    const playing = page.locator('.episode-queue-btn.active');
+    await expect(playing).toBeDisabled();
+    await expect(playing).toHaveCSS('opacity', '1');
+    await expectContrast(playing);
     await expectBottomPlayButton(page, isMobile);
     await page.screenshot({
       path: info.outputPath(`podcast-transport-${theme}.png`),
