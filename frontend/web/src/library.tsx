@@ -81,7 +81,12 @@ import type { TrackOperations } from './track-actions';
 import { Discover } from './discover';
 import { OfflinePanel } from './offline-panel';
 import { Notifications, useNotifications } from './notifications';
-import type { AssistantContext, DraftReviewScope, NotificationAction } from './agent-api';
+import type {
+  AssistantContext,
+  ReaderChat,
+  DraftReviewScope,
+  NotificationAction,
+} from './agent-api';
 import './workspace.css';
 import { followPlaylist, followedPlaylists, useOfflinePlaylistSync } from './offline-playlists';
 import {
@@ -1586,6 +1591,25 @@ export function Library({
     setFocusPodcastId(id);
     switchView('podcasts');
   }
+  const renderAssistant = (reader?: ReaderChat) => (
+    <Assistant
+      onOpenDrafts={openDrafts}
+      initialContext={reader ? undefined : context}
+      reader={reader}
+      play={(tracks) => player.start(tracks, 0)}
+      append={(tracks) =>
+        setNotice(player.addToQueue(tracks) ? t('companion.queued') : t('trackActions.queueFull'))
+      }
+      next={playNext}
+      onApplied={() => {
+        refreshLibrary();
+        setCollectionRevision((v) => v + 1);
+        void inbox.refresh();
+      }}
+      onDraft={(id) => openAgentItem('drafts', id)}
+      onConnections={reader ? undefined : openModelConnections}
+    />
+  );
   const sidebarGroups = useSidebarGroups();
   const nav = (target: View) => (
     <button
@@ -1977,6 +2001,7 @@ export function Library({
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
                 onAsk={ask}
+                renderAssistant={renderAssistant}
                 onOpenDrafts={openDrafts}
                 key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
                 initialLibraryId={bookLibraryTarget?.id}
@@ -2027,26 +2052,7 @@ export function Library({
                 }}
               />
             )}
-            {view === 'assistant' && (
-              <Assistant
-                onOpenDrafts={openDrafts}
-                initialContext={context}
-                play={(tracks) => player.start(tracks, 0)}
-                append={(tracks) =>
-                  setNotice(
-                    player.addToQueue(tracks) ? t('companion.queued') : t('trackActions.queueFull'),
-                  )
-                }
-                next={playNext}
-                onApplied={() => {
-                  refreshLibrary();
-                  setCollectionRevision((v) => v + 1);
-                  void inbox.refresh();
-                }}
-                onDraft={(id) => openAgentItem('drafts', id)}
-                onConnections={openModelConnections}
-              />
-            )}
+            {view === 'assistant' && renderAssistant()}
             {organizing && (
               <div className="workspace-page">
                 <header className="workspace-heading organize-heading">

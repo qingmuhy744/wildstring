@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -286,14 +287,22 @@ def preview(settings, book):
         # User input only selects a fixture. Never forward a browser credential to this server.
         role = Request(scope).cookies.get(selector, "listener")
         _, cookie = accounts.get(role, accounts["listener"])
-        if scope["method"] not in ("GET", "HEAD") and not path.startswith(
-            (
-                "/api/v1/playback/",
-                "/api/v1/listening",
-                "/api/v1/books/",
-                "/api/v1/podcasts/episodes/",
-                "/api/v1/podcasts/queue",
-                "/api/v1/favorites",
+        # The disposable app has no provider connections. Only allow local chat, not model setup.
+        local_chat = scope["method"] == "POST" and re.fullmatch(
+            r"/api/v1/agent/conversations(?:/[^/]+/messages)?", path
+        )
+        if (
+            scope["method"] not in ("GET", "HEAD")
+            and not local_chat
+            and not path.startswith(
+                (
+                    "/api/v1/playback/",
+                    "/api/v1/listening",
+                    "/api/v1/books/",
+                    "/api/v1/podcasts/episodes/",
+                    "/api/v1/podcasts/queue",
+                    "/api/v1/favorites",
+                )
             )
         ):
             return await Response(status_code=403)(scope, receive, send)

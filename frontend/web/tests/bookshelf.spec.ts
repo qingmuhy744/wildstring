@@ -1646,13 +1646,17 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await page.getByLabel('书库', { exact: true }).selectOption(lib.id);
     await page.getByRole('button', { name: audioBook.title, exact: false }).click();
     const editToggle = page.getByRole('button', { name: '编辑书籍', exact: true });
-    await expect(editToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(editToggle).toHaveAttribute('aria-haspopup', 'dialog');
     await editToggle.click();
-    await expect(editToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(
+      page.getByRole('dialog', { name: '编辑书籍' }).getByRole('textbox', { name: '书名' }),
+    ).toBeFocused();
     await expect(page.getByRole('textbox', { name: '书名' })).toBeVisible();
     await expect(page.getByRole('checkbox', { name: 'Apple iTunes' })).toBeChecked();
     await expect(page.getByRole('checkbox', { name: 'Open Library' })).toBeChecked();
     await expect(page.getByRole('checkbox', { name: 'Google Books' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(editToggle).toBeFocused();
     await page.getByRole('button', { name: '收听', exact: true }).click();
     const playerBar = page.getByRole('region', { name: '音乐播放器', exact: true });
     await expect(playerBar).toContainText(audioBook.title);
@@ -2081,7 +2085,10 @@ test('详情编辑保留署名和系列，目录只显示语义标题', async ({
       path: info.outputPath(`alpha3-metadata-edit-${theme}.png`),
     });
   }
-  await page.locator('.book-edit-panel form').first().getByRole('button', { name: '保存' }).click();
+  await page
+    .getByRole('dialog', { name: '编辑书籍' })
+    .getByRole('button', { name: '保存' })
+    .click();
   await expect(page.getByText('演播 · 南北')).toBeVisible();
   await seriesButtons.first().click();
   await expect(page.getByRole('heading', { name: titles[1], exact: true })).toBeVisible();
@@ -2116,7 +2123,6 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
   await expect(card.getByRole('button').first()).toContainText('未开始');
 
   await card.locator('[data-book-id]').click();
-  await page.getByRole('button', { name: '编辑书籍' }).click();
   const menu = page.getByRole('button', { name: '书目操作' });
   await menu.click();
   const rescan = page.waitForResponse((response) => response.url().endsWith(`/books/${id}/rescan`));
@@ -2792,7 +2798,7 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
       await dialog.dismiss();
     });
     await remove.click();
-    await expect(read).toBeVisible();
+    await expect(remove).toBeEnabled();
 
     await page.route(
       `**${bookPath}/carriers/ebook`,
@@ -2801,13 +2807,17 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
     );
     page.once('dialog', (dialog) => dialog.accept());
     await remove.click();
-    await expect(page.getByRole('alert')).toContainText('只有同时拥有电子书和有声书时');
+    await expect(page.getByRole('dialog', { name: '编辑书籍' }).getByRole('alert')).toContainText(
+      '只有同时拥有电子书和有声书时',
+    );
+    await page.keyboard.press('Escape');
     await expect(read).toBeVisible();
 
     const player = page.getByRole('region', { name: '音乐播放器', exact: true });
     await detail.getByRole('button', { name: '继续收听', exact: true }).click();
     await expect(detail.getByRole('button', { name: '暂停收听', exact: true })).toBeVisible();
     await expect(player).toContainText(title);
+    await detail.getByRole('button', { name: '编辑书籍' }).click();
     page.once('dialog', (dialog) => dialog.accept());
     const [response] = await Promise.all([
       page.waitForResponse((result) => result.url().endsWith(`${bookPath}/carriers/ebook`)),

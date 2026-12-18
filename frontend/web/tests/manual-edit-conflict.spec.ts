@@ -588,9 +588,7 @@ test('书目个人进度不冲突，系列联动冲突可选择服务器并保�
       .getByRole('button', { name: /冲突测试短篇/ })
       .click();
     await page.getByRole('button', { name: '编辑书籍' }).click();
-    const form = page
-      .locator('form.book-edit-row')
-      .filter({ has: page.locator('input[name=title]') });
+    const form = page.getByRole('dialog', { name: '编辑书籍' });
     const base = await (await page.request.get(path)).json();
     expect((await page.request.post(`${path}/progress/complete`, { headers })).status()).toBe(204);
     expect(await (await page.request.get(path)).json()).toMatchObject({
@@ -607,6 +605,7 @@ test('书目个人进度不冲突，系列联动冲突可选择服务器并保�
     expect(writes).toBe(1);
     const current = await (await page.request.get(path)).json();
     expect(current.metadata_version).toBe(base.metadata_version + 1);
+    await page.getByRole('button', { name: '编辑书籍' }).click();
     await form.locator('textarea[name=description]').fill('独立维护的简介');
     const unrelated = await page.request.patch(`${path}/metadata`, {
       headers,
@@ -622,7 +621,9 @@ test('书目个人进度不冲突，系列联动冲突可选择服务器并保�
       metadata_version: current.metadata_version + 2,
       subtitle: '服务器单独填写的副标题',
     });
-    await expect(form.locator('textarea[name=description]')).toBeEditable();
+    await expect(form).toBeHidden();
+    await page.getByRole('button', { name: '编辑书籍' }).click();
+    await expect(form.locator('textarea[name=description]')).toHaveValue('独立维护的简介');
     await form.locator('input[name=series_name]').fill('我的系列');
     await form.locator('textarea[name=description]').fill('同期保存的本地简介');
     expect(
@@ -1176,9 +1177,7 @@ function bookRow(page: Page, title: string) {
 async function openReviewBookEditor(page: Page, title: string) {
   await bookRow(page, title).click();
   await page.getByRole('button', { name: '编辑书籍' }).click();
-  const form = page
-    .locator('form.book-edit-row')
-    .filter({ has: page.locator('input[name=title]') });
+  const form = page.getByRole('dialog', { name: '编辑书籍' });
   await expect(form.locator('input[name=title]')).toHaveValue(title);
   return form;
 }
@@ -1223,7 +1222,7 @@ test('应用在线候选保留未提交的手工简介和关闭确认', async ({
     await expect(form.locator('input[name=title]')).toHaveValue('在线候选书名');
     await expect(description).toHaveValue('我的未提交简介');
     const confirmation = page.waitForEvent('dialog');
-    const closing = page.getByRole('button', { name: '编辑书籍' }).click();
+    const closing = form.getByRole('button', { name: '关闭', exact: true }).click();
     const prompt = await confirmation;
     expect(prompt.message()).toBe('放弃未保存的更改？');
     await prompt.dismiss();
@@ -1275,7 +1274,7 @@ for (const decision of ['server', 'mine', 'discard'] as const) {
         .getByRole('button', { name: '搜索', exact: true })
         .click();
       await page.getByRole('button', { name: candidateTitle }).click();
-      await expect(page.getByRole('heading', { name: candidateTitle, exact: true })).toBeVisible();
+      await expect(form.locator('input[name=title]')).toHaveValue(candidateTitle);
       const recovery = form.locator('.edit-recovery');
       await expect(recovery).toContainText('我的修改');
       await expect(recovery).toContainText(mine);
@@ -1298,6 +1297,8 @@ for (const decision of ['server', 'mine', 'discard'] as const) {
       } else {
         await recovery.getByRole('button', { name: `${choice}简介` }).click();
         await save.click();
+        await expect(form).toBeHidden();
+        await page.getByRole('button', { name: '编辑书籍' }).click();
       }
       await expect(recovery).toHaveCount(0);
       await expect(form.locator('input[name=title]')).toHaveValue(candidateTitle);
@@ -1358,6 +1359,8 @@ for (const holdConflict of [false, true]) {
       await form.locator('input[name=title]').fill('迟到的本地更改');
       await form.getByRole('button', { name: '保存', exact: true }).click();
       await started.promise;
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.keyboard.press('Escape');
       await page.getByRole('button', { name: '返回书架', exact: true }).click();
       await page.route(
         `**/api/v1/books/${b}`,
@@ -1381,6 +1384,8 @@ for (const holdConflict of [false, true]) {
       await page.getByRole('button', { name: '编辑书籍' }).click();
       await expect(form.locator('input[name=title]')).toHaveValue('迟到请求书目B');
       await expect(form.locator('.edit-recovery')).toHaveCount(0);
+      await expect(form.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+      await form.locator('input[name=title]').fill('继续编辑 B');
       await expect(form.getByRole('button', { name: '保存', exact: true })).toBeEnabled();
     } finally {
       hold.resolve();

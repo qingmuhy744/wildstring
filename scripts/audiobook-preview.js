@@ -8,7 +8,8 @@ const role = Object.hasOwn(trial.users, savedRole) ? savedRole : 'listener';
 const key = 'wildstring:playback:' + trial.users[role];
 if (!localStorage.getItem(key) || new URLSearchParams(location.search).get('trial') === 'book') {
   localStorage.setItem(key, JSON.stringify(trial.seed));
-  if (!location.search) history.replaceState(null, '', '/?view=books&book=' + trial.seed.bookId);
+  if (location.pathname === '/' && !location.search)
+    history.replaceState(null, '', '/?view=books&book=' + trial.seed.bookId);
 }
 
 const picker = document.createElement('label');

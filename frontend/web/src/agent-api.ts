@@ -1,3 +1,13 @@
+export interface ReaderQuote {
+  title: string;
+  chapter: string;
+  text: string;
+}
+export interface ReaderChat {
+  quote?: ReaderQuote;
+  clearQuote: () => void;
+  close: () => void;
+}
 export interface DraftReviewScope {
   draftIds?: string[];
   title?: string;
