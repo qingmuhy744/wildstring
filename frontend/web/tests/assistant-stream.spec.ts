@@ -181,7 +181,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
       await page.setViewportSize({ width, height });
       if (width === 390) await page.getByRole('button', { name: '收起最近对话' }).click();
       const target =
-        state === 'failed' ? page.getByRole('button', { name: /trace-timeline-test/ }) : timeline;
+        state === 'failed' ? page.getByRole('button', { name: '复制诊断编号' }) : timeline;
       await target.scrollIntoViewIfNeeded();
       await captureThemes(page, target, info, `${state}-${width}`, { viewport: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -269,7 +269,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
   await section(page, '助手');
   await page.getByRole('button', { name: '曲库核对', exact: true }).click();
   await toggle.click();
-  const diagnostic = page.getByRole('button', { name: /trace-timeline-test/ });
+  const diagnostic = page.getByRole('button', { name: '复制诊断编号' });
   await expect(diagnostic).toBeVisible();
   await diagnostic.click();
   await expect(diagnostic).toContainText('已复制');

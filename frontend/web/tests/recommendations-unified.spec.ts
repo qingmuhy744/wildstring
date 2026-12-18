@@ -629,7 +629,10 @@ test('库外收歌建议只给线索，想收跨批保留，失败回滚与库�
     await page.setViewportSize(initial);
   }
   await other.getByRole('button', { name: '不再推荐', exact: true }).click();
-  await expect(panel.getByRole('alert')).toContainText('trace-external-feedback');
+  await expect(
+    panel.getByRole('alert').getByRole('button', { name: '复制诊断编号' }),
+  ).toBeVisible();
+  await expect(panel.getByRole('alert')).not.toContainText('trace-external-feedback');
   await expect(other).toBeVisible();
   await expect(panel.getByRole('button', { name: '我想收 · 3', exact: true })).toBeVisible();
   await panel.getByText('推荐来自哪里', { exact: true }).click();

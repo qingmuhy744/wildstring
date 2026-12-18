@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useRef, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { errorFeedback } from './workspace-ui';
 import { ApiError } from './api';
 import { Icon } from './icons';
 import { visibleInterval } from './visible-interval';
@@ -23,10 +24,11 @@ export function TranscriptionWorkerSettings() {
   const [bookLibraries, setBookLibraries] = useState<WorkerLibrary[]>([]);
   const [queue, setQueue] = useState<WorkerQueue>();
   const [updated, setUpdated] = useState<Date>();
-  const [refreshError, setRefreshError] = useState('');
+  const [refreshError, setRefreshError] = useState<Error>();
+  const denied = refreshError instanceof ApiError && [401, 403].includes(refreshError.status);
   const request = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<React.ReactNode>('');
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
   const [revealed, setRevealed] = useState<TranscriptionWorkerCreated | null>(null);
@@ -48,7 +50,7 @@ export function TranscriptionWorkerSettings() {
       setBookLibraries(data.book_libraries);
       setQueue(data.queue);
       setUpdated(new Date());
-      setRefreshError('');
+      setRefreshError(undefined);
     } catch (reason) {
       if (controller.signal.aborted) return;
       if (reason instanceof ApiError && [401, 403].includes(reason.status)) {
@@ -56,8 +58,9 @@ export function TranscriptionWorkerSettings() {
         setQueue(undefined);
         setUpdated(undefined);
         setRevealed(null);
-        setRefreshError('workerLoad.denied');
-      } else setRefreshError('workerLoad.unavailable');
+        setError('');
+      }
+      setRefreshError(reason instanceof Error ? reason : new Error());
     } finally {
       if (!controller.signal.aborted) {
         request.current = null;
@@ -86,7 +89,9 @@ export function TranscriptionWorkerSettings() {
       setName('');
       await loadWorkers();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('transcriptionWorkers.createFailed'));
+      setError(
+        reason instanceof Error ? errorFeedback(reason) : t('transcriptionWorkers.createFailed'),
+      );
     } finally {
       setCreating(false);
     }
@@ -101,7 +106,9 @@ export function TranscriptionWorkerSettings() {
       if (revealed?.worker.id === workerId) setRevealed(null);
       await loadWorkers();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('transcriptionWorkers.revokeFailed'));
+      setError(
+        reason instanceof Error ? errorFeedback(reason) : t('transcriptionWorkers.revokeFailed'),
+      );
     } finally {
       setRevokingId(null);
     }
@@ -153,10 +160,16 @@ export function TranscriptionWorkerSettings() {
       </header>
       {refreshError && (
         <div role="alert" className="cast-error-banner">
-          <span>{t(refreshError)}</span>
-          <button type="button" className="text-button" onClick={() => void loadWorkers()}>
-            {t('transcriptionWorkers.retry')}
-          </button>
+          <span>
+            {denied
+              ? t('workerLoad.denied')
+              : errorFeedback(refreshError, t('workerLoad.unavailable'))}
+          </span>
+          {!denied && (
+            <button type="button" className="text-button" onClick={() => void loadWorkers()}>
+              {t('transcriptionWorkers.retry')}
+            </button>
+          )}
         </div>
       )}
       {queue && (workers.length > 0 || Object.values(queue).some(Boolean)) && (
@@ -249,7 +262,7 @@ export function TranscriptionWorkerSettings() {
           ))}
         </div>
       )}
-      {refreshError !== 'workerLoad.denied' && (
+      {!denied && (
         <>
           <form
             className="cast-settings-form"
@@ -332,17 +345,17 @@ function WorkerGrants({
   const granted = books ? worker.book_library_ids : worker.library_ids;
   const draft = changes ?? granted;
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<React.ReactNode>();
   const dirty = draft.length !== granted.length || draft.some((id) => !granted.includes(id));
   async function save() {
-    setError(false);
+    setError(undefined);
     setSaving(true);
     try {
       await authorizeWorker(worker.id, draft, books);
       await saved();
       edit(undefined);
-    } catch {
-      setError(true);
+    } catch (reason) {
+      setError(errorFeedback(reason, t('compute.saveError')));
     } finally {
       setSaving(false);
     }
@@ -377,7 +390,7 @@ function WorkerGrants({
               {t('compute.save')}
             </button>
           </div>
-          {error && <p role="alert">{t('compute.saveError')}</p>}
+          {error && <p role="alert">{error}</p>}
         </>
       )}
     </details>

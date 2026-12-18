@@ -797,8 +797,7 @@
     "actionFailed": "操作未完成，请重试。",
     "networkFailed": "网络连接失败，请检查网络设置后重试。",
     "networkTimeout": "网络请求超时，请检查网络连接后重试。",
-    "requestFailed": "请求未完成，请重试。",
-    "withDiagnostic": "{{message}}（诊断编号：{{id}}）"
+    "requestFailed": "请求未完成，请重试。"
   },
   "apiHelpers": {
     "hoursMinutes": "{{hours}} 小时 {{minutes}} 分钟",
@@ -1039,6 +1038,7 @@
     "copied": "已复制",
     "copyFailed": "复制失败，请重试或手动复制。",
     "copy": "复制",
+    "copyDiagnostic": "复制诊断编号",
     "diagnostic": "诊断编号",
     "favorite": "喜欢",
     "moreActions": "{{label}}的更多操作",
@@ -1527,7 +1527,7 @@
     "account_session_changed": "账号已在其他页面变化，请重新登录。",
     "acoustid_not_configured": "请先保存 AcoustID 应用 API Key。",
     "acoustid_requires_musicbrainz": "AcoustID 识别需要同时启用 MusicBrainz。",
-    "admin_required": "此操作需要管理员权限。",
+    "admin_required": "此操作需要管理员权限，请联系管理员。",
     "ai_budget_exhausted": "本次模型调用已达到预算，已保存完成的部分。",
     "ai_connection_failed": "模型连接失败，请检查地址、密钥、模型名称或服务端网络。",
     "ai_content_filtered": "模型服务过滤了本次输出。请调整问题范围后再恢复，恢复可能产生费用。",

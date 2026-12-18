@@ -797,8 +797,7 @@
     "actionFailed": "That didn't finish. Try again.",
     "networkFailed": "Network connection failed. Check your network settings and try again.",
     "networkTimeout": "The network request timed out. Check your connection and try again.",
-    "requestFailed": "The request didn't finish. Try again.",
-    "withDiagnostic": "{{message}} (diagnostic ID: {{id}})"
+    "requestFailed": "The request didn't finish. Try again."
   },
   "apiHelpers": {
     "hoursMinutes": "{{hours}} hr {{minutes}} min",
@@ -1039,6 +1038,7 @@
     "copied": "Copied",
     "copyFailed": "Copy failed. Try again or copy the text manually.",
     "copy": "Copy",
+    "copyDiagnostic": "Copy diagnostic ID",
     "diagnostic": "Diagnostic ID",
     "favorite": "Like",
     "moreActions": "More actions for {{label}}",
@@ -1527,7 +1527,7 @@
     "account_session_changed": "The account changed on another page. Please sign in again.",
     "acoustid_not_configured": "Save an AcoustID application API key first.",
     "acoustid_requires_musicbrainz": "AcoustID matching also needs MusicBrainz to be enabled.",
-    "admin_required": "This action requires admin permission.",
+    "admin_required": "This action requires admin access. Contact an administrator.",
     "ai_budget_exhausted": "This model call reached its budget. The finished part was saved.",
     "ai_connection_failed": "Couldn't reach the model. Check the address, key, model name or the server's network.",
     "ai_content_filtered": "The model service filtered this output. Adjust the question before resuming; resuming may incur cost.",

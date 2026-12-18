@@ -237,7 +237,8 @@ test('通知中心支持按运行分组撤销本组、单条撤销与 409 冲突
   await section(page, '通知中心');
   await panel.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('涉及 1 项冲突。');
-  await expect(panel.getByRole('alert')).toContainText(TRACE_HEX_CONFLICT);
+  await expect(panel.getByRole('alert')).not.toContainText(TRACE_HEX_CONFLICT);
+  await expect(panel.getByRole('alert').getByRole('button')).toHaveCount(0);
   await maybeShot(page, panel, 'notifications-conflict-1360');
 
   await panel.getByRole('button', { name: '撤销', exact: true }).click();
@@ -381,6 +382,7 @@ test('整理记录详情支持单条撤销、批量二次确认、不可撤销�
 
   await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();
   await expect(detail.getByRole('alert')).toContainText('涉及 2 项冲突。');
+  await expect(detail.getByRole('alert')).not.toContainText(TRACE_HEX_CONFLICT);
   await maybeShot(page, detail, 'draft-conflict-1360');
 
   await detail.getByRole('button', { name: '撤销此变更', exact: true }).click();

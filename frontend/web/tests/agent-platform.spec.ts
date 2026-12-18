@@ -251,9 +251,12 @@ test('草案接受即应用，网络重试沿用幂等键且保留诊断编号',
   await page.getByRole('button', { name: '查看草案 待确认歌单', exact: true }).click();
   await page.getByRole('button', { name: '接受并应用', exact: true }).click();
   expect(approves).toBe(0);
-  await expect(page.getByRole('alert')).toContainText('trace-apply-040');
+  const copy = page.getByRole('alert').getByRole('button', { name: '复制诊断编号' });
+  await expect(copy).toBeVisible();
+  await expect(page.getByRole('alert')).not.toContainText('trace-apply-040');
   await page.getByRole('button', { name: '接受并应用', exact: true }).click();
   await expect(page.getByRole('article', { name: '草案详情' })).toContainText('歌单已保存');
+  await expect(copy).toHaveCount(0);
   expect(applies[1].idempotency_key).toBe(applies[0].idempotency_key);
 });
 
@@ -476,6 +479,13 @@ test('多轮助手保留中文组合输入，失败不丢草稿，回退与草�
   await page.route('**/api/v1/agent/conversations/chat-one/messages', async (r) => {
     const content = r.request().postDataJSON().content;
     submitted.push(content);
+    if (submitted.length === 1) {
+      return r.fulfill({
+        status: 403,
+        headers: { 'X-Wildstring-Trace-Id': 'trace-denied-040' },
+        json: { detail: 'admin_required' },
+      });
+    }
     if (fail) {
       fail = false;
       return r.fulfill({
@@ -519,7 +529,17 @@ test('多轮助手保留中文组合输入，失败不丢草稿，回退与草�
   await box.dispatchEvent('compositionend');
   expect(submitted).toHaveLength(0);
   await box.press('Enter');
-  await expect(page.getByRole('alert')).toContainText('trace-chat-040');
+  const failure = page.getByRole('alert');
+  await expect(failure).toContainText('管理员权限');
+  await expect(failure).not.toContainText('trace-denied-040');
+  await expect(failure.getByRole('button')).toHaveCount(0);
+  await expect(page.getByText(/正在查找依据|连接中断时/)).toHaveCount(0);
+  await expect(box).toHaveValue(/找出许嵩/);
+  await captureThemes(page, failure, info, 'chat-permission');
+  await box.press('Enter');
+  await expect(failure.getByRole('button', { name: '复制诊断编号' })).toBeVisible();
+  await expect(failure).not.toContainText('trace-chat-040');
+  await captureThemes(page, failure, info, 'chat-technical');
   await expect(box).toHaveValue(/找出许嵩/);
   const request = page.waitForRequest('**/api/v1/agent/conversations/chat-one/messages');
   await page.getByRole('button', { name: '发送', exact: true }).click();
@@ -940,6 +960,7 @@ test('受控诊断保存采集设置、展开错误栈，临时调试最长15分
   await expect(panel).toContainText('outbound.failed');
   await panel.getByText('查看错误栈', { exact: true }).click();
   await expect(panel).toContainText('wildstring.outbound.request:120');
+  await expect(panel.getByRole('button', { name: /诊断编号.*trace-log-040/ })).toBeVisible();
   await expect(panel).toContainText('直接原因 · TimeoutError');
   const logging = panel.getByRole('region', { name: '日志设置' });
   const search = panel.getByRole('region', { name: '日志查询' });
@@ -1185,7 +1206,10 @@ test('工作台视觉验收：前台入口、通知与错误草案在浅色深�
     await section(page, '待确认');
     await page.getByRole('button', { name: '查看草案 把明天留给摇滚', exact: true }).click();
     await page.getByRole('button', { name: '接受并应用', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('trace-visual-conflict-040');
+    const conflict = page.getByRole('alert');
+    await expect(conflict).toContainText('草案已变化');
+    await expect(conflict).not.toContainText('trace-visual-conflict-040');
+    await expect(conflict.getByRole('button')).toHaveCount(0);
     await page.screenshot({
       path: `../../artifacts/agent-review-${info.project.name}-${color}.png`,
       fullPage: true,
@@ -1771,18 +1795,20 @@ for (const { width, height } of [
       `Assistant ${width}×${height} reading height: ${await panel.locator('.assistant-messages').evaluate((node) => node.clientHeight)}`,
     );
     await replies.nth(0).scrollIntoViewIfNeeded();
-    const copy = replies.nth(0).getByRole('button', { name: /trace-retry-040/ });
+    const copy = replies.nth(0).getByRole('button', { name: '复制诊断编号' });
     await page.evaluate(() => {
       document.documentElement.dataset.failCopy = 'true';
     });
     await copy.click();
     await expect(copy).toContainText('复制失败');
+    await expect(replies.nth(0)).toContainText('trace-retry-040');
     await page.evaluate(() => {
       delete document.documentElement.dataset.failCopy;
     });
     await copy.click();
     await expect(copy).toContainText('已复制');
     await expect(copy).toBeFocused();
+    await expect(replies.nth(0)).not.toContainText('trace-retry-040');
     await expect(page.locator('html')).toHaveAttribute('data-copied-text', 'trace-retry-040');
     expect(pageErrors).toEqual([]);
     await captureThemes(
@@ -1794,7 +1820,7 @@ for (const { width, height } of [
     );
 
     await page.clock.fastForward(2500);
-    await expect(copy).toHaveText(/trace-retry-040 复制$/);
+    await expect(copy).toHaveText('复制诊断编号');
     await select.selectOption('local');
     await retry.click();
     await expect(box).toBeDisabled();

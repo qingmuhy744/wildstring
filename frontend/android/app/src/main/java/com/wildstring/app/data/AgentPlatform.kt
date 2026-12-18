@@ -32,7 +32,9 @@ internal fun jsonBody(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject
 } }
 internal fun jsonStrings(values: List<String>) = JsonArray().apply { values.forEach(::add) }
 
-class AgentApiException(val status: Int, val code: String, val traceId: String?) : IOException(agentError(status, code, traceId))
+class AgentApiException(val status: Int, val code: String, traceId: String?) : IOException(agentError(status, code)) {
+    val traceId = diagnosticId(traceId)
+}
 internal fun diagnosticId(value: String?): String? = value?.takeIf { it.matches(Regex("[a-fA-F0-9]{16,64}")) }
 internal fun parseAgentErrorCode(raw: String?): String = raw?.takeIf { it.isNotBlank() }?.let { body ->
     runCatching {
@@ -44,8 +46,8 @@ internal fun parseAgentErrorCode(raw: String?): String = raw?.takeIf { it.isNotB
         }
     }.getOrDefault("")
 }.orEmpty()
-internal fun agentError(status: Int, code: String, traceId: String?): String {
-    val description = when {
+internal fun agentError(status: Int, code: String): String {
+    return when {
         code == "album_metadata_version_conflict" -> AppLanguage.string(R.string.album_conflict)
         code == "podcast_subscriptions_disabled" -> AppLanguage.string(R.string.agent_plat_err_podcast_subscriptions_disabled)
         code == "podcast_not_found" -> AppLanguage.string(R.string.agent_plat_err_podcast_not_found)
@@ -105,7 +107,6 @@ internal fun agentError(status: Int, code: String, traceId: String?): String {
         status == 422 || status == 400 -> AppLanguage.string(R.string.agent_plat_err_validation_failed)
         else -> AppLanguage.string(R.string.agent_plat_err_generic, status)
     }
-    return description + diagnosticId(traceId)?.let { "\n" + AppLanguage.string(R.string.agent_plat_diagnostic_id, it) }.orEmpty()
 }
 
 internal fun inspectionStage(stage: String, status: String): String = when (stage) {
@@ -119,7 +120,7 @@ internal fun inspectionStage(stage: String, status: String): String = when (stag
 
 data class AgentInboxState(val owner: String? = null, val items: List<JsonObject> = emptyList(), val unread: Int = 0,
     val highWatermark: Long = 0, val cursor: String? = null, val loading: Boolean = false,
-    val supported: Boolean? = null, val error: String? = null)
+    val supported: Boolean? = null, val error: String? = null, val diagnostic: String? = null)
 
 /** Inbox reads never change read state. A cursor belongs to one selected server and account. */
 class AgentPlatform(
@@ -147,7 +148,7 @@ class AgentPlatform(
         requireOwner(owner)
         if (!response.isSuccessful) {
             val code = response.errorBody()?.use { parseAgentErrorCode(it.string()) }.orEmpty()
-            throw AgentApiException(response.code(), code, diagnosticId(response.headers()["X-Wildstring-Trace-Id"]))
+            throw AgentApiException(response.code(), code, response.headers()["X-Wildstring-Trace-Id"])
         }
         return response.body() ?: JsonObject()
     }
@@ -166,7 +167,7 @@ class AgentPlatform(
         val owner = repository.session.cacheScope() ?: return@withLock
         if (inboxMutable.value.owner != owner) reset()
         val previous = inboxMutable.value
-        inboxMutable.value = previous.copy(loading = true, error = null)
+        inboxMutable.value = previous.copy(loading = true, error = null, diagnostic = null)
         try {
             try { syncInbox(owner, full = force || previous.cursor == null) }
             catch (error: AgentApiException) { if (error.status != 410) throw error; syncInbox(owner, full = true) }
@@ -174,7 +175,7 @@ class AgentPlatform(
         catch (error: Exception) {
             if (owner == repository.session.cacheScope()) inboxMutable.value = inboxMutable.value.copy(loading = false,
                 supported = if (error is AgentApiException && error.status == 404) false else inboxMutable.value.supported,
-                error = if (error is AgentApiException) error.message else friendlyError(error))
+                error = friendlyError(error), diagnostic = error.diagnosticForDisplay())
         } finally { if (owner == repository.session.cacheScope()) inboxMutable.value = inboxMutable.value.copy(loading = false) }
     }
     private suspend fun syncInbox(owner: String, full: Boolean) {

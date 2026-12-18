@@ -314,6 +314,11 @@
   max-width: 100%;
   text-align: left;
 }
+.trace-manual {
+  display: block;
+  user-select: all;
+}
+.trace-manual,
 .trace-copy code {
   overflow-wrap: anywhere;
   white-space: normal;

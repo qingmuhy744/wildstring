@@ -27,7 +27,7 @@ import type {
 } from './agent-api';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   batchRevertMessage,
   formatRevertError,
   localDate,
@@ -121,7 +121,7 @@ function DraftDetail({
   const { t } = useTranslation();
   const fields = Object.fromEntries(Object.entries(fieldKeys).map(([k, key]) => [k, t(key)]));
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [ruleStale, setRuleStale] = useState(false),
     [editing, setEditing] = useState(false),
     [aligning, setAligning] = useState(false),
@@ -214,7 +214,7 @@ function DraftDetail({
           if (!controller.signal.aborted) setTracks(items);
         })
         .catch((reason) => {
-          if (!controller.signal.aborted) setError(errorText(reason));
+          if (!controller.signal.aborted) setError(errorFeedback(reason));
         });
     }
     return () => controller.abort();
@@ -226,7 +226,7 @@ function DraftDetail({
       const saved = await api<AgentDraft>(`/agent/drafts/${draft.id}`);
       await onUpdated(saved, 'accept');
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     }
   }
   async function action(kind: 'accept' | 'reject' | 'edit' | 'approve') {
@@ -304,7 +304,7 @@ function DraftDetail({
       ) {
         setRuleStale(true);
         setError(errorCodeMessage(reason.code));
-      } else setError(errorText(reason));
+      } else setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -814,7 +814,9 @@ function DraftDetail({
         {draft.kind === 'album_metadata' && (
           <code>{format(draft.before?.album_id || draft.payload.album_id)}</code>
         )}
-        <DiagnosticId id={draft.trace_id} />
+        {Boolean(draft.result?.automatic_error) && (
+          <DiagnosticId id={draft.trace_id} code={String(draft.result?.automatic_error)} />
+        )}
       </details>
     </article>
   );
@@ -1029,7 +1031,7 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
   const [filter, setFilter] = useState<string>(initialFilter || 'pending'),
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<AgentDraft | null>(null),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [queueNotice, setQueueNotice] = useState(''),
     [queueBusy, setQueueBusy] = useState(false);
   const queueSeq = useRef(0);
@@ -1080,7 +1082,7 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
     api<AgentPage<AgentDraft>>(
       `/agent/drafts?limit=20&offset=${targetOffset}${targetFilter ? `&status=${targetFilter}` : ''}`,
     );
-  const canReview = user.profile === 'owner' || user.profile === 'librarian';
+  const canReview = user.profile === 'owner';
   const metadata = useWorkspaceResource<{ total: number }>(
     canReview && filter === 'pending' ? '/agent/metadata-review/albums?limit=1' : null,
   );
@@ -1106,7 +1108,7 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
         setSelected(fetched);
       })
       .catch((reason) => {
-        if (!c.signal.aborted) setError(errorText(reason));
+        if (!c.signal.aborted) setError(errorFeedback(reason));
       });
     return () => c.abort();
   }, [selectedId]);
@@ -1206,7 +1208,7 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
       if (!mountedRef.current || seq !== queueSeq.current) return;
       setSelected(updated);
       setQueueNotice('');
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       if (mountedRef.current) setQueueBusy(false);
     }
@@ -1602,7 +1604,7 @@ export function AgentTasks({
     [offset, setOffset] = useState(0),
     [selected, setSelected] = useState<string | null>(selectedId || null),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [maxTracks, setMaxTracks] = useState(500),
     [useAI, setUseAI] = useState(false),
@@ -1659,7 +1661,7 @@ export function AgentTasks({
       await Promise.all([tasks.reload(), schedules.reload(), detail.reload()]);
       return true;
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
       return false;
     } finally {
       setBusy(false);
@@ -1989,7 +1991,7 @@ export function AgentTasks({
                   )}
                   {item.error_code && <p role="status">{errorCodeMessage(item.error_code)}</p>}
                   {(item.error_code || item.counts.failed > 0) && (
-                    <DiagnosticId id={item.trace_id} />
+                    <DiagnosticId id={item.trace_id} code={item.error_code} />
                   )}
                   <div className="workspace-actions">
                     {['queued', 'running', 'retry_wait'].includes(item.status) && (
