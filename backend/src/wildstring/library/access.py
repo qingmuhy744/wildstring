@@ -52,6 +52,7 @@ EXACT_EXEMPT_PATHS = frozenset(
     }
 )
 BROWSING_PREFIXES = (
+    "compute/jobs/",  # The job resolves its own episode, book or music permissions.
     "tracks",
     "albums",
     "artists",
@@ -107,7 +108,13 @@ def _non_music_draft_request(db, path, user_id, body):
         return bool(
             body
             and body.get("kind")
-            in {"book_curation", "book_curation_batch", "book_rule", "podcast_transcript_review"}
+            in {
+                "book_transcript_review",
+                "book_curation",
+                "book_curation_batch",
+                "book_rule",
+                "podcast_transcript_review",
+            }
         )
     if route.startswith("drafts/"):
         identity = route.removeprefix("drafts/").partition("/")[0]
@@ -119,7 +126,7 @@ def _non_music_draft_request(db, path, user_id, body):
         return False
     return (
         db.execute(
-            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_curation','book_curation_batch','book_rule','podcast_transcript_review')",
+            "SELECT 1 FROM agent_drafts WHERE id=? AND user_id=? AND kind IN ('book_transcript_review','book_curation','book_curation_batch','book_rule','podcast_transcript_review')",
             (identity, user_id),
         ).fetchone()
         is not None

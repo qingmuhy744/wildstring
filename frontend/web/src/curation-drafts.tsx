@@ -62,6 +62,8 @@ export function TranscriptDraftPreview({ draft }: { draft: AgentDraft }) {
     patches: { index: number; speaker?: string; text?: string }[];
   };
   const before = draft.before as {
+    book_title?: string;
+    chapter_title?: string;
     podcast_title: string;
     episode_title: string;
     speaker_aliases: SpeakerAlias[];
@@ -74,19 +76,23 @@ export function TranscriptDraftPreview({ draft }: { draft: AgentDraft }) {
       text: string;
     }[];
   };
-  const names = new Map(changes.speaker_aliases.map((item) => [item.cluster_id, item.speaker]));
+  const names = new Map(
+    (changes.speaker_aliases ?? []).map((item) => [item.cluster_id, item.speaker]),
+  );
   return (
     <section className="transcript-review" aria-label={t('transcriptReview.title')}>
       <strong>
-        {before.podcast_title} · {before.episode_title}
+        {before.book_title ?? before.podcast_title} · {before.chapter_title ?? before.episode_title}
       </strong>
-      <p className="muted">
-        {t(
-          changes.review_scope === 'complete'
-            ? 'transcriptReview.complete'
-            : 'transcriptReview.partial',
-        )}
-      </p>
+      {draft.kind !== 'book_transcript_review' && (
+        <p className="muted">
+          {t(
+            changes.review_scope === 'complete'
+              ? 'transcriptReview.complete'
+              : 'transcriptReview.partial',
+          )}
+        </p>
+      )}
       {changes.patches.length || names.size ? (
         <table className="workspace-diff">
           <thead>
@@ -97,7 +103,7 @@ export function TranscriptDraftPreview({ draft }: { draft: AgentDraft }) {
             </tr>
           </thead>
           <tbody>
-            {changes.speaker_aliases.map((item, index) => (
+            {(changes.speaker_aliases ?? []).map((item, index) => (
               <tr key={item.cluster_id}>
                 <th scope="row">{t('transcriptReview.alias')}</th>
                 <td>{before.speaker_aliases[index].speaker}</td>

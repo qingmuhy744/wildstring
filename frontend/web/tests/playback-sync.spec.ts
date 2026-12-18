@@ -1,6 +1,35 @@
 import { expect } from '@playwright/test';
 import { audio, login, section, test } from './helpers';
 
+test('另一设备暂停通过账号事件提示，恢复播放撤回提示，接收端没有播放或回写', async ({ page }) => {
+  const ready = page.waitForResponse((r) => r.url().endsWith('/api/v1/events') && r.ok());
+  await login(page, { automaticSync: true });
+  await ready;
+  const path = '/api/v1/playback/state';
+  const { items } = await (await page.request.get('/api/v1/tracks')).json();
+  const { version } = await (await page.request.get(path)).json();
+  const offer = page.getByRole('region', { name: '跨设备接续', exact: true });
+  for (const [i, state] of ['paused', 'playing'].entries()) {
+    const res = await page.request.put(path, {
+      headers: { 'X-Wildstring-Client': 'web' },
+      data: {
+        version: version + i,
+        device_id: 'remote-sse',
+        track_ids: [items[0].id],
+        index: 0,
+        position_ms: 1000,
+        mode: 'sequential',
+        playback_state: state,
+      },
+    });
+    expect(res.ok()).toBeTruthy();
+    if (state === 'paused') await expect(offer).toBeVisible({ timeout: 4500 });
+    else await expect(offer).toBeHidden({ timeout: 4500 });
+  }
+  expect((await (await page.request.get(path)).json()).version).toBe(version + 2);
+  expect((await audio(page)).paused).toBe(true);
+});
+
 test('默认询问，确认后暂停恢复，不回写；播放后暂停自动保存', async ({ page }, info) => {
   let state = {
     version: 0,

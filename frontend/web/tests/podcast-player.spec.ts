@@ -146,7 +146,7 @@ test('待播列表可从节目列表和详情直接打开', async ({ page }, inf
   }
 });
 
-test('广播报保留报头和页脚，无简介显示空态', async ({ page }) => {
+test('文章保留单集标题与操作，无简介显示空态', async ({ page }) => {
   await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
     const response = await route.fetch();
     const detail = await response.json();
@@ -158,8 +158,7 @@ test('广播报保留报头和页脚，无简介显示空态', async ({ page }) 
   });
   await openRadio(page);
   await expect(page.locator('.newspaper-body')).toHaveText('这一集没有简介。');
-  await expect(page.getByText('撒野广播报', { exact: true })).toBeVisible();
-  await expect(page.locator('.newspaper-footer')).toContainText('私人收听时光');
+  await expect(page.locator('.newspaper-reader h1')).toContainText('给午后的一封声音来信');
   await page.setViewportSize({ width: 900, height: 720 });
   const first = page.locator('.programme-track').first();
   await first.scrollIntoViewIfNeeded();
@@ -579,7 +578,7 @@ test('播放中的单集收藏在全屏、迷你条、详情和筛选间同步�
   await openRadio(page);
   const full = page.locator('.fullscreen-player');
   const mini = page.locator('.player');
-  const heart = full.getByRole('article').getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const heart = full.locator('footer').getByRole('button', { name: /收藏该单集 第 6 集/ });
   const smallHeart = mini.getByRole('button', { name: /收藏该单集 第 6 集/ });
   const path = '/api/v1/podcasts/episodes/radio-6/favorite';
   const ids = async () =>
@@ -627,7 +626,9 @@ test('播放中的单集收藏在全屏、迷你条、详情和筛选间同步�
   }
 });
 
-test('播客长标题换行时收藏按钮仍对齐首行右侧', async ({ page }, info) => {
+test('播客长标题不挤压收藏入口，切换简介与逐字稿时爱心固定在底部队列键左侧', async ({
+  page,
+}, info) => {
   const title =
     '第 6 集：从海峡两岸的声音说起，聊聊那些年在电台里遇见的人和事 feat. TheAfternoonRadioBroadcastSpecialEdition';
   await page.route('**/api/v1/podcasts/radio-test/episodes?*', async (route) => {
@@ -640,7 +641,8 @@ test('播客长标题换行时收藏按钮仍对齐首行右侧', async ({ page 
   const full = page.locator('.fullscreen-player');
   const article = full.getByRole('article');
   const heading = article.getByRole('heading', { name: title });
-  const heart = article.getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const heart = full.getByRole('button', { name: /收藏该单集 第 6 集/ });
+  const queue = full.getByRole('button', { name: '显示接下来播放' });
   await expect(heading).toBeVisible();
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
   for (const width of [1360, 935]) {
@@ -653,10 +655,17 @@ test('播客长标题换行时收藏按钮仍对齐首行右侧', async ({ page 
     const button = await heart.evaluate((el) => el.getBoundingClientRect().toJSON());
     expect(text.height).toBeGreaterThan(text.line);
     expect(text.overflow).toBeLessThanOrEqual(1);
-    expect(button.left).toBeGreaterThan(text.right);
-    expect(Math.abs(button.top + button.height / 2 - text.top - text.line / 2)).toBeLessThan(5);
+    const adjacent = await queue.evaluate((el) => el.getBoundingClientRect().toJSON());
+    expect(button.right).toBeLessThanOrEqual(adjacent.left);
+    expect(Math.abs(button.y + button.height / 2 - adjacent.y - adjacent.height / 2)).toBeLessThan(
+      1,
+    );
     await expect(heart).toBeInViewport({ ratio: 1 });
     await captureThemes(page, full, info, `podcast-favorite-long-${width}`);
+    await article.getByRole('button', { name: '逐字稿', exact: true }).click();
+    await expect(heart).toHaveCount(1);
+    expect(await heart.boundingBox()).toMatchObject({ x: button.x, y: button.y });
+    await article.getByRole('button', { name: '简介', exact: true }).click();
   }
 });
 
@@ -2064,7 +2073,7 @@ test('规则批量加到最前保留列表顺序和失败项', async ({ page }, 
   await captureThemes(page, dialog, info, 'rules-partial');
 });
 
-test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当前句', async ({ page }) => {
+test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当前句', async ({ page }, info) => {
   await openRadio(page);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const paper = page.locator('.radio-newspaper');
@@ -2072,7 +2081,7 @@ test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当�
   const segments = Array.from({ length: 32 }, (_, i) => ({
     start: i / 2,
     end: (i + 1) / 2,
-    speaker: 'S01',
+    speaker: i % 2 ? 'S02' : 'S01',
     text: `第 ${i + 1} 句`,
   }));
   await paper.locator('input[type=file]').setInputFiles({
@@ -2099,7 +2108,16 @@ test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当�
   };
   await tuner.fill('4');
   await centered(4);
-  await tuner.fill('5');
+  const timeline = page.getByRole('complementary', { name: '简介时间轴' });
+  await expect(timeline).toBeVisible();
+  const queueToggle = page.getByRole('button', { name: '显示接下来播放' });
+  const scroll = await reader.evaluate((node) => node.scrollTop);
+  await queueToggle.click();
+  await expect(page.locator('.programme-track').first()).toBeVisible();
+  await queueToggle.click();
+  await expect(timeline).toBeVisible();
+  expect(await reader.evaluate((node) => node.scrollTop)).toBe(scroll);
+  await timeline.getByRole('button', { name: /从声音到记忆/ }).click();
   await centered(5);
   await reader.dispatchEvent('wheel', { deltaY: -80 });
   const resume = paper.getByRole('button', { name: '回到当前句' });
@@ -2110,6 +2128,27 @@ test('逐字稿逐句居中，手动浏览暂停跟随，恢复跟读回到当�
   expect(await reader.evaluate((el) => el.scrollTop)).toBe(before);
   await resume.click();
   await centered(8);
+  await paper.getByRole('button', { name: '专注阅读', exact: true }).click();
+  await expect(timeline).toBeHidden();
+  await paper.getByRole('button', { name: '查找', exact: true }).click();
+  const search = paper.getByRole('searchbox', { name: '搜索逐字稿' });
+  await search.fill('第 14 句');
+  const speaker = paper.getByRole('combobox', { name: '筛选说话人' });
+  await speaker.selectOption('S01');
+  await expect(paper.getByText(/没有匹配的发言/)).toBeVisible();
+  await speaker.selectOption('S02');
+  await expect(reader.locator('.transcript-lines li')).toHaveCount(1);
+  await reader.getByText('第 14 句', { exact: true }).click();
+  await expect.poll(async () => (await audio(page)).time).toBeCloseTo(6.5, 1);
+  await search.fill('第 1');
+  for (const width of [1360, 935]) {
+    await page.setViewportSize({ width, height: 800 });
+    await captureThemes(page, page.locator('.fullscreen-player'), info, 'focused-' + width);
+  }
+  await resume.click();
+  await expect(reader.locator('li[aria-current="time"]')).toContainText('第 14 句');
+  await paper.getByRole('button', { name: '退出专注' }).click();
+  await expect(timeline).toBeVisible();
 });
 
 test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page }, info) => {
@@ -2117,7 +2156,7 @@ test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page 
   const paper = page.locator('.radio-newspaper');
   await paper.getByRole('button', { name: '逐字稿', exact: true }).click();
   await expect(paper.getByText(/本集暂无逐字稿/)).toBeVisible();
-  await expect(paper.locator('.notes-timeline li')).toHaveCount(1);
+  await expect(paper.locator('.notes-timeline li')).toHaveText([/从声音到记忆/]);
   await paper.locator('.notes-timeline .podcast-timecode').first().click();
   await expect.poll(async () => Math.floor((await audio(page)).time)).toBe(5);
   expect((await audio(page)).paused).toBe(true);
@@ -2145,6 +2184,8 @@ test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page 
   await expect(paper.getByRole('alert')).toHaveCount(0);
   const rows = paper.locator('.transcript-lines li');
   await expect(rows).toHaveCount(10);
+  await expect(page.locator('.radio-chapters')).toContainText('从声音到记忆');
+  await expect(paper.locator('.notes-timeline')).toHaveCount(0);
   await expect(rows.nth(5)).toHaveAttribute('aria-current', 'time');
   await expect(rows.nth(4)).toHaveAttribute('aria-current', 'time');
   await expect(rows.nth(5)).toContainText('S02');
@@ -2165,9 +2206,9 @@ test('逐字稿说明识别状态，简介时间轴仍可定位', async ({ page 
   );
 });
 
-test('服务端逐字稿任务全链路：配置转写节点、提交任务、回传并展示', async ({ page }, info) => {
+test('服务端逐字稿任务全链路：配置算力节点、提交任务、回传并展示', async ({ page }, info) => {
   await login(page);
-  await manageTab(page, '转写节点');
+  await manageTab(page, '算力节点');
   const settings = page.getByTestId('transcription-workers-settings');
   await expect(settings).toBeVisible();
   await settings.getByLabel('节点名称').fill('rtx5060-e2e');
@@ -2216,6 +2257,9 @@ test('服务端逐字稿任务全链路：配置转写节点、提交任务、�
     },
   );
   expect(progress.ok()).toBeTruthy();
+  await expect(paper.getByRole('progressbar')).toHaveAttribute('value', '1', { timeout: 8000 });
+  await expect(paper.getByRole('status').filter({ hasText: '50%' })).toBeVisible();
+  await captureThemes(page, paper, info, 'transcript-progress');
 
   const vecA = Array.from({ length: 192 }, (_, idx) => (idx === 0 ? 1 : 0));
   const vecB = Array.from({ length: 192 }, (_, idx) => (idx === 1 ? 1 : 0));

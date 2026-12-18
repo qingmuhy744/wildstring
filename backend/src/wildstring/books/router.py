@@ -202,6 +202,7 @@ def router(
     transcoding,
     *,
     podcasts=None,
+    events,
     search_gate=None,
     allow_fake_ip: bool = False,
 ):
@@ -680,7 +681,7 @@ def router(
     router.include_router(
         content_router(database, catalog.settings, auth, transcoding, catalog.remote_storage)
     )
-    router.include_router(progress_router(database, auth, catalog.settings))
+    router.include_router(progress_router(database, auth, catalog.settings, events=events))
     router.include_router(
         metadata_router(
             database,

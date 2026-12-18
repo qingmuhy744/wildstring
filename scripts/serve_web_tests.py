@@ -321,7 +321,7 @@ def seed_podcast(settings: Settings, picture: bytes) -> None:
                     f"radio-{number}",
                     f"第 {number} 集：给午后的一封声音来信",
                     "<p>在旧收音机的刻度之间，留一点时间听故事。</p>"
-                    "<h3>本期话题</h3><p>[00:05] 从声音到记忆</p>" * 12,
+                    "<h3>本期话题</h3><p><strong>[00:05]</strong> 从声音到<em>记忆</em></p>" * 12,
                     "https://example.invalid/audio.mp3",
                     f"2026-01-{number:02d}T00:00:00Z",
                     number,

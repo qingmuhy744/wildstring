@@ -43,9 +43,12 @@ export interface EpisodeTranscriptResponse {
   transcript: ServerTranscript | null;
 }
 
-type WorkType = TranscriptionJob['job_type'] | 'lyrics_align';
+export type ContentMode = 'podcast' | 'audiobook' | 'pingshu';
+type WorkType = 'audiobook' | TranscriptionJob['job_type'] | 'lyrics_align';
 export type WorkerQueue = Record<WorkType | 'paused' | 'retry' | 'expired' | 'prefetched', number>;
 export type WorkerLease = {
+  audiobook?: number;
+  content_mode?: ContentMode;
   job_type: WorkType;
   stage: string;
   title: string;
@@ -95,6 +98,7 @@ export interface TranscriptionWorker {
     failure?: { error_code: string; completed_at: string };
   };
   library_ids: string[];
+  book_library_ids: string[];
   id: string;
   name: string;
   token_prefix: string;
@@ -139,7 +143,7 @@ export function fetchEpisodeTranscript(episodeId: string): Promise<EpisodeTransc
 
 export function startEpisodeTranscription(
   episodeId: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; content_mode?: ContentMode } = {},
 ): Promise<EpisodeTranscriptResponse> {
   return api<EpisodeTranscriptResponse>(
     `/podcasts/episodes/${encodeURIComponent(episodeId)}/transcribe`,
@@ -159,14 +163,16 @@ export function cancelEpisodeTranscription(episodeId: string): Promise<EpisodeTr
 
 export type WorkerLibrary = { id: string; name: string };
 export function listTranscriptionWorkers(signal: AbortSignal) {
-  return api<{ workers: TranscriptionWorker[]; libraries: WorkerLibrary[]; queue: WorkerQueue }>(
-    '/podcasts/transcription-workers',
-    { signal },
-  );
+  return api<{
+    workers: TranscriptionWorker[];
+    libraries: WorkerLibrary[];
+    book_libraries: WorkerLibrary[];
+    queue: WorkerQueue;
+  }>('/podcasts/transcription-workers', { signal });
 }
-export function authorizeWorker(workerId: string, library_ids: string[]) {
+export function authorizeWorker(workerId: string, library_ids: string[], books: boolean) {
   return api<{ library_ids: string[] }>(
-    `/podcasts/transcription-workers/${encodeURIComponent(workerId)}/libraries`,
+    `/podcasts/transcription-workers/${encodeURIComponent(workerId)}/${books ? 'book-libraries' : 'libraries'}`,
     {
       method: 'PUT',
       body: JSON.stringify({ library_ids }),

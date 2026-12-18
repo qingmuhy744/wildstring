@@ -289,6 +289,154 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
   }
 });
 
+test('有声书章节转写共用当前会话，配对原文仅对命中段落开放跳转', async ({ page }, info) => {
+  await login(page);
+  const title = `山间来信 ${info.project.name} ${Date.now()}`;
+  const source = await mkdtemp(join(tmpdir(), 'wildstring-book-alignment-'));
+  try {
+    const series = join(source, title);
+    await mkdir(series);
+    const sample = new URL('../../../tests/fixtures/audio/playback.mp3', import.meta.url);
+    await copyFile(sample, join(series, '01.mp3'));
+    await copyFile(sample, join(series, '02.mp3'));
+    const library = await page.request.post('/api/v1/book-libraries', {
+      headers: bookClientHeaders,
+      data: { name: title, source_roots: [source] },
+    });
+    expect(library.status()).toBe(201);
+    const { id: libraryId } = await library.json();
+    expect(
+      (
+        await page.request.post(`/api/v1/book-libraries/${libraryId}/scan`, {
+          headers: bookClientHeaders,
+        })
+      ).ok(),
+    ).toBe(true);
+    const listing = await page.request.get(`/api/v1/books?library_id=${libraryId}`);
+    const { id } = (await listing.json()).items[0];
+    const prefix = `/api/v1/books/${id}`;
+    expect(
+      (
+        await page.request.post(prefix + '/ebook', {
+          headers: bookClientHeaders,
+          multipart: {
+            file: {
+              name: `${title}.txt`,
+              mimeType: 'text/plain',
+              buffer: Buffer.from(
+                '第一章\n晨间正文。\n\n第二章\n夏天的风吹过了那片金色的麦田。\n\n一段仅在原文中出现的旁白。\n\n第三章\n夜间正文。',
+              ),
+            },
+          },
+        })
+      ).status(),
+    ).toBe(201);
+    expect(
+      (
+        await page.request.patch(prefix + '/audiobook/chapters/1', {
+          headers: bookClientHeaders,
+          data: { title: '第二章' },
+        })
+      ).ok(),
+    ).toBe(true);
+
+    const root = '/api/v1/podcasts/transcription-';
+    const worker = await (
+      await page.request.post(root + 'workers', {
+        headers: bookClientHeaders,
+        data: { name: 'chapter-stage' },
+      })
+    ).json();
+    const headers = {
+      Authorization: 'Bearer ' + worker.token,
+      'X-WildString-Worker-Protocol': '1',
+    };
+    const claim = () =>
+      page.request.post(root + 'jobs/claim', {
+        headers,
+        data: { capabilities: { job_types: ['audiobook'] } },
+      });
+    expect((await claim()).status()).toBe(204);
+    expect(
+      (
+        await page.request.put(root + 'workers/' + worker.worker.id + '/book-libraries', {
+          headers: bookClientHeaders,
+          data: { library_ids: [libraryId] },
+        })
+      ).ok(),
+    ).toBe(true);
+    await section(page, '书架');
+    await page.getByLabel('书库', { exact: true }).selectOption(libraryId);
+    await page
+      .locator('.bookshelf-grid')
+      .getByRole('button', { name: new RegExp(title) })
+      .click();
+    await page
+      .locator('.book-detail-chapter-list')
+      .getByRole('button', { name: /第二章/ })
+      .first()
+      .click();
+    const bar = page.locator('.book-player-bar');
+    const audio = page.locator('audio[src*="/audiobook/files/"]');
+    await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.paused)).toBe(false);
+    await bar.getByRole('button', { name: '暂停', exact: true }).click();
+    await bar.getByRole('button', { name: /展开播放器，第二章/ }).click();
+    const stage = page.getByRole('dialog', { name: '展开有声书播放器' });
+    await stage.getByRole('button', { name: '逐字稿', exact: true }).click();
+    await stage.getByRole('button', { name: '批量生成' }).click();
+    await stage.getByRole('checkbox', { name: '第二章' }).check();
+    await stage.getByRole('button', { name: '生成 1 章' }).click();
+    await expect(
+      stage.getByRole('status').filter({ hasText: /排队 1 章.*跳过 0 章/ }),
+    ).toBeVisible();
+    await expect(stage.getByText(/已加入转写队列/)).toBeVisible();
+    const task = await (await claim()).json();
+    expect(task.chapter_index).toBe(1);
+    const done = await page.request.post(root + 'jobs/' + task.job_id + '/complete', {
+      headers: { ...headers, 'Idempotency-Key': 'stage-fixture' },
+      data: {
+        job_type: 'transcribe',
+        segments: [
+          { start: 0, end: 2, text: '这里是序言。', speaker: 'S1' },
+          { start: 3, end: 6, text: '下天的风吹过了那片金色的麦田。', speaker: 'S1' },
+          { start: 7, end: 9, text: '这里是演播者增加的一句。', speaker: 'S1' },
+        ],
+      },
+    });
+    expect(done.ok()).toBeTruthy();
+    await stage.getByRole('button', { name: /演播者增加/ }).click({ timeout: 8000 });
+    await expect
+      .poll(() => audio.evaluate((a: HTMLAudioElement) => Math.floor(a.currentTime)))
+      .toBe(7);
+    await expect(stage.locator('[aria-current=time]')).toContainText('演播者');
+    await captureThemes(page, stage, info, 'chapter-asr');
+    await stage.getByRole('button', { name: '原文', exact: true }).click();
+    await stage.getByRole('button', { name: /夏天的风/ }).click();
+    await expect
+      .poll(() => audio.evaluate((a: HTMLAudioElement) => Math.floor(a.currentTime)))
+      .toBe(3);
+    await expect(stage.getByText('一段仅在原文中出现的旁白。')).toBeVisible();
+    await expect(stage.getByRole('button', { name: /仅在原文/ })).toHaveCount(0);
+    await captureThemes(page, stage, info, 'chapter-original');
+    await stage.getByRole('button', { name: '重新匹配原文' }).click();
+    await expect(stage.getByRole('button', { name: /夏天的风/ })).toBeVisible();
+    await stage.getByRole('button', { name: '逐字稿', exact: true }).click();
+    await stage.getByRole('combobox', { name: '转写模式' }).selectOption('pingshu');
+    await stage.getByRole('button', { name: '重新转写' }).click();
+    await expect(stage.getByText(/成功后将替换/)).toBeVisible();
+    await stage.getByRole('button', { name: '重新转写' }).click();
+    await expect(stage.getByRole('button', { name: '取消转写' })).toBeVisible();
+    await expect(stage.getByRole('button', { name: /演播者增加/ })).toBeVisible();
+    await stage.getByRole('button', { name: '取消转写' }).click();
+    await expect(stage.getByRole('button', { name: '重新转写' })).toBeVisible();
+    await stage.getByRole('button', { name: /收起/ }).click();
+    expect(await audio.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
+    await bar.getByRole('button', { name: '结束听书' }).click();
+    await page.request.delete(root + 'workers/' + worker.worker.id, { headers: bookClientHeaders });
+  } finally {
+    await rm(source, { recursive: true, force: true });
+  }
+});
 test('双载体摘要、对齐与暖纸自定义高亮', async ({ page, isMobile }, info) => {
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
@@ -1511,6 +1659,17 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     else await page.locator('.sidebar').getByRole('button', { name: '歌曲' }).first().click();
     await expect(playerBar).toContainText(audioBook.title);
     await expect(page.locator('.book-audio-dock')).toHaveCount(0);
+    await playerBar.getByRole('button', { name: '展开有声书播放器' }).click();
+    const stage = page.getByRole('dialog', { name: '展开有声书播放器' });
+    await expect(stage).toBeVisible();
+    await captureThemes(page, stage, info, 'book-stage');
+    await stage.getByRole('button', { name: '逐字稿', exact: true }).click();
+    await expect(stage.getByRole('status')).toContainText('书库');
+    await page.setViewportSize({ width: 935, height: 720 });
+    await captureThemes(page, stage, info, 'book-stage-narrow');
+    await page.keyboard.press('Escape');
+    await expect(stage).toBeHidden();
+    await page.setViewportSize({ width: 1360, height: 900 });
     await playerBar.getByRole('button', { name: audioBook.title, exact: true }).first().click();
     await expect(page.getByRole('heading', { name: audioBook.title })).toBeVisible();
     await playerBar.getByRole('button', { name: '结束听书', exact: true }).click();

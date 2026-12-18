@@ -6857,7 +6857,7 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   await page.getByRole('button', { name: '全屏播放', exact: true }).click();
   await expect(page.locator('.newspaper-body')).toContainText('00:05');
   await expect(page.locator('.podcast-timecode')).toHaveCount(0);
-  await expect(page.locator('.newspaper-footer')).not.toContainText('当前设备不支持跳转');
+  await expect(page.locator('.radio-newspaper')).not.toContainText('当前设备不支持跳转');
   await expect(page.locator('.retro-tuner-hint')).toHaveCount(0);
   await expect(page.locator('.retro-tuner-track')).not.toHaveAttribute('title');
   const tuner = page.getByRole('slider', { name: '收音机调谐进度' });
@@ -6870,7 +6870,7 @@ test('不支持定位的投放设备保留时间码文本，禁止文章跳转',
   await expect(page.getByText('当前设备不支持调节音量。')).toHaveCount(0);
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(1);
   expect(commands.map((command) => command.action)).toEqual(['play_queue']);
-  await expect(page.locator('.newspaper-footer')).not.toContainText('点击时间码跳转');
+  await expect(page.locator('.radio-newspaper')).not.toContainText('点击时间码跳转');
   await captureExperience(page, 'cast-no-seek', [1360, 900]);
 });
 

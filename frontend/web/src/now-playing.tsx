@@ -147,6 +147,7 @@ export function NowPlaying({
   const duration = casting ? cast.duration : player.duration;
   const canSeek = duration > 0 && (!casting || !!cast.activeDevice?.capabilities.can_seek);
   const isPodcast = current?.id.startsWith('podcast_ep_') || false;
+  const onReadingChapters = useCallback((show: boolean) => setPanel(show ? null : 'queue'), []);
   const style = usePlaybackStyle();
   const [palette, setPalette] = useState<{ track: string; colors: string[] } | null>(null);
   const colors = palette?.track === current?.id ? palette?.colors : null;
@@ -373,11 +374,11 @@ export function NowPlaying({
           isPodcast ? (
             <PodcastStage
               cast={casting ? cast : undefined}
-              favorites={favorites}
               onOpenPodcast={onOpenPodcast}
               player={player}
               active={active}
               showQueue={panel === 'queue'}
+              onReadingChapters={onReadingChapters}
               onPreview={() => setArtwork(true)}
             />
           ) : (
@@ -527,6 +528,7 @@ export function NowPlaying({
           <div className="fullscreen-options">
             {isPodcast && <PlaybackRateControl player={player} casting={casting} />}
             {!casting && <SleepControl player={player} />}
+            {isPodcast && current && <FavoriteButton track={current} favorites={favorites} />}
             {!isPodcast && !casting && <QualityControl player={player} />}
             <div
               className="fullscreen-panel-switches"

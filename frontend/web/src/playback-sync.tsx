@@ -13,6 +13,7 @@ import { musicWindow, type PlaybackMode } from './playback-state';
 import type { Player } from './player';
 import i18n from './i18n';
 
+import { PLAYBACK_CHANGED } from './event-stream';
 import { modeKey, playbackSyncMode, type SyncMode } from './sync-mode';
 import { bookDeviceId, type BookAudioSession, type BookHandoff } from './book-session';
 import { getPodcastQueue, resolveQueuedTracks } from './podcast-remote';
@@ -442,6 +443,12 @@ export function PlaybackSync({
         }
       });
     };
+    let refreshPending = false;
+    const onPlaybackChanged = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== userId) return;
+      if (reading) refreshPending = true;
+      else void read();
+    };
     const read = async () => {
       if (
         reading ||
@@ -495,6 +502,10 @@ export function PlaybackSync({
         /* Retry on the next foreground check without interrupting local playback. */
       } finally {
         reading = false;
+        if (refreshPending && !controller.signal.aborted) {
+          refreshPending = false;
+          void read();
+        }
       }
     };
     const element = latest.current.audio.current;
@@ -531,6 +542,7 @@ export function PlaybackSync({
         setOffer(null);
       } else void read();
     };
+    window.addEventListener(PLAYBACK_CHANGED, onPlaybackChanged);
     window.addEventListener('focus', foreground);
     window.addEventListener('online', online);
     window.addEventListener(optionsEvent, options);
@@ -547,6 +559,7 @@ export function PlaybackSync({
       element?.removeEventListener('play', play);
       element?.removeEventListener('pause', pause);
       element?.removeEventListener('seeking', seek);
+      window.removeEventListener(PLAYBACK_CHANGED, onPlaybackChanged);
       window.removeEventListener('focus', foreground);
       window.removeEventListener('online', online);
       window.removeEventListener(optionsEvent, options);

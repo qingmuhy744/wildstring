@@ -289,7 +289,7 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
     await expect(radioPlay).toHaveCSS('background-color', await tokenColor(radioPlay, '--accent'));
     await expectReadableText(page.locator('.retro-volume .retro-caption').last(), 11);
     await expectReadableText(page.getByText('跳过已听完', { exact: true }), 12);
-    await expectReadableText(page.locator('.newspaper-edition span').last(), 12);
+    await expectReadableText(page.locator('.newspaper-edition time'), 12);
     await expectReadableText(page.locator('.newspaper-byline span').first(), 12);
     // Measure the text itself. The show button has a taller hit area than its label.
     const [showY, durationY] = await page
@@ -302,14 +302,14 @@ test('播客状态与收音机显示可辨认的操作和时间', async ({ page,
         }),
       );
     expect(Math.abs(showY - durationY)).toBeLessThanOrEqual(1);
-    await expectReadableText(page.getByText(/滚动阅读/), 12);
+    await expectReadableText(page.locator('.newspaper-modes button').first(), 12);
     await page.locator('.retro-radio').scrollIntoViewIfNeeded();
     await page.screenshot({
       path: info.outputPath(`podcast-radio-${theme}.png`),
       animations: 'disabled',
     });
     if (isMobile) {
-      await page.locator('.newspaper-footer').scrollIntoViewIfNeeded();
+      await page.locator('.newspaper-reader').scrollIntoViewIfNeeded();
       await page.screenshot({
         path: info.outputPath(`podcast-journal-${theme}.png`),
         animations: 'disabled',

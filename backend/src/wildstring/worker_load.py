@@ -162,6 +162,7 @@ def overview(db, workers, now):
     queue = dict.fromkeys(
         (
             "transcribe",
+            "audiobook",
             "voiceprint_only",
             "lyrics_align",
             "paused",
@@ -173,16 +174,20 @@ def overview(db, workers, now):
     )
     for row in db.execute(
         """SELECT CASE WHEN b.paused THEN 'paused' WHEN j.retry_at>? THEN 'retry'
-        ELSE j.job_type END AS bucket,COUNT(*) AS n FROM compute_jobs j
+        WHEN j.book_id IS NOT NULL THEN 'audiobook' ELSE j.job_type END AS bucket,COUNT(*) AS n FROM compute_jobs j
         LEFT JOIN compute_batches b ON b.id=j.batch_id WHERE j.status='queued' GROUP BY bucket""",
         (stamp,),
     ):
         queue[row["bucket"]] = row["n"]
     running = {}
     leases = db.execute("""SELECT j.id,j.worker_id,j.job_type,j.stage,j.progress_chunk,j.total_chunks,
-         j.elapsed_sec,j.prefetched,j.lease_expires_at,j.switch_chunk,COALESCE(e.title,t.title) AS title
+         j.elapsed_sec,j.prefetched,j.lease_expires_at,j.switch_chunk,
+         json_extract(j.extra_options_json,'$.content_mode') AS content_mode,
+         j.book_id IS NOT NULL AS audiobook,COALESCE(e.title,t.title,c.title) AS title
          FROM compute_jobs j LEFT JOIN podcast_episodes e ON e.id=j.episode_id
-         LEFT JOIN tracks t ON t.id=j.track_id WHERE j.status='running'
+         LEFT JOIN tracks t ON t.id=j.track_id
+         LEFT JOIN book_audiobook_chapters c ON c.book_id=j.book_id AND c.chapter_index=j.chapter_index
+         WHERE j.status='running'
          ORDER BY j.prefetched,j.job_type='lyrics_align' DESC,j.started_at""")
     for row in leases:
         if not row["lease_expires_at"] or row["lease_expires_at"] < stamp:

@@ -210,7 +210,9 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '海岸声音档案修订版' })).toBeVisible();
     await expect(page.getByRole('status').filter({ hasText: '书目已更新。' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /清晨潮汐与码头访谈/ })).toBeVisible();
+    await expect(
+      page.locator('.book-detail-chapter-list').getByRole('button', { name: /清晨潮汐与码头访谈/ }),
+    ).toBeVisible();
     await expect(page.getByRole('button', { name: /录制测试片段/ })).toHaveCount(0);
     await expect(page.locator('.book-intake-detail')).toHaveCount(0);
     const applied = await page.request.get(`/api/v1/agent/drafts/${draft!.id}`);
@@ -258,7 +260,9 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
     await detail.getByRole('button', { name: '接受并应用', exact: true }).click();
     await expect(detail.getByRole('status')).toContainText('书目已更新。');
     await openBook('海岸声音档案修订版');
-    const chapter = page.getByRole('button', { name: /清晨潮汐与码头访谈/ });
+    const chapter = page
+      .locator('.book-detail-chapter-list')
+      .getByRole('button', { name: /清晨潮汐与码头访谈/ });
     await chapter.click();
     await expect(page.getByRole('button', { name: '暂停收听', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '返回书架', exact: true }).click();

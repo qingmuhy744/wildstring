@@ -535,7 +535,6 @@ export function Management({
                 ? [
                     { id: 'catalog' as const, label: t('management.tabCatalog') },
                     { id: 'resources' as const, label: t('management.tabResources') },
-                    { id: 'transcription' as const, label: t('management.tabTranscription') },
                   ]
                 : []),
             ],
@@ -554,6 +553,13 @@ export function Management({
       : []),
     ...(canOwner
       ? [
+          {
+            id: 'workers',
+            label: t('management.tabTranscription'),
+            description: t('management.groupWorkersDescription'),
+            icon: 'compute' as const,
+            tabs: [{ id: 'transcription' as const, label: t('management.tabTranscription') }],
+          },
           {
             id: 'sources',
             label: t('management.groupSources'),
@@ -620,7 +626,7 @@ export function Management({
         onSelect={(id) => setTab(id ? groups.find((item) => item.id === id)!.tabs[0].id : 'home')}
         onBack={onBack}
       >
-        {group && (
+        {group && group.id !== 'workers' && (
           <nav className="settings-tabs" aria-label={t('management.categoryNav')}>
             {group.tabs.map((item) => (
               <button key={item.id} aria-pressed={tab === item.id} onClick={() => setTab(item.id)}>

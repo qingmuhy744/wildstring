@@ -20,6 +20,7 @@ export function TranscriptionWorkerSettings() {
   const { t } = useTranslation();
   const [workers, setWorkers] = useState<TranscriptionWorker[]>([]);
   const [libraries, setLibraries] = useState<WorkerLibrary[]>([]);
+  const [bookLibraries, setBookLibraries] = useState<WorkerLibrary[]>([]);
   const [queue, setQueue] = useState<WorkerQueue>();
   const [updated, setUpdated] = useState<Date>();
   const [refreshError, setRefreshError] = useState('');
@@ -44,6 +45,7 @@ export function TranscriptionWorkerSettings() {
       if (controller.signal.aborted) return;
       setWorkers(data.workers);
       setLibraries(data.libraries);
+      setBookLibraries(data.book_libraries);
       setQueue(data.queue);
       setUpdated(new Date());
       setRefreshError('');
@@ -201,16 +203,17 @@ export function TranscriptionWorkerSettings() {
                 {worker.protocol_version !== 1 ? (
                   <p className="muted">{t('compute.upgrade')}</p>
                 ) : (
-                  <WorkerGrants
-                    worker={worker}
-                    libraries={libraries}
-                    saved={(ids) => {
-                      setWorkers((list) =>
-                        list.map((w) => (w.id === worker.id ? { ...w, library_ids: ids } : w)),
-                      );
-                      void loadWorkers();
-                    }}
-                  />
+                  <div>
+                    <WorkerGrants worker={worker} libraries={libraries} saved={loadWorkers} />
+                    {!!bookLibraries?.length && (
+                      <WorkerGrants
+                        books
+                        worker={worker}
+                        libraries={bookLibraries}
+                        saved={loadWorkers}
+                      />
+                    )}
+                  </div>
                 )}
                 <div className="cast-node-actions">
                   {confirmRevokeId === worker.id ? (
@@ -317,25 +320,26 @@ function WorkerGrants({
   worker,
   libraries,
   saved,
+  books = false,
 }: {
   worker: TranscriptionWorker;
   libraries: WorkerLibrary[];
-  saved: (ids: string[]) => void;
+  saved: () => void;
+  books?: boolean;
 }) {
   const { t } = useTranslation();
   const [changes, edit] = useState<string[]>();
-  const draft = changes ?? worker.library_ids;
+  const granted = books ? worker.book_library_ids : worker.library_ids;
+  const draft = changes ?? granted;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
-  const dirty =
-    draft.length !== worker.library_ids.length ||
-    draft.some((id) => !worker.library_ids.includes(id));
+  const dirty = draft.length !== granted.length || draft.some((id) => !granted.includes(id));
   async function save() {
     setError(false);
     setSaving(true);
     try {
-      const { library_ids } = await authorizeWorker(worker.id, draft);
-      saved(library_ids);
+      await authorizeWorker(worker.id, draft, books);
+      await saved();
       edit(undefined);
     } catch {
       setError(true);
@@ -345,12 +349,14 @@ function WorkerGrants({
   }
   return (
     <details className="worker-grants">
-      <summary>{t('compute.grants', { total: worker.library_ids.length })}</summary>
+      <summary>
+        {t(books ? 'compute.bookGrants' : 'compute.grants', { total: granted.length })}
+      </summary>
       {libraries.length === 0 ? (
         <p className="muted">{t('compute.noLibrary')}</p>
       ) : (
         <>
-          <p className="muted">{t('compute.grantHelp')}</p>
+          <p className="muted">{t(books ? 'compute.bookGrantHelp' : 'compute.grantHelp')}</p>
           <div className="worker-grant-options">
             {libraries.map((lib) => (
               <label key={lib.id}>

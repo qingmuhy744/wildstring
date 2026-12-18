@@ -427,6 +427,7 @@ class CastCoordinator(
     private val podcastProgress: PodcastProgress? = null,
     private val liveQueueProvider: () -> CastQueue? = { null },
     private val onShouldStopAfterTrack: (entryId: String?) -> Boolean = { false },
+    private val onPlaybackChanged: () -> Unit = {},
     private val onPauseLocalPlayback: () -> Unit,
 ) {
     private val directHttp = createDirectDlnaHttpClient()
@@ -445,6 +446,7 @@ class CastCoordinator(
     private val sse = BridgeEventStream(
         repository = repository,
         scope = scope,
+        onPlaybackChanged = onPlaybackChanged,
         onCastDevices = { snapshot -> applyBridgeSnapshot(snapshot) },
         onCastState = { state -> applyBridgeDeviceState(state) },
         onConnectionChange = { connected ->

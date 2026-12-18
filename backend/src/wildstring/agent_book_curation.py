@@ -232,6 +232,11 @@ def execute(service, actor, name, arguments):
             return _list(db, user, body, manage)
         if name == SKIPPED_TOOL:
             return _skipped(db, user, body)
+        if body.transcript_chapter is not None:
+            actor.require("books:review")
+            from wildstring.agent_book_transcript import page
+
+            return page(db, user, body)
         return _detail(db, user, body, manage)
 
 

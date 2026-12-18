@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from wildstring import agent_podcast_review
+from wildstring import agent_book_transcript, agent_podcast_review
 from wildstring.agent_common import encoded, validate
 from wildstring.agent_curation_models import MetadataBatch
 from wildstring.agent_models import PlaylistPayload
@@ -33,12 +33,24 @@ REVERTIBLE_KINDS = frozenset(
         "cover",
         "playlist",
         agent_podcast_review.KIND,
+        agent_book_transcript.KIND,
     }
 )
 MCP_REVERTIBLE_KINDS = frozenset(
-    {"metadata", "album_metadata", "metadata_batch", "lyrics", "cover", "playlist"}
+    {
+        "metadata",
+        "album_metadata",
+        "metadata_batch",
+        "lyrics",
+        "cover",
+        "playlist",
+        agent_podcast_review.KIND,
+        agent_book_transcript.KIND,
+    }
 )
-_BOOK_KINDS = frozenset({"book_curation", "book_curation_batch", "book_rule"})
+_BOOK_KINDS = frozenset(
+    {agent_book_transcript.KIND, "book_curation", "book_curation_batch", "book_rule"}
+)
 MCP_REVERT_WINDOW = timedelta(days=7)
 
 
@@ -380,6 +392,9 @@ def _check_draft_access(
     if kind in _BOOK_KINDS:
         from wildstring import agent_book_curation
 
+        if kind == agent_book_transcript.KIND:
+            actor.require("books:review")
+            agent_book_curation.require_curation_draft_access(connection, actor, raw)
         if kind == "book_rule":
             agent_book_curation.rule_library(connection, actor, raw["library_id"])
         return
@@ -562,7 +577,27 @@ def _revert_one_in_tx(
     audited_ids: list[str] = []
     music_refresh_ids: list[str] = []
 
-    if kind == agent_podcast_review.KIND:
+    if kind == agent_book_transcript.KIND:
+        _, row, result = agent_book_transcript.read_for_edit(
+            connection, actor, snapshot, check_version=False
+        )
+        key = snapshot["job_id"]
+        physical, conflict = _check_version(
+            kind, key, snapshot["applied_version"], row["version"], alias
+        )
+        if conflict:
+            raise _conflict_error([conflict])
+        for patch in snapshot["patches"]:
+            result["polished"][patch["index"]]["text"] = patch["text"]
+        if not snapshot["had_polished"]:
+            del result["polished"]
+        connection.execute(
+            "UPDATE compute_jobs SET version=version+1,result_json=? WHERE id=?",
+            (json.dumps(result, ensure_ascii=False), key),
+        )
+        alias[(kind, key)] = (snapshot["before_version"], physical + 1)
+        audited_ids.append(snapshot["book_id"])
+    elif kind == agent_podcast_review.KIND:
         episode_id = snapshot["episode_id"]
         current = connection.execute(
             "SELECT transcript_version FROM podcast_episode_transcripts WHERE episode_id=?",

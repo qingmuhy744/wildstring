@@ -319,7 +319,10 @@ function DraftDetail({
     ((draft.kind === 'book_rule' || draft.kind === 'podcast_transcript_review') && ruleManager) ||
     draft.kind === 'playlist' ||
     user.profile === 'owner' ||
-    ((bookCuration || draft.kind === 'lyrics_revision') && user.profile !== 'listener');
+    ((bookCuration ||
+      draft.kind === 'book_transcript_review' ||
+      draft.kind === 'lyrics_revision') &&
+      user.profile !== 'listener');
   return (
     <article
       className={bookCuration ? 'workspace-card book-curation-workbench' : 'workspace-card'}
@@ -337,6 +340,7 @@ function DraftDetail({
                 lyrics: t('agentWorkbench.kindLyrics'),
                 lyrics_batch: t('agentWorkbench.kindLyricsBatch'),
                 lyrics_revision: t('lyricsRevision.title'),
+                book_transcript_review: t('bookStage.review'),
                 podcast_transcript_review: t('transcriptReview.title'),
                 cover: t('agentWorkbench.kindCover'),
                 album_metadata: t('agentWorkbench.kindAlbumMetadata'),
@@ -534,7 +538,7 @@ function DraftDetail({
         )
       ) : draft.kind === 'lyrics_revision' ? (
         <LyricsRevisionPreview draft={draft} />
-      ) : draft.kind === 'podcast_transcript_review' ? (
+      ) : draft.kind === 'book_transcript_review' || draft.kind === 'podcast_transcript_review' ? (
         <TranscriptDraftPreview draft={draft} />
       ) : draft.kind === 'book_rule' ? (
         <BookRuleDraftPreview draft={draft} />
@@ -699,6 +703,7 @@ function DraftDetail({
               {draft.kind !== 'book_rule' &&
                 draft.kind !== 'lyrics_revision' &&
                 draft.kind !== 'album_metadata' &&
+                draft.kind !== 'book_transcript_review' &&
                 draft.kind !== 'podcast_transcript_review' && (
                   <button
                     disabled={
@@ -1351,6 +1356,7 @@ function GlobalDrafts({ user, selectedId, initialFilter, onChanged }: DraftProps
                       lyrics: t('agentWorkbench.kindLyricsShort'),
                       lyrics_batch: t('agentWorkbench.kindLyricsBatchShort'),
                       lyrics_revision: t('lyricsRevision.title'),
+                      book_transcript_review: t('bookStage.review'),
                       podcast_transcript_review: t('transcriptReview.title'),
                       cover: t('agentWorkbench.kindCoverShort'),
                       album_metadata: t('albumEditor.fieldDescription'),

@@ -25,6 +25,7 @@ import com.wildstring.app.playback.mediaItem
 import com.wildstring.app.playback.mediaItems
 import javax.inject.Inject
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -87,12 +88,14 @@ class MusicViewModel @Inject constructor(
             load()
         }
     }
+    private val handoffChanges = Channel<Unit>(Channel.CONFLATED)
     val cast = com.wildstring.app.cast.CastCoordinator(
         context = context,
         repository = repository,
         scope = viewModelScope,
         podcastProgress = podcastProgress,
         liveQueueProvider = ::currentCastQueue,
+        onPlaybackChanged = { handoffChanges.trySend(Unit) },
         onShouldStopAfterTrack = { endedEntryId ->
             val timer = sleep.state.value
             val stop = timer.expired(android.os.SystemClock.elapsedRealtime()) ||
@@ -419,8 +422,11 @@ class MusicViewModel @Inject constructor(
         handoffJob?.cancel()
         if (visible) handoffJob = viewModelScope.launch {
             while (isActive) {
-                if (mutable.value.connected) { runCatching { checkSharedPlayback() }; delay(15_000) }
-                else delay(500)
+                if (mutable.value.connected) {
+                    runCatching { checkSharedPlayback() }
+                    // Account events wake this same foreground check. HTTP remains the fallback.
+                    withTimeoutOrNull(15_000) { handoffChanges.receive() }
+                } else delay(500)
             }
         }
         offlineSyncJob?.cancel()

@@ -894,7 +894,7 @@ class ClientAuditNetworkTest {
                         nodes = listOf(node), devices = listOf(device),
                     )))
                     "/api/v1/events" -> MockResponse().setHeader("Content-Type", "text/event-stream")
-                        .setBody("event: cast.state\ndata: ${fixture.gson.toJson(playback)}\n\n")
+                        .setBody("event: playback.changed\ndata: {\"version\":1,\"kind\":\"music\"}\n\nevent: cast.state\ndata: ${fixture.gson.toJson(playback)}\n\n")
                     "/api/v1/cast/commands" -> {
                         val command = fixture.gson.fromJson(request.body.readUtf8(), CastCommandRequest::class.java)
                         if (command.action == "play_queue") {
@@ -906,11 +906,12 @@ class ClientAuditNetworkTest {
                     else -> MockResponse().setResponseCode(404)
                 }
             }
-            val cast = CastCoordinator(fixture.context, fixture.repository, this) {}
+            val updates = Channel<Unit>(Channel.CONFLATED)
+            val cast = CastCoordinator(fixture.context, fixture.repository, this, onPlaybackChanged = { updates.trySend(Unit) }) {}
             try {
                 suspend fun reportPlayback() {
                     withContext(Dispatchers.Main) { cast.onSessionActive(true) }
-                    withTimeout(5_000) { cast.state.first { it.activeState == playback } }
+                    withTimeout(5_000) { updates.receive(); cast.state.first { it.activeState == playback } }
                 }
                 val selecting = cast.selectBridgeDevice(device, listOf(track), 0, 97_000L)
                 assertEquals(97_000L, withTimeout(5_000) { playRequests.receive() }.positionMs)

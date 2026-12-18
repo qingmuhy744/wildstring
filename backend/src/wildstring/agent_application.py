@@ -19,6 +19,8 @@ KINDS = (
     "lyrics",
     "intake",
     "book_curation",
+    "book_transcript_review",
+    "podcast_transcript_review",
 )
 
 
@@ -69,8 +71,10 @@ class Application:
         ).fetchone()
         saved = json.loads(row[0]).get("application_policy", {}) if row else {}
         allowed = list(KINDS) if actor.profile == "owner" else ["playlist"]
+        if actor.profile == "librarian":
+            allowed.append("podcast_transcript_review")
         if actor.profile != "owner" and "books:write" in scopes_for(actor):
-            allowed.append("book_curation")
+            allowed.extend(("book_curation", "book_transcript_review"))
         return {
             "mode": saved.get("mode", "manual"),
             "kinds": [kind for kind in saved.get("kinds", allowed) if kind in allowed],
@@ -139,7 +143,6 @@ class Application:
             "book_rule",
             "lyrics_batch",
             "lyrics_revision",
-            "podcast_transcript_review",
         }:
             return record
         with self.database.connect() as connection:

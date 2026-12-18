@@ -4,6 +4,8 @@ import {
   type TranscriptionEventPayload,
 } from './podcast-transcription';
 
+export const PLAYBACK_CHANGED = 'wildstring:playback-changed';
+
 export type AccountEventStatus = 'connecting' | 'open' | 'reconnecting';
 
 export interface AccountEventHandlers {
@@ -50,20 +52,29 @@ export function subscribeAccountEvents(userId: string, handlers: AccountEventHan
     }
   };
 
+  // The event is an invalidation only. Never play or seek from the stream.
+  const onPlayback = () =>
+    window.dispatchEvent(new CustomEvent(PLAYBACK_CHANGED, { detail: userId }));
+  source.addEventListener('playback.changed', onPlayback);
   source.addEventListener('cast.devices', onDevices);
   source.addEventListener('cast.state', onState);
   source.addEventListener('podcast.transcription', onTranscription);
 
+  let reconnecting = false;
   source.onopen = () => {
+    if (reconnecting) onPlayback();
+    reconnecting = false;
     handlers.onStatusChange?.('open');
     handlers.onOpen?.();
   };
 
   source.onerror = () => {
+    reconnecting = true;
     handlers.onStatusChange?.('reconnecting');
   };
 
   return () => {
+    source.removeEventListener('playback.changed', onPlayback);
     source.removeEventListener('cast.devices', onDevices);
     source.removeEventListener('cast.state', onState);
     source.removeEventListener('podcast.transcription', onTranscription);

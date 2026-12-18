@@ -20,7 +20,9 @@ export function WorkerOverview({ queue }: { queue: WorkerQueue }) {
   return (
     <>
       <dl className="worker-stats">
-        {(['transcribe', 'voiceprint_only', 'lyrics_align', 'prefetched'] as const).map((k) => (
+        {(
+          ['transcribe', 'audiobook', 'voiceprint_only', 'lyrics_align', 'prefetched'] as const
+        ).map((k) => (
           <div key={k}>
             <dt>{t('workerLoad.queue.' + k)}</dt>
             <dd>{queue[k]}</dd>
@@ -71,6 +73,10 @@ export function WorkerRow({
   const chunk = tuning?.chunk_target_sec ?? caps.chunk_target_sec;
   const infoId = 'worker-' + w.id;
   const metrics = [
+    [
+      t('workerLoad.capabilities'),
+      caps.job_types?.map((k) => t('workerLoad.types.' + k)).join(' · '),
+    ],
     [t('workerLoad.gpuName'), gpu?.name],
     [t('workerLoad.runtime'), [caps.device, caps.dtype].filter(Boolean).join(' · ')],
     [t('workerLoad.seen'), w.last_seen_at ? clock(w.last_seen_at) : t('workerLoad.never')],
@@ -140,7 +146,11 @@ export function WorkerRow({
           <strong className={w.online ? 'worker-live' : ''}>
             {w.online
               ? current
-                ? t('workerLoad.types.' + current.job_type) + ' · ' + stage
+                ? (current.audiobook
+                    ? t('bookshelf.audiobook')
+                    : t('workerLoad.types.' + current.job_type)) +
+                  ' · ' +
+                  stage
                 : t(jobs.length ? 'workerLoad.preparing' : 'workerLoad.idle')
               : t('transcriptionWorkers.offline')}
           </strong>
@@ -216,7 +226,10 @@ export function WorkerRow({
                       <strong>
                         {t(!w.online ? 'workerLoad.unconfirmed' : 'workerLoad.roles.' + job.role)}
                       </strong>
-                      <span>{job.title}</span>
+                      <span>
+                        {job.content_mode === 'pingshu' ? t('podcastStage.pingshu') + ' · ' : ''}
+                        {job.title}
+                      </span>
                       {!!job.switch_chunk && (
                         <small>{t('lyricsAlignment.switched', { chunk: job.switch_chunk })}</small>
                       )}

@@ -71,11 +71,23 @@ def available_tracks(repository, connection, identities):
     return found
 
 
+def notify_handoff(events, user_id, kind, version):
+    # A version is local to a single resource. Clients re-read the authorized snapshot.
+    events.publish(user_id, "playback.changed", {"kind": kind, "version": version})
+
+
 def record_pause(db, user_id, kind, content_id, body, version, event, source=None):
     # One pointer per account. A newer checkpoint automatically invalidates it,
     # except for seeks or repeated pauses in the original session.
     if event not in ("pause", "paused", "seek"):
-        return
+        # Only the first write invalidating a pause needs to wake the other devices.
+        return (
+            db.execute(
+                "SELECT 1 FROM long_form_pauses WHERE user_id=? AND kind=? AND content_id=? AND version=?",
+                (user_id, kind, content_id, version - 1),
+            ).fetchone()
+            is not None
+        )
     updated = db.execute(
         """UPDATE long_form_pauses SET version=?, source=?
            WHERE user_id=? AND kind=? AND content_id=? AND device_id=? AND session_id=? AND version=?""",
@@ -88,6 +100,7 @@ def record_pause(db, user_id, kind, content_id, body, version, event, source=Non
                VALUES (?,?,?,?,?,?,?,?)""",
             (user_id, kind, content_id, body.device_id, body.session_id, version, now(), source),
         )
+    return bool(updated.rowcount) or event != "seek"
 
 
 def long_form_pause(db, user, music_pause):
@@ -188,7 +201,7 @@ def get_state(repository, user):
     }
 
 
-def put_state(repository, body):
+def put_state(repository, body, *, events=None):
     updated_at = now()
     with repository.database.connect(write=True) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -235,6 +248,8 @@ def put_state(repository, body):
                 paused_at,
             ),
         )
+    if events and (paused_at or (row and row["paused_at"])):
+        notify_handoff(events, repository.database.user_id, "music", version + 1)
     return (
         body.model_dump()
         | {"version": body.version + 1, "updated_at": updated_at}

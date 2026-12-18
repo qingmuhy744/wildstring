@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from wildstring.library.repository import now
-from wildstring.playback_state import record_pause
+from wildstring.playback_state import notify_handoff, record_pause
 from wildstring.podcast_access import admit, require_episode
 
 # Five percent of the episode, never less than 30 seconds and never more than
@@ -82,19 +82,31 @@ def get_progress(database, user_id, episode_id):
         return _read_state(connection, user_id, episode_id)
 
 
-def save_progress(manager, user_id, episode_id, body: ProgressWrite, source=None):
+def save_progress(manager, user_id, episode_id, body: ProgressWrite, source=None, *, events=None):
     with manager.database.connect(write=True) as connection:
         connection.execute("BEGIN IMMEDIATE")
         podcast_id = require_episode(connection, user_id, episode_id)
         current = _read_state(connection, user_id, episode_id)
         admit(connection, user_id, podcast_id)
-        result = _write_progress(connection, user_id, episode_id, current, body, source)
+        result = _write_progress(connection, user_id, episode_id, current, body)
+        changed = result.version != current.version and record_pause(
+            connection,
+            user_id,
+            "podcast",
+            episode_id,
+            body,
+            result.version,
+            body.event if source in ("queue", "show") and not result.completed else None,
+            source,
+        )
+    if changed and events:
+        notify_handoff(events, user_id, "podcast", result.version)
     if current.completed != result.completed:
         manager.auto_downloads.reconcile(user_id, podcast_id)
     return result
 
 
-def _write_progress(connection, user_id, episode_id, current, body: ProgressWrite, source=None):
+def _write_progress(connection, user_id, episode_id, current, body: ProgressWrite):
     same_session = current.session_id == body.session_id and current.device_id == body.device_id
     if not same_session and body.base_version != current.version:
         raise HTTPException(
@@ -136,12 +148,7 @@ def _write_progress(connection, user_id, episode_id, current, body: ProgressWrit
             body.sequence,
         ),
     )
-    result = _read_state(connection, user_id, episode_id)
-    if source in ("queue", "show") and not result.completed:
-        record_pause(
-            connection, user_id, "podcast", episode_id, body, result.version, body.event, source
-        )
-    return result
+    return _read_state(connection, user_id, episode_id)
 
 
 def mark_episodes(connection, user_id, rows, versions, device_id, completed):

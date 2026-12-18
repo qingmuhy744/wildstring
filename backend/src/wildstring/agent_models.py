@@ -23,6 +23,7 @@ from wildstring.library.inspection import Rule
 SCOPES = (
     "library:read",
     "lyrics:review",
+    "books:review",
     "personal:read",
     "drafts:write",
     "drafts:apply",
@@ -135,6 +136,7 @@ DraftKind = Literal[
     "cover",
     "metadata_batch",
     "book_curation",
+    "book_transcript_review",
     "book_curation_batch",
     "book_rule",
     "podcast_transcript_review",
@@ -177,7 +179,7 @@ class DraftRevertBatch(Input):
 
 class ApplicationPolicy(Input):
     mode: Literal["manual", "automatic"] = "manual"
-    kinds: list[DraftKind] = Field(max_length=8)
+    kinds: list[DraftKind] = Field(max_length=10)
     version: int = Field(ge=1)
 
     @field_validator("kinds")

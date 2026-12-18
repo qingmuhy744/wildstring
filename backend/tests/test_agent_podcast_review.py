@@ -72,14 +72,6 @@ def test_human_review_undo_conflicts_and_complete_without_edits(settings, authen
         original = seed(settings)
         token = create_token(api, SCOPES)
         assert api.get("/api/v1/libraries").json() == []
-        assert (
-            api.put(
-                BASE + "/application-policy",
-                headers=HEADERS,
-                json={"mode": "automatic", "kinds": [KIND], "version": 1},
-            ).status_code
-            == 403
-        )
         assert api.put(
             BASE + "/application-policy",
             headers=HEADERS,
@@ -121,9 +113,7 @@ def test_human_review_undo_conflicts_and_complete_without_edits(settings, authen
         assert api.get(draft_url).json()["status"] == "pending"
         applied = accept(api, pending)
         assert (
-            applied["status"] == "applied"
-            and applied["revertible"]
-            and not applied["mcp_revertible"]
+            applied["status"] == "applied" and applied["revertible"] and applied["mcp_revertible"]
         )
         assert applied["result"] == EPISODE | {
             "transcript_version": 2,
@@ -184,6 +174,21 @@ def test_human_review_undo_conflicts_and_complete_without_edits(settings, authen
                 (second["id"],),
             )
             assert [tuple(row) for row in rows] == [("apply", "ep-1"), ("revert", "ep-1")]
+
+
+def test_podcast_review_auto_apply_and_revert(settings, authenticated_client):
+    with authenticated_client(settings) as api:
+        seed(settings)
+        admin = create_token(api, SCOPES)
+        assert api.put(
+            BASE + "/application-policy",
+            headers=HEADERS,
+            json={"mode": "automatic", "kinds": [KIND], "version": 1},
+        ).is_success
+        draft = result(api, admin, "create_draft", CREATE | {"summary": False})
+        assert draft["status"] == "applied" and draft["result"]["application_mode"] == "automatic"
+        result(api, admin, "revert_draft", {"draft_id": draft["id"], "version": draft["version"]})
+        assert result(api, admin, GET, EPISODE)["review_scope"] == "none"
 
 
 def test_review_scope_permissions_and_bounds(settings, authenticated_client):
@@ -346,18 +351,9 @@ def test_mcp_transcript_paging_approval_and_privacy(settings, authenticated_clie
                 json={"version": 1, "preview_digest": draft["preview_digest"]},
             ).is_success
             keys = {"draft_id": draft["id"], "version": 1}
-            await call(
-                "apply_draft",
-                keys | {"idempotency_key": "mcp-attempt"},
-                "draft_apply_session_required",
-            )
-            applied = api.post(
-                DRAFTS + draft["id"] + "/apply",
-                headers=HEADERS,
-                json={"version": 1, "idempotency_key": "session-apply"},
-            )
-            assert applied.json()["status"] == "applied"
-            await call("revert_draft", keys, "draft_revert_session_required")
+            applied = await call("apply_draft", keys | {"idempotency_key": "mcp-attempt"})
+            assert applied["status"] == "applied"
+            await call("revert_draft", keys)
             await call(GET, EPISODE | {"transcript_version": 1}, "podcast_transcript_conflict")
             await call("create_draft", CREATE, "podcast_transcript_conflict")
             if client:

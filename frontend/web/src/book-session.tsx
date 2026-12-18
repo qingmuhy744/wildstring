@@ -1099,7 +1099,15 @@ export function BookAudioElement({ session }: { session: BookAudioSession }) {
   return <audio ref={session.audio} preload="metadata" src={src} {...session.bindHandlers} />;
 }
 
-export function BookAudio({ book, session }: { book: Book; session: BookAudioSession }) {
+export function BookAudio({
+  book,
+  session,
+  expanded = false,
+}: {
+  book: Book;
+  session: BookAudioSession;
+  expanded?: boolean;
+}) {
   const { t } = useTranslation();
   const { position: positionMs, input } = useSeekPreview(
     usePlaybackPosition(session.positionMs),
@@ -1126,6 +1134,8 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
       <p role={session.error ? 'alert' : 'status'}>{session.error || t('bookshelf.loading')}</p>
     );
   }
+  let previous = session.index - 1;
+  while (previous >= 0 && chapters?.[previous]?.hidden) previous--;
   const skip = (control: Element, seconds: number) => {
     if (session.canSeek) session.seekBy(seconds);
     else castHint(control, t('cast.noSeek'));
@@ -1184,7 +1194,7 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
         <span className="book-time tnum">{time(current.duration_ms / 1000)}</span>
       </div>
       <div className="book-audio-bar-options">
-        {chapters && (
+        {!expanded && chapters && (
           <AudioChapterDrawer
             bookId={book.id}
             positionMs={positionMs}
@@ -1192,6 +1202,15 @@ export function BookAudio({ book, session }: { book: Book; session: BookAudioSes
             currentIndex={session.index}
             onChoose={(index, position) => session.choose(index, true, position)}
           />
+        )}
+        {expanded && (
+          <button
+            type="button"
+            disabled={previous < 0}
+            onClick={() => session.choose(previous, session.playing)}
+          >
+            {t('bookshelf.prevChapter')}
+          </button>
         )}
         <span className="muted tnum">
           {t('bookshelf.timeRemaining', {

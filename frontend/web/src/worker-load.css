@@ -45,7 +45,7 @@
 }
 .worker-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
   margin: 0 0 18px;
   background: var(--surface-subtle);
@@ -200,7 +200,9 @@
   justify-content: space-between;
   align-items: flex-start;
 }
-.worker-admin > details {
+.worker-admin > div:first-child {
+  display: grid;
+  gap: 12px;
   flex: 1 1 230px;
   min-width: 0;
 }

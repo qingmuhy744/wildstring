@@ -483,7 +483,8 @@ test('多选读取失败可重试，缺少节点只提示配置，关闭后保�
   const trigger = bar.getByRole('button', { name: '生成逐字稿' });
   await trigger.click();
   const dialog = page.getByRole('dialog', { name: '生成逐字稿' });
-  await expect(dialog.getByRole('status')).toContainText('配置算力节点');
+  await expect(dialog.getByRole('status')).toContainText('管理中心 → 算力节点');
+  await expect(dialog.getByRole('combobox', { name: '转写模式' })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: '加入转写队列' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
