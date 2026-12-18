@@ -2117,18 +2117,17 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
 
   await card.locator('[data-book-id]').click();
   await page.getByRole('button', { name: '编辑书籍' }).click();
-  const manage = page.locator('.book-edit-panel');
-  const menu = manage.getByRole('button', { name: '书目操作' });
+  const menu = page.getByRole('button', { name: '书目操作' });
   await menu.click();
   const rescan = page.waitForResponse((response) => response.url().endsWith(`/books/${id}/rescan`));
-  await manage.getByRole('button', { name: '重新扫描' }).click();
+  await page.getByRole('button', { name: '重新扫描' }).click();
   expect((await rescan).status()).toBe(200);
   await menu.click();
   page.once('dialog', async (dialog) => {
     expect(dialog.message()).toContain('保留导入源文件');
     await dialog.dismiss();
   });
-  await manage.getByRole('button', { name: '删除书目' }).click();
+  await page.getByRole('button', { name: '删除书目' }).click();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await menu.click();
   page.once('dialog', (dialog) => dialog.accept());
@@ -2136,7 +2135,7 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
     (response) =>
       response.url().endsWith(`/books/${id}`) && response.request().method() === 'DELETE',
   );
-  await manage.getByRole('button', { name: '删除书目' }).click();
+  await page.getByRole('button', { name: '删除书目' }).click();
   expect((await deleted).status()).toBe(204);
   await expect(page.getByRole('heading', { name: title })).toHaveCount(0);
   await expect(card).toHaveCount(0);

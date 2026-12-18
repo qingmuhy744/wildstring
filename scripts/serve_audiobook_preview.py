@@ -152,7 +152,7 @@ def seed(settings, root):
 PROFILES = {"listener": "听众", "editor": "资料编辑员", "librarian": "曲库管理员"}
 
 
-async def preview_account(settings, book, options, identity):
+async def preview_account(settings, book, options, identity, profile):
     async with httpx2.AsyncClient(**options) as guest:
         who = (await guest.post("/api/v1/auth/login", json=identity)).raise_for_status().json()
         follow(Database(settings.data_dir), who["id"], "radio-test", True, admitted=True)
@@ -176,21 +176,35 @@ async def preview_account(settings, book, options, identity):
                 .raise_for_status()
                 .json()["version"]
             )
-        for index, note in enumerate(
-            ("这封信的寄信人是谁？", "对照开头和结尾的车票，整理伏笔。"), 1
-        ):
-            text = story(0)[index]
-            annotation = {
-                "spine_index": 0,
-                "start_block_index": index,
-                "start_char_offset": 0,
-                "end_block_index": index,
-                "end_char_offset": len(text),
-                "selected_text": text,
-                "note": note,
-                "color": "sage",
-            }
-            (await guest.post(base + "/annotations", json=annotation)).raise_for_status()
+        for chapter, title in enumerate(TITLES):
+            lines = story(chapter)
+            notes = (
+                (
+                    f"《{title}》里，哪个细节暗示了时间的变化？",
+                    f"把《{title}》和《{TITLES[chapter - 1]}》的场景对照一下。"
+                    if chapter % 3
+                    else None,
+                )
+                if chapter
+                else ("这封信的寄信人是谁？", "对照开头和结尾的车票，整理伏笔。")
+            )
+            for index, note in enumerate(notes, 1):
+                text = lines[index]
+                annotation = {
+                    "spine_index": chapter,
+                    "start_block_index": index,
+                    "start_char_offset": 0,
+                    "end_block_index": index,
+                    "end_char_offset": len(text),
+                    "selected_text": text,
+                    "note": note,
+                    "color": "sage",
+                }
+                (await guest.post(base + "/annotations", json=annotation)).raise_for_status()
+                if profile == "editor":
+                    break
+            if profile == "listener":
+                break
         return who["id"], "; ".join(f"{k}={v}" for k, v in guest.cookies.items()).encode("ascii")
 
 
@@ -213,7 +227,7 @@ async def seed_accounts(app, settings, book):
             (
                 await owner.post("/api/v1/manage/users", json={**identity, "profile": profile})
             ).raise_for_status()
-            accounts[profile] = await preview_account(settings, book, options, identity)
+            accounts[profile] = await preview_account(settings, book, options, identity, profile)
     return accounts
 
 

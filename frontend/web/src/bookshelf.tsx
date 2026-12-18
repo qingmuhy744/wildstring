@@ -1255,7 +1255,7 @@ export function Bookshelf({
     });
   }
 
-  function bookActions(book: Book, placement: 'card' | 'detail' | 'manage') {
+  function bookActions(book: Book, placement: 'card' | 'detail') {
     const id = `${placement}-${book.id}`;
     return (
       <div
@@ -1280,30 +1280,19 @@ export function Bookshelf({
         </button>
         {openActions === id && (
           <div className="book-actions-options">
-            {placement !== 'manage' && (
-              <>
-                {book.progress_status !== 'finished' && (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => bookAction(book, 'complete')}
-                  >
-                    {t('bookshelf.markComplete')}
-                  </button>
-                )}
-                {book.progress_status !== 'unread' && (
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() => bookAction(book, 'clear')}
-                  >
-                    {t('bookshelf.clearProgress')}
-                  </button>
-                )}
-              </>
+            {book.progress_status !== 'finished' && (
+              <button type="button" disabled={pending} onClick={() => bookAction(book, 'complete')}>
+                {t('bookshelf.markComplete')}
+              </button>
             )}
-            {canManage && placement !== 'detail' && (
+            {book.progress_status !== 'unread' && (
+              <button type="button" disabled={pending} onClick={() => bookAction(book, 'clear')}>
+                {t('bookshelf.clearProgress')}
+              </button>
+            )}
+            {canManage && (
               <>
+                <hr />
                 {libraries.find((library) => library.id === book.library_id)?.storage_backend !==
                   'gdrive' && (
                   <button
@@ -1837,6 +1826,9 @@ export function Bookshelf({
                         title: selected.title,
                         by: selected.authors?.join(' / '),
                         ebookId: selected.has_ebook ? selected.id : undefined,
+                        chapterTitles: ebookChapters
+                          ? Object.fromEntries(ebookChapters.map((c) => [c.spine_index, c.title]))
+                          : undefined,
                       })
                     }
                   >
@@ -1851,34 +1843,36 @@ export function Bookshelf({
                     {t('bookshelf.download')}
                   </a>
                 )}
-                {(canEdit || canUpload) && (
-                  <button
-                    type="button"
-                    aria-expanded={showBookEdit}
-                    disabled={pending || bookPending}
-                    onClick={() => {
-                      if (!showBookEdit) {
-                        void openBookEdit(selected);
-                      } else if (
-                        (!bookRecovery && !dirtyBookFields.length) ||
-                        window.confirm(t('common.discardUnsavedChanges'))
-                      ) {
-                        endBookEdit();
-                      }
-                    }}
-                  >
-                    {t('bookshelf.editBook')}
-                  </button>
-                )}
-                {canEdit && (
-                  <BookCurationAction
-                    key={selected.id}
-                    bookId={selected.id}
-                    onApplied={() => curationApplied(selected)}
-                    onConnections={onConnections}
-                  />
-                )}
-                {bookActions(selected, 'detail')}
+                <div className="book-detail-tools">
+                  {(canEdit || canUpload) && (
+                    <button
+                      type="button"
+                      aria-expanded={showBookEdit}
+                      disabled={pending || bookPending}
+                      onClick={() => {
+                        if (!showBookEdit) {
+                          void openBookEdit(selected);
+                        } else if (
+                          (!bookRecovery && !dirtyBookFields.length) ||
+                          window.confirm(t('common.discardUnsavedChanges'))
+                        ) {
+                          endBookEdit();
+                        }
+                      }}
+                    >
+                      {t('bookshelf.editBook')}
+                    </button>
+                  )}
+                  {canEdit && (
+                    <BookCurationAction
+                      key={selected.id}
+                      bookId={selected.id}
+                      onApplied={() => curationApplied(selected)}
+                      onConnections={onConnections}
+                    />
+                  )}
+                  {bookActions(selected, 'detail')}
+                </div>
               </nav>
               {(readingProgress || listeningProgress) && (
                 <ul className="book-carrier-progress">
@@ -2024,7 +2018,6 @@ export function Bookshelf({
           )}
           {showBookEdit && (canEdit || canUpload) && (
             <div className="book-edit-panel">
-              {canManage && bookActions(selected, 'manage')}
               {canEdit && bookEditBase?.id === selected.id && (
                 <BookMetadataForm
                   book={bookEditBase}

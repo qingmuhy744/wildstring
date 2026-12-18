@@ -1,5 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { BookNotes } from './assistant-book-notes';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
 import { api } from './api';
 import { openModalDialog } from './modal-dialog';
@@ -22,79 +23,7 @@ import {
   WorkspaceNotice,
 } from './workspace-ui';
 
-function BookNotes({
-  bookId,
-  selected = [],
-  disabled,
-  onChange,
-}: {
-  bookId: string;
-  selected: AssistantContext['notes'];
-  disabled: boolean;
-  onChange: (value: NonNullable<AssistantContext['notes']>) => void;
-}) {
-  const { t } = useTranslation();
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  const { value, error, loading, reload } = useWorkspaceResource<{
-    items: { id: string; note?: string; selected_text: string }[];
-  }>('/books/' + encodeURIComponent(bookId) + '/annotations');
-  if (error)
-    return (
-      <button
-        type="button"
-        className="prompt-pill"
-        disabled={disabled}
-        onClick={() => void reload()}
-      >
-        {t('companion.retryNotes')}
-      </button>
-    );
-  if (!value?.items.length)
-    return loading ? (
-      <span role="status" className="sr-only">
-        {t('common.loading')}
-      </span>
-    ) : null;
-  return (
-    <>
-      <button
-        className="prompt-pill"
-        type="button"
-        disabled={disabled}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
-      >
-        {t('companion.choose')}
-      </button>
-      {open && (
-        <div className="book-note-picker" role="group" id={id} aria-label={t('companion.choose')}>
-          {value.items.map((item) => {
-            const text = item.note || item.selected_text;
-            return (
-              <label key={item.id}>
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={selected.some((note) => note.id === item.id)}
-                  onChange={(e) =>
-                    onChange(
-                      e.target.checked
-                        ? [...selected, { id: item.id, text }]
-                        : selected.filter((note) => note.id !== item.id),
-                    )
-                  }
-                />
-                <span>{text}</span>
-              </label>
-            );
-          })}
-        </div>
-      )}
-    </>
-  );
-}
+const messageLimit = 8000;
 
 export function Assistant({
   initialContext,
@@ -133,6 +62,8 @@ export function Assistant({
     [error, setError] = useState(''),
     [readError, setReadError] = useState(''),
     [notice, setNotice] = useState('');
+  const text = prefix + content.trim();
+  const overLimit = text.length > messageLimit && [...text].length > messageLimit;
   const [historyAction, setHistoryAction] = useState<{
     kind: 'rename' | 'delete';
     session: Conversation;
@@ -328,11 +259,10 @@ export function Assistant({
     if (
       busy ||
       running ||
-      (retry ? !conversation : !content.trim() || (!!selected && !conversation))
+      (retry ? !conversation : overLimit || !content.trim() || (!!selected && !conversation))
     )
       return;
-    const text = prefix + content.trim(),
-      epoch = ++sequence.current;
+    const epoch = ++sequence.current;
     request.current?.abort();
     setBusy(true);
     if (!retry) stickToBottom.current = true;
@@ -781,6 +711,7 @@ export function Assistant({
                   <BookNotes
                     key={context.ebookId}
                     bookId={context.ebookId}
+                    chapterTitles={context.chapterTitles}
                     selected={context.notes}
                     disabled={busy || running}
                     onChange={(notes) => setContext({ ...context, notes })}
@@ -814,7 +745,7 @@ export function Assistant({
                 aria-label={t('assistant.messageLabel')}
                 placeholder={t('assistant.placeholder')}
                 required
-                maxLength={8000}
+                maxLength={messageLimit}
                 value={content}
                 disabled={busy || running || (!!selected && !conversation)}
                 onChange={(e) => setContent(e.target.value)}
@@ -848,11 +779,14 @@ export function Assistant({
               />
               <button
                 className="primary"
-                disabled={busy || running || (!!selected && !conversation) || !content.trim()}
+                disabled={
+                  busy || running || (!!selected && !conversation) || overLimit || !content.trim()
+                }
               >
                 {busy ? t('assistant.processing') : t('assistant.send')}
               </button>
             </form>
+            {overLimit && <p role="alert">{t('companion.tooLong', { limit: messageLimit })}</p>}
             <p className="muted assistant-keyboard-hint">
               {t(
                 sendMode === 'enter' ? 'assistant.keyboardHint' : 'assistant.keyboardHintModified',
