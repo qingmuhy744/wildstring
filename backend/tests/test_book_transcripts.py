@@ -160,7 +160,7 @@ def check_review(client, book):
                 )
             if error:
                 assert failed and error in text, text
-                return
+                return None
             assert not failed, text
             return value["result"]
 
