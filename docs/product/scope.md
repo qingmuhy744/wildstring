@@ -65,6 +65,8 @@
 
 ## 后置能力
 
+[阅读助手防剧透与人物回顾待办](../plans/reader-spoiler-guard.md)先验证按阅读进度约束回答的效果，再评估前文检索与回答复核。
+
 Linux / Windows 原生桌面客户端（Tauri + Rust）、无人值守批量写回原文件标签、音频内容向量、模型训练、网盘挂载、复杂多镜像 CUE/DSD、独占硬件输出、车载、OpenSubsonic、多用户协作歌单与将 Web 或 Android 客户端用作远程受控播放端仍属后置能力。Web 与 Android 客户端、多库与个人播客关注、MCP 受控工具与整理草案已按批次交付（见 `docs/releases/`）；原生 macOS 与 iOS 客户端曾按批次交付，现因维护精力与 Apple Developer Program（ADP）注册门槛暂时归档（见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。外部信息自动匹配与可恢复批量目录整理另行验证，文件标签写回仍须作为显式操作且只针对托管副本。
 
 第三方来源的覆盖率和使用条件后续单独核验，不直接把原始讨论里的接口变成首版依赖。
