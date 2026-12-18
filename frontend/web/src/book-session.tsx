@@ -15,7 +15,7 @@ import { CastFixedRate, CastOutputControl, castHint, restrictedRange } from './c
 import { playbackPosition, usePlaybackPosition, type PositionSource } from './playback-state';
 import { AudioChapterDrawer } from './book-chapter-list';
 import './book-audio.css';
-import { useSeekPreview } from './seek-preview';
+import { BookTimeline } from './book-timeline';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
 
 export interface Book {
@@ -343,6 +343,9 @@ export interface BookAudioSession {
   rate: number;
   timer: number;
   seriesAutoplay: boolean;
+  hasSeries: boolean;
+  wholeBook: boolean;
+  setWholeBook: (enabled: boolean) => void;
   playing: boolean;
   positionMs: PositionSource;
   error: string;
@@ -406,6 +409,7 @@ export function useBookAudioSession({
   const [index, setIndex] = useState(0);
   const [rate, setRate] = useState(1);
   const [timer, setTimer] = useState(0);
+  const [wholeBook, setWholeBook] = useState(false);
   const [seriesAutoplay, setSeriesAutoplayState] = useState(() => readSeriesAutoplay());
   const seriesAutoplayRef = useRef(seriesAutoplay);
   seriesAutoplayRef.current = seriesAutoplay;
@@ -757,6 +761,7 @@ export function useBookAudioSession({
         return;
       }
       restore.current = null;
+      if (touched.current && !autoplay.current && element.paused) void save();
     }
     setStreamState('ready');
     if (autoplay.current) {
@@ -937,6 +942,7 @@ export function useBookAudioSession({
 
   const seekToChapterMs = (chapterMs: number) => {
     if (!current || !canSeek) return;
+    touched.current = true;
     const clamped = Math.max(0, Math.min(current.duration_ms, chapterMs));
     if (remote) {
       void cast.bookCommand('seek', trackId, clamped, current.duration_ms).then((ok) => {
@@ -1100,6 +1106,9 @@ export function useBookAudioSession({
     rate: playbackRate,
     timer,
     seriesAutoplay,
+    hasSeries: Boolean(book?.series_name?.trim()) && typeof book?.series_index === 'number',
+    wholeBook,
+    setWholeBook,
     playing,
     positionMs,
     buffering: casting
@@ -1223,11 +1232,7 @@ export function BookAudio({
   expanded?: boolean;
 }) {
   const { t } = useTranslation();
-  const { position: positionMs, input } = useSeekPreview(
-    usePlaybackPosition(session.positionMs),
-    `${book.id}:${session.index}:${session.cast.activeTargetId}`,
-    session.seekToChapterMs,
-  );
+  const positionMs = usePlaybackPosition(session.positionMs);
   const openedBookId = useRef<string | null>(null);
 
   useEffect(() => {
@@ -1289,91 +1294,82 @@ export function BookAudio({
           +30s
         </button>
       </div>
-      <div className="book-audio-timeline">
-        <span className="book-time tnum">{time(positionMs / 1000)}</span>
-        <input
-          type="range"
-          className="book-audio-scrubber"
-          {...input}
-          {...restrictedRange(!session.canSeek && t('cast.noSeek'))}
-          aria-label={current.title}
-          aria-valuetext={t('playerPage.progressTimeAria', {
-            elapsed: time(positionMs / 1000),
-            total: time(current.duration_ms / 1000),
-          })}
-          min={0}
-          max={Math.max(1, current.duration_ms)}
-          value={Math.min(current.duration_ms, positionMs)}
-        />
-        <span className="book-time tnum">{time(current.duration_ms / 1000)}</span>
-      </div>
+      <BookTimeline session={session} positionMs={positionMs} reader={!expanded} />
       <div className="book-audio-bar-options">
-        {!expanded && chapters && (
-          <AudioChapterDrawer
-            bookId={book.id}
-            positionMs={positionMs}
-            chapters={chapters}
-            currentIndex={session.index}
-            onChoose={(index, position) => session.choose(index, true, position)}
-          />
-        )}
-        {expanded && (
+        <div className="book-chapter-navigation">
+          {!expanded && chapters && (
+            <AudioChapterDrawer
+              bookId={book.id}
+              positionMs={positionMs}
+              chapters={chapters}
+              currentIndex={session.index}
+              onChoose={(index, position) => session.choose(index, true, position)}
+            />
+          )}
+          {expanded && (
+            <button
+              type="button"
+              disabled={previous < 0}
+              onClick={() => session.choose(previous, session.playing)}
+            >
+              {t('bookshelf.prevChapter')}
+            </button>
+          )}
+          <span className="muted tnum">
+            {t('bookshelf.timeRemaining', {
+              time: time(
+                audioRemainingMs(session.chapters ?? [], session.index, positionMs) / 1000,
+              ),
+            })}
+          </span>
           <button
             type="button"
-            disabled={previous < 0}
-            onClick={() => session.choose(previous, session.playing)}
+            disabled={session.index >= (chapters?.length ?? 0) - 1}
+            onClick={session.next}
           >
-            {t('bookshelf.prevChapter')}
+            {t('bookshelf.nextChapter')}
           </button>
-        )}
-        <span className="muted tnum">
-          {t('bookshelf.timeRemaining', {
-            time: time(audioRemainingMs(session.chapters ?? [], session.index, positionMs) / 1000),
-          })}
-        </span>
-        <button
-          type="button"
-          disabled={session.index >= (chapters?.length ?? 0) - 1}
-          onClick={session.next}
-        >
-          {t('bookshelf.nextChapter')}
-        </button>
-        <CastOutputControl cast={session.cast} />
-        {session.cast.activeTargetId ? (
-          <CastFixedRate label={t('bookshelf.speed')} />
-        ) : (
+        </div>
+        <div className="book-playback-settings">
+          <CastOutputControl cast={session.cast} />
+          {session.cast.activeTargetId ? (
+            <CastFixedRate label={t('bookshelf.speed')} />
+          ) : (
+            <select
+              aria-label={t('bookshelf.speed')}
+              value={session.rate}
+              onChange={(event) => session.setRate(Number(event.target.value))}
+            >
+              {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((value) => (
+                <option key={value} value={value}>
+                  {value}×
+                </option>
+              ))}
+            </select>
+          )}
           <select
-            aria-label={t('bookshelf.speed')}
-            value={session.rate}
-            onChange={(event) => session.setRate(Number(event.target.value))}
+            aria-label={t('bookshelf.sleep')}
+            value={session.timer}
+            onChange={(event) => session.setTimer(Number(event.target.value))}
           >
-            {[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5].map((value) => (
-              <option key={value} value={value}>
-                {value}×
+            <option value={0}>{t('bookshelf.sleep')}</option>
+            {[15, 30, 45, 60].map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {t('bookshelf.minutes', { minutes })}
               </option>
             ))}
           </select>
-        )}
-        <select
-          aria-label={t('bookshelf.sleep')}
-          value={session.timer}
-          onChange={(event) => session.setTimer(Number(event.target.value))}
-        >
-          <option value={0}>{t('bookshelf.sleep')}</option>
-          {[15, 30, 45, 60].map((minutes) => (
-            <option key={minutes} value={minutes}>
-              {t('bookshelf.minutes', { minutes })}
-            </option>
-          ))}
-        </select>
-        <label className="book-series-autoplay-toggle">
-          <input
-            type="checkbox"
-            checked={session.seriesAutoplay}
-            onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
-          />
-          <span>{t('bookshelf.seriesAutoplay')}</span>
-        </label>
+          {session.hasSeries && (
+            <label className="book-series-autoplay-toggle">
+              <input
+                type="checkbox"
+                checked={session.seriesAutoplay}
+                onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
+              />
+              <span>{t('bookshelf.seriesAutoplay')}</span>
+            </label>
+          )}
+        </div>
       </div>
       {session.error && (
         <div className="book-audio-error" role="alert">

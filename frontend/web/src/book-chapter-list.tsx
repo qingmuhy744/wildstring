@@ -339,7 +339,8 @@ export function AudioChapterDrawer({
         playing={playing}
         onChoose={(index, position) => {
           onChoose(index, position);
-          if (!compact) drawer.current?.close();
+          if (compact) document.getElementById(id)?.hidePopover();
+          else drawer.current?.close();
         }}
       />
     </div>
@@ -350,41 +351,34 @@ export function AudioChapterDrawer({
         <button
           ref={trigger}
           type="button"
-          aria-controls={open ? id : undefined}
+          popoverTarget={id}
           aria-expanded={open}
           aria-label={t('bookshelf.chapters')}
           className={'icon-button' + (open ? ' active' : '')}
-          onClick={() => setOpen(!open)}
         >
           ☷ <small>{chapters.length}</small>
         </button>
-        {open && (
-          <aside
-            id={id}
-            className="book-chapter-panel"
-            aria-label={t('bookshelf.chapters')}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                closePanel();
-              }
-            }}
-          >
-            <header>
-              <h2>{t('bookshelf.chapters')}</h2>
-              <button
-                autoFocus
-                type="button"
-                className="icon-button"
-                aria-label={t('bookshelf.close')}
-                onClick={closePanel}
-              >
-                <Icon name="close" />
-              </button>
-            </header>
-            {list}
-          </aside>
-        )}
+        <aside
+          id={id}
+          popover="auto"
+          className="book-chapter-panel"
+          aria-label={t('bookshelf.chapters')}
+          onToggle={(event) => setOpen(event.currentTarget.matches(':popover-open'))}
+        >
+          <header>
+            <h2>{t('bookshelf.chapters')}</h2>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={t('bookshelf.close')}
+              popoverTarget={id}
+              popoverTargetAction="hide"
+            >
+              <Icon name="close" />
+            </button>
+          </header>
+          {list}
+        </aside>
       </>
     );
   }

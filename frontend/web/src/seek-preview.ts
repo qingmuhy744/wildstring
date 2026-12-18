@@ -14,6 +14,7 @@ export function useSeekPreview(
 
   const cancel = () => setDrag(null);
   return {
+    previewing: drag?.target === target && drag.value !== null,
     position: drag?.target === target ? (drag.value ?? position) : position,
     input: {
       onPointerDown(event: PointerEvent<HTMLInputElement>) {

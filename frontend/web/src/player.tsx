@@ -15,7 +15,8 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from './i18n';
-import { audioRemainingMs, type Book, type BookAudioSession } from './book-session';
+import type { Book, BookAudioSession } from './book-session';
+import { BookTimeline } from './book-timeline';
 import {
   api,
   eventId,
@@ -2957,14 +2958,16 @@ function BookMobileControls({ session }: { session: BookAudioSession }) {
           {t('playerPage.sleepTimer')}
           <BookSleepTime session={session} />
         </label>
-        <label className="book-mobile-autoplay-option">
-          {t('bookshelf.seriesAutoplay')}
-          <input
-            type="checkbox"
-            checked={session.seriesAutoplay}
-            onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
-          />
-        </label>
+        {session.hasSeries && (
+          <label className="book-mobile-autoplay-option">
+            {t('bookshelf.seriesAutoplay')}
+            <input
+              type="checkbox"
+              checked={session.seriesAutoplay}
+              onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
+            />
+          </label>
+        )}
       </div>
     </div>
   );
@@ -2991,13 +2994,7 @@ function BookPlayerBarContent({
     if (session.canSeek) session.seekBy(seconds);
     else castHint(control, t('cast.noSeek'));
   };
-  const durationSeconds = (chapter?.duration_ms || 0) / 1000;
-  const { position: positionSeconds, input } = useSeekPreview(
-    usePlaybackPosition(session.positionMs) / 1000,
-    `${book.id}:${session.index}:${cast.activeTargetId}`,
-    (seconds) => session.seekToChapterMs(Math.round(seconds * 1000)),
-  );
-  const positionMs = Math.round(positionSeconds * 1000);
+  const positionMs = usePlaybackPosition(session.positionMs);
   const chaptersCount = session.chapters?.length ?? 0;
   return (
     <>
@@ -3110,50 +3107,20 @@ function BookPlayerBarContent({
             <PodcastSkipGlyph seconds={30} direction="forward" />
           </button>
         </div>
-        <div className="timeline">
-          <time>{time(positionSeconds)}</time>
-          <input
-            type="range"
-            aria-label={t('playerPage.progressAria')}
-            aria-valuetext={t('playerPage.progressTimeAria', {
-              elapsed: time(positionSeconds),
-              total: time(durationSeconds),
-            })}
-            min="0"
-            max={durationSeconds || 1}
-            step="0.1"
-            value={Math.min(positionSeconds, durationSeconds || 0)}
-            style={
-              {
-                '--played': durationSeconds
-                  ? `${(positionSeconds / durationSeconds) * 100}%`
-                  : '0%',
-              } as CSSProperties
-            }
-            disabled={!chapter}
-            {...input}
-            {...restrictedRange(!session.canSeek && t('cast.noSeek'))}
-          />
-          <time>{time(durationSeconds)}</time>
-          <span className="book-bar-remaining">
-            {t('bookshelf.timeRemaining', {
-              time: time(
-                audioRemainingMs(session.chapters ?? [], session.index, positionMs) / 1000,
-              ),
-            })}
-          </span>
-        </div>
+        <BookTimeline session={session} positionMs={positionMs} mini />
       </div>
       <div className="player-options">
         <BookSleepControl session={session} />
-        <label className="book-series-autoplay-toggle">
-          <input
-            type="checkbox"
-            checked={session.seriesAutoplay}
-            onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
-          />
-          <span>{t('bookshelf.seriesAutoplay')}</span>
-        </label>
+        {session.hasSeries && (
+          <label className="book-series-autoplay-toggle">
+            <input
+              type="checkbox"
+              checked={session.seriesAutoplay}
+              onChange={(event) => session.setSeriesAutoplay(event.target.checked)}
+            />
+            <span>{t('bookshelf.seriesAutoplay')}</span>
+          </label>
+        )}
         <label className="playback-rate-control">
           <span>{t('playerPage.playbackRate')}</span>
           <BookPlaybackRate session={session} />

@@ -206,6 +206,16 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   ).json();
   let settings = await personalSettings(page, 'appearance');
   await expect(settings.getByLabel('外观模式')).toHaveValue('dark');
+  const sidebar = page.locator('.sidebar-navigation').filter({ visible: true });
+  await settings.getByRole('checkbox', { name: '播客', exact: true }).uncheck();
+  await settings.getByRole('button', { name: '上移专辑', exact: true }).click();
+  await expect(sidebar.getByRole('button', { name: '播客', exact: true })).toHaveCount(0);
+  await expect(
+    sidebar
+      .locator('button')
+      .filter({ hasText: /^(全部歌曲|专辑)$/ })
+      .first(),
+  ).toContainText('专辑');
   await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('large');
   await personalCategory(page, 'playback');
   await expect(settings.getByLabel('播放样式')).toHaveValue('cassette');
@@ -215,6 +225,7 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await signOut(page);
   await signIn(page, name, 'personal-test-password');
   settings = await personalSettings(page, 'appearance');
+  await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
   await expect(settings.getByLabel('外观模式')).toHaveValue('system');
   await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('medium');
   await settings.getByLabel('外观模式').selectOption('light');
@@ -228,6 +239,9 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await signOut(page);
   await signIn(page, 'admin', 'disposable-browser-test-password');
   settings = await personalSettings(page, 'appearance');
+  await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).not.toBeChecked();
+  await settings.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await expect(settings.getByRole('checkbox', { name: '播客', exact: true })).toBeChecked();
   await expect(settings.getByLabel('外观模式')).toHaveValue('dark');
   await expect(settings.getByLabel('歌曲列表大小')).toHaveValue('large');
   await personalCategory(page, 'playback');

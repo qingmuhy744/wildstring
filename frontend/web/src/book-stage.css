@@ -201,6 +201,9 @@ dialog.book-stage[open] {
   overflow-wrap: anywhere;
 }
 .book-follow-body time {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-inline-size: 4.5ch;
   font: 400 13px var(--font-sans);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
