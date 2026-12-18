@@ -11,7 +11,7 @@ from test_multiple_libraries import listener
 
 
 def test_book_transcription_grants_chapter_audio_and_following(
-    settings, authenticated_client, tmp_path
+    settings, authenticated_client, tmp_path, monkeypatch
 ):
     source = tmp_path / "audio"
     folder = source / "One"
@@ -69,7 +69,11 @@ def test_book_transcription_grants_chapter_audio_and_following(
         assert client.get(job["nas_audio_url"], headers=headers).content.startswith(b"OggS")
         payload = {
             "job_type": "transcribe",
-            "segments": [{"start": 0.25, "end": 2, "text": "第一章", "speaker": "A"}],
+            "segments": [
+                {"start": 0.25, "end": 2, "text": "第一章", "speaker": "A"},
+                {"start": 2, "end": 3, "text": "他们曾经在港口一起看着轮船离开。", "speaker": "A"},
+                {"start": 3, "end": 4, "text": "等到次日他们才知道那封信的秘密。", "speaker": "A"},
+            ],
         }
 
         def complete():
@@ -99,7 +103,32 @@ def test_book_transcription_grants_chapter_audio_and_following(
         assert cancel.is_success, cancel.text
         assert claim().status_code == 204
 
-        check_review(client, book)
+        service = client.app.state.agent_platform
+        requests = []
+
+        def model(actor, config, messages, **options):
+            assert options == {"allow_native_search": False}
+            requests.append(str(messages))
+            return {"content": "第一章 [1]"}
+
+        monkeypatch.setattr(service, "connection_for", lambda *_: {})
+        monkeypatch.setattr(service, "model_request", model)
+
+        def recap(index, ms, connection="fixture"):
+            return client.post(
+                base + "/recap",
+                headers=HEADERS,
+                json={"chapter_index": index, "position_ms": ms, "connection_id": connection},
+            )
+
+        assert recap(0, 1999).json()["passages"] == [] and not requests
+        lines = recap(0, 3000, "local").json()["passages"]
+        assert [line["start_ms"] for line in lines] == [250, 2000] and not requests
+        assert recap(0, 3999).json()["summary"] == "第一章 [1]"
+        assert "轮船" in requests[0] and "秘密" not in requests[0]
+        assert recap(1, 0).json()["passages"][-1]["chapter_index"] == 0
+        assert recap(0, 999999).status_code == 422
+        check_review(client, book, library)
         forced = {"chapters": [0], "force": True, "content_mode": "pingshu"}
         assert client.post(base + "/transcribe", headers=HEADERS, json=forced).json()["queued"] == 1
         assert (
@@ -113,16 +142,58 @@ def test_book_transcription_grants_chapter_audio_and_following(
         assert client.get(base + "/transcripts/0").json()["segments"][0]["speaker"] == "说书人"
 
 
-def check_review(client, book):
+def check_review(client, book, library):
     scopes = ["library:read", "books:review", "drafts:write", "drafts:apply"]
     bearer = create_token(client, scopes)
     entry = {"book_id": book, "transcript_chapter": 0}
-    other, _ = listener(client, [])
+    other, editor_id = listener(client, [], profile="editor")
     assert other.get(f"/api/v1/books/{book}/audiobook/transcripts/0").status_code == 404
     plain = create_token(client, ["library:read", "drafts:write"])
     assert tool(client, plain, "get_book_detail", entry).status_code == 403
     page = result(client, bearer, "get_book_detail", entry)
     assert page["items"][0]["text"] == "第一章"
+    assert (
+        other.post(
+            f"/api/v1/books/{book}/audiobook/recap",
+            headers=HEADERS,
+            json={"chapter_index": 0, "position_ms": 3000},
+        ).status_code
+        == 404
+    )
+    collection = create_library(client, "Collection", default_access="restricted")["id"]
+    ref = client.post(
+        "/api/v1/books/upload",
+        headers=HEADERS,
+        data={"library_id": collection},
+        files={
+            "file": (
+                "collection.txt",
+                (
+                    "第一章 远行\n他们曾经在港口一起看着轮船离开。\n"
+                    + "正文" * 1800
+                    + "\n第二章 归来\n等到次日他们才知道那封信的秘密。"
+                ).encode(),
+                "text/plain",
+            )
+        },
+    ).json()["id"]
+    match = entry | {"reference_book_id": ref}
+    assert tool(client, bearer, "get_book_detail", match).status_code == 403
+    scopes.append("books:text")
+    bearer = create_token(client, scopes)
+    found = result(client, bearer, "get_book_detail", match)["reference"]
+    assert found["range"] == [0, 1] and found["hits"] == 2 and "正文" not in str(found)
+    revision = found["reference_revision"]
+    read = match | {
+        "reference_spine": 0,
+        "reference_revision": revision,
+        "transcript_version": page["transcript_version"],
+        "job_id": page["job_id"],
+    }
+    assert (
+        tool(client, bearer, "get_book_detail", read | {"reference_revision": "stale"}).status_code
+        == 409
+    )
     review = {
         "book_id": book,
         "chapter_index": 0,
@@ -147,9 +218,24 @@ def check_review(client, book):
         ).status_code
         == 422
     )
-    token = credential(client, scopes)["token"]
+    with_reference = review | {"reference_book_id": ref, "reference_revision": revision}
+    assert (
+        tool(
+            client,
+            bearer,
+            "create_draft",
+            proposal | {"payload": with_reference | {"reference_revision": "stale"}},
+        ).status_code
+        == 409
+    )
+    assert client.put(
+        f"/api/v1/book-libraries/{library}/access/{editor_id}",
+        headers=HEADERS,
+        json={"granted": True},
+    ).is_success
+    token = credential(other, scopes)["token"]
 
-    async def verify(bridge=None):
+    async def verify(bridge=None, *, restricted=False):
         async def call(name, params, error=None):
             if bridge:
                 reply = await bridge.call_tool(name, params)
@@ -174,6 +260,20 @@ def check_review(client, book):
             return value["result"]
 
         assert await call("get_book_detail", entry) == page
+        if restricted:
+            await call("get_book_detail", match, "book_not_found")
+            return
+        assert (await call("get_book_detail", match))["reference"] == found
+        first = (await call("get_book_detail", read))["reference"]
+        assert first["next_offset"] == 3000 and "秘密" not in first["text"]
+        last = (await call("get_book_detail", read | {"reference_offset": first["next_offset"]}))[
+            "reference"
+        ]
+        assert last["next_offset"] is None and len(last["text"]) + 3000 == first["total"]
+        await call("get_book_detail", match | {"reference_book_id": "missing"}, "book_not_found")
+        await call(
+            "get_book_detail", read | {"reference_revision": "stale"}, "reader_edition_changed"
+        )
         await call("get_book_detail", entry | {"transcript_offset": 1}, "agent_invalid_input")
         await call("get_book_detail", entry | {"book_id": "missing"}, "book_not_found")
         await call(
@@ -181,10 +281,14 @@ def check_review(client, book):
         )
         return await call("create_draft", proposal | {"idempotency_key": "chapter-read-review"})
 
-    async def run_bridge(params):
+    async def run_bridge(params, *, restricted=False):
         async with Client(params) as bridge:
-            return await verify(bridge)
+            return await verify(bridge, restricted=restricted)
 
+    asyncio.run(verify(restricted=True))
+    with backend_bridge(client, token) as params:
+        asyncio.run(run_bridge(params, restricted=True))
+    token = credential(client, scopes)["token"]
     pending = asyncio.run(verify())
     with backend_bridge(client, token) as params:
         assert asyncio.run(run_bridge(params))["id"] == pending["id"]
@@ -198,7 +302,7 @@ def check_review(client, book):
     ).is_success
     write_only = create_token(client, ["library:read", "books:review", "drafts:write"])
     assert result(client, write_only, "create_draft", proposal)["status"] == "pending"
-    applied = result(client, bearer, "create_draft", proposal)
+    applied = result(client, bearer, "create_draft", proposal | {"payload": with_reference})
     assert applied["status"] == "applied", applied
     assert applied["result"]["application_mode"] == "automatic"
     assert result(client, bearer, "get_book_detail", entry)["items"][0]["text"] == "第一章，重逢。"
@@ -215,3 +319,12 @@ def check_review(client, book):
     undo = client.post(BASE + "/drafts/revert-batch", headers=HEADERS, json={"draft_ids": ids})
     assert undo.json()["reverted_ids"] == ids[::-1]
     assert result(client, bearer, "get_book_detail", entry)["items"] == page["items"]
+
+
+def test_collection_match_drops_ambiguous_and_reversed_phrases():
+    from wildstring.books.references import locate
+
+    a, b, c = "不是每一种声音都能抵达岸边", "他们抬头看着天空中的一颗星", "回程的第一班火车刚刚出发"
+    segments = [{"text": t} for t in [a, b, c]]
+    chapters = [(0, [{"text": t, "block_index": i} for i, t in enumerate([a, c, b, a])])]
+    assert locate(segments, chapters)["range"] is None

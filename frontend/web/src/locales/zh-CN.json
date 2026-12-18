@@ -100,6 +100,11 @@
     "scope": "任务审阅"
   },
   "companion": {
+    "card": {
+      "identity": "身份",
+      "relationships": "人物关系",
+      "events": "此前经历"
+    },
     "ask": "问 AI 助手",
     "talk": "正在讨论",
     "remove": "移除上下文",
@@ -4594,6 +4599,17 @@
     "selectRegionPrompt": "选择区域…"
   },
   "bookStage": {
+    "textScope": "读取电子书原文",
+    "textDisclosure": "配合逐字稿授权，外部客户端可分页读取可访问书库中的整章原文。",
+    "recap": "前情回顾",
+    "untilHere": "回顾到这里",
+    "localRecap": "在本机查看最近听完的句子。",
+    "modelRecap": "仅将本章及前两章中，播放位置之前的逐字稿片段发给所选模型。",
+    "recapEmpty": "还没有可回顾的完整句子。可以继续收听或查看逐字稿。",
+    "recapTime": "截至第 {{number}} 章 · {{time}}",
+    "backToListening": "返回第 {{number}} 章 · {{time}}",
+    "reviewSource": "第 {{number}} 章 · {{time}}",
+    "viewTranscript": "查看逐字稿",
     "scope": "审阅有声书逐字稿",
     "disclosure": "外部客户端可以读取授权书库的章节逐字稿。草稿按你选择的整理方式处理。",
     "openChapter": "展开播放器，{{title}}",

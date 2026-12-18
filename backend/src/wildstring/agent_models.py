@@ -25,6 +25,7 @@ SCOPES = (
     "library:read",
     "lyrics:review",
     "books:review",
+    "books:text",
     "personal:read",
     "drafts:write",
     "drafts:apply",

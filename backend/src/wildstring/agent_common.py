@@ -110,7 +110,7 @@ TOOLS = {
         {},
     ),
     "create_draft": (
-        "先读 get_application_policy。草案可用 idempotency_key 同参重试。默认仅返回摘要，完整差异用 get_draft。自动应用需用户授权与 drafts:apply，以 status 为准。lyrics_revision 需 lyrics:review 和人工确认。podcast_transcript_review 需 library:manage。有声书校对先用 get_book_detail 指定 transcript_chapter，按段提交 book_transcript_review。审校须 evidence，无 HTTPS 来源省略 url。",
+        "先读 get_application_policy。草案可用 idempotency_key 同参重试。默认仅返回摘要，完整差异用 get_draft。自动应用需用户授权与 drafts:apply，以 status 为准。lyrics_revision 需 lyrics:review 和人工确认。podcast_transcript_review 需 library:manage。有声书校对先用 get_book_detail 指定 transcript_chapter，按段提交 book_transcript_review。参考原文时带 reference_book_id 和 reference_revision。审校须 evidence，无 HTTPS 来源省略 url。",
         "drafts:write",
         False,
         {
@@ -274,9 +274,7 @@ def _cached_tool_definitions() -> tuple[dict, ...]:
                 "description": desc,
                 "scope": scope,
                 "read_only": readonly,
-                "input_schema": compact_schema(model)
-                if name in PODCAST_TOOLS
-                else model.model_json_schema(),
+                "input_schema": compact_schema(model),
             }
             for name, (desc, scope, readonly, model) in (BOOK_TOOLS | PODCAST_TOOLS).items()
         ]

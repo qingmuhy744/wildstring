@@ -410,6 +410,28 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
       .toBe(7);
     await expect(stage.locator('[aria-current=time]')).toContainText('演播者');
     await captureThemes(page, stage, info, 'chapter-asr');
+    await stage.getByRole('button', { name: '前情回顾' }).click();
+    const recap = stage.getByRole('button', { name: '回顾到这里' });
+    await recap.click();
+    await expect(stage.getByText(/下天的风/)).toBeVisible();
+    await expect(stage.getByText(/演播者增加/)).toHaveCount(0);
+    await captureThemes(page, stage.locator('.book-stage-sheet'), info, 'listening-recap');
+    await stage.getByText(/下天的风/).click();
+    await expect
+      .poll(() => audio.evaluate((a: HTMLAudioElement) => Math.floor(a.currentTime)))
+      .toBe(3);
+    await expect(audio).toHaveJSProperty('paused', true);
+    await stage.getByRole('button', { name: /返回第.*章/ }).click();
+    await expect
+      .poll(() => audio.evaluate((a: HTMLAudioElement) => Math.floor(a.currentTime)))
+      .toBe(7);
+    await stage.getByRole('button', { name: '前情回顾' }).click();
+    await recap.click();
+    await expect(stage.getByText(/下天的风/)).toBeVisible();
+    await audio.evaluate((a: HTMLAudioElement) => {
+      a.currentTime = 1;
+    });
+    await expect(stage.getByText(/下天的风/)).toHaveCount(0);
     await stage.getByRole('button', { name: '原文', exact: true }).click();
     await stage.getByRole('button', { name: /夏天的风/ }).click();
     await expect
@@ -1676,6 +1698,11 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await expect(stage.getByRole('status')).toContainText('书库');
     await page.setViewportSize({ width: 935, height: 720 });
     await captureThemes(page, stage, info, 'book-stage-narrow');
+    await stage.getByRole('button', { name: '前情回顾' }).click();
+    const recap = stage.getByRole('button', { name: '回顾到这里' });
+    await recap.click();
+    await expect(stage.getByRole('status')).toContainText('完整句子');
+    await captureThemes(page, stage.locator('.book-stage-sheet'), info, 'recap-empty');
     await page.keyboard.press('Escape');
     await expect(stage).toBeHidden();
     await page.setViewportSize({ width: 1360, height: 900 });

@@ -650,7 +650,7 @@ test('Telegram 目标需显式验证，未验证无测试入口，未知投递�
   });
 });
 
-test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销', async ({ page }) => {
+test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销', async ({ page }, info) => {
   await fixture(page);
   let connection: any = {
     id: 'personal',
@@ -705,6 +705,12 @@ test('连接编辑仅发送允许字段，MCP 凭据只显示一次且可撤销'
   expect(edited.capabilities).toBeUndefined();
   expect(edited.api_key).toBeUndefined();
   await page.getByRole('button', { name: 'MCP 工具凭据', exact: true }).click();
+  const textScope = page.getByLabel('读取电子书原文');
+  await expect(textScope).not.toBeChecked();
+  await textScope.check();
+  await expect(page.getByText(/整章原文/)).toBeVisible();
+  await captureThemes(page, textScope.locator('xpath=ancestor::fieldset'), info, 'text-scope');
+  await textScope.uncheck();
   await page.getByLabel('工具凭据名称', { exact: true }).fill('本机 Codex');
   await page.getByRole('button', { name: '生成工具凭据', exact: true }).click();
   await expect(page.getByRole('region', { name: 'MCP 工具凭据' })).toContainText(

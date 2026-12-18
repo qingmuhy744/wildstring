@@ -8,6 +8,7 @@ from wildstring.agent_book_models import BookTranscriptReview
 from wildstring.agent_common import encoded, validate
 from wildstring.agent_models import input_error
 from wildstring.books.access import book_record
+from wildstring.books.references import edition, reference
 from wildstring.books.transcripts import CHAPTER, signature
 from wildstring.permissions import require_scope
 
@@ -34,7 +35,7 @@ def _read(db, user, book_id, chapter_index, job_id, version):
     return book, row, result
 
 
-def page(db, user, body):
+def page(db, user, body, cache):
     if body.transcript_offset and (not body.transcript_version or not body.job_id):
         raise input_error(
             "transcript_offset", "value_error", "Continue with job_id and transcript_version"
@@ -53,7 +54,7 @@ def page(db, user, body):
         )
         for i, segment in enumerate(segments[start : start + 30], start)
     ]
-    return {
+    response = {
         "book_id": book["id"],
         "chapter_index": body.transcript_chapter,
         "job_id": row["id"],
@@ -63,11 +64,17 @@ def page(db, user, body):
         "items": items,
         "has_more": start + len(items) < len(segments),
     }
+    if body.reference_book_id:
+        response["reference"] = reference(db, user, cache, body, segments)
+    return response
 
 
 def read_for_edit(db, actor, payload, *, check_version=True):
     actor.require("books:review")
     user = require_scope({"id": actor.user_id, "profile": actor.profile}, "books:write")
+    if check_version and payload.get("reference_book_id"):
+        actor.require("books:text")
+        edition(db, user, payload["reference_book_id"], payload["reference_revision"])
     return _read(
         db,
         user,
@@ -80,7 +87,7 @@ def read_for_edit(db, actor, payload, *, check_version=True):
 
 def check(service, actor, payload):
     body = validate(BookTranscriptReview, payload)
-    payload = body.model_dump()
+    payload = body.model_dump(exclude_none=True)
     with service.database.connect() as db:
         book, _, result = read_for_edit(db, actor, payload)
         chapter = db.execute(

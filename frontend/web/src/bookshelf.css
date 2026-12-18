@@ -1031,6 +1031,29 @@ dialog.book-edit-panel {
   color: var(--accent);
   padding: 0.35rem 0.5rem;
 }
+.reader-facts section + section {
+  margin-top: 12px;
+}
+.reader-facts strong {
+  color: var(--muted);
+  font-size: 13px;
+}
+.reader-facts p {
+  margin: 0.25rem 0;
+  line-height: 1.6;
+}
+.book-reader-chat .reader-facts p button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--accent-text);
+  background: transparent;
+  border: 0;
+  padding: 2px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.book-reader-chat .reader-facts p button:hover {
+  background: var(--bg-hover);
+}
 .reader-disclosure {
   line-height: 1.5;
 }

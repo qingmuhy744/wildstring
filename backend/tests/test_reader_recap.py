@@ -111,3 +111,23 @@ def test_reading_context_stops_before_reveal_and_survives_retry(
         only = ask(api, new(api), scope | {"mode": "source"})
         assert "最后把信" in only.json()["messages"][-1]["content"]
         assert "未来名字" not in only.text and len(prompts) == count
+
+        def card_model(*args, **kwargs):
+            return {
+                "content": json.dumps(
+                    {
+                        "identity": [{"text": "旅人", "source": 1}],
+                        "relationships": [{"text": "越界信息", "source": 999}],
+                        "events": [{"text": "抵达车站", "source": 1}],
+                    }
+                )
+            }
+
+        monkeypatch.setattr(service, "model_request", card_model)
+        card = ask(api, new(api), scope | {"card": True}).json()["messages"][-1]
+        assert card["card"]["events"][0]["source"] == 1
+        assert card["passages"][0]["spine_index"] == 0
+        assert "越界信息" not in str(card)
+        monkeypatch.setattr(service, "model_request", lambda *a, **kw: {"content": "invalid JSON"})
+        fallback = ask(api, new(api), scope | {"card": True}).json()["messages"][-1]
+        assert "第一次" in fallback["content"] and "invalid JSON" not in str(fallback)

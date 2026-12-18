@@ -510,7 +510,7 @@ class MCPOAuth:
             "default_scopes": [
                 scope
                 for scope in effective_default
-                if scope not in {"lyrics:review", "books:review"}
+                if scope not in {"lyrics:review", "books:review", "books:text"}
             ],
             "user": {
                 "id": user["id"],

@@ -232,7 +232,9 @@ class Core:
         }
 
     def create_credential(self, actor, body):
-        if "books:review" in body.scopes and "books:write" not in scopes_for(actor):
+        if {"books:review", "books:text"}.intersection(
+            body.scopes
+        ) and "books:write" not in scopes_for(actor):
             raise HTTPException(403, "permission_required")
         if "lyrics:review" in body.scopes and "lyrics:write" not in scopes_for(actor):
             raise HTTPException(403, "permission_required")

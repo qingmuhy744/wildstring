@@ -100,6 +100,11 @@
     "scope": "Task review"
   },
   "companion": {
+    "card": {
+      "identity": "Identity",
+      "relationships": "Relationships",
+      "events": "Earlier events"
+    },
     "ask": "Ask AI",
     "talk": "Discussing",
     "remove": "Remove context",
@@ -4594,6 +4599,17 @@
     "selectRegionPrompt": "Select region…"
   },
   "bookStage": {
+    "textScope": "Read ebook text",
+    "textDisclosure": "With transcript access, the client can page through entire chapters in accessible libraries.",
+    "recap": "Recap",
+    "untilHere": "Recap up to here",
+    "localRecap": "Review recent completed lines without a model.",
+    "modelRecap": "Only transcript excerpts before this point from this chapter and the two preceding chapters go to the selected model.",
+    "recapEmpty": "No complete lines yet. Keep listening or check the transcript.",
+    "recapTime": "Through chapter {{number}} · {{time}}",
+    "backToListening": "Return to chapter {{number}} · {{time}}",
+    "reviewSource": "Chapter {{number}} · {{time}}",
+    "viewTranscript": "View transcript",
     "scope": "Review audiobook transcripts",
     "disclosure": "External clients can read transcripts in authorized book libraries. Drafts follow your application settings.",
     "openChapter": "Open player for {{title}}",

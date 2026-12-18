@@ -33,6 +33,7 @@ class Reading(BaseModel):
     mode: Literal["safe", "source", "full"]
     end: Position
     start: Position | None = None
+    card: bool = Field(default=False, strict=True)
     subject: str = Field(default="", max_length=64)
 
     def edition(self):
@@ -186,7 +187,7 @@ def resolve(scope, conversation, retry_id):
         return scope.model_copy(update={"end": min(old.end, scope.end, key=Position.key)})
     if scope.end.key() < old.end.key():
         return scope.model_copy(update={"start": None, "subject": ""})
-    return old
+    return old if retry_id else old.model_copy(update={"card": False})
 
 
 def history_for(conversation, scope, retry_id):
@@ -206,23 +207,52 @@ def history_for(conversation, scope, retry_id):
     return history[-6:]
 
 
+CARD = """
+本轮生成选中人物的卡片，重点回答所提问题。仅输出 JSON 对象，禁止 Markdown。
+格式 {"identity":[{"text":"身份","source":1}],"relationships":[{"text":"与谁的关系","source":2}],"events":[{"text":"已发生的事","source":3}]}。
+每条只写有直接证据的简短事实，source 是支持该事实的一个 evidence 编号。无依据的栏返回 []，不要补全。"""
+
+
+def character_card(content, count):
+    try:
+        data = json.loads(content.strip().removeprefix("```json").removesuffix("```"))
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    card = {}
+    for key, limit in (("identity", 1), ("relationships", 4), ("events", 5)):
+        values = data.get(key)
+        if not isinstance(values, list):
+            continue
+        facts = []
+        for fact in values:
+            if not isinstance(fact, dict):
+                continue
+            source, text = fact.get("source"), fact.get("text")
+            if (
+                type(source) is int
+                and 1 <= source <= count
+                and isinstance(text, str)
+                and 0 < len(text.strip()) <= 240
+            ):
+                facts.append({"text": text.strip(), "source": source})
+        if facts:
+            card[key] = facts[:limit]
+    return card
+
+
 def answer(platform, actor, body, configuration, prepared):
     title, quote, passages, history = prepared
     english = body.locale == "en"
     scope = body.reader
-    if (
+    sources = [{"kind": "book_passage", **point.model_dump()} for point, _ in passages]
+    content = ""
+    if not (
         scope.mode == "source"
         or not configuration
         or (scope.subject and not passages and scope.mode != "full")
     ):
-        content = "\n\n".join(f"[{i}] {text}" for i, (_, text) in enumerate(passages, 1))
-        if not content:
-            content = (
-                "No matching passage up to this point."
-                if english
-                else "读到这里还没找到相符的原文。"
-            )
-    else:
         messages = prompt(
             scope.mode,
             title,
@@ -232,13 +262,31 @@ def answer(platform, actor, body, configuration, prepared):
             body.locale,
             history,
         )
+        card_requested = scope.card and scope.subject and passages
+        if card_requested:
+            messages[0]["content"] += CARD
         response = platform.model_request(actor, configuration, messages, allow_native_search=False)
         content = response.get("content")
         if not content or not content.strip():
             raise HTTPException(502, "ai_invalid_response")
+        if card_requested:
+            card = character_card(content, len(passages))
+            if card:
+                sources.insert(0, {"kind": "reader_card", "card": card})
+            content = "\n\n".join(
+                f"{item['text']} [{item['source']}]" for items in card.values() for item in items
+            )
+    if not content:
+        content = "\n\n".join(f"[{i}] {text}" for i, (_, text) in enumerate(passages, 1))
+        if not content:
+            content = (
+                "No matching passage up to this point."
+                if english
+                else "读到这里还没找到相符的原文。"
+            )
     return {
         "content": content[:16000],
         "draft_ids": [],
         "tool_calls": 0,
-        "sources": [{"kind": "book_passage", **point.model_dump()} for point, _ in passages],
+        "sources": sources,
     }

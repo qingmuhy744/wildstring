@@ -550,6 +550,7 @@ export const scopeKeys: Record<string, string> = {
   'library:read': 'agentSettings.scopeLibraryRead',
   'lyrics:review': 'lyricsRevision.scope',
   'books:review': 'bookStage.scope',
+  'books:text': 'bookStage.textScope',
   'library:manage': 'agentSettings.scopeLibraryManage',
   'personal:write': 'agentSettings.scopePersonalWrite',
   'web:search': 'agentSettings.scopeWebSearch',
@@ -916,7 +917,7 @@ export function ToolCredentials({ user }: { user: User }) {
                       (key) =>
                         isOwner(user) ||
                         (key !== 'diagnostics:read' &&
-                          (!['lyrics:review', 'books:review'].includes(key) ||
+                          (!['lyrics:review', 'books:review', 'books:text'].includes(key) ||
                             user.profile !== 'listener') &&
                           (key !== 'library:manage' || user.profile === 'librarian')),
                     )
@@ -935,6 +936,9 @@ export function ToolCredentials({ user }: { user: User }) {
                       </label>
                     ))}
                 </div>
+                {selected.includes('books:text') && (
+                  <p className="muted">{t('bookStage.textDisclosure')}</p>
+                )}
                 {selected.includes('books:review') && (
                   <p className="muted">{t('bookStage.disclosure')}</p>
                 )}
