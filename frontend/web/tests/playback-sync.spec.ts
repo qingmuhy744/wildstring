@@ -401,11 +401,14 @@ test('听书自动接续保留章节、位置和倍速，保持暂停且不回�
     await expect(audio).toHaveJSProperty('paused', true);
     expect((await (await page.request.get(path)).json()).version).toBe(1);
     const bar = page.locator('.book-player-bar');
-    // The bookshelf bundle hasn't been loaded. The drawer must still have full-width rows.
+    // The bookshelf bundle hasn't been loaded. The chapter panel must work across views.
     await bar.getByRole('button', { name: '章节', exact: true }).click();
-    const drawer = page.getByRole('dialog', { name: '章节', exact: true });
+    const drawer = page.getByRole('complementary', { name: '章节', exact: true });
     const row = drawer.locator('button[aria-current=true]');
     await expect(row).toBeVisible();
+    await page.locator('.sidebar').getByRole('button', { name: '全部歌曲', exact: true }).click();
+    await expect(row).toBeVisible();
+    await drawer.getByRole('button', { name: '关闭' }).focus();
     expect((await row.boundingBox())!.width).toBeGreaterThan(
       (await drawer.boundingBox())!.width * 0.8,
     );

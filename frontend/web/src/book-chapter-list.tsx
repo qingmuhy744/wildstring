@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
 import { Icon } from './icons';
@@ -322,6 +322,72 @@ export function AudioChapterDrawer({
   const drawer = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const id = useId();
+  const closePanel = () => {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  const list = open && (
+    <div className="book-chapter-drawer-content">
+      <AudioChapterList
+        key={bookId}
+        inPlayer
+        bookId={bookId}
+        positionMs={positionMs}
+        chapters={chapters}
+        currentIndex={currentIndex}
+        playing={playing}
+        onChoose={(index, position) => {
+          onChoose(index, position);
+          if (!compact) drawer.current?.close();
+        }}
+      />
+    </div>
+  );
+  if (compact) {
+    return (
+      <>
+        <button
+          ref={trigger}
+          type="button"
+          aria-controls={open ? id : undefined}
+          aria-expanded={open}
+          aria-label={t('bookshelf.chapters')}
+          className={'icon-button' + (open ? ' active' : '')}
+          onClick={() => setOpen(!open)}
+        >
+          ☷ <small>{chapters.length}</small>
+        </button>
+        {open && (
+          <aside
+            id={id}
+            className="book-chapter-panel"
+            aria-label={t('bookshelf.chapters')}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                closePanel();
+              }
+            }}
+          >
+            <header>
+              <h2>{t('bookshelf.chapters')}</h2>
+              <button
+                autoFocus
+                type="button"
+                className="icon-button"
+                aria-label={t('bookshelf.close')}
+                onClick={closePanel}
+              >
+                <Icon name="close" />
+              </button>
+            </header>
+            {list}
+          </aside>
+        )}
+      </>
+    );
+  }
   return (
     <>
       <button
@@ -329,27 +395,16 @@ export function AudioChapterDrawer({
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t('bookshelf.chapters')}
-        className={compact ? 'icon-button' + (open ? ' active' : '') : undefined}
         onClick={() => {
           openModalDialog(drawer.current, { restoreFocus: false });
           setOpen(true);
         }}
       >
-        {compact ? (
-          <>
-            ☷ <small>{chapters.length}</small>
-          </>
-        ) : (
-          t('bookshelf.chapters')
-        )}
+        {t('bookshelf.chapters')}
       </button>
       <dialog
         ref={drawer}
-        onClose={() => {
-          setOpen(false);
-          if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
-        }}
+        onClose={closePanel}
         className="book-chapter-dialog book-chapter-drawer"
         aria-label={t('bookshelf.chapters')}
       >
@@ -359,22 +414,7 @@ export function AudioChapterDrawer({
             {t('bookshelf.close')}
           </button>
         </header>
-        <div className="book-chapter-drawer-content">
-          {open && (
-            <AudioChapterList
-              inPlayer
-              bookId={bookId}
-              positionMs={positionMs}
-              chapters={chapters}
-              currentIndex={currentIndex}
-              playing={playing}
-              onChoose={(index, position) => {
-                onChoose(index, position);
-                drawer.current?.close();
-              }}
-            />
-          )}
-        </div>
+        {list}
       </dialog>
     </>
   );

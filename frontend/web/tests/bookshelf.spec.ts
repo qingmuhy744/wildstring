@@ -434,7 +434,7 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
     const list = bar.getByRole('button', { name: '章节', exact: true });
     await expect(list).toContainText('2');
     await list.click();
-    const drawer = page.getByRole('dialog', { name: '章节', exact: true });
+    const drawer = page.getByRole('complementary', { name: '章节', exact: true });
     await expect(drawer.locator('.book-detail-chapter-play')).toHaveCount(2);
     await page.keyboard.press('Escape');
     await expect(list).toBeFocused();
@@ -2620,11 +2620,14 @@ test('有声书章节批量编辑、音轨排序和隐藏章连播', async ({ pa
     });
     await expect(player.locator('.now-playing strong')).toHaveText('正片 03');
     await player.getByRole('button', { name: '章节', exact: true }).click();
-    const drawer = page.getByRole('dialog', { name: '章节', exact: true });
+    const drawer = page.getByRole('complementary', { name: '章节', exact: true });
     await drawer.getByRole('button', { name: '卷二', exact: true }).click();
     await expect(drawer.locator('.book-detail-chapter-list button')).toHaveCount(1);
     await expect(player.getByRole('alert')).toHaveCount(0);
     await capture('drawer');
+    await drawer.getByRole('button', { name: /正片 03/ }).click();
+    await expect(drawer).toBeVisible();
+    await expect(details.getByRole('button', { name: '管理章节', exact: true })).toBeEnabled();
     await drawer.getByRole('button', { name: '关闭', exact: true }).click();
     await rows.getByRole('button', { name: /海岸录音 21/ }).click();
     await expect(bookAudio).toHaveAttribute('src', /files\/20\/stream/);

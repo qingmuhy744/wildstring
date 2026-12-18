@@ -276,6 +276,9 @@ test-catalog-web: build-web ## Verify sorting, remembered preferences and contin
 test-transcoding-web: build-web ## Verify real AAC playback and seeking (requires FFmpeg)
 	@if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then $(PYTHON) scripts/web_suites.py $@ $(WEB_TEST_ARGS); else echo "AAC browser tests skipped: install FFmpeg or run on CI."; fi
 
+audiobook-preview: build-web ## Run an isolated listener-only audiobook demo for Paseo
+	$(RUN) python scripts/serve_audiobook_preview.py
+
 web-test-server: ## Internal: serve a disposable library for browser tests
 	$(RUN) python scripts/serve_web_tests.py
 
