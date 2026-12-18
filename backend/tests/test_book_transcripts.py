@@ -41,11 +41,16 @@ def test_book_transcription_grants_chapter_audio_and_following(
         def grant(ids):
             assert client.put(grants, headers=HEADERS, json={"library_ids": ids}).is_success
 
-        def claim(books=True):
+        def claim(books=True, *, prefetch=False):
             return client.post(
                 jobs + "/claim",
                 headers=headers,
-                json={"capabilities": {"job_types": ["audiobook" if books else "transcribe"]}},
+                json={
+                    "capabilities": {
+                        "job_types": ["audiobook" if books else "transcribe"],
+                        "prefetch_only": prefetch,
+                    }
+                },
             )
 
         def enqueue(*chapters):
@@ -78,6 +83,7 @@ def test_book_transcription_grants_chapter_audio_and_following(
         assert client.get(job["nas_audio_url"], headers=headers).status_code == 403
         assert complete().status_code == 403
         assert claim().status_code == 204
+        assert claim(prefetch=True).status_code == 204
         grant([library])
         response = complete()
         assert response.is_success, response.text
@@ -86,6 +92,9 @@ def test_book_transcription_grants_chapter_audio_and_following(
         assert enqueue(0, 1).json() == {"queued": 0, "skipped": 2}
         second = client.get(base + "/transcripts/1").json()["job"]
         assert second["status"] == "queued", second
+        prefetched = claim(prefetch=True).json()
+        assert prefetched["job_id"] == second["id"]
+        assert prefetched["book_id"] == book and prefetched["chapter_index"] == 1
         cancel = client.post(f"/api/v1/compute/jobs/{second['id']}/cancel", headers=HEADERS)
         assert cancel.is_success, cancel.text
         assert claim().status_code == 204

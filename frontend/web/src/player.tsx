@@ -132,6 +132,7 @@ export interface StartOptions {
 
 export function usePlayer(userId: string) {
   const [saved] = useState(() => readPlayback(userId));
+  const [activeBookId, setActiveBookId] = useState(saved?.bookId ?? null);
   const [heart, setHeart] = useState<HeartBatch | null>(saved?.heart ?? null);
   const heartRequest = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -534,30 +535,36 @@ export function usePlayer(userId: string) {
 
   const saveRef = useRef(() => {});
   saveRef.current = () => {
-    const music = queue.filter((track) => !track.podcast_id);
-    const tracks = current?.podcast_id ? [current] : music;
-    if (tracks.length)
+    const settings = { quality, volume, playbackRate: podcastPlaybackRate, mode };
+    if (activeBookId) {
+      // Store one active source only. Book position belongs to the server's chapter checkpoint.
       savePlayback(userId, {
+        ...settings,
+        bookId: activeBookId,
+        tracks: [],
+        index: -1,
+        position: 0,
+      });
+      return;
+    }
+    const tracks = current?.podcast_id ? [current] : queue.filter((track) => !track.podcast_id);
+    if (tracks.length || saved?.bookId)
+      savePlayback(userId, {
+        ...settings,
         heart: current?.podcast_id ? null : heart,
         tracks,
-        index: current?.podcast_id
-          ? 0
-          : Math.max(
-              0,
-              tracks.findIndex((track) => track.id === current?.id),
-            ),
+        index: Math.max(
+          0,
+          tracks.findIndex((track) => track.id === current?.id),
+        ),
         position: audio.current?.currentTime
           ? offset.current + audio.current.currentTime
           : position.read(),
-        quality,
-        volume,
-        playbackRate: podcastPlaybackRate,
-        mode,
       });
   };
   useEffect(() => {
     saveRef.current();
-  }, [queue, index, quality, volume, podcastPlaybackRate, mode, playing, heart]);
+  }, [queue, index, quality, volume, podcastPlaybackRate, mode, playing, heart, activeBookId]);
   useEffect(() => {
     const save = () => saveRef.current();
     window.addEventListener('pagehide', save);
@@ -577,7 +584,7 @@ export function usePlayer(userId: string) {
     if (restored.current) return;
     restored.current = true;
     const state = saved;
-    if (!state) return;
+    if (!state || state.bookId) return;
     const controller = new AbortController();
     const restore = async () => {
       let track = state.tracks[state.index];
@@ -587,7 +594,7 @@ export function usePlayer(userId: string) {
           signal: controller.signal,
         });
       if (!controller.signal.aborted) {
-        refreshTrack(track);
+        if (track !== state.tracks[state.index]) refreshTrack(track);
         podcastTrack.current = track;
         tracker.current.start(track, audio.current!);
         await loadSource(track, state.position, false);
@@ -2142,10 +2149,13 @@ export function usePlayer(userId: string) {
   }
 
   return {
+    activeBookId,
+    setActiveBookId,
     audio,
     visualPhase,
     castOutput,
     cancelPodcastIntent,
+    restoringPosition: () => suppressSeekCheckpoint.current && !localAudioOwned.current,
     currentPodcastIntent: () => podcastIntent.current,
     isPodcastIntentCurrent: (intent: number) => intent === podcastIntent.current,
     currentDeviceDispatch: () => deviceDispatchEpoch.current,
@@ -2735,6 +2745,7 @@ export function useSystemMediaSession(player: Player, books: BookAudioSession) {
 
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
+    // A book takes over from the queue on a separate audio element. Refresh on play and pause.
     if (book) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: chapter?.title || book.title,
@@ -2755,7 +2766,7 @@ export function useSystemMediaSession(player: Player, books: BookAudioSession) {
             : [],
       });
     } else navigator.mediaSession.metadata = null;
-  }, [book, chapter, track]);
+  }, [book, chapter, track, books.playing]);
 
   useEffect(() => {
     if ('mediaSession' in navigator)
@@ -2779,7 +2790,9 @@ export function useSystemMediaSession(player: Player, books: BookAudioSession) {
   const handle = useEffectEvent(
     (action: MediaSessionAction, details: MediaSessionActionDetails) => {
       if (book) {
-        if ((action === 'play' && !playing) || (action === 'pause' && playing)) books.togglePlay();
+        const requested = playing || books.pendingPlay();
+        if ((action === 'play' && !requested) || (action === 'pause' && requested))
+          books.togglePlay();
         if (action === 'previoustrack') books.choose(books.index - 1, playing);
         if (action === 'nexttrack') books.next();
         if (action === 'seekto' && details.seekTime !== undefined)
@@ -3002,7 +3015,7 @@ function BookPlayerBarContent({
             <img className="cover" src={`/api/v1/books/${book.id}/cover`} alt="" />
           ) : (
             <span className="playing-art-placeholder" aria-hidden="true">
-              <Icon name="podcast" />
+              <Icon name="book" />
             </span>
           )}
         </button>
@@ -3145,27 +3158,20 @@ function BookPlayerBarContent({
           <span>{t('playerPage.playbackRate')}</span>
           <BookPlaybackRate session={session} />
         </label>
-        {session.book && session.chapters && (
+        <BookMobileControls session={session} />
+        <VolumeControl player={player} cast={cast} />
+        <CastOutputControl cast={cast} />
+        {session.chapters && (
           <AudioChapterDrawer
-            bookId={session.book.id}
+            compact
+            playing={session.playing}
+            bookId={book.id}
             positionMs={positionMs}
             chapters={session.chapters}
             currentIndex={session.index}
             onChoose={(index, position) => session.choose(index, true, position)}
           />
         )}
-        <BookMobileControls session={session} />
-        <VolumeControl player={player} cast={cast} />
-        <CastOutputControl cast={cast} />
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={t('bookshelf.stopListening')}
-          title={t('bookshelf.stopListening')}
-          onClick={session.close}
-        >
-          <Icon name="close" />
-        </button>
       </div>
       {expanded && (
         <Suspense fallback={<span role="status">{t('common.loading')}</span>}>

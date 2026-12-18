@@ -637,7 +637,6 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
 
     await desktopAutoplay.check();
     await expect(desktopAutoplay).toBeChecked();
-    await playerBar.getByRole('button', { name: '结束听书', exact: true }).click();
     injectConflictOnce = true;
     await page.getByRole('button', { name: /^(?:收听|继续收听|重新收听)$/ }).click();
     await finishLastChapter(book1.id);
@@ -645,8 +644,6 @@ test('有声书支持系列连播、演播者一致校验、偏好持久化与�
     await expect(playerBar.locator('.now-playing-credits .now-playing-link')).toHaveText(
       '海上夜航 · 第一卷',
     );
-
-    await playerBar.getByRole('button', { name: '结束听书', exact: true }).click();
   } finally {
     await page.unroute('**/api/v1/books/*/listening-progress', onProgressRoute);
     await page.request.delete(`/api/v1/book-libraries/${libraryId}`, { headers }).catch(() => {});

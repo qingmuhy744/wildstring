@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, time } from './api';
+import { Icon } from './icons';
+import { PlaybackIndicator } from './playback-indicator';
+import { type PositionSource, usePlaybackPosition } from './playback-state';
 import { openModalDialog } from './modal-dialog';
 import type { AudioChapter } from './book-session';
 import './book-chapters-editor.css';
@@ -87,7 +90,9 @@ export function ReadingStatus({
 
 export function AudioChapterList({
   bookId,
-  positionMs,
+  positionMs: snapshot,
+  clock,
+  inPlayer = false,
   chapters,
   currentIndex,
   playing,
@@ -95,12 +100,16 @@ export function AudioChapterList({
 }: {
   bookId: string;
   positionMs?: number;
+  clock?: PositionSource;
+  inPlayer?: boolean;
   chapters: AudioChapter[];
   currentIndex?: number;
   playing?: boolean;
   onChoose: (index: number, position: number) => void;
 }) {
   const { t } = useTranslation();
+  const livePosition = usePlaybackPosition(clock);
+  const positionMs = clock ? livePosition : snapshot;
   const visits = useChapterVisits(bookId, 'listening');
   // Empty string is reserved for ungrouped chapters. Null means all sections.
   const [section, setSection] = useState<string | null>(null);
@@ -120,6 +129,11 @@ export function AudioChapterList({
         (chapter.section_title ?? '') === section) &&
       (!search || chapter.title.toLocaleLowerCase().includes(search)),
   );
+
+  // Only the player's own scroll area follows the initial selection, never the bookshelf page.
+  useLayoutEffect(() => {
+    if (inPlayer) current.current?.scrollIntoView({ block: 'center' });
+  }, [bookId, inPlayer]);
 
   useEffect(() => {
     if (locate) {
@@ -185,19 +199,24 @@ export function AudioChapterList({
         </div>
       )}
       {visible.length ? (
-        <ol className="book-detail-chapter-list">
+        <ol className="book-detail-chapter-list audio-chapters">
           {visible.map((chapter) => {
             const active = currentIndex === chapter.chapter_index;
             const visit = visits?.entries[chapter.chapter_index];
             const position = (active ? positionMs : undefined) ?? visit?.position_ms ?? 0;
             const duration = chapter.duration_ms;
             const partial = position > 0 && position < duration && (active || !visit?.completed);
+            const done = !partial && (visit?.completed || (duration > 0 && position >= duration));
+            const number = chapter.chapter_index + 1;
+            const title = chapter.title.trim();
+            const numeric = /^\d+$/.test(title) && Number(title) === number;
+            const suffix = title.match(/^(.+?[^\s\d])([0-9]+)$/);
             const status = partial
               ? t('bookshelf.listenedTo', {
                   position: time(position / 1000),
                   duration: time(duration / 1000),
                 })
-              : visit?.completed || (duration > 0 && position >= duration)
+              : done
                 ? t('bookshelf.chapterPlayed')
                 : active || visit
                   ? t('bookshelf.chapterOpened')
@@ -215,14 +234,42 @@ export function AudioChapterList({
                   type="button"
                   className="book-detail-chapter-play"
                   aria-current={active || undefined}
+                  data-completed={done || undefined}
                   ref={active ? current : undefined}
                   onClick={() => onChoose(chapter.chapter_index, partial ? position : 0)}
                 >
-                  <span className="book-detail-chapter-num tnum">
-                    {active && playing ? '▶' : String(chapter.chapter_index + 1).padStart(2, '0')}
+                  <span className="book-chapter-symbol">
+                    {active ? (
+                      <PlaybackIndicator playing={!!playing} buffering={false} />
+                    ) : done ? (
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="m5 12 4 4 10-10" />
+                      </svg>
+                    ) : (
+                      <Icon name="play" />
+                    )}
                   </span>
                   <span className="book-chapter-main">
-                    <span className="book-detail-chapter-title">{chapter.title}</span>
+                    <span className="book-detail-chapter-title" title={chapter.title}>
+                      {numeric ? (
+                        t('bookshelf.chapterAt', { number })
+                      ) : suffix && Number(suffix[2]) === number ? (
+                        <>
+                          {suffix[1]}
+                          <span className="chapter-suffix tnum">{suffix[2]}</span>
+                        </>
+                      ) : (
+                        title
+                      )}
+                    </span>
                     {partial && (
                       <span aria-hidden="true" className="book-chapter-track">
                         <span style={{ width: `${(position / duration) * 100}%` }} />
@@ -255,12 +302,16 @@ export function AudioChapterList({
 }
 
 export function AudioChapterDrawer({
+  compact = false,
+  playing,
   bookId,
   positionMs,
   chapters,
   currentIndex,
   onChoose,
 }: {
+  compact?: boolean;
+  playing?: boolean;
   bookId: string;
   positionMs?: number;
   chapters: AudioChapter[];
@@ -277,12 +328,21 @@ export function AudioChapterDrawer({
         ref={trigger}
         type="button"
         aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={t('bookshelf.chapters')}
+        className={compact ? 'icon-button' + (open ? ' active' : '') : undefined}
         onClick={() => {
           openModalDialog(drawer.current, { restoreFocus: false });
           setOpen(true);
         }}
       >
-        {t('bookshelf.chapters')}
+        {compact ? (
+          <>
+            ☷ <small>{chapters.length}</small>
+          </>
+        ) : (
+          t('bookshelf.chapters')
+        )}
       </button>
       <dialog
         ref={drawer}
@@ -302,10 +362,12 @@ export function AudioChapterDrawer({
         <div className="book-chapter-drawer-content">
           {open && (
             <AudioChapterList
+              inPlayer
               bookId={bookId}
               positionMs={positionMs}
               chapters={chapters}
               currentIndex={currentIndex}
+              playing={playing}
               onChoose={(index, position) => {
                 onChoose(index, position);
                 drawer.current?.close();

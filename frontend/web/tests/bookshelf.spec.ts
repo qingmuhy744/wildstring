@@ -431,7 +431,14 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
     await expect(stage.getByRole('button', { name: '重新转写' })).toBeVisible();
     await stage.getByRole('button', { name: /收起/ }).click();
     expect(await audio.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
-    await bar.getByRole('button', { name: '结束听书' }).click();
+    const list = bar.getByRole('button', { name: '章节', exact: true });
+    await expect(list).toContainText('2');
+    await list.click();
+    const drawer = page.getByRole('dialog', { name: '章节', exact: true });
+    await expect(drawer.locator('.book-detail-chapter-play')).toHaveCount(2);
+    await page.keyboard.press('Escape');
+    await expect(list).toBeFocused();
+    await expect(audio).toHaveJSProperty('paused', true);
     await page.request.delete(root + 'workers/' + worker.worker.id, { headers: bookClientHeaders });
   } finally {
     await rm(source, { recursive: true, force: true });
@@ -1672,8 +1679,11 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await page.setViewportSize({ width: 1360, height: 900 });
     await playerBar.getByRole('button', { name: audioBook.title, exact: true }).first().click();
     await expect(page.getByRole('heading', { name: audioBook.title })).toBeVisible();
-    await playerBar.getByRole('button', { name: '结束听书', exact: true }).click();
+    await section(page, '全部歌曲');
+    await page.getByRole('button', { name: '播放全部', exact: true }).click();
     await expect(playerBar).not.toContainText(audioBook.title);
+    await expect(page.locator('audio[src*="/audiobook/"]')).toHaveCount(0);
+    await expect(playerBar.locator('audio')).toHaveJSProperty('paused', false);
     await expect
       .poll(() => page.evaluate(() => navigator.mediaSession.metadata?.album))
       .not.toBe(audioBook.title);
@@ -1800,6 +1810,28 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       ),
     ).toBeLessThanOrEqual(0);
 
+    // A cold decoder can ignore the first currentTime assignment without throwing.
+    await page.evaluate(() => {
+      const media = HTMLMediaElement.prototype;
+      const time = Object.getOwnPropertyDescriptor(media, 'currentTime')!;
+      const play = media.play;
+      let ignored = false;
+      Object.defineProperty(media, 'currentTime', {
+        ...time,
+        set(this: HTMLMediaElement, seconds: number) {
+          if (!ignored && this.src.includes('/audiobook/files/') && seconds > 0) {
+            ignored = true;
+            return;
+          }
+          time.set!.call(this, seconds);
+        },
+      });
+      media.play = function () {
+        this.dataset.startedAt ??= String(this.currentTime);
+        this.dataset.seekingAtStart ??= String(this.seeking);
+        return play.call(this);
+      };
+    });
     await page.getByRole('button', { name: '继续收听', exact: true }).click();
     const audioEl = page.locator(`audio[src*="/api/v1/books/${audioBook.id}/audiobook/files/"]`);
     await expect(audioEl).toHaveAttribute('src', new RegExp(`/files/1/stream$`));
@@ -1807,6 +1839,12 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       .poll(() => audioEl.evaluate((node: HTMLAudioElement) => node.playbackRate))
       .toBe(1.25);
     await expect.poll(() => audioEl.evaluate((node: HTMLAudioElement) => node.paused)).toBe(false);
+
+    expect(Number(await audioEl.getAttribute('data-started-at'))).toBeCloseTo(0.5, 1);
+    await expect(audioEl).toHaveAttribute('data-seeking-at-start', 'false');
+    await expect
+      .poll(async () => (await (await page.request.get(progressPath)).json()).chapter_position_ms)
+      .toBeGreaterThanOrEqual(500);
 
     const playerBar = page.getByRole('region', { name: '音乐播放器', exact: true });
     const slider = playerBar.getByRole('slider', { name: '播放进度' });
@@ -1863,12 +1901,23 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
       page.waitForResponse(
         (res) => res.url().endsWith(progressPath) && res.request().method() === 'PUT',
       ),
-      playerBar.getByRole('button', { name: '结束听书', exact: true }).click(),
+      playerBar.getByRole('button', { name: '暂停', exact: true }).click(),
     ]);
     expect(saveResponse.status()).toBe(200);
     const saved = await (await page.request.get(progressPath)).json();
     expect(saved.chapter_index).toBe(1);
     expect(saved.playback_rate).toBe(1.5);
+    await page.reload();
+    await expect(playerBar.getByRole('button', { name: '章节', exact: true })).toBeVisible();
+    await expect(audioEl).toHaveJSProperty('paused', true);
+    await expect
+      .poll(() => audioEl.evaluate((a: HTMLAudioElement) => a.currentTime))
+      .toBeCloseTo(saved.chapter_position_ms / 1000, 1);
+    await playerBar.locator('.play-button').click();
+    await expect(audioEl).toHaveJSProperty('paused', false);
+    expect(await audioEl.evaluate((a: HTMLAudioElement) => a.currentTime)).toBeGreaterThanOrEqual(
+      saved.chapter_position_ms / 1000 - 0.05,
+    );
   } finally {
     await rm(source, { recursive: true, force: true });
   }
@@ -2802,12 +2851,16 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
     await page.getByRole('button', { name: '返回书架', exact: true }).click();
     await card.click();
     await expect(read).toBeVisible();
-    await expect(player.getByRole('button', { name: '结束听书', exact: true })).toBeVisible();
+    await expect(
+      player.getByRole('button', { name: '展开有声书播放器', exact: true }),
+    ).toBeVisible();
     await detail.getByRole('button', { name: '整理与编辑' }).click();
     page.once('dialog', (dialog) => dialog.accept());
     await actions.getByRole('button', { name: '移除有声书' }).click();
     await expect(page.getByRole('status').filter({ hasText: '已移除有声书。' })).toBeVisible();
-    await expect(player.getByRole('button', { name: '结束听书', exact: true })).toHaveCount(0);
+    await expect(player.getByRole('button', { name: '展开有声书播放器', exact: true })).toHaveCount(
+      0,
+    );
     await read.click();
     await expect(page.getByRole('article')).toContainText('这里是保留的电子书正文。');
   } finally {

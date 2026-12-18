@@ -340,6 +340,8 @@ test('听书自动接续保留章节、位置和倍速，保持暂停且不回�
     const book = (await (await page.request.get('/api/v1/books?library_id=' + lib.id)).json())
       .items[0];
     const path = '/api/v1/books/' + book.id + '/listening-progress';
+    // Restore an old podcast and its local seek while the new handoff is being read.
+    await page.goto('/health/ready');
     const pause = await page.request.put(path, {
       headers: { ...headers, 'X-Wildstring-Handoff': 'paused' },
       data: {
@@ -353,14 +355,67 @@ test('听书自动接续保留章节、位置和倍速，保持暂停且不回�
       },
     });
     expect(pause.ok()).toBeTruthy();
-    await page.evaluate(() => localStorage.setItem('wildstring:playback-sync:admin', 'auto'));
-    await page.reload();
+    await page.evaluate(() => {
+      localStorage.setItem('wildstring:playback-sync:admin', 'auto');
+      localStorage.setItem(
+        'wildstring:playback:admin',
+        JSON.stringify({
+          index: 0,
+          position: 6,
+          volume: 0.8,
+          tracks: [
+            {
+              id: 'podcast_ep_saved',
+              podcast_id: 'saved',
+              title: '旧节目',
+              format: 'mp3',
+              status: 'available',
+              album: '节目',
+              artists: [],
+              duration_ms: 12000,
+            },
+          ],
+        }),
+      );
+    });
+    await page.route('**/podcasts/episodes/saved/stream*', (route) =>
+      route.continue({
+        url: new URL('/api/v1/books/' + book.id + '/audiobook/files/0/stream', page.url()).href,
+      }),
+    );
+    await page.route(
+      '**/api/v1/playback/state',
+      async (route) => {
+        await page.waitForFunction(() => {
+          const el = document.querySelector<HTMLAudioElement>('.player audio');
+          return el && !el.seeking && el.currentTime >= 6;
+        });
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.goto('/');
     const audio = page.locator('audio[src*="/audiobook/files/1/stream"]');
     await expect(audio).toHaveJSProperty('currentTime', 3);
     await expect(audio).toHaveJSProperty('playbackRate', 1.5);
     await expect(audio).toHaveJSProperty('paused', true);
     expect((await (await page.request.get(path)).json()).version).toBe(1);
-    await audio.evaluate((el: HTMLAudioElement) => el.play());
+    const bar = page.locator('.book-player-bar');
+    // The bookshelf bundle hasn't been loaded. The drawer must still have full-width rows.
+    await bar.getByRole('button', { name: '章节', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: '章节', exact: true });
+    const row = drawer.locator('button[aria-current=true]');
+    await expect(row).toBeVisible();
+    expect((await row.boundingBox())!.width).toBeGreaterThan(
+      (await drawer.boundingBox())!.width * 0.8,
+    );
+    await page.keyboard.press('Escape');
+    await bar.locator('.play-button').click();
+    await expect(audio).toHaveJSProperty('paused', false);
+    await expect(page.locator('.player audio')).toHaveJSProperty('paused', true);
+    await expect
+      .poll(() => page.evaluate(() => navigator.mediaSession.metadata?.album))
+      .toBe(book.title);
     await expect
       .poll(async () => (await (await page.request.get(path)).json()).version)
       .toBeGreaterThan(1);
