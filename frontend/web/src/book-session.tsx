@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
 import { playbackSyncMode } from './sync-mode';
 import type { CastController, CastDevice } from './cast';
-import { CastFixedRate, CastOutputControl, castHint, restrictedRange } from './cast-output';
+import { CastFixedRate, CastOutputControl, castHint } from './cast-output';
 import { playbackPosition, usePlaybackPosition, type PositionSource } from './playback-state';
 import { AudioChapterDrawer } from './book-chapter-list';
 import './book-audio.css';
