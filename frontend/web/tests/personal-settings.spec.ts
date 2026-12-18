@@ -222,6 +222,11 @@ test('同一浏览器切换账号时，界面和离线偏好各自恢复，旧�
   await personalCategory(page, 'downloads');
   await expect(page.getByLabel('默认下载音质', { exact: true })).toHaveValue('192');
   await leaveSettings(page);
+  await section(page, '管理中心');
+  await expect(sidebar.getByRole('button', { name: '播客', exact: true })).toHaveCount(0);
+  await page.locator('.settings-directory').getByRole('button', { name: /^播客/ }).click();
+  await expect(page.locator('.management .settings-content')).toHaveAccessibleName('播客');
+  await leaveSettings(page);
   await signOut(page);
   await signIn(page, name, 'personal-test-password');
   settings = await personalSettings(page, 'appearance');

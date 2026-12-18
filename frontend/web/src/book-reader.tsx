@@ -13,11 +13,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  Suspense,
   type CSSProperties,
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
+import type { ReaderChat, ReaderQuote } from './agent-api';
 import { Icon } from './icons';
 import { ReadingStatus, useChapterVisits } from './book-chapter-list';
 import { readPreference, writePreference } from './user-preferences';
@@ -430,6 +432,7 @@ function loadReaderType() {
 
 export function BookReader({
   book,
+  renderAssistant,
   initialSpine = null,
   onClose,
   onProgressSaved,
@@ -439,6 +442,7 @@ export function BookReader({
 }: {
   book: Book;
   initialSpine?: number | null;
+  renderAssistant: (reader: ReaderChat) => ReactNode;
   onClose?: () => void;
   onProgressSaved?: (progress: NonNullable<Book['reading_progress']>) => void;
   listening?: boolean;
@@ -504,6 +508,7 @@ export function BookReader({
   const [editingAnnColor, setEditingAnnColor] = useState<Color>('amber');
   const [editingAnnNote, setEditingAnnNote] = useState('');
   const [query, setQuery] = useState('');
+  const [chat, setChat] = useState<{ open: boolean; quote?: ReaderQuote } | null>(null);
   const [panel, setPanel] = useState<ReaderPanel | null>(null);
   const readingVisits = useChapterVisits(panel === 'contents' ? book.id : undefined, 'reading');
   const panelTrigger = useRef<HTMLButtonElement>(null);
@@ -1032,7 +1037,7 @@ export function BookReader({
         end_char_offset: endCharOffset,
         selected_text: value.toString(),
       },
-      anchor: anchorFromRect(range.getBoundingClientRect()),
+      anchor: anchorFromRect(range.getBoundingClientRect(), 58, 192),
     });
   }
 
@@ -1142,6 +1147,11 @@ export function BookReader({
   const activeChapter =
     chapters.find((chapter) => chapter.spine_index === spine) || chapters[spine];
 
+  function closeChat() {
+    if (chat) setChat({ ...chat, open: false });
+    scroll.current?.focus({ preventScroll: true });
+  }
+
   function dismissPanel() {
     setPanel(null);
     setEditingAnnId(null);
@@ -1176,6 +1186,7 @@ export function BookReader({
 
   return (
     <section
+      data-chat={chat?.open ? '' : undefined}
       className={`book-reader ${dark ? 'book-reader-dark' : ''}`}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -1189,10 +1200,25 @@ export function BookReader({
           setEditingAnnId(null);
           drawerRef.current?.querySelector('button')?.focus();
         } else if (panel) dismissPanel();
+        else if (chat?.open) closeChat();
         else return;
         event.preventDefault();
       }}
     >
+      {chat && (
+        <aside hidden={!chat.open} className="book-reader-chat" aria-label={t('companion.ask')}>
+          <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+            {renderAssistant({
+              quote: chat.quote,
+              clearQuote: () =>
+                setChat((current) =>
+                  current && current.quote === chat.quote ? { open: current.open } : current,
+                ),
+              close: closeChat,
+            })}
+          </Suspense>
+        </aside>
+      )}
       <header className="book-reader-topbar">
         <div className="book-reader-rail book-reader-topbar-inner">
           <div className="book-reader-top-start">
@@ -1273,6 +1299,22 @@ export function BookReader({
               onClick={(event) => togglePanel('appearance', event.currentTarget)}
             >
               {t('bookshelf.appearance')}
+            </button>
+            <button
+              type="button"
+              className="book-reader-btn reader-chat-toggle"
+              aria-label={t('companion.readerChat')}
+              title={t('companion.readerChat')}
+              aria-expanded={!!chat?.open}
+              onClick={() => {
+                if (chat?.open) closeChat();
+                else {
+                  setPanel(null);
+                  setChat({ ...chat, open: true });
+                }
+              }}
+            >
+              <Icon name="assistant" />
             </button>
             {book.has_audiobook && onToggleListen && (
               <button
@@ -1787,6 +1829,27 @@ export function BookReader({
                   onClick={() => setDraftNoteMode(true)}
                 >
                   {t('bookshelf.addNote')}
+                </button>
+                <button
+                  type="button"
+                  className="book-highlight-note-btn book-highlight-ask"
+                  onClick={() => {
+                    setChat({
+                      open: true,
+                      quote: {
+                        title: book.title,
+                        chapter:
+                          activeChapter?.title || t('bookshelf.chapterAt', { number: spine + 1 }),
+                        text: selection.range.selected_text.trim(),
+                      },
+                    });
+                    setPanel(null);
+                    setSelection(null);
+                    window.getSelection()?.removeAllRanges();
+                  }}
+                >
+                  <Icon name="assistant" />
+                  {t('companion.askSelection')}
                 </button>
               </>
             )}

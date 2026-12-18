@@ -1,5 +1,5 @@
 import { Toaster } from 'sonner';
-import type { AssistantContext, OpenDrafts } from './agent-api';
+import type { AssistantContext, OpenDrafts, ReaderChat } from './agent-api';
 import { pushWorkspaceDetail, workspaceLocationChanged } from './workspace-history';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePlaybackPosition } from './playback-state';
@@ -38,6 +38,7 @@ import {
   type BookAudioSession,
 } from './book-session';
 import { Icon } from './icons';
+import { openModalDialog } from './modal-dialog';
 import './bookshelf.css';
 import {
   conflictGroups,
@@ -213,6 +214,69 @@ function bookFieldSatisfied(book: Book, key: string, value: unknown) {
 }
 const bookLinkedFields = [['series_name', 'series_index']];
 
+function BookEditDialog({
+  pending,
+  saveDisabled,
+  error,
+  onClose,
+  children,
+}: {
+  pending: boolean;
+  saveDisabled?: boolean;
+  error: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const editorDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => openModalDialog(editorDialog.current), []);
+  return (
+    <dialog
+      className="book-edit-panel playlist-editor scroll-dialog"
+      ref={editorDialog}
+      aria-labelledby="book-edit-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <header className="scroll-dialog-header editor-heading">
+        <h2 id="book-edit-title">{t('bookshelf.editBook')}</h2>
+        <button
+          type="button"
+          className="dialog-close"
+          aria-label={t('common.close')}
+          disabled={pending}
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </button>
+      </header>
+      <div className="scroll-dialog-body">{children}</div>
+      <footer className="scroll-dialog-footer editor-footer">
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="button" disabled={pending} onClick={onClose}>
+          {t('common.cancel')}
+        </button>
+        {saveDisabled !== undefined && (
+          <button
+            type="submit"
+            className="primary"
+            form="book-metadata-form"
+            disabled={saveDisabled}
+          >
+            {t('bookshelf.save')}
+          </button>
+        )}
+      </footer>
+    </dialog>
+  );
+}
+
 function BookMetadataForm({
   book,
   pending,
@@ -245,6 +309,7 @@ function BookMetadataForm({
             name={field}
             value={draft[field] ?? metadataText(book, field)}
             required={field === 'title'}
+            data-initial-focus={field === 'title' ? '' : undefined}
             type={numberMetadata.has(field) ? 'number' : 'text'}
             min={numberMetadata.has(field) ? 0 : undefined}
             max={numberMetadata.has(field) ? 9999 : undefined}
@@ -260,6 +325,7 @@ function BookMetadataForm({
   }
   return (
     <form
+      id="book-metadata-form"
       className="book-edit-row book-edit-row-stack"
       onSubmit={(event) => {
         event.preventDefault();
@@ -277,19 +343,14 @@ function BookMetadataForm({
           {otherMetadata.map(fieldInput)}
         </div>
       </details>
-      {recovery || (
-        <div className="book-edit-row-actions">
-          <button type="submit" disabled={pending}>
-            {t('bookshelf.save')}
-          </button>
-        </div>
-      )}
+      {recovery}
     </form>
   );
 }
 
 export function Bookshelf({
   onAsk,
+  renderAssistant,
   owner,
   canEdit,
   canManage,
@@ -314,6 +375,7 @@ export function Bookshelf({
   onConnections: () => void;
   onNotice: (message: string) => void;
   onAsk?: (context: AssistantContext) => void;
+  renderAssistant: (reader: ReaderChat) => ReactNode;
   onOpenDrafts?: OpenDrafts;
   onOpenBookIntake?: (libraryId?: string) => void;
 }) {
@@ -893,6 +955,17 @@ export function Bookshelf({
     }
   }
 
+  function closeBookEdit() {
+    if (pending) return;
+    if (
+      (bookRecovery || dirtyBookFields.length) &&
+      !window.confirm(t('common.discardUnsavedChanges'))
+    )
+      return;
+    setError('');
+    endBookEdit();
+  }
+
   function endBookEdit() {
     bookEditSession.current?.controller.abort();
     bookEditSession.current = undefined;
@@ -1007,7 +1080,7 @@ export function Bookshelf({
       if (candidate) {
         advanceCandidateBase(formBase, result, applied, submitted);
       } else {
-        resetBookEdit(result, true);
+        endBookEdit();
       }
       refresh((value) => value + 1);
     }
@@ -1243,6 +1316,7 @@ export function Bookshelf({
       setSelected((item) => (item?.id === book.id ? { ...item, ...changes } : item));
       refreshDetail(book.id);
       setCurationRevision((value) => value + 1);
+      if (!dirtyBookFields.length && !bookRecovery) endBookEdit();
       onNotice(
         t(
           requeued_skipped
@@ -1387,7 +1461,8 @@ export function Bookshelf({
         );
         const book = await api<Book>(`/books/${result.id}`);
         if (!attach && libraryId && libraryId !== book.library_id) setLibraryId(book.library_id);
-        changeBook(book);
+        if (attach) setSelected(book);
+        else changeBook(book);
       });
     } finally {
       setUploading(false);
@@ -1466,6 +1541,7 @@ export function Bookshelf({
           key={selected.id}
           book={selected}
           initialSpine={initialSpine}
+          renderAssistant={renderAssistant}
           onClose={closeReader}
           onProgressSaved={(progress) =>
             updateProgress(selected.id, { reading_progress: progress })
@@ -1745,7 +1821,7 @@ export function Bookshelf({
           </button>
         </div>
       )}
-      {error && (
+      {error && !showBookEdit && (
         <p role="alert" className="bookshelf-banner bookshelf-banner-error">
           <span>{error}</span>
           <span className="bookshelf-banner-actions">
@@ -1847,17 +1923,11 @@ export function Bookshelf({
                   {(canEdit || canUpload) && (
                     <button
                       type="button"
-                      aria-expanded={showBookEdit}
+                      aria-haspopup="dialog"
                       disabled={pending || bookPending}
-                      onClick={() => {
-                        if (!showBookEdit) {
-                          void openBookEdit(selected);
-                        } else if (
-                          (!bookRecovery && !dirtyBookFields.length) ||
-                          window.confirm(t('common.discardUnsavedChanges'))
-                        ) {
-                          endBookEdit();
-                        }
+                      onClick={(event) => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        void openBookEdit(selected);
                       }}
                     >
                       {t('bookshelf.editBook')}
@@ -2017,7 +2087,16 @@ export function Bookshelf({
             </div>
           )}
           {showBookEdit && (canEdit || canUpload) && (
-            <div className="book-edit-panel">
+            <BookEditDialog
+              onClose={closeBookEdit}
+              pending={pending}
+              saveDisabled={
+                canEdit && !bookRecovery
+                  ? pending || bookPending || !dirtyBookFields.length
+                  : undefined
+              }
+              error={bookEditError || error}
+            >
               {canEdit && bookEditBase?.id === selected.id && (
                 <BookMetadataForm
                   book={bookEditBase}
@@ -2103,11 +2182,6 @@ export function Bookshelf({
                     )
                   }
                 />
-              )}
-              {bookEditError && (
-                <p className="error" role="alert">
-                  {bookEditError}
-                </p>
               )}
               {canEdit && (
                 <div className="book-edit-row book-edit-row-stack">
@@ -2357,7 +2431,7 @@ export function Bookshelf({
                     )}
                   </div>
                 )}
-            </div>
+            </BookEditDialog>
           )}
           {editingChapters && audioManifest && canEdit && (
             <BookChaptersEditor

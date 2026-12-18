@@ -1,10 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Icon } from './icons';
 import { BookNotes } from './assistant-book-notes';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
 import { api } from './api';
 import { openModalDialog } from './modal-dialog';
-import type { AssistantContext, OpenDrafts, AgentPage, AgentRun, Conversation } from './agent-api';
+import type {
+  AssistantContext,
+  ReaderChat,
+  OpenDrafts,
+  AgentPage,
+  AgentRun,
+  Conversation,
+} from './agent-api';
 import { ModelConnectionChoice, useModelConnections } from './model-connection';
 import { RowMenu } from './row-menu';
 import { useAssistantSendMode } from './assistant-send-mode';
@@ -27,11 +35,13 @@ const messageLimit = 8000;
 
 export function Assistant({
   initialContext,
+  reader,
   onOpenDrafts,
   onConnections,
   ...actions
 }: DraftActions & {
   initialContext?: AssistantContext;
+  reader?: ReaderChat;
   onOpenDrafts?: OpenDrafts;
   onConnections?: () => void;
 }) {
@@ -44,14 +54,19 @@ export function Assistant({
         .join(' · ')
     : '';
   const prompts = context?.notes?.length ? 'notes' : context?.kind;
-  const prefix = context
-    ? [
-        context.id ? topic + ' · ' + context.id : topic,
-        ...(context.notes?.map((note) => note.text) ?? []),
-      ].join('\n') + '\n\n'
-    : '';
+  const quote = reader?.quote;
+  const prefix = quote
+    ? '《' + quote.title + '》 · ' + quote.chapter + '\n' + quote.text + '\n\n'
+    : context
+      ? [
+          context.id ? topic + ' · ' + context.id : topic,
+          ...(context.notes?.map((note) => note.text) ?? []),
+        ].join('\n') + '\n\n'
+      : '';
   const sendMode = useAssistantSendMode();
-  const sessions = useWorkspaceResource<AgentPage<Conversation>>('/agent/conversations?limit=100'),
+  const sessions = useWorkspaceResource<AgentPage<Conversation>>(
+      reader ? null : '/agent/conversations?limit=100',
+    ),
     connections = useModelConnections();
   const [selected, setSelected] = useState<string | null>(null),
     [conversation, setConversation] = useState<Conversation | null>(null),
@@ -76,6 +91,10 @@ export function Assistant({
     sequence = useRef(0),
     cursor = useRef<{ run: string; seq: number } | null>(null),
     messages = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (quote) textarea.current?.focus({ preventScroll: true });
+  }, [quote]);
+
   function loadConversation() {
     request.current?.abort();
     if (!selected) return;
@@ -251,7 +270,7 @@ export function Assistant({
 
   useLayoutEffect(() => {
     const node = messages.current;
-    if (node && stickToBottom.current && matchMedia('(min-width: 801px)').matches)
+    if (node && stickToBottom.current && (reader || matchMedia('(min-width: 801px)').matches))
       node.scrollTop = node.scrollHeight;
   }, [conversation, content, running]);
 
@@ -303,6 +322,7 @@ export function Assistant({
           if (!retry) {
             setContent('');
             setContext(undefined);
+            reader?.clearQuote();
           }
           setConversation((current) => {
             if (
@@ -360,9 +380,10 @@ export function Assistant({
       );
       if (epoch !== sequence.current) return;
       setConversation(result);
-      if (!retry) {
+      if (!retry && !accepted) {
         setContent('');
         setContext(undefined);
+        reader?.clearQuote();
       }
       setNotice('');
       void sessions.reload();
@@ -437,16 +458,31 @@ export function Assistant({
   );
   return (
     <section className="workspace-page assistant-page" aria-label={t('assistant.aria')}>
-      <WorkspaceHeader title={t('assistant.aria')}>
-        {!showHistory && newChat}
-        <RefreshWorkspace
-          busy={sessions.loading || busy}
-          onClick={() => {
-            void sessions.reload();
-            loadConversation();
-          }}
-        />
-      </WorkspaceHeader>
+      {reader ? (
+        <header className="reader-chat-head">
+          <h2>{t('companion.askSelection')}</h2>
+          {conversation && newChat}
+          <button
+            type="button"
+            className="dialog-close"
+            onClick={reader.close}
+            aria-label={t('common.close')}
+          >
+            <Icon name="close" />
+          </button>
+        </header>
+      ) : (
+        <WorkspaceHeader title={t('assistant.aria')}>
+          {!showHistory && newChat}
+          <RefreshWorkspace
+            busy={sessions.loading || busy}
+            onClick={() => {
+              void sessions.reload();
+              loadConversation();
+            }}
+          />
+        </WorkspaceHeader>
+      )}
       <WorkspaceNotice
         error={error || readError || sessions.error || connections.error}
         notice={running ? '' : notice}
@@ -527,7 +563,7 @@ export function Assistant({
                   onManage={onConnections}
                 />
               </div>
-              {conversation && (
+              {!reader && conversation && (
                 <button
                   disabled={busy}
                   className="text-button assistant-delete"
@@ -566,7 +602,8 @@ export function Assistant({
                 </details>
               )}
               {loadingChat && <p role="status">{t('common.loading')}</p>}
-              {!context &&
+              {!reader &&
+                !context &&
                 !loadingChat &&
                 (!selected || !!conversation) &&
                 !chatMessages.length && (
@@ -692,6 +729,40 @@ export function Assistant({
                 );
               })}
             </div>
+            {reader && quote && (
+              <div className="reader-question">
+                <div className="reader-quote">
+                  <div>
+                    <strong>{quote.chapter}</strong>
+                    <button
+                      type="button"
+                      aria-label={t('companion.removeQuote')}
+                      onClick={reader.clearQuote}
+                      disabled={busy}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </div>
+                  <blockquote>{quote.text}</blockquote>
+                </div>
+                <div className="companion-actions">
+                  {(['explain', 'translate', 'summarize'] as const).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="prompt-pill"
+                      disabled={busy || running || !!content}
+                      onClick={() => {
+                        setContent(t('companion.' + key));
+                        textarea.current?.focus();
+                      }}
+                    >
+                      {t('companion.' + key)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {context && (
               <div className="companion-actions">
                 <button
@@ -743,7 +814,7 @@ export function Assistant({
                 ref={textarea}
                 rows={1}
                 aria-label={t('assistant.messageLabel')}
-                placeholder={t('assistant.placeholder')}
+                placeholder={t(reader ? 'companion.readerPlaceholder' : 'assistant.placeholder')}
                 required
                 maxLength={messageLimit}
                 value={content}
@@ -786,7 +857,11 @@ export function Assistant({
                 {busy ? t('assistant.processing') : t('assistant.send')}
               </button>
             </form>
-            {overLimit && <p role="alert">{t('companion.tooLong', { limit: messageLimit })}</p>}
+            {overLimit && (
+              <p role="alert">
+                {t(quote ? 'companion.quoteTooLong' : 'companion.tooLong', { limit: messageLimit })}
+              </p>
+            )}
             <p className="muted assistant-keyboard-hint">
               {t(
                 sendMode === 'enter' ? 'assistant.keyboardHint' : 'assistant.keyboardHintModified',

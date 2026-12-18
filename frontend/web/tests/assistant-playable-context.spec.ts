@@ -127,7 +127,7 @@ test('歌曲上下文只填空输入，移除后纯文本不产生播放动作',
   expect(sent).toEqual(['推荐相似曲目']);
   await expect(page.locator('article.assistant button')).toHaveCount(0);
 });
-test('书籍仅发送主动选择的批注，不附正文或未选批注', async ({ page }) => {
+test('阅读器只附带当次选段，书籍助手只发送确认的批注', async ({ page }) => {
   await login(page);
   const sent = await chat(page, []);
   const headers = { 'X-Wildstring-Client': 'web' };
@@ -146,11 +146,41 @@ test('书籍仅发送主动选择的批注，不附正文或未选批注', async
           file: {
             name: '海边来信.txt',
             mimeType: 'text/plain',
-            buffer: Buffer.from('第一章\n秘密正文。'),
+            buffer: Buffer.from('第一章\n秘密正文。\n海上的月亮。'),
           },
         },
       })
     ).json();
+    await page.goto('/books/' + id + '/read');
+    const reader = page.locator('.book-reader');
+    const chatSide = reader.getByRole('complementary', { name: '问 AI 助手' });
+    const excerpt = reader.getByRole('article').getByText('海上的月亮。', { exact: true });
+    await excerpt.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const selected = window.getSelection()!;
+      selected.removeAllRanges();
+      selected.addRange(range);
+      node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await reader.getByRole('button', { name: '问 AI', exact: true }).click();
+    await expect(input(page)).toBeFocused();
+    await chatSide.getByRole('button', { name: '解释这段话' }).click();
+    await page.keyboard.press('Escape');
+    await expect(chatSide).not.toBeVisible();
+    await expect(excerpt).toBeVisible();
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await expect(input(page)).toHaveValue('解释这段话');
+    expect(sent).toHaveLength(0);
+    await input(page).press('Control+Enter');
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0]).toContain('海上的月亮。');
+    expect(sent[0]).not.toMatch(/秘密正文/);
+    await input(page).fill('再简短些');
+    await input(page).press('Control+Enter');
+    await expect.poll(() => sent[1]).toBe('再简短些');
+    sent.length = 0;
+    await page.goto('/');
     await page.route('**/api/v1/books/' + id + '/annotations', (r) =>
       r.fulfill({
         json: {
