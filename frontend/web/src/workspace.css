@@ -2080,17 +2080,40 @@
   color: var(--danger);
 }
 .book-note-picker {
+  order: 1;
   flex-basis: 100%;
-  max-height: 12rem;
-  overflow: auto;
+  max-height: min(10rem, 24vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
   display: grid;
-  gap: 6px;
-  overflow-wrap: anywhere;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
 }
 .book-note-picker label {
   display: flex;
-  gap: 8px;
-  align-items: baseline;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  line-height: 1.6;
+  font-size: 0.875rem;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.book-note-picker label:hover {
+  background: var(--surface-subtle);
+}
+.book-note-picker label:has(:checked) {
+  background: var(--nav-active);
+}
+.book-note-picker input[type='checkbox'] {
+  flex: none;
+  margin: 0.2em 0 0;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent);
 }
 .task-review {
   display: grid;

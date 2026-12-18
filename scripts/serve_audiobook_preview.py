@@ -1,4 +1,4 @@
-"""Disposable listener-only Web preview. No user data, real library or model configuration."""
+"""Disposable Web preview with three synthetic, non-owner accounts. No user data, real library or model configuration."""
 
 import io
 import json
@@ -18,6 +18,7 @@ from mutagen.mp3 import MP3
 from PIL import Image
 from pydantic import SecretStr
 from serve_web_tests import ROOT, seed_bookshelf, seed_podcast
+from starlette.requests import Request
 from starlette.responses import Response
 
 from wildstring.books.transcripts import CHAPTER, signature
@@ -148,23 +149,10 @@ def seed(settings, root):
         return book
 
 
-async def listener(app, settings, book):
-    options = {
-        "transport": httpx2.ASGITransport(app=app),
-        "base_url": "http://127.0.0.1",
-        "headers": {"X-Wildstring-Client": "web"},
-    }
-    identity = {"username": "preview", "password": secrets.token_urlsafe(24)}
-    async with httpx2.AsyncClient(**options) as owner:
-        (
-            await owner.post(
-                "/api/v1/auth/login",
-                json={"username": "admin", "password": settings.admin_password.get_secret_value()},
-            )
-        ).raise_for_status()
-        (
-            await owner.post("/api/v1/manage/users", json={**identity, "profile": "listener"})
-        ).raise_for_status()
+PROFILES = {"listener": "听众", "editor": "资料编辑员", "librarian": "曲库管理员"}
+
+
+async def preview_account(settings, book, options, identity):
     async with httpx2.AsyncClient(**options) as guest:
         who = (await guest.post("/api/v1/auth/login", json=identity)).raise_for_status().json()
         follow(Database(settings.data_dir), who["id"], "radio-test", True, admitted=True)
@@ -188,19 +176,58 @@ async def listener(app, settings, book):
                 .raise_for_status()
                 .json()["version"]
             )
+        for index, note in enumerate(
+            ("这封信的寄信人是谁？", "对照开头和结尾的车票，整理伏笔。"), 1
+        ):
+            text = story(0)[index]
+            annotation = {
+                "spine_index": 0,
+                "start_block_index": index,
+                "start_char_offset": 0,
+                "end_block_index": index,
+                "end_char_offset": len(text),
+                "selected_text": text,
+                "note": note,
+                "color": "sage",
+            }
+            (await guest.post(base + "/annotations", json=annotation)).raise_for_status()
         return who["id"], "; ".join(f"{k}={v}" for k, v in guest.cookies.items()).encode("ascii")
+
+
+async def seed_accounts(app, settings, book):
+    options = {
+        "transport": httpx2.ASGITransport(app=app),
+        "base_url": "http://127.0.0.1",
+        "headers": {"X-Wildstring-Client": "web"},
+    }
+    accounts = {}
+    async with httpx2.AsyncClient(**options) as owner:
+        (
+            await owner.post(
+                "/api/v1/auth/login",
+                json={"username": "admin", "password": settings.admin_password.get_secret_value()},
+            )
+        ).raise_for_status()
+        for profile in PROFILES:
+            identity = {"username": "preview-" + profile, "password": secrets.token_urlsafe(24)}
+            (
+                await owner.post("/api/v1/manage/users", json={**identity, "profile": profile})
+            ).raise_for_status()
+            accounts[profile] = await preview_account(settings, book, options, identity)
+    return accounts
 
 
 def preview(settings, book):
     app = create_app(settings)
     lifespan = app.router.lifespan_context
-    cookie = b""
+    accounts = {}
+    selector = "ws_trial_" + uuid4().hex
 
     @asynccontextmanager
     async def boot(application):
-        nonlocal cookie
+        nonlocal accounts
         async with lifespan(application) as state:
-            uid, cookie = await listener(app, settings, book)
+            accounts = await seed_accounts(app, settings, book)
             seed = {
                 "bookId": book,
                 "tracks": [],
@@ -211,16 +238,17 @@ def preview(settings, book):
                 "mode": "sequential",
                 "position": 0,
             }
-            # This script runs only in the disposable copy of the production Web bundle.
+            # Only the role names and public user IDs enter the disposable web directory.
+            config = {
+                "selector": selector,
+                "roles": PROFILES,
+                "users": {role: account[0] for role, account in accounts.items()},
+                "seed": seed,
+            }
+            script = Path(__file__).with_name("audiobook-preview.js").read_text(encoding="utf-8")
             (settings.web_dir / "assets/preview.js").write_text(
-                """
-const key='wildstring:playback:__UID__';
-if (!localStorage.getItem(key) || location.search.includes('trial=book')) {
-  localStorage.setItem(key,JSON.stringify(__STATE__));
-  if(!location.search)history.replaceState(null,'','/?view=tracks');
-}
-""".replace("__UID__", uid).replace("__STATE__", json.dumps(seed)),
-                encoding="utf8",
+                "const trial = " + json.dumps(config, ensure_ascii=False) + ";\n" + script,
+                encoding="utf-8",
             )
             index = settings.web_dir / "index.html"
             index.write_text(
@@ -241,7 +269,9 @@ if (!localStorage.getItem(key) || location.search.includes('trial=book')) {
         if scope["type"] != "http":
             return await send({"type": "websocket.close", "code": 1000})
         path = scope["path"]
-        # Only the disposable listener session is used. No credential, setup or management routes.
+        # User input only selects a fixture. Never forward a browser credential to this server.
+        role = Request(scope).cookies.get(selector, "listener")
+        _, cookie = accounts.get(role, accounts["listener"])
         if scope["method"] not in ("GET", "HEAD") and not path.startswith(
             (
                 "/api/v1/playback/",

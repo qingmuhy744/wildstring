@@ -167,9 +167,11 @@ test('书籍仅发送主动选择的批注，不附正文或未选批注', async
       .locator('.bookshelf-grid')
       .getByRole('button', { name: /海边来信/ })
       .click();
-    await page.getByText('选择批注', { exact: true }).click();
-    await page.getByLabel('潮声与归途').check();
+    const choose = page.getByRole('button', { name: '选择批注', exact: true });
+    await expect(choose).toHaveCount(0);
     await page.getByRole('button', { name: /问 AI 助手/ }).click();
+    await choose.click();
+    await page.getByLabel('潮声与归途').check();
     await expect(
       page.getByRole('button', { name: '移除上下文' }).filter({ hasText: '海边来信' }),
     ).toContainText('已选 1 条批注');
@@ -180,6 +182,8 @@ test('书籍仅发送主动选择的批注，不附正文或未选批注', async
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]).toContain('潮声与归途');
     expect(sent[0]).not.toMatch(/秘密正文|私密批注|未选择的原文/);
+    expect(sent[0]).not.toContain(id);
+    await expect(choose).toHaveCount(0);
     await expect(page.getByRole('button', { name: '移除上下文' })).toHaveCount(0);
   } finally {
     await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
