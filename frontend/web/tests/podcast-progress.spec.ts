@@ -1201,7 +1201,9 @@ test('冲突后标记已听完显式接管，后续拖动仍保留完成状态',
 });
 
 test('节目暂停跨设备载入只读，主动播放后接手并发布新暂停', async ({ page }, info) => {
+  const ready = page.waitForResponse((r) => r.url().endsWith('/api/v1/events') && r.ok());
   await login(page, { automaticSync: true });
+  await ready;
   const old = await state(page);
   const remote = await page.request.put(path, {
     headers: { 'X-Wildstring-Client': 'web', 'X-Wildstring-Handoff': 'show' },
@@ -1218,7 +1220,6 @@ test('节目暂停跨设备载入只读，主动播放后接手并发布新暂�
   });
   expect(remote.ok()).toBeTruthy();
   const pause = await remote.json();
-  await page.reload();
   const notice = page.getByRole('region', { name: '跨设备接续', exact: true });
   await expect(notice).toContainText('午后广播测试');
   await expect(notice).toContainText('0:04');
