@@ -155,8 +155,9 @@ test('书籍仅发送主动选择的批注，不附正文或未选批注', async
       r.fulfill({
         json: {
           items: [
-            { id: 'one', note: '潮声与归途', selected_text: '未选择的原文' },
-            { id: 'two', note: '私密批注' },
+            { id: 'one', spine_index: 0, note: '潮声与归途', selected_text: '未选择的原文' },
+            { id: 'two', spine_index: 1, note: '私密批注', selected_text: '信封' },
+            { id: 'three', spine_index: 1, selected_text: '海风吹起船帆' },
           ],
         },
       }),
@@ -171,16 +172,37 @@ test('书籍仅发送主动选择的批注，不附正文或未选批注', async
     await expect(choose).toHaveCount(0);
     await page.getByRole('button', { name: /问 AI 助手/ }).click();
     await choose.click();
-    await page.getByLabel('潮声与归途').check();
+    const dialog = page.getByRole('dialog', { name: '选择批注' });
+    const search = dialog.getByRole('searchbox');
+    await expect(search).toBeFocused();
+    await search.fill('原文');
+    await dialog.getByLabel('潮声与归途').check();
+    await search.fill('');
+    await dialog.getByRole('combobox').selectOption('1');
+    await expect(dialog.getByLabel('潮声与归途')).toHaveCount(0);
+    await dialog.getByLabel('海风吹起船帆').check();
+    await dialog.getByRole('button', { name: '只看已选' }).click();
+    await expect(dialog.getByRole('checkbox')).toHaveCount(2);
+    await expect(dialog.getByLabel('潮声与归途')).toBeChecked();
+    await dialog.getByRole('button', { name: '完成' }).click();
+    await choose.click();
+    await dialog.getByRole('button', { name: '清空选择' }).click();
+    await page.keyboard.press('Escape');
+    await expect(choose).toBeFocused();
     await expect(
       page.getByRole('button', { name: '移除上下文' }).filter({ hasText: '海边来信' }),
-    ).toContainText('已选 1 条批注');
+    ).toContainText('已选 2 条批注');
     await evidence(page, 'book-context');
+    await input(page).fill('问'.repeat(8000));
+    await input(page).press('Control+Enter');
+    await expect(page.getByRole('alert').filter({ hasText: '超过' })).toBeVisible();
+    await input(page).clear();
     await page.getByText('整理选中批注', { exact: true }).click();
     expect(sent).toHaveLength(0);
     await input(page).press('Control+Enter');
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]).toContain('潮声与归途');
+    expect(sent[0]).toContain('海风吹起船帆');
     expect(sent[0]).not.toMatch(/秘密正文|私密批注|未选择的原文/);
     expect(sent[0]).not.toContain(id);
     await expect(choose).toHaveCount(0);

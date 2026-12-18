@@ -11,6 +11,7 @@ export interface AssistantContext {
   by?: string;
   id?: string;
   ebookId?: string;
+  chapterTitles?: Record<number, string>;
   notes?: { id: string; text: string }[];
 }
 export interface AgentPage<T> {
