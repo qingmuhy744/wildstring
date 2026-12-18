@@ -227,6 +227,23 @@ internal fun List<BookAudioChapter>.filterAudioChapters(
 internal fun List<BookAudioChapter>.nextAudioChapter(index: Int): BookAudioChapter? =
     firstOrNull { it.index > index && !it.hidden }
 
+/** Whole-book positions omit hidden chapters. A boundary belongs to the next chapter. */
+internal class BookTimeline(chapters: List<BookAudioChapter>) {
+    private val visible = chapters.filterNot { it.hidden }
+    private val starts = visible.runningFold(0L) { sum, chapter -> sum + chapter.resolvedDurationMs }
+    private val offsets = visible.mapIndexed { i, chapter -> chapter.index to starts[i] }.toMap()
+    val available = visible.size > 1 && visible.all { it.resolvedDurationMs > 0 }
+    val total = starts.last()
+
+    fun elapsed(index: Int, position: Long) = offsets.getValue(index) + position
+
+    fun locate(ms: Long): Pair<Int, Long> {
+        val value = ms.coerceIn(0, total)
+        val i = starts.binarySearch(value).let { if (it < 0) -it - 2 else it }.coerceAtMost(visible.lastIndex)
+        return visible[i].index to value - starts[i]
+    }
+}
+
 internal data class AudioTimeRemaining(val currentMs: Long, val followingMs: Long?) {
     fun at(positionMs: Long): Long = (currentMs - positionMs).coerceAtLeast(0L) + (followingMs ?: 0L)
 }

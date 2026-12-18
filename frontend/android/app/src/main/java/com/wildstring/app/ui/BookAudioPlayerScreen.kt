@@ -59,6 +59,8 @@ import com.wildstring.app.data.formatTime
 import com.wildstring.app.data.audioSections
 import com.wildstring.app.data.filterAudioChapters
 import com.wildstring.app.data.audioTimeRemaining
+import com.wildstring.app.data.BookTimeline
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @Composable
 internal fun BookCoverThumb(
@@ -198,7 +200,9 @@ internal fun BookAudioPlayerScreen(
                     )
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().nestedScroll(dismissScroll)) {
                         val castHeight = if (bookState.casting) CastDevicePillMinHeight else 0.dp
-                        val coverHeight = (maxHeight * .47f - castHeight).coerceIn(132.dp, 380.dp)
+                        // Leave room for two-line titles and the full transport, including its touch targets.
+                        val coverHeight = (minOf(maxHeight * .47f, maxHeight - 368.dp) - castHeight)
+                            .coerceIn(132.dp, 380.dp)
                         Column(
                             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -236,7 +240,7 @@ internal fun BookAudioPlayerScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 520.dp)
+                    .fillMaxHeight(.72f)
                     .padding(horizontal = 16.dp),
             ) {
                 BookPlayerChapters(vm, bookState, Modifier.fillMaxWidth().weight(1f, fill = false)) {
@@ -425,7 +429,9 @@ private fun ColumnScope.BookPlayerControlsPane(
     }
 
     if (bookState.beforeAlignment != null) {
-        TextButton(onClick = vm.bookPlayback::returnFromAlignment) { Text(stringResource(R.string.books_align_return)) }
+        TextButton(onClick = vm.bookPlayback::returnFromAlignment, modifier = Modifier.testTag("book-playback-return")) {
+            Text(stringResource(R.string.books_align_return))
+        }
     }
     if (bookState.syncConflict) {
         Surface(
@@ -475,16 +481,25 @@ private fun BookSeekSection(vm: MusicViewModel, bookState: BookPlaybackState) {
     val remaining = remember(bookState.chapters, bookState.index) {
         bookState.chapters.audioTimeRemaining(bookState.index)
     }
-    val displayPos = scrubMs?.toLong() ?: positionMs
+    val timeline = remember(bookState.chapters) { BookTimeline(bookState.chapters) }
+    var whole by rememberSaveable { mutableStateOf(false) }
+    val showBook = whole && timeline.available && bookState.activeChapter?.hidden == false
+    val duration = if (showBook) timeline.total else durationMs
+    val actual = if (showBook) timeline.elapsed(bookState.index, positionMs) else positionMs
+    val displayPos = scrubMs?.toLong() ?: actual
     Column(Modifier.fillMaxWidth()) {
-        val maxRange = durationMs.coerceAtLeast(0L).toFloat()
+        val maxRange = duration.coerceAtLeast(0L).toFloat()
         PlaybackSlider(
-            value = (scrubMs ?: positionMs.toFloat()).coerceIn(0f, maxRange),
+            value = (scrubMs ?: actual.toFloat()).coerceIn(0f, maxRange),
             onValueChange = { scrubMs = it },
             onValueChangeFinished = {
                 scrubMs?.let {
                     feedback(TactileKind.Tap)
-                    vm.bookPlayback.seekTo(it.toLong())
+                    if (showBook) {
+                        val (index, position) = timeline.locate(it.toLong())
+                        if (index != bookState.index) vm.bookPlayback.selectChapter(index, bookState.playing, position)
+                        else vm.bookPlayback.seekTo(position)
+                    } else vm.bookPlayback.seekTo(it.toLong())
                 }
                 scrubMs = null
             },
@@ -497,13 +512,20 @@ private fun BookSeekSection(vm: MusicViewModel, bookState: BookPlaybackState) {
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (timeline.available && bookState.activeChapter?.hidden == false) {
+                TextButton({ whole = !whole; scrubMs = null }, Modifier.padding(start = 6.dp).testTag("book-seek-mode"),
+                    contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    Text(stringResource(if (showBook) R.string.book_whole else R.string.book_current))
+                    Icon(Icons.Default.SwapHoriz, null, Modifier.size(18.dp))
+                }
+            }
             if (bookState.activeChapter != null && remaining.followingMs != null) {
                 Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                    BookAudioRemaining(remaining.at(displayPos))
+                    BookAudioRemaining(if (showBook) (duration-displayPos).coerceAtLeast(0) else remaining.at(displayPos))
                 }
             }
             Text(
-                formatTime(durationMs),
+                formatTime(duration),
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -646,25 +668,32 @@ internal fun BookAudioRemaining(remainingMs: Long) {
 
 @Composable
 private fun BookPlayerChapters(vm: MusicViewModel, bookState: BookPlaybackState, modifier: Modifier, onSelected: () -> Unit) {
-    val visits = rememberChapterVisits(vm, bookState.book?.id ?: return, audio = true)
-    val position = vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stringResource(R.string.books_chapters),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            stringResource(R.string.books_chapter_count, bookState.chapters.size),
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    val book = bookState.book ?: return
+    var tab by rememberSaveable(book.id) { mutableIntStateOf(0) }
+    val labels = listOf(R.string.books_chapters, R.string.pod_player_tab_transcript, R.string.book_recall)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        labels.forEachIndexed { i, label ->
+            TextButton({ tab = i }, Modifier.testTag("book-tab-$i").semantics { selected = tab == i }) {
+                Text(stringResource(label), color = if (tab == i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal)
+            }
+        }
+        if (tab == 0) Text(stringResource(R.string.books_chapter_count, bookState.chapters.size),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    HorizontalDivider()
+    if (tab != 0) {
+        key(book.id, bookState.index, tab) {
+            Column(modifier) {
+                if (bookState.activeChapter?.hidden == true) Text(stringResource(R.string.book_hidden))
+                else if (tab == 1) ChapterTranscript(vm, book.id, bookState)
+                else ListeningRecap(vm, book.id, bookState) { tab = 1 }
+            }
+        }
+        return
+    }
+    val visits = rememberChapterVisits(vm, book.id, audio = true)
+    val position = vm.bookPlayback.positionMs.collectAsStateWithLifecycle()
     BookPlayerChapterList(
         chapters = bookState.chapters,
         activeIndex = bookState.index,

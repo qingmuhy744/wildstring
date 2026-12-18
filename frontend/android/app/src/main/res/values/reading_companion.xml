@@ -1,0 +1,31 @@
+<resources>
+    <string name="book_recall">Recap</string>
+    <string name="book_recall_local">Local excerpts</string>
+    <string name="book_recall_here">Recap up to here</string>
+    <string name="book_scope">Through %1$s · Spoiler guard</string>
+    <string name="book_full">Discuss the whole book</string>
+    <string name="book_spoiler_warning">Allow discussion of later events and the ending?</string>
+    <string name="book_model_notice">Sending shares excerpts and earlier context with the selected model.</string>
+    <string name="book_models_retry">Reload models</string>
+    <string name="book_recall_error">Could not generate a recap. Retry or select local excerpts.</string>
+    <string name="book_recall_long">Shorten the selection and question to 8,000 characters in total.</string>
+    <string name="book_events">Earlier events</string>
+    <string name="book_relations">Relationships</string>
+    <string name="book_identity">Identity</string>
+    <string name="book_who">Who is this?</string>
+    <string name="book_lookup">Name or keyword</string>
+    <string name="book_sources">Show passages</string>
+    <string name="book_whole">Book</string>
+    <string name="book_current">Chapter</string>
+    <string name="book_until">Through chapter %1$d · %2$s</string>
+    <string name="book_source_at">[%1$d] Chapter %2$d · %3$s</string>
+    <string name="book_recap_empty">No complete lines yet. Keep listening or check the transcript.</string>
+    <string name="book_reset_recap">Refresh recap</string>
+    <string name="book_hidden">This chapter is hidden. Choose another chapter.</string>
+    <string name="book_transcribing">Transcribing this chapter…</string>
+    <string name="book_remote">Cloud libraries do not support transcription yet.</string>
+    <string name="book_read_only">No transcript. Ask a library editor to generate one.</string>
+    <string name="book_no_worker">Authorize a transcription worker for this library in Management.</string>
+    <string name="book_generate_failed">Transcription failed. Generate it again.</string>
+    <string name="book_empty">No transcript yet. Generate one for this chapter.</string>
+</resources>

@@ -5,6 +5,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.em
 import com.wildstring.app.data.BookBlock
+import com.wildstring.app.data.BookManifest
+import com.wildstring.app.ui.ReadingQuestion
 import com.wildstring.app.data.BookRun
 import com.wildstring.app.ui.BookSelection
 import com.wildstring.app.ui.PagePiece
@@ -39,6 +41,13 @@ class BookReaderTextTest {
         val repeated = first.subSequence(4, 6)
         assertEquals(BookSelection(4, 13, 4, 15, "河灯"), bookSelection(listOf(repeated)))
         assertEquals(BookSelection(4, 13, 5, 3, "河灯\n河灯📚"), bookSelection(listOf(repeated, second.subSequence(0, 4))))
+        val selection = bookSelection(listOf(repeated, second.subSequence(0, 4)))
+        val question = ReadingQuestion("book", BookManifest(emptyList(), "sha", "rev"), 2, 4, 8, selection)
+        val scope = question.payload(false, "", false)
+        assertEquals(5, scope.getAsJsonObject("end").get("block_index").asInt)
+        assertEquals(3, scope.getAsJsonObject("end").get("char_offset").asInt)
+        assertEquals(false, question.allows(2, 4, 7))
+        assertEquals(false, question.allows(1, 9, 9))
         assertNull(bookSelection(emptyList()))
     }
 

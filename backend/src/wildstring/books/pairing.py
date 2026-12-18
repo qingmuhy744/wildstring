@@ -131,7 +131,13 @@ def move_carrier(db, root, source, target, carrier, published, retired, *, remot
         tables = ("book_ebooks", "book_ebook_chapters", "book_annotations")
         _merge_progress(db, "book_reading_progress", source, target)
     else:
-        tables = ("book_audiobooks", "book_audiobook_files", "book_audiobook_chapters")
+        # Jobs reference the composite chapter key and travel with the audio, including reviews.
+        tables = (
+            "book_audiobooks",
+            "book_audiobook_files",
+            "book_audiobook_chapters",
+            "compute_jobs",
+        )
         _merge_progress(db, "book_listening_progress", source, target)
     for table in tables:
         db.execute(f"UPDATE {table} SET book_id=? WHERE book_id=?", (target, source))  # nosec B608

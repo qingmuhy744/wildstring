@@ -2674,7 +2674,7 @@ internal fun BookChoicePill(
 private data class ReaderAnchor(val spine: Int, val block: Int, val offset: Int, val title: String)
 private data class ReaderJump(val previous: ReaderAnchor, val destination: String, val aligned: Boolean)
 
-private enum class PanelMode { CONTENTS, NOTES, MARKS, ANNOTATIONS, SEARCH }
+private enum class PanelMode { CONTENTS, NOTES, MARKS, ANNOTATIONS, SEARCH, RECAP }
 
 @Composable
 private fun BookReading(
@@ -2744,6 +2744,7 @@ private fun BookReading(
     val selectionState = rememberSelectionState()
     val hasSelection by remember { derivedStateOf { selectionState.selectedTexts.isNotEmpty() } }
     var annotation by remember(book.id, spine) { mutableStateOf<BookSelection?>(null) }
+    var readingQuestion by remember(book.id, owner, manifest?.cacheKey) { mutableStateOf<ReadingQuestion?>(null) }
     var selectionMenu by remember(book.id) { mutableStateOf<TextContextMenuDataProvider?>(null) }
     var readerCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val selectionMenuProvider = remember(book.id) {
@@ -2783,6 +2784,15 @@ private fun BookReading(
 
     fun clearSelection() {
         selectionState.clear()
+    }
+
+    fun askReader(range: BookSelection?) {
+        val edition = manifest ?: return
+        readingQuestion = ReadingQuestion(book.id, edition, spine, anchor, charOffset, range)
+        clearSelection()
+        showTools = false
+        panelMode = PanelMode.RECAP
+        showPanel = true
     }
 
     fun chapterTitle(index: Int) = manifest?.chapters?.getOrNull(index)?.title ?: book.title
@@ -3472,6 +3482,9 @@ private fun BookReading(
                                 panelMode = PanelMode.SEARCH
                                 showPanel = true
                             }) { Text(stringResource(R.string.books_search)) }
+                            TextButton({ askReader(null) }, enabled = blocks != null) {
+                                Text(stringResource(R.string.book_recall))
+                            }
                             if (book.hasAudiobook) {
                                 TextButton(onClick = {
                                     showTools = false
@@ -3604,6 +3617,7 @@ private fun BookReading(
                 }
 
                 val panelTitle = when (panelMode) {
+                    PanelMode.RECAP -> stringResource(R.string.book_recall)
                     PanelMode.CONTENTS -> stringResource(R.string.books_contents)
                     PanelMode.NOTES -> stringResource(R.string.books_notes)
                     PanelMode.MARKS -> stringResource(R.string.books_marks)
@@ -3628,6 +3642,15 @@ private fun BookReading(
                             }
                         }
                         when (panelMode) {
+                            PanelMode.RECAP -> readingQuestion?.let { question ->
+                                if (question.allows(spine, anchor, charOffset)) {
+                                    key(question) {
+                                        ReadingCompanion(vm, question, ::jumpFromPanel)
+                                    }
+                                } else {
+                                    TextButton({ askReader(null) }) { Text(stringResource(R.string.book_recall_here)) }
+                                }
+                            }
                             PanelMode.CONTENTS -> {
                                 val visits = rememberChapterVisits(vm, book.id, audio = false)
                                 LazyColumn {
@@ -3834,6 +3857,9 @@ private fun BookReading(
                                     clearSelection()
                                 }) { Icon(Icons.Default.ContentCopy, stringResource(R.string.books_copy_selection)) }
                                 AnnotationColors(chosen = null) { saveAnnotation(selectedRange, it) }
+                                IconButton({ askReader(selectedRange) }, Modifier.testTag("book-ask-selection")) {
+                                    Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
+                                }
                                 IconButton(onClick = {
                                     annotation = selectedRange
                                     clearSelection()

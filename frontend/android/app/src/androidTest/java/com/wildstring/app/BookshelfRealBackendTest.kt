@@ -246,6 +246,15 @@ class BookshelfRealBackendTest {
         val lineY = line.positionOnScreen.y + line.boundsInRoot.height / 2
         assertTrue("Toolbar stays near the first line ($menuY vs $lineY)",
             kotlin.math.abs(menuY - lineY) < 2 * menu.boundsInRoot.height)
+        compose.onNodeWithTag("book-ask-selection").performClick()
+        compose.onNodeWithTag("reading-send").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("reading-answer").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("reading-answer").performScrollTo().assertTextContains("Chapter", substring = true)
+        compose.onNodeWithTag("reading-answer").assert(!hasText("Window", substring = true))
+        capture("reader-recap.png")
+        compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+        first.performTouchInput { longClick(Offset(20f, centerY)) }
+        compose.waitUntil(5_000) { toolbar.isDisplayed() }
         compose.onNodeWithContentDescription(uiString(R.string.books_sage)).performClick()
         toolbar.assertDoesNotExist()
         compose.waitUntil(10_000) {
@@ -565,6 +574,33 @@ class BookshelfRealBackendTest {
             progress.seekPlaybackTo(4500L)
             compose.waitUntil(10_000) { compose.runOnIdle { activeController.currentPosition == 4500L } }
             progress.assertPlaybackProgress(4500L, compose.runOnIdle { activeController.duration })
+            val mode = compose.onNodeWithTag("book-seek-mode")
+            mode.performScrollTo().performClick()
+            val firstDuration = vm.bookPlayback.state.value.chapters.first().resolvedDurationMs
+            progress.seekPlaybackTo(firstDuration + 2_000)
+            compose.waitUntil(10_000) { compose.runOnIdle { activeController.currentMediaItemIndex == 2 } }
+            progress.seekPlaybackTo(4_500)
+            compose.waitUntil(10_000) { compose.runOnIdle { activeController.currentMediaItemIndex == 0 && activeController.currentPosition == 4500L } }
+            mode.performClick()
+            val phone = compose.onAllNodesWithTag("book-player-chapters-open").fetchSemanticsNodes().isNotEmpty()
+            if (phone) compose.onNodeWithTag("book-player-chapters-open").performScrollTo().performClick()
+            compose.onNodeWithTag("book-tab-2").performClick()
+            compose.onNodeWithTag("book-recap-load").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("recap-line-0").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("recap-line-1").assertDoesNotExist()
+            capture("listening-recap.png")
+            compose.runOnIdle { vm.settings.appearance("dark") }
+            capture("listening-recap-dark.png")
+            compose.onNodeWithTag("recap-line-0").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("transcript-line-1").fetchSemanticsNodes().isNotEmpty() }
+            capture("listening-transcript-dark.png")
+            compose.runOnIdle { vm.settings.appearance("light") }
+            capture("listening-transcript.png")
+            if (phone) androidx.test.espresso.Espresso.pressBack()
+            else compose.onNodeWithTag("book-tab-0").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("recap-line-0").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("book-playback-return").performScrollTo().performClick()
+            compose.waitUntil(10_000) { compose.runOnIdle { activeController.currentPosition == 4500L && !activeController.isPlaying } }
             compose.runOnIdle { activeController.play() }
             compose.waitUntil(10_000) { compose.runOnIdle { activeController.isPlaying } }
             compose.onNodeWithContentDescription(uiString(R.string.books_next_chapter)).performClick()

@@ -578,7 +578,7 @@ def _revert_one_in_tx(
     music_refresh_ids: list[str] = []
 
     if kind == agent_book_transcript.KIND:
-        _, row, result = agent_book_transcript.read_for_edit(
+        book, row, result = agent_book_transcript.read_for_edit(
             connection, actor, snapshot, check_version=False
         )
         key = snapshot["job_id"]
@@ -596,7 +596,7 @@ def _revert_one_in_tx(
             (json.dumps(result, ensure_ascii=False), key),
         )
         alias[(kind, key)] = (snapshot["before_version"], physical + 1)
-        audited_ids.append(snapshot["book_id"])
+        audited_ids.append(book["id"])
     elif kind == agent_podcast_review.KIND:
         episode_id = snapshot["episode_id"]
         current = connection.execute(

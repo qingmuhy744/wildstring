@@ -1,13 +1,13 @@
 # 产品范围
 
-更新日期：2026-12-18。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
+更新日期：2026-12-19。本文只保留定位、能力边界与后置清单；各版本发布与验证记录见 `docs/releases/`。
 
 ## 当前状态
 
-- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.1-alpha.9 使用服务端 SQLite schema 85、Android Room v3（[发布说明](../releases/v0.9.1-alpha.9.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。电子书支持跨段选取、批注和本机排版偏好。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
+- 当前稳定发布基线 0.8.29 使用数据库 schema 56（[发布说明](../releases/v0.8.29.md)）。当前预发布 v0.9.1-rc.1 使用服务端 SQLite schema 85、Android Room v3（[发布说明](../releases/v0.9.1-rc.1.md)）。Web 与 Android 支持[播客与有声书接续](../architecture/client-continuity.md)以及[服务端和本机逐字稿跟读](../../contracts/podcast-progress.md)。两端同步电子书和有声书逐章进度。电子书支持跨段选取、批注和本机排版偏好。Web 支持桌面应用安装和离线启动。Web 与 Android 切换歌曲、播客和听书时，系统媒体控件随播放内容更新。
 - 各版本交付内容见 [CHANGELOG](../../CHANGELOG.md) 与 `docs/releases/`；实现状态以对应契约和发布说明为准；文档中的计划不代表已实现。
 
-- Schema 85 为本地有声书扩展章节转写及独立书库授权。Web 支持[原文匹配与逐字稿跟读](../../contracts/bookshelf.md#有声书跟读)、播客查找、按说话人筛选和专注阅读。Web、Android 复用账号事件核对接续。使用 [Worker v0.1.1](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.1) 的节点可分别接受播客、有声书、补声纹与歌词任务。
+- Schema 85 为本地有声书扩展章节转写及独立书库授权。Web 支持[原文匹配与逐字稿跟读](../../contracts/bookshelf.md#有声书跟读)、播客查找、按说话人筛选和专注阅读。Web、Android 复用账号事件核对接续。使用 [Worker v0.1.2](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.2) 的节点可分别接受播客、有声书、补声纹与歌词任务，批量播客和授权有声书共用一个预取槽。
 - Schema 84 记录可撤销的同节目自动归名。管理者可在 Web [节目人物](../../contracts/podcast-people.md)中核对候选和发现常驻声音。Web 节目页支持跨页多选和批量生成逐字稿。可在站内核对说话人、校准歌词并确认逐行修订。实例所有者可查看转写节点的负载与生效策略。SQLite schema 82 引入共享队列，83 保存最新节点采样。配套 [Worker v0.1.0](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.0) 使用[节点协议 V1](../../contracts/compute.md)。
 - Web 播客按范围分页，支持预生成逐字稿、平滑跟读和拖动预览。schema 81 记录逐字稿版本与审校状态，外部 MCP 的逐字稿草案可按账号授权自动应用并撤回，详见[草案契约](../../contracts/agent-platform.md)。Web 与 Android 可选用 [Apple Music 地区榜单和 ListenBrainz 相似艺人](../../contracts/recommendations.md)。
 - schema 54 增加账号级播客续听模式端点；四端接入先读后播、会话 `intent`、冲突后停传与显式接管，续听模式按账号同步且不迁移旧本机设置。实现与实际验收范围见 [0.8.18 发布说明](../releases/v0.8.18.md)；0.8.20 统一四端恢复、重播请求顺序与界面状态反馈，修复 Android 点播性能及 Web 待播同步问题，schema 保持 54。
@@ -65,7 +65,7 @@
 
 ## 后置能力
 
-[阅读助手防剧透与人物回顾](../plans/reader-spoiler-guard.md)已支持按阅读位置检索前文和查看带出处的人物卡。Web 有声书可按章内播放位置回顾逐字稿，MCP 可经单独授权[匹配合集并参考原文校对](../../contracts/agent-platform.md#有声书逐字稿校对)。隐性剧透、跨作品准确性和二次复核保留为后续评估项。
+[阅读助手防剧透与人物回顾](../plans/reader-spoiler-guard.md)已支持按阅读位置检索前文和查看带出处的人物卡。Web 和 Android 可按章内播放位置回顾有声书逐字稿，MCP 可经单独授权[匹配合集并参考原文校对](../../contracts/agent-platform.md#有声书逐字稿校对)。隐性剧透、跨作品准确性和二次复核保留为后续评估项。
 
 Linux / Windows 原生桌面客户端（Tauri + Rust）、无人值守批量写回原文件标签、音频内容向量、模型训练、网盘挂载、复杂多镜像 CUE/DSD、独占硬件输出、车载、OpenSubsonic、多用户协作歌单与将 Web 或 Android 客户端用作远程受控播放端仍属后置能力。Web 与 Android 客户端、多库与个人播客关注、MCP 受控工具与整理草案已按批次交付（见 `docs/releases/`）；原生 macOS 与 iOS 客户端曾按批次交付，现因维护精力与 Apple Developer Program（ADP）注册门槛暂时归档（见 [`archive/apple-clients`](https://github.com/qingmuhy744/wildstring/tree/archive/apple-clients)）。外部信息自动匹配与可恢复批量目录整理另行验证，文件标签写回仍须作为显式操作且只针对托管副本。
 
