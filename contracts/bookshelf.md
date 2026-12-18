@@ -18,6 +18,8 @@ Web 书库配置编辑固定开窗版本。遇版本冲突或响应丢失时重�
 
 列表和 `GET /api/v1/books/{book_id}` 均返回独立的 `metadata_version`、书目标题、副标题、`authors`、`narrators`、`series_name`、`series_index`、`description`、封面及载体状态。只读 `ebook_summary` 提供 `format`、`chapter_count`、`spine_count`、`total_chars`，`audiobook_summary` 提供 `total_duration_ms`、`chapter_count`、`codec_summary`。无对应载体或简介时相应值为 `null`。详情另含出版社、年份、语言、ISBN、标签、`overrides` 和 `locked_fields`。书库筛选或单本请求中，无权访问与不存在均返回 404。响应不暴露服务器物理路径，音乐库选择标头不影响书库访问。
 
+Web 书目详情的「编辑书籍」入口面向有书籍编辑权限的账号。「问 AI 助手」进入书籍对话。带电子书的书目在助手内读取当前账号的批注，有批注时显示「选择批注」。默认均不选，首问只附带主动勾选的笔记文字，未写笔记的划线则使用所选摘录。用于请求批注的书籍 ID、未选批注与整章正文不随提问发送。
+
 `PATCH /api/v1/books/{book_id}/metadata` 支持编辑书名、作者、演播、系列、卷号、简介、副标题、出版社、年份、语言、ISBN-10、ISBN-13 和标签。Web 与 Android 默认将后七项收进「更多信息」。用户保存的字段进入覆盖和锁定记录，支持通过托管目录便携侧车导出。显式清空的可空锁定项在侧车中保存为 `null`。
 
 书目版本从 1 开始，记录元数据、人工覆盖和锁定字段的写入，以及扫描、修复、配对或便携侧车引起的相应变化。个人进度、书签和批注使用各自的状态，书目元数据版本不变。PATCH 可附 `metadata_version`，在同一写事务内校验，失配返回 409 `book_metadata_version_conflict`。省略版本的旧调用方继续使用现有写入规则。Web 手工编辑和在线候选应用携带开窗版本，失败后通过详情只读核对。独立字段最多自动合并一次，系列名与卷号成组确认。同字段冲突逐组选择后保存，无冲突的草稿字段继续保留。候选应用保留未提交的其他字段。候选与手工草稿重叠时先确认。空 PATCH 仍校验指定的版本，版本和侧车保持原值。

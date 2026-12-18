@@ -587,7 +587,7 @@ test('书目个人进度不冲突，系列联动冲突可选择服务器并保�
       .locator('.bookshelf-grid')
       .getByRole('button', { name: /冲突测试短篇/ })
       .click();
-    await page.getByRole('button', { name: '整理与编辑' }).click();
+    await page.getByRole('button', { name: '编辑书籍' }).click();
     const form = page
       .locator('form.book-edit-row')
       .filter({ has: page.locator('input[name=title]') });
@@ -1175,7 +1175,7 @@ function bookRow(page: Page, title: string) {
 
 async function openReviewBookEditor(page: Page, title: string) {
   await bookRow(page, title).click();
-  await page.getByRole('button', { name: '整理与编辑' }).click();
+  await page.getByRole('button', { name: '编辑书籍' }).click();
   const form = page
     .locator('form.book-edit-row')
     .filter({ has: page.locator('input[name=title]') });
@@ -1223,7 +1223,7 @@ test('应用在线候选保留未提交的手工简介和关闭确认', async ({
     await expect(form.locator('input[name=title]')).toHaveValue('在线候选书名');
     await expect(description).toHaveValue('我的未提交简介');
     const confirmation = page.waitForEvent('dialog');
-    const closing = page.getByRole('button', { name: '整理与编辑' }).click();
+    const closing = page.getByRole('button', { name: '编辑书籍' }).click();
     const prompt = await confirmation;
     expect(prompt.message()).toBe('放弃未保存的更改？');
     await prompt.dismiss();
@@ -1378,7 +1378,7 @@ for (const holdConflict of [false, true]) {
       await done.promise;
       bHold.resolve();
       await loaded;
-      await page.getByRole('button', { name: '整理与编辑' }).click();
+      await page.getByRole('button', { name: '编辑书籍' }).click();
       await expect(form.locator('input[name=title]')).toHaveValue('迟到请求书目B');
       await expect(form.locator('.edit-recovery')).toHaveCount(0);
       await expect(form.getByRole('button', { name: '保存', exact: true })).toBeEnabled();

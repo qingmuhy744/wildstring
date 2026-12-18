@@ -85,7 +85,7 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
     await openBook(title);
     const trigger = page.getByRole('button', { name: 'AI 整理', exact: true });
     await expect(trigger).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '整理与编辑' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '编辑书籍' })).toBeEnabled();
     await expect(page.getByRole('button', { name: '收听', exact: true })).toBeEnabled();
     await page.route('**/api/v1/agent/connections?*', (route) =>
       route.fulfill({ status: 503, json: { detail: 'ai_connection_not_found' } }),

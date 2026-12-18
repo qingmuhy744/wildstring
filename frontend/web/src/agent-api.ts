@@ -10,7 +10,8 @@ export interface AssistantContext {
   title: string;
   by?: string;
   id?: string;
-  notes?: string[];
+  ebookId?: string;
+  notes?: { id: string; text: string }[];
 }
 export interface AgentPage<T> {
   items: T[];

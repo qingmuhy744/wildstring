@@ -266,7 +266,7 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
   await expect(grid.getByRole('group', { name: '冬日来信' })).toHaveCount(0);
   await captureExperience(page, 'book-cards');
   await grid.locator('[data-book-id="' + id + '"]').click();
-  await page.getByRole('button', { name: '整理与编辑' }).click();
+  await page.getByRole('button', { name: '编辑书籍' }).click();
   const select = page.getByRole('combobox', { name: '合并版本' });
   await expect(select.getByRole('option')).toHaveText([
     /选择/,
@@ -1645,7 +1645,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     ).items.find((item: { id: string; has_audiobook: boolean }) => item.has_audiobook);
     await page.getByLabel('书库', { exact: true }).selectOption(lib.id);
     await page.getByRole('button', { name: audioBook.title, exact: false }).click();
-    const editToggle = page.getByRole('button', { name: '整理与编辑', exact: true });
+    const editToggle = page.getByRole('button', { name: '编辑书籍', exact: true });
     await expect(editToggle).toHaveAttribute('aria-expanded', 'false');
     await editToggle.click();
     await expect(editToggle).toHaveAttribute('aria-expanded', 'true');
@@ -2068,7 +2068,7 @@ test('详情编辑保留署名和系列，目录只显示语义标题', async ({
     await page.screenshot({ scale: 'css', path: info.outputPath(`alpha3-contents-${theme}.png`) });
     await page.getByRole('heading', { name: titles[0], exact: true }).scrollIntoViewIfNeeded();
   }
-  await page.getByRole('button', { name: '整理与编辑' }).click();
+  await page.getByRole('button', { name: '编辑书籍' }).click();
   await expect(page.getByRole('textbox', { name: '出版社' })).not.toBeVisible();
   await page.getByText('更多信息', { exact: true }).click();
   await expect(page.getByRole('textbox', { name: '出版社' })).toHaveValue('青山出版社');
@@ -2116,7 +2116,7 @@ test('书目快捷操作与书库删除走独立确认和个人进度', async ({
   await expect(card.getByRole('button').first()).toContainText('未开始');
 
   await card.locator('[data-book-id]').click();
-  await page.getByRole('button', { name: '整理与编辑' }).click();
+  await page.getByRole('button', { name: '编辑书籍' }).click();
   const manage = page.locator('.book-edit-panel');
   const menu = manage.getByRole('button', { name: '书目操作' });
   await menu.click();
@@ -2769,7 +2769,7 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
     const read = detail.getByRole('button', { name: '阅读', exact: true });
     await expect(read).toBeVisible();
     await expect(detail.locator('.book-intake-detail')).toHaveCount(0);
-    await detail.getByRole('button', { name: '整理与编辑' }).click();
+    await detail.getByRole('button', { name: '编辑书籍' }).click();
     const actions = detail.locator('.book-edit-carrier-actions');
     const remove = actions.getByRole('button', { name: '移除电子书' });
     await expect(actions.getByRole('button', { name: '移除有声书' })).toBeVisible();
@@ -2869,7 +2869,7 @@ test('从双载体书移除误导入的电子书，保留收听并立即回流�
     await expect(
       player.getByRole('button', { name: '展开有声书播放器', exact: true }),
     ).toBeVisible();
-    await detail.getByRole('button', { name: '整理与编辑' }).click();
+    await detail.getByRole('button', { name: '编辑书籍' }).click();
     page.once('dialog', (dialog) => dialog.accept());
     await actions.getByRole('button', { name: '移除有声书' }).click();
     await expect(page.getByRole('status').filter({ hasText: '已移除有声书。' })).toBeVisible();

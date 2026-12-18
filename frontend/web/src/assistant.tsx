@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
 import { api } from './api';
@@ -22,6 +22,80 @@ import {
   WorkspaceNotice,
 } from './workspace-ui';
 
+function BookNotes({
+  bookId,
+  selected = [],
+  disabled,
+  onChange,
+}: {
+  bookId: string;
+  selected: AssistantContext['notes'];
+  disabled: boolean;
+  onChange: (value: NonNullable<AssistantContext['notes']>) => void;
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const { value, error, loading, reload } = useWorkspaceResource<{
+    items: { id: string; note?: string; selected_text: string }[];
+  }>('/books/' + encodeURIComponent(bookId) + '/annotations');
+  if (error)
+    return (
+      <button
+        type="button"
+        className="prompt-pill"
+        disabled={disabled}
+        onClick={() => void reload()}
+      >
+        {t('companion.retryNotes')}
+      </button>
+    );
+  if (!value?.items.length)
+    return loading ? (
+      <span role="status" className="sr-only">
+        {t('common.loading')}
+      </span>
+    ) : null;
+  return (
+    <>
+      <button
+        className="prompt-pill"
+        type="button"
+        disabled={disabled}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        {t('companion.choose')}
+      </button>
+      {open && (
+        <div className="book-note-picker" role="group" id={id} aria-label={t('companion.choose')}>
+          {value.items.map((item) => {
+            const text = item.note || item.selected_text;
+            return (
+              <label key={item.id}>
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={selected.some((note) => note.id === item.id)}
+                  onChange={(e) =>
+                    onChange(
+                      e.target.checked
+                        ? [...selected, { id: item.id, text }]
+                        : selected.filter((note) => note.id !== item.id),
+                    )
+                  }
+                />
+                <span>{text}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Assistant({
   initialContext,
   onOpenDrafts,
@@ -42,8 +116,10 @@ export function Assistant({
     : '';
   const prompts = context?.notes?.length ? 'notes' : context?.kind;
   const prefix = context
-    ? [context.id ? topic + ' · ' + context.id : topic, ...(context.notes ?? [])].join('\n') +
-      '\n\n'
+    ? [
+        context.id ? topic + ' · ' + context.id : topic,
+        ...(context.notes?.map((note) => note.text) ?? []),
+      ].join('\n') + '\n\n'
     : '';
   const sendMode = useAssistantSendMode();
   const sessions = useWorkspaceResource<AgentPage<Conversation>>('/agent/conversations?limit=100'),
@@ -701,6 +777,15 @@ export function Assistant({
                     ' · ' + t('companion.notes', { n: context.notes.length })}{' '}
                   ×
                 </button>
+                {context.ebookId && (
+                  <BookNotes
+                    key={context.ebookId}
+                    bookId={context.ebookId}
+                    selected={context.notes}
+                    disabled={busy || running}
+                    onChange={(notes) => setContext({ ...context, notes })}
+                  />
+                )}
                 {[1, 2].map((i) => (
                   <button
                     key={i}
