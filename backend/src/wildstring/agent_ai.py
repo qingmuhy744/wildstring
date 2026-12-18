@@ -20,6 +20,7 @@ from wildstring.agent_common import encoded, future, tool_definitions
 from wildstring.agent_models import MessageCreate
 from wildstring.agent_research import SEARCH_TOOLS, public_url
 from wildstring.agent_stream import RunTimeline, event_frame, event_response
+from wildstring.books import recap
 from wildstring.library.repository import now
 from wildstring.model_protocol import continuation
 from wildstring.model_protocol import parse as parse_model
@@ -1200,7 +1201,16 @@ class Assistant:
                 "SELECT s.message_id,s.sources FROM agent_message_sources s JOIN agent_messages m ON m.id=s.message_id WHERE m.conversation_id=?",
                 (identity,),
             ).fetchall()
-        source_map = {item["message_id"]: json.loads(item["sources"]) for item in source_rows}
+        attachments = {}
+        for item in source_rows:
+            sources = json.loads(item["sources"])
+            kind = sources[0].get("kind") if sources else None
+            if kind == "reader":
+                attachments[item["message_id"]] = {"reader": sources[0]["scope"]}
+            elif kind == "book_passage":
+                attachments[item["message_id"]] = {"passages": sources}
+            else:
+                attachments[item["message_id"]] = {"sources": sources}
         with self.chat_progress_lock:
             progress = dict(self.chat_progress)
         running = {run["id"] for run in runs if run["status"] == "running"}
@@ -1217,7 +1227,8 @@ class Assistant:
             "messages": [
                 dict(message)
                 | {
-                    "sources": source_map.get(message["id"], []),
+                    "sources": [],
+                    **attachments.get(message["id"], {}),
                     "partial": message["role"] == "assistant" and message["run_id"] in streaming,
                 }
                 for message in messages
@@ -1299,12 +1310,29 @@ class Assistant:
                 update={"max_calls": self.assistant_preferences(actor)["chat_max_calls"]}
             )
         conversation = self.conversation(actor, identity)
+        scope = recap.resolve(body.reader, conversation, retry_id)
+        prepared = None
+        if scope:
+            question = (
+                body.content
+                if not retry_id
+                else next(
+                    m["content"]
+                    for m in conversation["messages"]
+                    if m["run_id"] == retry_id and m["role"] == "user"
+                )
+            )
+            prepared = (
+                *recap.prepare(self, actor, scope, question),
+                recap.history_for(conversation, scope, retry_id),
+            )
+            body = body.model_copy(update={"reader": scope})
         connection_id = (
             body.connection_id
             if "connection_id" in body.model_fields_set
             else conversation["connection_id"]
         )
-        if connection_id == "local":
+        if connection_id == "local" or (scope and scope.mode == "source"):
             connection_id = None
         configuration = self.connection_for(actor, connection_id) if connection_id else None
         from wildstring.diagnostics import trace_id as current_trace
@@ -1340,9 +1368,7 @@ class Assistant:
                     ).fetchone()
                     if previous["status"] not in {"failed", "interrupted"} or original is None:
                         raise HTTPException(409, "ai_run_not_retryable")
-                    body = MessageCreate.model_construct(
-                        **body.model_dump(), content=original["content"]
-                    )
+                    body = MessageCreate.model_construct(**dict(body), content=original["content"])
                     previous_drafts = json.loads(previous["draft_ids"])
                     replaced = connection.execute(
                         "DELETE FROM agent_messages WHERE conversation_id=? AND run_id=? AND role='assistant' RETURNING rowid AS position,id",
@@ -1363,10 +1389,20 @@ class Assistant:
                         for message in conversation["messages"]
                         if message["run_id"] != retry_id and not message["partial"]
                     ]
+                    user_message_id = original["id"]
                 else:
+                    user_message_id = uuid4().hex
                     connection.execute(
                         "INSERT INTO agent_messages VALUES (?,?,?,?,?,?)",
-                        (uuid4().hex, identity, "user", body.content, now(), run_id),
+                        (user_message_id, identity, "user", body.content, now(), run_id),
+                    )
+                if scope:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO agent_message_sources VALUES (?,?)",
+                        (
+                            user_message_id,
+                            encoded([{"kind": "reader", "scope": scope.model_dump()}]),
+                        ),
                     )
                 connection.execute(
                     "INSERT INTO agent_runs(id,conversation_id,status,connection_id,connection_version,trace_id,created_at,updated_at,lease_until) VALUES (?,?,'running',?,?,?,?,?,?)",
@@ -1423,6 +1459,7 @@ class Assistant:
                     previous_drafts,
                     events,
                     stream,
+                    prepared,
                 )
 
         if stream:
@@ -1449,6 +1486,7 @@ class Assistant:
         previous_drafts,
         events,
         streaming,
+        prepared,
     ):
         timeline = RunTimeline(events)
         initial_title = conversation["title"]
@@ -1488,7 +1526,9 @@ class Assistant:
 
         status, error = "succeeded", None
         try:
-            if configuration:
+            if prepared:
+                result = recap.answer(self, actor, body, configuration, prepared)
+            elif configuration:
                 deadline = time.monotonic() + max(180, configuration["timeout"] * 2)
                 messages, summary_calls = self.context_messages(
                     actor, conversation, configuration, body

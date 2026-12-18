@@ -186,9 +186,17 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
     expect(await positions()).toEqual(original);
     await expect(input(page)).toHaveValue('解释这段话');
     expect(sent).toHaveLength(0);
+    const request = page.waitForRequest('**/api/v1/agent/conversations/companion/messages');
     await input(page).press('Control+Enter');
     await expect.poll(() => sent.length).toBe(1);
-    expect(sent[0]).toContain('海上的月亮。');
+    const body = (await request).postDataJSON();
+    expect(body.reader).toMatchObject({
+      book_id: id,
+      mode: 'safe',
+      start: { char_offset: 0 },
+      end: { char_offset: 6 },
+    });
+    expect(sent[0]).toBe('解释这段话');
     expect(sent[0]).not.toMatch(/秘密正文/);
     await input(page).fill('再简短些');
     await input(page).press('Control+Enter');
@@ -326,5 +334,108 @@ test('草案失权与重试，纯移除不提供试听，切换会话取消在�
     await expect(card).toHaveCount(0);
   } finally {
     release();
+  }
+});
+
+test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨论需确认', async ({ page }, info) => {
+  await login(page);
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const { id: library_id } = await (
+    await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: '前文测试' + Date.now() },
+    })
+  ).json();
+  try {
+    const { id } = await (
+      await page.request.post('/api/v1/books/upload', {
+        headers,
+        multipart: {
+          library_id,
+          file: {
+            name: '风铃巷.txt',
+            mimeType: 'text/plain',
+            buffer: Buffer.from(
+              '第一章 码头\n海宁坐船到了车站。\n第二章 信件\n刚才海宁解释了不该提前出现的真相。',
+            ),
+          },
+        },
+      })
+    ).json();
+    await page.goto('/books/' + id + '/read');
+    const reader = page.locator('.book-reader');
+    const panel = reader.getByRole('complementary', { name: '问 AI 助手' });
+    await reader.getByRole('button', { name: '下一章', exact: true }).click();
+    const line = reader.getByRole('article').getByText(/刚才海宁/);
+    await expect(line).toBeVisible();
+    await line.evaluate((node) => {
+      const selection = getSelection()!;
+      const range = document.createRange();
+      range.setStart(node.firstChild!, 2);
+      range.setEnd(node.firstChild!, 4);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await reader.getByRole('button', { name: '问 AI', exact: true }).click();
+    const mode = panel.getByRole('combobox', { name: '讨论范围' });
+    await expect(mode).toHaveValue('safe');
+    await expect(panel).toContainText('截至第 2 章');
+    await expect(panel.getByText('人物关系', { exact: true })).toBeVisible();
+    const shot = async (name: string) => {
+      for (const dark of [false, true]) {
+        if (
+          (await reader.evaluate((node) => node.classList.contains('book-reader-dark'))) !== dark
+        ) {
+          await reader.getByRole('button', { name: '阅读助手' }).click();
+          await reader.getByRole('button', { name: '排版', exact: true }).click();
+          await reader.getByRole('button', { name: '深色纸张' }).click();
+          await reader
+            .getByRole('group', { name: '排版' })
+            .getByRole('button', { name: '关闭' })
+            .click();
+          await reader.getByRole('button', { name: '阅读助手' }).click();
+        }
+        expect(await panel.evaluate((n) => n.scrollWidth <= n.clientWidth + 1)).toBeTruthy();
+        await panel.screenshot({
+          path: info.outputPath(name + (dark ? '-dark' : '-light') + '.png'),
+          animations: 'disabled',
+        });
+      }
+    };
+    await shot('reader-guard');
+    await mode.selectOption('source');
+    await panel.getByText('之前做过什么？', { exact: true }).click();
+    await input(page).press('Control+Enter');
+    const reply = panel.locator('.workspace-message.assistant');
+    await expect(reply).toContainText('海宁坐船到了车站');
+    await expect(reply).not.toContainText('不该提前出现');
+    for (const width of [1360, 960]) {
+      await page.setViewportSize({ width, height: 810 });
+      await shot('reader-evidence-' + width);
+    }
+    await panel.getByRole('button', { name: /\[1\].*第 1 章/ }).click();
+    await expect(reader.getByRole('article')).toContainText('海宁坐船到了车站');
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await expect(mode).toBeVisible();
+    await expect(reply).toHaveCount(0);
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await reader.getByRole('button', { name: '返回刚才的位置' }).click();
+    await expect(line).toBeVisible();
+    await reader.getByRole('button', { name: '阅读助手' }).click();
+    await input(page).fill('完全没有出现的名字');
+    await input(page).press('Control+Enter');
+    await expect(reply.last()).toContainText('还没找到相符的原文');
+    await input(page).fill('别丢我的草稿');
+    page.once('dialog', (d) => d.dismiss());
+    await mode.selectOption('full');
+    await expect(mode).toHaveValue('source');
+    page.once('dialog', (d) => d.accept());
+    await mode.selectOption('full');
+    await expect(mode).toHaveValue('full');
+    await expect(reply).toHaveCount(0);
+    await expect(input(page)).toHaveValue('别丢我的草稿');
+  } finally {
+    await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
   }
 });

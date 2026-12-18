@@ -1004,6 +1004,40 @@ dialog.book-edit-panel {
   padding: 1rem;
   overflow-y: auto;
 }
+.assistant-composer[hidden] {
+  display: none;
+}
+.reader-scope,
+.reader-sources {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.8125rem;
+}
+.reader-scope {
+  flex: 1 0 100%;
+  justify-content: space-between;
+}
+.reader-scope select {
+  font-weight: 600;
+  max-width: 100%;
+}
+.reader-sources {
+  margin-block-start: 0.5rem;
+}
+.reader-sources button {
+  font-size: inherit;
+  color: var(--accent);
+  padding: 0.35rem 0.5rem;
+}
+.reader-disclosure {
+  line-height: 1.5;
+}
+.reader-verbatim {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .book-reader-chat .workspace-connection-strip {
   min-width: 0;
 }
