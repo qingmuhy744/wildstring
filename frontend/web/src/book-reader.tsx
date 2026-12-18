@@ -508,6 +508,7 @@ export function BookReader({
   const [editingAnnColor, setEditingAnnColor] = useState<Color>('amber');
   const [editingAnnNote, setEditingAnnNote] = useState('');
   const [query, setQuery] = useState('');
+  const [chatPinned, setChatPinned] = useState(() => readPreference('reader-chat-pinned') === '1');
   const [chat, setChat] = useState<{ open: boolean; quote?: ReaderQuote } | null>(null);
   const [panel, setPanel] = useState<ReaderPanel | null>(null);
   const readingVisits = useChapterVisits(panel === 'contents' ? book.id : undefined, 'reading');
@@ -1186,7 +1187,7 @@ export function BookReader({
 
   return (
     <section
-      data-chat={chat?.open ? '' : undefined}
+      data-chat={chat?.open && chatPinned ? 'pinned' : undefined}
       className={`book-reader ${dark ? 'book-reader-dark' : ''}`}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -1205,20 +1206,6 @@ export function BookReader({
         event.preventDefault();
       }}
     >
-      {chat && (
-        <aside hidden={!chat.open} className="book-reader-chat" aria-label={t('companion.ask')}>
-          <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
-            {renderAssistant({
-              quote: chat.quote,
-              clearQuote: () =>
-                setChat((current) =>
-                  current && current.quote === chat.quote ? { open: current.open } : current,
-                ),
-              close: closeChat,
-            })}
-          </Suspense>
-        </aside>
-      )}
       <header className="book-reader-topbar">
         <div className="book-reader-rail book-reader-topbar-inner">
           <div className="book-reader-top-start">
@@ -1244,6 +1231,7 @@ export function BookReader({
                   <motion.span
                     className="mode-slider"
                     layoutId="reader-mode"
+                    layoutDependency={mode}
                     aria-hidden="true"
                     transition={{ duration: 0.2, ease: 'easeInOut' }}
                   />
@@ -1259,6 +1247,7 @@ export function BookReader({
                   <motion.span
                     className="mode-slider"
                     layoutId="reader-mode"
+                    layoutDependency={mode}
                     aria-hidden="true"
                     transition={{ duration: 0.2, ease: 'easeInOut' }}
                   />
@@ -1384,7 +1373,11 @@ export function BookReader({
           checkpoint.retry,
           t('bookshelf.reloadReadingProgress'),
         )}
-      <div ref={stageRef} className="book-reader-stage">
+      <div
+        ref={stageRef}
+        className="book-reader-stage"
+        style={{ '--book-width': width + 'rem' } as CSSProperties}
+      >
         <AnimatePresence>
           {panel !== null && (
             <ReaderDrawer ref={drawerRef} label={t(`bookshelf.${panel}`)}>
@@ -1898,7 +1891,6 @@ export function BookReader({
         )}
         <div
           ref={scroll}
-          style={{ '--book-width': width + 'rem' } as CSSProperties}
           className={`book-reader-viewport book-reader-${mode}`}
           onScroll={() => {
             setActiveMark(null);
@@ -2002,6 +1994,25 @@ export function BookReader({
             </article>
           )}
         </div>
+        {chat && (
+          <aside hidden={!chat.open} className="book-reader-chat" aria-label={t('companion.ask')}>
+            <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
+              {renderAssistant({
+                pinned: chatPinned,
+                togglePin: () => {
+                  writePreference('reader-chat-pinned', chatPinned ? '0' : '1');
+                  setChatPinned(!chatPinned);
+                },
+                quote: chat.quote,
+                clearQuote: () =>
+                  setChat((current) =>
+                    current && current.quote === chat.quote ? { open: current.open } : current,
+                  ),
+                close: closeChat,
+              })}
+            </Suspense>
+          </aside>
+        )}
       </div>
       <footer className="book-reader-footer">
         <div className="book-reader-rail book-reader-footer-inner">

@@ -1,6 +1,12 @@
 import type { CSSProperties } from 'react';
 
 const paths = {
+  pin: (
+    <>
+      <path d="M15 3l6 6-3 1-4 5v3l-8-8h3l5-4z" />
+      <path d="m10 14-7 7" />
+    </>
+  ),
   compute: (
     <>
       <rect x="5" y="5" width="14" height="14" rx="2" />
