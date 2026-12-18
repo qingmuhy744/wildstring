@@ -118,6 +118,22 @@ def seed(settings, root):
     (folder / f"{STORY}.txt").write_text(
         "\n".join(line for i in range(len(TITLES)) for line in story(i)), encoding="utf-8"
     )
+    novella = root / "books_source" / "风铃巷值班簿"
+    novella.mkdir()
+    (novella / "风铃巷值班簿.txt").write_text(
+        """第一章 雨夜换班
+台风前一天，白鹭帮唐青把一箱旧信搬进门房。两个朋友从小一起在风铃巷长大，只有唐青还记得巷口旧钟每天慢七分钟。
+门房的值班簿摊在桌上，纸面上有几行被雨水打湿的铅笔字。白鹭把窗插好，答应天亮前送出最后一封信。
+第二章 站台来客
+门房见白鹭带着一只蓝色信封从雨里回来。他说，刚才有位旅客来找林春，猜测这也许就是白鹭的本名。
+唐青摇了摇头。她只见过那位旅客一次，没听清他要找的人住在哪一号。
+天亮时，白鹭将蓝色信封交给唐青，自己去了车站。
+第三章 失物招领
+白鹭在失物招领处递上证件。值班员当面核对，确认白鹭本名叫夏听澜。旅客要找的林春住在隔壁。
+唐青等在门外。白鹭领回那串小小的铜铃，掂了掂，说正好可以补上巷口缺的那一个。
+""",
+        encoding="utf-8",
+    )
     seed_bookshelf(settings, root, art("#846846"))
     with db.connect(write=True) as conn:
         book = conn.execute(

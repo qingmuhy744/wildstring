@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from wildstring.books.recap import Reading
 from wildstring.library.album_metadata import MAX_DESCRIPTION
 from wildstring.library.inspection import Rule
 
@@ -376,6 +377,7 @@ class ConversationRename(Input):
 
 
 class RetryRunInput(Input):
+    reader: Reading | None = None
     connection_id: str | None = Field(default=None, max_length=128)
     max_calls: int = Field(default=12, ge=1, le=24)
     locale: Literal["zh", "en"] | None = Field(default=None)

@@ -19,7 +19,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError } from './api';
-import type { ReaderChat, ReaderQuote } from './agent-api';
+import type { ReaderChat, ReaderQuote, ReaderPosition } from './agent-api';
 import { Icon } from './icons';
 import { ReadingStatus, useChapterVisits } from './book-chapter-list';
 import { readPreference, writePreference } from './user-preferences';
@@ -147,11 +147,7 @@ const CUSTOM_COLOR_KEY = 'wildstring:reader:custom-highlight';
 function isCustomColor(value: string): value is CustomColor {
   return /^#[0-9a-f]{6}$/.test(value);
 }
-interface Anchor {
-  spine_index: number;
-  block_index: number;
-  char_offset: number;
-}
+type Anchor = ReaderPosition;
 interface Reading extends Anchor {
   reading_mode: Mode;
 }
@@ -250,6 +246,37 @@ function resolveBlockFromBoundary(
   }
   const parent = container.parentElement?.closest<HTMLElement>('[data-block]') ?? null;
   return parent && viewport.contains(parent) ? parent : null;
+}
+
+// A visible page may end halfway through a paragraph. Measure at rest and on send.
+function lastVisibleText(viewport: HTMLElement, spine: number): Anchor | undefined {
+  const box = viewport.getBoundingClientRect();
+  const range = document.createRange();
+  for (const block of [...viewport.querySelectorAll<HTMLElement>('[data-block]')].reverse()) {
+    if (!block.textContent) continue;
+    const rect = block.getBoundingClientRect();
+    if (
+      rect.left >= box.right ||
+      rect.right <= box.left ||
+      rect.top >= box.bottom ||
+      rect.bottom <= box.top
+    )
+      continue;
+    let lo = 0,
+      hi = codePointLength(block.textContent);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      const start = findDomPosition(block, mid - 1)!;
+      const end = findDomPosition(block, mid)!;
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+      const char = range.getBoundingClientRect();
+      if (char.right <= box.right + 1 && char.bottom <= box.bottom + 1) lo = mid;
+      else hi = mid - 1;
+    }
+    if (lo)
+      return { spine_index: spine, block_index: Number(block.dataset.block), char_offset: lo };
+  }
 }
 
 function findDomPosition(
@@ -452,6 +479,7 @@ export function BookReader({
 }) {
   const { t } = useTranslation();
   const prefix = `/books/${book.id}`;
+  const [edition, setEdition] = useState<ReaderChat['edition']>();
   const [chapters, setChapters] = useState<EbookChapter[]>([]);
   const [lastReadable, setLastReadable] = useState<number | null>(null);
   const lastSpine = lastReadable ?? chapters.at(-1)?.spine_index;
@@ -508,6 +536,7 @@ export function BookReader({
   const [editingAnnColor, setEditingAnnColor] = useState<Color>('amber');
   const [editingAnnNote, setEditingAnnNote] = useState('');
   const [query, setQuery] = useState('');
+  const [visibleEnd, setVisibleEnd] = useState<Anchor>();
   const [chatPinned, setChatPinned] = useState(() => readPreference('reader-chat-pinned') === '1');
   const [chat, setChat] = useState<{ open: boolean; quote?: ReaderQuote } | null>(null);
   const [panel, setPanel] = useState<ReaderPanel | null>(null);
@@ -647,9 +676,12 @@ export function BookReader({
 
   useEffect(() => {
     setManifestState('loading');
+    setEdition(undefined);
     const request = new AbortController();
     void api<{
       chapters: EbookChapter[];
+      sha256: string;
+      content_revision: string;
       total_chars: number;
       last_readable_spine_index?: number | null;
     }>(prefix + '/ebook/manifest', {
@@ -658,6 +690,7 @@ export function BookReader({
       .then((value) => {
         if (request.signal.aborted) return;
         setManifestState('ready');
+        setEdition({ sha256: value.sha256, revision: value.content_revision });
         setChapters(value.chapters);
         setTotalChars(value.total_chars);
         setLastReadable(value.last_readable_spine_index ?? null);
@@ -836,6 +869,20 @@ export function BookReader({
     const selector = panel === 'search' ? 'input[type="search"]' : 'button';
     if (panel) drawerRef.current?.querySelector<HTMLElement>(selector)?.focus();
   }, [panel]);
+
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    if (!chat?.open || !viewport || loadedSpine !== spine) return;
+    const update = () => setVisibleEnd(lastVisibleText(viewport, spine));
+    update();
+    viewport.addEventListener('scrollend', update);
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    return () => {
+      viewport.removeEventListener('scrollend', update);
+      observer.disconnect();
+    };
+  }, [chat?.open, loadedSpine, spine, mode, typography]);
 
   function syncAnchor() {
     const viewport = scroll.current;
@@ -1830,7 +1877,16 @@ export function BookReader({
                     setChat({
                       open: true,
                       quote: {
-                        title: book.title,
+                        start: {
+                          spine_index: spine,
+                          block_index: selection.range.start_block_index,
+                          char_offset: selection.range.start_char_offset,
+                        },
+                        end: {
+                          spine_index: spine,
+                          block_index: selection.range.end_block_index,
+                          char_offset: selection.range.end_char_offset,
+                        },
                         chapter:
                           activeChapter?.title || t('bookshelf.chapterAt', { number: spine + 1 }),
                         text: selection.range.selected_text.trim(),
@@ -1998,6 +2054,20 @@ export function BookReader({
           <aside hidden={!chat.open} className="book-reader-chat" aria-label={t('companion.ask')}>
             <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
               {renderAssistant({
+                book_id: book.id,
+                edition,
+                spine,
+                visibleEnd: visibleEnd?.spine_index === spine ? visibleEnd : undefined,
+                currentEnd: () =>
+                  scroll.current && loadedSpine === spine
+                    ? lastVisibleText(scroll.current, spine)
+                    : undefined,
+                chapterNumber: (i) =>
+                  readable.findIndex((item) => item.spine_index === i) + 1 || i + 1,
+                jump: (point) => {
+                  closeChat();
+                  jumpWithReturn(point);
+                },
                 pinned: chatPinned,
                 togglePin: () => {
                   writePreference('reader-chat-pinned', chatPinned ? '0' : '1');

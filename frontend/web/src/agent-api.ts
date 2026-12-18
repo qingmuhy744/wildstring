@@ -1,9 +1,32 @@
+export interface ReaderPosition {
+  spine_index: number;
+  block_index: number;
+  char_offset: number;
+}
+export type ReaderMode = 'safe' | 'source' | 'full';
+export interface ReaderScope {
+  book_id: string;
+  sha256: string;
+  revision: string;
+  mode: ReaderMode;
+  end: ReaderPosition;
+  start?: ReaderPosition;
+  subject?: string;
+}
 export interface ReaderQuote {
-  title: string;
+  start: ReaderPosition;
+  end: ReaderPosition;
   chapter: string;
   text: string;
 }
 export interface ReaderChat {
+  book_id: string;
+  edition?: { sha256: string; revision: string };
+  spine: number;
+  visibleEnd?: ReaderPosition;
+  currentEnd: () => ReaderPosition | undefined;
+  chapterNumber: (spine: number) => number;
+  jump: (point: ReaderPosition) => void;
   pinned: boolean;
   togglePin: () => void;
   quote?: ReaderQuote;
@@ -187,6 +210,8 @@ export interface AgentConnection {
   read_only?: boolean;
 }
 export interface ConversationMessage {
+  reader?: ReaderScope;
+  passages?: ReaderPosition[];
   partial?: boolean;
   sources?: {
     id: string;

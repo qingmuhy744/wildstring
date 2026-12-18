@@ -25,7 +25,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 
-from wildstring.books import transcripts
+from wildstring.books import recap, transcripts
 from wildstring.books.access import VISIBLE, book_record, library_record
 from wildstring.books.batch import (
     BOOK_ACTION_SCOPES,
@@ -90,16 +90,7 @@ def router(database, settings, auth, transcoding, remote_storage=None):
     temporary = settings.data_dir / "book_upload"
 
     def load_chapter(ebook, number):
-        index = next((i for i in range(ebook["spine_count"]) if i == number), None)
-        if index is None:
-            raise HTTPException(404, "book_chapter_not_found")
-        try:
-            with open_source(
-                service.cache_root, Path(ebook["cache_key"]) / f"{index}.json"
-            ) as stream:
-                return json.load(stream)
-        except OSError as error:
-            raise HTTPException(404, "book_chapter_not_found") from error
+        return recap.chapter_data(service.cache_root, ebook, number)
 
     def store_ebook(file, library, user, book_id=None):
         filename = file.filename or ""
