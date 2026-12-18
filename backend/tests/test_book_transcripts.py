@@ -128,7 +128,8 @@ def test_book_transcription_grants_chapter_audio_and_following(
         assert "轮船" in requests[0] and "秘密" not in requests[0]
         assert recap(1, 0).json()["passages"][-1]["chapter_index"] == 0
         assert recap(0, 999999).status_code == 422
-        check_review(client, book, library)
+        book = check_review(client, book, library)
+        base = f"/api/v1/books/{book}/audiobook"
         forced = {"chapters": [0], "force": True, "content_mode": "pingshu"}
         assert client.post(base + "/transcribe", headers=HEADERS, json=forced).json()["queued"] == 1
         assert (
@@ -316,9 +317,28 @@ def check_review(client, book, library):
             "patches": [{"index": 0, "text": text}],
         }
         ids.append(result(client, bearer, "create_draft", proposal | {"payload": change})["id"])
+    ebook = client.post(
+        "/api/v1/books/upload",
+        headers=HEADERS,
+        data={"library_id": library},
+        files={"file": ("paired.txt", "第一章 重逢。".encode(), "text/plain")},
+    ).json()["id"]
+    url = f"/api/v1/books/{ebook}"
+    paired = client.post(url + "/pair", headers=HEADERS, json={"other_book_id": book})
+    assert paired.is_success, paired.text
+    assert (
+        client.get(url + "/audiobook/transcripts/0").json()["segments"][0]["text"]
+        == "第一章，归来。"
+    )
+    split = client.post(url + "/split", headers=HEADERS, json={"carrier": "audiobook"})
+    assert split.is_success, split.text
+    entry["book_id"] = split.json()["id"]
+    moved = result(client, bearer, "get_book_detail", entry)
+    assert moved["job_id"] == page["job_id"] and moved["items"][0]["text"] == "第一章，归来。"
     undo = client.post(BASE + "/drafts/revert-batch", headers=HEADERS, json={"draft_ids": ids})
     assert undo.json()["reverted_ids"] == ids[::-1]
     assert result(client, bearer, "get_book_detail", entry)["items"] == page["items"]
+    return entry["book_id"]
 
 
 def test_collection_match_drops_ambiguous_and_reversed_phrases():

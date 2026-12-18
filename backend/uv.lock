@@ -1153,7 +1153,7 @@ wheels = [
 
 [[package]]
 name = "wildstring-backend"
-version = "0.9.1a9"
+version = "0.9.1rc1"
 source = { editable = "." }
 dependencies = [
     { name = "defusedxml" },

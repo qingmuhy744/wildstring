@@ -269,7 +269,7 @@ internal fun PodcastTranscript(
 }
 
 @Composable
-private fun TranscriptReader(
+internal fun TranscriptReader(
     segments: List<TranscriptSegment>, wide: Boolean, positionMs: () -> Long, onSeek: (Long) -> Unit,
     actions: @Composable RowScope.() -> Unit,
 ) {

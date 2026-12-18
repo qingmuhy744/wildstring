@@ -75,10 +75,19 @@ def read_for_edit(db, actor, payload, *, check_version=True):
     if check_version and payload.get("reference_book_id"):
         actor.require("books:text")
         edition(db, user, payload["reference_book_id"], payload["reference_revision"])
+    book_id = payload["book_id"]
+    if not check_version:
+        # An applied review follows its original job across a same-library pair or split.
+        job = db.execute(
+            "SELECT book_id FROM compute_jobs WHERE id=?", (payload["job_id"],)
+        ).fetchone()
+        if not job:
+            raise HTTPException(404, "book_transcript_not_found")
+        book_id = job["book_id"]
     return _read(
         db,
         user,
-        payload["book_id"],
+        book_id,
         payload["chapter_index"],
         payload["job_id"],
         payload["transcript_version"] if check_version else None,

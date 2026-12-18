@@ -110,6 +110,13 @@ interface Api {
     @GET("api/v1/books/{id}/ebook/search") suspend fun searchBookEbook(
         @Path("id") id: String, @Query("q") query: String,
     ): BookItems<JsonObject>
+    @GET("api/v1/books/{id}/audiobook/transcripts/{chapter}")
+    suspend fun audioTranscript(@Path("id") id: String, @Path("chapter") chapter: Int, @Tag owner: RequestOwner): BookTranscript
+    @POST("api/v1/books/{id}/audiobook/transcribe")
+    suspend fun transcribeChapter(@Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner): JsonObject
+    @POST("api/v1/books/{id}/audiobook/recap")
+    suspend fun audioRecap(@Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner,
+                           @Tag policy: AgentRequestPolicy = AgentRequestPolicy()): JsonObject
     @GET("api/v1/books/{id}/audiobook") suspend fun bookAudio(@Path("id") id: String): BookAudioManifest
     @GET("api/v1/books/{id}/chapter-progress")
     suspend fun bookChapterProgress(@Path("id") id: String, @Tag owner: RequestOwner): BookChapterHistory

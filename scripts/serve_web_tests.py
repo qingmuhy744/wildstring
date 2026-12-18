@@ -208,6 +208,8 @@ def main() -> None:
             seed_podcast(settings, picture.getvalue())
         if api_only or os.environ.get("WILDSTRING_TEST_BOOKSHELF") == "1":
             seed_bookshelf(settings, root, picture.getvalue())
+        if api_only:
+            seed_listening_recap(settings)
         if os.environ.get("WILDSTRING_TEST_PUBLISHERS") == "1":
             with Database(settings.data_dir).connect(write=True) as connection:
                 for identifier, title, author in (
@@ -464,6 +466,32 @@ def _paired_guide_epub_bytes(title: str, author: str, cover: bytes) -> bytes:
             f"<spine>{''.join(spine_items)}</spine></package>",
         )
     return buf.getvalue()
+
+
+def seed_listening_recap(settings: Settings) -> None:
+    from uuid import uuid4
+
+    from wildstring.books.transcripts import CHAPTER, signature
+
+    with Database(settings.data_dir).connect(write=True) as db:
+        book = db.execute("SELECT id FROM books WHERE title='雨夜电台故事集'").fetchone()[0]
+        chapter = db.execute(CHAPTER + " AND c.chapter_index=0", (book,)).fetchone()
+        lines = [
+            {"start": 0.5, "end": 2, "text": "雨夜里收到了一封信。", "speaker": "讲述人"},
+            {"start": 3, "end": 7, "text": "信封里装着车票。", "speaker": "讲述人"},
+        ]
+        db.execute(
+            """INSERT INTO compute_jobs
+            (id,book_id,chapter_index,job_type,status,stage,audio_fetch_mode,extract_voiceprints,
+            extra_options_json,result_json,created_at,updated_at)
+            VALUES(?,?,0,'transcribe','completed','completed','nas_only',0,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""",
+            (
+                uuid4().hex,
+                book,
+                json.dumps(signature(chapter) | {"content_mode": "audiobook"}),
+                json.dumps({"raw": lines}),
+            ),
+        )
 
 
 def seed_bookshelf(settings: Settings, root: Path, picture: bytes) -> None:

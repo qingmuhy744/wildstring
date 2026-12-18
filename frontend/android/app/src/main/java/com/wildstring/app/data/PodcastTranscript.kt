@@ -51,23 +51,33 @@ data class EpisodeTranscriptResponse(
     val job: TranscriptionJobState? = null,
     val transcript: ServerTranscriptBody? = null,
 ) {
-    internal fun toSegments(): List<TranscriptSegment>? = transcript?.segments
-        ?.mapNotNull { row ->
-            val trimmed = row.text.trim()
-            if (row.start.isFinite() && row.end.isFinite() && row.start >= 0.0 && row.end > row.start && trimmed.isNotEmpty()) {
-                TranscriptSegment(
-                    startMs = (row.start * 1000.0).roundToLong(),
-                    endMs = (row.end * 1000.0).roundToLong(),
-                    speaker = row.speaker.trim(),
-                    text = trimmed,
-                )
-            } else {
-                null
-            }
-        }
-        ?.sortedBy { it.startMs }
-        ?.takeIf { it.isNotEmpty() }
+    internal fun toSegments(): List<TranscriptSegment>? = transcript?.segments?.toTranscriptLines()
 }
+
+data class BookTranscript(
+    @SerializedName("can_transcribe") val canTranscribe: Boolean,
+    val configured: Boolean,
+    val remote: Boolean,
+    val job: TranscriptionJobState?,
+    val segments: List<ServerTranscriptSegment>?,
+)
+
+internal fun List<ServerTranscriptSegment>.toTranscriptLines(): List<TranscriptSegment>? =
+    mapNotNull { row ->
+        val trimmed = row.text.trim()
+        if (row.start.isFinite() && row.end.isFinite() && row.start >= 0.0 && row.end > row.start && trimmed.isNotEmpty()) {
+            TranscriptSegment(
+                startMs = (row.start * 1000.0).roundToLong(),
+                endMs = (row.end * 1000.0).roundToLong(),
+                speaker = row.speaker.trim(),
+                text = trimmed,
+            )
+        } else {
+            null
+        }
+    }
+    .sortedBy { it.startMs }
+    .takeIf { it.isNotEmpty() }
 
 /** Read MOSS segments.json locally. Keep overlapping speakers and ignore export-only metadata. */
 internal fun readPodcastTranscript(input: InputStream): List<TranscriptSegment> = input.source().buffer().use { source ->

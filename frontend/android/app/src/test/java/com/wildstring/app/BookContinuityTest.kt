@@ -49,6 +49,17 @@ class BookContinuityTest {
         assertNull(audio.map { it.copy(hidden = true) }.alignListening(source))
     }
 
+    @Test fun wholeBookSeeksSkipHiddenChaptersAndKeepChapterBoundaries() {
+        val chapters = listOf(audio[0], audio[1].copy(hidden = true), audio[1].copy(index = 2))
+        val timeline = BookTimeline(chapters)
+        assertEquals(20_000L, timeline.total)
+        assertEquals(0 to 9999L, timeline.locate(9999))
+        assertEquals(2 to 0L, timeline.locate(10000))
+        assertEquals(2 to 3400L, timeline.locate(timeline.elapsed(2, 3400)))
+        assertEquals(2 to 10000L, timeline.locate(timeline.total))
+        assertFalse(BookTimeline(chapters.take(2)).available)
+    }
+
     @Test fun offsetsCountUnicodeCodePointsAcrossParagraphs() {
         val blocks = listOf(BookBlock(0, "p", "🌉桥边", imageKey = null), BookBlock(1, "p", "河畔", imageKey = null))
         assertEquals(1 to 1, blocks.readingOffset(4))

@@ -55,7 +55,7 @@ Open [http://127.0.0.1:18780](http://127.0.0.1:18780) and sign in as `admin`. Co
 ## Release highlights
 
 - **Stable [v0.8.29](docs/releases/v0.8.29.md)** · Faster single-track lyric and metadata lookup with per-search source selection, plus Android Pad layout-matched skeletons and floating fullscreen player queue. See [GitHub Releases](https://github.com/qingmuhy744/wildstring/releases) for availability.
-- **Pre-release [v0.9.1-alpha.9](docs/releases/v0.9.1-alpha.9.md)** · Follow audiobook chapters, search transcripts and focus on dialogue in the Web player. Web and Android refresh handoff via account events. Manage compute workers separately. Uses SQLite schema 85 and [Worker v0.1.1](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.1).
+- **Pre-release [v0.9.1-rc.1](docs/releases/v0.9.1-rc.1.md)** · Review characters and earlier events on Web and Android, jump back to the audio, and check transcripts against ebook collections via MCP. [Worker v0.1.2](https://github.com/qingmuhy744/wildstring-transcribe-worker/releases/tag/v0.1.2) adds audiobook prefetch.
 
 Tauri desktop clients for Linux and Windows are planned. See the [product scope](docs/product/scope.md) for future work.
 
