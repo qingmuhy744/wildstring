@@ -145,7 +145,8 @@ def next_job(db, worker_id, caps, now):
            AND (j.retry_at IS NULL OR j.retry_at<=:now)
            AND CASE WHEN j.book_id IS NOT NULL THEN 'audiobook' ELSE j.job_type END
                IN (SELECT value FROM json_each(:types))
-           AND (:prefetch=0 OR j.batch_id IS NOT NULL)
+           AND (:prefetch=0 OR (j.job_type='transcribe' AND
+                (j.book_id IS NOT NULL OR j.batch_id IS NOT NULL)))
            AND (:priority=0 OR j.mode='after_chunk')
            AND (j.mode!='after_chunk' OR :can_switch)
            AND (j.mode!='dedicated' OR j.target_worker=:worker)

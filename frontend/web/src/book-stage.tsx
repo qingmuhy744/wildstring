@@ -1,6 +1,7 @@
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { Icon } from './icons';
 import { api, time } from './api';
 import { BookAudio, type AudioChapter, type Book, type BookAudioSession } from './book-session';
 import { AudioChapterList } from './book-chapter-list';
@@ -562,8 +563,15 @@ export default function BookStage({
   return createPortal(
     <dialog className="book-stage" ref={dialog} aria-label={t('bookStage.open')} onCancel={close}>
       <header>
-        <button data-initial-focus className="text-button" onClick={close} type="button">
-          <span aria-hidden>⌄</span> {t('bookStage.close')}
+        <button
+          data-initial-focus
+          className="collapse-player"
+          onClick={close}
+          type="button"
+          aria-label={t('nowPlaying.collapsePlayer')}
+        >
+          <Icon name="down" />
+          <span>{t('nowPlaying.collapse')}</span>
         </button>
         <span>{t('bookshelf.audiobook')}</span>
       </header>
@@ -618,11 +626,12 @@ export default function BookStage({
           {!chapter || !session.chapters ? (
             <p role="status">{session.error || t('common.loading')}</p>
           ) : tab === 'chapters' ? (
-            <div className="book-stage-list">
+            <div className="book-stage-chapters">
               <AudioChapterList
+                inPlayer
                 bookId={book.id}
                 currentIndex={session.index}
-                positionMs={session.positionMs.read()}
+                clock={session.positionMs}
                 chapters={session.chapters}
                 playing={session.playing}
                 onChoose={(i, ms) => session.choose(i, true, ms)}

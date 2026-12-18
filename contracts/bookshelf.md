@@ -121,6 +121,12 @@ TXT manifest 中的 `level` 表示语义层级，1 对应季、部、篇，2 对
 
 ### 有声书章节与音轨
 
+Web 的迷你播放器同一时间只显示一种内容，最右侧列表入口按当前类型显示音乐队列、播客待播或本书章节。点击封面展开、收起、查看列表均不切换内容。切换到其他播放内容时保留听书断点。当前为有声书时，本机播放快照只保存书籍标识和播放器设置，刷新后重新核对账号权限与断点，保持暂停。
+
+Web 的书目详情、全屏目录与底栏列表共用有声书章节列表。章名已有序号时不再另加编号，纯数字标题与章序一致时按章号展示，不改写原始标题。播放器目录打开时定位到当前章，搜索和筛选时保留原始标题匹配。
+
+Web 恢复听书时先加载章节断点，再以文件内章首加章内进度定位。定位期间可以取消起播。只有核对音频实际位置后才允许播放并上报进度。首次定位未生效时再尝试一次，仍未到达则保持暂停、保留断点并提供重试。旧播客队列的自动定位不算用户操作，手动拖动仍会取消未完成的接续。
+
 Web 和 Android 支持通过 [Cast Bridge](cast-bridge.md#队列与媒体权限) 投放，Android 也能直连 DLNA 并优先使用已下载的音轨。每次下发一章，ID 为 `book_ch_<book_id>_<chapter_index>`。可选的 `stream_path` 指向同源音轨，`clip_start_ms` 和 `clip_end_ms` 表示文件内章界。投放按 1× 播放，切换输出保留章节和章内位置。客户端沿用 `/api/v1/books/{id}/listening-progress` 同步 `chapter_position_ms`，遇到 409 提示恢复。桥和直连端在章节及相邻边界均不预载或自动切歌。客户端只在匹配当前章节的 `stop_reason="ended"` 时按隐藏章和系列规则显式发送下一条 `play_queue`。
 
 `GET /api/v1/books/{book_id}/audiobook` 需要 `books:read`，返回 `total_duration_ms`、`chapters` 和 `files`。章节保留章序号、音轨序号和时段，另含可空的 `section_title` 与布尔 `hidden`。音轨公开 `file_index`、`relative_name`、`duration_ms`、`codec`、`file_size`、`start_book_ms`。

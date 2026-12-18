@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, ApiError, time } from './api';
 import { playbackSyncMode } from './sync-mode';
@@ -6,6 +14,7 @@ import type { CastController, CastDevice } from './cast';
 import { CastFixedRate, CastOutputControl, castHint, restrictedRange } from './cast-output';
 import { playbackPosition, usePlaybackPosition, type PositionSource } from './playback-state';
 import { AudioChapterDrawer } from './book-chapter-list';
+import './book-audio.css';
 import { useSeekPreview } from './seek-preview';
 import { preferencesChanged, readPreference, writePreference } from './user-preferences';
 
@@ -220,6 +229,7 @@ export function useCheckpoint<T>(
         if (current.blocked) return false;
         try {
           const value = await api<T & Checkpoint>(path, {
+            keepalive: !!handoff,
             headers: handoff ? { 'X-Wildstring-Handoff': handoff } : undefined,
             method: 'PUT',
             body: JSON.stringify({
@@ -343,7 +353,6 @@ export interface BookAudioSession {
     targetChapterIndex?: number,
     align?: AudioAlignment,
   ) => void;
-  close: () => void;
   discard: () => void;
   choose: (next: number, play?: boolean, position?: number) => void;
   seekBy: (seconds: number) => void;
@@ -371,12 +380,18 @@ export interface BookAudioSession {
 }
 
 export function useBookAudioSession({
+  activeBookId,
+  setActiveBookId,
+  onNotice,
   cast,
   activeElsewhere,
   onPlay,
   userId,
   volume,
 }: {
+  activeBookId: string | null;
+  setActiveBookId: (id: string | null) => void;
+  onNotice: (message: string) => void;
   cast: CastController;
   activeElsewhere: boolean;
   onPlay: () => void;
@@ -395,7 +410,9 @@ export function useBookAudioSession({
   const seriesAutoplayRef = useRef(seriesAutoplay);
   seriesAutoplayRef.current = seriesAutoplay;
   const { t } = useTranslation();
-  const [streamState, setStreamState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [streamState, setStreamState] = useState<'loading' | 'ready' | 'failed' | 'unseekable'>(
+    'loading',
+  );
   const [localPlaying, setPlaying] = useState(false);
   const [localMs] = useState(() => playbackPosition(0));
   const setPositionMs = localMs.set;
@@ -403,7 +420,9 @@ export function useBookAudioSession({
   const [manualStart, setManualStart] = useState(false);
   const [restartRevision, restartAudio] = useState(0);
   const [streamRevision, setStreamRevision] = useState(0);
-  const restore = useRef(0);
+  // Keep the chapter-relative bookmark until the decoder confirms the file position.
+  const restore = useRef<number | null>(0);
+  const restoreAttempts = useRef(0);
   const touched = useRef(false);
   const autoplay = useRef(false);
   const sessionGen = useRef(0);
@@ -445,7 +464,8 @@ export function useBookAudioSession({
           },
     [cast.position, localMs, remoteDuration],
   );
-  const streamFailed = !casting && !!current && streamState === 'failed';
+  const streamFailed =
+    !casting && !!current && (streamState === 'failed' || streamState === 'unseekable');
   const canSeek = !casting || !!cast.activeDevice?.capabilities.can_seek;
   const playbackRate = casting ? 1 : rate;
 
@@ -600,12 +620,17 @@ export function useBookAudioSession({
   }, [volume]);
 
   const readPosition = () =>
-    current && audio.current?.readyState
+    current && restore.current === null && audio.current?.readyState
       ? Math.max(0, Math.round(audio.current.currentTime * 1000 - current.start_file_ms))
       : positionMs.read();
 
   const save = (completed = false, ms = readPosition(), event = 'seek'): Promise<boolean> => {
-    if (!current || !touched.current || sessionBookId.current !== book?.id)
+    if (
+      !current ||
+      !touched.current ||
+      sessionBookId.current !== book?.id ||
+      (!casting && restore.current !== null)
+    )
       return Promise.resolve(false);
     return checkpoint.save(
       {
@@ -618,6 +643,15 @@ export function useBookAudioSession({
       casting || playbackSyncMode(userId) === 'off' ? 'off' : completed ? 'ended' : event,
     );
   };
+
+  const saveOnLeave = useEffectEvent(() => {
+    if (audio.current?.paused === false) void save(false, readPosition(), 'paused');
+  });
+  useEffect(() => {
+    const leave = () => saveOnLeave();
+    window.addEventListener('pagehide', leave);
+    return () => window.removeEventListener('pagehide', leave);
+  }, []);
 
   const pause = useRef<() => void>(() => {});
   pause.current = () => {
@@ -664,6 +698,7 @@ export function useBookAudioSession({
     setError('');
     setTimer(0);
     setHandoff(null);
+    setActiveBookId(null);
     setBook(null);
     setChapters(null);
   };
@@ -696,8 +731,43 @@ export function useBookAudioSession({
     if (paused) await cast.bookCommand('pause', id, ms, chapter.duration_ms);
   };
 
+  function finishRestore() {
+    const element = audio.current;
+    if (
+      !element ||
+      !current ||
+      sessionBookId.current !== book?.id ||
+      !element.readyState ||
+      element.seeking
+    )
+      return;
+    if (restore.current !== null) {
+      const target = current.start_file_ms + restore.current;
+      const atTarget = () => Math.abs(element.currentTime * 1000 - target) < 100;
+      if (!atTarget() && restoreAttempts.current < 2) {
+        restoreAttempts.current++;
+        element.currentTime = target / 1000;
+        if (element.seeking) return;
+        // Metadata may precede the seekable range. Give canplay one more attempt.
+        if (!atTarget() && restoreAttempts.current === 1) return;
+      }
+      if (!atTarget()) {
+        autoplay.current = false;
+        setStreamState('unseekable');
+        return;
+      }
+      restore.current = null;
+    }
+    setStreamState('ready');
+    if (autoplay.current) {
+      autoplay.current = false;
+      onPlay();
+      playAudio();
+    }
+  }
+
   const togglePlay = () => {
-    if (playing) {
+    if (playing || (!casting && (autoplay.current || audio.current?.paused === false))) {
       pause.current();
     } else if (casting && current) {
       if (remote?.state === 'paused') {
@@ -707,15 +777,22 @@ export function useBookAudioSession({
         playChapter(current, positionMs.read() >= current.duration_ms ? 0 : positionMs.read());
       }
     } else {
-      touched.current = true;
-      setManualStart(true);
-      onPlay();
+      autoplay.current = true;
+      // A click while the progress request is in flight must not claim chapter zero.
+      if (!audioReady) {
+        if (checkpoint.error?.kind === 'load') checkpoint.retry();
+        return;
+      }
       if (streamFailed) {
         restore.current = positionMs.read();
-        autoplay.current = true;
+        setStreamState('loading');
         audio.current?.load();
-      } else {
-        playAudio();
+      } else if (audio.current?.readyState) {
+        if (!touched.current && restore.current === null) {
+          restore.current = positionMs.read();
+          restoreAttempts.current = 0;
+        }
+        finishRestore();
       }
     }
   };
@@ -738,7 +815,8 @@ export function useBookAudioSession({
       setPlaying(false);
       setStreamState('loading');
       if (chapters[next].file_index === current?.file_index) audio.current?.load();
-    } else if (audio.current) {
+    } else if (audio.current?.readyState) {
+      restore.current = null;
       audio.current.currentTime = (chapters[next].start_file_ms + position) / 1000;
       if (play) {
         autoplay.current = false;
@@ -756,7 +834,8 @@ export function useBookAudioSession({
     recordPrevious = true,
     paused?: BookHandoff,
   ) => {
-    if (autoplayNow) onPlay();
+    setActiveBookId(nextBook.id);
+    if (autoplayNow || activeElsewhere) onPlay();
     if (!paused && book?.id === nextBook.id) {
       sessionBookId.current = nextBook.id;
       const restarting =
@@ -835,6 +914,27 @@ export function useBookAudioSession({
     }
   };
 
+  useEffect(() => {
+    if (!activeBookId || book) return;
+    if (activeElsewhere) {
+      setActiveBookId(null);
+      return;
+    }
+    const request = new AbortController();
+    void api<Book>('/books/' + encodeURIComponent(activeBookId), { signal: request.signal })
+      .then((saved) => {
+        if (request.signal.aborted) return;
+        if (saved.has_audiobook && !saved.listening_progress?.completed) open(saved);
+        else setActiveBookId(null);
+      })
+      .catch((cause: Error) => {
+        if (request.signal.aborted) return;
+        if (cause instanceof ApiError && [403, 404].includes(cause.status)) setActiveBookId(null);
+        onNotice(t('bookshelf.audioRestoreFailed'));
+      });
+    return () => request.abort();
+  }, [activeBookId, book, activeElsewhere]);
+
   const seekToChapterMs = (chapterMs: number) => {
     if (!current || !canSeek) return;
     const clamped = Math.max(0, Math.min(current.duration_ms, chapterMs));
@@ -844,9 +944,11 @@ export function useBookAudioSession({
           void save(false, clamped);
       });
     } else {
-      if (audio.current?.readyState)
-        audio.current.currentTime = (current.start_file_ms + clamped) / 1000;
-      else restore.current = clamped;
+      if (!audio.current?.readyState || restore.current !== null) {
+        restore.current = clamped;
+        restoreAttempts.current = 0;
+        finishRestore();
+      } else audio.current.currentTime = (current.start_file_ms + clamped) / 1000;
       setPositionMs(clamped);
     }
   };
@@ -965,7 +1067,7 @@ export function useBookAudioSession({
     }
     if (!audioReady || !current || !autoplay.current || !cast.activeDevice) return;
     autoplay.current = false;
-    void playChapter(current, restore.current, pauseOnCast.current);
+    void playChapter(current, restore.current ?? positionMs.read(), pauseOnCast.current);
     pauseOnCast.current = false;
   }, [cast.activeTargetId, audioReady, trackId]);
 
@@ -1005,13 +1107,12 @@ export function useBookAudioSession({
       : !error && !checkpoint.error && (!audioReady || streamState === 'loading'),
     streamFailed,
     error: streamFailed
-      ? t('bookshelf.audioLoadFailed')
+      ? t(streamState === 'unseekable' ? 'bookshelf.audioSeekFailed' : 'bookshelf.audioLoadFailed')
       : error || checkpoint.error?.message || cast.error,
     audio,
     open,
     pendingPlay: () => autoplay.current || audio.current?.paused === false,
     restorePaused: (saved) => open(saved.book, false, undefined, undefined, false, saved),
-    close: () => close(),
     discard: () => close(false),
     choose,
     seekBy: (seconds) => seekToChapterMs(readPosition() + seconds * 1000),
@@ -1027,7 +1128,7 @@ export function useBookAudioSession({
     bindHandlers: {
       onLoadStart: () => setStreamState('loading'),
       onWaiting: () => setStreamState('loading'),
-      onCanPlay: () => setStreamState('ready'),
+      onCanPlay: finishRestore,
       onError: () => {
         autoplay.current = false;
         setPlaying(false);
@@ -1035,17 +1136,11 @@ export function useBookAudioSession({
       },
       onLoadedMetadata: () => {
         if (sessionBookId.current !== book?.id || !audio.current || !current) return;
-        const targetMs = current.start_file_ms + restore.current;
-        audio.current.currentTime = targetMs / 1000;
         audio.current.playbackRate = rate;
         audio.current.volume = volumeRef.current;
-        setPositionMs(restore.current);
-        restore.current = 0;
-        if (autoplay.current) {
-          autoplay.current = false;
-          onPlay();
-          playAudio();
-        } else setStreamState('ready');
+        restore.current ??= positionMs.read();
+        restoreAttempts.current = 0;
+        finishRestore();
       },
       onPlay: () => {
         if (sessionBookId.current !== book?.id) return;
@@ -1062,6 +1157,10 @@ export function useBookAudioSession({
       },
       onSeeked: () => {
         if (sessionBookId.current !== book?.id) return;
+        if (restore.current !== null || autoplay.current) {
+          finishRestore();
+          return;
+        }
         void save();
       },
       onEnded: () => {
@@ -1069,7 +1168,14 @@ export function useBookAudioSession({
         void advance(true);
       },
       onTimeUpdate: () => {
-        if (sessionBookId.current !== book?.id || !audio.current?.readyState || !current) return;
+        if (
+          sessionBookId.current !== book?.id ||
+          !audio.current?.readyState ||
+          !current ||
+          restore.current !== null ||
+          (!touched.current && audio.current.paused)
+        )
+          return;
         const ms = Math.max(
           0,
           Math.round(audio.current.currentTime * 1000 - current.start_file_ms),
@@ -1096,7 +1202,15 @@ export function BookAudioElement({ session }: { session: BookAudioSession }) {
     session.audioReady && session.current
       ? `/api/v1/books/${session.book.id}/audiobook/files/${session.current.file_index}/stream${session.streamRevision ? `?revision=${session.streamRevision}` : ''}`
       : undefined;
-  return <audio ref={session.audio} preload="metadata" src={src} {...session.bindHandlers} />;
+  return (
+    <audio
+      ref={session.audio}
+      title={session.current?.title ?? session.book.title}
+      preload="metadata"
+      src={src}
+      {...session.bindHandlers}
+    />
+  );
 }
 
 export function BookAudio({

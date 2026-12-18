@@ -524,7 +524,8 @@ export function PlaybackSync({
       else publish();
     };
     const seek = () => {
-      epoch++;
+      // Restoring the paused queue is not a user action that cancels an incoming handoff.
+      if (!latest.current.restoringPosition()) epoch++;
     };
     element?.addEventListener('play', play);
     element?.addEventListener('pause', pause);

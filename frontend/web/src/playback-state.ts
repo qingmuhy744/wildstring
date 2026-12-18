@@ -97,6 +97,7 @@ export function catalogMusicWindow(
   });
 }
 export interface SavedPlayback {
+  bookId?: string | null;
   heart?: HeartBatch | null;
   tracks: Track[];
   index: number;
@@ -112,10 +113,11 @@ export function playbackKey(userId: string) {
 export function readPlayback(userId: string): SavedPlayback | null {
   try {
     const value = JSON.parse(localStorage.getItem(playbackKey(userId)) || 'null');
+    if (!value || !Array.isArray(value.tracks)) return null;
+    const bookId = typeof value.bookId === 'string' && value.bookId ? value.bookId : null;
     if (
-      !value ||
-      !Array.isArray(value.tracks) ||
-      !value.tracks.length ||
+      (!bookId && !value.tracks.length) ||
+      (bookId && value.tracks.length) ||
       value.tracks.length > COLLECTION_LIMIT ||
       !value.tracks.every(
         (t: Track) =>
@@ -125,16 +127,18 @@ export function readPlayback(userId: string): SavedPlayback | null {
           Number.isFinite(t.duration_ms),
       ) ||
       !Number.isInteger(value.index) ||
-      value.index < 0 ||
+      value.index < (bookId ? -1 : 0) ||
       value.index >= value.tracks.length
     )
       return null;
-    const music = !value.tracks.some((track: Track) => track.id.startsWith('podcast_ep_'));
+    const music =
+      !bookId && !value.tracks.some((track: Track) => track.id.startsWith('podcast_ep_'));
     const { offset, count, index } = music
       ? musicWindow(value.tracks.length, value.index)
       : { offset: 0, count: value.tracks.length, index: value.index };
     return {
       ...value,
+      bookId,
       heart:
         value.heart?.library === selectedLibrary()
           ? value.heart

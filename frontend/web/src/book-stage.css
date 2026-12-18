@@ -29,9 +29,13 @@ dialog.book-stage[open] {
   justify-content: space-between;
   color: var(--muted);
 }
-.book-stage header button span {
-  font-size: 20px;
-  line-height: 1;
+.book-stage .collapse-player {
+  color: var(--muted);
+  background: transparent;
+}
+.book-stage .collapse-player:hover {
+  color: var(--text);
+  background: var(--bg-hover);
 }
 .book-stage-layout {
   width: min(100%, 1320px);

@@ -591,13 +591,24 @@ export function Library({
     cast = useCast(currentUser.id, player);
   const favorites = useFavorites(revision, setNotice, player.current?.id);
   const bookAudio = useBookAudioSession({
+    activeBookId: player.activeBookId,
+    setActiveBookId: player.setActiveBookId,
+    onNotice: setNotice,
     cast,
     activeElsewhere: player.wantsPlayback || player.playing,
-    onPlay: () => player.pause(),
+    onPlay: () => {
+      if (player.wantsPlayback || player.playing || player.pendingPlay()) player.pause();
+    },
     userId: currentUser.id,
     volume: player.volume,
   });
   useSystemMediaSession(player, bookAudio);
+  useEffect(() => {
+    if (bookAudio.book) {
+      setQueueOpen(false);
+      setLyricsOpen(false);
+    }
+  }, [bookAudio.book]);
   const favoritesPlaylist = catalog.find((item) => item.kind === 'favorites');
   const activePlaylist = view === 'favorites' ? favoritesPlaylist : playlist;
   const artistGrid = view === 'artists' && !selectedArtist;
@@ -1519,7 +1530,11 @@ export function Library({
       setBulkBusy(false);
     }
   }
-  const playingTrack = cast.activeTargetId ? cast.activeTrack : player.current;
+  const playingTrack = bookAudio.book
+    ? null
+    : cast.activeTargetId
+      ? cast.activeTrack
+      : player.current;
   const isMusicOverview = !specialView && !album && !selectedArtist && !playlist;
   const collectionCount = t(`collection.count.${kind}`, {
     count: visible?.total ?? 0,
