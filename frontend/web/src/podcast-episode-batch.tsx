@@ -1,3 +1,5 @@
+import { TranscriptionMode } from './transcription-mode';
+import type { ContentMode } from './podcast-transcription';
 import { Menu } from '@base-ui/react/menu';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -54,6 +56,7 @@ export function EpisodeBatchBar({
   const [items, setItems] = useState<Item[]>();
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
+  const [mode, setMode] = useState<ContentMode>('podcast');
   const [confirm, setConfirm] = useState<Confirmation>();
   const transcriptButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -149,7 +152,10 @@ export function EpisodeBatchBar({
           }),
         );
       } else if (action === 'transcribe') {
-        const request = { method: 'POST', body: JSON.stringify({ episode_ids }) };
+        const request = {
+          method: 'POST',
+          body: JSON.stringify({ episode_ids, content_mode: mode }),
+        };
         if (!preview) {
           setConfirm(await api<TranscriptPreview>(base + '/transcription-batch/preview', request));
           setSelection({ ids, locked: false });
@@ -336,7 +342,12 @@ export function EpisodeBatchBar({
           }
         >
           {typeof confirm === 'object' ? (
-            <TranscriptSummary preview={confirm} />
+            <>
+              {confirm.configured_workers > 0 && confirm.episode_ids.length > 0 && (
+                <TranscriptionMode value={mode} change={setMode} disabled={locked} />
+              )}
+              <TranscriptSummary preview={confirm} />
+            </>
           ) : (
             <p>
               {confirm === 'save'

@@ -81,6 +81,12 @@ export function renderPodcastDescription(
   if (typeof DOMParser === 'undefined') return cleanPodcastDescription(text);
   try {
     const doc = new DOMParser().parseFromString(text, 'text/html');
+    // In show notes a linked time and its heading often live in separate inline nodes.
+    if (options.timeline) {
+      for (const node of doc.body.querySelectorAll('br,p,li,div,blockquote,h1,h2,h3,h4')) {
+        node.after('\n');
+      }
+    }
     const renderText = (value: string, key: string): React.ReactNode => {
       if (options.duration === undefined) return value;
       const pattern = /(?<![\d:])\[?(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)\]?(?![\d:])/g;
@@ -95,8 +101,14 @@ export function renderPodcastDescription(
       const nodes: React.ReactNode[] = [value.slice(0, codes[0].index)];
       codes.forEach(({ label, start, index }, i) => {
         const detail = value.slice(index + label.length, codes[i + 1]?.index);
-        if (options.timeline && !options.timeline.get(start))
-          options.timeline.set(start, detail.split('\n')[0].trim());
+        if (options.timeline) {
+          const heading = detail
+            .split('\n')[0]
+            .replace(/^[\s:：|｜·—–-]+/, '')
+            .trim();
+          if (!options.timeline.get(start)) options.timeline.set(start, heading);
+          return;
+        }
         const code = options.onTimecode ? (
           <button
             type="button"
@@ -119,6 +131,10 @@ export function renderPodcastDescription(
       });
       return nodes;
     };
+    if (options.timeline) {
+      renderText(doc.body.textContent || '', 'timeline');
+      return null;
+    }
     const renderNode = (node: ChildNode, key: string): React.ReactNode => {
       if (node.nodeType === Node.TEXT_NODE)
         return node.parentElement?.closest('a')

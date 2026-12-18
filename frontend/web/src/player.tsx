@@ -4,6 +4,8 @@ import { trackUnavailableReason } from './api';
 import { hints } from './help-content';
 import {
   type CSSProperties,
+  lazy,
+  Suspense,
   useEffect,
   useEffectEvent,
   useId,
@@ -310,6 +312,7 @@ export function usePlayer(userId: string) {
   const answerProgress = useRef<(answer: 'remote' | 'local' | null) => void>(() => {});
   function cancelPodcastIntent() {
     const next = ++podcastIntent.current;
+    playAfterSeek.current = false;
     podcastRead.current?.abort();
     podcastRead.current = null;
     podcastStartRead.current?.abort();
@@ -411,6 +414,7 @@ export function usePlayer(userId: string) {
   const sourceRequest = useRef<AbortController | null>(null);
   const pendingSeek = useRef<number | null>(null);
   const pendingSeekFromLoad = useRef(false);
+  const playAfterSeek = useRef(false);
   const suppressSeekCheckpoint = useRef(false);
   const current = queue[index];
   const playbackRate = current?.podcast_id ? podcastPlaybackRate : 1;
@@ -677,6 +681,13 @@ export function usePlayer(userId: string) {
     }
     const element = audio.current;
     if (!element) return;
+    // Starting play() during a podcast seek can briefly play the old buffer in WebKit.
+    if (podcastTrack.current?.podcast_id && (pendingSeek.current !== null || element.seeking)) {
+      playAfterSeek.current = true;
+      setBuffering(true);
+      return;
+    }
+    playAfterSeek.current = false;
     if (element.ended && queue[index]) {
       start(queue, index);
       return;
@@ -712,6 +723,7 @@ export function usePlayer(userId: string) {
     sourceRequest.current = controller;
     tracker.current.beforeSeek(element);
     desiredPlay.current = autoplay;
+    playAfterSeek.current = false;
     loading.current = true;
     pendingSeekFromLoad.current = false;
     suppressSeekCheckpoint.current = false;
@@ -1204,7 +1216,11 @@ export function usePlayer(userId: string) {
       playLocal();
       return;
     }
-    if (desiredPlay.current && (podcastRead.current || loading.current || !element.paused)) return;
+    if (
+      desiredPlay.current &&
+      (podcastRead.current || playAfterSeek.current || loading.current || !element.paused)
+    )
+      return;
     if (permissionBlocked.current && store.waitingForPermission(id)) {
       playLocal();
       return;
@@ -1234,6 +1250,7 @@ export function usePlayer(userId: string) {
       const session = prepared.commit();
       if (!session) return;
       const { target } = prepared;
+      const explicit = resumeSeek.current !== null;
       resumeSeek.current = null;
       podcastRead.current = null;
       if (
@@ -1244,9 +1261,25 @@ export function usePlayer(userId: string) {
       ) {
         await loadSource(current, target, true);
       } else {
-        if (element.readyState >= 1) element.currentTime = target;
-        else pendingSeek.current = target;
-        position.set(target);
+        // Bookmarks truncate to whole seconds. Keep the local decoder's subsecond position.
+        if (element.readyState < 1) {
+          pendingSeek.current = target;
+          pendingSeekFromLoad.current = true;
+          position.set(target);
+        } else {
+          const here = element.currentTime;
+          const keep =
+            here === target ||
+            (!explicit &&
+              localAudioOwned.current &&
+              !element.ended &&
+              Math.floor(here) === Math.floor(target));
+          if (!keep) {
+            element.currentTime = target;
+            suppressSeekCheckpoint.current = element.seeking;
+          }
+          position.set(keep ? here : target);
+        }
         playLocal();
       }
     })()
@@ -1258,7 +1291,8 @@ export function usePlayer(userId: string) {
       })
       .finally(() => {
         if (podcastRead.current === controller) podcastRead.current = null;
-        if (intent === podcastIntent.current && element.paused) setBuffering(false);
+        if (intent === podcastIntent.current && element.paused && !playAfterSeek.current)
+          setBuffering(false);
       });
   }
 
@@ -1986,7 +2020,7 @@ export function usePlayer(userId: string) {
   function toggle() {
     heartRequest.current?.abort();
     if (!current || !audio.current) return;
-    if (podcastRead.current) {
+    if (podcastRead.current || playAfterSeek.current) {
       pauseUser();
       return;
     }
@@ -2042,6 +2076,10 @@ export function usePlayer(userId: string) {
   async function mediaError() {
     const attempt = generation.current;
     const code = audio.current?.error?.code;
+    if (playAfterSeek.current) {
+      playAfterSeek.current = false;
+      desiredPlay.current = false;
+    }
     setBuffering(false);
     setPlaying(false);
     if (!current || loading.current || !audio.current?.getAttribute('src')) return;
@@ -2118,7 +2156,7 @@ export function usePlayer(userId: string) {
     isDeviceDispatchAuthoritative,
     hasNewerSettledDispatch,
     hasActivePreparation,
-    pendingPlay: () => loading.current && desiredPlay.current,
+    pendingPlay: () => (loading.current || playAfterSeek.current) && desiredPlay.current,
     isDeviceDispatchCurrent: (epoch: number) => epoch === deviceDispatchEpoch.current,
     isPreparingCastResume: () => !!podcastRead.current,
     async prepareCastResume(track: Track, seconds: number, explicit: number | null) {
@@ -2606,6 +2644,7 @@ export function usePlayer(userId: string) {
           if (fromLoad && (audio.current.seeking || audio.current.currentTime !== before)) {
             suppressSeekCheckpoint.current = true;
           }
+          if (playAfterSeek.current && !audio.current.seeking && desiredPlay.current) playLocal();
         }
       },
       onPlay: () => {
@@ -2615,7 +2654,8 @@ export function usePlayer(userId: string) {
       onPause: () => {
         if (audio.current) tracker.current.playing(audio.current, false);
         setPlaying(false);
-        if (!loading.current || !desiredPlay.current) setBuffering(false);
+        if ((!loading.current && !playAfterSeek.current) || !desiredPlay.current)
+          setBuffering(false);
       },
       onSeeking: () => {
         if (audio.current) tracker.current.beforeSeek(audio.current);
@@ -2628,6 +2668,7 @@ export function usePlayer(userId: string) {
           if (audio.current?.paused) saveRef.current();
         }
         if (audio.current) tracker.current.afterSeek(audio.current);
+        if (playAfterSeek.current && desiredPlay.current) playLocal();
       },
       onPlaying: () => {
         localAudioOwned.current = true;
@@ -2916,6 +2957,8 @@ function BookMobileControls({ session }: { session: BookAudioSession }) {
   );
 }
 
+const BookStage = lazy(() => import('./book-stage'));
+
 function BookPlayerBarContent({
   book,
   session,
@@ -2928,6 +2971,7 @@ function BookPlayerBarContent({
   onOpenBook?: (book: Book) => void;
 }) {
   const { t } = useTranslation();
+  const [expanded, expand] = useState(false);
   const chapter = session.current;
   const { cast } = session;
   const skip = (control: Element, seconds: number) => {
@@ -2948,9 +2992,11 @@ function BookPlayerBarContent({
         <button
           type="button"
           className="playing-art"
-          onClick={() => onOpenBook?.(book)}
-          aria-label={book.title}
-          title={book.title}
+          onClick={() => expand(true)}
+          aria-haspopup="dialog"
+          aria-expanded={expanded}
+          aria-label={t('bookStage.open')}
+          title={t('bookStage.open')}
         >
           {book.has_cover ? (
             <img className="cover" src={`/api/v1/books/${book.id}/cover`} alt="" />
@@ -2961,7 +3007,17 @@ function BookPlayerBarContent({
           )}
         </button>
         <div className="now-playing-text">
-          <strong title={chapter?.title || book.title}>{chapter?.title || book.title}</strong>
+          <strong title={chapter?.title || book.title}>
+            <button
+              type="button"
+              className="now-playing-link"
+              aria-haspopup="dialog"
+              aria-label={t('bookStage.openChapter', { title: chapter?.title || book.title })}
+              onClick={() => expand(true)}
+            >
+              {chapter?.title || book.title}
+            </button>
+          </strong>
           <div className="now-playing-credits">
             <button type="button" className="now-playing-link" onClick={() => onOpenBook?.(book)}>
               {book.title}
@@ -3111,6 +3167,11 @@ function BookPlayerBarContent({
           <Icon name="close" />
         </button>
       </div>
+      {expanded && (
+        <Suspense fallback={<span role="status">{t('common.loading')}</span>}>
+          <BookStage key={book.id} book={book} session={session} close={() => expand(false)} />
+        </Suspense>
+      )}
       {session.error ? (
         <div className="player-error" role="alert">
           {session.error}

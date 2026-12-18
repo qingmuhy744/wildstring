@@ -527,8 +527,18 @@ def test_long_form_pause_follows_accepted_bookmark_only(episode_client, monkeypa
         assert response.status_code == 200
         return client.get("/api/v1/playback/state").json().get("long_form")
 
+    changes = []
+    monkeypatch.setattr(
+        client.app.state.cast_hub.events, "publish", lambda *args: changes.append(args)
+    )
     assert not save(1, "seek")
+    assert not changes
     first = save(2, "pause")
+    assert save(2, "pause") == first
+    assert len(changes) == 1
+    owner, event, data = changes[0]
+    assert owner == client.get("/api/v1/auth/status").json()["user"]["id"]
+    assert event == "playback.changed" and data == {"kind": "podcast", "version": 2}
     assert first["title"] == "Test podcast" and first["subtitle"] == "One episode"
     assert first["source"] == "queue" and first["content_id"] == episode
     clock[0] = "2026-12-15T08:23:00+00:00"
@@ -538,6 +548,7 @@ def test_long_form_pause_follows_accepted_bookmark_only(episode_client, monkeypa
     clock[0] = "2026-12-15T08:31:00+00:00"
     assert not save(5, "pause")
     assert not save(6, "play")
+    assert changes[-1][2] == {"kind": "podcast", "version": 6}
     assert save(7, "pause", "show")["source"] == "show"
     assert not save(8, "play")
     assert not save(9, "pause", "off")

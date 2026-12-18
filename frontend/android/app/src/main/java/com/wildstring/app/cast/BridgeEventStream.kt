@@ -25,6 +25,7 @@ class BridgeEventStream(
     private val onCastDevices: (CastSnapshot) -> Unit,
     private val onCastState: (CastPlaybackState) -> Unit,
     private val onConnectionChange: (Boolean) -> Unit,
+    private val onPlaybackChanged: () -> Unit,
     private val refreshSnapshot: suspend () -> Unit,
 ) {
     private val gson = Gson()
@@ -48,6 +49,7 @@ class BridgeEventStream(
         job = scope.launch(Dispatchers.IO) {
             withContext(playbackContext) { refreshSnapshot() }
             var backoffMs = 1_000L
+            var reconnecting = false
             while (isActive) {
                 val connected = runCatching {
                     val activeOwner = repository.session.cacheScope()
@@ -68,6 +70,7 @@ class BridgeEventStream(
                             return@use false
                         }
                         onConnectionChange(true)
+                        if (reconnecting) onPlaybackChanged()
                         withContext(playbackContext) { refreshSnapshot() }
                         backoffMs = 1_000L
                         val stream = resp.body.byteStream()
@@ -103,6 +106,7 @@ class BridgeEventStream(
                 activeCall = null
                 if (!isActive) break
                 onConnectionChange(false)
+                reconnecting = true
                 delay(if (connected) 1_000L else backoffMs)
                 if (!connected) {
                     backoffMs = (backoffMs * 2L).coerceAtMost(15_000L)
@@ -122,6 +126,7 @@ class BridgeEventStream(
 
     private suspend fun dispatchEvent(event: String, payload: String) {
         when (event) {
+            "playback.changed" -> onPlaybackChanged()
             "cast.devices" -> runCatching { gson.fromJson(payload, CastSnapshot::class.java) }
                 .getOrNull()
                 ?.let { withContext(playbackContext) { onCastDevices(it) } }

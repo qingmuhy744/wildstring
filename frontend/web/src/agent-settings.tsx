@@ -549,6 +549,7 @@ function Capabilities({ value }: { value: Record<string, unknown> }) {
 export const scopeKeys: Record<string, string> = {
   'library:read': 'agentSettings.scopeLibraryRead',
   'lyrics:review': 'lyricsRevision.scope',
+  'books:review': 'bookStage.scope',
   'library:manage': 'agentSettings.scopeLibraryManage',
   'personal:write': 'agentSettings.scopePersonalWrite',
   'web:search': 'agentSettings.scopeWebSearch',
@@ -915,7 +916,8 @@ export function ToolCredentials({ user }: { user: User }) {
                       (key) =>
                         isOwner(user) ||
                         (key !== 'diagnostics:read' &&
-                          (key !== 'lyrics:review' || user.profile !== 'listener') &&
+                          (!['lyrics:review', 'books:review'].includes(key) ||
+                            user.profile !== 'listener') &&
                           (key !== 'library:manage' || user.profile === 'librarian')),
                     )
                     .map((key) => (
@@ -933,6 +935,9 @@ export function ToolCredentials({ user }: { user: User }) {
                       </label>
                     ))}
                 </div>
+                {selected.includes('books:review') && (
+                  <p className="muted">{t('bookStage.disclosure')}</p>
+                )}
                 {selected.includes('lyrics:review') && (
                   <p className="muted">{t('lyricsRevision.disclosure')}</p>
                 )}

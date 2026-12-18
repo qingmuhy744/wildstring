@@ -10,22 +10,34 @@ test('节点单独授权曲库，节目页暂停、恢复与取消批量任务',
     await page.request.post(workers, { headers, data: { name: '测试工作站' } })
   ).json();
   try {
-    await manageTab(page, '转写节点');
+    const created = await page.request.post('/api/v1/book-libraries', {
+      headers,
+      data: { name: '章节测试书库' },
+    });
+    expect(created.ok()).toBe(true);
+    await manageTab(page, '算力节点');
     const row = page.getByTestId('transcription-worker-row-测试工作站');
     await row.getByRole('button', { name: /测试工作站/ }).click();
-    await row.locator('summary').click();
-    const grant = row.getByRole('checkbox').first();
+    const music = row.locator('details').filter({ hasText: '歌词校准' });
+    const books = row.locator('details').filter({ hasText: '有声书转写' });
+    await music.locator('summary').click();
+    const grant = music.getByRole('checkbox').first();
     await expect(grant).not.toBeChecked();
     await grant.check();
-    await row.getByRole('button', { name: '保存授权' }).click();
-    await expect(row.locator('summary')).toContainText('已授权 1 个曲库');
+    await music.getByRole('button', { name: '保存授权' }).click();
+    await expect(music.locator('summary')).toContainText('已授权 1 个曲库');
+    await books.locator('summary').click();
+    await books.getByRole('checkbox', { name: '章节测试书库' }).check();
+    await books.getByRole('button', { name: '保存授权' }).click();
+    await expect(books.locator('summary')).toContainText('已授权 1 个书库');
     for (const width of [1360, 870]) {
       await page.setViewportSize({ width, height: 860 });
       await captureThemes(page, row, info, 'grant-' + width);
     }
     await grant.uncheck();
-    await row.getByRole('button', { name: '保存授权' }).click();
-    await expect(row.locator('summary')).toContainText('已授权 0 个曲库');
+    await music.getByRole('button', { name: '保存授权' }).click();
+    await expect(music.locator('summary')).toContainText('已授权 0 个曲库');
+    await expect(books.getByRole('checkbox', { name: '章节测试书库' })).toBeChecked();
     await leaveSettings(page);
     await podcastCatalog(page);
     await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
@@ -106,6 +118,7 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
     libraries: [{ id: 'lib-1', name: '默认音乐库' }],
     queue: {
       transcribe: 617,
+      audiobook: 13,
       voiceprint_only: 2,
       lyrics_align: 1,
       prefetched: 1,
@@ -122,7 +135,7 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
           device: 'cuda:0',
           dtype: 'bfloat16',
           engines: ['moss-hf'],
-          job_types: ['transcribe', 'lyrics_align'],
+          job_types: ['transcribe', 'audiobook', 'lyrics_align'],
         },
         telemetry: {
           version: '0.1.0',
@@ -203,6 +216,7 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
           workers: [],
           queue: {
             transcribe: 0,
+            audiobook: 0,
             voiceprint_only: 0,
             lyrics_align: 0,
             prefetched: 0,
@@ -214,7 +228,7 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
       });
     return route.fulfill({ json: build() });
   });
-  await manageTab(page, '转写节点');
+  await manageTab(page, '算力节点');
   const monitor = page.getByTestId('transcription-workers-settings');
   const row = page.getByTestId('transcription-worker-row-工作站');
   const refresh = monitor.getByRole('button', { name: '刷新节点状态' });
@@ -276,5 +290,5 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
   await expect(row).toHaveCount(0);
   scenario = 'empty';
   await refresh.click();
-  await expect(monitor).toContainText('尚未创建转写节点');
+  await expect(monitor).toContainText('尚未创建算力节点');
 });

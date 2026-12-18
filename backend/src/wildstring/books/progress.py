@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from wildstring.books.access import book_record
 from wildstring.library.fs import open_source
 from wildstring.permissions import dependency
-from wildstring.playback_state import record_pause
+from wildstring.playback_state import notify_handoff, record_pause
 
 Index = Annotated[int, Field(strict=True, ge=0)]
 BOOK_PROGRESS_FIELDS = """
@@ -215,7 +215,7 @@ def mark_book_complete(db, book_id, user_id, cache_root):
         )
 
 
-def router(database, auth, settings=None):
+def router(database, auth, settings=None, *, events):
     router = APIRouter()
     read = Annotated[dict, Depends(dependency(auth, "personal:read"))]
     write = Annotated[dict, Depends(dependency(auth, "personal:write"))]
@@ -424,9 +424,18 @@ def router(database, auth, settings=None):
                         chapter["file_index"],
                     ),
                 )
-            if handoff and not completed:
-                record_pause(db, user["id"], "audiobook", book_id, body, fields["version"], handoff)
-            return {"book_id": book_id, **fields}
+            changed = kind == "listening" and record_pause(
+                db,
+                user["id"],
+                "audiobook",
+                book_id,
+                body,
+                fields["version"],
+                handoff if not completed else None,
+            )
+        if changed:
+            notify_handoff(events, user["id"], "audiobook", fields["version"])
+        return {"book_id": book_id, **fields}
 
     @router.delete("/books/{book_id}/progress", dependencies=client, status_code=204)
     def clear_progress(

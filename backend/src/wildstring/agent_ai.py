@@ -823,9 +823,10 @@ class Assistant:
         tool_dispatch=None,
         timeline=None,
     ):
-        # A configured chat model has no grant to read user-approved MCP lyric excerpts.
-        if "lyrics:review" in actor.scopes:
-            actor = replace(actor, scopes=actor.scopes - {"lyrics:review"})
+        # External review grants do not authorize the configured chat model.
+        reviews = {"lyrics:review", "books:review"}
+        if not reviews.isdisjoint(actor.scopes):
+            actor = replace(actor, scopes=frozenset(actor.scopes) - reviews)
         definitions = [
             item
             for item in tool_definitions()

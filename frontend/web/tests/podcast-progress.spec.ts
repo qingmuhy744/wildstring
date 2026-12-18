@@ -49,15 +49,34 @@ async function local(page: Page) {
   });
 }
 
-test('主动恢复接续另一设备更新的较小位置', async ({ page }) => {
+test('原位和同秒书签不重复定位，跨秒回退先定位再播放', async ({ page }) => {
   await login(page);
   await otherDevice(page, 7);
   await episodes(page);
   await start(page);
+  await expect.poll(async () => (await audio(page)).time).toBeGreaterThan(7.3);
+  const media = page.locator('audio');
+  await media.evaluate((element: HTMLAudioElement) => {
+    element.dataset.events = '';
+    for (const name of ['seeking', 'seeked', 'play']) {
+      element.addEventListener(name, () => (element.dataset.events += name + ' '));
+    }
+  });
+  for (const remote of [false, true]) {
+    await page.getByRole('button', { name: '暂停', exact: true }).click();
+    await expect.poll(async () => (await local(page))?.dirty).toBe(false);
+    const paused = (await audio(page)).time;
+    if (remote) await otherDevice(page, Math.floor(paused));
+    await page.getByRole('button', { name: '播放', exact: true }).click();
+    await expect(media).toHaveAttribute('data-events', 'play ');
+    expect((await audio(page)).time).toBeGreaterThanOrEqual(paused);
+    await media.evaluate((element) => (element.dataset.events = ''));
+  }
   await page.getByRole('button', { name: '暂停', exact: true }).click();
   await expect.poll(async () => (await local(page))?.dirty).toBe(false);
   const remote = await otherDevice(page, 2);
   await page.getByRole('button', { name: '播放', exact: true }).click();
+  await expect(media).toHaveAttribute('data-events', 'seeking seeked play ');
   await expect.poll(async () => (await audio(page)).time).toBeLessThan(5);
   await expect.poll(async () => (await audio(page)).paused).toBe(false);
   await expect.poll(async () => (await state(page)).session_id).not.toBe(remote.session_id);

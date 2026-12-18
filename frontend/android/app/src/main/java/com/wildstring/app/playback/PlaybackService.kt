@@ -269,7 +269,12 @@ class PlaybackService : MediaSessionService() {
                     applyingPodcast = true
                     // Podcast streams use the original timeline. The controller-facing wrapper
                     // can omit SEEK until the source is ready; ExoPlayer retains an early seek.
-                    engine.seekTo((preparation as PodcastPreparation.Play).positionMs)
+                    val target = (preparation as PodcastPreparation.Play).positionMs
+                    // The server stores whole seconds. Keep the decoder position for a local resume.
+                    val sameSecond = start == PodcastStart.RESUME && !automaticNext && explicit == null &&
+                        progressEntry == item.mediaId && restoredPodcastEntry == null &&
+                        engine.playbackState == Player.STATE_READY && engine.currentPosition / 1000 == target / 1000
+                    if (!sameSecond) engine.seekTo(target)
                     progressEntry = item.mediaId
                     restoredPodcastEntry = null
                     resumeSeekMs = null

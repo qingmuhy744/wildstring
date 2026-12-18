@@ -1,11 +1,15 @@
-import { PodcastTranscript, useEpisodeTranscript, type Segment } from './podcast-transcript';
+import {
+  NotesTimeline,
+  PodcastTranscript,
+  useEpisodeTranscript,
+  type Segment,
+} from './podcast-transcript';
 import type { CastController } from './cast';
 import { restrictedRange, VolumeRange } from './cast-output';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { time } from './api';
 import { Cover } from './cover';
-import { FavoriteButton, type Favorites } from './favorites';
 import { usePlaybackPosition } from './playback-state';
 import { useSeekPreview } from './seek-preview';
 import { PlaybackGlyph } from './playback-glyph';
@@ -527,18 +531,18 @@ function Upcoming({ player }: { player: Player }) {
 
 export function PodcastStage({
   player,
-  favorites,
   cast,
   active,
   showQueue,
+  onReadingChapters,
   onOpenPodcast,
   onPreview,
 }: {
   player: Player;
-  favorites: Favorites;
   cast?: CastController;
   active: boolean;
   showQueue: boolean;
+  onReadingChapters: (visible: boolean) => void;
   onOpenPodcast?: (id: string) => void;
   onPreview: () => void;
 }) {
@@ -570,15 +574,23 @@ export function PodcastStage({
   const seek = canSeek
     ? (seconds: number) => (cast ? void cast.seekRemote(seconds) : player.seek(seconds))
     : undefined;
-  const notes =
-    transcript && segments
-      ? null
-      : renderPodcastDescription(description ?? '', {
-          duration,
-          timeline: transcript ? timeline : undefined,
-          onTimecode: seek,
-        });
+  const notes = renderPodcastDescription(description ?? '', {
+    duration,
+    timeline: transcript ? timeline : undefined,
+    onTimecode: seek,
+  });
+  const [focusFor, setFocusFor] = useState<string | null>(null);
+  const focused = transcript && !!segments && focusFor === track.id;
+  const hasChapters = transcript && !!segments && timeline.size > 0;
   useEffect(() => {
+    if (!transcript || showQueue) setFocusFor(null);
+  }, [transcript, showQueue]);
+  const chapterList = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    onReadingChapters(hasChapters);
+  }, [hasChapters, onReadingChapters]);
+  useEffect(() => {
+    if (transcript) return;
     const root = reader.current!;
     const observer = new IntersectionObserver(
       ([entry]) =>
@@ -593,11 +605,12 @@ export function PodcastStage({
   }, [track.id, transcript]);
   const [away, setAway] = useState(false);
   useEffect(() => {
-    const root = reader.current!;
+    const root = hasChapters ? chapterList.current : reader.current;
+    setAway(false);
+    if (!root) return;
     const codes = Array.from(root.querySelectorAll<HTMLElement>('[data-timecode]'))
       .map((node) => ({ node, seconds: Number(node.dataset.timecode) }))
       .sort((a, b) => b.seconds - a.seconds);
-    setAway(false);
     if (!active || !codes.length) return;
     let current: HTMLElement | undefined;
     const observer = new IntersectionObserver(
@@ -625,14 +638,38 @@ export function PodcastStage({
       observer.disconnect();
       current?.removeAttribute('aria-current');
     };
-  }, [active, position, track.id, description, duration, canSeek, transcript, segments]);
-  const listeningStatus = (cast ? cast.activeState?.state === 'buffering' : player.buffering)
-    ? t('podcastStage.tuning')
-    : (cast ? cast.playing : player.playing)
-      ? t('podcastStage.onAir')
-      : t('podcastStage.paused');
+  }, [
+    active,
+    position,
+    track.id,
+    description,
+    duration,
+    canSeek,
+    transcript,
+    segments,
+    hasChapters,
+    showQueue,
+  ]);
+  const backToSection = away && (
+    <button
+      type="button"
+      className="article-return"
+      onClick={() => {
+        const root = hasChapters ? chapterList.current : reader.current;
+        root?.querySelector('[aria-current="time"]')?.scrollIntoView({
+          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+          block: 'center',
+        });
+      }}
+    >
+      {t('podcastStage.jumpSection')}
+    </button>
+  );
   return (
-    <div className="podcast-stage">
+    <div
+      className={transcript && segments ? 'podcast-stage reading-transcript' : 'podcast-stage'}
+      data-focused={focused || undefined}
+    >
       <div className="podcast-device-column">
         <Radio
           duration={duration}
@@ -641,6 +678,17 @@ export function PodcastStage({
           active={active}
           onPreview={onPreview}
         />
+        {hasChapters && !showQueue && (
+          <aside className="radio-programme radio-chapters" aria-label={t('podcastStage.timeline')}>
+            <header className="programme-heading">
+              <h2>{t('podcastStage.timeline')}</h2>
+              {backToSection}
+            </header>
+            <div className="episode-transcript" ref={chapterList}>
+              <NotesTimeline timeline={timeline} seek={seek} />
+            </div>
+          </aside>
+        )}
         {showQueue &&
           (cast ? (
             <aside className="radio-programme" aria-label={t('podcastStage.upNextAria')}>
@@ -673,15 +721,6 @@ export function PodcastStage({
           ))}
       </div>
       <article className="radio-newspaper" aria-label={t('podcastStage.newspaperAria')}>
-        <div className="newspaper-masthead">
-          <span>THE WILDSTRING JOURNAL</span>
-          <strong>{t('podcastStage.newspaperTitle')}</strong>
-          <span>
-            {t('podcastStage.newspaperSloganLine1')}
-            <br />
-            {t('podcastStage.newspaperSloganLine2')}
-          </span>
-        </div>
         <div className="newspaper-edition">
           <div className="newspaper-modes">
             <button type="button" aria-pressed={!transcript} onClick={() => setTranscriptFor(null)}>
@@ -695,13 +734,27 @@ export function PodcastStage({
               {t('podcastStage.transcript')}
             </button>
           </div>
-          {pinned ? (
-            <>
-              <span className="pinned-episode">{track.title}</span>
-              <FavoriteButton track={track} favorites={favorites} />
-            </>
+          {!hasChapters && backToSection}
+          {transcript || pinned ? (
+            <span className="pinned-episode" title={track.title}>
+              {track.title}
+            </span>
           ) : (
-            <span>{date(track.release_date)}</span>
+            <time>{date(track.release_date)}</time>
+          )}
+          {transcript && segments && (
+            <button
+              type="button"
+              className="transcript-focus"
+              aria-pressed={focused}
+              onClick={() => {
+                if (!focused && showQueue) onReadingChapters(true);
+                if (focused && !hasChapters) onReadingChapters(false);
+                setFocusFor(focused ? null : track.id);
+              }}
+            >
+              {t(focused ? 'podcastStage.exitFocus' : 'podcastStage.focus')}
+            </button>
           )}
         </div>
         <div
@@ -713,34 +766,30 @@ export function PodcastStage({
             transcript ? 'podcastStage.transcript' : 'podcastStage.episodeDescriptionAria',
           )}
         >
-          <header className="newspaper-article-header">
-            <span className="print-kicker">
-              {t('podcastStage.currentEpisodeKicker', { status: listeningStatus })}
-            </span>
-            <div className="newspaper-episode-title">
-              <h1>{track.title}</h1>
-              <FavoriteButton track={track} favorites={favorites} />
-            </div>
-            <div className="newspaper-byline">
-              {track.podcast_id && onOpenPodcast ? (
-                <button
-                  type="button"
-                  className="stage-show-link"
-                  aria-label={t('organizeIntake.openShow', {
-                    name: track.album || t('podcastStage.podcastShowDefault'),
-                  })}
-                  onClick={() => onOpenPodcast(track.podcast_id!)}
-                >
-                  {track.album || t('podcastStage.podcastShowDefault')}
-                </button>
-              ) : (
-                <span>{track.album || t('podcastStage.podcastShowDefault')}</span>
-              )}
-              <span>
-                {time(duration)} · {track.format.toUpperCase()}
-              </span>
-            </div>
-          </header>
+          {!transcript && (
+            <header className="newspaper-article-header">
+              <h1 className="newspaper-episode-title">{track.title}</h1>
+              <div className="newspaper-byline">
+                {track.podcast_id && onOpenPodcast ? (
+                  <button
+                    type="button"
+                    className="stage-show-link"
+                    aria-label={t('organizeIntake.openShow', {
+                      name: track.album || t('podcastStage.podcastShowDefault'),
+                    })}
+                    onClick={() => onOpenPodcast(track.podcast_id!)}
+                  >
+                    {track.album || t('podcastStage.podcastShowDefault')}
+                  </button>
+                ) : (
+                  <span>{track.album || t('podcastStage.podcastShowDefault')}</span>
+                )}
+                <span>
+                  {time(duration)} · {track.format.toUpperCase()}
+                </span>
+              </div>
+            </header>
+          )}
           <div className="newspaper-body">
             {transcript ? (
               <PodcastTranscript
@@ -748,7 +797,7 @@ export function PodcastStage({
                 hasLocalOverride={hasLocalOverride}
                 session={session}
                 onLoad={(rows) => setLoaded(rows ? { episode: track.id, segments: rows } : null)}
-                timeline={timeline}
+                timeline={segments ? undefined : timeline}
                 position={position}
                 seek={seek}
               />
@@ -760,40 +809,7 @@ export function PodcastStage({
               <p>{t('podcastStage.noDescriptionText')}</p>
             )}
           </div>
-          {!transcript && (
-            <div className="newspaper-end" aria-hidden="true">
-              ◆
-            </div>
-          )}
         </div>
-        <footer className="newspaper-footer">
-          {away ? (
-            <button
-              className="article-return"
-              onClick={() => {
-                reader.current?.querySelector('[aria-current="time"]')?.scrollIntoView({
-                  behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
-                    ? 'instant'
-                    : 'smooth',
-                  block: 'center',
-                });
-              }}
-            >
-              {t('podcastStage.jumpSection')}
-            </button>
-          ) : (
-            <span>{t('podcastStage.privateListeningTime')}</span>
-          )}
-          <span>
-            {t('podcastStage.scrollRead', {
-              timecodeJump:
-                canSeek &&
-                (transcript ? !!segments || timeline.size > 0 : description?.match(/\d+:\d{2}/))
-                  ? t('podcastStage.timecodeJump')
-                  : '',
-            })}
-          </span>
-        </footer>
       </article>
     </div>
   );

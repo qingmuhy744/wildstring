@@ -110,7 +110,7 @@ TOOLS = {
         {},
     ),
     "create_draft": (
-        "生成有版本和依据的草案（修改曲库前先读 get_application_policy；可传 idempotency_key，同键重试须匹配初次提交的类型、作用库、标题与 payload；metadata_batch 支持 shared_overrides；playlist 增量修改可传 operation='patch'；lyrics_batch 基于 lyric_scan；lyrics_revision 需 lyrics:review、逐行旧文和 evidence，仅站内人工确认；podcast_transcript_review 需 library:manage 与至少一条 evidence，按原稿版本和从 0 开始的段落编号，partial 必须有修改，complete 可无修改，文字共限 2 万字；两者均需站内人工确认；cover 支持 suggestion_id 或同专辑 source_track_id 复用）；默认 summary=true 省略 payload/before/evidence，返回已知批量目标计数并折叠批量 result（传 summary=false 或调用 get_draft 获取完整明细）；用户开启自动整理且凭据有 drafts:apply 时，授权类型会直接应用；以返回 status 为准，共享曲库修改需要管理员。book_curation 的 payload 仅接受 book_id、state_digest、metadata、chapters、skipped_files。没有 HTTPS 来源链接时省略 evidence[].url。",
+        "先读 get_application_policy。草案可用 idempotency_key 同参重试。默认仅返回摘要，完整差异用 get_draft。自动应用需用户授权与 drafts:apply，以 status 为准。lyrics_revision 需 lyrics:review 和人工确认。podcast_transcript_review 需 library:manage。有声书校对先用 get_book_detail 指定 transcript_chapter，按段提交 book_transcript_review。审校须 evidence，无 HTTPS 来源省略 url。",
         "drafts:write",
         False,
         {

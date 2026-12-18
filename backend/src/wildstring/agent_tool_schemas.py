@@ -8,6 +8,7 @@ from wildstring.agent_book_models import (
     BookCurationBatchPayload,
     BookCurationPayload,
     BookRuleProposal,
+    BookTranscriptReview,
 )
 from wildstring.agent_common import TRACK_FILTER_LENGTHS, TRACK_SEARCH_ROLES
 from wildstring.agent_curation_models import MetadataBatch
@@ -124,6 +125,7 @@ def describe(name, schema):
             "album_metadata",
             "book_curation",
             "book_curation_batch",
+            "book_transcript_review",
             "book_rule",
             TRANSCRIPT_REVIEW,
         ]
@@ -150,6 +152,7 @@ def describe(name, schema):
         ]
         for kind, model in (
             (TRANSCRIPT_REVIEW, TranscriptReview),
+            ("book_transcript_review", BookTranscriptReview),
             ("lyrics_revision", LyricsRevision),
         ):
             one_of_schemas.append(

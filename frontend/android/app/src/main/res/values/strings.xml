@@ -655,6 +655,8 @@
     <string name="agent_pol_kind_lyrics">Lyrics</string>
     <string name="agent_pol_kind_metadata">Track Info</string>
     <string name="agent_pol_kind_album_metadata">Album description</string>
+    <string name="agent_pol_kind_podcast_transcript">Podcast transcript review</string>
+    <string name="agent_pol_kind_book_transcript">Audiobook transcript review</string>
     <string name="agent_pol_kind_book_curation">Book curation</string>
     <string name="agent_album_target">Target album %1$s</string>
     <string name="agent_pol_kind_metadata_batch">Batch Album Info</string>

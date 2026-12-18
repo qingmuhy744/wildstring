@@ -2743,7 +2743,7 @@ class PodcastManager:
 
 
 def podcast_router(
-    manager: PodcastManager, auth: Auth, *, search: Any, identity_backfill: Any
+    manager: PodcastManager, auth: Auth, *, search: Any, identity_backfill: Any, events
 ) -> APIRouter:
     from wildstring import podcast_opml, podcast_people
 
@@ -3254,6 +3254,8 @@ def podcast_router(
         user: Annotated[dict, Depends(auth.require_session)],
         x_wildstring_handoff: Annotated[Literal["queue", "show", "off"] | None, Header()] = None,
     ):
-        return save_progress(manager, user["id"], episode_id, payload, x_wildstring_handoff)
+        return save_progress(
+            manager, user["id"], episode_id, payload, x_wildstring_handoff, events=events
+        )
 
     return router

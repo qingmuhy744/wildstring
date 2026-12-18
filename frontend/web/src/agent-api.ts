@@ -32,6 +32,7 @@ export interface AgentDraft {
     | 'lyrics'
     | 'lyrics_batch'
     | 'lyrics_revision'
+    | 'book_transcript_review'
     | 'podcast_transcript_review'
     | 'cover'
     | 'album_metadata'

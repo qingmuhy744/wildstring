@@ -8,6 +8,8 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from wildstring.books import transcripts
+from wildstring.books.access import book_record
 from wildstring.library.scope import visible_libraries
 from wildstring.permissions import require_scope, scopes_for
 from wildstring.podcast_access import catalog_manager, require_episode, require_programme
@@ -141,11 +143,15 @@ def next_job(db, worker_id, caps, now):
            LEFT JOIN tracks t ON t.id=j.track_id
            WHERE j.status='queued' AND COALESCE(b.paused,0)=0
            AND (j.retry_at IS NULL OR j.retry_at<=:now)
-           AND j.job_type IN (SELECT value FROM json_each(:types))
+           AND CASE WHEN j.book_id IS NOT NULL THEN 'audiobook' ELSE j.job_type END
+               IN (SELECT value FROM json_each(:types))
            AND (:prefetch=0 OR j.batch_id IS NOT NULL)
            AND (:priority=0 OR j.mode='after_chunk')
            AND (j.mode!='after_chunk' OR :can_switch)
            AND (j.mode!='dedicated' OR j.target_worker=:worker)
+           AND (j.book_id IS NULL OR EXISTS (
+                SELECT 1 FROM worker_book_libraries g JOIN books bk ON bk.library_id=g.library_id
+                WHERE g.worker_id=:worker AND bk.id=j.book_id))
            AND (j.track_id IS NULL OR EXISTS (SELECT 1 FROM worker_libraries g
                 WHERE g.worker_id=:worker AND g.library_id=t.library_id))
            ORDER BY (j.batch_id IS NOT NULL),j.created_at,j.rowid""",
@@ -159,9 +165,12 @@ def next_job(db, worker_id, caps, now):
         },
     )
     for job in rows:
-        if job["track_id"]:
+        if job["track_id"] or job["book_id"]:
             try:
-                authorized_audio(db, job, worker_id)
+                if job["book_id"]:
+                    transcripts.authorized_audio(db, job, worker_id)
+                else:
+                    authorized_audio(db, job, worker_id)
             except HTTPException as error:
                 db.execute(
                     """UPDATE compute_jobs SET status='failed',stage='failed',retryable=0,
@@ -176,7 +185,7 @@ def next_job(db, worker_id, caps, now):
 def _job(db, job_id, user):
     row = db.execute(
         """SELECT id,version,status,job_type,worker_name,stage,progress_chunk,total_chunks,
-        elapsed_sec,error_code,retryable,created_at,started_at,completed_at,track_id,episode_id,
+        elapsed_sec,error_code,retryable,created_at,started_at,completed_at,track_id,episode_id,book_id,chapter_index,
         batch_id,target_worker,switch_chunk,requested_by_user_id,mode,retry_at,lease_expires_at,
         json_extract(metrics_json,'$.stage_seconds') AS stage_seconds
         FROM compute_jobs WHERE id=?""",
@@ -184,7 +193,10 @@ def _job(db, job_id, user):
     ).fetchone()
     if not row:
         raise HTTPException(404, "job_not_found")
-    if row["episode_id"]:
+    if row["book_id"]:
+        book_record(db, row["book_id"], user)
+        require_scope(user, "books:write")
+    elif row["episode_id"]:
         require_episode(db, user["id"], row["episode_id"])
         if not catalog_manager(db, user["id"]):
             raise HTTPException(403, "transcription_forbidden")
@@ -216,6 +228,8 @@ def _status(db, row):
             "completed_at",
             "track_id",
             "episode_id",
+            "book_id",
+            "chapter_index",
             "batch_id",
             "target_worker",
             "switch_chunk",

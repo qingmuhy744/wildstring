@@ -245,6 +245,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             auth,
             transcoding,
             podcasts=podcasts,
+            events=cast_hub.events,
             search_gate=podcast_search.gate,
             allow_fake_ip=current.podcast_allow_fake_ip,
         )
@@ -264,7 +265,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(listening_router(repository, auth, providers))
     app.include_router(playlist_router(playlists, auth))
     app.include_router(management_router(management, auth))
-    app.include_router(experience_router(repository, auth, providers, platform))
+    app.include_router(
+        experience_router(repository, auth, providers, platform, events=cast_hub.events)
+    )
     app.include_router(podcasts.resources.router(auth))
     app.include_router(podcast_transcription.router(auth))
     app.include_router(compute.router(podcast_transcription, auth))
@@ -274,6 +277,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             podcasts,
             auth,
             search=podcast_search,
+            events=cast_hub.events,
             identity_backfill=podcast_identity_backfill,
         )
     )

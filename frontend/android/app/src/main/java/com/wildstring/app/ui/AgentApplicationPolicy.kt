@@ -21,6 +21,8 @@ internal fun applicationPolicyKindLabelRes(kind: String): Int? = when (kind) {
     "cover" -> R.string.agent_pol_kind_cover
     "lyrics" -> R.string.agent_pol_kind_lyrics
     "intake" -> R.string.agent_pol_kind_intake
+    "podcast_transcript_review" -> R.string.agent_pol_kind_podcast_transcript
+    "book_transcript_review" -> R.string.agent_pol_kind_book_transcript
     "book_curation" -> R.string.agent_pol_kind_book_curation
     else -> null
 }

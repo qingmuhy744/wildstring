@@ -175,6 +175,27 @@ class PodcastResumeServiceTest {
                     synchronized(writes) { writes.filter { it.first == "fourth" && bodyOf("fourth", it)?.get("event")?.asString == "play" }
                         .all { bodyOf("fourth", it)?.get("intent")?.asString == "resume" } })
 
+                await("Fractional playback position before pausing") {
+                    onMain { player.currentPosition % 1000 in 350..650 }
+                }
+                onMain { player.pause() }
+                await("Pause checkpoint") {
+                    synchronized(writes) { writes.any { bodyOf("fourth", it)?.get("event")?.asString == "pause" } }
+                }
+                val paused = onMain { player.currentPosition }
+                synchronized(bookmarks) {
+                    val fourth = bookmarks.getValue("fourth")
+                    bookmarks["fourth"] = fourth.copy(version = fourth.version + 1, sessionId = "other-pause",
+                        deviceId = "other-device", sequence = 1, positionSeconds = paused / 1000)
+                }
+                val priorReads = synchronized(reads) { reads.count { it == "fourth" } }
+                onMain { player.play() }
+                await("Local resume still checks the other device's bookmark") {
+                    synchronized(reads) { reads.count { it == "fourth" } > priorReads } && onMain { player.isPlaying }
+                }
+                assertTrue("Same-second resume must not replay the fractional part: ${diagnostics()}",
+                    onMain { player.currentPosition >= paused })
+
                 // Queue context: a completed queued entry stays put instead of following the show line.
                 synchronized(bookmarks) {
                     val first = bookmarks.getValue("first")

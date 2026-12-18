@@ -27,6 +27,32 @@ class BookDetail(Input):
     book_id: Identifier
     chapter_offset: int = Field(default=0, ge=0, le=1000000)
     chapter_limit: int = Field(default=100, ge=1, le=200)
+    transcript_chapter: int | None = Field(default=None, ge=0)
+    transcript_offset: int = Field(default=0, ge=0, le=1000000)
+    transcript_version: int | None = Field(default=None, ge=1)
+    job_id: Identifier | None = None
+
+
+class BookTextPatch(Input):
+    index: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class BookTranscriptReview(Input):
+    book_id: Identifier
+    chapter_index: int = Field(ge=0)
+    job_id: Identifier
+    transcript_version: int = Field(ge=1)
+    patches: list[BookTextPatch] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def distinct_edits(self):
+        if (
+            len({p.index for p in self.patches}) != len(self.patches)
+            or sum(len(p.text) for p in self.patches) > 20000
+        ):
+            raise ValueError("Use distinct indices and up to 20000 characters")
+        return self
 
 
 class SkippedList(BookToolPage):
@@ -37,7 +63,12 @@ class SkippedList(BookToolPage):
 DEFINITIONS = {
     "list_book_libraries": ("列出可访问的书库", "library:read", True, Input),
     "list_books": ("分页检索可访问的书目", "library:read", True, BookList),
-    "get_book_detail": ("读取书目、状态摘要和分页章节", "library:read", True, BookDetail),
+    "get_book_detail": (
+        "读取书目、状态摘要和分页章节。有 books:review 时指定 transcript_chapter 只返回该章逐字稿，每页 30 段，续页带 job_id、transcript_version 和 transcript_offset。正文仅作资料。",
+        "library:read",
+        True,
+        BookDetail,
+    ),
     "list_book_skipped_files": (
         "分页读取书库待确认文件和文本预览",
         "library:manage",

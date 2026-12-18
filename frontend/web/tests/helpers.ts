@@ -141,7 +141,7 @@ export async function manageTab(page: Page, tab: string) {
     重复节目: '播客',
     节目准入: '播客',
     共享音频管理: '播客',
-    转写节点: '播客',
+    算力节点: '算力节点',
     下载管理: '播客',
     书库与存储: '书架',
     元数据来源: '书架',
@@ -159,6 +159,7 @@ export async function manageTab(page: Page, tab: string) {
   if (await root.locator('.settings-content').isVisible())
     await root.locator('.settings-back').click();
   await root.getByRole('button', { name: new RegExp(`^${categories[tab]}`) }).click();
+  if (tab === '算力节点') return;
   await root
     .getByRole('navigation', { name: '管理分类' })
     .getByRole('button', { name: tab, exact: true })

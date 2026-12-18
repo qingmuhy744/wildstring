@@ -24,6 +24,7 @@ from starlette.background import BackgroundTask
 
 from wildstring import compute, worker_load
 from wildstring.auth import Auth, token_hash
+from wildstring.books import transcripts as book_transcripts
 from wildstring.compute import PROTOCOL_VERSION, WORKER_ONLINE_WINDOW_SEC
 from wildstring.database import Database
 from wildstring.library.streaming import AudioResponse
@@ -306,7 +307,12 @@ class LibraryGrants(BaseModel):
     library_ids: set[str]
 
 
+class TranscriptionBatch(EpisodeBatch):
+    content_mode: book_transcripts.ContentMode = "podcast"
+
+
 class EnqueueTranscriptionRequest(BaseModel):
+    content_mode: book_transcripts.ContentMode = "podcast"
     job_type: Literal["transcribe", "voiceprint_only"] = "transcribe"
     force: bool = False
     audio_fetch_mode: str | None = None
@@ -369,7 +375,7 @@ def _insert_job(
             id, episode_id, requested_by_user_id, job_type, status, stage,
             audio_fetch_mode, extract_voiceprints, hotwords_json, prompt,
             language, extra_options_json, created_at, updated_at,batch_id
-        ) VALUES (?, ?, ?, ?, 'queued', 'queued', ?, ?, ?, ?, ?, '{}', ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, 'queued', 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING id, status, stage, progress_chunk, total_chunks
         """,
             (
@@ -378,10 +384,11 @@ def _insert_job(
                 user_id,
                 body.job_type,
                 fetch_mode,
-                int(body.extract_voiceprints),
+                int(body.extract_voiceprints and body.content_mode == "podcast"),
                 json.dumps(hotwords, ensure_ascii=False),
                 body.prompt.strip() if body.prompt else None,
                 body.language.strip() if body.language else None,
+                json.dumps({"content_mode": body.content_mode}),
                 now,
                 now,
                 batch_id,
@@ -741,13 +748,13 @@ class PodcastTranscriptionService:
             "online_workers": online,
         }
 
-    def enqueue_batch(self, podcast_id: str, user_id: str, body: EpisodeBatch) -> dict:
+    def enqueue_batch(self, podcast_id: str, user_id: str, body: TranscriptionBatch) -> dict:
         with self.database.connect(write=True) as db:
             db.execute("BEGIN IMMEDIATE")
             rows = _batch_states(db, podcast_id, user_id, body)
             if not self._worker_counts(db)[0]:
                 raise HTTPException(409, "transcription_worker_required")
-            options = EnqueueTranscriptionRequest()
+            options = EnqueueTranscriptionRequest(content_mode=body.content_mode)
             queued = [row["id"] for row in rows if row["state"] == "available"]
             batch_id = uuid4().hex if queued else None
             if batch_id:
@@ -898,7 +905,7 @@ class PodcastTranscriptionService:
         if len(caps_json) > 16384:
             raise HTTPException(413, "capabilities_payload_too_large")
         types = caps.get("job_types")
-        if not types or not set(types).issubset(_ALLOWED_JOB_TYPES):
+        if not types or not set(types).issubset(_ALLOWED_JOB_TYPES | {"audiobook"}):
             raise HTTPException(422, "invalid_worker_job_types")
         temporary = any(
             caps.get(flag) is True for flag in ("priority_only", "before_prefetch", "prefetch_only")
@@ -978,6 +985,21 @@ class PodcastTranscriptionService:
             if claimed is None or claimed["worker_id"] != worker["id"]:
                 return None
             claimed_row = dict(claimed)
+            if claimed["book_id"]:
+                snapshot = json.loads(claimed["extra_options_json"])
+                return {
+                    "job_id": claimed["id"],
+                    "job_type": "transcribe",
+                    "book_id": claimed["book_id"],
+                    "chapter_index": claimed["chapter_index"],
+                    "extra_options": {"content_mode": snapshot["content_mode"]},
+                    "extract_voiceprints": False,
+                    "audio_fetch_mode": "nas_only",
+                    "nas_audio_url": f"/api/v1/podcasts/transcription-jobs/{claimed['id']}/audio",
+                    "audio_duration_sec": (snapshot["end_file_ms"] - snapshot["start_file_ms"])
+                    / 1000,
+                    "lease_sec": DEFAULT_LEASE_SEC,
+                }
             if claimed["track_id"]:
                 payload = json.loads(claimed["extra_options_json"])
                 return {
@@ -1074,6 +1096,12 @@ class PodcastTranscriptionService:
             if expires is not None and expires < now_dt:
                 raise HTTPException(409, "job_lease_expired")
 
+            if job["book_id"]:
+                path, chapter = book_transcripts.authorized_audio(db, job, worker["id"])
+                ffmpeg = shutil.which("ffmpeg")
+                if not ffmpeg or not _ffmpeg_supports_libopus(ffmpeg):
+                    raise HTTPException(503, "chapter_encoder_unavailable")
+                return self._stream_compact_opus(path, ffmpeg, None, chapter=chapter)
             if job["track_id"]:
                 source = compute.authorized_audio(db, job, worker["id"])
                 if source["storage_backend"] == "gdrive":
@@ -1125,14 +1153,22 @@ class PodcastTranscriptionService:
         self,
         local_path: Path,
         ffmpeg_bin: str,
-        lease_token: str,
+        lease_token: str | None,
+        *,
+        chapter: sqlite3.Row | None = None,
     ) -> StreamingResponse:
         cmd = [
             ffmpeg_bin,
             "-v",
             "error",
+            *(["-ss", str(chapter["start_file_ms"] / 1000)] if chapter else []),
             "-i",
             str(local_path),
+            *(
+                ["-t", str((chapter["end_file_ms"] - chapter["start_file_ms"]) / 1000)]
+                if chapter
+                else []
+            ),
             "-vn",
             "-ac",
             "1",
@@ -1149,7 +1185,8 @@ class PodcastTranscriptionService:
         try:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except Exception:
-            self.podcasts.resources.release_lease(lease_token)
+            if lease_token:
+                self.podcasts.resources.release_lease(lease_token)
             raise
 
         def _iter_chunks() -> Iterator[bytes]:
@@ -1172,7 +1209,8 @@ class PodcastTranscriptionService:
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait(timeout=5)
-                self.podcasts.resources.release_lease(lease_token)
+                if lease_token:
+                    self.podcasts.resources.release_lease(lease_token)
 
         return StreamingResponse(
             _iter_chunks(),
@@ -1307,7 +1345,27 @@ class PodcastTranscriptionService:
             if body_job_type != job_type:
                 raise HTTPException(422, "job_type_mismatch")
 
-            if job_type == "lyrics_align":
+            output = body.lyrics_result if job_type == "lyrics_align" else None
+            if job["book_id"]:
+                _, chapter = book_transcripts.authorized_audio(db, job, worker["id"])
+                segments = validate_protocol_segments(body.segments)
+                if (
+                    not segments
+                    or len(segments) != len(body.segments)
+                    or any(s["end"] > chapter["duration_ms"] / 1000 + 0.25 for s in segments)
+                ):
+                    raise HTTPException(422, "invalid_chapter_transcript")
+                result = {
+                    "book_id": job["book_id"],
+                    "chapter_index": job["chapter_index"],
+                    "segment_count": len(segments),
+                }
+                mode = json.loads(job["extra_options_json"])["content_mode"]
+                names = (
+                    {segment_cluster_id(s): "说书人" for s in segments} if mode == "pingshu" else {}
+                )
+                output = {"raw": render_player_segments(segments, names)}
+            elif job_type == "lyrics_align":
                 from wildstring.lyrics_alignment import validate_result
 
                 compute.authorized_audio(db, job, worker["id"])
@@ -1353,7 +1411,12 @@ class PodcastTranscriptionService:
                     if not segments:
                         raise HTTPException(422, "empty_transcript")
                     reset_episode(db, episode_id)
-                    speaker_map = resolve_local_speaker_map(segments, cluster_embeddings, cue_seeds)
+                    mode = json.loads(job["extra_options_json"]).get("content_mode")
+                    speaker_map = (
+                        {segment_cluster_id(s): "说书人" for s in segments}
+                        if mode == "pingshu"
+                        else resolve_local_speaker_map(segments, cluster_embeddings, cue_seeds)
+                    )
                     rendered = render_player_segments(segments, speaker_map)
                     speaker_count = len({s["speaker"] for s in rendered if s.get("speaker")})
                     db.execute(
@@ -1422,9 +1485,7 @@ class PodcastTranscriptionService:
                 WHERE id = ?
                 """,
                 (
-                    json.dumps(body.lyrics_result, ensure_ascii=False)
-                    if job_type == "lyrics_align"
-                    else None,
+                    json.dumps(output, ensure_ascii=False) if output is not None else None,
                     json.dumps(metrics, ensure_ascii=False),
                     total_chunks,
                     total_chunks,
@@ -1542,12 +1603,54 @@ class PodcastTranscriptionService:
                     )
                 ]
                 grants = db.execute("SELECT worker_id,library_id FROM worker_libraries").fetchall()
+                books = [
+                    dict(r)
+                    for r in db.execute(
+                        "SELECT id,name FROM book_libraries WHERE storage_backend!='gdrive' ORDER BY name"
+                    )
+                ]
+                book_grants = db.execute(
+                    "SELECT worker_id,library_id FROM worker_book_libraries"
+                ).fetchall()
                 for w in workers:
+                    w["book_library_ids"] = [
+                        r["library_id"] for r in book_grants if r["worker_id"] == w["id"]
+                    ]
                     w["library_ids"] = [
                         r["library_id"] for r in grants if r["worker_id"] == w["id"]
                     ]
                 queue = worker_load.overview(db, workers, _now_utc())
-            return {"workers": workers, "libraries": libraries, "queue": queue}
+            return {
+                "workers": workers,
+                "libraries": libraries,
+                "book_libraries": books,
+                "queue": queue,
+            }
+
+        @router.put(
+            "/transcription-workers/{worker_id}/book-libraries",
+            dependencies=[Depends(auth.require_client), Depends(auth.require_owner)],
+        )
+        def set_book_libraries(worker_id: str, body: LibraryGrants):
+            with service.database.connect(write=True) as db:
+                if not db.execute(
+                    "SELECT 1 FROM transcription_workers WHERE id=? AND revoked_at IS NULL",
+                    (worker_id,),
+                ).fetchone():
+                    raise HTTPException(404, "worker_not_found")
+                if not body.library_ids.issubset(
+                    r[0]
+                    for r in db.execute(
+                        "SELECT id FROM book_libraries WHERE storage_backend!='gdrive'"
+                    )
+                ):
+                    raise HTTPException(404, "book_library_not_found")
+                db.execute("DELETE FROM worker_book_libraries WHERE worker_id=?", (worker_id,))
+                db.executemany(
+                    "INSERT INTO worker_book_libraries(worker_id,library_id) VALUES(?,?)",
+                    [(worker_id, key) for key in body.library_ids],
+                )
+            return {"library_ids": sorted(body.library_ids)}
 
         @router.put(
             "/transcription-workers/{worker_id}/libraries",
@@ -1606,7 +1709,7 @@ class PodcastTranscriptionService:
         )
         def enqueue_batch_route(
             podcast_id: str,
-            body: EpisodeBatch,
+            body: TranscriptionBatch,
             user: Annotated[dict, Depends(auth.require_session)],
         ):
             return service.enqueue_batch(podcast_id, user["id"], body)

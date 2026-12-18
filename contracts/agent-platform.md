@@ -8,7 +8,7 @@
 
 `create_draft` 可能按当前整理策略自动应用，因此标记 `destructiveHint=true`。草案应用、拒绝、撤销、配置写入、导入项状态更新和直接控制既有任务也采用此标记。
 
-全量 scope：`library:read, lyrics:review, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
+全量 scope：`library:read, lyrics:review, books:review, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
 
 `GET /credentials`；`POST /credentials {name,scopes,expires_in_days:30}` 返回 `{id,name,scopes,created_at,expires_at,revoked_at,token}`，token 只在创建响应出现（有效期 1–365 天）。`DELETE /credentials/{id}` 立即撤销。原生 `/mcp` 收到请求时认证凭据，在执行写入、联网或可能产生其他副作用的工具前，再核对数据库中的凭据有效期、撤销状态、账号状态和当前可用 scope。
 
@@ -18,6 +18,7 @@
   - `get_lyrics_quality` 按 `track_id` 读取当前生效歌词。最多返回首尾各 5 行，不超过 10 行时只返回一次。中间省略的行数为 `omitted_middle_lines`，非零时 `truncated=true`。质量指标覆盖整首非空歌词行，`quality.timed_coverage` 为带时间戳行占比（0–1），`quality.timeline_monotonic` 表示已有时间戳是否非递减，无时间戳时为 null。检查的是播放器使用的归一化时间轴，不提供全文下载、历史读取或恢复入口。
   - `tag`、`genre`（最多 128 字符）及 `label`（最多 256 字符）按规范化后的值精确匹配，空白表示不筛选。`role` 可为 `artist`、`album_artist`、`vocalist`、`lyricist`、`composer`、`arranger`。同时给出 `artist_id` 时，角色必须属于该贡献者。关键词可搜索标签，曲目投影包含标签、流派、厂牌、目录编号以及作词、作曲、编曲、演唱名单。
 - **书架（`library:read` / `library:manage`）**：`list_book_libraries`、`list_books`、`get_book_detail`、`list_book_skipped_files`。书架工具使用独立书库授权，筛选参数是 `book_library_id`。所有者和曲库管理员可为待确认文件工具授权 `library:manage`；音乐管理工具仍按各自的角色校验。详见[书架契约](bookshelf.md#ai-书目整理)。
+- **有声书逐字稿审阅（`books:review`）** 可按章读取逐字稿，见[有声书逐字稿校对](#有声书逐字稿校对)。
 - **歌词文字审阅（`lyrics:review`）** 可使用 `get_lyrics_for_review`，见[歌词文字修订](#歌词文字修订)。
 - **播客逐字稿（`library:manage`）** 仅节目管理者可用 `list_podcast_transcripts`、`get_podcast_transcript`，见[播客逐字稿审校](#播客逐字稿审校)。
 - **个人曲库与响度偏好（`personal:read` / `personal:write`）**：`get_personal_library {kind:playlists|favorites|history}`, `get_playlist`（单歌单详情含 `version`、`kind` 与分页曲目）, `get_gain_settings`, `set_gain_settings`, `adjust_gain`
@@ -47,13 +48,14 @@
 - `lyrics_revision` 用于[歌词文字修订](#歌词文字修订)，须在站内审核、应用和撤销。
 - `lyrics_batch`：基于已有 `lyric_scan` 就绪条目的同库批量歌词草案（`{scan_id,items:[{item_id,candidate_id,offset_ms?}]}`，1–50 首；固定人工确认并校验 `preview_digest`，单事务原子应用与整批撤销，不加入自动整理授权，不可经 MCP `revert_draft` 撤销）
 - `book_curation`：书目元数据、章节批量变更及待确认文本处置。支持 `books:write` 的账号可操作自己的草案，与当前音乐库无关。
+- `book_transcript_review` 用于[按章校对有声书逐字稿](#有声书逐字稿校对)，可单独授权自动应用，支持按版本撤销。
 - `book_curation_batch`：同库/跨库批量书目整理草案（详见下文「多书 AI 整理」），固定待站内人工确认，不支持自动应用与撤销。
-- `podcast_transcript_review` 用于[单集逐字稿校订或整集确认](#播客逐字稿审校)，须由节目管理者在站内审核、应用和撤销。
+- `podcast_transcript_review` 用于[单集逐字稿校订或整集确认](#播客逐字稿审校)，由节目管理者授权自动应用或手动审核，可按版本撤销。
 - `book_rule`：书库级系列别名与噪音词规则草案（详见下文「书库系列规则草案」），固定待站内人工确认，不支持自动应用与撤销。
 
-草案字段：`id,kind,title,payload,evidence,status:pending|approved|applied|rejected|reverted,version,approved_version,created_at,updated_at,reverted_at,revertible,mcp_revertible,result,trace_id`。其中 `revertible` 表示站内服务端是否保有可逆快照，而 `mcp_revertible` 按 MCP 白名单类型（`metadata` / `album_metadata` / `metadata_batch` / `lyrics` / `cover` / `playlist`，不含 `lyrics_batch`）与 7 天时间窗精确标识当前是否允许经 `revert_draft` 撤回。`revert_values` 私有回滚快照仅存服务端内部，绝不进入公开投影或 MCP 输出。`result` 为对象或 null；客户端必须接受显式 null。列表待处理（pending/approved）优先，其余按 updated_at 倒序；按 status 过滤时也按最近处理时间排列（`status=history` 包含 `approved|applied|rejected|reverted`）。Android 默认待处理视图，简单歌单草案保留确认，复杂元数据与书目核对仍在 Web 处理；已应用/已拒绝/已撤销自动进入处理记录（展示只读变更摘要，并在存在 `revertible` / `draft_revertible` 时于通知与处理记录提供简单的单条确认撤销）。Web 在手动审核模式下默认待确认，在自动整理模式下默认进入处理记录（若有待确认项则显示待确认数量并可一键切换），保留已应用/已拒绝/已撤销视图。共享曲库修改（元数据、封面、歌词候选、导入项）仅管理员可创建和应用。证据为 `{source,summary,url?}`，最多 20 项。来源链接须为 HTTPS，空串和纯空白按未提供处理。`book_curation` 的 payload 仅接受 `book_id`、`state_digest`、`metadata`、`chapters`、`skipped_files`，其中两份列表传 null 按空列表处理。元数据更新合并既有人工覆盖，不清空无关修改。
+草案字段：`id,kind,title,payload,evidence,status:pending|approved|applied|rejected|reverted,version,approved_version,created_at,updated_at,reverted_at,revertible,mcp_revertible,result,trace_id`。其中 `revertible` 表示站内服务端是否保有可逆快照，而 `mcp_revertible` 按 MCP 白名单类型（`metadata` / `album_metadata` / `metadata_batch` / `lyrics` / `cover` / `playlist` / `podcast_transcript_review` / `book_transcript_review`，不含 `lyrics_batch`）与 7 天时间窗精确标识当前是否允许经 `revert_draft` 撤回。`revert_values` 私有回滚快照仅存服务端内部，绝不进入公开投影或 MCP 输出。`result` 为对象或 null；客户端必须接受显式 null。列表待处理（pending/approved）优先，其余按 updated_at 倒序；按 status 过滤时也按最近处理时间排列（`status=history` 包含 `approved|applied|rejected|reverted`）。Android 默认待处理视图，简单歌单草案保留确认，复杂元数据与书目核对仍在 Web 处理；已应用/已拒绝/已撤销自动进入处理记录（展示只读变更摘要，并在存在 `revertible` / `draft_revertible` 时于通知与处理记录提供简单的单条确认撤销）。Web 在手动审核模式下默认待确认，在自动整理模式下默认进入处理记录（若有待确认项则显示待确认数量并可一键切换），保留已应用/已拒绝/已撤销视图。共享曲库修改（元数据、封面、歌词候选、导入项）仅管理员可创建和应用。证据为 `{source,summary,url?}`，最多 20 项。来源链接须为 HTTPS，空串和纯空白按未提供处理。`book_curation` 的 payload 仅接受 `book_id`、`state_digest`、`metadata`、`chapters`、`skipped_files`，其中两份列表传 null 按空列表处理。元数据更新合并既有人工覆盖，不清空无关修改。
 
-`PATCH /drafts/{id} {version,title?,payload?,evidence?}` 修改后回到 pending 并清除批准；已应用或已撤销不可修改。`POST /drafts/{id}/approve {version}` 只能从站内 Cookie 批准当前具体版本；`POST /drafts/{id}/reject {version}`；`POST /drafts/{id}/apply {version,idempotency_key}` 返回草案（result 按类型含 playlist_id、album_id 或 track_id 等）。重复同幂等键返回原结果；其他对象版本过期 409，`reverted` 终态不可再次应用（返回 409 `draft_already_reverted`）。应用、审计、事件、站内通知一个事务。仅站内 Cookie 会话支持 `POST /drafts/{id}/revert {version}` 与 `POST /drafts/revert-batch {draft_ids}`（1–50 项，单事务逆序全成全败），覆盖 `metadata`、`album_metadata`、`metadata_batch`（含连带 `cover` 子草案）、`cover`、`lyrics`、`lyrics_revision`、`lyrics_batch`（任一目标音频变化返回 `409 lyrics_file_changed`）、`podcast_transcript_review` 与 `playlist`；任意目标版本漂移返回 `409 {"code":"draft_revert_conflict","conflicts":[...]}`，旧封面缓存缺失返回 `409 cover_snapshot_unavailable`，`intake` / `book_*` 显式不可撤销（`409 draft_not_revertible`）；成功后草案进入 `reverted` 终态并记录 `revert` 审计与 `draft.reverted` 通知。书目草案结果提供 `book_id` 和 `library_id`，批准或通过 `/accept` 接受时须传回 `preview_digest`。单书 AI 整理入口提交的草案先保留为待确认。同一用户针对同一 `book_id` 成功应用一份 `book_curation` 草案后，同事务将本人其它 `state_digest` 已过期的 `pending`/`approved` 书目草案自动归档为 `rejected`（`result` 含 `superseded_by` 与 `reason:"book_state_changed"`），将其未读 `draft.pending` 通知标为已读，并在存在归档项时于已应用草案 `result` 返回 `superseded_draft_ids`；手工修改书目等外部变更导致的过期仍返回 409 `book_curation_conflict`。
+`PATCH /drafts/{id} {version,title?,payload?,evidence?}` 修改后回到 pending 并清除批准；已应用或已撤销不可修改。`POST /drafts/{id}/approve {version}` 只能从站内 Cookie 批准当前具体版本；`POST /drafts/{id}/reject {version}`；`POST /drafts/{id}/apply {version,idempotency_key}` 返回草案（result 按类型含 playlist_id、album_id 或 track_id 等）。重复同幂等键返回原结果；其他对象版本过期 409，`reverted` 终态不可再次应用（返回 409 `draft_already_reverted`）。应用、审计、事件、站内通知一个事务。仅站内 Cookie 会话支持 `POST /drafts/{id}/revert {version}` 与 `POST /drafts/revert-batch {draft_ids}`（1–50 项，单事务逆序全成全败），覆盖 `metadata`、`album_metadata`、`metadata_batch`（含连带 `cover` 子草案）、`cover`、`lyrics`、`lyrics_revision`、`lyrics_batch`（任一目标音频变化返回 `409 lyrics_file_changed`）、`podcast_transcript_review`、`book_transcript_review` 与 `playlist`；任意目标版本漂移返回 `409 {"code":"draft_revert_conflict","conflicts":[...]}`，旧封面缓存缺失返回 `409 cover_snapshot_unavailable`，`intake`、`book_curation`、`book_curation_batch` 和 `book_rule` 显式不可撤销（`409 draft_not_revertible`）；成功后草案进入 `reverted` 终态并记录 `revert` 审计与 `draft.reverted` 通知。书目草案结果提供 `book_id` 和 `library_id`，批准或通过 `/accept` 接受时须传回 `preview_digest`。单书 AI 整理入口提交的草案先保留为待确认。同一用户针对同一 `book_id` 成功应用一份 `book_curation` 草案后，同事务将本人其它 `state_digest` 已过期的 `pending`/`approved` 书目草案自动归档为 `rejected`（`result` 含 `superseded_by` 与 `reason:"book_state_changed"`），将其未读 `draft.pending` 通知标为已读，并在存在归档项时于已应用草案 `result` 返回 `superseded_draft_ids`；手工修改书目等外部变更导致的过期仍返回 409 `book_curation_conflict`。
 
 ## 通知
 
@@ -200,8 +202,8 @@ remote + headers + oauth=false，Antigravity 使用 serverUrl + headers 占位�
 ```
 
 - 顶层 `evidence` 至少一项。每集一次至多 32 个分组别名和 100 条段落补丁，分组或段落不得重复。段落只允许改 `text` 或 `speaker`，可同时修改，文字合计不超过 20000 字符。两数组省略时均为空。空白、越界、未知分组或无效修正返回 422 `agent_invalid_input`，MCP 提供 `issues` 定位。
-- `partial` 必须有修改。只有核对了整集才用 `complete`，此时可不提交任何修改。创建建议不改变现有审校范围。只有站内确认并应用后，`none`、`partial`、`complete` 才分别表示未经确认、部分核对、整集核对。整集确认后从待审列表移除，仍可按 ID 读取。
-- 默认草案摘要含 `alias_count,patch_count`，用 `get_draft` 读取 `before` 中的节目与单集标题、段落数、对应顺序的旧别名和受影响段落。站内 `/approve` 或 `/accept` 必须同时提交草案 `version` 和 `preview_digest`。不支持自动应用。应用和撤销需要 `drafts:apply` 和站内会话，即使已批准，MCP `apply_draft` 和 `revert_draft` 仍返回 403。应用结果包含 `episode_id,transcript_version,review_scope,alias_count,patch_count,application_mode`。
+- `partial` 必须有修改。只有核对了整集才用 `complete`，此时可不提交任何修改。草案实际应用时才更新审校范围。`none`、`partial`、`complete` 才分别表示未经确认、部分核对、整集核对。整集确认后从待审列表移除，仍可按 ID 读取。
+- 默认草案摘要含 `alias_count,patch_count`，用 `get_draft` 读取 `before` 中的节目与单集标题、段落数、对应顺序的旧别名和受影响段落。站内 `/approve` 或 `/accept` 必须同时提交草案 `version` 和 `preview_digest`。支持独立授权自动应用。凭据需 `drafts:apply` 和相应的审校权限。MCP 可应用已获批准的草案，或按当前账号自动整理设置应用待确认草案，并可在七天内通过 `revert_draft` 撤回本人可逆修改。应用结果包含 `episode_id,transcript_version,review_scope,alias_count,patch_count,application_mode`。
 - 版本与单集绑定，应用、撤销及转写任务替换结果都会递增。重转写替换原稿，清空校订稿并恢复未确认状态。旧页、旧补丁和旧批准与当前版本不符时返回 409 `podcast_transcript_conflict`，请重读并重新核对。单集不存在或尚无就绪稿返回 404。撤销若遇后续修改返回 409 `draft_revert_conflict`。校订只更新校订稿和别名，站内撤销使用私有快照恢复上版正文、说话人及审校范围，不覆盖转写原稿。
 
 ## 多书 AI 整理
@@ -223,3 +225,9 @@ POST `/api/v1/agent/book-libraries/{library_id}/rule-draft` 接收 `connection_i
 `POST /api/v1/ai/catalog-gaps` 需要 `library:read`，只读比对当前授权范围内的可用曲目与内置代表作参考。艺人名规范化后精确匹配，曲名近似匹配。兼容字段 `scope=topN` 表示实际参考条数，`rank` 表示参考顺序，均无联网排名含义。`total_target=0` 表示没有参考数据，不表示全部收录。Android 只在能识别单一参考艺人时附加查询，其他请求保留助手对话。
 
 站内单条通知与草案详情撤销 `metadata_batch` 或 `lyrics_batch` 都须确认。显示草案摘要或标题，详情有可靠条目时说明数量。取消不提交，确认沿用原版本和权限检查。MCP 可撤销范围不变。
+
+### 有声书逐字稿校对
+
+- `get_book_detail` 指定 `book_id` 和从零开始的 `transcript_chapter` 后只读取该章逐字稿。需 `library:read`、独立授权的 `books:review` 及账号的书库访问权。该权限仅供有书目编辑权的账号使用，OAuth 授权页默认不选中，站内聊天模型不能使用。每页最多 30 段，带段号、时间、说话人、文字及截断标记。续页指定 `transcript_offset`，并传回首个响应的 `job_id` 和 `transcript_version`。不传回电子书正文、音频地址、路径或声纹。
+- `create_draft` 使用 `kind=book_transcript_review`。请求人需要 `books:review`、`drafts:write` 和该书的 `books:write`。提供至少一项 `evidence`。payload 包含 `book_id`、`chapter_index`、`job_id`、`transcript_version` 和 `patches`。每项仅允许 `index` 和 `text`，段号从零开始，不得重复。每次 1 至 100 处，每段最多 2000 字，合计最多 2 万字。不接受空白、不变、越界或已截断的段落，不能修改说话人和时间。
+- 与单曲整理共用应用策略。只有账号已为本类型启用自动整理、凭据有 `drafts:apply` 且有实时编辑权才自动应用。手动接受需带 `preview_digest`。以实际 `status` 为准。提交和应用均核对任务及稿件版本，冲突返回 409 后重读。保留 ASR 原稿，只写校订层。站内可按版本撤销。七天内有相应权限的 MCP 凭据也可使用 `revert_draft` 撤回本人可逆草案。已被新校订覆盖的修改不能直接撤销。
