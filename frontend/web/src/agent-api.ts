@@ -4,6 +4,8 @@ export interface ReaderQuote {
   text: string;
 }
 export interface ReaderChat {
+  pinned: boolean;
+  togglePin: () => void;
   quote?: ReaderQuote;
   clearQuote: () => void;
   close: () => void;

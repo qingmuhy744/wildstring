@@ -155,6 +155,11 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
     const reader = page.locator('.book-reader');
     const chatSide = reader.getByRole('complementary', { name: '问 AI 助手' });
     const excerpt = reader.getByRole('article').getByText('海上的月亮。', { exact: true });
+    const toggle = reader.getByRole('button', { name: '阅读助手' });
+    const pin = chatSide.getByRole('button', { name: '固定到右侧' });
+    const positions = () => Promise.all([toggle.boundingBox(), excerpt.boundingBox()]);
+    await expect(excerpt).toBeVisible();
+    const original = await positions();
     await excerpt.evaluate((node) => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -165,11 +170,20 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
     });
     await reader.getByRole('button', { name: '问 AI', exact: true }).click();
     await expect(input(page)).toBeFocused();
+    expect(await positions()).toEqual(original);
     await chatSide.getByRole('button', { name: '解释这段话' }).click();
     await page.keyboard.press('Escape');
     await expect(chatSide).not.toBeVisible();
-    await expect(excerpt).toBeVisible();
-    await reader.getByRole('button', { name: '阅读助手' }).click();
+    expect(await positions()).toEqual(original);
+    await toggle.click();
+    await pin.click();
+    await expect(pin).toHaveAttribute('aria-pressed', 'true');
+    const [tools, text] = await positions();
+    const panel = (await chatSide.boundingBox())!;
+    expect(tools!.x).toBeLessThan(original[0]!.x);
+    expect(text!.x + text!.width).toBeLessThanOrEqual(panel.x);
+    await pin.click();
+    expect(await positions()).toEqual(original);
     await expect(input(page)).toHaveValue('解释这段话');
     expect(sent).toHaveLength(0);
     await input(page).press('Control+Enter');

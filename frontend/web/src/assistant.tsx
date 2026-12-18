@@ -464,6 +464,17 @@ export function Assistant({
           {conversation && newChat}
           <button
             type="button"
+            className="reader-chat-pin"
+            aria-pressed={reader.pinned}
+            aria-label={t('companion.pinChat')}
+            title={t(reader.pinned ? 'companion.floatChat' : 'companion.pinChat')}
+            onClick={reader.togglePin}
+          >
+            <Icon name="pin" />
+            {t(reader.pinned ? 'companion.pinned' : 'companion.pin')}
+          </button>
+          <button
+            type="button"
             className="dialog-close"
             onClick={reader.close}
             aria-label={t('common.close')}

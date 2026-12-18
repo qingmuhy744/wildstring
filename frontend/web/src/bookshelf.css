@@ -942,11 +942,6 @@ dialog.book-edit-panel {
   width: 1rem;
   height: 1rem;
 }
-.book-reader[data-chat] {
-  position: relative;
-  --chat-width: clamp(22rem, 32vw, 28rem);
-  padding-inline-end: var(--chat-width);
-}
 .book-reader-chat[hidden] {
   display: none;
 }
@@ -960,13 +955,17 @@ dialog.book-edit-panel {
   --workspace-bg: var(--surface-input);
   --workspace-selected: var(--nav-active);
   position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  width: var(--chat-width);
+  inset-block: 0.75rem;
+  inset-inline-end: 0.75rem;
+  /* Use the outer margin first, without changing the reading column. */
+  width: min(100% - 1.5rem, clamp(20rem, (100% - var(--book-width)) / 2 - 1.5rem, 28rem));
   display: flex;
   background: var(--surface);
-  border-inline-start: 1px solid var(--border);
-  z-index: 15;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--modal-shadow);
+  z-index: 11;
 }
 .book-reader-chat .assistant-page {
   margin: 0;
@@ -1008,7 +1007,7 @@ dialog.book-edit-panel {
 .book-reader-chat .workspace-connection-strip {
   min-width: 0;
 }
-.book-reader-chat .assistant-messages:empty {
+.book-reader-chat .assistant-messages:empty:has(+ .reader-question) {
   flex: 0;
 }
 .book-reader-chat .assistant-messages:empty + .reader-question {
@@ -1042,13 +1041,32 @@ dialog.book-edit-panel {
   padding: 0.375rem 0.65rem;
   border: 1px solid var(--border);
 }
-@media (max-width: 760px) {
-  .book-reader[data-chat] {
-    padding-inline-end: 0;
+.book-reader-layout .book-reader .reader-chat-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-inline: 0.5rem;
+  white-space: nowrap;
+}
+@media (min-width: 761px) {
+  .book-reader[data-chat='pinned'] {
+    --chat-width: clamp(22rem, 32vw, 28rem);
+    padding-inline-end: var(--chat-width);
   }
-  .book-reader-chat {
-    width: min(100%, var(--chat-width));
-    box-shadow: var(--modal-shadow);
+  .book-reader[data-chat='pinned'] .book-reader-chat {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-end: 0;
+    width: var(--chat-width);
+    border: 0;
+    border-inline-start: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+@media (max-width: 760px) {
+  .book-reader-layout .book-reader .reader-chat-pin {
+    display: none;
   }
 }
 .book-reader-stage {
