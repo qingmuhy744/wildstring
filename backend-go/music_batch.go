@@ -1,0 +1,371 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type musicBatchRow struct {
+	id, path            string
+	metadata, overrides map[string]any
+	version             int
+	track               trackRecord
+	custom              bool
+}
+type musicQueryRows interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func loadMusicBatch(ctx context.Context, db musicQueryRows, u user, scope, album, folder string) ([]musicBatchRow, error) {
+	rows, err := db.Query(ctx, `WITH visible AS (`+visibleTracks+`) SELECT v.id,v.relative_path,v.metadata,coalesce(m.version,1),coalesce(m.overrides,'{}'::jsonb),v.size_bytes,v.mtime_ns,v.cover_path,v.library_id,coalesce(v.metadata->>'status',''),coalesce(v.metadata->>'format',''),(v.metadata->>'duration_ms')::bigint,EXISTS(SELECT 1 FROM music_cover_overrides c WHERE c.track_id=v.id) FROM visible v LEFT JOIN music_metadata m ON m.track_id=v.id WHERE v.metadata->>'status'='available' AND ($4='' OR v.metadata->>'album_id'=$4) ORDER BY (v.metadata->>'disc_number')::int NULLS FIRST,(v.metadata->>'track_number')::int NULLS LAST,v.relative_path,v.id`, u.ID, u.Profile, scope, album)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []musicBatchRow{}
+	for rows.Next() {
+		var item musicBatchRow
+		var data, over []byte
+		err := rows.Scan(&item.id, &item.path, &data, &item.version, &over, &item.track.Size, &item.track.Mtime, &item.track.CoverPath, &item.track.LibraryID, &item.track.Status, &item.track.Format, &item.track.Duration, &item.custom)
+		if err != nil {
+			return nil, err
+		}
+		if folder != "" && filepath.ToSlash(filepath.Dir(item.path)) != folder {
+			continue
+		}
+		if err = json.Unmarshal(data, &item.metadata); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(over, &item.overrides); err != nil {
+			return nil, err
+		}
+		item.track.Metadata = data
+		item.track.RelativePath = item.path
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+func musicMembership(rows []musicBatchRow) string {
+	ids := []string{}
+	for _, row := range rows {
+		ids = append(ids, row.id)
+	}
+	sort.Strings(ids)
+	data, _ := json.Marshal(ids)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+func stringList(value any) []string {
+	out := []string{}
+	switch items := value.(type) {
+	case []string:
+		return items
+	case []any:
+		for _, v := range items {
+			if s, ok := v.(string); ok {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+func stringField(m map[string]any, key string) string { v, _ := m[key].(string); return v }
+func musicBatchTrack(row musicBatchRow) object {
+	return object{"track_id": row.id, "title": row.metadata["title"], "album": row.metadata["album"], "album_artists": stringList(row.metadata["album_artists"]), "artists": stringList(row.metadata["artists"]), "track_number": row.metadata["track_number"], "disc_number": row.metadata["disc_number"], "metadata_version": row.version, "metadata": row.metadata, "overrides": row.overrides, "has_cover": row.track.CoverPath != nil, "custom_cover": nil}
+}
+func musicGroupSummary(rows []musicBatchRow, folder string) object {
+	albums, artists, genres := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	tracks := []object{}
+	discs := map[int]bool{}
+	discTotal := 1
+	var cover any
+	custom := false
+	for _, row := range rows {
+		tracks = append(tracks, musicBatchTrack(row))
+		if album := stringField(row.metadata, "album"); album != "" {
+			albums[album] = true
+		}
+		for _, artist := range stringList(row.metadata["album_artists"]) {
+			artists[artist] = true
+		}
+		for _, genre := range stringList(row.metadata["genres"]) {
+			genres[genre] = true
+		}
+		if disc, ok := row.metadata["disc_number"].(float64); ok && disc > 0 {
+			discs[int(disc)] = true
+			if int(disc) > discTotal {
+				discTotal = int(disc)
+			}
+		}
+		if n, ok := row.metadata["disc_total"].(float64); ok && int(n) > discTotal {
+			discTotal = int(n)
+		}
+		if cover == nil && row.track.CoverPath != nil {
+			cover = row.id
+		}
+		custom = custom || row.custom || stringField(row.metadata, "cover_source") == "online"
+	}
+	sortedKeys := func(m map[string]bool) []string {
+		keys := []string{}
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		return keys
+	}
+	as, ars, gs := sortedKeys(albums), sortedKeys(artists), sortedKeys(genres)
+	if cover == nil && len(rows) > 0 {
+		cover = rows[0].id
+	}
+	discList := []int{}
+	for disc := range discs {
+		discList = append(discList, disc)
+	}
+	sort.Ints(discList)
+	if len(discList) == 0 {
+		discList = []int{1}
+	}
+	result := object{"folder": folder, "track_count": len(rows), "tracks": tracks, "album_variants": as, "album_artist_variants": ars, "warning": len(as) > 1 || len(ars) > 1}
+	if len(rows) > 0 {
+		m := rows[0].metadata
+		title := stringField(m, "album")
+		if len(as) == 1 {
+			title = as[0]
+		}
+		result["album_id"] = stringField(m, "album_id")
+		result["membership"] = musicMembership(rows)
+		result["primary_title"] = title
+		result["primary_artists"] = ars
+		result["cover_track_id"] = cover
+		result["has_custom_cover"] = custom
+		result["release_date"] = stringField(m, "release_date")
+		result["original_date"] = stringField(m, "original_date")
+		result["label"] = stringField(m, "label")
+		result["catalog_number"] = stringField(m, "catalog_number")
+		result["description"] = stringField(m, "description")
+		result["disc_total"] = discTotal
+		result["discs"] = discList
+		result["genres"] = gs
+	}
+	return result
+}
+func (s *server) registerMusicBatch(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/manage/metadata/albums", s.protected(s.getMusicAlbumMetadata))
+	mux.HandleFunc("PUT /api/v1/manage/metadata/albums", s.protected(s.putMusicAlbumMetadata))
+	mux.HandleFunc("GET /api/v1/manage/metadata/folders", s.protected(s.getMusicFolderMetadata))
+	mux.HandleFunc("PUT /api/v1/manage/metadata/folders", s.protected(s.putMusicFolderMetadata))
+	mux.HandleFunc("POST /api/v1/manage/albums/{album}/cover", s.protected(s.uploadMusicAlbumCover))
+	mux.HandleFunc("DELETE /api/v1/manage/albums/{album}/cover", s.protected(s.removeMusicAlbumCover))
+}
+func (s *server) getMusicAlbumMetadata(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := musicEditor(u); err != nil {
+		return err
+	}
+	id := r.URL.Query().Get("album_id")
+	if id == "" {
+		return failure(422, "invalid_album")
+	}
+	rows, err := loadMusicBatch(r.Context(), s.db, u, selectedLibrary(r), id, "")
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return failure(404, "album_not_found")
+	}
+	writeJSON(w, 200, musicGroupSummary(rows, ""))
+	return nil
+}
+func (s *server) getMusicFolderMetadata(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := musicEditor(u); err != nil {
+		return err
+	}
+	folder := r.URL.Query().Get("folder")
+	if folder != "" && !fs.ValidPath(folder) {
+		return failure(422, "invalid_folder")
+	}
+	rows, err := loadMusicBatch(r.Context(), s.db, u, selectedLibrary(r), "", folder)
+	if err != nil {
+		return err
+	}
+	if folder != "" {
+		if len(rows) == 0 {
+			writeJSON(w, 200, nil)
+		} else {
+			writeJSON(w, 200, musicGroupSummary(rows, folder))
+		}
+		return nil
+	}
+	limit, offset, err := pageValues(r, 200)
+	if err != nil {
+		return err
+	}
+	groups := map[string][]musicBatchRow{}
+	for _, row := range rows {
+		key := filepath.ToSlash(filepath.Dir(row.path))
+		groups[key] = append(groups[key], row)
+	}
+	keys := []string{}
+	for key := range groups {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	items := []object{}
+	for i := offset; i < len(keys) && i < offset+limit; i++ {
+		doc := musicGroupSummary(groups[keys[i]], keys[i])
+		delete(doc, "tracks")
+		items = append(items, doc)
+	}
+	writeJSON(w, 200, page(items, len(keys), limit, offset))
+	return nil
+}
+
+type musicBatchRequest struct {
+	AlbumID string `json:"album_id"`
+	Folder  string `json:"folder"`
+	Tracks  []struct {
+		TrackID string `json:"track_id"`
+		Version int    `json:"version"`
+	} `json:"tracks"`
+	Overrides json.RawMessage `json:"overrides"`
+}
+
+func (s *server) putMusicAlbumMetadata(w http.ResponseWriter, r *http.Request, u user) error {
+	return s.putMusicBatch(w, r, u, true)
+}
+func (s *server) putMusicFolderMetadata(w http.ResponseWriter, r *http.Request, u user) error {
+	return s.putMusicBatch(w, r, u, false)
+}
+func (s *server) putMusicBatch(w http.ResponseWriter, r *http.Request, u user, album bool) error {
+	if err := musicEditor(u); err != nil {
+		return err
+	}
+	var body musicBatchRequest
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if (album && body.AlbumID == "") || (!album && (body.Folder == "" || !fs.ValidPath(body.Folder))) || len(body.Tracks) > 1000 {
+		return failure(422, "invalid_metadata")
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(body.Overrides)))
+	decoder.UseNumber()
+	var patch map[string]any
+	if err := decoder.Decode(&patch); err != nil || patch == nil {
+		return failure(422, "invalid_metadata")
+	}
+	if err := validateMusicOverrides(patch); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	queryAlbum, queryFolder := "", ""
+	if album {
+		queryAlbum = body.AlbumID
+	} else {
+		queryFolder = body.Folder
+	}
+	rows, err := loadMusicBatch(ctx, tx, u, selectedLibrary(r), queryAlbum, queryFolder)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		if album {
+			return failure(404, "album_not_found")
+		}
+		return failure(404, "folder_not_found")
+	}
+	available := map[string]musicBatchRow{}
+	for _, row := range rows {
+		available[row.id] = row
+	}
+	if body.Tracks == nil && album {
+		for _, row := range rows {
+			body.Tracks = append(body.Tracks, struct {
+				TrackID string `json:"track_id"`
+				Version int    `json:"version"`
+			}{row.id, row.version})
+		}
+	}
+	if len(body.Tracks) == 0 {
+		return failure(422, "invalid_metadata")
+	}
+	requested := map[string]int{}
+	order := []string{}
+	for _, item := range body.Tracks {
+		if item.TrackID == "" || item.Version < 1 {
+			return failure(422, "invalid_metadata")
+		}
+		if _, exists := requested[item.TrackID]; exists {
+			return failure(422, "invalid_metadata")
+		}
+		if _, ok := available[item.TrackID]; !ok {
+			if album {
+				return failure(409, "album_membership_changed")
+			}
+			return failure(409, "folder_membership_changed")
+		}
+		requested[item.TrackID] = item.Version
+		order = append(order, item.TrackID)
+	}
+	sorted := append([]string(nil), order...)
+	sort.Strings(sorted)
+	albumIDs := map[string]string{}
+	for _, id := range sorted {
+		row := available[id]
+		combined := map[string]any{}
+		for k, v := range row.overrides {
+			combined[k] = v
+		}
+		for k, v := range patch {
+			combined[k] = v
+		}
+		doc, err := saveMetadataEdit(ctx, tx, id, requested[id], combined, row.track)
+		if err != nil {
+			return err
+		}
+		albumIDs[id], _ = doc["album_id"].(string)
+	}
+	destinations := []string{}
+	seen := map[string]bool{}
+	for _, id := range order {
+		if !seen[albumIDs[id]] {
+			seen[albumIDs[id]] = true
+			destinations = append(destinations, albumIDs[id])
+		}
+	}
+	var count, membership any
+	if len(destinations) == 1 && destinations[0] != "" {
+		destination, err := loadMusicBatch(ctx, tx, u, selectedLibrary(r), destinations[0], "")
+		if err != nil {
+			return err
+		}
+		count = len(destination)
+		membership = musicMembership(destination)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.refreshMusicPortable(ctx, order...)
+	if album {
+		var first any
+		if len(destinations) > 0 {
+			first = destinations[0]
+		}
+		writeJSON(w, 200, object{"updated": len(order), "album_id": first, "album_ids": destinations, "destination_track_count": count, "destination_membership": membership})
+	} else {
+		writeJSON(w, 200, object{"updated": len(order), "folder": body.Folder, "album_variants": []string{}})
+	}
+	return nil
+}

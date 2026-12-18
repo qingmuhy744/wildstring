@@ -1,0 +1,398 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+const pluginLyricsSchema = `
+CREATE TABLE IF NOT EXISTS plugin_lyric_jobs (
+ id text PRIMARY KEY, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE,
+ user_id text NOT NULL REFERENCES users ON DELETE CASCADE, plugin_ids text[] NOT NULL,
+ status text NOT NULL DEFAULT 'queued', warnings text[] NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS plugin_lyric_active ON plugin_lyric_jobs(track_id)
+ WHERE status IN ('queued','running');
+CREATE TABLE IF NOT EXISTS plugin_lyric_candidates (
+ id text PRIMARY KEY, track_id text NOT NULL REFERENCES tracks ON DELETE CASCADE,
+ job_id text NOT NULL REFERENCES plugin_lyric_jobs ON DELETE CASCADE,
+ data jsonb NOT NULL, normalized jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+`
+
+func (s *server) registerPluginLyrics(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/manage/tracks/{track}/online-lyrics", s.protected(s.pluginLyrics))
+	mux.HandleFunc("POST /api/v1/manage/tracks/{track}/online-lyrics", s.protected(s.queuePluginLyrics))
+	mux.HandleFunc("POST /api/v1/manage/lyric-candidates/{candidate}/apply", s.protected(s.applyPluginLyrics))
+}
+
+func (s *server) pluginLyrics(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	id := r.PathValue("track")
+	ctx := r.Context()
+	if _, err := findTrack(ctx, s.db, catalogArgs(r, u), id); err != nil {
+		return err
+	}
+	var items, jobs, sources json.RawMessage
+	err := s.db.QueryRow(ctx, `SELECT
+		(SELECT coalesce(jsonb_agg(data),'[]'::jsonb) FROM
+			(SELECT data FROM plugin_lyric_candidates WHERE track_id=$1 ORDER BY created_at DESC,id LIMIT 50) candidates),
+		(SELECT coalesce(jsonb_agg(to_jsonb(jobs)),'[]'::jsonb) FROM
+			(SELECT id,status,warnings FROM plugin_lyric_jobs WHERE track_id=$1 ORDER BY created_at DESC,id LIMIT 5) jobs),
+		(SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',manifest->>'name') ORDER BY priority,id),'[]'::jsonb)
+			FROM source_plugins WHERE enabled AND lyrics_enabled)`, id).Scan(&items, &jobs, &sources)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, object{"items": items, "jobs": jobs, "sources": sources})
+	return nil
+}
+
+func (s *server) queuePluginLyrics(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	var body struct {
+		PluginIDs []string `json:"plugin_ids"`
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+	if err != nil {
+		return failure(422, "invalid_request")
+	}
+	if len(data) > 0 && json.Unmarshal(data, &body) != nil {
+		return failure(422, "invalid_request")
+	}
+	ctx := r.Context()
+	id := r.PathValue("track")
+	record, err := findTrack(ctx, s.db, catalogArgs(r, u), id)
+	if err != nil {
+		return err
+	}
+	if record.Status != "available" {
+		return failure(409, "track_unavailable")
+	}
+	rows, err := s.db.Query(ctx, `SELECT id FROM source_plugins WHERE enabled AND lyrics_enabled AND ($1::text[] IS NULL OR id=ANY($1))
+		ORDER BY priority,id`, body.PluginIDs)
+	if err != nil {
+		return err
+	}
+	plugins, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if len(plugins) == 0 {
+		return failure(409, "source_plugin_disabled")
+	}
+	job, err := agentID()
+	if err != nil {
+		return err
+	}
+	result, err := s.db.Exec(ctx, `INSERT INTO plugin_lyric_jobs(id,track_id,user_id,plugin_ids)
+		VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, job, id, u.ID, plugins)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 0 {
+		if err := s.db.QueryRow(ctx, `SELECT id FROM plugin_lyric_jobs WHERE track_id=$1 ORDER BY created_at DESC LIMIT 1`, id).Scan(&job); err != nil {
+			return err
+		}
+	}
+	writeJSON(w, 200, object{"id": job, "track_id": id, "status": "queued"})
+	return nil
+}
+
+type normalizedLyricWord struct {
+	Text  string `json:"text"`
+	Start int64  `json:"start_ms"`
+	End   int64  `json:"end_ms"`
+}
+type normalizedLyricLine struct {
+	Text         string                `json:"text"`
+	Time         *int64                `json:"time_ms"`
+	Translation  string                `json:"translation,omitempty"`
+	Romanization string                `json:"romanization,omitempty"`
+	Words        []normalizedLyricWord `json:"words,omitempty"`
+}
+type normalizedPluginLyrics struct {
+	Kind   string                           `json:"kind"`
+	Format string                           `json:"format"`
+	Lines  []normalizedLyricLine            `json:"lines"`
+	Layers map[string][]normalizedLyricLine `json:"layers,omitempty"`
+	Source string                           `json:"source,omitempty"`
+}
+
+func lyricLinesValid(lines []normalizedLyricLine) bool {
+	if len(lines) > 5000 {
+		return false
+	}
+	for _, line := range lines {
+		if len([]rune(line.Text)) > 2000 || (line.Time != nil && (*line.Time < 0 || *line.Time > 86_400_000)) || len(line.Words) > 2000 {
+			return false
+		}
+		for _, word := range line.Words {
+			if word.Start < 0 || word.End < word.Start || word.End > 86_400_000 || len([]rune(word.Text)) > 2000 {
+				return false
+			}
+		}
+	}
+	return true
+}
+func (l normalizedPluginLyrics) valid() bool {
+	if (l.Kind != "plain" && l.Kind != "synced") || len(l.Lines) == 0 || !lyricLinesValid(l.Lines) {
+		return false
+	}
+	for name, lines := range l.Layers {
+		if (name != "translation" && name != "romanization") || !lyricLinesValid(lines) {
+			return false
+		}
+	}
+	return true
+}
+
+func pluginTrackVersion(id string, track trackRecord) string {
+	return tokenHash(fmt.Sprintf("%s\x00%s\x00%d\x00%d", id, track.RelativePath, track.Size, track.Mtime))
+}
+
+func (s *server) runPluginLyricJobs(ctx context.Context) {
+	if _, err := s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status='queued' WHERE status='running'"); err != nil {
+		log.Printf("recover plugin lyric jobs: %v", err)
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := s.processPluginLyrics(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("plugin lyric job: %v", err)
+			}
+		}
+	}
+}
+
+func (s *server) processPluginLyrics(ctx context.Context) error {
+	var job, trackID, actor string
+	var plugins []string
+	err := s.db.QueryRow(ctx, `UPDATE plugin_lyric_jobs SET status='running' WHERE id=(
+		SELECT id FROM plugin_lyric_jobs WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1
+	) RETURNING id,track_id,user_id,plugin_ids`).Scan(&job, &trackID, &actor, &plugins)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	err = s.lookupPluginLyrics(ctx, job, trackID, actor, plugins)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	_, statusErr := s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status='failed',warnings=ARRAY['source_plugin_worker_failed'] WHERE id=$1", job)
+	return errors.Join(err, statusErr)
+}
+
+func (s *server) lookupPluginLyrics(ctx context.Context, job, id, actor string, pluginIDs []string) error {
+	var role string
+	err := s.db.QueryRow(ctx, "SELECT profile FROM users WHERE id=$1 AND enabled", actor).Scan(&role)
+	if err != nil {
+		return err
+	}
+	if role != "owner" {
+		return failure(403, "owner_required")
+	}
+	t, err := findTrack(ctx, s.db, []any{actor, role, ""}, id)
+	if err != nil {
+		return err
+	}
+	var track struct {
+		Title   string
+		Artists []string
+	}
+	if err := json.Unmarshal(t.Metadata, &track); err != nil {
+		return err
+	}
+	var lyricVersion int
+	if err := s.db.QueryRow(ctx, "SELECT lyrics_version FROM tracks WHERE id=$1", id).Scan(&lyricVersion); err != nil {
+		return err
+	}
+	found := 0
+	warnings := []string{}
+	for _, pluginID := range pluginIDs {
+		p, err := getPlugin(ctx, s.db, pluginID, true, false)
+		if err != nil || !p.Enabled || !p.LyricsEnabled {
+			continue
+		}
+		raw, err := s.callPlugin(ctx, p, "search", strings.TrimSpace(track.Title+" "+strings.Join(track.Artists, " ")))
+		if err != nil {
+			warnings = append(warnings, "source_plugin_worker_failed")
+			continue
+		}
+		var candidates []json.RawMessage
+		if json.Unmarshal(raw, &candidates) != nil {
+			warnings = append(warnings, "source_plugin_invalid_response")
+			continue
+		}
+		for _, candidate := range candidates[:min(3, len(candidates))] {
+			var song struct {
+				ID       string   `json:"id"`
+				Title    string   `json:"title"`
+				Artists  []string `json:"artists"`
+				Duration int64    `json:"duration_ms"`
+				URL      string   `json:"source_url"`
+			}
+			if json.Unmarshal(candidate, &song) != nil || song.ID == "" || normalize(song.Title) != normalize(track.Title) {
+				continue
+			}
+			matchingArtist := false
+			for _, a := range track.Artists {
+				for _, b := range song.Artists {
+					if normalize(a) == normalize(b) {
+						matchingArtist = true
+					}
+				}
+			}
+			if len(track.Artists) > 0 && !matchingArtist {
+				continue
+			}
+			var difference *int64
+			score := 0.85
+			if song.Duration > 0 && t.Duration > 0 {
+				delta := max(song.Duration-t.Duration, t.Duration-song.Duration)
+				if delta > 6000 {
+					continue
+				}
+				difference = &delta
+				if delta <= 2500 && matchingArtist {
+					score = 1
+				}
+			}
+			if upstream, err := url.Parse(song.URL); err != nil || upstream.User != nil || upstream.Hostname() == "" ||
+				(upstream.Scheme != "http" && upstream.Scheme != "https") {
+				song.URL = ""
+			}
+			lyrics, err := s.callPlugin(ctx, p, "lyrics", candidate)
+			if err != nil {
+				warnings = append(warnings, "source_plugin_no_lyrics")
+				continue
+			}
+			var reply struct {
+				Normalized normalizedPluginLyrics `json:"normalized"`
+			}
+			if json.Unmarshal(lyrics, &reply) != nil || !reply.Normalized.valid() {
+				continue
+			}
+			full := reply.Normalized
+			preview := full
+			preview.Lines = preview.Lines[:min(100, len(preview.Lines))]
+			preview.Layers = nil
+			candidateID := importID(job, pluginID, song.ID)
+			metadata := object{"id": candidateID, "plugin_id": pluginID, "source_url": song.URL, "source_id": song.ID,
+				"line_count": len(full.Lines), "lyrics_version": lyricVersion, "file_version": pluginTrackVersion(id, t),
+				"match":      object{"title": song.Title, "artists": song.Artists, "score": score, "version_mismatch": false, "duration_difference_ms": difference},
+				"normalized": preview}
+			if song.Artists == nil {
+				metadata["match"].(object)["artists"] = []string{}
+			}
+			if _, err := s.db.Exec(ctx, `INSERT INTO plugin_lyric_candidates(id,track_id,job_id,data,normalized)
+				VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, candidateID, id, job, metadata, full); err != nil {
+				return err
+			}
+			found++
+		}
+	}
+	status := "completed"
+	if found == 0 {
+		status = "no_match"
+	}
+	_, err = s.db.Exec(ctx, "UPDATE plugin_lyric_jobs SET status=$2,warnings=$3 WHERE id=$1", job, status, warnings)
+	return err
+}
+
+func (s *server) applyPluginLyrics(w http.ResponseWriter, r *http.Request, u user) error {
+	if err := userOwner(u); err != nil {
+		return err
+	}
+	var body struct {
+		Version     int    `json:"version"`
+		FileVersion string `json:"file_version"`
+		Offset      int64  `json:"offset_ms"`
+	}
+	if err := readJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.Version < 1 || len(body.FileVersion) != 64 || body.Offset < -60000 || body.Offset > 60000 {
+		return failure(422, "invalid_request")
+	}
+	ctx := r.Context()
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	candidateID := r.PathValue("candidate")
+	var trackID string
+	var value normalizedPluginLyrics
+	var fileVersion string
+	var candidateVersion int
+	err = tx.QueryRow(ctx, `SELECT track_id,normalized,data->>'file_version',(data->>'lyrics_version')::int
+		FROM plugin_lyric_candidates WHERE id=$1`, candidateID).Scan(&trackID, &value, &fileVersion, &candidateVersion)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return failure(404, "lyric_candidate_not_found")
+	}
+	if err != nil {
+		return err
+	}
+	var version int
+	if err := tx.QueryRow(ctx, "SELECT lyrics_version FROM tracks WHERE id=$1 FOR UPDATE", trackID).Scan(&version); err != nil {
+		return err
+	}
+	record, err := findTrack(ctx, tx, catalogArgs(r, u), trackID)
+	if err != nil {
+		return err
+	}
+	if version != body.Version || version != candidateVersion {
+		return failure(409, "lyrics_version_conflict")
+	}
+	if body.FileVersion != fileVersion || fileVersion != pluginTrackVersion(trackID, record) {
+		return failure(409, "track_changed")
+	}
+	shift := func(lines []normalizedLyricLine) {
+		for i := range lines {
+			line := &lines[i]
+			if line.Time != nil {
+				*line.Time = max(0, *line.Time+body.Offset)
+			}
+			for j := range line.Words {
+				line.Words[j].Start = max(0, line.Words[j].Start+body.Offset)
+				line.Words[j].End = max(0, line.Words[j].End+body.Offset)
+			}
+		}
+	}
+	shift(value.Lines)
+	for _, lines := range value.Layers {
+		shift(lines)
+	}
+	value.Source = "online"
+	if _, err := tx.Exec(ctx, "UPDATE tracks SET lyrics=$2,lyrics_version=lyrics_version+1 WHERE id=$1", trackID, value); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.refreshMusicPortable(ctx, trackID)
+	writeJSON(w, 200, object{"candidate_id": candidateID, "track_id": trackID, "version": version + 1})
+	return nil
+}
