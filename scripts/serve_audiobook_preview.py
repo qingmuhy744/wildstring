@@ -331,7 +331,7 @@ def preview(settings, book):
             ]
             + [(b"cookie", cookie)],
         }
-        await app(scope, receive, send)
+        return await app(scope, receive, send)
 
     return handle
 

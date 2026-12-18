@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from wildstring.books.recap import Reading
+from wildstring.books.reading_models import Reading
 from wildstring.library.album_metadata import MAX_DESCRIPTION
 from wildstring.library.inspection import Rule
 
