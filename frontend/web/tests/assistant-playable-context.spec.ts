@@ -435,6 +435,40 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
     await expect(mode).toHaveValue('full');
     await expect(reply).toHaveCount(0);
     await expect(input(page)).toHaveValue('别丢我的草稿');
+    await input(page).fill('');
+    await mode.selectOption('safe');
+    await page.route('**/api/v1/agent/conversations/*/messages', async (route) => {
+      const { reader: scope } = route.request().postDataJSON();
+      expect(scope.card).toBe(true);
+      expect(scope.subject).toBe('海宁');
+      const response = await route.fetch({
+        headers: { ...route.request().headers(), accept: 'application/json' },
+      });
+      const conversation = await response.json();
+      conversation.messages.at(-1).card = {
+        identity: [{ text: '乘船来的旅客', source: 1 }],
+        events: [{ text: '海宁坐船抵达车站。', source: 1 }],
+      };
+      await route.fulfill({ json: conversation });
+    });
+    await line.evaluate((node) => {
+      const range = document.createRange();
+      range.setStart(node.firstChild!, 2);
+      range.setEnd(node.firstChild!, 4);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+      node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await reader.getByRole('button', { name: '问 AI', exact: true }).click();
+    await panel.getByText('人物关系', { exact: true }).click();
+    await input(page).press('Control+Enter');
+    await expect(panel.getByText(/乘船来的旅客/)).toBeVisible();
+    await shot('reader-card');
+    await panel
+      .getByRole('button', { name: /\[1\].*第 1 章/ })
+      .first()
+      .click();
+    await expect(reader.getByRole('article')).toContainText('海宁坐船到了车站');
   } finally {
     await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
   }

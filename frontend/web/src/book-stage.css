@@ -157,6 +157,7 @@ dialog.book-stage[open] {
   margin: 0;
 }
 .book-stage-list,
+.book-recap,
 .book-follow-body {
   overflow: auto;
   overscroll-behavior: contain;
@@ -247,4 +248,41 @@ dialog.book-stage[open] {
   .book-stage-sheet {
     flex: 1;
   }
+}
+
+.book-recap {
+  overflow-wrap: anywhere;
+}
+.book-recap .model-connection-choice {
+  min-width: 0;
+  max-width: 100%;
+}
+.book-recap > small {
+  display: block;
+  margin: 8px 0 16px;
+}
+.book-recap > button {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 12px 8px;
+  text-align: start;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  line-height: 1.65;
+  font-weight: 400;
+}
+.book-recap > button:hover {
+  background: var(--bg-hover);
+}
+.book-recap time {
+  color: var(--accent-text);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.book-recap > button span {
+  flex: 1 1 240px;
 }

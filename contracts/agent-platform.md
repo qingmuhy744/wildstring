@@ -8,7 +8,7 @@
 
 `create_draft` 可能按当前整理策略自动应用，因此标记 `destructiveHint=true`。草案应用、拒绝、撤销、配置写入、导入项状态更新和直接控制既有任务也采用此标记。
 
-全量 scope：`library:read, lyrics:review, books:review, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
+全量 scope：`library:read, lyrics:review, books:review, books:text, personal:read, drafts:write, drafts:apply, tasks:write, diagnostics:read, notifications:read, library:manage, personal:write, web:search`。音乐库工具 Schema 接受可选 `library_id` 作为目标；需要选定音乐库的工具在存在多个可访问库且无法推断目标时，必须显式传入该字段，否则返回 422 `library_selection_required`；个人数据仍按当前账号隔离。
 
 `GET /credentials`；`POST /credentials {name,scopes,expires_in_days:30}` 返回 `{id,name,scopes,created_at,expires_at,revoked_at,token}`，token 只在创建响应出现（有效期 1–365 天）。`DELETE /credentials/{id}` 立即撤销。原生 `/mcp` 收到请求时认证凭据，在执行写入、联网或可能产生其他副作用的工具前，再核对数据库中的凭据有效期、撤销状态、账号状态和当前可用 scope。
 
@@ -19,6 +19,7 @@
   - `tag`、`genre`（最多 128 字符）及 `label`（最多 256 字符）按规范化后的值精确匹配，空白表示不筛选。`role` 可为 `artist`、`album_artist`、`vocalist`、`lyricist`、`composer`、`arranger`。同时给出 `artist_id` 时，角色必须属于该贡献者。关键词可搜索标签，曲目投影包含标签、流派、厂牌、目录编号以及作词、作曲、编曲、演唱名单。
 - **书架（`library:read` / `library:manage`）**：`list_book_libraries`、`list_books`、`get_book_detail`、`list_book_skipped_files`。书架工具使用独立书库授权，筛选参数是 `book_library_id`。所有者和曲库管理员可为待确认文件工具授权 `library:manage`；音乐管理工具仍按各自的角色校验。详见[书架契约](bookshelf.md#ai-书目整理)。
 - **有声书逐字稿审阅（`books:review`）** 可按章读取逐字稿，见[有声书逐字稿校对](#有声书逐字稿校对)。
+- **电子书原文（`books:text`）** 允许配合逐字稿权限，在账号可见书库内比对电子书并分页读取整章。工具凭据与 OAuth 默认均不选中。
 - **歌词文字审阅（`lyrics:review`）** 可使用 `get_lyrics_for_review`，见[歌词文字修订](#歌词文字修订)。
 - **播客逐字稿（`library:manage`）** 仅节目管理者可用 `list_podcast_transcripts`、`get_podcast_transcript`，见[播客逐字稿审校](#播客逐字稿审校)。
 - **个人曲库与响度偏好（`personal:read` / `personal:write`）**：`get_personal_library {kind:playlists|favorites|history}`, `get_playlist`（单歌单详情含 `version`、`kind` 与分页曲目）, `get_gain_settings`, `set_gain_settings`, `adjust_gain`
@@ -107,10 +108,11 @@ Web／Android 默认仅显示未读通知，已读通知保留在「已读记录
 
 ### 阅读范围与引用
 
-站内发送和重试可携带 `reader={book_id,sha256,revision,mode,end,start?,subject?}`。版本使用电子书 manifest 的 `sha256` 和 `content_revision`。位置使用 `{spine_index,block_index,char_offset}`，从零开始，字符按 Unicode 码点计数，结束位置不包含在内。选段不跨电子书章节。服务端从授权书库的缓存重建原文。书库不可见返回 404，版本或会话范围不一致返回 409，越界位置返回 422。此能力不属于 MCP，不能用逐字稿授权读取原文。
+站内发送和重试可携带 `reader={book_id,sha256,revision,mode,end,start?,subject?,card?}`。版本使用电子书 manifest 的 `sha256` 和 `content_revision`。位置使用 `{spine_index,block_index,char_offset}`，从零开始，字符按 Unicode 码点计数，结束位置不包含在内。选段不跨电子书章节。服务端从授权书库的缓存重建原文。书库不可见返回 404，版本或会话范围不一致返回 409，越界位置返回 422。此能力不属于 MCP，不能用逐字稿授权读取原文。
 
 - `safe` 默认只给模型选段、问题和已读片段。检索指定人物时扫描至截止段，保留首次、最近两段和最多三段按问题关键词选出的其他场景。未指定人物时取当前及上一章的最近五个非空片段。每个检索片段最多 300 字。选段和问题合计最多 8,000 字。
 - `source` 或本地模式只回传摘录，不调用模型。`full` 单独开会话，并把书名交给模型，允许讨论后续剧情。三种模式均不使用通用工具、联网搜索、长期记忆和通用会话摘要。仅从同版本同模式、截止位置不晚于本次的对话取最近六条，每条最多 1,200 字。生成完成后一次性展示，SSE 保留开始和结束事件。
+- 人名快捷提问可带 `card=true`。有模型且有相关前文时，请求 `identity`、`relationships`、`events` 三组事实，每项为 `{text,source}`。`source` 从 1 开始，指向随消息返回的 `passages`。服务端过滤无效编号和超过 240 字的条目，各组最多保留 1、4、5 条。无有效条目时展示原文。编号校验只保证出处存在，不保证模型解释正确。追问恢复普通问答，重试使用原请求。
 - 追问和重试沿用原问题与当前可见位置中较早的一处。重新选段建立新截止点。消息附带的 `reader` 与 `passages` 用于恢复范围和按编号跳回原文，和网络来源 `sources` 分开。用户主动查询的本地摘录作为回答保存在会话历史中，按账号保留策略清理。
 
 ## 安全和运行边界
@@ -236,6 +238,8 @@ POST `/api/v1/agent/book-libraries/{library_id}/rule-draft` 接收 `connection_i
 
 ### 有声书逐字稿校对
 
-- `get_book_detail` 指定 `book_id` 和从零开始的 `transcript_chapter` 后只读取该章逐字稿。需 `library:read`、独立授权的 `books:review` 及账号的书库访问权。该权限仅供有书目编辑权的账号使用，OAuth 授权页默认不选中，站内聊天模型不能使用。每页最多 30 段，带段号、时间、说话人、文字及截断标记。续页指定 `transcript_offset`，并传回首个响应的 `job_id` 和 `transcript_version`。不传回电子书正文、音频地址、路径或声纹。
-- `create_draft` 使用 `kind=book_transcript_review`。请求人需要 `books:review`、`drafts:write` 和该书的 `books:write`。提供至少一项 `evidence`。payload 包含 `book_id`、`chapter_index`、`job_id`、`transcript_version` 和 `patches`。每项仅允许 `index` 和 `text`，段号从零开始，不得重复。每次 1 至 100 处，每段最多 2000 字，合计最多 2 万字。不接受空白、不变、越界或已截断的段落，不能修改说话人和时间。
+- `get_book_detail` 指定 `book_id` 和从零开始的 `transcript_chapter` 后默认只读取该章逐字稿。需 `library:read`、独立授权的 `books:review` 及账号的书库访问权。该权限仅供有书目编辑权的账号使用，OAuth 授权页默认不选中，站内聊天模型不能使用。每页最多 30 段，带段号、时间、说话人、文字及截断标记。续页指定 `transcript_offset`，并传回首个响应的 `job_id` 和 `transcript_version`。不传回电子书正文、音频地址、路径或声纹。
+- 对照原文时，用 `list_books(format="ebook")` 查候选书目，再给上述请求加 `reference_book_id`。另需 `books:text`，录音和电子书均须可见。录音与原文可以属于不同书目。结果 `reference` 包含参考书 ID、`reference_revision`、`spine_count`、`sampled`、`hits`、`status` 和 `range`。`matched` 提供首尾电子书目录索引（从零开始，含两端）及最多 30 个 `{segment,spine,block}` 定位样本。`insufficient` 返回空定位列表和 `range=null`。这些值仅为比对建议，不持久化配对。
+- 同一请求加 `reference_spine`、`reference_revision`、`job_id`、`transcript_version` 可读指定电子书章节。块之间用换行拼接，从 `reference_offset`（默认 0）起每页最多 3000 个 Unicode 码点，按 `reference.next_offset` 续页，末页为 null。授权覆盖指定书目的任意章节，匹配失败也可人工选章。不受阅读助手防剧透范围限制。原文和逐字稿只能作为校对资料。缺少授权返回 403，不可见与不存在均返回 404，稿件或电子书换版返回 409，续页缺参数返回 422。站内模型工具循环不具备这两项授权。
+- `create_draft` 使用 `kind=book_transcript_review`。请求人需要 `books:review`、`drafts:write` 和该书的 `books:write`。提供至少一项 `evidence`。payload 包含 `book_id`、`chapter_index`、`job_id`、`transcript_version` 和 `patches`。每项仅允许 `index` 和 `text`，段号从零开始，不得重复。依据电子书校对时同时提供 `reference_book_id`、`reference_revision`，创建和应用时再次核验原文授权和版本。撤销使用原快照，无需重读原文。每次 1 至 100 处，每段最多 2000 字，合计最多 2 万字。不接受空白、不变、越界或已截断的段落，不能修改说话人和时间。
 - 与单曲整理共用应用策略。只有账号已为本类型启用自动整理、凭据有 `drafts:apply` 且有实时编辑权才自动应用。手动接受需带 `preview_digest`。以实际 `status` 为准。提交和应用均核对任务及稿件版本，冲突返回 409 后重读。保留 ASR 原稿，只写校订层。站内可按版本撤销。七天内有相应权限的 MCP 凭据也可使用 `revert_draft` 撤回本人可逆草案。已被新校订覆盖的修改不能直接撤销。

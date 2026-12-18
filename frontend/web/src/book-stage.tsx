@@ -1,6 +1,7 @@
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { ListeningRecap } from './book-listening-recap';
 import { Icon } from './icons';
 import { api, time } from './api';
 import { BookAudio, type AudioChapter, type Book, type BookAudioSession } from './book-session';
@@ -544,7 +545,8 @@ export default function BookStage({
 }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<'chapters' | 'original' | 'transcript'>('chapters');
+  const [back, setBack] = useState<{ index: number; ms: number }>();
+  const [tab, setTab] = useState<'chapters' | 'original' | 'transcript' | 'recap'>('chapters');
   const [paired, setPaired] = useState(book.has_ebook);
   const [check, setCheck] = useState('');
   async function openOriginal() {
@@ -602,7 +604,7 @@ export default function BookStage({
         </section>
         <section className="book-stage-sheet">
           <nav>
-            {(['chapters', 'original', 'transcript'] as const).map((name) =>
+            {(['chapters', 'original', 'transcript', 'recap'] as const).map((name) =>
               name === 'original' && !paired ? (
                 <button key={name} type="button" onClick={() => void openOriginal()}>
                   {t('bookStage.refreshText')}
@@ -623,6 +625,22 @@ export default function BookStage({
             )}
           </nav>
           {check && <span role="status">{check}</span>}
+          {back && (
+            <div className="book-stage-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  session.choose(back.index, session.playing, back.ms);
+                  setBack(undefined);
+                }}
+              >
+                {t('bookStage.backToListening', {
+                  number: back.index + 1,
+                  time: time(back.ms / 1000),
+                })}
+              </button>
+            </div>
+          )}
           {!chapter || !session.chapters ? (
             <p role="status">{session.error || t('common.loading')}</p>
           ) : tab === 'chapters' ? (
@@ -639,6 +657,18 @@ export default function BookStage({
             </div>
           ) : chapter.hidden ? (
             <p>{t('bookStage.hidden')}</p>
+          ) : tab === 'recap' ? (
+            <ListeningRecap
+              key={chapter.chapter_index}
+              bookId={book.id}
+              session={session}
+              onTranscript={() => setTab('transcript')}
+              onJump={(index, ms) => {
+                setBack(back ?? { index: session.index, ms: session.positionMs.read() });
+                session.choose(index, session.playing, ms);
+                setTab('transcript');
+              }}
+            />
           ) : (
             <ChapterReading
               key={chapter.chapter_index + tab}

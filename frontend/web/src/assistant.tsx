@@ -324,6 +324,11 @@ export function Assistant({
         mode: readerMode,
         end,
         start: pick?.start,
+        card:
+          !!pick &&
+          !!name &&
+          readerMode !== 'source' &&
+          ['who', 'events', 'relations'].some((key) => content.trim() === t('companion.' + key)),
         subject: pick
           ? name
           : readerMode === 'source' && !retry && content.trim() !== t('companion.recap')
@@ -771,7 +776,42 @@ export function Assistant({
                     )}
                     {run && <AssistantSteps key={run.id} run={run} onDraft={onDraft} />}
                     {message.role === 'assistant' ? (
-                      message.passages?.length && !run?.connection_id ? (
+                      message.card && reader ? (
+                        <div className="reader-facts">
+                          {(['identity', 'relationships', 'events'] as const).map((key) => {
+                            const facts = message.card?.[key];
+                            return (
+                              facts && (
+                                <section key={key}>
+                                  <strong>{t('companion.card.' + key)}</strong>
+                                  {facts.map(({ text, source }, i) => {
+                                    const point = message.passages![source - 1];
+                                    return (
+                                      <p key={i}>
+                                        {text}{' '}
+                                        <button
+                                          type="button"
+                                          aria-label={
+                                            '[' +
+                                            source +
+                                            '] ' +
+                                            t('bookshelf.chapterAt', {
+                                              number: reader.chapterNumber(point.spine_index),
+                                            })
+                                          }
+                                          onClick={() => reader.jump(point)}
+                                        >
+                                          [{source}]
+                                        </button>
+                                      </p>
+                                    );
+                                  })}
+                                </section>
+                              )
+                            );
+                          })}
+                        </div>
+                      ) : message.passages?.length && !run?.connection_id ? (
                         <p className="reader-verbatim">{message.content}</p>
                       ) : failed ? (
                         <div role="alert">
@@ -788,7 +828,7 @@ export function Assistant({
                         {message.content}
                       </p>
                     )}
-                    {reader && message.passages?.length ? (
+                    {reader && !message.card && message.passages?.length ? (
                       <nav className="reader-sources" aria-label={t('companion.sources')}>
                         {message.passages.map((point, index) => (
                           <button type="button" key={index} onClick={() => reader.jump(point)}>

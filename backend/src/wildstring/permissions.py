@@ -37,6 +37,7 @@ PROFILE_SCOPES = {
         {
             "lyrics:review",
             "books:review",
+            "books:text",
             "books:read",
             "books:write",
             "books:upload_ebook",
@@ -65,6 +66,7 @@ PROFILE_SCOPES = {
         {
             "lyrics:review",
             "books:review",
+            "books:text",
             "books:read",
             "books:write",
             "books:scrape_metadata",

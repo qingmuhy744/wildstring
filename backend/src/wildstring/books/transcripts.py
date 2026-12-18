@@ -6,10 +6,11 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from wildstring.books.access import book_record
+from wildstring.books.recap import GUARD, Index
 from wildstring.permissions import dependency, scopes_for
 
 CHAPTER = """SELECT c.chapter_index,c.duration_ms,c.start_file_ms,c.end_file_ms,
@@ -75,6 +76,55 @@ def available(db, book):
     )
 
 
+class RecapRequest(BaseModel, extra="forbid"):
+    chapter_index: Index
+    position_ms: Index
+    connection_id: str = Field(default="local", min_length=1, max_length=128)
+    locale: Literal["zh", "en"] = "zh"
+
+
+def completed_segments(db, book_id, chapter):
+    done = db.execute(
+        """SELECT result_json,extra_options_json FROM compute_jobs WHERE book_id=?
+           AND chapter_index=? AND status='completed' ORDER BY rowid DESC LIMIT 1""",
+        (book_id, chapter["chapter_index"]),
+    ).fetchone()
+    if done and signature(json.loads(done["extra_options_json"])) == signature(chapter):
+        result = json.loads(done["result_json"])
+        return result.get("polished") or result["raw"]
+    return None
+
+
+def listening_evidence(db, book_id, body):
+    chapters = db.execute(
+        CHAPTER + " AND c.chapter_index<=? ORDER BY c.chapter_index DESC LIMIT 3",
+        (book_id, body.chapter_index),
+    ).fetchall()
+    if not chapters or chapters[0]["chapter_index"] != body.chapter_index:
+        raise HTTPException(404, "book_chapter_not_found")
+    if body.position_ms > chapters[0]["duration_ms"]:
+        raise HTTPException(422, "reader_invalid_position")
+    passages = []
+    for chapter in reversed(chapters):
+        index = chapter["chapter_index"]
+        cutoff = body.position_ms if index == body.chapter_index else chapter["duration_ms"]
+        lines = completed_segments(db, book_id, chapter) or []
+        heard = [
+            line
+            for line in lines
+            if 0 <= line["start"] < line["end"] and line["end"] * 1000 <= cutoff
+        ]
+        for line in heard[-(8 if index == body.chapter_index else 3) :]:
+            passages.append(
+                {
+                    "chapter_index": index,
+                    "start_ms": int(line["start"] * 1000),
+                    "text": line["text"][:240],
+                }
+            )
+    return passages
+
+
 def router(database, auth):
     api = APIRouter(prefix="/books/{book_id}/audiobook")
     read = Annotated[dict, Depends(dependency(auth, "books:read"))]
@@ -106,15 +156,35 @@ def router(database, auth):
                 response["job"] = {
                     k: job[k] for k in ("id", "status", "stage", "progress_chunk", "total_chunks")
                 }
-                done = db.execute(
-                    """SELECT result_json,extra_options_json FROM compute_jobs WHERE book_id=?
-                       AND chapter_index=? AND status='completed' ORDER BY rowid DESC LIMIT 1""",
-                    (book_id, chapter_index),
-                ).fetchone()
-                if done and signature(json.loads(done["extra_options_json"])) == signature(row):
-                    result = json.loads(done["result_json"])
-                    response["segments"] = result.get("polished") or result["raw"]
+                response["segments"] = completed_segments(db, book_id, row)
             return response
+
+    @api.post("/recap", dependencies=[Depends(auth.require_client)])
+    def recap(book_id: str, body: RecapRequest, user: read, request: Request):
+        with database.connect(scoped=False) as db:
+            book_record(db, book_id, user)
+            passages = listening_evidence(db, book_id, body)
+        summary = None
+        if passages and body.connection_id != "local":
+            service = request.app.state.agent_platform
+            actor = service.current_actor(user["id"])
+            config = service.connection_for(actor, body.connection_id)
+            instruction = (
+                GUARD
+                + "仅按编号逐字稿，用三句话以内回顾刚听过的事件和人物关系，缺少的情节不要补写。"
+            )
+            if body.locale == "en":
+                instruction += " Reply in English."
+            evidence = [{"id": i, "text": p["text"]} for i, p in enumerate(passages, 1)]
+            messages = [
+                {"role": "system", "content": instruction},
+                {"role": "user", "content": json.dumps(evidence, ensure_ascii=False)},
+            ]
+            result = service.model_request(actor, config, messages, allow_native_search=False)
+            summary = (result.get("content") or "").strip()[:4000]
+            if not summary:
+                raise HTTPException(502, "ai_invalid_response")
+        return {"passages": passages, "summary": summary}
 
     @api.post("/transcribe", dependencies=[Depends(auth.require_client)])
     def enqueue(book_id: str, body: ChapterSelection, user: edit):

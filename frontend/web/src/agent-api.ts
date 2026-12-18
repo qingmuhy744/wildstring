@@ -5,6 +5,7 @@ export interface ReaderPosition {
 }
 export type ReaderMode = 'safe' | 'source' | 'full';
 export interface ReaderScope {
+  card?: boolean;
   book_id: string;
   sha256: string;
   revision: string;
@@ -212,6 +213,9 @@ export interface AgentConnection {
 export interface ConversationMessage {
   reader?: ReaderScope;
   passages?: ReaderPosition[];
+  card?: Partial<
+    Record<'identity' | 'relationships' | 'events', { text: string; source: number }[]>
+  >;
   partial?: boolean;
   sources?: {
     id: string;

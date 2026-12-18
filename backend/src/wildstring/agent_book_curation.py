@@ -236,7 +236,9 @@ def execute(service, actor, name, arguments):
             actor.require("books:review")
             from wildstring.agent_book_transcript import page
 
-            return page(db, user, body)
+            if body.reference_book_id:
+                actor.require("books:text")
+            return page(db, user, body, service.settings.data_dir / "book_cache")
         return _detail(db, user, body, manage)
 
 

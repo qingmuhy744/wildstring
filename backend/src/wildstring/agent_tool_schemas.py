@@ -33,7 +33,7 @@ class MetadataPayload(BaseModel):
 
 
 def compact_schema(model):
-    """Omit generated display titles without removing fields named title."""
+    """Skip generated display titles and null defaults, preserving validation rules."""
     schema = model.model_json_schema()
     pending = [schema]
     while pending:
@@ -41,6 +41,8 @@ def compact_schema(model):
         if isinstance(node, dict):
             if isinstance(node.get("title"), str):
                 del node["title"]
+            if node.get("default") is None:
+                node.pop("default", None)
             pending.extend(node.values())
         elif isinstance(node, list):
             pending.extend(node)

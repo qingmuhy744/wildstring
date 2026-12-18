@@ -825,7 +825,7 @@ class Assistant:
         timeline=None,
     ):
         # External review grants do not authorize the configured chat model.
-        reviews = {"lyrics:review", "books:review"}
+        reviews = {"lyrics:review", "books:review", "books:text"}
         if not reviews.isdisjoint(actor.scopes):
             actor = replace(actor, scopes=frozenset(actor.scopes) - reviews)
         definitions = [
@@ -1207,6 +1207,11 @@ class Assistant:
             kind = sources[0].get("kind") if sources else None
             if kind == "reader":
                 attachments[item["message_id"]] = {"reader": sources[0]["scope"]}
+            elif kind == "reader_card":
+                attachments[item["message_id"]] = {
+                    "card": sources[0]["card"],
+                    "passages": sources[1:],
+                }
             elif kind == "book_passage":
                 attachments[item["message_id"]] = {"passages": sources}
             else:
