@@ -1763,6 +1763,15 @@ export function Bookshelf({
     selected && audioSession.book?.id === selected.id && audioSession.chapters
       ? audioSession.chapters
       : audioChapters;
+  const total = audioRemainingMs(displayedAudioChapters ?? [], -1, 0);
+  const remaining = listeningProgress?.completed
+    ? 0
+    : audioRemainingMs(
+        displayedAudioChapters ?? [],
+        listeningProgress?.chapter_index ?? -1,
+        listeningProgress?.chapter_position_ms ?? 0,
+      );
+  const elapsed = Math.max(0, total - remaining);
 
   return (
     <section className="workspace-page bookshelf" ref={shelfRef}>
@@ -1950,11 +1959,24 @@ export function Bookshelf({
                     <li>
                       {t('bookshelf.listeningSummary', {
                         chapter: listeningProgress.chapter_title || t('bookshelf.audiobook'),
-                        percent: Math.round(listeningProgress.overall_ratio * 100),
+                        percent: Math.round(
+                          (total ? elapsed / total : listeningProgress.overall_ratio) * 100,
+                        ),
                       })}
                     </li>
                   )}
                 </ul>
+              )}
+              {selected.has_audiobook && total > 0 && (
+                <label className="book-total-progress tnum">
+                  <span>
+                    {t('bookshelf.bookProgress')}
+                    <span>
+                      {time(elapsed / 1000)} / {time(total / 1000)}
+                    </span>
+                  </span>
+                  <progress aria-label={t('bookshelf.bookProgress')} max={total} value={elapsed} />
+                </label>
               )}
               {audioReturn?.bookId === selected.id && isSelectedAudioLoaded && (
                 <BookJumpNotice
@@ -2469,15 +2491,7 @@ export function Bookshelf({
                   <div className="book-chapter-tools">
                     <span className="muted tnum">
                       {t('bookshelf.timeRemaining', {
-                        time: time(
-                          (listeningProgress?.completed
-                            ? 0
-                            : audioRemainingMs(
-                                displayedAudioChapters ?? [],
-                                listeningProgress?.chapter_index ?? -1,
-                                listeningProgress?.chapter_position_ms ?? 0,
-                              )) / 1000,
-                        ),
+                        time: time(remaining / 1000),
                       })}
                     </span>
                     {canEdit && (

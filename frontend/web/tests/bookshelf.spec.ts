@@ -1918,6 +1918,19 @@ test('有声书延迟读取进度时不覆盖原章节与倍速', async ({ page 
     expect(await audioEl.evaluate((a: HTMLAudioElement) => a.currentTime)).toBeGreaterThanOrEqual(
       saved.chapter_position_ms / 1000 - 0.05,
     );
+    await playerBar.getByRole('button', { name: '暂停', exact: true }).click();
+    await playerBar.getByRole('button', { name: '整本', exact: true }).click();
+    await slider.fill('2.5');
+    const firstAudio = page.locator('audio[src*="/audiobook/files/0/stream"]');
+    await expect(firstAudio).toHaveJSProperty('paused', true);
+    await expect
+      .poll(() => firstAudio.evaluate((a: HTMLAudioElement) => a.currentTime))
+      .toBeCloseTo(2.5, 1);
+    await expect
+      .poll(async () => (await (await page.request.get(progressPath)).json()).chapter_index)
+      .toBe(0);
+    await playerBar.getByRole('button', { name: '本章', exact: true }).click();
+    await expect(slider).toHaveValue('2.5');
   } finally {
     await rm(source, { recursive: true, force: true });
   }
@@ -2626,9 +2639,8 @@ test('有声书章节批量编辑、音轨排序和隐藏章连播', async ({ pa
     await expect(player.getByRole('alert')).toHaveCount(0);
     await capture('drawer');
     await drawer.getByRole('button', { name: /正片 03/ }).click();
-    await expect(drawer).toBeVisible();
+    await expect(drawer).toBeHidden();
     await expect(details.getByRole('button', { name: '管理章节', exact: true })).toBeEnabled();
-    await drawer.getByRole('button', { name: '关闭', exact: true }).click();
     await rows.getByRole('button', { name: /海岸录音 21/ }).click();
     await expect(bookAudio).toHaveAttribute('src', /files\/20\/stream/);
     await expect

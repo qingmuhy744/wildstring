@@ -20,6 +20,7 @@ from pydantic import SecretStr
 from serve_web_tests import ROOT, seed_bookshelf, seed_podcast
 from starlette.responses import Response
 
+from wildstring.books.transcripts import CHAPTER, signature
 from wildstring.config import Settings
 from wildstring.database import Database
 from wildstring.library.catalog import LibraryCatalog, LibraryInput
@@ -31,6 +32,16 @@ STORY = "寄往海边的信"
 TITLES = """雾里的车站 午后的信 栈桥尽头 雨夜 一张旧地图 无人值守的灯塔 老街 夜班船 海岸线以北的第一场雪 隧道 那架旧钢琴 博物馆的钥匙 落潮时刻 蓝色列车 潮水带来的名字 渔港 迟到的旅人 窗前的灯 远处的回声 在风吹过来之前 晚点十分钟 信封上的邮戳 天台看海 空房间 留声机的秘密 失而复得 老船长 旧城散步 缓慢的夏天 野花 台阶上的猫 白色风车 再见灯塔 图书馆的最后一天 海边的黄昏 返航 尾声""".split()
 SONGS = "晨雾 白桦林 山间夜雨 长河 日落之后 温暖的灯 早春来信 海的另一端 林间 阳台的风 湖心 桥下 无边的云 旅人 慢车 玻璃窗 北岛 第三站 穿过田野 听风 渔火 一朵花的时间 萤光 小城晚安".split()
 CLIP = ROOT / "tests/fixtures/audio/playback.mp3"
+
+
+def story(i):
+    paragraphs = [
+        "海边的小城刚刚醒来。我沿着铁轨向前走，等第一班车开进站台。从这里出发，一直走到海的那一边。",
+        "那天下午，邮差带来一封远方的信。里面藏着一张小小的车票。票上的日期，恰好是明天。",
+        "从码头回家的路上，我又看见了那艘蓝色的船。风吹起白色的帆，水面上亮起一串细碎的光。",
+        "雨落在青石板上，屋檐下的猫伸了个懒腰。巷子深处传来熟悉的脚步声，比钟声还要准时。",
+    ]
+    return [f"第{i + 1:02}章 · {TITLES[i]}", *[paragraphs[(i + j) % 4] for j in range(4)]]
 
 
 def art(color):
@@ -79,9 +90,9 @@ def seed(settings, root):
         clip = cache / path.name
         if speaker and ffmpeg and not clip.exists():
             cache.mkdir(parents=True, exist_ok=True)
-            words = f"第{i}章。{title}。海边的小城刚刚醒来，一封远方的信，随着早班车到了车站。信里藏着一张船票，上面的日期正好是明天。"
+            words = "。".join(story(i - 1))
             voice = subprocess.run(
-                [speaker, "-v", "cmn", "--stdout", words * 3],
+                [speaker, "-v", "cmn", "--stdout", words],
                 capture_output=True,
                 check=True,
                 timeout=15,
@@ -102,11 +113,39 @@ def seed(settings, root):
         tags["TPE1"] = TPE1(encoding=3, text=["试音书房"])
         tags["TRCK"] = TRCK(encoding=3, text=[str(i)])
         tags.save()
+    (folder / f"{STORY}.txt").write_text(
+        "\n".join(line for i in range(len(TITLES)) for line in story(i)), encoding="utf-8"
+    )
     seed_bookshelf(settings, root, art("#846846"))
-    with db.connect(scoped=False) as conn:
-        return conn.execute(
-            "SELECT id FROM books WHERE title=? AND has_audiobook=1", (STORY,)
+    with db.connect(write=True) as conn:
+        book = conn.execute(
+            "SELECT id FROM books WHERE title=? AND has_audiobook=1 AND has_ebook=1", (STORY,)
         ).fetchone()[0]
+        # Fixture timestamps approximate narration by character count. No Worker is contacted.
+        for chapter in conn.execute(CHAPTER, (book,)).fetchall():
+            i = chapter["chapter_index"]
+            lines = story(i)
+            step = chapter["duration_ms"] / 1000 / sum(map(len, lines))
+            raw = []
+            start = 0
+            for line in lines:
+                end = start + len(line) * step
+                raw.append({"text": line, "start": start, "end": end, "speaker": "试音书房"})
+                start = end
+            conn.execute(
+                """INSERT INTO compute_jobs
+                (id,book_id,chapter_index,job_type,status,stage,audio_fetch_mode,
+                extract_voiceprints,extra_options_json,result_json,created_at,updated_at)
+                VALUES(?,?,?,'transcribe','completed','completed','nas_only',0,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""",
+                (
+                    uuid4().hex,
+                    book,
+                    i,
+                    json.dumps(signature(chapter) | {"content_mode": "audiobook"}),
+                    json.dumps({"raw": raw}),
+                ),
+            )
+        return book
 
 
 async def listener(app, settings, book):
@@ -179,15 +218,6 @@ const key='wildstring:playback:__UID__';
 if (!localStorage.getItem(key) || location.search.includes('trial=book')) {
   localStorage.setItem(key,JSON.stringify(__STATE__));
   if(!location.search)history.replaceState(null,'','/?view=tracks');
-  const watch=new MutationObserver(()=>{
-    const toggle=document.querySelector('.book-player-bar .player-options button[aria-expanded].icon-button:last-of-type');
-    if (toggle) {
-      watch.disconnect();
-      if(toggle.getAttribute('aria-expanded')==='false')toggle.click();
-    }
-  });
-  watch.observe(document.documentElement,{childList:true,subtree:true});
-  setTimeout(()=>watch.disconnect(),12000);
 }
 """.replace("__UID__", uid).replace("__STATE__", json.dumps(seed)),
                 encoding="utf8",

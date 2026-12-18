@@ -21,6 +21,7 @@ import {
   useState,
   type FormEvent,
   type SetStateAction,
+  Fragment,
 } from 'react';
 import {
   api,
@@ -55,6 +56,7 @@ import { PodcastProgressDialog } from './podcast-progress-dialog';
 import { QueuePanel } from './queue-panel';
 import type { ManagementTab } from './management';
 import { hasDriveCallback } from './remote-storage';
+import { useSidebarGroups } from './sidebar-preferences';
 import { PersonalSettings, type PersonalSection } from './personal-settings';
 import type { AssistantSettingsTab } from './assistant-settings';
 import { MetadataEditor } from './metadata-editor';
@@ -1584,6 +1586,7 @@ export function Library({
     setFocusPodcastId(id);
     switchView('podcasts');
   }
+  const sidebarGroups = useSidebarGroups();
   const nav = (target: View) => (
     <button
       key={target}
@@ -1680,32 +1683,35 @@ export function Library({
             </nav>
           )}
           <nav aria-label={t('nav.main')} className="sidebar-navigation" hidden={!!draggedTrack}>
-            <p className="sidebar-group-label">{t('nav.discoverGroup')}</p>
-            {(['discover', 'podcasts', 'books'] as const).map(nav)}
-            <p className="sidebar-group-label">{t('nav.workspace')}</p>
-            {nav('assistant')}
-            <button
-              className={`nav-button ${organizing && !manageOpen && !accountOpen ? 'nav-current' : ''}`}
-              aria-current={organizing && !manageOpen && !accountOpen ? 'page' : undefined}
-              onClick={() => openOrganize('drafts')}
-            >
-              <span className="nav-icon" aria-hidden="true">
-                <Icon name={viewIcons.tasks} />
-              </span>
-              <span className="nav-label">{t('nav.organize')}</span>
-            </button>
-            <p className="sidebar-group-label">{t('nav.library')}</p>
-            {(
-              [
-                'tracks',
-                'albums',
-                'artists',
-                'playlists',
-                'favorites',
-                'listening',
-                'offline',
-              ] as const
-            ).map(nav)}
+            {sidebarGroups.map(({ name, items }) => {
+              const visible = items.filter((item) => item.visible);
+              return (
+                visible.length > 0 && (
+                  <Fragment key={name}>
+                    <p className="sidebar-group-label">{t('nav.' + name)}</p>
+                    {visible.map(({ id }) =>
+                      id === 'organize' ? (
+                        <button
+                          key={id}
+                          className={`nav-button ${organizing && !manageOpen && !accountOpen ? 'nav-current' : ''}`}
+                          aria-current={
+                            organizing && !manageOpen && !accountOpen ? 'page' : undefined
+                          }
+                          onClick={() => openOrganize('drafts')}
+                        >
+                          <span className="nav-icon" aria-hidden="true">
+                            <Icon name={viewIcons.tasks} />
+                          </span>
+                          <span className="nav-label">{t('nav.organize')}</span>
+                        </button>
+                      ) : (
+                        nav(id)
+                      ),
+                    )}
+                  </Fragment>
+                )
+              );
+            })}
           </nav>
           <div className="sidebar-bottom">
             {canManage && (

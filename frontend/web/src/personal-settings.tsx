@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { api, type User } from './api';
 import { AccountSettings, LanguageControl } from './accounts';
 import { DesktopInstall } from './desktop-install';
+import { SidebarPreferences } from './sidebar-preferences';
 import { ThemeControl } from './theme';
 import { PlaybackStyleControl } from './playback-style';
 import { RadioClickControl } from './radio-click';
@@ -176,6 +177,7 @@ export function PersonalSettings({
               <ThemeControl />
               <TrackListSizeControl />
             </section>
+            <SidebarPreferences />
           </>
         )}
         {section === 'playback' && (
