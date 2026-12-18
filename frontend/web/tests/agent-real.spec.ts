@@ -114,3 +114,27 @@ test('真实后端：纯规则巡检完成、任务回读和关闭的计划可�
   await panel.getByRole('button', { name: '删除', exact: true }).last().click();
   await expect(panel).not.toContainText(`测试计划-${info.project.name}`);
 });
+
+test('曲库管理员能查看个人草案，不请求仅限所有者的专辑审核', async ({ page }) => {
+  await login(page);
+  const account = { username: 'review-librarian', password: 'disposable-review-test-password' };
+  const [library] = await (await page.request.get('/api/v1/libraries')).json();
+  const created = await page.request.post('/api/v1/manage/users', {
+    headers,
+    data: { ...account, profile: 'librarian', library_ids: [library.id] },
+  });
+  expect(created.status()).toBe(201);
+  await page.request.post('/api/v1/auth/logout', { headers });
+  const loginResponse = await page.request.post('/api/v1/auth/login', { headers, data: account });
+  expect(loginResponse.ok()).toBeTruthy();
+  await page.reload();
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/agent/metadata-review/')) requests.push(request.url());
+  });
+  await section(page, '待确认');
+  const drafts = page.getByRole('region', { name: '资料核对' });
+  await expect(drafts).toContainText('暂无待确认的建议');
+  await expect(drafts.getByRole('alert')).toHaveCount(0);
+  expect(requests).toEqual([]);
+});

@@ -661,8 +661,36 @@ class AgentWorkspaceTest {
             runBlocking { vm.agent.refreshInbox(force = true) }
             assertEquals(false, vm.agent.inbox.value.supported)
             assertTrue(vm.agent.inbox.value.error!!.contains(uiString(R.string.agent_plat_err_status_404)))
-            assertTrue(vm.agent.inbox.value.error!!.contains(fixture.trace))
+            assertFalse(vm.agent.inbox.value.error!!.contains(fixture.trace))
+            assertNull(vm.agent.inbox.value.diagnostic)
             assertEquals(0, fixture.writes.get())
+        } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
+    }
+    @Test fun inboxOffersCopyOnlyForServiceFailures() {
+        val vm = vm()
+        Fixture().use { fixture -> try {
+            connect(vm, fixture)
+            val status = java.util.concurrent.atomic.AtomicInteger(503)
+            fixture.server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) =
+                    fixture.json("""{"detail":"temporary_unavailable"}""").setResponseCode(status.get())
+            }
+            openNotifications()
+            runBlocking { vm.agent.refreshInbox(force = true) }
+            val copy = uiString(R.string.diagnostic_copy)
+            compose.onNodeWithText(copy).assertIsDisplayed()
+            compose.onNodeWithText(fixture.trace, substring = true).assertDoesNotExist()
+            capture("inbox-service.png")
+            compose.onNodeWithText(copy).performClick()
+            val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+            assertEquals(fixture.trace, clipboard.primaryClip!!.getItemAt(0).text.toString())
+            status.set(403)
+            runBlocking { vm.agent.refreshInbox(force = true) }
+            compose.onNodeWithText(uiString(R.string.agent_plat_err_status_403)).assertIsDisplayed()
+            compose.onNodeWithText(copy).assertDoesNotExist()
+            compose.onNodeWithText(uiString(R.string.copied)).assertDoesNotExist()
+            compose.onNodeWithText(fixture.trace, substring = true).assertDoesNotExist()
+            capture("inbox-permission.png")
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
     @Test fun playbackDiagnosticsCanBeCopiedWithoutLibraryOrCredentials() {

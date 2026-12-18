@@ -207,6 +207,7 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
     if (scenario === 'error' || scenario === 'denied')
       return route.fulfill({
         status: scenario === 'error' ? 503 : 403,
+        headers: { 'X-Wildstring-Trace-Id': 'trace-worker-failed' },
         json: { detail: 'worker_unavailable' },
       });
     if (scenario === 'empty')
@@ -284,10 +285,17 @@ test('节点负载按任务展示，刷新保持草稿，失权清空数据', as
   scenario = 'error';
   await refresh.click();
   await expect(monitor.getByRole('alert')).toContainText('刷新失败');
+  const alert = monitor.getByRole('alert');
+  await expect(alert.getByRole('button', { name: '复制诊断编号' })).toBeVisible();
+  await expect(alert).not.toContainText('trace-worker-failed');
+  await captureThemes(page, alert, info, 'worker-error');
   scenario = 'denied';
   await monitor.getByRole('button', { name: '重试' }).click();
   await expect(monitor.getByRole('alert')).toContainText('仅实例所有者');
   await expect(row).toHaveCount(0);
+  await expect(alert.getByRole('button')).toHaveCount(0);
+  await expect(alert).not.toContainText('trace-worker-failed');
+  await captureThemes(page, alert, info, 'worker-denied');
   scenario = 'empty';
   await refresh.click();
   await expect(monitor).toContainText('尚未创建算力节点');

@@ -4,13 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import type { AgentConnection, AgentPage } from './agent-api';
-import { errorText } from './workspace-ui';
+import { errorFeedback } from './workspace-ui';
 import i18n from './i18n';
 
 export function useModelConnections() {
   const [items, setItems] = useState<AgentConnection[]>([]),
     [loading, setLoading] = useState(true),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [unsupported, setUnsupported] = useState(false),
     [revision, setRevision] = useState(0);
   const epoch = useRef(0);
@@ -44,7 +44,7 @@ export function useModelConnections() {
         if (reason instanceof ApiError && [404, 405, 501].includes(reason.status)) {
           setUnsupported(true);
           setItems([]);
-        } else setError(errorText(reason));
+        } else setError(errorFeedback(reason));
       })
       .finally(() => {
         if (!controller.signal.aborted && sequence === epoch.current) setLoading(false);

@@ -1459,9 +1459,7 @@ test('书库管理提供跨卷失败、导出反馈和访问受限说明', async
     }),
   );
   await panel.getByRole('button', { name: '立即扫描', exact: true }).click();
-  await expect(panel.getByText('书库正在扫描，完成后重试。', { exact: false })).toContainText(
-    trace,
-  );
+  await expect(panel.getByText('书库正在扫描，完成后重试。', { exact: true })).toBeVisible();
   let status = 'running';
   await page.route(`**/api/v1/book-libraries/${id}/scans`, (route) =>
     route.fulfill({

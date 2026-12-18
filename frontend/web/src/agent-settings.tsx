@@ -15,7 +15,7 @@ import type {
 } from './agent-api';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   localDate,
   StateBadge,
   useWorkspaceResource,
@@ -51,7 +51,7 @@ export function AgentConnections({ user }: { user: User }) {
   const [form, setForm] = useState({ ...empty }),
     [editing, setEditing] = useState<AgentConnection | null>(null),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [test, setTest] = useState<{ id: string; value: Record<string, unknown> } | null>(null),
     [hosts, setHosts] = useState(''),
@@ -106,7 +106,7 @@ export function AgentConnections({ user }: { user: User }) {
       setNotice(t('agentSettings.saveSuccessNotice'));
       await list.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -133,7 +133,7 @@ export function AgentConnections({ user }: { user: User }) {
       }
       await list.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -155,7 +155,7 @@ export function AgentConnections({ user }: { user: User }) {
       setNotice(t('agentSettings.policySavedNotice'));
       await policy.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -537,7 +537,7 @@ function Capabilities({ value }: { value: Record<string, unknown> }) {
           ) : key.includes('_at') ? (
             <span>{localDate(String(item))}</span>
           ) : key === 'trace_id' ? (
-            <DiagnosticId id={String(item)} />
+            <DiagnosticId expanded id={String(item)} />
           ) : (
             <span>{String(item)}</span>
           )}
@@ -571,7 +571,7 @@ function OAuthConnections() {
   >('client_secret_post');
   const [created, setCreated] = useState<OAuthClient | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<React.ReactNode>('');
   const [notice, setNotice] = useState('');
   const mcpUrl = new URL('mcp', document.baseURI).href;
 
@@ -595,7 +595,7 @@ function OAuthConnections() {
       setNotice(t('oauth.grantRevokedNotice'));
       await grants.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -630,7 +630,7 @@ function OAuthConnections() {
       setRedirectText('');
       await clients.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -647,7 +647,7 @@ function OAuthConnections() {
       setNotice(t('oauth.clientDeletedNotice'));
       await Promise.all([clients.reload(), grants.reload()]);
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -819,7 +819,7 @@ export function ToolCredentials({ user }: { user: User }) {
     [selected, setSelected] = useState<string[]>(['library:read']),
     [token, setToken] = useState(''),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   async function copyToken() {
     if (await copyTextToClipboard(token)) {
@@ -844,7 +844,7 @@ export function ToolCredentials({ user }: { user: User }) {
       setName('');
       await list.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -859,7 +859,7 @@ export function ToolCredentials({ user }: { user: User }) {
       setNotice(t('agentSettings.tokenRevokedNotice'));
       await list.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -988,7 +988,7 @@ export function AssistantPreferences() {
   const [days, setDays] = useState(30),
     [chatMaxCalls, setChatMaxCalls] = useState(12),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   useEffect(() => {
     if (prefs.value && !edited.current) {
@@ -1015,7 +1015,7 @@ export function AssistantPreferences() {
         clear ? t('agentSettings.clearHistoryNotice') : t('agentSettings.saveHistoryNotice'),
       );
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }

@@ -162,13 +162,18 @@ private val PROCESSING_STATUS get() = AppLanguage.string(R.string.mob_feat_proce
 internal val DONE_STATUS get() = AppLanguage.string(R.string.completed)
 internal class FeatureAction {
     var busy by mutableStateOf(false)
-    var message by mutableStateOf<String?>(null)
+    var diagnostic by mutableStateOf<String?>(null)
+        private set
+    private var text by mutableStateOf<String?>(null)
+    var message: String?
+        get() = text
+        set(value) { text = value; diagnostic = null }
     suspend fun run(block: suspend () -> Unit) {
         if (busy) return
         busy = true; message = PROCESSING_STATUS
         try { block(); if (message == PROCESSING_STATUS) message = DONE_STATUS }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { message = friendlyError(e) }
+        catch (e: Exception) { message = friendlyError(e); diagnostic = e.diagnosticForDisplay() }
         finally { busy = false }
     }
 }
@@ -181,6 +186,25 @@ internal class FeatureAction {
         androidx.compose.foundation.text.selection.SelectionContainer {
             Text(if (it == DONE_STATUS) stringResource(R.string.completed) else it, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
         }
+        action.diagnostic?.let { DiagnosticCopy(it) }
+    }
+}
+
+@Composable
+internal fun DiagnosticCopy(id: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var feedback by remember(id) { mutableStateOf<Int?>(null) }
+    TextButton(onClick = {
+        feedback = try {
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("WildString", id))
+            R.string.copied
+        } catch (_: SecurityException) {
+            R.string.diagnostic_copy_failed
+        }
+    }) { Text(stringResource(feedback ?: R.string.diagnostic_copy)) }
+    if (feedback == R.string.diagnostic_copy_failed) {
+        androidx.compose.foundation.text.selection.SelectionContainer { Text(id) }
     }
 }
 

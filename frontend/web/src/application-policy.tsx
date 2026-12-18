@@ -2,7 +2,7 @@ import { HelpLabel } from './desktop-help';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import { errorText, useWorkspaceResource, WorkspaceNotice } from './workspace-ui';
+import { errorFeedback, useWorkspaceResource, WorkspaceNotice } from './workspace-ui';
 
 type Policy = {
   mode: 'manual' | 'automatic';
@@ -28,7 +28,7 @@ export function ApplicationPolicySettings() {
   const resource = useWorkspaceResource<Policy>('/agent/application-policy');
   const [form, setForm] = useState<Policy | null>(null);
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   useEffect(() => {
     if (resource.value) setForm(resource.value);
@@ -47,7 +47,7 @@ export function ApplicationPolicySettings() {
       setForm(saved);
       setNotice(t('applicationPolicy.savedNotice'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }

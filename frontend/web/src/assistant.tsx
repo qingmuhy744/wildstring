@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
 import { BookNotes } from './assistant-book-notes';
 import { ReplyDraft, type DraftActions } from './assistant-playlist';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { openModalDialog } from './modal-dialog';
 import type {
   AssistantContext,
@@ -22,7 +22,7 @@ import { runRequest, subscribeRunEvents } from './agent-stream';
 import type { RunEvent } from './agent-stream';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   localDate,
   RefreshWorkspace,
   StateBadge,
@@ -74,8 +74,8 @@ export function Assistant({
     [content, setContent] = useState(''),
     [connection, setConnection] = useState('local'),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
-    [readError, setReadError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
+    [readError, setReadError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   const text = prefix + content.trim();
   const overLimit = text.length > messageLimit && [...text].length > messageLimit;
@@ -108,7 +108,7 @@ export function Assistant({
         setReadError('');
       })
       .catch((reason) => {
-        if (!controller.signal.aborted) setReadError(errorText(reason));
+        if (!controller.signal.aborted) setReadError(errorFeedback(reason));
       });
   }
   useEffect(() => {
@@ -389,8 +389,8 @@ export function Assistant({
       void sessions.reload();
     } catch (reason) {
       if (epoch === sequence.current && !accepted) {
-        setError(errorText(reason));
-        setNotice(t('assistant.interruptedNotice'));
+        setError(errorFeedback(reason));
+        setNotice(reason instanceof ApiError ? '' : t('assistant.interruptedNotice'));
       }
     } finally {
       if (epoch === sequence.current) {
@@ -605,7 +605,7 @@ export function Assistant({
                           method: 'DELETE',
                         })
                           .then(() => setConversation({ ...conversation, context_summary: null }))
-                          .catch((reason) => setError(errorText(reason)));
+                          .catch((reason) => setError(errorFeedback(reason)));
                     }}
                   >
                     {t('assistant.clearSummary')}
@@ -712,7 +712,7 @@ export function Assistant({
                           {failed && (
                             <>
                               <StateBadge state={run.status} />
-                              <DiagnosticId id={run.trace_id} />
+                              <DiagnosticId id={run.trace_id} code={run.error_code} />
                               <button disabled={busy || running} onClick={() => void send(run)}>
                                 {t('assistant.retry')}
                               </button>
@@ -905,7 +905,7 @@ function ConversationActionDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState(action.session.title);
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState<React.ReactNode>('');
   const rename = action.kind === 'rename';
   useEffect(() => openModalDialog(dialog.current), []);
   return (
@@ -927,7 +927,7 @@ function ConversationActionDialog({
           setBusy(true);
           setError('');
           void onSubmit(title)
-            .catch((reason) => setError(errorText(reason)))
+            .catch((reason) => setError(errorFeedback(reason)))
             .finally(() => setBusy(false));
         }}
       >

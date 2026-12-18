@@ -5,7 +5,7 @@ import { api } from './api';
 import type { AgentPage, Delivery, NotificationPreferences, TelegramTarget } from './agent-api';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   localDate,
   StateBadge,
   useWorkspaceResource,
@@ -30,7 +30,7 @@ export function TelegramSettings() {
     [proxy, setProxy] = useState('inherit'),
     [codes, setCodes] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   const [prefs, setPrefs] = useState<NotificationPreferences>({
     telegram_enabled: false,
@@ -66,7 +66,7 @@ export function TelegramSettings() {
       await Promise.all([targets.reload(), deliveries.reload(), preferences.reload()]);
       return true;
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
       return false;
     } finally {
       setBusy(false);
@@ -402,7 +402,9 @@ export function TelegramSettings() {
                     : ''}
                   {item.error_code ? ` · ${item.error_code}` : ''}
                 </small>
-                <DiagnosticId id={item.trace_id} />
+                {(item.error_code || ['failed', 'unknown'].includes(item.status)) && (
+                  <DiagnosticId id={item.trace_id} code={item.error_code} />
+                )}
               </div>
               <StateBadge state={item.status} />
               {['failed', 'unknown'].includes(item.status) && (

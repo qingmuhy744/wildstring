@@ -12,7 +12,7 @@ import type {
 import { Icon } from './icons';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   batchRevertMessage,
   formatRevertError,
   localDate,
@@ -116,7 +116,7 @@ export function useNotifications(userId: string) {
   const [items, setItems] = useState<AgentNotification[]>([]),
     [unread, setUnread] = useState(0),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [unsupported, setUnsupported] = useState(false),
     [watermark, setWatermark] = useState(0);
   const cursor = useRef<string | null>(null),
@@ -218,7 +218,7 @@ export function useNotifications(userId: string) {
           setUnsupported(true);
           setItems([]);
           setUnread(0);
-        } else setError(errorText(reason));
+        } else setError(errorFeedback(reason));
       } finally {
         if (request.current === controller) {
           request.current = null;
@@ -275,7 +275,7 @@ export function useNotifications(userId: string) {
       });
       await refresh();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     }
   }
   return { items, unread, busy, error, unsupported, refresh, read, watermark };
@@ -359,7 +359,7 @@ export function Notifications({
   const [filter, setFilter] = useState('unread');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
-  const [actionError, setActionError] = useState('');
+  const [actionError, setActionError] = useState<React.ReactNode>('');
   const [actionNotice, setActionNotice] = useState('');
   const visible = inbox.items.filter((item) =>
     filter === 'unread' ? !item.read_at : filter === 'read' ? !!item.read_at : true,
@@ -584,7 +584,7 @@ export function Notifications({
                             ? t('notificationsPage.severityWarning')
                             : t('notificationsPage.severityInfo')}
                       </small>
-                      <DiagnosticId id={entry.traceId} />
+                      {severity === 'error' && <DiagnosticId id={entry.traceId} />}
                       <div className="workspace-actions notification-row-actions">
                         {!confirming && (
                           <button
@@ -677,7 +677,7 @@ export function Notifications({
                           ? t('notificationsPage.severityWarning')
                           : t('notificationsPage.severityInfo')}
                     </small>
-                    <DiagnosticId id={item.trace_id} />
+                    {item.severity === 'error' && <DiagnosticId id={item.trace_id} />}
                     {(Boolean(item.actions?.length) ||
                       Boolean(item.draft_id) ||
                       Boolean(item.task_id) ||

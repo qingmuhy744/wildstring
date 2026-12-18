@@ -584,7 +584,6 @@
     <string name="crash_share">Share</string>
     <string name="crash_clear">Clear</string>
     <string name="abs_player_quality_original">Original</string>
-    <string name="agent_plat_diagnostic_id">Diagnostic ID: %1$s</string>
     <string name="agent_plat_err_ai_content_filtered">Model service filtered this output. Please adjust the scope of your prompt before resuming; resuming may incur fees.</string>
     <string name="agent_plat_err_ai_output_incomplete">Model output incomplete. Please increase output token limit or narrow the question scope.</string>
     <string name="agent_plat_err_ai_output_limit">Model reached output token limit; analysis incomplete. Please increase the limit in this AI connection or decrease reasoning effort. Resume after adjustments; resuming may incur fees.</string>
@@ -632,7 +631,7 @@
     <string name="agent_plat_err_source_plugin_worker_failed">Plugin execution failed. Please check plugin version and runtime environment; use diagnostic ID to troubleshoot.</string>
     <string name="agent_plat_err_source_plugins_disabled">Please import and enable a source plugin providing lyrics first.</string>
     <string name="agent_plat_err_status_401">Login has expired. Please log in again.</string>
-    <string name="agent_plat_err_status_403">Current account does not have permission for this operation.</string>
+    <string name="agent_plat_err_status_403">This account lacks permission. Contact an administrator.</string>
     <string name="agent_plat_err_status_404">This feature or content is unavailable on the current server. Please verify the server has been upgraded.</string>
     <string name="agent_plat_err_status_409">Content or version has changed. Please refresh and verify again.</string>
     <string name="agent_plat_err_status_410">Notification sync position has expired, reloading now.</string>
@@ -720,7 +719,8 @@
     <string name="agent_ws_delivery_status_sending">Sending</string>
     <string name="agent_ws_delivery_status_sent">Received by Telegram</string>
     <string name="agent_ws_delivery_status_unknown">Unknown result, manual verification required</string>
-    <string name="agent_ws_diagnostic_id">Diagnostic ID: %1$s</string>
+    <string name="diagnostic_copy">Copy diagnostic ID</string>
+    <string name="diagnostic_copy_failed">Copy failed. Select the ID below.</string>
     <string name="agent_ws_direct_telegram">Direct connection to Telegram</string>
     <string name="agent_ws_direct_telegram_hint">Direct connection, bypassing server proxy.</string>
     <string name="agent_ws_disable">Disable</string>
@@ -1525,7 +1525,6 @@
     <string name="repo_cover_too_large">Cover image is too large.</string>
     <string name="repo_cover_unavailable">Cover image is unavailable.</string>
     <string name="repo_current_password_incorrect">Current password is incorrect.</string>
-    <string name="repo_diagnostic_id">Diagnostic ID: %1$s</string>
     <string name="repo_fake_ip_dns_hint">Server DNS is in fake-ip mode (198.18.0.0/15). Please configure an outbound proxy in web network settings, or enable WILDSTRING_PODCAST_ALLOW_FAKE_IP on the server.</string>
     <string name="repo_https_only">Server only allows HTTPS. Please log in using an HTTPS route.</string>
     <string name="repo_invalid_input">Invalid input.</string>
@@ -1543,7 +1542,6 @@
     <string name="repo_podcast_removed">Show has been removed.</string>
     <string name="repo_rate_limited">Too many attempts. Please try again in one minute.</string>
     <string name="repo_request_failed_code">Server request not completed (%1$d). Please try again.</string>
-    <string name="repo_server_forbidden">Server rejected the request. Please check server version and permissions.</string>
     <string name="repo_server_unavailable">The server is temporarily unavailable. Try again shortly.</string>
     <string name="repo_server_unavailable_init_admin">Service temporarily unavailable. Please make sure the administrator has been initialized on the server.</string>
     <string name="repo_session_changed">Session has changed.</string>

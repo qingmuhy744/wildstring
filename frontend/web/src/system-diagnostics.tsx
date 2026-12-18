@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import {
   DiagnosticId,
-  errorText,
+  errorFeedback,
   localDate,
   RefreshWorkspace,
   useWorkspaceResource,
@@ -74,7 +74,7 @@ export function SystemDiagnostics() {
     [cursor, setCursor] = useState(''),
     [pages, setPages] = useState<LogEvent[]>([]),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [debugModule, setDebugModule] = useState('outbound'),
     [minutes, setMinutes] = useState(5);
@@ -97,7 +97,7 @@ export function SystemDiagnostics() {
       setLogSettings(null);
       setNotice(t('diagnostics.settingsSaved'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -119,7 +119,7 @@ export function SystemDiagnostics() {
       void status.reload();
       void logs.reload();
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -141,7 +141,7 @@ export function SystemDiagnostics() {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotice(t('systemDiagnostics.bundleDownloaded'));
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }
@@ -318,7 +318,7 @@ export function SystemDiagnostics() {
                     {item.http_status ? ` · HTTP ${item.http_status}` : ''}
                     {item.elapsed_ms != null ? ` · ${item.elapsed_ms} ms` : ''}
                   </small>
-                  <DiagnosticId id={item.trace_id} />
+                  <DiagnosticId expanded id={item.trace_id} />
                   {item.task_id && (
                     <small>{t('systemDiagnostics.taskPrefix', { taskId: item.task_id })}</small>
                   )}

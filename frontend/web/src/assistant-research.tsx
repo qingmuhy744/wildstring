@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import type { AgentPage } from './agent-api';
-import { errorText, useWorkspaceResource, WorkspaceNotice } from './workspace-ui';
+import { errorFeedback, useWorkspaceResource, WorkspaceNotice } from './workspace-ui';
 
 interface SearchSettings {
   provider: 'deepseek' | 'tavily';
@@ -37,7 +37,7 @@ export function ResearchSettings() {
   const [content, setContent] = useState(''),
     [editing, setEditing] = useState<Memory | null>(null);
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
   useEffect(() => {
     if (search.value) {
@@ -54,7 +54,7 @@ export function ResearchSettings() {
       await work();
       setNotice(message);
     } catch (reason) {
-      setError(errorText(reason));
+      setError(errorFeedback(reason));
     } finally {
       setBusy(false);
     }

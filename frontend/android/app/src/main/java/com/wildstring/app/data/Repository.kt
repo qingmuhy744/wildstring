@@ -613,7 +613,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
                 val error = gson.fromJson(it.string(), com.google.gson.JsonObject::class.java)
                 error.objectOrNull("detail")?.text("code") ?: error.text("detail")
             }.getOrDefault("") }.orEmpty()
-            throw AgentApiException(response.code(), code, diagnosticId(response.headers()["X-Wildstring-Trace-Id"]))
+            throw AgentApiException(response.code(), code, response.headers()["X-Wildstring-Trace-Id"])
         }
         return response.body() ?: com.google.gson.JsonObject()
     }
@@ -624,7 +624,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
         requireProfile(owner)
         if (!response.isSuccessful) {
             val code = response.errorBody()?.use { runCatching { gson.fromJson(it.string(), com.google.gson.JsonObject::class.java).text("detail") }.getOrDefault("") }.orEmpty()
-            throw AgentApiException(response.code(), code, diagnosticId(response.headers()["X-Wildstring-Trace-Id"]))
+            throw AgentApiException(response.code(), code, response.headers()["X-Wildstring-Trace-Id"])
         }
     }
     suspend fun cachedCatalog(query: CatalogQuery): CatalogPage? = saved("catalog:${query.key}", CatalogPage::class.java)?.let { it.copy(tracks = it.tracks.map { track -> rememberTrack(track) }) }
@@ -834,7 +834,24 @@ internal fun HttpException.isAlbumMetadataConflict(): Boolean {
 internal fun HttpException.isBookMetadataConflict(): Boolean =
     code() == 409 && extractHttpErrorDetail(this)?.contains("book_metadata_version_conflict") == true
 
-fun friendlyError(error: Throwable): String = (when (error) {
+internal fun isExpectedFailure(code: String): Boolean =
+    code.endsWith("_conflict") || code.endsWith("_required") || code.endsWith("_forbidden") ||
+        code.endsWith("_budget_exhausted") || code in setOf(
+            "forbidden", "unauthorized", "permission_denied", "invalid_input", "conversation_busy",
+            "ai_content_filtered", "ai_output_limit", "memory_limit_reached",
+        )
+
+internal fun Throwable.diagnosticForDisplay(): String? = when (this) {
+    is AgentApiException -> traceId?.takeIf { (status >= 500 || status == 408) && !isExpectedFailure(code) }
+    is HttpException -> if (code() >= 500 || code() == 408) {
+        diagnosticId(response()?.headers()?.get("X-Wildstring-Trace-Id"))?.takeUnless {
+            isExpectedFailure(parseAgentErrorCode(extractHttpErrorDetail(this)))
+        }
+    } else null
+    else -> null
+}
+
+fun friendlyError(error: Throwable): String = when (error) {
     is AgentApiException -> error.message ?: AppLanguage.string(R.string.repo_operation_incomplete)
     is HttpException -> {
         val detail = extractHttpErrorDetail(error)
@@ -859,7 +876,7 @@ fun friendlyError(error: Throwable): String = (when (error) {
                 when {
                     detail?.contains("https_required") == true -> R.string.repo_https_only
                     detail?.contains("book_upload_library_required") == true -> R.string.books_upload_library_required
-                    else -> R.string.repo_server_forbidden
+                    else -> R.string.agent_plat_err_status_403
                 },
             )
             404 -> when {
@@ -901,4 +918,4 @@ fun friendlyError(error: Throwable): String = (when (error) {
     is IllegalArgumentException -> error.message ?: AppLanguage.string(R.string.repo_invalid_input)
     is IOException -> AppLanguage.string(R.string.repo_connection_failed)
     else -> AppLanguage.string(R.string.repo_operation_incomplete)
-}) + (if (error is HttpException) diagnosticId(error.response()?.headers()?.get("X-Wildstring-Trace-Id"))?.let { "\n" + AppLanguage.string(R.string.repo_diagnostic_id, it) }.orEmpty() else "")
+}

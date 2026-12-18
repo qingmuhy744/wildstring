@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { api, type Track } from './api';
 import type { Player } from './player';
 import { Icon } from './icons';
-import { errorText, localDate } from './workspace-ui';
+import { errorFeedback, localDate } from './workspace-ui';
 import { RecommendationSources } from './recommendation-preferences';
 import {
   recommendationSourceName,
@@ -87,7 +87,7 @@ export function ExternalRecommendations({
   const { t } = useTranslation();
   const [batch, setBatch] = useState<ExternalBatch | null>(null),
     [loading, setLoading] = useState(false),
-    [error, setError] = useState(''),
+    [error, setError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState(''),
     [filter, setFilter] = useState('all'),
     [busyIds, setBusyIds] = useState<Set<string>>(new Set());
@@ -112,7 +112,7 @@ export function ExternalRecommendations({
       );
       if (!controller.signal.aborted && mounted.current) setBatch(result);
     } catch (reason) {
-      if (!controller.signal.aborted && mounted.current) setError(errorText(reason));
+      if (!controller.signal.aborted && mounted.current) setError(errorFeedback(reason));
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -194,7 +194,7 @@ export function ExternalRecommendations({
             ],
           };
         });
-        setError(errorText(reason));
+        setError(errorFeedback(reason));
       }
     } finally {
       pending.current.delete(item.external_id);

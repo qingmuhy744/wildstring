@@ -84,13 +84,11 @@ internal fun albumDraftTarget(before: JsonObject, payload: JsonObject): String =
 }
 
 @Composable private fun AgentError(message: String?) { message?.let { SelectionContainer { Text(it, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } } }
-private fun JsonObject.showTrace(): Boolean {
-    val status = text("status")
-    return text("error_code").isNotBlank() || text("severity") in setOf("error", "warning") || status in setOf("failed", "interrupted", "partial", "unknown", "retry_wait")
-}
 @Composable private fun AgentTrace(value: JsonObject) {
-    if (!value.showTrace()) return
-    value.text("trace_id").takeIf { it.isNotBlank() }?.let { SelectionContainer { Text(stringResource(R.string.agent_ws_diagnostic_id, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+    val code = value.text("error_code").ifBlank { value.objectOrNull("result")?.text("automatic_error").orEmpty() }
+    val failed = code.isNotBlank() || value.text("severity") == "error" ||
+        value.text("status") in setOf("failed", "interrupted", "partial", "unknown", "retry_wait")
+    if (failed && !isExpectedFailure(code)) diagnosticId(value.text("trace_id"))?.let { DiagnosticCopy(it) }
 }
 @Composable private fun AgentEmpty(text: String) { Text(text, Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
 @Composable private fun AgentCard(content: @Composable ColumnScope.() -> Unit) {
@@ -167,6 +165,7 @@ internal fun SimpleNotificationsSheet(
                 }
             }
             AgentError(state.error)
+            state.diagnostic?.let { DiagnosticCopy(it) }
             if (!action.busy && action.message != stringResource(R.string.completed)) ActionStatus(action)
         }
         items(visible, key = { it.text("id") }) { notice ->
@@ -705,7 +704,7 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
                     }
                     draft.objects("evidence").forEach { evidence -> Text(stringResource(R.string.agent_ws_evidence_format, evidence.text("source"), evidence.text("summary")), style = MaterialTheme.typography.bodySmall); evidence.text("url").takeIf { it.isNotBlank() }?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.labelSmall) } } }
                     Text(stringResource(R.string.agent_ws_draft_version_hint, draft.number("version")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    draft.objectOrNull("result")?.text("automatic_error")?.takeIf { it.isNotBlank() }?.let { Text(stringResource(R.string.agent_ws_automatic_apply_error, agentError(409, it, null)), color = MaterialTheme.colorScheme.error) }
+                    draft.objectOrNull("result")?.text("automatic_error")?.takeIf { it.isNotBlank() }?.let { Text(stringResource(R.string.agent_ws_automatic_apply_error, agentError(409, it)), color = MaterialTheme.colorScheme.error) }
                     if (draft.text("kind") in listOf("metadata_batch", "lyrics_batch", "intake")) Text(stringResource(R.string.agent_ws_batch_intake_web_hint), style = MaterialTheme.typography.bodySmall)
                     AgentTrace(draft)
                     DraftWebActions(vm, draft)
