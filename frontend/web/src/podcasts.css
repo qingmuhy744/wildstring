@@ -1340,6 +1340,7 @@
 }
 
 .episode-title-button {
+  -webkit-tap-highlight-color: transparent;
   display: block;
   width: 100%;
   padding: 0;
@@ -1350,7 +1351,9 @@
   cursor: pointer;
 }
 
-.episode-title-button:hover {
+.podcast-episode-row .episode-title-button:is(:hover, :active) {
+  /* The row already provides the background for this full-width target. */
+  background: transparent;
   color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 3px;

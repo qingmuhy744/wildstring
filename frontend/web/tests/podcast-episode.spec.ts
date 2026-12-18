@@ -66,7 +66,10 @@ test('单集详情可阅读长标题、下载原音频，关闭后返回原入�
   await podcastCatalog(page);
   await page.locator('.podcast-card').filter({ hasText: '午后广播测试' }).click();
   const trigger = page.getByRole('button', { name: title, exact: true });
-  await trigger.click();
+  await trigger.hover();
+  await page.mouse.down();
+  await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.mouse.up();
   const dialog = page.getByRole('dialog', { name: title });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('2025年8月25日发布');
