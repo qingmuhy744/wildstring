@@ -263,7 +263,7 @@ def check_review(client, book, library):
         assert await call("get_book_detail", entry) == page
         if restricted:
             await call("get_book_detail", match, "book_not_found")
-            return
+            return None
         assert (await call("get_book_detail", match))["reference"] == found
         first = (await call("get_book_detail", read))["reference"]
         assert first["next_offset"] == 3000 and "秘密" not in first["text"]

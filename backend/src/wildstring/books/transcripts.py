@@ -10,7 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from wildstring.books.access import book_record
-from wildstring.books.recap import GUARD, Index
+from wildstring.books.reading_models import Index
+from wildstring.books.recap import GUARD
 from wildstring.permissions import dependency, scopes_for
 
 CHAPTER = """SELECT c.chapter_index,c.duration_ms,c.start_file_ms,c.end_file_ms,
