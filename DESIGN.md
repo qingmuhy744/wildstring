@@ -218,6 +218,12 @@ Dark has no `--border-strong`; secondary button and input outlines use `--border
 | Permission denied | Same shape as Error without retry: state what is not allowed and who can change it (library owner) or which account to switch to. |
 | Offline / AI unavailable | Basic browsing and playback continue; only the affected feature shows the Error pattern. |
 
+#### Diagnostic references
+
+- Keep the request ID separate from the message. For expected failures such as sign-in, permissions, invalid input, conflicts, duplicates or quotas, give the user the next useful action. Omit references and copy controls. Hide actions known to be unavailable and handle permissions changing during use.
+- For unexpected service, model or background task failures with a valid reference, offer a quiet **Copy diagnostic ID** action next to the failure. Keep the ID out of ordinary text, notifications and automatic announcements. If copying fails, allow manual selection. Do not invent a reference for an offline request.
+- Keep full references available in dedicated diagnostics and diagnostic exports. Copy only the validated ID. Never include credentials, file paths, request content or raw responses.
+
 ### 5.5 Motion Continuity
 
 #### 微交互与动效心法（Motion & Interaction Craft）
