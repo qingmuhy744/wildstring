@@ -33,8 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.testTag
@@ -46,7 +44,6 @@ import androidx.compose.ui.unit.sp
 
 private class QueueHistory(var index: Int, var direction: Int = 1)
 
-/** Shares the navigation surface; the album only lends a soft tint. No per-frame artwork work. */
 @Composable internal fun MiniPlayer(
     vm: MusicViewModel,
     state: MusicState,
@@ -72,10 +69,8 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
     }
     val remotePosition = if (casting) castState.activeState?.positionMs else null
     val feedback = LocalTactileFeedback.current
-    val art = track?.let { artworkAtmosphere(vm, it) }
     val colors = MaterialTheme.colorScheme
-    val dark = LocalDarkAppearance.current
-    val tint = art?.tint ?: colors.secondary
+    val wide = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
     val currentQueueIndex = remember(state.entryId, state.queue) {
         state.queue.indexOfFirst { it.entryId == state.entryId }
     }
@@ -126,7 +121,6 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
             Box(Modifier.fillMaxWidth()) {
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(Brush.horizontalGradient(listOf(tint.copy(alpha = if (dark) .14f else .10f), Color.Transparent)))
                         .then(
                             if (includeBottomInset) {
                                 Modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
@@ -134,7 +128,7 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                                 Modifier
                             }
                         )
-                        .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 16.dp, end = if (wide) 16.dp else 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AnimatedContent(
@@ -198,7 +192,11 @@ private class QueueHistory(var index: Int, var direction: Int = 1)
                             onToggle = vm::toggle,
                             modifier = Modifier.testTag("mini-player-toggle"),
                         )
-                        if (onCast != null) MiniCastButton(casting, onCast)
+                        if (wide) Spacer(Modifier.width(12.dp))
+                        if (onCast != null) {
+                            MiniCastButton(casting, onCast)
+                            if (wide) Spacer(Modifier.width(8.dp))
+                        }
                         IconButton(tactile(onQueue), Modifier.testTag("mini-player-queue")) {
                             val label = if (track?.isPodcast == true) R.string.pod_player_queue_label else R.string.play_queue
                             Icon(Icons.AutoMirrored.Filled.QueueMusic, stringResource(label), tint = colors.onSurfaceVariant)
@@ -259,7 +257,12 @@ private fun MiniPlaybackButton(
     modifier: Modifier,
     buffering: Boolean = false,
 ) {
-    FilledIconButton(tactile(onToggle), modifier.size(48.dp), enabled = !waiting, colors = playbackButtonColors()) {
+    val colors = MaterialTheme.colorScheme
+    FilledIconButton(tactile(onToggle), modifier.size(48.dp), enabled = !waiting,
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
+            disabledContainerColor = colors.primaryContainer, disabledContentColor = colors.onPrimaryContainer,
+        )) {
         if (waiting || delayed(buffering, 300)) {
             val label = stringResource(R.string.playback_buffering)
             val indicator = Modifier.size(18.dp).semantics { contentDescription = label }
@@ -300,6 +303,7 @@ internal fun BookMiniPlayer(
 ) {
     val book = bookState.book ?: return
     val castState by vm.cast.state.collectAsStateWithLifecycle()
+    val wide = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
     val colors = MaterialTheme.colorScheme
     val chapterTitle = bookState.activeChapter?.title ?: book.title
     val subtitle = if (bookState.activeChapter != null) book.title else book.authors.joinToString(" · ")
@@ -338,7 +342,7 @@ internal fun BookMiniPlayer(
                                 Modifier
                             },
                         )
-                        .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 16.dp, end = if (wide) 16.dp else 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
@@ -387,7 +391,9 @@ internal fun BookMiniPlayer(
                         onToggle = vm.bookPlayback::togglePlay,
                         modifier = Modifier.testTag("book-mini-player-toggle"),
                     )
+                    if (wide) Spacer(Modifier.width(12.dp))
                     MiniCastButton(bookState.casting, onCast)
+                    if (wide) Spacer(Modifier.width(8.dp))
                     IconButton(tactile(onChapters), Modifier.size(48.dp).testTag("book-mini-player-chapters")) {
                         Icon(
                             Icons.AutoMirrored.Filled.QueueMusic,

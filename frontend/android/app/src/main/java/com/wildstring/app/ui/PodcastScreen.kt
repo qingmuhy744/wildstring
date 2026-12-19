@@ -64,7 +64,6 @@ import com.wildstring.app.data.effectiveShowPreference
 import com.wildstring.app.data.friendlyError
 import com.wildstring.app.data.podcastPublishedMillis
 import com.wildstring.app.data.normalizeDeliveryAction
-import com.wildstring.app.data.podcastEpisodeId
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
@@ -86,6 +85,9 @@ fun PodcastChannelPage(
 ) {
     val scope = rememberCoroutineScope()
     val state by vm.state.collectAsStateWithLifecycle()
+    val output by vm.cast.state.collectAsStateWithLifecycle()
+    val currentEpisode = output.displayedTrack(state.current)?.podcastEpisodeId
+    val playing = if (output.isCasting) output.activeState?.state in setOf("playing", "buffering") else state.playing
     val positions by vm.podcastProgress.positions.collectAsStateWithLifecycle()
     val browser by vm.podcastBrowser.state.collectAsStateWithLifecycle()
     val cloud by vm.podcastCloud.collectAsStateWithLifecycle()
@@ -218,7 +220,7 @@ fun PodcastChannelPage(
                                         onBack = vm::back,
                                         onRefresh = { vm.podcastBrowser.refresh(selectedPodcast.id, synchronize = false) },
                                         onPlayEpisode = { ep ->
-                                            vm.playPodcastEpisode(ep, selectedPodcast)
+                                            if (ep.id == currentEpisode) vm.toggle() else vm.playPodcastEpisode(ep, selectedPodcast)
                                         },
                                         onRestartEpisode = { ep -> vm.playPodcastEpisode(ep, selectedPodcast, positionMs = 0L) },
                                         onQueueEpisode = { ep, next ->
@@ -226,7 +228,8 @@ fun PodcastChannelPage(
                                         },
                                         onRemoveQueuedEpisode = vm::removePodcastQueueEpisode,
                                         isEpisodeQueued = { it in queuedEpisodes },
-                                        isEpisodeActive = { epId -> val cur = state.current; cur?.isPodcast == true && podcastEpisodeId(cur.id) == epId },
+                                        isEpisodeActive = { it == currentEpisode },
+                                        playing = playing,
                                         isEpisodeFavorite = { epId -> epId in favoriteIds },
                                         onToggleFavorite = { episodeId, loved ->
                                             vm.togglePodcastEpisodeFavorite(episodeId, loved)
@@ -311,8 +314,8 @@ fun PodcastChannelPage(
                 vm = vm,
                 cloud = cloud,
                 followedShows = podcasts.filter { it.followed },
-                playingEpisodeId = state.current?.podcastEpisodeId,
-                playing = state.playing,
+                playingEpisodeId = currentEpisode,
+                playing = playing,
                 buffering = state.buffering,
                 onDismiss = { showQueueSheet = false },
                 onPlayAll = {
@@ -1065,6 +1068,7 @@ private fun PodcastDetailView(
     onRemoveQueuedEpisode: (String) -> Unit = {},
     isEpisodeQueued: (String) -> Boolean = { false },
     isEpisodeActive: (String) -> Boolean = { false },
+    playing: Boolean = false,
     isEpisodeFavorite: (String) -> Boolean = { false },
     onToggleFavorite: (String, Boolean) -> Unit = { _, _ -> },
     onToggleCompleted: (String, Boolean) -> Unit = { _, _ -> },
@@ -1394,6 +1398,7 @@ private fun PodcastDetailView(
                             queueButton = queueButton,
                             isQueued = queued,
                             isActive = active,
+                            playing = active && playing,
                             isFavorite = fav,
                             onPlay = { onPlayEpisode(ep) },
                             onRestart = { onRestartEpisode(ep) },
@@ -1425,7 +1430,7 @@ internal data class EpisodeQueueButton(
 
 @Composable
 private fun rememberEpisodeQueueButton(): EpisodeQueueButton {
-    val queueLabels = listOf(stringResource(R.string.podcast_queue_add), stringResource(R.string.podcast_queue_added), stringResource(R.string.podcast_playing))
+    val queueLabels = listOf(stringResource(R.string.podcast_queue_add), stringResource(R.string.podcast_queue_added), stringResource(R.string.podcast_playing), stringResource(R.string.playback_paused))
     val queueStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
     val textMeasurer = rememberTextMeasurer(cacheSize = queueLabels.size)
     val queueTextWidth = remember(textMeasurer, queueLabels, queueStyle) {
@@ -1442,6 +1447,7 @@ internal fun EpisodeRowItem(
     queueButton: EpisodeQueueButton = rememberEpisodeQueueButton(),
     isQueued: Boolean = false,
     isActive: Boolean = false,
+    playing: Boolean = false,
     isFavorite: Boolean = false,
     onPlay: () -> Unit,
     onRestart: () -> Unit,
@@ -1484,9 +1490,9 @@ internal fun EpisodeRowItem(
                     ),
                 ) {
                     Icon(
-                        Icons.Default.PlayArrow,
-                        contentDescription = stringResource(R.string.pod_scr_play_episode_desc),
-                        modifier = Modifier.size(20.dp).offset(x = 1.dp),
+                        if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = stringResource(if (playing) R.string.pause else R.string.pod_scr_play_episode_desc),
+                        modifier = Modifier.size(20.dp).offset(x = if (playing) 0.dp else 1.dp),
                     )
                 }
 
@@ -1676,7 +1682,7 @@ internal fun EpisodeRowItem(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                     modifier = Modifier.width(queueButton.width).heightIn(min = 48.dp),
                 ) {
-                    Text(queueButton.labels[if (isActive) 2 else if (isQueued) 1 else 0], style = queueButton.style, maxLines = 1, softWrap = false)
+                    Text(queueButton.labels[when { playing -> 2; isActive -> 3; isQueued -> 1; else -> 0 }], style = queueButton.style, maxLines = 1, softWrap = false)
                 }
             }
             // Full-width under the metadata: an unsized LinearProgressIndicator defaults to 240dp and

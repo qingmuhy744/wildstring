@@ -2,6 +2,8 @@
 <!-- English is the default (and the fallback for every non-Chinese locale). Keep keys in sync; scripts/check_i18n_keys.py enforces parity. -->
 <resources>
     <string name="retry">Retry</string>
+    <string name="session_unreachable">Cannot reach the server</string>
+    <string name="session_sign_in_again">Sign in again</string>
     <string name="settings_group_account">Account</string>
     <string name="settings_connected">Connected</string>
     <string name="settings_servers">Servers / switch server</string>
@@ -1307,6 +1309,7 @@
     <string name="pod_player_saved_article">Showing saved show notes.</string>
     <string name="pod_player_sleep_timer">Sleep timer</string>
     <string name="pod_player_tab_article">Notes</string>
+    <string name="pod_transcript_loading">Loading transcript…</string>
     <string name="pod_transcript_empty">No transcript for this episode</string>
     <string name="pod_transcript_reason">Open a MOSS segments.json export temporarily on this device. The file stays on your device.</string>
     <string name="pod_transcript_open">Open transcript</string>

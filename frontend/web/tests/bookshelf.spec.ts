@@ -3154,6 +3154,17 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
           strokes: [
             {
               tool: 'pen',
+              points: [
+                [0.15, 0.33],
+                [0.31, 0.36],
+                [0.38, 0.29],
+              ],
+              color: 0x2455ab,
+              widths: [0.5, 8, 1],
+              opacity: 0.8,
+            },
+            {
+              tool: 'pen',
               color: 0x19734a,
               width: 4,
               points: [
@@ -3180,6 +3191,9 @@ test('PDF 保持原版并显示同步的手写笔迹，Web 只读并保存页码
   await page.getByRole('button', { name: '阅读', exact: true }).click();
   const reader = page.locator('.pdf-reader');
   const stroke = reader.locator('polyline');
+  const pressure = reader.locator('svg[aria-hidden="true"] path[fill="#2455ab"]');
+  await expect(pressure).toHaveAttribute('fill-opacity', '0.8');
+  await expect(pressure).toHaveAttribute('d', /L.+L/);
   await expect(stroke).toHaveCount(1);
   for (const width of [1360, 1024]) {
     await page.setViewportSize({ width, height: width === 1360 ? 900 : 720 });

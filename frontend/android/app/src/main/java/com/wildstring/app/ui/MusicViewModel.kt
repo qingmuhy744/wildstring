@@ -35,8 +35,11 @@ import com.wildstring.app.playback.AudioCache
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 data class QueueRow(val entryId: String, val trackId: String, val title: String, val artist: String, val index: Int)
+enum class SessionRestore { Idle, Checking, Unreachable }
+
 data class MusicState(
     val account: Account? = null, val playbackQuality: String = "", val connected: Boolean = false, val connecting: Boolean = false, val loading: Boolean = false,
+    val restore: SessionRestore = SessionRestore.Idle,
     val server: String = "", val serverSelection: String = "", val localHttp: Boolean = false, val error: String? = null,
     val tab: String = "search", val kind: String = "discover", val title: String = AppLanguage.string(R.string.vm_title_discover),
     val query: String = "", val offset: Int = 0, val total: Int = 0,
@@ -114,7 +117,10 @@ class MusicViewModel @Inject constructor(
     private var agentJob: Job? = null
     private var agentNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private fun connectionState(error: String? = null) = MusicState(account = repository.session.account, server = repository.session.endpoint?.toString().orEmpty(), serverSelection = repository.session.requestState()?.selection.orEmpty(), localHttp = repository.session.localHttp, error = error)
-    private val mutable = MutableStateFlow(connectionState())
+    private fun initialConnection() = connectionState().let { state ->
+        if (repository.session.cacheScope() != null) state.copy(restore = SessionRestore.Checking) else state
+    }
+    private val mutable = MutableStateFlow(initialConnection())
     val state = mutable.asStateFlow()
     internal data class DailyState(
         val owner: String? = null,
@@ -249,9 +255,16 @@ class MusicViewModel @Inject constructor(
     }
     private fun cancelRanges() { rangeJobs.values.forEach { it.cancel() }; rangeJobs.clear() }
     suspend fun cacheUsage(): Triple<Long, Long, Long> = withContext(Dispatchers.IO) { val (metadata, art) = repository.cache.usage(); Triple(metadata, art + repository.bookCacheBytes(), audioCache.bytes()) }
+    internal val pdfDrafts = PdfDrafts(viewModelScope, repository, context)
+
     fun clearCache() = viewModelScope.launch {
         val owner = repository.session.cacheScope()
-        withContext(Dispatchers.IO) { repository.cache.clear(owner); audioCache.clear(owner) }
+        val profile = repository.session.storageScope()
+        withContext(Dispatchers.IO) {
+            repository.cache.clear(owner)
+            audioCache.clear(owner)
+            if (profile != null) trimPdfCache(pdfCache(context, profile), 0)
+        }
         repository.clearBookshelfStorage()
         if (owner == repository.session.cacheScope()) { pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); podcastBrowser.reset(); imageLoader.memoryCache?.clear() }
     }
@@ -320,6 +333,7 @@ class MusicViewModel @Inject constructor(
         viewModelScope.launch { podcastProgress.queueChanges.collect { podcastQueues.refresh() } }
         viewModelScope.launch { repository.libraryAccessChanges.collect { refreshLibraries(recheck = true) } }
         viewModelScope.launch { repository.session.profiles.collect { owner ->
+            pdfDrafts.changeOwner()
             clearDaily()
             localTranscript.value = null
             mutableOfflineConfirmation.update { it?.takeIf { request -> request.owner == owner } }
@@ -381,23 +395,32 @@ class MusicViewModel @Inject constructor(
             mutable.update { it.copy(connected = true, offline = false, error = null) }
             load()
         } }
-        if (repository.session.endpoint != null) resumeServer()
+        if (mutable.value.restore == SessionRestore.Checking) resumeServer()
+    }
+
+    fun retrySession() {
+        if (mutable.value.restore == SessionRestore.Unreachable) resumeServer()
+    }
+
+    fun showSignIn() {
+        if (mutable.value.restore == SessionRestore.Unreachable) mutable.value = connectionState()
     }
 
     private fun resumeServer() {
+        mutable.update { it.copy(restore = SessionRestore.Checking, error = null, connecting = true) }
         selectionJob = viewModelScope.launch {
             val generation = authGeneration
             val selection = repository.session.requestState()?.selection
             fun requireSelection() { if (generation != authGeneration || selection != repository.session.requestState()?.selection) throw CancellationException(AppLanguage.string(R.string.vm_server_changed)) }
-            val saved = repository.cachedCatalog(CatalogQuery())
-                ?: repository.cachedCatalog(CatalogQuery(tab = "library", kind = "albums", title = AppLanguage.string(R.string.vm_title_library)))
-                ?: repository.downloads.entries.value.filter { it.state == "complete" && it.track.bookClip == null }.map { it.track }.takeIf { it.isNotEmpty() }?.let { CatalogPage(tracks = it, total = it.size) }
-            requireSelection()
-            if (saved != null && repository.session.cacheScope() != null) {
-                mutable.update { it.withWindow(CatalogWindow(mapOf(0 to saved))).copy(connected = true, offline = true, contentKey = query().key) }
-                pages[query().key] = saved
-            } else mutable.update { it.copy(connecting = true) }
             try {
+                val saved = repository.cachedCatalog(CatalogQuery())
+                    ?: repository.cachedCatalog(CatalogQuery(tab = "library", kind = "albums", title = AppLanguage.string(R.string.vm_title_library)))
+                    ?: repository.downloads.entries.value.filter { it.state == "complete" && it.track.bookClip == null }.map { it.track }.takeIf { it.isNotEmpty() }?.let { CatalogPage(tracks = it, total = it.size) }
+                requireSelection()
+                if (saved != null && repository.session.cacheScope() != null) {
+                    mutable.update { it.withWindow(CatalogWindow(mapOf(0 to saved))).copy(connected = true, restore = SessionRestore.Idle, offline = true, contentKey = query().key) }
+                    pages[query().key] = saved
+                }
                 val status = repository.status()
                 requireSelection()
                 if (status.authenticated) {
@@ -407,10 +430,19 @@ class MusicViewModel @Inject constructor(
                         pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); controller?.stop(); controller?.clearMediaItems()
                         mutable.update { connectionState().copy(account = status.user, connected = true) }
                     }
-                    mutable.update { it.copy(connected = true, offline = false, account = status.user, serverVersion = status.version, serverBuild = status.build, supportsRichMetadataFilters = status.supportsRichMetadataFilters) }; load()
+                    mutable.update { it.copy(connected = true, restore = SessionRestore.Idle, offline = false,
+                        account = status.user, serverVersion = status.version, serverBuild = status.build,
+                        supportsRichMetadataFilters = status.supportsRichMetadataFilters) }
+                    load()
                 } else repository.session.invalidate()
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (generation == authGeneration) mutable.update { it.copy(error = if (it.connected && e is IOException) null else friendlyError(e), offline = it.connected) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == authGeneration) mutable.update {
+                    it.copy(error = if (it.connected && e is IOException) null else friendlyError(e),
+                        restore = if (it.connected) SessionRestore.Idle else SessionRestore.Unreachable, offline = it.connected)
+                }
+            }
             finally { if (generation == authGeneration) mutable.update { it.copy(connecting = false) } }
         }
     }
@@ -479,8 +511,8 @@ class MusicViewModel @Inject constructor(
             stopForServerChange()
             repository.session.selectServer(id)
             repository.downloads.switchScope()
-            mutable.value = connectionState()
-            resumeServer()
+            mutable.value = initialConnection()
+            if (mutable.value.restore == SessionRestore.Checking) resumeServer()
         }
     }
     suspend fun saveServer(id: String?, url: String, name: String, localHttp: Boolean): ServerConfiguration {

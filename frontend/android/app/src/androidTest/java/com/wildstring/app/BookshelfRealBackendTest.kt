@@ -21,6 +21,10 @@ import com.google.gson.JsonObject
 import com.wildstring.app.data.RequestOwner
 import com.wildstring.app.playback.BookPlaybackService
 import com.wildstring.app.ui.MusicViewModel
+import com.wildstring.app.ui.PdfPages
+import com.wildstring.app.ui.PdfPens
+import com.wildstring.app.ui.pdfCache
+import com.wildstring.app.ui.pdfFile
 import com.wildstring.app.ui.classicDarkColors
 import com.wildstring.app.ui.classicLightColors
 import java.io.File
@@ -456,6 +460,16 @@ class BookshelfRealBackendTest {
             compose.waitUntil(15_000) { compose.onAllNodes(entry).fetchSemanticsNodes().isNotEmpty() }
             compose.onAllNodes(entry).onFirst().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.books_read)).fetchSemanticsNodes().isNotEmpty() }
+            val tablet = compose.activity.resources.configuration.smallestScreenWidthDp >= 600
+            if (tablet) {
+                compose.waitUntil(10000) { compose.onAllNodesWithTag("pdf-previews").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("pdf-inline-contents").assertIsDisplayed()
+                compose.onNodeWithTag("pdf-previews").performClick()
+                compose.onNodeWithTag("pdf-inline-contents").assertIsDisplayed()
+                compose.waitUntil(10000) { compose.onAllNodesWithTag("pdf-thumb-0", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                SystemClock.sleep(250)
+                capture("pdf-inline.png")
+            } else compose.onNodeWithTag("pdf-detail-contents").assertIsDisplayed()
             compose.onNodeWithText(uiString(R.string.books_read)).performClick()
             fun surface(): SemanticsNodeInteraction {
                 compose.waitUntil(15_000) { compose.onAllNodesWithTag("pdf-surface").fetchSemanticsNodes().isNotEmpty() }
@@ -490,6 +504,20 @@ class BookshelfRealBackendTest {
             val pad = compose.activity.resources.configuration.smallestScreenWidthDp >= 600
             val edition = runBlocking { api.bookManifest(id) }
             val path = "api/v1/books/$id/ebook/pdf/${edition.sha256}/0/ink"
+            val app = compose.activity.applicationContext
+            val file = pdfFile(pdfCache(app, checkNotNull(vm.repository.session.storageScope())), id, edition.sha256)
+            compose.waitUntil(10_000) { file.isFile }
+            assertTrue(file.readBytes().contentEquals(data.toByteArray()))
+            runBlocking {
+                val pages = PdfPages(app, vm.repository, owner, id, edition.sha256, 2)
+                pages.prepare(PdfPens(app.getSharedPreferences("pdf-tools", 0)))
+                assertTrue(pages.local)
+                pages.page(0)
+                pages.prefetch(0, 1)
+                val next = checkNotNull(pages.cached(1))
+                assertTrue("prefetch should be reusable", pages.page(1) === next)
+                assertTrue("prefetch must not mark the next page read", api.bookProgress(id, "reading", owner).spine == 0)
+            }
             val instrument = InstrumentationRegistry.getInstrumentation()
             fun draw(source: String) {
                 val x = bounds.center.x.toInt()
@@ -527,6 +555,38 @@ class BookshelfRealBackendTest {
                 handle.performClick()
                 compose.onNodeWithTag("pdf-marker").performClick()
                 compose.onNodeWithTag("pdf-settings").performClick()
+                compose.onNodeWithTag("pdf-case").performClick()
+                compose.onNodeWithTag("pdf-add-pen").assertIsDisplayed()
+                SystemClock.sleep(300)
+                capture("pdf-case.png")
+                compose.onNodeWithTag("pdf-add-pen").performClick()
+                compose.onAllNodesWithText(uiString(R.string.pdf_fountain)).onLast().performClick()
+                compose.onNodeWithText(uiString(R.string.pdf_pressure)).assertExists()
+                capture("pdf-fountain.png")
+                compose.onNodeWithTag("pdf-close-options").performClick()
+                var start = SystemClock.uptimeMillis()
+                val stylus = MotionEvent.PointerProperties().apply { this.id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
+                fun sample(action: Int, dx: Float, dy: Float, force: Float = 1f) {
+                    val point = MotionEvent.PointerCoords().apply {
+                        x = bounds.center.x + dx
+                        y = bounds.center.y + dy
+                        pressure = force
+                    }
+                    val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, 1, arrayOf(stylus),
+                        arrayOf(point), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
+                    try { assertTrue(instrument.uiAutomation.injectInputEvent(event, true)) }
+                    finally { event.recycle() }
+                }
+                sample(MotionEvent.ACTION_DOWN, -120f, -90f, .1f)
+                sample(MotionEvent.ACTION_MOVE, -20f, -80f, .9f)
+                sample(MotionEvent.ACTION_UP, 90f, -95f, .4f)
+                compose.waitUntil(8000) { runBlocking { api.pdfInk(path, owner).strokes.lastOrNull()?.widths != null } }
+                val variable = runBlocking { api.pdfInk(path, owner).strokes.last() }
+                val widths = checkNotNull(variable.widths)
+                assertTrue(widths.size == variable.points.size && widths.max() > widths.min())
+                capture("pdf-pressure.png")
+                compose.onNodeWithTag("pdf-marker").performClick()
+                compose.onNodeWithTag("pdf-settings").performClick()
                 compose.onNodeWithTag("pdf-color-7").performClick()
                 compose.onNodeWithTag("pdf-width-1").performClick()
                 capture("pdf-palette.png")
@@ -534,19 +594,7 @@ class BookshelfRealBackendTest {
                 compose.waitForIdle()
 
                 // Move slightly off horizontal, hold still at the end, and turn the page immediately.
-                val start = SystemClock.uptimeMillis()
-                val stylus = MotionEvent.PointerProperties().apply { this.id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS }
-                fun sample(action: Int, dx: Float, dy: Float) {
-                    val point = MotionEvent.PointerCoords().apply {
-                        x = bounds.center.x + dx
-                        y = bounds.center.y + dy
-                        pressure = 1f
-                    }
-                    val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, 1, arrayOf(stylus),
-                        arrayOf(point), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0)
-                    try { assertTrue(instrument.uiAutomation.injectInputEvent(event, true)) }
-                    finally { event.recycle() }
-                }
+                start = SystemClock.uptimeMillis()
                 sample(MotionEvent.ACTION_DOWN, -100f, 0f)
                 sample(MotionEvent.ACTION_MOVE, 0f, 6f)
                 sample(MotionEvent.ACTION_MOVE, 100f, 12f)
@@ -560,10 +608,13 @@ class BookshelfRealBackendTest {
             surface()
             compose.waitUntil(8_000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 1 } }
             if (pad) {
+                compose.waitUntil(8000) { runBlocking { api.pdfInk(path, owner).strokes.lastOrNull()?.tool == "marker" } }
                 val mark = runBlocking { api.pdfInk(path, owner).strokes.last() }
                 assertTrue("styled marker", mark.tool == "marker" && mark.color == 0x33C697 && mark.width == 10f)
                 assertTrue("hold should straighten", mark.points.size == 2 && mark.points[0][1] == mark.points[1][1])
                 assertTrue("snap to text above the starting point", mark.points[0][1] in .47f.. .4999f)
+                compose.onNodeWithTag("pdf-zoom").performClick()
+                capture("pdf-zoom.png")
                 compose.onNodeWithTag("pdf-fit-width").performClick()
             }
             surface().performTouchInput { swipeRight() }
@@ -587,7 +638,8 @@ class BookshelfRealBackendTest {
                     assertTrue("PDF must be clipped below the toolbar", top != android.graphics.Color.WHITE)
                     capture("pdf-pan.png")
                 }
-                compose.onNodeWithContentDescription(uiString(R.string.pdf_reset)).performClick()
+                compose.onNodeWithTag("pdf-zoom").performClick()
+                compose.onNodeWithTag("pdf-scale-1.0").performClick()
             }
             capture("pdf-page.png") { frame ->
                 // Wait for AndroidView to draw the white fixture, not just for the Compose node.

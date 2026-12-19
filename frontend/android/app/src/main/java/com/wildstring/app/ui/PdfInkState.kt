@@ -6,10 +6,18 @@ import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfStroke
 import kotlinx.coroutines.*
 import retrofit2.HttpException
+import android.content.Context
+import android.util.AtomicFile
+import com.google.gson.Gson
+import com.wildstring.app.data.Repository
+import com.wildstring.app.data.RequestOwner
+import java.io.File
+import java.io.IOException
 
 /** One page, one writer. Keep editing while a previous revision is on the wire. */
 internal class PdfInkState(
     private val scope: CoroutineScope,
+    private val checkpoint: suspend (PdfInk?) -> Unit,
     private val save: suspend (PdfInk) -> Int,
 ) {
     var strokes by mutableStateOf(emptyList<PdfStroke>())
@@ -30,6 +38,9 @@ internal class PdfInkState(
     private var timer: Job? = null
     private var sending = false
     private var afterSave: (() -> Unit)? = null
+    private var writing = false
+    private var durable: List<PdfStroke>? = null
+    private var urgent = false
 
     fun load(ink: PdfInk) {
         ready = true
@@ -42,7 +53,16 @@ internal class PdfInkState(
         full = false
     }
 
+    fun recover(value: PdfInk) {
+        load(value)
+        durable = value.strokes
+        dirty = true
+        flush()
+    }
+
     fun discard() {
+        timer?.cancel()
+        timer = null
         ready = false
         dirty = false
         error = 0
@@ -76,6 +96,7 @@ internal class PdfInkState(
         strokes = value
         full = false
         dirty = true
+        persist()
         if (error == 0 && timer == null && !sending) timer = scope.launch {
             delay(1000)
             timer = null
@@ -83,34 +104,58 @@ internal class PdfInkState(
         }
     }
 
+    // Only an atomic local write gates a page turn. Do not wait for the network.
+    private fun persist() {
+        if (writing) return
+        writing = true
+        scope.launch {
+            try {
+                do {
+                    val pending = if (dirty) PdfInk(version, strokes) else null
+                    checkpoint(pending)
+                    durable = pending?.strokes
+                } while (if (dirty) durable !== strokes || pending?.version != version else pending != null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                error = R.string.pdf_draft_failed
+                afterSave = null
+                return@launch
+            } finally { writing = false }
+            if (urgent) flush()
+        }
+    }
+
     fun flush(then: (() -> Unit)? = null) {
-        if (!dirty) {
-            then?.invoke()
+        if (then != null) afterSave = then
+        if (dirty && durable !== strokes) {
+            urgent = true
+            persist()
             return
         }
-        if (error != 0) return
-        if (then != null) afterSave = then
-        if (sending) return
+        urgent = false
+        val action = afterSave
+        afterSave = null
+        action?.invoke()
+        if (!dirty || sending || error != 0) return
         timer?.cancel()
         timer = null
         sending = true
         scope.launch {
+            val snapshot = strokes
             try {
-                do {
-                    val snapshot = strokes
-                    version = save(PdfInk(version, snapshot))
-                    dirty = strokes !== snapshot
-                } while (dirty)
+                version = save(PdfInk(version, snapshot))
+                dirty = strokes !== snapshot
+                durable = null
+                urgent = dirty
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (e is HttpException && e.code() == 409) R.string.pdf_conflict else R.string.pdf_unsaved
+                error = if (e is HttpException && e.code() == 409) R.string.pdf_conflict else R.string.pdf_pending
             } finally {
                 sending = false
-                val action = afterSave
-                afterSave = null
-                if (!dirty) action?.invoke()
             }
+            if (error == 0) persist()
         }
     }
 
@@ -118,4 +163,74 @@ internal class PdfInkState(
         error = 0
         flush()
     }
+}
+
+/** Drafts live outside the cache. Only pending pages survive the reader that created them. */
+internal class PdfDrafts(private val scope: CoroutineScope, private val repository: Repository, context: Context) {
+    private val root = File(context.noBackupFilesDir, "pdf-drafts")
+    private val gson = Gson()
+    private val active = mutableStateMapOf<File, PdfInkState>()
+
+    private fun folder(id: String, sha: String): File {
+        val key = java.util.UUID.nameUUIDFromBytes("$id/$sha".toByteArray())
+        return File(root, "${repository.session.storageScope()}/$key")
+    }
+
+    fun page(id: String, sha: String, index: Int, owner: RequestOwner): PdfInkState {
+        val file = File(folder(id, sha), "$index.json")
+        val path = "api/v1/books/$id/ebook/pdf/$sha/$index/ink"
+        lateinit var state: PdfInkState
+        state = active[file] ?: PdfInkState(scope, checkpoint = { value ->
+            if (value != null) active[file] = state
+            withContext(Dispatchers.IO) {
+                val draft = AtomicFile(file)
+                if (value == null) draft.delete()
+                else {
+                    val out = draft.startWrite()
+                    try {
+                        out.write(gson.toJson(value).toByteArray())
+                        draft.finishWrite(out)
+                    } catch (e: IOException) {
+                        draft.failWrite(out)
+                        throw e
+                    }
+                }
+            }
+            if (value == null && !state.dirty) active.remove(file)
+        }) { value ->
+            try {
+                repository.api().savePdfInk(path, value, owner).get("version").asInt
+            } catch (e: HttpException) {
+                if (e.code() != 409) throw e
+                val latest = repository.api().pdfInk(path, owner)
+                if (latest.strokes != value.strokes) throw e
+                latest.version
+            }
+        }
+        return state
+    }
+
+    suspend fun recover(id: String, sha: String, owner: RequestOwner) {
+        val files = withContext(Dispatchers.IO) { folder(id, sha).listFiles().orEmpty() }
+        for (file in files) {
+            if (file.extension != "json" || active.containsKey(file)) continue
+            val value = withContext(Dispatchers.IO) { gson.fromJson(AtomicFile(file).readFully().decodeToString(), PdfInk::class.java) }
+            val state = page(id, sha, file.nameWithoutExtension.toInt(), owner)
+            active[file] = state
+            state.recover(value)
+        }
+    }
+
+    suspend fun discard(id: String, sha: String, index: Int) {
+        val file = File(folder(id, sha), "$index.json")
+        withContext(Dispatchers.IO) { AtomicFile(file).delete() }
+        active.remove(file)?.discard()
+    }
+
+    fun status(id: String, sha: String): List<Pair<Int, PdfInkState>> {
+        val parent = folder(id, sha)
+        return active.filterKeys { it.parentFile == parent }.map { it.key.nameWithoutExtension.toInt() to it.value }
+    }
+
+    fun changeOwner() { active.clear() }
 }

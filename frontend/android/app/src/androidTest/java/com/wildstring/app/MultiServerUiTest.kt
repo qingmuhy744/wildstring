@@ -51,6 +51,52 @@ class MultiServerUiTest {
             .performScrollToNode(hasTestTag(tag))
         compose.onNodeWithTag(tag).performClick()
     }
+    @Test fun savedSessionWaitsForStatusBeforeShowingSignIn() {
+        val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val retry = AtomicBoolean(false)
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (!request.path.orEmpty().endsWith("/auth/status")) return MockResponse().setResponseCode(404)
+                    if (!retry.get()) {
+                        gate.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                        return MockResponse().setResponseCode(503)
+                    }
+                    return MockResponse().setBody("""{"configured":true,"authenticated":false}""")
+                }
+            }
+            server.start()
+            val url = server.url("/").toString()
+            try {
+                compose.runOnIdle {
+                    val session = vm.repository.session
+                    session.configure(url, true)
+                    session.write("wildstring_session=fixture; Path=/; Max-Age=3600")
+                    vm.switchServer(checkNotNull(session.activeServerId))
+                }
+                compose.waitUntil(10000) { compose.onAllNodesWithTag("session-restore").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(uiString(R.string.connecting)).assertIsDisplayed()
+                compose.onNodeWithText(uiString(R.string.connect_sign_in)).assertDoesNotExist()
+                if (InstrumentationRegistry.getArguments().containsKey("auditTheme")) android.os.SystemClock.sleep(450)
+                auditShot("restoring")
+                gate.countDown()
+                compose.waitUntil(15000) { compose.onAllNodesWithText(uiString(R.string.session_unreachable)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(uiString(R.string.connect_sign_in)).assertDoesNotExist()
+                assertTrue(vm.repository.session.cacheScope() != null)
+                if (InstrumentationRegistry.getArguments().containsKey("auditTheme")) android.os.SystemClock.sleep(450)
+                auditShot("unreachable")
+                retry.set(true)
+                compose.onNodeWithText(uiString(R.string.retry)).performClick()
+                compose.waitUntil(10000) { compose.onAllNodesWithText(uiString(R.string.connect_sign_in)).fetchSemanticsNodes().isNotEmpty() }
+                assertNull(vm.repository.session.cacheScope())
+            } finally {
+                gate.countDown()
+                compose.runOnIdle { vm.repository.session.invalidate() }
+            }
+        }
+    }
+
     @Test fun switchingKeepsEachLoginAndLogoutOnlyClearsTheSelectedServer() {
         val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MusicViewModel::class.java] }
         val theme = InstrumentationRegistry.getArguments().getString("auditTheme") ?: "light"

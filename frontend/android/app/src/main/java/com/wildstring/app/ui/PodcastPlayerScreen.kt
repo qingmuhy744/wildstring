@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wildstring.app.R
+import com.wildstring.app.data.EpisodeTranscriptResponse
 import com.wildstring.app.data.PodcastEpisode
 import kotlin.math.roundToInt
 import com.wildstring.app.data.friendlyError
@@ -82,6 +83,8 @@ internal fun PodcastPlayerScreen(
     var page by rememberSaveable(track.id) { mutableStateOf(PodcastPage.Cover) }
     val article = page != PodcastPage.Cover
     val transcript = page == PodcastPage.Transcript
+    val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
+    val transcriptState = remember(owner, track.id) { mutableStateOf<EpisodeTranscriptResponse?>(null) }
     var preview by rememberSaveable(track.id) { mutableStateOf(false) }
     var episode by remember(track.id, state.serverSelection) { mutableStateOf<PodcastEpisode?>(null) }
     var loading by remember(track.id) { mutableStateOf(true) }
@@ -229,9 +232,8 @@ internal fun PodcastPlayerScreen(
                                 }
                             }
                             if (transcript) {
-                                val owner by vm.repository.session.profiles.collectAsStateWithLifecycle()
                                 key(owner, track.id) {
-                                    PodcastTranscript(vm, owner, track.id, episode?.description.orEmpty(), duration, wide)
+                                    PodcastTranscript(vm, owner, track.id, episode?.description.orEmpty(), duration, wide, transcriptState)
                                 }
                             } else PodcastArticleViewport(articleScroll, motionAllowed) { body, onSectionBounds ->
                                 if (!wide) {

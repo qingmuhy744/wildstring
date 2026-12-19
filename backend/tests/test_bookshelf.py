@@ -4128,8 +4128,14 @@ def test_pdf_pages_ink_and_reading_progress(settings, authenticated_client, tmp_
         assert owner.put(ink, json=body, headers=HEADERS).status_code == 409
         assert owner.get(ink).json() == body | {"version": 1}
         stroke = body["strokes"][0]
-        style = dict(stroke, color=0x19734A, width=1.5)
-        for invalid in [dict(style, width=-1), dict(style, color=0x1000000)]:
+        style = dict(stroke, color=0x19734A, width=1.5, opacity=0.7, widths=[0.3, 2.2])
+        for invalid in [
+            dict(style, width=-1),
+            dict(style, color=0x1000000),
+            dict(style, widths=[1]),
+            dict(style, widths=[0, 1]),
+            dict(style, opacity=1.1),
+        ]:
             assert (
                 owner.put(
                     ink, json={"version": 1, "strokes": [invalid]}, headers=HEADERS
