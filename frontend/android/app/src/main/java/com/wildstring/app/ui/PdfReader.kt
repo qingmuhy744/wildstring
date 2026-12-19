@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -207,6 +208,7 @@ internal fun PdfReader(
                                 highlights = if (highlightPage == page) highlightRects else emptyList(),
                                 previousScreen = { if (page > 0) move(page - 1, true) },
                                 discard = { drafts.discard(book.id, document.sha256, page) },
+                                chromeTopInset = if (chromeVisible) 52.dp else 0.dp,
                             ) { delta ->
                                 if (delta == 0) chromeVisible = !chromeVisible
                                 else if (page + delta in 0 until count) move(page + delta)
@@ -556,7 +558,7 @@ private fun ColumnScope.PdfPage(
     scale: Float, fit: (Float) -> Unit, fullscreen: Boolean, pages: PdfPages, direction: Int,
     magnify: Boolean, dismissLens: () -> Unit, onAspect: (Float) -> Unit,
     enterAtBottom: Boolean, highlights: List<List<Float>>, previousScreen: () -> Unit,
-    discard: suspend () -> Unit, navigate: (Int) -> Unit,
+    discard: suspend () -> Unit, chromeTopInset: Dp = 0.dp, navigate: (Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var image by remember { mutableStateOf(pages.cached(page)) }
@@ -636,7 +638,12 @@ private fun ColumnScope.PdfPage(
     }
     val bitmap = image
     val lens = if (magnify && bitmap != null) remember { WritingWindow(bitmap.height.toFloat() / bitmap.width) } else null
-    Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier.fillMaxWidth().weight(1f)
+            .padding(top = if (lens != null) chromeTopInset else 0.dp)
+            .clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
         if (failed) TextButton({ retry++ }) { Text(stringResource(R.string.pdf_failed)) }
         else if (bitmap == null) CircularProgressIndicator()
         else {

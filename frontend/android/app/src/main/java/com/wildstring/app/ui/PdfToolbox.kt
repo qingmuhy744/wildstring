@@ -210,9 +210,9 @@ private fun PenIcon(brush: PdfBrush, name: String) {
     val icon = when (brush.nib) {
         Nib.Ballpoint -> Icons.Default.Edit
         Nib.Fountain -> Icons.Default.Draw
-        Nib.Fineliner -> Icons.Default.EditNote
+        Nib.Fineliner -> Icons.Default.DriveFileRenameOutline
         Nib.Marker -> Icons.Default.BorderColor
-        Nib.Pencil -> Icons.Default.Create
+        Nib.Pencil -> Icons.Default.ModeEditOutline
         Nib.Brush -> Icons.Default.Brush
         Nib.Paint -> Icons.Default.FormatPaint
         Nib.Dashed -> Icons.Default.MoreHoriz
