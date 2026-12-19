@@ -5,6 +5,30 @@ const headers = { 'X-Wildstring-Client': 'web' };
 const localSources = ['personal', 'community', 'discovery', 'revisit'];
 
 async function fixture(page: Page, waitForAI?: () => Promise<void>) {
+  const connection = (id: string, scope: string, shared: boolean) => ({
+    id,
+    name: id === 'mine' ? '我的连接' : '全站共享',
+    scope,
+    shared,
+    model: 'synthetic-model',
+    enabled: true,
+    daily_call_budget: 20,
+    daily_calls_used: 4,
+    daily_calls_remaining: 16,
+    my_usage: { calls: 2 },
+    read_only: id !== 'mine',
+    can_manage: id === 'mine',
+  });
+  await page.route('**/api/v1/agent/connections?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [connection('mine', 'personal', false), connection('shared', 'instance', true)],
+        total: 2,
+        limit: 100,
+        offset: 0,
+      },
+    }),
+  );
   await login(page);
   const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items;
   let preferences: any = {
@@ -44,30 +68,6 @@ async function fixture(page: Page, waitForAI?: () => Promise<void>) {
     external: 0,
     rank: [] as string[],
   };
-  const connection = (id: string, scope: string, shared: boolean) => ({
-    id,
-    name: id === 'mine' ? '我的连接' : '全站共享',
-    scope,
-    shared,
-    model: 'synthetic-model',
-    enabled: true,
-    daily_call_budget: 20,
-    daily_calls_used: 4,
-    daily_calls_remaining: 16,
-    my_usage: { calls: 2 },
-    read_only: id !== 'mine',
-    can_manage: id === 'mine',
-  });
-  await page.route('**/api/v1/agent/connections?*', (route) =>
-    route.fulfill({
-      json: {
-        items: [connection('mine', 'personal', false), connection('shared', 'instance', true)],
-        total: 2,
-        limit: 100,
-        offset: 0,
-      },
-    }),
-  );
   await page.route('**/api/v1/recommendations/preferences', (route) => {
     if (route.request().method() === 'PUT') {
       const body = route.request().postDataJSON();
@@ -780,6 +780,8 @@ test('真实后端：切换账号后推荐偏好与私人连接隔离', async ({
     },
   });
   expect(model.ok()).toBe(true);
+  // The API setup happened outside the tab. Refresh the account snapshot on focus.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const preferences = await (await page.request.get('/api/v1/recommendations/preferences')).json();
   expect(
     (

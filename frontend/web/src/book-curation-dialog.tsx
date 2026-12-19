@@ -19,11 +19,10 @@ export function BookCurationAction({
   onConnections: () => void;
 }) {
   const { t } = useTranslation();
-  const { items, loading, error, unsupported } = useModelConnections();
+  const { models } = useModelConnections();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const enabled = items.filter((item) => item.enabled);
-  if (loading || error || unsupported || !enabled.length) return null;
+  if (!models.length) return null;
 
   return (
     <>
@@ -33,7 +32,7 @@ export function BookCurationAction({
       {open && (
         <BookCurationDialog
           bookId={bookId}
-          connections={enabled}
+          connections={models}
           onClose={() => {
             setOpen(false);
             requestAnimationFrame(() => trigger.current?.focus());

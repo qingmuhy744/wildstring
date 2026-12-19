@@ -254,7 +254,7 @@ fun WildStringApp(model: MusicViewModel) {
                         val routes by model.repository.session.routes.collectAsStateWithLifecycle()
                         ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError) { servers = true }
                     } else {
-                        LibraryApp(model, state)
+                        ProvideAssistantModels(model) { LibraryApp(model, state) }
                     }
                 } }
                 if (state.connected) UpdatePrompt()
@@ -681,6 +681,10 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
         if (tab != currentTab) vm.navigate(tab)
         else if (tab != "assistant" && (tab == "podcast" || tab == "books" || !vm.returnToCatalogHome())) tabReselections.tryEmit(tab)
     }
+    val hasAI = LocalAssistantModels.current.isNotEmpty()
+    LaunchedEffect(hasAI, state.tab) {
+        if (!hasAI && state.tab == "assistant") exitAssistant()
+    }
     var assistantTopic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
     fun askAssistant(topic: AssistantTopic) {
         assistantTopic = topic
@@ -881,7 +885,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         val restored = vm.state.value
                                         if (restored.collection != null || restored.kind == "recent") vm.returnToCatalogHome()
                                     }) else null,
-                                    assistant = if (!rail) ({ selectTab("assistant") }) else null,
+                                    assistant = if (!rail && hasAI) ({ selectTab("assistant") }) else null,
                                 )
                             }
                         },
@@ -937,7 +941,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                             } else if (state.kind == "books") {
                                 savedPages.SaveableStateProvider("books") {
                                     BookshelfScreen(
-                                        onAsk = ::askAssistant,
+                                        onAsk = if (hasAI) ::askAssistant else null,
                                         vm = vm,
                                         suppressSystemBars = bookExpanded,
                                         onCloseDetail = {
@@ -947,7 +951,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         onExpandBookPlayer = { bookExpanded = true; bookChaptersOpen = false },
                                     )
                                 }
-                            } else if (state.kind == "assistant") {
+                            } else if (state.kind == "assistant" && hasAI) {
                                 savedPages.SaveableStateProvider("assistant") {
                                 MobileAssistantPage(vm, assistantTopic, { assistantTopic = null }, unread, { feature = "notifications" }, { settings = true }, onBack = if (!rail) ::exitAssistant else null) {
                                     playerReturnDepth = -1; playerFromSettings = false; expanded = true; lyrics = false; queue = false
@@ -1061,7 +1065,7 @@ private fun LibraryApp(vm: MusicViewModel, state: MusicState) {
                                         edit = { featurePlaylist = state.activePlaylist; feature = "playlist" },
                                         order = { featurePlaylist = state.activePlaylist; feature = "order" },
                                         delete = { deletingPlaylist = state.activePlaylist },
-                                        ask = if (state.collection == "playlists" && albumId == null) {
+                                        ask = if (hasAI && state.collection == "playlists" && albumId == null) {
                                             { askAssistant(AssistantTopic(Topic.Playlist, state.title, state.collectionId.orEmpty())) }
                                         } else null,
                                         clearMetadataFilter = vm::clearMetadataFilter)
@@ -1477,7 +1481,9 @@ private fun bottomNavItems(): List<Triple<String, String, ImageVector>> = listOf
 @Composable
 private fun RailItems(state: MusicState, select: (String) -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val hasAI = LocalAssistantModels.current.isNotEmpty()
     railNavItems().forEach { (id, label, icon) ->
+        if (id == "assistant" && !hasAI) return@forEach
         NavigationRailItem(state.tab == id, { keyboard?.hide(); select(id) }, modifier = Modifier.testTag("nav-$id"), icon = { Icon(icon, label) }, label = { Text(label) })
     }
 }

@@ -30,7 +30,7 @@ class AgentWorkspaceTest {
     private class Fixture : AutoCloseable {
         val server = MockWebServer(); val requests = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
         val writes = AtomicInteger(); var status = "pending"; var version = 1; var read = false
-        @Volatile var connections = "[]"
+        @Volatile var connections = """[{"id":"test","name":"测试","model":"test","enabled":true}]"""
         @Volatile var tasks = "[]"
         @Volatile var schedulesGate: CountDownLatch? = null
         @Volatile var readAllGate: CountDownLatch? = null
@@ -147,6 +147,9 @@ class AgentWorkspaceTest {
         val address = fixture.server.url("/").newBuilder().host("127.0.0.1").build().toString()
         val login = compose.runOnIdle { vm.connect(address, "alice", "synthetic-password", true) }
         compose.waitUntil(20_000) { login.isCompleted && vm.state.value.connected && !vm.state.value.connecting }
+        if (JsonParser.parseString(fixture.connections).asJsonArray.any { it.asJsonObject.flag("enabled") }) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("nav-assistant").fetchSemanticsNodes().isNotEmpty() }
+        }
     }
     private fun openPreferences() {
         compose.onNodeWithContentDescription(uiString(R.string.settings_title)).performClick()
@@ -163,17 +166,21 @@ class AgentWorkspaceTest {
         if (settingsBack.isDisplayed()) settingsBack.performClick()
         compose.onNodeWithContentDescription(uiString(R.string.settings_title)).assertIsDisplayed()
     }
-    @Test fun heavyApplicationPolicyAndConnectionsAreNotExposedOnPhone() {
+    @Test fun disabledModelsHideAssistantButKeepWebSettingsOnPhone() {
         val vm = vm()
         Fixture().use { fixture -> try {
+            fixture.connections = """[{"id":"disabled","enabled":false}]"""
             connect(vm, fixture)
             openPreferences()
-            compose.onNodeWithText("模型连接", substring = false).assertDoesNotExist()
+            compose.onNodeWithTag("setting-models").performScrollTo().assertHasClickAction()
+            compose.onNodeWithTag("nav-assistant").assertDoesNotExist()
             compose.onNodeWithText(uiString(R.string.settings_assistant)).assertDoesNotExist()
             compose.onNodeWithTag("agent-chat-input").assertDoesNotExist()
             compose.onNodeWithTag("agent-tab-connections").assertDoesNotExist()
             compose.onNodeWithText("整理方式", substring = false).assertDoesNotExist()
             assertFalse(fixture.requests.any { it.first.contains("/application-settings") })
+            compose.onNodeWithTag("setting-models").performClick()
+            compose.onNodeWithText(uiString(R.string.manage_open_web)).assertHasClickAction()
         } finally { compose.runOnIdle { vm.repository.session.invalidate() } } }
     }
     @Test fun researchSettingsAndExplicitMemoryCanBeSavedEditedAndDeleted() {
@@ -469,7 +476,6 @@ class AgentWorkspaceTest {
             assertEquals("History filtering must not write", 1, fixture.writes.get())
             closeNotifications()
             compose.onNodeWithTag("nav-assistant").performClick()
-            // The chat tab independently loads connection permissions and history.
             // Wait for the actual editor to leave its loading/disabled state.
             compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("agent-chat-input") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("agent-chat-input").performTextInput("整理很久没听的收藏")

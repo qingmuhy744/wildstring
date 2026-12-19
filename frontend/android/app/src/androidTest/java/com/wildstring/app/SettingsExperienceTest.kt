@@ -40,6 +40,7 @@ class SettingsExperienceTest {
                     fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
                     return when {
                         path.endsWith("/auth/login") -> json(account()).setHeader("Set-Cookie", "wildstring_session=settings-test; Path=/; Max-Age=3600; HttpOnly")
+                        path.endsWith("/agent/connections") -> json("""{"items":[{"id":"test","name":"测试","model":"test","enabled":true}],"total":1}""")
                         path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":true,"user":${account()},"version":"0.8.2","build":{"build_number":91,"commit_sha":"0123456789abcdef0123456789abcdef01234567","commit_time":"2026-11-07T02:00:00Z","dirty":true}}""")
                         path.endsWith("/auth/preferences") -> {
                             language = JsonParser.parseString(request.body.readUtf8()).asJsonObject.get("language").asString

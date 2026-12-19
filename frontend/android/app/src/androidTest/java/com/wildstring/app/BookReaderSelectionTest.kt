@@ -30,6 +30,7 @@ class BookReaderSelectionTest {
 
     private val line = "River light crossed the old bridge and fell upon the water."
     private val saved = LinkedBlockingQueue<JsonObject>()
+    private val firstChapterReads = java.util.concurrent.atomic.AtomicInteger()
     private val body = compose.onNodeWithText(line)
     private val next = "旧桥的另一边，灯火映在水面上。"
     private val following = compose.onNodeWithText(next)
@@ -235,16 +236,17 @@ class BookReaderSelectionTest {
                 auditShot("reader-contents")
                 compose.onNodeWithText("第二卷 渡口").performScrollTo().performClick()
                 compose.waitUntil(10_000) { compose.onNodeWithText("After the river").isDisplayed() }
-                compose.onNodeWithText(uiString(R.string.books_jump_destination, "第二卷 渡口")).assertIsDisplayed()
-                auditShot("reader-jump-back")
-                compose.onNodeWithText(uiString(R.string.books_jump_return)).performClick()
+                compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
+                compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
+                compose.onNodeWithText("第一季").performClick()
                 compose.waitUntil(10_000) { body.isDisplayed() }
                 compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
                 center.assertTextEquals("2 / 3")
+                assertEquals(1, firstChapterReads.get())
                 compose.onNodeWithText(uiString(R.string.books_contents)).performClick()
                 compose.onNodeWithText("第一季").performClick()
                 compose.waitUntil(5_000) { !compose.onNodeWithTag("book-reader-panel").isDisplayed() }
-                compose.onNodeWithTag("book-reader-jump-close").performClick()
+                compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
                 selectWord()
                 assertEquals("River", copySelection())
                 selectWord()
@@ -324,6 +326,7 @@ class BookReaderSelectionTest {
             fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
             val path = request.requestUrl!!.encodedPath
             return when {
+                path.endsWith("/agent/connections") -> json("""{"items":[{"id":"fixture","enabled":true,"model":"test","name":"Reading"}],"total":1}""")
                 path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"reader","username":"reader","profile":"owner"}}""")
                 path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=reader; Path=/; Max-Age=3600")
                 path.endsWith("/favorites/ids") -> json("""{"ids":[]}""")
@@ -349,11 +352,14 @@ class BookReaderSelectionTest {
                     {"spine_index":4,"title":"第二卷 渡口","level":2},
                     {"spine_index":5,"title":"第三季","level":1},
                     {"spine_index":6,"title":"第三卷","level":2}]}""")
-                path.endsWith("/chapters/3") -> json("""{"title":"第一章 旧桥","blocks":[
-                    {"block_index":0,"tag":"h1","text":"第一章 旧桥"},
-                    {"block_index":1,"tag":"p","text":"渡口的灯刚熄，第一班船沿着旧桥缓缓驶来。"},
-                    {"block_index":2,"tag":"p","text":"$line"},
-                    {"block_index":3,"tag":"p","text":"$next"}]}""")
+                path.endsWith("/chapters/3") -> {
+                    firstChapterReads.incrementAndGet()
+                    json("""{"title":"第一章 旧桥","blocks":[
+                        {"block_index":0,"tag":"h1","text":"第一章 旧桥"},
+                        {"block_index":1,"tag":"p","text":"渡口的灯刚熄，第一班船沿着旧桥缓缓驶来。"},
+                        {"block_index":2,"tag":"p","text":"$line"},
+                        {"block_index":3,"tag":"p","text":"$next"}]}""")
+                }
                 path.endsWith("/chapters/0") -> json("""{"title":"序言","blocks":[{"block_index":0,"tag":"p","text":"Before the river"}]}""")
                 path.endsWith("/chapters/4") -> json("""{"title":"第二卷","blocks":[{"block_index":0,"tag":"p","text":"After the river"}]}""")
                 path.endsWith("/reading-progress") -> json("""{"version":0}""")

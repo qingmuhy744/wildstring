@@ -261,7 +261,7 @@ dialog.book-stage[open] {
   display: block;
   margin: 8px 0 16px;
 }
-.book-recap > button {
+.book-recap-source {
   width: 100%;
   display: flex;
   flex-wrap: wrap;
@@ -275,7 +275,7 @@ dialog.book-stage[open] {
   line-height: 1.65;
   font-weight: 400;
 }
-.book-recap > button:hover {
+.book-recap-source:hover:enabled {
   background: var(--bg-hover);
 }
 .book-recap time {
@@ -283,6 +283,21 @@ dialog.book-stage[open] {
   font-variant-numeric: tabular-nums;
   font-size: 13px;
 }
-.book-recap > button span {
+.book-recap-source span {
   flex: 1 1 240px;
+}
+
+.book-recap .book-stage-actions input {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+.book-recap-answer {
+  white-space: pre-line;
+  line-height: 1.75;
+}
+.book-recap summary {
+  color: var(--accent-text);
+  cursor: pointer;
+  padding-block: 12px;
+  font-size: 14px;
 }

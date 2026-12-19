@@ -1,8 +1,10 @@
+import { mockAssistantModel } from './helpers';
 import { section, test } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { login } from './helpers';
 
 test('回答逐步出现并渲染 Markdown，终态停止跟随且不加载外部图片', async ({ page }, info) => {
+  await mockAssistantModel(page);
   await login(page);
   const answer = {
     id: 'stream-answer',
@@ -135,6 +137,7 @@ test('真实后端：搜索配置、长期记忆管理与摘要开关', async ({
 });
 
 test('联网回答来源可点击、历史摘要可查看并清除', async ({ page }, info) => {
+  await mockAssistantModel(page);
   await login(page);
   const conversation = {
     id: 'research-fixture',

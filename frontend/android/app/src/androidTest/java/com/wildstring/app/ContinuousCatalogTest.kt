@@ -60,6 +60,7 @@ class ContinuousCatalogTest {
                         selectionAdds.addAll(gson.fromJson(request.body.readUtf8(), AddTracks::class.java).trackIds)
                         json(emptyMap<String, String>())
                     }
+                    path.endsWith("/agent/connections") -> page(listOf(mapOf("id" to "test", "name" to "测试", "model" to "test", "enabled" to true)))
                     path == "/api/v1/auth/status" -> json(mapOf("configured" to true, "authenticated" to login.get(), "user" to if (login.get()) Account("browse-user", "listener", role) else null))
                     path == "/api/v1/auth/login" -> { login.set(true); json(emptyMap<String, String>()).setHeader("Set-Cookie", "wildstring_session=browse-test; Path=/; HttpOnly") }
                     path == "/api/v1/browse-index" -> {

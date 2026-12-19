@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
-import { captureExperience, login, manageTab, section } from './helpers';
+import { captureExperience, login, manageTab, mockAssistantModel, section } from './helpers';
 
 async function expectFocusAbovePlayer(page: Page) {
   await expect
@@ -107,6 +107,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 test('专辑菜单、普通队列与助手示例保留键盘上下文', async ({ page }) => {
+  await mockAssistantModel(page);
   await login(page);
   await section(page, '专辑');
   const trigger = page.locator('.album-card-action').first();

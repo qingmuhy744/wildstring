@@ -22,7 +22,7 @@ class Reading(BaseModel):
     book_id: str = Field(min_length=1, max_length=128)
     sha256: str = Field(min_length=1, max_length=128)
     revision: str = Field(max_length=128)
-    mode: Literal["safe", "source", "full"]
+    mode: Literal["safe", "full"]
     end: Position
     start: Position | None = None
     card: bool = Field(default=False, strict=True)

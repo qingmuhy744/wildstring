@@ -7,7 +7,7 @@ import {
   test,
 } from './helpers';
 import { expect, type Page } from '@playwright/test';
-import { login } from './helpers';
+import { login, readingModel } from './helpers';
 const now = '2026-10-17T09:00:00Z';
 
 const list = (items: unknown[], extra = {}) => ({
@@ -98,6 +98,12 @@ test('历史逐条改名和删除，失败保留对话，删除其他历史不�
 async function fixture(page: Page) {
   await page.route('**/api/v1/agent/**', (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/connections'))
+      return route.fulfill({
+        json: list([
+          { id: 'fixture', enabled: true, scope: 'personal', name: '测试模型', model: 'test' },
+        ]),
+      });
     if (url.pathname.endsWith('/notifications'))
       return route.fulfill({
         json: list([], { next_cursor: '0', high_watermark: 0, unread_count: 0 }),
@@ -441,15 +447,14 @@ test('旧服务端不支持新接口时明确降级，通知不误报成功', as
   await expect(page.getByRole('region', { name: '通知中心' })).toContainText(
     '当前服务端尚未提供这项功能',
   );
-  await section(page, '助手');
-  await expect(page.getByRole('region', { name: '撒野助手' })).toContainText(
-    '当前服务端尚未提供这项功能',
-  );
+  await expect(
+    page.locator('.sidebar').getByRole('button', { name: '助手', exact: true }),
+  ).toHaveCount(0);
   await section(page, '全部歌曲');
   await expect(page.getByRole('table', { name: '歌曲列表' })).toBeVisible();
 });
 
-test('多轮助手保留中文组合输入，失败不丢草稿，回退与草案单独展示', async ({ page }, info) => {
+test('多轮助手保留中文组合输入，失败不丢草稿，成功展示回答与草案', async ({ page }, info) => {
   await fixture(page);
   await page.clock.install();
   let conversation: any = { id: 'chat-one', title: '中文找歌', messages: [], runs: [] },
@@ -509,7 +514,7 @@ test('多轮助手保留中文组合输入，失败不丢草稿，回退与草�
       runs: [
         {
           id: 'run',
-          status: 'local_fallback',
+          status: 'succeeded',
           connection_id: null,
           error_code: null,
           tool_calls: [],
@@ -548,7 +553,7 @@ test('多轮助手保留中文组合输入，失败不丢草稿，回退与草�
   await expect(box).toBeDisabled();
   finishSend();
   await expect(page.getByRole('region', { name: '撒野助手' })).toContainText(
-    '本地关键词检索 · 未调用模型',
+    '找到了真实曲库候选，先核对歌单草案。',
   );
   await expect(page.getByRole('button', { name: '查看草案与应用结果' })).toBeVisible();
   await expect(box).toHaveValue('');
@@ -1226,7 +1231,7 @@ test('工作台视觉验收：前台入口、通知与错误草案在浅色深�
   }
 });
 
-test('站外安全详情链接登录后打开本人草案，显式本地模式不会默选模型', async ({ page }) => {
+test('站外安全详情链接登录后打开本人草案，发消息只使用显示的有效模型', async ({ page }) => {
   await fixture(page);
   const draft = {
     id: 'deep-draft',
@@ -1245,7 +1250,7 @@ test('站外安全详情链接登录后打开本人草案，显式本地模式�
   let chosen: any = null;
   const conversation = {
     id: 'local-test',
-    title: '本地模式',
+    title: '已有对话',
     messages: [],
     runs: [],
     connection_id: null,
@@ -1267,9 +1272,9 @@ test('站外安全详情链接登录后打开本人草案，显式本地模式�
   await page.goto('/#agent/drafts/deep-draft');
   await expect(page.getByRole('article', { name: '草案详情' })).toContainText('站外通知详情');
   await section(page, '助手');
-  await page.getByLabel('给助手的消息', { exact: true }).fill('本地找歌');
+  await page.getByLabel('给助手的消息', { exact: true }).fill('找歌');
   await page.getByRole('button', { name: '发送', exact: true }).click();
-  await expect.poll(() => chosen).toBe('local');
+  await expect.poll(() => chosen).toBe('paid');
 });
 
 test('Telegram 草案与暂停订阅使用实际后端事件名', async ({ page }) => {
@@ -1557,53 +1562,58 @@ test('对话偏好加载、错误和权限不足时禁用保存', async ({ page 
 
 test('助手发送快捷键即时生效、保护组合输入并在刷新后保留', async ({ page }, info) => {
   await login(page);
-  await section(page, '助手设置');
-  await page.getByRole('button', { name: '对话历史', exact: true }).click();
-  const shortcut = page.getByRole('combobox', { name: '发送快捷键' });
-  await expect(shortcut).toHaveValue('enter');
-  const maxCalls = page.getByRole('spinbutton', { name: '单次对话最大调用轮数' });
-  await expect(maxCalls).toHaveValue('12');
-  await expect(maxCalls).toHaveAttribute('min', '1');
-  await expect(maxCalls).toHaveAttribute('max', '24');
-  await expect(page.getByText(/1–24 次（默认 12 次）/)).toBeVisible();
-  let saves = 0;
-  page.on('request', (request) => {
-    if (request.url().endsWith('/agent/assistant-preferences') && request.method() === 'PUT')
-      saves++;
-  });
-  await shortcut.selectOption('mod_enter');
-  expect(saves).toBe(0);
-  const settings = page.getByRole('region', { name: '助手历史设置' });
-  const desktop = page.viewportSize()!;
-  for (const width of [desktop.width, 980, 390]) {
-    await page.setViewportSize({ width, height: desktop.height });
+  const removeModel = await readingModel(page);
+  try {
+    await section(page, '助手设置');
+    await page.getByRole('button', { name: '对话历史', exact: true }).click();
+    const shortcut = page.getByRole('combobox', { name: '发送快捷键' });
+    await expect(shortcut).toHaveValue('enter');
+    const maxCalls = page.getByRole('spinbutton', { name: '单次对话最大调用轮数' });
     await expect(maxCalls).toHaveValue('12');
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
-    await captureThemes(page, settings, info, `assistant-shortcut-settings-${width}`);
+    await expect(maxCalls).toHaveAttribute('min', '1');
+    await expect(maxCalls).toHaveAttribute('max', '24');
+    await expect(page.getByText(/1–24 次（默认 12 次）/)).toBeVisible();
+    let saves = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith('/agent/assistant-preferences') && request.method() === 'PUT')
+        saves++;
+    });
+    await shortcut.selectOption('mod_enter');
+    expect(saves).toBe(0);
+    const settings = page.getByRole('region', { name: '助手历史设置' });
+    const desktop = page.viewportSize()!;
+    for (const width of [desktop.width, 980, 390]) {
+      await page.setViewportSize({ width, height: desktop.height });
+      await expect(maxCalls).toHaveValue('12');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await captureThemes(page, settings, info, `assistant-shortcut-settings-${width}`);
+    }
+    await page.setViewportSize(desktop);
+    await section(page, '助手');
+    await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
+    const box = page.getByRole('textbox', { name: '给助手的消息' });
+    await box.fill('晴天测试曲');
+    await box.press('End');
+    await box.press('Enter');
+    await expect(box).toHaveValue('晴天测试曲\n');
+    await box.dispatchEvent('compositionstart');
+    await box.press('Control+Enter');
+    await expect(page.locator('.workspace-message')).toHaveCount(0);
+    await box.dispatchEvent('compositionend');
+    await box.press('Control+Enter');
+    await expect(page.locator('.workspace-message.assistant')).toContainText('Synthetic response');
+    await page.reload();
+    await section(page, '助手');
+    await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
+    await section(page, '助手设置');
+    await page.getByRole('button', { name: '对话历史', exact: true }).click();
+    await expect(shortcut).toHaveValue('mod_enter');
+    await shortcut.selectOption('enter');
+  } finally {
+    await removeModel();
   }
-  await page.setViewportSize(desktop);
-  await section(page, '助手');
-  await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
-  const box = page.getByRole('textbox', { name: '给助手的消息' });
-  await box.fill('晴天测试曲');
-  await box.press('End');
-  await box.press('Enter');
-  await expect(box).toHaveValue('晴天测试曲\n');
-  await box.dispatchEvent('compositionstart');
-  await box.press('Control+Enter');
-  await expect(page.locator('.workspace-message')).toHaveCount(0);
-  await box.dispatchEvent('compositionend');
-  await box.press('Control+Enter');
-  await expect(page.locator('.workspace-message.assistant')).toContainText('晴天测试曲');
-  await page.reload();
-  await section(page, '助手');
-  await expect(page.getByText('Ctrl / ⌘ + Enter 发送 · Enter 换行')).toBeVisible();
-  await section(page, '助手设置');
-  await page.getByRole('button', { name: '对话历史', exact: true }).click();
-  await expect(shortcut).toHaveValue('mod_enter');
-  await shortcut.selectOption('enter');
 });
 
 for (const { width, height } of [
@@ -1615,7 +1625,6 @@ for (const { width, height } of [
     await page.setViewportSize({ width, height });
     const pageErrors = await simulateClipboardFallback(page);
     await page.clock.install();
-    await login(page);
     const title = '合成多轮对话';
     await page.route('**/api/v1/agent/connections?*', (route) =>
       route.fulfill({
@@ -1632,6 +1641,7 @@ for (const { width, height } of [
         ]),
       }),
     );
+    await login(page);
     const conversation = {
       id: 'retry-fixture',
       connection_id: 'quota-fixture',
@@ -1827,11 +1837,11 @@ for (const { width, height } of [
 
     await page.clock.fastForward(2500);
     await expect(copy).toHaveText('复制诊断编号');
-    await select.selectOption('local');
+    await expect(select.locator('option[value=local]')).toHaveCount(0);
     await retry.click();
     await expect(box).toBeDisabled();
     await expect(panel.getByText('正在分析已有资料…', { exact: true })).toBeVisible();
-    expect(retryBody).toEqual({ connection_id: 'local', locale: 'zh' });
+    expect(retryBody).toEqual({ connection_id: 'quota-fixture', locale: 'zh' });
     if (width === 1360) {
       await replies.nth(0).scrollIntoViewIfNeeded();
       await captureThemes(page, panel, info, 'assistant-1360-retrying', { viewport: true });
@@ -1901,3 +1911,30 @@ for (const { width, height } of [
     await checkViewport();
   });
 }
+
+test('没有可用模型时隐藏助手与提问，设置仍可用，停用最后一项后退出助手', async ({ page }) => {
+  let enabled = false;
+  await page.route('**/api/v1/agent/connections?*', (route) =>
+    route.fulfill({
+      json: list([
+        { id: 'available', scope: 'personal', name: '测试模型', model: 'test', enabled },
+      ]),
+    }),
+  );
+  await login(page);
+  await page.goto('/?view=assistant');
+  const link = page.locator('.sidebar').getByRole('button', { name: '助手', exact: true });
+  await expect(page.locator('.app-shell')).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get('view')).not.toBe('assistant');
+  await expect(link).toHaveCount(0);
+  await page.goto('/?view=assistant-settings');
+  await expect(page.getByRole('region', { name: '模型连接管理' })).toBeVisible();
+  enabled = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await link.click();
+  await expect(page.getByRole('combobox', { name: '助手模型' })).toHaveValue('available');
+  enabled = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(link).toHaveCount(0);
+  await expect(page.locator('.assistant-page')).toHaveCount(0);
+});

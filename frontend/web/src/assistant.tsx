@@ -48,13 +48,11 @@ export function Assistant({
   initialContext,
   reader,
   onOpenDrafts,
-  onConnections,
   ...actions
 }: DraftActions & {
   initialContext?: AssistantContext;
   reader?: ReaderChat;
   onOpenDrafts?: OpenDrafts;
-  onConnections?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const { onDraft } = actions;
@@ -91,11 +89,13 @@ export function Assistant({
     [conversation, setConversation] = useState<Conversation | null>(null),
     [historyOpen, setHistoryOpen] = useState(true),
     [content, setContent] = useState(''),
-    [connection, setConnection] = useState('local'),
+    [selectedModel, setConnection] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<React.ReactNode>(''),
     [readError, setReadError] = useState<React.ReactNode>(''),
     [notice, setNotice] = useState('');
+  const connection =
+    connections.models.find((item) => item.id === selectedModel)?.id ?? connections.models[0]?.id;
   const text = prefix + content.trim();
   const overLimit =
     text.length + (quote?.text.length || 0) > messageLimit &&
@@ -124,7 +124,7 @@ export function Assistant({
     void api<Conversation>(`/agent/conversations/${selected}`, { signal: controller.signal })
       .then((value) => {
         if (controller.signal.aborted) return;
-        if (conversation?.id !== selected) setConnection(value.connection_id || 'local');
+        if (conversation?.id !== selected) setConnection(value.connection_id || '');
         setConversation(value);
         setReadError('');
       })
@@ -327,16 +327,12 @@ export function Assistant({
         card:
           !!pick &&
           !!name &&
-          readerMode !== 'source' &&
           ['who', 'events', 'relations'].some((key) => content.trim() === t('companion.' + key)),
-        subject: pick
-          ? name
-          : readerMode === 'source' && !retry && content.trim() !== t('companion.recap')
-            ? [...content.trim()].slice(0, 64).join('')
-            : '',
+        subject: pick ? name : '',
       };
     }
-    const model = reader && readerMode === 'source' ? 'local' : connection;
+    if (!connection) return;
+    const model = connection;
     const epoch = ++sequence.current;
     request.current?.abort();
     setBusy(true);
@@ -424,7 +420,7 @@ export function Assistant({
                 {
                   id: event.run_id,
                   status: 'running',
-                  connection_id: model === 'local' ? null : model,
+                  connection_id: model,
                   created_at: event.started_at,
                   trace_id: event.trace_id,
                   error_code: null,
@@ -613,8 +609,7 @@ export function Assistant({
                       disabled={busy}
                       onClick={() => {
                         setContext(undefined);
-                        if (selected !== session.id)
-                          setConnection(session.connection_id || 'local');
+                        if (selected !== session.id) setConnection(session.connection_id || '');
                         setSelected(session.id);
                       }}
                     >
@@ -654,7 +649,7 @@ export function Assistant({
                       setError('');
                     }}
                   >
-                    {(['safe', 'source', 'full'] as const).map((mode) => (
+                    {(['safe', 'full'] as const).map((mode) => (
                       <option key={mode} value={mode}>
                         {t('companion.' + mode)}
                       </option>
@@ -667,23 +662,21 @@ export function Assistant({
                   </span>
                 </div>
               )}
-              {(!reader || readerMode !== 'source') && (
+              {connection && (
                 <div className="workspace-connection-strip">
                   <ModelConnectionChoice
                     compact
-                    items={connections.items}
+                    modelsOnly
+                    items={connections.models}
                     value={connection}
                     onChange={setConnection}
                     label={t('assistant.connection')}
                     disabled={busy || connections.loading || (!!selected && !conversation)}
-                    onManage={onConnections}
                   />
                 </div>
               )}
-              {reader && readerMode !== 'source' && (
-                <small className="muted reader-disclosure">
-                  {t(connection === 'local' ? 'companion.localRecap' : 'companion.modelDisclosure')}
-                </small>
+              {reader && (
+                <small className="muted reader-disclosure">{t('companion.modelDisclosure')}</small>
               )}
               {!reader && conversation && (
                 <button
@@ -868,41 +861,37 @@ export function Assistant({
                         ))}
                       </ul>
                     )}
-                    {run &&
-                      (failed || run.status === 'local_fallback' || !!run.draft_ids.length) && (
-                        <div className="assistant-run">
-                          {run.status === 'local_fallback' && (
-                            <span className="muted">{t('assistant.localFallback')}</span>
-                          )}
-                          {failed && (
-                            <>
-                              <StateBadge state={run.status} />
-                              <DiagnosticId id={run.trace_id} code={run.error_code} />
-                              {!archivedReading && (
-                                <button disabled={busy || running} onClick={() => void send(run)}>
-                                  {t('assistant.retry')}
-                                </button>
-                              )}
-                            </>
-                          )}
-                          {onOpenDrafts && run.draft_ids.length > 1 && (
-                            <button
-                              onClick={() =>
-                                onOpenDrafts({
-                                  draftIds: run.draft_ids,
-                                  title: t('review.chat'),
-                                  traceId: run.trace_id ?? undefined,
-                                })
-                              }
-                            >
-                              {t('review.open', { n: run.draft_ids.length })}
-                            </button>
-                          )}
-                          {run.draft_ids.map((id) => (
-                            <ReplyDraft key={id} id={id} actions={actions} />
-                          ))}
-                        </div>
-                      )}
+                    {run && (failed || !!run.draft_ids.length) && (
+                      <div className="assistant-run">
+                        {failed && (
+                          <>
+                            <StateBadge state={run.status} />
+                            <DiagnosticId id={run.trace_id} code={run.error_code} />
+                            {!archivedReading && (
+                              <button disabled={busy || running} onClick={() => void send(run)}>
+                                {t('assistant.retry')}
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {onOpenDrafts && run.draft_ids.length > 1 && (
+                          <button
+                            onClick={() =>
+                              onOpenDrafts({
+                                draftIds: run.draft_ids,
+                                title: t('review.chat'),
+                                traceId: run.trace_id ?? undefined,
+                              })
+                            }
+                          >
+                            {t('review.open', { n: run.draft_ids.length })}
+                          </button>
+                        )}
+                        {run.draft_ids.map((id) => (
+                          <ReplyDraft key={id} id={id} actions={actions} />
+                        ))}
+                      </div>
+                    )}
                   </article>
                 );
               })}
@@ -1003,13 +992,7 @@ export function Assistant({
                 ref={textarea}
                 rows={1}
                 aria-label={t('assistant.messageLabel')}
-                placeholder={t(
-                  reader
-                    ? readerMode === 'source' && !quote
-                      ? 'companion.lookup'
-                      : 'companion.readerPlaceholder'
-                    : 'assistant.placeholder',
-                )}
+                placeholder={t(reader ? 'companion.readerPlaceholder' : 'assistant.placeholder')}
                 required
                 maxLength={messageLimit}
                 value={content}

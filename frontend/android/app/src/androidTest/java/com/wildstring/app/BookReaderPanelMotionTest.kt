@@ -30,6 +30,43 @@ class BookReaderPanelMotionTest {
 
     private data class Frame(val time: Int, val stage: Rect, val button: Rect, val panel: Rect?, val changedPixels: Int, val chromeButton: Rect? = null)
 
+    @Test fun phoneContentsRiseFromTheBottomWithoutMovingThePage() {
+        val visible = mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize()) {
+                    Text("Text", Modifier.testTag("reading-position"))
+                    BookReaderPanel(visible.value, wide = false, animate = true, title = "Contents",
+                        close = { visible.value = false }, bottomSheet = true) {
+                        Text("Chapter 1", Modifier.height(160.dp))
+                    }
+                }
+            }
+        }
+        val text = compose.onNodeWithTag("reading-position")
+        val original = text.fetchSemanticsNode().boundsInRoot
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnUiThread { visible.value = true }
+            val frames = buildList {
+                repeat(42) {
+                    compose.mainClock.advanceTimeByFrame()
+                    val panel = compose.onAllNodesWithTag("book-reader-panel").fetchSemanticsNodes().firstOrNull()
+                    if (panel != null) add(panel.positionOnScreen.y)
+                    assertEquals(original, text.fetchSemanticsNode().boundsInRoot)
+                }
+            }
+            assertTrue("Sheet must rise: $frames", frames.size > 5 && frames.first() > frames.last() + MotionAssertions.MIN_TRAVEL_PX)
+            val issues = MotionAssertions.continuousCurve("contents", frames)
+            assertTrue(issues.joinToString(), issues.isEmpty())
+            assertTrue("Sheet did not settle", frames.takeLast(5).all { abs(it - frames.last()) < 1f })
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.onNodeWithText(uiString(R.string.books_close)).performClick()
+        compose.onNodeWithTag("book-reader-panel").assertDoesNotExist()
+    }
+
     @Test fun overlaysMoveWithoutReflowAndReducedMotionSnaps() {
         val visible = mutableStateOf(false)
         val tools = mutableStateOf(false)

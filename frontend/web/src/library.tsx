@@ -56,6 +56,7 @@ import { PodcastProgressDialog } from './podcast-progress-dialog';
 import { QueuePanel } from './queue-panel';
 import type { ManagementTab } from './management';
 import { hasDriveCallback } from './remote-storage';
+import { useModelConnections } from './model-connection';
 import { useSidebarGroups } from './sidebar-preferences';
 import { PersonalSettings, type PersonalSection } from './personal-settings';
 import type { AssistantSettingsTab } from './assistant-settings';
@@ -332,18 +333,22 @@ export function Library({
       ((canManage && new URLSearchParams(window.location.search).get('manage') === '1') ||
         (user.profile === 'owner' && hasDriveCallback())),
   );
+  const requestedSettings =
+    new URLSearchParams(location.search).get('view') === 'assistant-settings';
   const [accountOpen, setAccountOpen] = useState(
     () =>
       !offlineStart &&
       !manageOpen &&
-      ['devices', 'assistant-settings'].includes(readPreference('wildstring:active_view') || ''),
+      (requestedSettings ||
+        ['devices', 'assistant-settings'].includes(readPreference('wildstring:active_view') || '')),
   );
   const [settingsLocation, setSettingsLocation] = useState<{
     section: PersonalSection | null;
     assistantTab?: AssistantSettingsTab;
   }>(() => ({
-    section:
-      readPreference('wildstring:active_view') === 'devices'
+    section: requestedSettings
+      ? 'assistant'
+      : readPreference('wildstring:active_view') === 'devices'
         ? 'downloads'
         : readPreference('wildstring:active_view') === 'assistant-settings'
           ? 'assistant'
@@ -377,10 +382,13 @@ export function Library({
     setNotificationsOpen(false);
     window.scrollTo(0, 0);
   }
+  const connections = useModelConnections();
+  const hasAI = connections.models.length > 0;
   const [view, setView] = useState<View>(() => {
     if (offlineStart) return 'offline';
     if (readingBookId()) return 'books';
     const workspace = new URLSearchParams(location.search).get('view');
+    if (requestedSettings) return 'tracks';
     if (workspace && Object.hasOwn(labels, workspace)) return workspace as View;
     try {
       const saved = readPreference('wildstring:active_view');
@@ -395,6 +403,9 @@ export function Library({
     }
     return 'tracks';
   });
+  useEffect(() => {
+    if (view === 'assistant' && !connections.loading && !hasAI) setView('tracks');
+  }, [view, connections.loading, hasAI]);
   const specialView = [
     'discover',
     'podcasts',
@@ -1431,8 +1442,10 @@ export function Library({
     onCreate: (track) => setEditor({ initial: null, track }),
     onEdit: canManage ? setEditingTrack : undefined,
     onFileInfo: setViewingFileTrack,
-    onAsk: (track) =>
-      ask({ kind: 'track', title: track.title, id: track.id, by: track.artists.join(' / ') }),
+    onAsk: hasAI
+      ? (track) =>
+          ask({ kind: 'track', title: track.title, id: track.id, by: track.artists.join(' / ') })
+      : undefined,
     onTrackInfo: setViewingTrackInfo,
     onRefresh: canImport
       ? (track) => setMetadataRefresh({ scope: 'track', id: track.id, label: track.title })
@@ -1607,7 +1620,6 @@ export function Library({
         void inbox.refresh();
       }}
       onDraft={(id) => openAgentItem('drafts', id)}
-      onConnections={reader ? undefined : openModelConnections}
     />
   );
   const sidebarGroups = useSidebarGroups();
@@ -1708,7 +1720,9 @@ export function Library({
           )}
           <nav aria-label={t('nav.main')} className="sidebar-navigation" hidden={!!draggedTrack}>
             {sidebarGroups.map(({ name, items }) => {
-              const visible = items.filter((item) => item.visible);
+              const visible = items.filter(
+                (item) => item.visible && (hasAI || item.id !== 'assistant'),
+              );
               return (
                 visible.length > 0 && (
                   <Fragment key={name}>
@@ -1876,6 +1890,7 @@ export function Library({
               {(Object.keys(labels) as View[])
                 .filter(
                   (target) =>
+                    (hasAI || target !== 'assistant') &&
                     !['devices', 'assistant-settings', 'intake', 'tasks', 'notifications'].includes(
                       target,
                     ),
@@ -2000,7 +2015,7 @@ export function Library({
           >
             {view === 'books' && !focusPodcastId && (
               <Bookshelf
-                onAsk={ask}
+                onAsk={hasAI ? ask : undefined}
                 renderAssistant={renderAssistant}
                 onOpenDrafts={openDrafts}
                 key={`${currentUser.id}:${bookLibraryTarget?.revision ?? 0}`}
@@ -2052,7 +2067,7 @@ export function Library({
                 }}
               />
             )}
-            {view === 'assistant' && renderAssistant()}
+            {view === 'assistant' && hasAI && renderAssistant()}
             {organizing && (
               <div className="workspace-page">
                 <header className="workspace-heading organize-heading">
@@ -2268,7 +2283,7 @@ export function Library({
                               : t('library.playAll')}
                   </button>
                 )}
-                {(album || activePlaylist) && (
+                {hasAI && (album || activePlaylist) && (
                   <button
                     onClick={() =>
                       ask(

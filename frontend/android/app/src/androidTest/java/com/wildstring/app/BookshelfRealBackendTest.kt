@@ -234,6 +234,7 @@ class BookshelfRealBackendTest {
         compose.onNode(hasText(uiString(R.string.books_contents)) and hasClickAction()).performClick()
         compose.onNodeWithText("Chapter 1 — A Window").performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(chapter).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
         val first = compose.onNode(chapter)
         first.performTouchInput { longClick(Offset(20f, centerY)) }
         val toolbar = compose.onNodeWithTag("book-selection-toolbar")
@@ -564,7 +565,8 @@ class BookshelfRealBackendTest {
             compose.waitForIdle()
             Thread.sleep(500)
             capture("book-audio-player-dark.png") { frame ->
-                android.graphics.Color.red(frame.getPixel(frame.width / 2, frame.height / 14)) < 64
+                // The center of the header now contains the transcript tab label.
+                android.graphics.Color.red(frame.getPixel(frame.width / 40, frame.height / 14)) < 64
             }
             compose.runOnIdle { vm.settings.appearance("light") }
             compose.waitForIdle()
@@ -583,19 +585,33 @@ class BookshelfRealBackendTest {
             compose.waitUntil(10_000) { compose.runOnIdle { activeController.currentMediaItemIndex == 0 && activeController.currentPosition == 4500L } }
             mode.performClick()
             val phone = compose.onAllNodesWithTag("book-player-chapters-open").fetchSemanticsNodes().isNotEmpty()
-            if (phone) compose.onNodeWithTag("book-player-chapters-open").performScrollTo().performClick()
+            if (phone) {
+                compose.onNodeWithTag("book-player-cover").performTouchInput { swipeLeft() }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("transcript-lines").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("book-player-cover").assertDoesNotExist()
+                compose.onNodeWithTag("book-audio-play-toggle").assertIsDisplayed()
+                compose.onNodeWithTag("transcript-lines").performTouchInput { swipeRight(startX = width * .2f, endX = width * .85f) }
+                compose.onNodeWithTag("book-player-cover").assertIsDisplayed()
+            }
             compose.onNodeWithTag("book-tab-2").performClick()
             compose.onNodeWithTag("book-recap-load").performScrollTo().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithTag("recap-line-0").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("recap-line-1").assertDoesNotExist()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("book-recap-sources").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("recap-line-0").assertDoesNotExist()
             capture("listening-recap.png")
             compose.runOnIdle { vm.settings.appearance("dark") }
-            capture("listening-recap-dark.png")
+            capture("listening-recap-dark.png") { frame ->
+                android.graphics.Color.red(frame.getPixel(frame.width / 40, frame.height / 14)) < 64
+            }
+            compose.onNodeWithTag("book-recap-sources").performScrollTo().performClick()
+            compose.onNodeWithTag("recap-line-1").assertDoesNotExist()
             compose.onNodeWithTag("recap-line-0").performScrollTo().performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("transcript-line-1").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("讲述人").assertDoesNotExist()
             capture("listening-transcript-dark.png")
             compose.runOnIdle { vm.settings.appearance("light") }
-            capture("listening-transcript.png")
+            capture("listening-transcript.png") { frame ->
+                android.graphics.Color.red(frame.getPixel(frame.width / 40, frame.height / 14)) > 160
+            }
             if (phone) androidx.test.espresso.Espresso.pressBack()
             else compose.onNodeWithTag("book-tab-0").performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithTag("recap-line-0").fetchSemanticsNodes().isEmpty() }

@@ -1,3 +1,4 @@
+import { useModelConnections } from './model-connection';
 import {
   useCheckpoint,
   type CarrierProgress,
@@ -537,8 +538,12 @@ export function BookReader({
   const [editingAnnNote, setEditingAnnNote] = useState('');
   const [query, setQuery] = useState('');
   const [visibleEnd, setVisibleEnd] = useState<Anchor>();
+  const hasAI = useModelConnections().models.length > 0;
   const [chatPinned, setChatPinned] = useState(() => readPreference('reader-chat-pinned') === '1');
   const [chat, setChat] = useState<{ open: boolean; quote?: ReaderQuote } | null>(null);
+  useEffect(() => {
+    if (!hasAI) setChat(null);
+  }, [hasAI]);
   const [panel, setPanel] = useState<ReaderPanel | null>(null);
   const readingVisits = useChapterVisits(panel === 'contents' ? book.id : undefined, 'reading');
   const panelTrigger = useRef<HTMLButtonElement>(null);
@@ -1336,22 +1341,24 @@ export function BookReader({
             >
               {t('bookshelf.appearance')}
             </button>
-            <button
-              type="button"
-              className="book-reader-btn reader-chat-toggle"
-              aria-label={t('companion.readerChat')}
-              title={t('companion.readerChat')}
-              aria-expanded={!!chat?.open}
-              onClick={() => {
-                if (chat?.open) closeChat();
-                else {
-                  setPanel(null);
-                  setChat({ ...chat, open: true });
-                }
-              }}
-            >
-              <Icon name="assistant" />
-            </button>
+            {hasAI && (
+              <button
+                type="button"
+                className="book-reader-btn reader-chat-toggle"
+                aria-label={t('companion.readerChat')}
+                title={t('companion.readerChat')}
+                aria-expanded={!!chat?.open}
+                onClick={() => {
+                  if (chat?.open) closeChat();
+                  else {
+                    setPanel(null);
+                    setChat({ ...chat, open: true });
+                  }
+                }}
+              >
+                <Icon name="assistant" />
+              </button>
+            )}
             {book.has_audiobook && onToggleListen && (
               <button
                 type="button"
@@ -1870,36 +1877,38 @@ export function BookReader({
                 >
                   {t('bookshelf.addNote')}
                 </button>
-                <button
-                  type="button"
-                  className="book-highlight-note-btn book-highlight-ask"
-                  onClick={() => {
-                    setChat({
-                      open: true,
-                      quote: {
-                        start: {
-                          spine_index: spine,
-                          block_index: selection.range.start_block_index,
-                          char_offset: selection.range.start_char_offset,
+                {hasAI && (
+                  <button
+                    type="button"
+                    className="book-highlight-note-btn book-highlight-ask"
+                    onClick={() => {
+                      setChat({
+                        open: true,
+                        quote: {
+                          start: {
+                            spine_index: spine,
+                            block_index: selection.range.start_block_index,
+                            char_offset: selection.range.start_char_offset,
+                          },
+                          end: {
+                            spine_index: spine,
+                            block_index: selection.range.end_block_index,
+                            char_offset: selection.range.end_char_offset,
+                          },
+                          chapter:
+                            activeChapter?.title || t('bookshelf.chapterAt', { number: spine + 1 }),
+                          text: selection.range.selected_text.trim(),
                         },
-                        end: {
-                          spine_index: spine,
-                          block_index: selection.range.end_block_index,
-                          char_offset: selection.range.end_char_offset,
-                        },
-                        chapter:
-                          activeChapter?.title || t('bookshelf.chapterAt', { number: spine + 1 }),
-                        text: selection.range.selected_text.trim(),
-                      },
-                    });
-                    setPanel(null);
-                    setSelection(null);
-                    window.getSelection()?.removeAllRanges();
-                  }}
-                >
-                  <Icon name="assistant" />
-                  {t('companion.askSelection')}
-                </button>
+                      });
+                      setPanel(null);
+                      setSelection(null);
+                      window.getSelection()?.removeAllRanges();
+                    }}
+                  >
+                    <Icon name="assistant" />
+                    {t('companion.askSelection')}
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -2050,7 +2059,7 @@ export function BookReader({
             </article>
           )}
         </div>
-        {chat && (
+        {hasAI && chat && (
           <aside hidden={!chat.open} className="book-reader-chat" aria-label={t('companion.ask')}>
             <Suspense fallback={<p role="status">{t('common.loading')}</p>}>
               {renderAssistant({

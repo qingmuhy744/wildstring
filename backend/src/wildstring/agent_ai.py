@@ -21,6 +21,7 @@ from wildstring.agent_models import MessageCreate
 from wildstring.agent_research import SEARCH_TOOLS, public_url
 from wildstring.agent_stream import RunTimeline, event_frame, event_response
 from wildstring.books import recap
+from wildstring.books.transcripts import transcript_coverage
 from wildstring.library.repository import now
 from wildstring.model_protocol import continuation
 from wildstring.model_protocol import parse as parse_model
@@ -850,6 +851,14 @@ class Assistant:
             }
             for item in definitions
         ]
+        book_chat = allowed_tools is None and not background and tool_dispatch is None
+        if book_chat:
+            for tool in tools:
+                if tool["function"]["name"] == "get_book_detail":
+                    tool["function"]["description"] = (
+                        "读取书目和分页章节。有声书逐字稿覆盖数见 transcript_coverage。"
+                        "本次只提供数量，不提供正文。"
+                    )
         search = self.search_settings(actor) if allowed_tools is None else {}
         # Background inspections retain their existing authorization and scope.
         web_allowed = (
@@ -864,6 +873,12 @@ class Assistant:
             {"role": "system", "content": SYSTEM_PROMPT + "\n当前UTC时间：" + now()},
             *messages,
         ]
+        if book_chat:
+            context[0]["content"] += (
+                "\n讨论有声书先用 get_book_detail 核对 transcript_coverage。"
+                "ready_chapters 是有稿的可见章节数，未提供统计时不能推断没有逐字稿。"
+                "仅见书介时说明依据，不声称读过逐字稿。需要按收听进度查证时引导到播放器的「问 AI」。"
+            )
         from wildstring.model_protocol import options
 
         if not web_allowed and not (
@@ -1048,6 +1063,15 @@ class Assistant:
                     else:
                         dispatch = tool_dispatch or self.execute_tool
                         result = dispatch(self.refresh_actor(actor), name, arguments)
+                        if (
+                            book_chat
+                            and name == "get_book_detail"
+                            and result["book"]["has_audiobook"]
+                        ):
+                            with self.database.connect(scoped=False) as db:
+                                result["transcript_coverage"] = transcript_coverage(
+                                    db, result["book"]["id"]
+                                )
                     if name == "create_draft":
                         draft_ids.append(result["id"])
                 except HTTPException as failure:
@@ -1165,7 +1189,7 @@ class Assistant:
         return [dict(row) for row in rows]
 
     def create_conversation(self, actor, body):
-        selected = None if body.connection_id == "local" else body.connection_id
+        selected = body.connection_id
         if selected:
             self.connection_for(actor, selected)
         identity = uuid4().hex
@@ -1337,9 +1361,9 @@ class Assistant:
             if "connection_id" in body.model_fields_set
             else conversation["connection_id"]
         )
-        if connection_id == "local" or (scope and scope.mode == "source"):
-            connection_id = None
-        configuration = self.connection_for(actor, connection_id) if connection_id else None
+        if not connection_id:
+            raise HTTPException(422, "ai_connection_required")
+        configuration = self.connection_for(actor, connection_id)
         from wildstring.diagnostics import trace_id as current_trace
 
         run_id, message_id, trace_id = uuid4().hex, uuid4().hex, current_trace()
@@ -1415,11 +1439,11 @@ class Assistant:
                         run_id,
                         identity,
                         connection_id,
-                        configuration["version"] if configuration else None,
+                        configuration["version"],
                         trace_id,
                         now(),
                         now(),
-                        future(configuration["timeout"] + 60 if configuration else 180),
+                        future(configuration["timeout"] + 60),
                     ),
                 )
                 connection.execute(
@@ -1533,7 +1557,7 @@ class Assistant:
         try:
             if prepared:
                 result = recap.answer(self, actor, body, configuration, prepared)
-            elif configuration:
+            else:
                 deadline = time.monotonic() + max(180, configuration["timeout"] * 2)
                 messages, summary_calls = self.context_messages(
                     actor, conversation, configuration, body
@@ -1548,33 +1572,6 @@ class Assistant:
                     deadline=deadline,
                     on_text=progress,
                     timeline=timeline,
-                )
-            else:
-                status = "local_fallback"
-                candidates = self.repository_for(actor).tracks(q=body.content[:256], limit=10)[
-                    "items"
-                ]
-                prefix = localized_message(
-                    body.locale,
-                    "本次使用本地关键词检索，未调用模型。",
-                    "Local keyword search. No model was called.",
-                )
-                empty = localized_message(
-                    body.locale,
-                    "没有找到匹配歌曲；可以使用更短的歌名或艺人关键词。",
-                    "No matching tracks. Try a shorter title or artist keyword.",
-                )
-                result["content"] = (
-                    prefix
-                    + "\n"
-                    + (
-                        "\n".join(
-                            f"{track['title']} · {' / '.join(track['artists'])}"
-                            for track in candidates
-                        )
-                        if candidates
-                        else empty
-                    )
                 )
         except HTTPException as failure:
             status, error = "failed", str(failure.detail)

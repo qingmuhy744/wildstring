@@ -1,3 +1,4 @@
+import { useModelConnections } from './model-connection';
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -547,6 +548,11 @@ export default function BookStage({
   const dialog = useRef<HTMLDialogElement>(null);
   const [back, setBack] = useState<{ index: number; ms: number }>();
   const [tab, setTab] = useState<'chapters' | 'original' | 'transcript' | 'recap'>('chapters');
+  const { models } = useModelConnections();
+  const hasAI = models.length > 0;
+  useEffect(() => {
+    if (tab === 'recap' && !hasAI) setTab('transcript');
+  }, [hasAI, tab]);
   const [paired, setPaired] = useState(book.has_ebook);
   const [check, setCheck] = useState('');
   async function openOriginal() {
@@ -605,7 +611,7 @@ export default function BookStage({
         <section className="book-stage-sheet">
           <nav>
             {(['chapters', 'original', 'transcript', 'recap'] as const).map((name) =>
-              name === 'original' && !paired ? (
+              name === 'recap' && !hasAI ? null : name === 'original' && !paired ? (
                 <button key={name} type="button" onClick={() => void openOriginal()}>
                   {t('bookStage.refreshText')}
                 </button>
@@ -657,7 +663,7 @@ export default function BookStage({
             </div>
           ) : chapter.hidden ? (
             <p>{t('bookStage.hidden')}</p>
-          ) : tab === 'recap' ? (
+          ) : tab === 'recap' && hasAI ? (
             <ListeningRecap
               key={chapter.chapter_index}
               bookId={book.id}

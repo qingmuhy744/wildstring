@@ -181,6 +181,7 @@ class Repository @Inject constructor(@param:ApplicationContext private val conte
     }
     fun podcastDirectoryArtwork(item: PodcastDirectoryResult): String? = item.catalogPodcastId?.let { podcastArtwork(it) }
         ?: item.artworkKey?.let { url("api", "v1", "podcasts", "directory-cover", it) }
+    fun bookArtwork(id: String): String? = session.endpoint?.let { url(it, "api", "v1", "books", id, "cover") }
     fun podcastArtwork(id: String): String = url("api", "v1", "podcasts", id, "cover")
     fun cover(id: String, endpoint: HttpUrl = requireEndpoint()): String = knownTracks[id]?.podcast?.let {
         url(endpoint, "api", "v1", "podcasts", it.podcastId, "cover")

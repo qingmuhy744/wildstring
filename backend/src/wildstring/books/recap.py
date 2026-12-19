@@ -218,11 +218,7 @@ def answer(platform, actor, body, configuration, prepared):
     scope = body.reader
     sources = [{"kind": "book_passage", **point.model_dump()} for point, _ in passages]
     content = ""
-    if not (
-        scope.mode == "source"
-        or not configuration
-        or (scope.subject and not passages and scope.mode != "full")
-    ):
+    if not (scope.subject and not passages and scope.mode != "full"):
         messages = prompt(
             scope.mode,
             title,

@@ -28,9 +28,11 @@ def events(text):
 
 def test_schema_68_upgrades_existing_run_without_losing_data(agent):
     client, service = agent
-    identity = post(client, "/conversations", {})["id"]
+    identity, _ = setup_chat(client)
+    service.transport = lambda *a, **kw: {"choices": [{"message": {"content": "合成回答"}}]}
     path = f"/conversations/{identity}"
     run = post(client, path + "/messages", {"content": "真实"})["runs"][0]
+    run["steps"] = []
     with service.database.connect(write=True) as db:
         db.execute("ALTER TABLE agent_runs DROP COLUMN steps")
         db.execute("PRAGMA user_version = 68")

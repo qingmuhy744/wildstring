@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import i18n, { applyLanguagePreference } from './i18n';
 import { api, type User } from './api';
 import { Brand } from './brand';
+import { ModelConnectionsProvider } from './model-connection';
 import { Library } from './library';
 import { OAuthAuthorize } from './oauth-authorize';
 import { ThemeControl } from './theme';
@@ -321,12 +322,13 @@ function App() {
     );
   if (isOAuthAuthorize) return <OAuthAuthorize user={auth.user!} onSwitchAccount={handleLogout} />;
   return (
-    <Library
-      key={auth.user!.id}
-      user={auth.user!}
-      richMetadataFilters={auth.capabilities?.includes('rich_metadata_filters') ?? false}
-      onLogout={handleLogout}
-    />
+    <ModelConnectionsProvider key={auth.user!.id}>
+      <Library
+        user={auth.user!}
+        richMetadataFilters={auth.capabilities?.includes('rich_metadata_filters') ?? false}
+        onLogout={handleLogout}
+      />
+    </ModelConnectionsProvider>
   );
 }
 

@@ -678,7 +678,7 @@ class BookPlaybackSyncConflictTest {
             val gson = networkGson()
             val commands = CopyOnWriteArrayList<CastCommandRequest>()
             val trackRequests = CopyOnWriteArrayList<String>()
-            val summary = BookSummary("book_1", "Book", null, listOf("Author"), "lib", false, true)
+            val summary = BookSummary("book_1", "Book", null, listOf("Author"), "lib", false, true, hasCover = true)
             val chapter = BookAudioChapter(0, 0, 0, 60_000L, title = "Chapter")
             val chapterId = summary.castChapter(chapter).id
             val node = CastNode(id = "node", online = true)
@@ -710,16 +710,41 @@ class BookPlaybackSyncConflictTest {
                     AudioCache(context, repo.session, repo.settings), PlaybackHealth(),
                     PlaybackResolver(repo.session, repo.client, repo.cache, repo.downloads), context)
             }
+            val transport = FakeBookMediaTransport()
             val book = vm.bookPlayback
             val cast = vm.cast
             val player = withContext(Dispatchers.Main) { ExoPlayer.Builder(context).build() }
             try {
                 withTimeout(15_000L) {
                     withContext(Dispatchers.Main) {
-                        ReflectionHelpers.setField(book, "transport", FakeBookMediaTransport())
+                        ReflectionHelpers.setField(book, "transport", transport)
                         book.open(summary)
                     }
                     book.state.first { it.attached }
+                    withContext(Dispatchers.Main) {
+                        val local = transport.currentMediaItem!!.mediaMetadata.artworkUri
+                        assertEquals("/api/v1/books/book_1/cover", local?.path)
+                        val session = CastSessionPlayer(player, CastSessionBinding(), { true }, repo::bookArtwork) { null }
+                        val source = summary.castChapter(chapter)
+                        assertTrue(source.hasCover)
+                        val output = ActiveCastTarget.LocalDlna(direct)
+                        session.updateCastState(CastUiState(
+                            activeTarget = output,
+                            activeState = CastPlaybackState(targetId = output.targetKey, state = "playing", trackId = chapterId),
+                            activeQueue = com.wildstring.app.cast.CastQueue(listOf(source), 0),
+                        ))
+                        assertEquals("Chapter", session.mediaMetadata.title)
+                        assertEquals("Book", session.mediaMetadata.albumTitle)
+                        assertEquals("Author", session.mediaMetadata.artist)
+                        assertEquals("DLNA artwork differs from the same chapter played locally", local, session.mediaMetadata.artworkUri)
+                        assertEquals(local, session.currentMediaItem?.mediaMetadata?.artworkUri)
+                        session.updateCastState(CastUiState(
+                            activeTarget = output,
+                            activeState = CastPlaybackState(targetId = output.targetKey, state = "playing", trackId = chapterId),
+                            activeQueue = com.wildstring.app.cast.CastQueue(listOf(source.copy(hasCover = false)), 0),
+                        ))
+                        assertNull(session.mediaMetadata.artworkUri)
+                    }
                     suspend fun attach() {
                         withContext(Dispatchers.Main) { book.selectOutput(ActiveCastTarget.Bridge(speaker)) }
                         cast.state.first { !it.busy && it.bookTrack?.id == chapterId }
@@ -734,13 +759,15 @@ class BookPlaybackSyncConflictTest {
 
                     attach()
                     withContext(Dispatchers.Main) {
-                        val session = CastSessionPlayer(player, CastSessionBinding(), { true }) { null }
+                        val session = CastSessionPlayer(player, CastSessionBinding(), { true }, repo::bookArtwork) { null }
                         session.updateCastState(cast.state.value)
                         assertEquals(chapterId, session.currentMediaItem?.mediaId)
                         assertEquals("Chapter", session.mediaMetadata.title)
                         assertEquals("Book", session.mediaMetadata.albumTitle)
                         assertEquals("Author", session.mediaMetadata.artist)
+                        assertEquals("/api/v1/books/book_1/cover", session.mediaMetadata.artworkUri?.path)
                         session.updateCastState(cast.state.value.copy(activeQueue = null))
+                        assertNull(session.mediaMetadata.artworkUri)
                         assertEquals(AppLanguage.string(R.string.books_audiobook), session.mediaMetadata.title)
                         vm.selectCastBridge(other).join()
                     }

@@ -155,7 +155,7 @@ internal fun AlbumInfoSheet(
             Spacer(Modifier.width(10.dp))
             Text(stringResource(R.string.info_multi))
         }
-        TextButton(onClick = { close(); onAsk() }, modifier = Modifier.testTag("catalog-ask-assistant")) {
+        if (LocalAssistantModels.current.isNotEmpty()) TextButton(onClick = { close(); onAsk() }, modifier = Modifier.testTag("catalog-ask-assistant")) {
             Icon(Icons.Default.AutoAwesome, null)
             Spacer(Modifier.width(10.dp))
             Text(stringResource(R.string.ask_assistant))

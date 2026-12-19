@@ -2710,7 +2710,11 @@ private fun BookReading(
     var spine by rememberSaveable(book.id, initialSpine) { mutableIntStateOf(initialSpine ?: 0) }
     var recordOpening by remember(book.id) { mutableStateOf(false) }
     var pendingInitialSpine by remember(book.id, initialSpine) { mutableStateOf(initialSpine) }
-    var blocks by remember(book.id, spine) { mutableStateOf<List<BookBlock>?>(null) }
+    var reloadReader by remember(book.id) { mutableIntStateOf(0) }
+    val recentChapters = remember(owner, book.id, manifest?.cacheKey, reloadReader) {
+        android.util.LruCache<Int, BookChapterContent>(3)
+    }
+    var blocks by remember(recentChapters, spine) { mutableStateOf(recentChapters[spine]?.blocks) }
     var imageSizes by remember(book.id) { mutableStateOf<Map<String, BookImageSize>>(emptyMap()) }
     var paged by rememberSaveable(book.id) { mutableStateOf(false) }
     val readerPrefs = remember(owner) {
@@ -2723,7 +2727,6 @@ private fun BookReading(
     var charOffset by rememberSaveable(book.id) { mutableIntStateOf(0) }
     var error by remember(book.id) { mutableStateOf(false) }
     var syncConflict by remember(book.id) { mutableStateOf(false) }
-    var reloadReader by remember(book.id) { mutableIntStateOf(0) }
     val topInset = 56.dp
     val contentTopInset = topInset + 16.dp
     var showTools by remember(book.id) { mutableStateOf(false) }
@@ -2786,6 +2789,13 @@ private fun BookReading(
         selectionState.clear()
     }
 
+    val hasAI = LocalAssistantModels.current.isNotEmpty()
+    LaunchedEffect(hasAI) {
+        if (!hasAI && panelMode == PanelMode.RECAP) {
+            showPanel = false
+            readingQuestion = null
+        }
+    }
     fun askReader(range: BookSelection?) {
         val edition = manifest ?: return
         readingQuestion = ReadingQuestion(book.id, edition, spine, anchor, charOffset, range)
@@ -2926,27 +2936,40 @@ private fun BookReading(
         notesLoading = false
     }
 
-    LaunchedEffect(manifest, spine, reloadReader) {
+    LaunchedEffect(recentChapters, spine) {
         val data = manifest ?: return@LaunchedEffect
-        blocks = null
+        val index = spine
         imageSizes = emptyMap()
         val cacheKey = MessageDigest.getInstance("SHA-256")
             .digest("${owner.orEmpty()}/${book.id}/${data.cacheKey}/$spine".toByteArray())
             .joinToString("") { "%02x".format(it) }
         val file = File(File(context.filesDir, "book_cache"), cacheKey)
         try {
-            val content = try {
-                repository.api().bookChapter(book.id, spine).also { next ->
-                    withContext(Dispatchers.IO) {
-                        file.parentFile?.mkdirs()
-                        file.writeText(gson.toJson(next))
-                        file.parentFile?.listFiles()?.filter(File::isFile)?.sortedByDescending(File::lastModified)
-                            ?.drop(96)?.forEach { it.delete() }
-                    }
+            val content = recentChapters[index] ?: run {
+                val downloaded = try {
+                    repository.api().bookChapter(book.id, index)
+                } catch (_: IOException) {
+                    null
                 }
-            } catch (_: IOException) {
-                withContext(Dispatchers.IO) { gson.fromJson(file.readText(), BookChapterContent::class.java) }
+                if (downloaded != null) {
+                    // Rendering must not wait for serialization or offline cache eviction.
+                    launch(Dispatchers.IO) {
+                        try {
+                            file.parentFile?.mkdirs()
+                            file.writeText(gson.toJson(downloaded))
+                            file.parentFile?.listFiles()?.filter(File::isFile)?.sortedByDescending(File::lastModified)
+                                ?.drop(96)?.forEach { it.delete() }
+                        } catch (_: IOException) {
+                            // The downloaded chapter remains readable even if storage is full.
+                        }
+                    }
+                    downloaded
+                } else withContext(Dispatchers.IO) {
+                    gson.fromJson(file.readText(), BookChapterContent::class.java)
+                }
             }
+            recentChapters.put(index, content)
+            if (!paged) blocks = content.blocks
             val assetKeys = content.blocks.mapNotNull { it.imageKey }.distinct()
             if (assetKeys.isNotEmpty()) {
                 val base = repository.url("api", "v1", "books", book.id, "ebook", "assets")
@@ -3482,8 +3505,8 @@ private fun BookReading(
                                 panelMode = PanelMode.SEARCH
                                 showPanel = true
                             }) { Text(stringResource(R.string.books_search)) }
-                            TextButton({ askReader(null) }, enabled = blocks != null) {
-                                Text(stringResource(R.string.book_recall))
+                            if (hasAI) TextButton({ askReader(null) }, enabled = blocks != null) {
+                                Text(stringResource(R.string.book_ask_ai))
                             }
                             if (book.hasAudiobook) {
                                 TextButton(onClick = {
@@ -3617,7 +3640,7 @@ private fun BookReading(
                 }
 
                 val panelTitle = when (panelMode) {
-                    PanelMode.RECAP -> stringResource(R.string.book_recall)
+                    PanelMode.RECAP -> stringResource(R.string.book_ask_ai)
                     PanelMode.CONTENTS -> stringResource(R.string.books_contents)
                     PanelMode.NOTES -> stringResource(R.string.books_notes)
                     PanelMode.MARKS -> stringResource(R.string.books_marks)
@@ -3629,6 +3652,7 @@ private fun BookReading(
                     showPanel, canPin, animateReaderUi, panelTitle,
                     close = { showPanel = false },
                     pinned = pinned,
+                    bottomSheet = panelMode == PanelMode.CONTENTS,
                     onPin = if (canPin) ({ pinPanel = !pinPanel }) else null,
                 ) {
                     Column {
@@ -3653,10 +3677,14 @@ private fun BookReading(
                             }
                             PanelMode.CONTENTS -> {
                                 val visits = rememberChapterVisits(vm, book.id, audio = false)
-                                LazyColumn {
-                                    items(manifest?.chapters.orEmpty().ebookContents(), key = { it.index }) { item ->
-                                        EbookContentsRow(item, visits, active = item.index == spine) { target ->
-                                            jumpFromPanel(target)
+                                val entries = remember(manifest) { manifest?.chapters.orEmpty().ebookContents() }
+                                val list = rememberLazyListState((entries.indexOfFirst { it.index == spine } - 2).coerceAtLeast(0))
+                                LazyColumn(state = list, modifier = Modifier.testTag("book-reader-contents")) {
+                                    items(entries, key = { it.index }) { item ->
+                                        EbookContentsRow(item, visits, active = item.index == spine, inReader = true) { target ->
+                                            previousJump = null
+                                            moveTo(target)
+                                            if (!pinned) showPanel = false
                                         }
                                     }
                                 }
@@ -3818,7 +3846,7 @@ private fun BookReading(
                 val selectedRange = if (menu == null) null else bookSelection(selectionState.selectedTexts)
                 val coordinates = readerCoordinates
                 if (selectedRange != null && menu != null && coordinates?.isAttached == true) {
-                    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+                    val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
                     val inset = with(LocalDensity.current) { 12.dp.roundToPx() }
                     val chrome = with(LocalDensity.current) { if (immersive) 0 else topInset.roundToPx() }
                     val position = remember(menu, coordinates, gap, chrome, inset) {
@@ -3857,7 +3885,7 @@ private fun BookReading(
                                     clearSelection()
                                 }) { Icon(Icons.Default.ContentCopy, stringResource(R.string.books_copy_selection)) }
                                 AnnotationColors(chosen = null) { saveAnnotation(selectedRange, it) }
-                                IconButton({ askReader(selectedRange) }, Modifier.testTag("book-ask-selection")) {
+                                if (hasAI) IconButton({ askReader(selectedRange) }, Modifier.testTag("book-ask-selection")) {
                                     Icon(Icons.Default.AutoAwesome, stringResource(R.string.ask_assistant))
                                 }
                                 IconButton(onClick = {
@@ -3997,10 +4025,13 @@ private fun ebookIndent(level: Int?) = when (level) {
 }
 
 @Composable
-internal fun EbookContentsRow(chapter: BookChapter, visits: ChapterVisits?, active: Boolean, onOpen: (Int) -> Unit) {
+internal fun EbookContentsRow(
+    chapter: BookChapter, visits: ChapterVisits?, active: Boolean, inReader: Boolean = false, onOpen: (Int) -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
+            .background(if (active && inReader) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
             .semantics { selected = active }
             .clickable(role = Role.Button, onClick = tactile(TactileKind.Select) { onOpen(chapter.contentsTarget) })
             .padding(start = 8.dp + ebookIndent(chapter.level), end = 8.dp, top = 10.dp, bottom = 10.dp),
@@ -4020,6 +4051,7 @@ internal fun EbookContentsRow(chapter: BookChapter, visits: ChapterVisits?, acti
             Text("↳", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (!chapter.isGroup && chapter.blockCount != 0 && visits != null) {
             val visit = visits.entries[chapter.index]
+            if (inReader && visit == null && !active) return@Row
             val status = when {
                 visit?.completed == true -> stringResource(R.string.chapter_finished_reading)
                 visit != null && visit.fraction > 0f -> stringResource(R.string.chapter_read_percent, (visit.fraction * 100).toInt().coerceIn(1, 99))

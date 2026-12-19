@@ -7,9 +7,20 @@ from test_agent_platform import BASE, HEADERS, first_track, playlist_draft, post
 from test_agent_platform import agent as agent
 
 
+def chat(agent, title="新对话"):
+    client, service = agent
+    connection = post(
+        client,
+        "/connections",
+        {"name": "history", "base_url": "https://fixture.invalid", "model": "mock"},
+    )
+    service.transport = lambda *a, **kw: {"choices": [{"message": {"content": "合成回答"}}]}
+    return post(client, "/conversations", {"title": title, "connection_id": connection["id"]})
+
+
 def test_rename_history_preserves_messages_and_only_accepts_valid_title(agent):
     client, _ = agent
-    conversation = post(client, "/conversations", {"title": "旧标题"})
+    conversation = chat(agent, "旧标题")
     path = "/conversations/" + conversation["id"]
     original = post(client, path + "/messages", {"content": "真实"})
     renamed = client.patch(BASE + path, headers=HEADERS, json={"title": "  许嵩收藏  "})
@@ -32,7 +43,7 @@ def test_rename_history_preserves_messages_and_only_accepts_valid_title(agent):
 def test_delete_history_blocks_running_reply_and_keeps_other_history_and_drafts(agent):
     client, service = agent
     draft = playlist_draft(client, first_track(client))
-    conversation = post(client, "/conversations", {"title": "待删除"})
+    conversation = chat(agent, "待删除")
     other = post(client, "/conversations", {"title": "保留"})
     path = "/conversations/" + conversation["id"]
     result = post(client, path + "/messages", {"content": "真实"})
@@ -42,9 +53,11 @@ def test_delete_history_blocks_running_reply_and_keeps_other_history_and_drafts(
             "UPDATE agent_runs SET status='running',draft_ids=? WHERE id=?",
             (json.dumps([draft["id"]]), run["id"]),
         )
+    running = client.get(BASE + path).json()["messages"]
+    assert running[-1]["partial"]
     denied = client.delete(BASE + path, headers=HEADERS)
     assert denied.status_code == 409 and denied.json()["detail"] == "conversation_busy"
-    assert client.get(BASE + path).json()["messages"] == result["messages"]
+    assert client.get(BASE + path).json()["messages"] == running
     with service.database.connect(write=True) as db:
         db.execute("UPDATE agent_runs SET status='succeeded' WHERE id=?", (run["id"],))
     deletion_response = client.delete(BASE + path, headers=HEADERS)
@@ -103,7 +116,7 @@ def test_user_cannot_rename_or_delete_another_users_history(agent):
 
 def test_first_message_summarizes_title_once_and_preserves_it_until_manual_rename(agent):
     client, _ = agent
-    conversation = post(client, "/conversations", {})
+    conversation = chat(agent)
     assert conversation["title"] == "新对话"
     path = "/conversations/" + conversation["id"]
 
@@ -132,7 +145,7 @@ def test_first_message_summarizes_title_once_and_preserves_it_until_manual_renam
 def test_retry_replaces_older_failure_in_place_and_preserves_drafts(agent, monkeypatch):
     client, service = agent
     draft = playlist_draft(client, first_track(client))
-    path = "/conversations/" + post(client, "/conversations", {"title": "历史重试"})["id"]
+    path = "/conversations/" + chat(agent, "历史重试")["id"]
     first = post(client, path + "/messages", {"content": "原提问"})
     latest = post(client, path + "/messages", {"content": "后续提问"})
     original, failed = first["messages"]
@@ -203,7 +216,7 @@ def test_retry_replaces_older_failure_in_place_and_preserves_drafts(agent, monke
 
 def test_retry_rejects_missing_busy_and_ineligible_runs_then_accepts_interrupted(agent):
     client, service = agent
-    path = "/conversations/" + post(client, "/conversations", {})["id"]
+    path = "/conversations/" + chat(agent)["id"]
     original = post(client, path + "/messages", {"content": "待恢复"})
     run_id = original["runs"][0]["id"]
     url = BASE + path + f"/runs/{run_id}/retry"
@@ -222,7 +235,7 @@ def test_retry_rejects_missing_busy_and_ineligible_runs_then_accepts_interrupted
         db.execute("UPDATE agent_runs SET status='interrupted' WHERE id=?", (run_id,))
     assert client.post(url, headers=HEADERS, json={"max_calls": 25}).status_code == 422
     result = post(client, path + f"/runs/{run_id}/retry", {})
-    assert result["runs"][0]["status"] == "local_fallback"
+    assert result["runs"][0]["status"] == "succeeded"
     assert result["messages"][0]["id"] == original["messages"][0]["id"]
     rejected(url, 404, "ai_run_not_found")
     new_id = result["runs"][0]["id"]

@@ -131,6 +131,7 @@ class PadLayoutTest {
                         path.startsWith("/source/") -> MockResponse().setResponseCode(503)
                         path == "/api/v1/podcasts/show-0/cover" -> MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
                         path.endsWith("/cover") -> MockResponse().setResponseCode(502)
+                        path.endsWith("/agent/connections") -> json("""{"items":[{"id":"test","name":"测试","model":"test","enabled":true}],"total":1}""")
                         path.endsWith("/auth/status") -> json("""{"configured":true,"authenticated":${request.getHeader("Cookie") != null},"user":{"id":"pad-user","username":"pad","profile":"listener"}}""")
                         path.endsWith("/auth/login") -> json("{}").setHeader("Set-Cookie", "wildstring_session=pad; Path=/; Max-Age=3600")
                         path.endsWith("/tracks") -> when (request.requestUrl!!.queryParameter("q")) {
@@ -218,7 +219,8 @@ class PadLayoutTest {
             compose.onNodeWithText("渡口").performClick()
             compose.waitUntil(10_000) { compose.onNodeWithText("渡口的灯渐渐亮了。").isDisplayed() }
             panel.assertIsDisplayed()
-            compose.onNodeWithText(uiString(R.string.books_jump_return)).performTouchInput { click() }
+            compose.onNodeWithTag("book-reader-jump-notice").assertDoesNotExist()
+            compose.onNode(hasText("旧桥") and hasClickAction()).performClick()
             compose.waitUntil(10_000) { first.isDisplayed() }
             panel.assertIsDisplayed()
             compose.onNodeWithContentDescription(uiString(R.string.books_tools)).performTouchInput { click() }

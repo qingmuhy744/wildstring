@@ -62,14 +62,16 @@ data class BookTranscript(
     val segments: List<ServerTranscriptSegment>?,
 )
 
-internal fun List<ServerTranscriptSegment>.toTranscriptLines(): List<TranscriptSegment>? =
+internal fun List<ServerTranscriptSegment>.toTranscriptLines(
+    speakerLabel: (String) -> String = { it },
+): List<TranscriptSegment>? =
     mapNotNull { row ->
         val trimmed = row.text.trim()
         if (row.start.isFinite() && row.end.isFinite() && row.start >= 0.0 && row.end > row.start && trimmed.isNotEmpty()) {
             TranscriptSegment(
                 startMs = (row.start * 1000.0).roundToLong(),
                 endMs = (row.end * 1000.0).roundToLong(),
-                speaker = row.speaker.trim(),
+                speaker = speakerLabel(row.speaker.trim()),
                 text = trimmed,
             )
         } else {

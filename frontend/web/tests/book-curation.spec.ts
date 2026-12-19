@@ -32,6 +32,9 @@ async function capture(page: Page, info: TestInfo, view: string) {
 test('单书 AI 整理与待确认页面都能预览真实草案并应用', async ({ page, isMobile }, info) => {
   test.setTimeout(70000);
   if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/v1/agent/connections?*', (route) =>
+    route.fulfill({ json: { items: [], total: 0 } }),
+  );
   await login(page);
   const source = await mkdtemp(join(tmpdir(), 'wildstring-book-curation-'));
   const title = '海岸声音档案';
@@ -90,12 +93,11 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
     await page.route('**/api/v1/agent/connections?*', (route) =>
       route.fulfill({ status: 503, json: { detail: 'ai_connection_not_found' } }),
     );
-    await page.getByRole('button', { name: '返回书架', exact: true }).click();
     const unavailable = page.waitForResponse(
       (response) =>
         response.url().includes('/api/v1/agent/connections?') && response.status() === 503,
     );
-    await openBook(title);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     expect((await unavailable).status()).toBe(503);
     await expect(trigger).toHaveCount(0);
     await expect(page.getByRole('button', { name: '收听', exact: true })).toBeEnabled();
@@ -111,8 +113,7 @@ test('单书 AI 整理与待确认页面都能预览真实草案并应用', asyn
     });
     expect(connection.ok()).toBeTruthy();
     connectionId = (await connection.json()).id;
-    await page.getByRole('button', { name: '返回书架', exact: true }).click();
-    await openBook(title);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(trigger).toBeVisible();
 
     let draft: AgentDraft;

@@ -78,6 +78,7 @@ internal fun ReaderJumpNotice(
 
 internal val pinnedPanelWidth = 320.dp
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BoxScope.BookReaderPanel(
     visible: Boolean,
@@ -86,6 +87,7 @@ internal fun BoxScope.BookReaderPanel(
     title: String,
     close: () -> Unit,
     pinned: Boolean = false,
+    bottomSheet: Boolean = false,
     onPin: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
@@ -98,7 +100,23 @@ internal fun BoxScope.BookReaderPanel(
         TextButton(onClick = close) { Text(stringResource(R.string.books_close)) }
     }
     if (!wide) {
-        if (visible) BookReaderDialog(title, close, testTag = "book-reader-panel", content = content)
+        if (!visible) return
+        if (bottomSheet) {
+            ModalBottomSheet(
+                onDismissRequest = close,
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                Column(Modifier.fillMaxWidth().heightIn(max = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .78f).padding(horizontal = 16.dp)
+                    .semantics { paneTitle = title }.testTag("book-reader-panel")) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        closeButton()
+                    }
+                    HorizontalDivider()
+                    Box(Modifier.weight(1f, fill = false)) { content() }
+                }
+            }
+        } else BookReaderDialog(title, close, testTag = "book-reader-panel", content = content)
         return
     }
     val progress = readerRevealProgress(visible, animate, "book-reader-panel")

@@ -130,6 +130,7 @@ class MobileCompletionTest {
                     requests += request.method + " " + path + "?" + url.encodedQuery.orEmpty()
                     fun json(value: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(value)
                     val user = """{"id":"completion-user","username":"mobile-admin","profile":"owner","enabled":true,"version":1}"""
+                    if (path.endsWith("/agent/connections")) return json("""{"items":[{"id":"test","name":"测试","model":"test","enabled":true}],"total":1}""")
                     if (path.endsWith("/auth/status")) { val authenticated = request.getHeader("Cookie")?.contains("wildstring_session=completion") == true; return json("""{"configured":true,"authenticated":$authenticated,"user":${if (authenticated) user else "null"}}""") }
                     if (path.endsWith("/auth/login")) return json(user).setHeader("Set-Cookie", "wildstring_session=completion; Path=/; Max-Age=3600; HttpOnly")
                     if (request.method in listOf("POST", "PUT", "DELETE")) mutations += path to request.body.clone().readUtf8()

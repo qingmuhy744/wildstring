@@ -2955,7 +2955,7 @@ class CastCoordinator(
         val streamUrl = if (useAacTranscode) PlaybackRequest.url(original, 320) else original
         val mime = if (useAacTranscode) "audio/mp4" else mimeTypeForTrackFormat(track.format)
         val coverUrl = when {
-            clip != null -> if (track.hasCover) repository.url("api", "v1", "books", clip.bookId, "cover") else null
+            clip != null -> if (track.hasCover) repository.bookArtwork(clip.bookId) else null
             track.isPodcast -> track.podcast?.takeIf { track.hasCover }?.let { repository.podcastArtwork(it.podcastId) }
             track.mayHaveCover -> repository.cover(track.id)
             else -> null

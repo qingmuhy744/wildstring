@@ -1,3 +1,4 @@
+import { readingModel } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -291,6 +292,7 @@ test('书架单行和双行接续操作与同名候选版本', async ({ page }) 
 
 test('有声书章节转写共用当前会话，配对原文仅对命中段落开放跳转', async ({ page }, info) => {
   await login(page);
+  const removeModel = await readingModel(page);
   const title = `山间来信 ${info.project.name} ${Date.now()}`;
   const source = await mkdtemp(join(tmpdir(), 'wildstring-book-alignment-'));
   try {
@@ -410,9 +412,11 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
       .toBe(7);
     await expect(stage.locator('[aria-current=time]')).toContainText('演播者');
     await captureThemes(page, stage, info, 'chapter-asr');
-    await stage.getByRole('button', { name: '前情回顾' }).click();
-    const recap = stage.getByRole('button', { name: '回顾到这里' });
+    await stage.getByRole('button', { name: '问 AI', exact: true }).click();
+    const recap = stage.getByRole('button', { name: '回顾刚才的情节' });
     await recap.click();
+    await expect(stage.getByText(/下天的风/)).not.toBeVisible();
+    await stage.getByText(/查看依据/).click();
     await expect(stage.getByText(/下天的风/)).toBeVisible();
     await expect(stage.getByText(/演播者增加/)).toHaveCount(0);
     await captureThemes(page, stage.locator('.book-stage-sheet'), info, 'listening-recap');
@@ -425,13 +429,37 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
     await expect
       .poll(() => audio.evaluate((a: HTMLAudioElement) => Math.floor(a.currentTime)))
       .toBe(7);
-    await stage.getByRole('button', { name: '前情回顾' }).click();
+    await stage.getByRole('button', { name: '问 AI', exact: true }).click();
     await recap.click();
+    await expect(stage.getByText(/下天的风/)).not.toBeVisible();
+    await stage.getByText(/查看依据/).click();
     await expect(stage.getByText(/下天的风/)).toBeVisible();
     await audio.evaluate((a: HTMLAudioElement) => {
       a.currentTime = 1;
     });
     await expect(stage.getByText(/下天的风/)).toHaveCount(0);
+    const panel = stage.locator('.book-recap');
+    await expect(panel.getByRole('combobox')).toHaveValue(/.+/);
+    await page.route('**/audiobook/recap', (route) => {
+      const request = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          summary: request.question === '谁来过？' ? '片段里没有明确姓名。' : '刚刚讲到了序言。',
+          passages: [{ chapter_index: 1, start_ms: 0, text: '核对片段' }],
+        },
+      });
+    });
+    await panel.getByRole('button', { name: '回顾刚才的情节' }).click();
+    await expect(panel.getByText('刚刚讲到了序言。')).toBeVisible();
+    await expect(panel.getByText('核对片段')).not.toBeVisible();
+    await panel.getByText(/查看依据/).click();
+    await expect(panel.getByText('核对片段')).toBeVisible();
+    await panel.getByRole('textbox').fill('谁来过？');
+    await panel.getByRole('button', { name: '问 AI' }).click();
+    await expect(panel.getByText('片段里没有明确姓名。')).toBeVisible();
+    await expect(panel.getByText('核对片段')).not.toBeVisible();
+    await captureThemes(page, stage.locator('.book-stage-sheet'), info, 'listening-question');
+    await page.unroute('**/audiobook/recap');
     await stage.getByRole('button', { name: '原文', exact: true }).click();
     await stage.getByRole('button', { name: /夏天的风/ }).click();
     await expect
@@ -463,6 +491,7 @@ test('有声书章节转写共用当前会话，配对原文仅对命中段落�
     await expect(audio).toHaveJSProperty('paused', true);
     await page.request.delete(root + 'workers/' + worker.worker.id, { headers: bookClientHeaders });
   } finally {
+    await removeModel();
     await rm(source, { recursive: true, force: true });
   }
 });
@@ -1586,6 +1615,9 @@ test('校对有声书章节标题后立即写入侧车', async ({ page }, info) 
 });
 
 test('批注高亮渲染与删除、切页续听有声书以及受限书库成员授权', async ({ page }, info) => {
+  await page.route('**/api/v1/agent/connections?*', (route) =>
+    route.fulfill({ json: { items: [], total: 0 } }),
+  );
   await login(page);
   const headers = { 'X-Wildstring-Client': 'web' };
   const title = `批注与续听 ${info.project.name} ${Date.now()}`;
@@ -1698,11 +1730,7 @@ test('批注高亮渲染与删除、切页续听有声书以及受限书库成�
     await expect(stage.getByRole('status')).toContainText('书库');
     await page.setViewportSize({ width: 935, height: 720 });
     await captureThemes(page, stage, info, 'book-stage-narrow');
-    await stage.getByRole('button', { name: '前情回顾' }).click();
-    const recap = stage.getByRole('button', { name: '回顾到这里' });
-    await recap.click();
-    await expect(stage.getByRole('status')).toContainText('完整句子');
-    await captureThemes(page, stage.locator('.book-stage-sheet'), info, 'recap-empty');
+    await expect(stage.getByRole('button', { name: '问 AI', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(stage).toBeHidden();
     await page.setViewportSize({ width: 1360, height: 900 });

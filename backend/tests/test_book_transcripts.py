@@ -1,4 +1,5 @@
 import asyncio
+import json
 import shutil
 from pathlib import Path
 
@@ -109,25 +110,79 @@ def test_book_transcription_grants_chapter_audio_and_following(
         def model(actor, config, messages, **options):
             assert options == {"allow_native_search": False}
             requests.append(str(messages))
-            return {"content": "第一章 [1]"}
+            return {"content": "船开了 [2][2][99]。" if "船呢" in str(messages) else "第一章 [1]"}
 
         monkeypatch.setattr(service, "connection_for", lambda *_: {})
         monkeypatch.setattr(service, "model_request", model)
 
-        def recap(index, ms, connection="fixture"):
+        def recap(index, ms, connection="fixture", question=""):
             return client.post(
                 base + "/recap",
                 headers=HEADERS,
-                json={"chapter_index": index, "position_ms": ms, "connection_id": connection},
+                json={
+                    "chapter_index": index,
+                    "position_ms": ms,
+                    "connection_id": connection,
+                    "question": question,
+                },
             )
 
         assert recap(0, 1999).json()["passages"] == [] and not requests
-        lines = recap(0, 3000, "local").json()["passages"]
-        assert [line["start_ms"] for line in lines] == [250, 2000] and not requests
-        assert recap(0, 3999).json()["summary"] == "第一章 [1]"
+        assert (
+            client.post(
+                base + "/recap", headers=HEADERS, json={"chapter_index": 0, "position_ms": 3000}
+            ).status_code
+            == 422
+        )
+        assert not requests
+        lines = [
+            {"chapter_index": 0, "start_ms": int(row["start"] * 1000), "text": row["text"]}
+            for row in payload["segments"][:2]
+        ]
+        assert recap(0, 3999).json() == {"summary": "第一章", "passages": lines[:1]}
+        assert recap(0, 3999, question="船呢").json() == {
+            "summary": "船开了。",
+            "passages": lines[1:],
+        }
+        assert "秘密" not in requests[-1]
         assert "轮船" in requests[0] and "秘密" not in requests[0]
         assert recap(1, 0).json()["passages"][-1]["chapter_index"] == 0
         assert recap(0, 999999).status_code == 422
+        with service.database.connect() as db:
+            actor = service.current_actor(db.execute("SELECT id FROM users").fetchone()[0])
+
+        def chat(actor, config, messages, **options):
+            if messages[-1]["role"] == "tool":
+                assert json.loads(messages[-1]["content"])["transcript_coverage"] == {
+                    "visible_chapters": 2,
+                    "ready_chapters": 1,
+                    "text_included": False,
+                }
+                assert (
+                    "轮船" not in messages[-1]["content"] and "秘密" not in messages[-1]["content"]
+                )
+                return {"content": "已有一章逐字稿。"}
+            return {
+                "tool_calls": [
+                    {
+                        "id": "detail",
+                        "type": "function",
+                        "function": {
+                            "name": "get_book_detail",
+                            "arguments": json.dumps({"book_id": book}),
+                        },
+                    }
+                ]
+            }
+
+        monkeypatch.setattr(service, "model_request", chat)
+        response = service.model_loop(
+            actor,
+            {"timeout": 30},
+            [{"role": "user", "content": "这本有声书有逐字稿吗？"}],
+            max_calls=2,
+        )
+        assert response["content"] == "已有一章逐字稿。"
         book = check_review(client, book, library)
         base = f"/api/v1/books/{book}/audiobook"
         forced = {"chapters": [0], "force": True, "content_mode": "pingshu"}
@@ -157,7 +212,7 @@ def check_review(client, book, library):
         other.post(
             f"/api/v1/books/{book}/audiobook/recap",
             headers=HEADERS,
-            json={"chapter_index": 0, "position_ms": 3000},
+            json={"chapter_index": 0, "position_ms": 3000, "connection_id": "fixture"},
         ).status_code
         == 404
     )
@@ -348,3 +403,29 @@ def test_collection_match_drops_ambiguous_and_reversed_phrases():
     segments = [{"text": t} for t in [a, b, c]]
     chapters = [(0, [{"text": t, "block_index": i} for i, t in enumerate([a, c, b, a])])]
     assert locate(segments, chapters)["range"] is None
+
+
+def test_listening_window_stops_at_cutoff_and_uses_only_needed_chapter_tail(monkeypatch):
+    from wildstring.books import transcripts
+
+    class Chapters:
+        def execute(self, *args):
+            return self
+
+        def fetchall(self):
+            return [{"chapter_index": i, "duration_ms": 600_000} for i in (1, 0)]
+
+    def lines(db, book_id, chapter):
+        return [{"start": t, "end": t + 5, "text": str(t)} for t in range(0, 600, 10)]
+
+    monkeypatch.setattr(transcripts, "completed_segments", lines)
+    body = transcripts.RecapRequest(chapter_index=1, position_ms=122_000, connection_id="fixture")
+    passages = transcripts.listening_evidence(Chapters(), "book", body)
+    assert [p["text"] for p in passages] == [
+        str(i) for i in (*range(430, 600, 10), *range(0, 120, 10))
+    ]
+    body.position_ms = 420_000
+    current = transcripts.listening_evidence(Chapters(), "book", body)
+    assert all(p["chapter_index"] == 1 for p in current)
+    assert current[0]["start_ms"] == 120_000
+    assert transcripts.listening_answer("臆测 [94]", current)["summary"] is None

@@ -138,19 +138,19 @@ internal fun PodcastPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        if (!wide) PodcastModeTab(
+                        if (!wide) PlayerModeTab(
                             selected = !article,
                             label = stringResource(R.string.pod_player_tab_cover),
                             tag = "podcast-cover-tab",
                             onClick = tactile { page = PodcastPage.Cover },
                         )
-                        PodcastModeTab(
+                        PlayerModeTab(
                             selected = !transcript && (article || wide),
                             label = stringResource(R.string.pod_player_tab_article),
                             tag = "podcast-article-tab",
                             onClick = tactile { page = PodcastPage.Notes },
                         )
-                        PodcastModeTab(
+                        PlayerModeTab(
                             selected = transcript,
                             label = stringResource(R.string.pod_player_tab_transcript),
                             tag = "podcast-transcript-tab",
@@ -387,10 +387,10 @@ internal fun PodcastPlayerScreen(
                     )
                 }
             }
-            val tabSwipeModifier = Modifier.podcastTabSwipe(
+            val tabSwipeModifier = Modifier.playerTabSwipe(
                 enabled = !wide,
-                page = page,
-                onSwitch = { page = it; feedback(TactileKind.Tap) },
+                page = page.ordinal, lastPage = PodcastPage.entries.lastIndex,
+                onSwitch = { page = PodcastPage.entries[it]; feedback(TactileKind.Tap) },
             )
             if (wide) Row(
                 Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp),
@@ -510,10 +510,11 @@ private fun PodcastShowName(
 }
 
 /** Leave edge gestures to Android and move one tab per horizontal swipe. */
-private fun Modifier.podcastTabSwipe(
+internal fun Modifier.playerTabSwipe(
     enabled: Boolean,
-    page: PodcastPage,
-    onSwitch: (PodcastPage) -> Unit,
+    page: Int,
+    lastPage: Int,
+    onSwitch: (Int) -> Unit,
 ): Modifier = if (!enabled) this else pointerInput(page) {
     val edgeGuardPx = 28.dp.toPx()
     val thresholdPx = 56.dp.toPx()
@@ -527,15 +528,15 @@ private fun Modifier.podcastTabSwipe(
         onHorizontalDrag = { change, amount ->
             if (!active) return@detectHorizontalDragGestures
             val next = distance + amount
-            if ((next <= 0f && page != PodcastPage.Transcript) || (next >= 0f && page != PodcastPage.Cover)) {
+            if ((next <= 0f && page < lastPage) || (next >= 0f && page > 0)) {
                 distance += amount
                 change.consume()
             }
         },
         onDragEnd = {
             if (active) {
-                if (distance <= -thresholdPx) onSwitch(PodcastPage.entries[page.ordinal + 1])
-                else if (distance >= thresholdPx) onSwitch(PodcastPage.entries[page.ordinal - 1])
+                if (distance <= -thresholdPx) onSwitch(page + 1)
+                else if (distance >= thresholdPx) onSwitch(page - 1)
             }
             active = false
             distance = 0f
@@ -548,7 +549,7 @@ private fun Modifier.podcastTabSwipe(
 }
 
 @Composable
-private fun PodcastModeTab(
+internal fun PlayerModeTab(
     selected: Boolean,
     label: String,
     tag: String,

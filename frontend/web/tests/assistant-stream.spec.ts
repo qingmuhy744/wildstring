@@ -1,9 +1,9 @@
+import { mockAssistantModel } from './helpers';
 import { expect } from '@playwright/test';
 import type { AgentRun, AgentStep, Conversation } from '../src/agent-api';
 import { audio, captureThemes, login, section, test } from './helpers';
 
 test('助手切换会话失败后刷新恢复对应连接，后续刷新保留手动选择', async ({ page }, info) => {
-  await login(page);
   const now = new Date().toISOString();
   const sessions = ['a', 'b'].map((id) => ({
     id,
@@ -43,6 +43,7 @@ test('助手切换会话失败后刷新恢复对应连接，后续刷新保留�
     sent = r.request().postDataJSON().connection_id;
     return r.fulfill({ json: sessions[1] });
   });
+  await login(page);
   await section(page, '助手');
   const panel = page.locator('.assistant-page');
   const choice = panel.getByRole('combobox', { name: '助手模型' });
@@ -51,7 +52,7 @@ test('助手切换会话失败后刷新恢复对应连接，后续刷新保留�
   await panel.getByRole('button', { name: '会话 b', exact: true }).click();
   await expect(panel.getByRole('alert')).toBeVisible();
   await expect(choice).toBeDisabled();
-  await expect(choice).toHaveValue('local');
+  await expect(choice).toHaveValue('a');
   await captureThemes(page, panel, info, 'assistant-error');
   await panel.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(panel.getByText('回复 b')).toBeVisible();
@@ -76,6 +77,7 @@ declare global {
 test('fragmented assistant events isolate thinking and persist a collapsible timeline', async ({
   page,
 }, info) => {
+  await mockAssistantModel(page);
   await login(page);
   await page.addInitScript(() => {
     const fetchNetwork = window.fetch.bind(window);
@@ -277,6 +279,7 @@ test('fragmented assistant events isolate thinking and persist a collapsible tim
 });
 
 test('opening a running chat tries SSE before polling when the stream fails', async ({ page }) => {
+  await mockAssistantModel(page);
   await login(page);
   const now = new Date().toISOString();
   const chat: Conversation = {

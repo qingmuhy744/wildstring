@@ -493,7 +493,7 @@ class PlaybackService : MediaSessionService() {
             uid == Process.myUid() && connectionHints.getBoolean(LOCAL_MUSIC_CONTROLLER)
         val sessionPlayer = CastSessionPlayer(player, castSession, isSystemRequest = {
             session?.controllerForCurrentRequest?.isHandsetController() == false
-        }, trackById = repository.knownTracks::get)
+        }, bookArtwork = repository::bookArtwork, trackById = repository.knownTracks::get)
         fun MediaSession.ControllerInfo.systemCommands(): Player.Commands {
             sessionPlayer.remoteCommands()?.let { return it }
             val base = if (isTrusted) MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS

@@ -780,7 +780,6 @@
     <string name="agent_ws_in_app_notifications_hint">No system notification permissions required. Results sync automatically upon login, returning to foreground, or reconnecting.</string>
     <string name="agent_ws_inherit_proxy_hint">Follows server network and proxy settings.</string>
     <string name="agent_ws_intake_source_hint">Import source: %1$s. Copied to managed library after application, keeping import source intact.</string>
-    <string name="agent_ws_local_search_fallback">Local keyword search · Model not invoked</string>
     <string name="agent_ws_lyrics_song_source">Track: %1$s · %2$s</string>
     <string name="agent_ws_mark_all_read">Mark all as read</string>
     <string name="agent_ws_marking_read">Marking as read…</string>

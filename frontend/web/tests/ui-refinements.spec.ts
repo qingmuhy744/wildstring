@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import {
   expectContrast,
   login,
+  mockAssistantModel,
   section,
   personalCategory,
   leaveSettings,
@@ -10,6 +11,7 @@ import {
 } from './helpers';
 
 test('主题表单可读，默认连接参数与折叠导航一致', async ({ page }, info) => {
+  await mockAssistantModel(page);
   await login(page);
   if (info.project.name === 'desktop') {
     const sidebar = page.locator('.sidebar');
