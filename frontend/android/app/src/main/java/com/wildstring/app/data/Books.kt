@@ -183,6 +183,12 @@ data class BookNoteSearchResponse(
     @SerializedName("has_more") val hasMore: Boolean,
     @SerializedName("semantic_available") val semanticAvailable: Boolean = false,
 )
+data class TranscriptParagraphAnchor(
+    @SerializedName("block_index") val blockIndex: Int,
+    @SerializedName("segment_index") val segmentIndex: Int,
+    @SerializedName("start_ms") val startMs: Long,
+    @SerializedName("end_ms") val endMs: Long,
+)
 data class TranscriptReferenceMatch(
     @SerializedName("reference_book_id") val referenceBookId: String? = null,
     @SerializedName("reference_book_title") val referenceBookTitle: String? = null,
@@ -192,6 +198,8 @@ data class TranscriptReferenceMatch(
     @SerializedName("hits") val hits: Int = 0,
     @SerializedName("range") val range: List<Int>? = null,
     @SerializedName("chapters") val chapters: List<BookChapter> = emptyList(),
+    @SerializedName("aligned_spine") val alignedSpine: Int? = null,
+    @SerializedName("paragraph_anchors") val paragraphAnchors: List<TranscriptParagraphAnchor> = emptyList(),
 )
 
 data class BookManifest(

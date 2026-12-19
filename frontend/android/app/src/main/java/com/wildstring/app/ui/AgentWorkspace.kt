@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -303,6 +304,8 @@ internal fun draftKindLabel(kind: String): String? = when (kind) {
     "book_curation" -> AppLanguage.string(R.string.agent_ws_draft_kind_book_curation)
     "book_curation_batch" -> AppLanguage.string(R.string.agent_ws_draft_kind_book_curation_batch)
     "book_rule" -> AppLanguage.string(R.string.agent_ws_draft_kind_book_rule)
+    "book_transcript_review" -> AppLanguage.string(R.string.agent_pol_kind_book_transcript)
+    "podcast_transcript_review" -> AppLanguage.string(R.string.agent_pol_kind_podcast_transcript)
     "playlist" -> AppLanguage.string(R.string.agent_ws_draft_kind_playlist)
     "metadata" -> AppLanguage.string(R.string.agent_ws_draft_kind_metadata)
     "album_metadata" -> AppLanguage.string(R.string.album_description)
@@ -415,6 +418,15 @@ internal fun summarizeProcessedDraft(draft: JsonObject): List<String> {
             before?.text("title")?.takeIf { it.isNotBlank() }?.let {
                 lines += AppLanguage.string(R.string.agent_ws_track_label, it)
             }
+        }
+        "book_transcript_review", "podcast_transcript_review" -> {
+            val container = before?.text("book_title").orEmpty().ifBlank { before?.text("podcast_title").orEmpty() }
+            val unit = before?.text("chapter_title").orEmpty().ifBlank { before?.text("episode_title").orEmpty() }
+            listOf(container, unit).filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let {
+                lines += it.joinToString(" · ")
+            }
+            val patchCount = payload?.arraySize("patches") ?: 0
+            if (patchCount > 0) lines += AppLanguage.string(R.string.book_review_summary_patches, patchCount)
         }
         "intake" -> {
             before?.text("source_path")?.takeIf { it.isNotBlank() }?.let {
@@ -574,7 +586,7 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
             confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.close)) } })
         return
     }
-    if (processed && kind !in setOf("playlist", "album_metadata")) {
+    if (processed && kind !in setOf("playlist", "album_metadata", "book_transcript_review", "podcast_transcript_review")) {
         val detailScroll = rememberScrollState()
         if (confirmRevert) {
             DraftRevertConfirmDialog(
@@ -694,6 +706,7 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
                         before.objects("candidate_lines").forEach { Text(listOf(it.text("text"), it.text("translation")).filter { v -> v.isNotBlank() }.joinToString(" / "), style = MaterialTheme.typography.bodySmall) }
                     }
                     if (draft.text("kind") in listOf("cover", "metadata_batch")) CurationDraftPreview(vm, draft) { coverReady = it }
+                    if (kind in setOf("book_transcript_review", "podcast_transcript_review")) TranscriptReviewDraftBody(draft)
                     if (kind == "album_metadata") {
                         Text(stringResource(R.string.agent_album_target, albumDraftTarget(before, payload)),
                             modifier = Modifier.testTag("album-draft-target"), fontWeight = FontWeight.Medium)
@@ -702,7 +715,7 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
                         Text(stringResource(R.string.album_after), style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.tertiary)
                         Text(payload.text("description").ifBlank { stringResource(R.string.album_none) })
-                    } else changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "lyrics_batch", "cover", "metadata_batch") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "operation", "file_version", "candidate_id") }.forEach { (field, value) ->
+                    } else changes.entrySet().filter { draft.text("kind") !in listOf("lyrics", "lyrics_batch", "cover", "metadata_batch", "book_transcript_review", "podcast_transcript_review") && it.key !in listOf("track_id", "metadata_version", "playlist_id", "playlist_version", "operation", "file_version", "candidate_id") }.forEach { (field, value) ->
                         Text(fieldName(field), fontWeight = FontWeight.Medium)
                         if (field in listOf("track_ids", "add_track_ids", "remove_track_ids")) {
                             value.asJsonArray.forEachIndexed { index, id -> Text("${index + 1}. ${tracks[id.asString] ?: id.asString}", style = MaterialTheme.typography.bodySmall) }
@@ -743,6 +756,82 @@ private fun WebLinkActions(uri: String?, openLabel: Int) {
                 } } }, enabled = !action.busy && ((draft.text("kind") != "cover" && payload.text("cover_draft_id").isBlank()) || coverReady), modifier = Modifier.testTag("draft-confirm")) { Text(stringResource(R.string.agent_ws_accept_and_apply)) }
                 else if (revertible) TextButton({ action.message = null; confirmRevert = true }, enabled = !action.busy, destructive = true, modifier = Modifier.testTag("draft-revert")) { Text(stringResource(R.string.agent_ws_revert)) }
             }, dismissButton = { Row { if (draft.text("status") in listOf("pending", "approved")) TextButton({ confirm = "reject" }, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_reject)) }; TextButton(dismiss, enabled = !action.busy) { Text(stringResource(R.string.agent_ws_close)) } } })
+        }
+    }
+}
+
+@Composable
+internal fun TranscriptReviewDraftBody(draft: JsonObject, modifier: Modifier = Modifier) {
+    val payload = draft.objectOrNull("payload") ?: JsonObject()
+    val before = draft.objectOrNull("before") ?: JsonObject()
+    val container = before.text("book_title").ifBlank { before.text("podcast_title") }
+    val unit = before.text("chapter_title").ifBlank { before.text("episode_title") }
+    val patches = payload.objects("patches")
+    val beforePatches = before.objects("patches")
+    val aliases = payload.objects("speaker_aliases")
+    val beforeAliases = before.objects("speaker_aliases")
+    val refBookId = payload.text("reference_book_id")
+    Column(modifier.fillMaxWidth().testTag("transcript-review-body"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val header = listOf(container, unit).filter { it.isNotBlank() }.joinToString(" · ")
+        if (header.isNotBlank()) Text(header, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+            stringResource(R.string.book_review_summary_patches, patches.size),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (refBookId.isNotBlank()) {
+            Text(
+                stringResource(R.string.book_review_reference_tag, refBookId),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (aliases.isNotEmpty()) {
+            Text(stringResource(R.string.book_review_speaker_aliases), style = MaterialTheme.typography.labelLarge)
+            aliases.forEachIndexed { idx, alias ->
+                val prev = beforeAliases.getOrNull(idx)?.text("speaker").orEmpty()
+                Text(
+                    stringResource(R.string.agent_ws_field_value_change, prev, alias.text("speaker")),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        patches.forEachIndexed { idx, patch ->
+            val old = beforePatches.getOrNull(idx)
+            val startMs = ((old?.get("start")?.asDouble ?: 0.0) * 1000.0).toLong()
+            val endMs = ((old?.get("end")?.asDouble ?: 0.0) * 1000.0).toLong()
+            val speaker = old?.text("speaker").orEmpty()
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().testTag("transcript-patch-$idx"),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${formatTime(startMs)} – ${formatTime(endMs)}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (speaker.isNotBlank()) {
+                            Text(speaker, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    val oldText = old?.text("text").orEmpty()
+                    if (oldText.isNotBlank()) {
+                        Text(stringResource(R.string.book_review_original_asr), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(oldText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val suggested = patch.text("text")
+                    if (suggested.isNotBlank()) {
+                        Text(stringResource(R.string.book_review_suggested), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                        Text(suggested, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
         }
     }
 }

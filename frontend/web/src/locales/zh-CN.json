@@ -4671,7 +4671,8 @@
     "available": "已更新原文匹配",
     "waiting": "原文尚未配对，可继续使用逐字稿。",
     "kept": "重新转写失败，已保留原稿。可再次转写。",
-    "originalChapter": "选择原文章节"
+    "originalChapter": "选择原文章节",
+    "chapterSpan": "对应第 {{start}}–{{end}} 章"
   },
   "podcastStage": {
     "notes": "简介",

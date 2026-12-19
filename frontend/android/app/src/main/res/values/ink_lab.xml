@@ -78,4 +78,25 @@
     <string name="book_ref_pick">Reference book</string>
     <string name="book_ref_insufficient">Auto-match insufficient. Choose a chapter.</string>
     <string name="book_ref_pick_chapter">Choose chapter</string>
+    <string name="book_ref_unsupported">PDF reference books do not support automatic alignment yet</string>
+    <string name="book_ref_no_reference">No reference ebook paired yet. Choose a reference book.</string>
+    <string name="book_ref_coverage">Aligned %1$d / %2$d paragraphs</string>
+    <string name="book_ref_span">Spans chapters %1$d–%2$d</string>
+    <string name="book_ref_next_chapter">Next original chapter</string>
+    <string name="book_review_mode">Correct</string>
+    <string name="book_review_exit">Done</string>
+    <string name="book_review_dialog_title">Correct chapter %1$d transcript</string>
+    <string name="book_review_original_asr">Original</string>
+    <string name="book_review_suggested">Suggested</string>
+    <string name="book_review_ref_excerpt">Reference text</string>
+    <string name="book_review_submit">Submit correction</string>
+    <string name="book_review_applied">Correction applied and transcript refreshed</string>
+    <string name="book_review_pending">Correction draft submitted for review in Assistant</string>
+    <string name="book_review_pending_count">%1$d pending review draft(s)</string>
+    <string name="book_review_summary_patches">%1$d segment edit(s)</string>
+    <string name="book_review_speaker_aliases">Speaker alias changes</string>
+    <string name="book_review_reference_tag">Reference book: %1$s</string>
+    <string name="book_review_evidence_manual">Manual transcript correction</string>
+    <string name="book_review_draft_title">Review %1$s ch. %2$d</string>
+    <string name="book_review_patch_hint">Enter revised text (must be non-empty and changed)</string>
 </resources>

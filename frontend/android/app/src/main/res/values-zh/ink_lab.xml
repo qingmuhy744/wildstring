@@ -78,4 +78,25 @@
     <string name="book_ref_pick">选择参考书</string>
     <string name="book_ref_insufficient">自动匹配不足，可手选参考章节</string>
     <string name="book_ref_pick_chapter">选择章节</string>
+    <string name="book_ref_unsupported">PDF 参考书暂不支持自动原文对齐</string>
+    <string name="book_ref_no_reference">尚未关联参考电子书，可选择参考书</string>
+    <string name="book_ref_coverage">已定位 %1$d / %2$d 段</string>
+    <string name="book_ref_span">对应第 %1$d–%2$d 章</string>
+    <string name="book_ref_next_chapter">下一章原文</string>
+    <string name="book_review_mode">校订</string>
+    <string name="book_review_exit">退出校订</string>
+    <string name="book_review_dialog_title">校订第 %1$d 章逐字稿</string>
+    <string name="book_review_original_asr">原稿</string>
+    <string name="book_review_suggested">校订建议</string>
+    <string name="book_review_ref_excerpt">参考原文</string>
+    <string name="book_review_submit">提交校订</string>
+    <string name="book_review_applied">已应用校订并更新逐字稿</string>
+    <string name="book_review_pending">校订草案已提交，可在助手工作台审阅</string>
+    <string name="book_review_pending_count">有 %1$d 份待审校订草案</string>
+    <string name="book_review_summary_patches">共 %1$d 处逐段校订</string>
+    <string name="book_review_speaker_aliases">说话人命名变更</string>
+    <string name="book_review_reference_tag">参考书：%1$s</string>
+    <string name="book_review_evidence_manual">听书人工校订</string>
+    <string name="book_review_draft_title">校订 %1$s 第 %2$d 章</string>
+    <string name="book_review_patch_hint">请输入修订后的文字（留空或与原稿相同无法提交）</string>
 </resources>
