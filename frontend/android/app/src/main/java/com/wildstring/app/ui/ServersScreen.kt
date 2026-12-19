@@ -69,7 +69,7 @@ import kotlinx.coroutines.withContext
                 }
             }
         }
-        Surface(Modifier.fillMaxSize().testTag("server-manager")) {
+        Surface(secondaryWindow().testTag("server-manager")) {
             Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.servers)) }, navigationIcon = { IconButton(dismiss, Modifier.testTag("servers-back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
                 actions = { IconButton({ adding = true }, Modifier.testTag("server-add")) { Icon(Icons.Default.Add, stringResource(R.string.server_add)) } }) }) { padding ->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
@@ -162,7 +162,7 @@ import kotlinx.coroutines.withContext
                 }
             }
         }
-        Surface(Modifier.fillMaxSize()) {
+        Surface(secondaryWindow()) {
             Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.srv_scr_server_routes_title)) }, navigationIcon = { IconButton(dismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.srv_scr_back)) } }) }) { padding ->
                 Column(Modifier.padding(padding).imePadding().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.srv_scr_routes_hint), style = MaterialTheme.typography.bodySmall)

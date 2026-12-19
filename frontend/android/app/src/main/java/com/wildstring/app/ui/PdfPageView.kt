@@ -1,6 +1,11 @@
 package com.wildstring.app.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.os.Build
+import android.view.MotionPredictor
+import android.view.ViewConfiguration
+import com.wildstring.app.R
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -30,8 +35,10 @@ internal class PdfPageView(
     private val pens: PdfPens,
     private val onRegion: (PdfRegion?) -> Unit,
     private val navigate: (Int) -> Unit,
+    private val previousScreen: () -> Unit,
     private val onFit: (Float) -> Unit,
     private val ink: PdfInkState,
+    private var enterAtBottom: Boolean,
 ) : View(context) {
     private var selection: InkSelection? = null
     private val polygon = mutableListOf<Offset>()
@@ -61,7 +68,8 @@ internal class PdfPageView(
     private var holdX = 0f
     private var holdY = 0f
     private val hold = Runnable {
-        straighten()
+        if (brush?.tool == "marker") straighten()
+        else if (brush?.shapes == true) straight = tidyStroke(live, aspect)
         invalidate()
     }
     private val refine = Runnable {
@@ -95,6 +103,90 @@ internal class PdfPageView(
     private var lastX = 0f
     private var lastY = 0f
     private var stylusId = MotionEvent.INVALID_POINTER_ID
+    private val predictor = if (Build.VERSION.SDK_INT >= 34) MotionPredictor(context) else null
+    private var predicting = false
+    private var predicted: Offset? = null
+    private var hovering: Offset? = null
+    private var hoverErase = false
+    private var pressureRange = 1f
+    var animate = true
+    var motion: ValueAnimator? = null
+        private set
+    private var lastPen = -1000L
+    private val tapSlop = ViewConfiguration.get(context).scaledDoubleTapSlop
+    private var tapX = 0f
+    private var tapY = 0f
+    private var tapTime = 0L
+    private var pending = false
+    private val confirmTap = Runnable {
+        pending = false
+        val turn = pens.gestures.tap(tapX / width)
+        when {
+            selection != null -> ink.selection = null
+            pens.settings && (turn == null || turn == 0) -> pens.settings = false
+            turn == 0 -> performClick()
+            turn != null -> {
+                val top = pens.gestures.screenTop(turn, paper.top, paper.height(), height.toFloat())
+                if (top != null) animatePage(zoom, paper.left, top)
+                else if (paper.width() <= width + 1f) {
+                    if (turn < 0 && pens.gestures.screens) previousScreen() else navigate(turn)
+                }
+            }
+        }
+    }
+
+    private fun cancelTap() {
+        pending = false
+        removeCallbacks(confirmTap)
+    }
+
+    private fun animatePage(target: Float, left: Float, top: Float) {
+        motion?.cancel()
+        val initialZoom = zoom
+        val x = paper.left
+        val y = paper.top
+        if (!animate || !ValueAnimator.areAnimatorsEnabled()) {
+            zoom = target
+            place(left, top)
+            return
+        }
+        motion = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 200
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                val f = it.animatedFraction
+                zoom = initialZoom + (target - initialZoom) * f
+                place(x + (left - x) * f, y + (top - y) * f)
+            }
+            start()
+        }
+    }
+
+    private fun tap(event: MotionEvent) {
+        val doubleTap = pens.gestures.doubleTap
+        val timeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+        if (pending) {
+            cancelTap()
+            if (event.downTime - tapTime <= timeout && hypot(tapX - event.x, tapY - event.y) <= tapSlop) {
+                val target = if (widthZoom < 1.05f) 2f else widthZoom
+                val next = if (abs(zoom / target - 1f) < .05f) 1f else target
+                mode = if (next == widthZoom && next > 1f) 0f else next
+                onFit(mode)
+                val ratio = next / zoom
+                animatePage(next, event.x + (paper.left - event.x) * ratio,
+                    event.y + (paper.top - event.y) * ratio)
+                return
+            }
+            confirmTap.run()
+        }
+        tapX = event.x
+        tapY = event.y
+        tapTime = event.eventTime
+        if (doubleTap) {
+            pending = true
+            postDelayed(confirmTap, timeout)
+        } else confirmTap.run()
+    }
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             pinched = true
@@ -105,7 +197,7 @@ internal class PdfPageView(
                 detector.focusY + ((paper.top - detector.focusY) * factor))
             return true
         }
-    })
+    }).apply { isQuickScaleEnabled = false; isStylusScaleEnabled = false }
 
     fun show(
         value: List<PdfStroke>, canWrite: Boolean, reset: Int, scale: Float,
@@ -127,11 +219,16 @@ internal class PdfPageView(
             resetId = reset
             if (width > 0 && height > 0) resetPage()
         }
-        if (strokes !== value) {
-            strokes = value
-            paths = value.map(::strokePath)
-            invalidate()
+        if (fragments == null) display(value)
+    }
+
+    private fun display(value: List<PdfStroke>) {
+        if (strokes === value) return
+        paths = value.mapIndexed { i, stroke ->
+            if (strokes.getOrNull(i) === stroke) paths[i] else strokePath(stroke)
         }
+        strokes = value
+        invalidate()
     }
 
     private fun place(x: Float, y: Float) {
@@ -147,12 +244,14 @@ internal class PdfPageView(
     }
 
     private fun resetPage() {
+        motion?.cancel()
         zoom = when (mode) {
             0f -> widthZoom
             -1f -> (1f / fit).coerceAtLeast(1f)
             else -> mode
         }
-        place(0f, 0f)
+        place(0f, if (enterAtBottom) height - bitmap.height * fit * zoom else 0f)
+        enterAtBottom = false
     }
 
     private fun finishPinch() {
@@ -180,6 +279,8 @@ internal class PdfPageView(
     override fun onDetachedFromWindow() {
         removeCallbacks(refine)
         removeCallbacks(hold)
+        cancelTap()
+        motion?.cancel()
         super.onDetachedFromWindow()
     }
 
@@ -204,10 +305,30 @@ internal class PdfPageView(
                 }
             }
             brush?.let { active ->
-                if (live.isNotEmpty()) drawStroke(canvas, path, active.tool, active.color, active.width,
-                    straight ?: live, active.variable, active.opacity / 100f)
+                if (live.isNotEmpty()) {
+                    val shape = straight
+                    val geometry = if (shape != null) strokePath(PdfStroke(active.tool, shape))
+                    else predicted?.let { tip ->
+                        Path(path).apply {
+                            if (active.variable) outlineSample(aspect, listOf(live.last(), listOf(tip.x, tip.y)),
+                                listOf(weights.last(), weights.last()), 1)
+                            else lineTo(tip.x, tip.y * aspect)
+                        }
+                    } ?: path
+                    drawStroke(canvas, geometry, active.tool, active.color, active.width,
+                        shape ?: live, shape == null && active.variable, active.opacity / 100f)
+                }
             }
             canvas.restore()
+            hovering?.let {
+                val erasing = hoverErase || pens.erasing
+                val radius = if (erasing) 12 * resources.displayMetrics.density
+                    else max(2f, pens.current.width * paper.width() / 1600)
+                paint.style = if (erasing) Paint.Style.STROKE else Paint.Style.FILL
+                paint.strokeWidth = resources.displayMetrics.density
+                paint.color = if (erasing) 0xff665f59.toInt() else pens.current.color or 0xaa000000.toInt()
+                canvas.drawCircle(it.x - paper.left, it.y - paper.top, radius, paint)
+            }
             if (polygon.isNotEmpty()) {
                 val outline = Path()
                 polygon.forEachIndexed { i, point ->
@@ -244,8 +365,6 @@ internal class PdfPageView(
         paint.strokeWidth = (weight ?: if (marker) 16f else 2.5f) / 800
         paint.style = if (variable) Paint.Style.FILL else Paint.Style.STROKE
         if (!variable && points.size == 1) canvas.drawPoint(points[0][0], points[0][1] * aspect, paint)
-        else if (points === straight) canvas.drawLine(points[0][0], points[0][1] * aspect,
-            points[1][0], points[1][1] * aspect, paint)
         else canvas.drawPath(line, paint)
     }
 
@@ -261,19 +380,28 @@ internal class PdfPageView(
         straight = listOf(listOf(x, line), listOf(end, line))
     }
 
-    private fun append(x: Float, y: Float, pressure: Float, final: Boolean = false) {
+    private fun append(x: Float, y: Float, pressure: Float, time: Long, tilt: Float, final: Boolean = false) {
         val active = checkNotNull(brush)
         val last = live.lastOrNull()
         val first = live.size
         trace.add(active, (x - paper.left) / paper.width(), (y - paper.top) / paper.height(),
-            pressure, final, paper.width())
+            pressure / pressureRange, final, paper.width(), time, tilt)
         if (first == live.size) return
         val py = live.last()[1]
         if (active.variable) {
             for (i in first..live.lastIndex) path.outlineSample(aspect, live, weights, i)
         } else if (last == null) path.moveTo(live.last()[0], py * aspect)
         else path.lineTo(live.last()[0], py * aspect)
-        if (brush?.tool != "marker" || pens.mode == MarkerMode.Free) return
+        if (active.tool != "marker") {
+            if (!active.shapes || hypot(x - holdX, y - holdY) < slop) return
+            holdX = x
+            holdY = y
+            removeCallbacks(hold)
+            if (straight != null) straight = tidyStroke(live, aspect)
+            if (straight == null) postDelayed(hold, 350)
+            return
+        }
+        if (pens.mode == MarkerMode.Free) return
         val locked = straight
         if (locked != null && abs(py - live.first()[1]) * paper.height() <= 10 * resources.displayMetrics.density) {
             straight = listOf(locked.first(), listOf(live.last()[0], locked.first()[1]))
@@ -299,7 +427,7 @@ internal class PdfPageView(
             val next = before.flatMap { it.cut(pageX, pageY, radius, paper.width(), paper.height()) }
             if (before != next) {
                 fragments = next
-                paths = next.map(::strokePath)
+                display(next)
             }
             return
         }
@@ -361,14 +489,31 @@ internal class PdfPageView(
         return true
     }
 
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        val tool = event.getToolType(0)
+        if (!writable || (tool != MotionEvent.TOOL_TYPE_STYLUS && tool != MotionEvent.TOOL_TYPE_ERASER))
+            return super.onHoverEvent(event)
+        pens.observe(R.string.pen_seen_hover)
+        hoverErase = tool == MotionEvent.TOOL_TYPE_ERASER ||
+            (pens.gestures.sideErase && event.isButtonPressed(MotionEvent.BUTTON_STYLUS_PRIMARY))
+        hovering = if (pens.gestures.hover && !pens.selecting && event.actionMasked != MotionEvent.ACTION_HOVER_EXIT)
+            Offset(event.x, event.y) else null
+        invalidate()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val action = event.actionMasked
         val index = event.actionIndex
         val down = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN
         val tool = event.getToolType(index)
         if (action == MotionEvent.ACTION_DOWN) {
-            finger = tool == MotionEvent.TOOL_TYPE_FINGER
-            if (!finger) pens.settings = false
+            motion?.cancel()
+            if (pending && hypot(tapX - event.x, tapY - event.y) <= tapSlop) removeCallbacks(confirmTap)
+            val palm = event.eventTime - lastPen in 0L..150L &&
+                event.touchMajor > 32f * resources.displayMetrics.density
+            finger = tool == MotionEvent.TOOL_TYPE_FINGER && !palm
+            if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) pens.settings = false
             moved = false
             downX = event.x
             downY = event.y
@@ -376,11 +521,25 @@ internal class PdfPageView(
             erased.clear()
             parent.requestDisallowInterceptTouchEvent(true)
         }
+        val cancelled = action == MotionEvent.ACTION_CANCEL || (Build.VERSION.SDK_INT >= 33 &&
+            event.flags and MotionEvent.FLAG_CANCELED != 0)
         if (action == MotionEvent.ACTION_POINTER_DOWN) finger = false
+        if (!finger || cancelled) cancelTap()
         if (down && writable && paper.contains(event.getX(index), event.getY(index)) &&
             (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER)) {
-            selecting = pens.selecting && tool != MotionEvent.TOOL_TYPE_ERASER
-            brush = if (selecting || pens.tool == "eraser" || tool == MotionEvent.TOOL_TYPE_ERASER) null else pens.current
+            hovering = null
+            requestUnbufferedDispatch(event)
+            val side = event.isButtonPressed(MotionEvent.BUTTON_STYLUS_PRIMARY)
+            if (side) pens.observe(R.string.pen_seen_side)
+            if (tool == MotionEvent.TOOL_TYPE_ERASER) pens.observe(R.string.pen_seen_eraser)
+            val erase = tool == MotionEvent.TOOL_TYPE_ERASER || (pens.gestures.sideErase && side)
+            selecting = pens.selecting && !erase
+            brush = if (selecting || pens.erasing || erase) null else pens.current
+            pressureRange = event.device?.getMotionRange(MotionEvent.AXIS_PRESSURE, event.source)?.max?.coerceAtLeast(1f) ?: 1f
+            predicting = Build.VERSION.SDK_INT >= 34 && pens.gestures.prediction && brush?.tool == "pen" &&
+                action == MotionEvent.ACTION_DOWN && predictor?.isPredictionAvailable(event.deviceId, event.source) == true
+            holdX = event.getX(index)
+            holdY = event.getY(index)
             straight = null
             stylusId = event.getPointerId(index)
             trace.clear()
@@ -392,11 +551,15 @@ internal class PdfPageView(
             val released = action == MotionEvent.ACTION_UP ||
                 (action == MotionEvent.ACTION_POINTER_UP && index == pointer)
             val active = brush
-            if (action == MotionEvent.ACTION_CANCEL || !writable) {
+            lastPen = event.eventTime
+            predicted = null
+            if (event.pointerCount > 1) predicting = false
+            if (Build.VERSION.SDK_INT >= 34 && predicting) predictor?.record(event)
+            if (action == MotionEvent.ACTION_CANCEL || (released && cancelled) || !writable) {
                 removeCallbacks(hold)
                 live.clear()
                 erased.clear()
-                if (fragments != null) paths = strokes.map(::strokePath)
+                display(ink.strokes)
                 fragments = null
                 stylusId = MotionEvent.INVALID_POINTER_ID
                 endSelection()
@@ -408,7 +571,6 @@ internal class PdfPageView(
                 if (released && fragments != null) {
                     val next = checkNotNull(fragments)
                     fragments = null
-                    paths = strokes.map(::strokePath)
                     ink.edit(next)
                 }
                 // A whole eraser gesture is one edit, even across many motion events.
@@ -418,18 +580,37 @@ internal class PdfPageView(
                 }
             } else {
                 for (i in 0 until event.historySize) {
-                    append(event.getHistoricalX(pointer, i), event.getHistoricalY(pointer, i), event.getHistoricalPressure(pointer, i))
+                    append(event.getHistoricalX(pointer, i), event.getHistoricalY(pointer, i),
+                        event.getHistoricalPressure(pointer, i), event.getHistoricalEventTime(i),
+                        event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pointer, i))
                 }
-                append(event.getX(pointer), event.getY(pointer), event.getPressure(pointer), released)
+                val tilt = event.getAxisValue(MotionEvent.AXIS_TILT, pointer)
+                if (tilt != 0f) pens.observe(R.string.pen_seen_tilt)
+                val pressure = event.getPressure(pointer)
+                if (pressure > 0f && pressure != 1f) pens.observe(R.string.pdf_pressure)
+                append(event.getX(pointer), event.getY(pointer), pressure, event.eventTime, tilt, released)
+                if (Build.VERSION.SDK_INT >= 34 && predicting && action == MotionEvent.ACTION_MOVE) {
+                    predictor?.predict(System.nanoTime() + 8_000_000L)?.let {
+                        predicted = Offset(((it.x - paper.left) / paper.width()).coerceIn(0f, 1f),
+                            ((it.y - paper.top) / paper.height()).coerceIn(0f, 1f))
+                        it.recycle()
+                        pens.observe(R.string.pen_seen_predict)
+                    }
+                }
                 if (released) {
                     removeCallbacks(hold)
                     ink.edit(strokes + PdfStroke(active.tool, straight ?: live.toList(), active.color, active.width,
-                        if (active.variable) weights.toList() else null, active.opacity / 100f))
+                        if (active.variable && straight == null) weights.toList() else null, active.opacity / 100f))
                     straight = null
                     live.clear()
                 }
             }
-            if (released) stylusId = MotionEvent.INVALID_POINTER_ID
+            // Publish the accepted revision in this input frame, before Compose runs again.
+            if (released) {
+                display(ink.strokes)
+                selection = ink.selection
+                stylusId = MotionEvent.INVALID_POINTER_ID
+            }
             invalidate()
         } else {
             pinch.onTouchEvent(event)
@@ -439,20 +620,20 @@ internal class PdfPageView(
             }
             val dx = event.x - downX
             val dy = event.y - downY
-            if (hypot(dx, dy) > slop) moved = true
+            if (hypot(dx, dy) > slop) {
+                moved = true
+                cancelTap()
+            }
             if (finger && moved && action == MotionEvent.ACTION_MOVE && zoom > 1f) {
                 place(paper.left + event.x - lastX, paper.top + event.y - lastY)
             }
-            if (finger && action == MotionEvent.ACTION_UP) {
+            if (finger && !cancelled && action == MotionEvent.ACTION_UP) {
                 val density = resources.displayMetrics.density
-                val turn = when {
-                    moved -> pens.gestures.swipe(dx / density, dy / density, paper.width() > width + 1f)
-                    event.eventTime - event.downTime >= android.view.ViewConfiguration.getLongPressTimeout() -> null
-                    else -> pens.gestures.tap(event.x / width)
-                }
-                if (!moved && selection != null) ink.selection = null
-                else if (!moved && pens.settings && (turn == null || turn == 0)) pens.settings = false
-                else if (turn == 0) performClick() else if (turn != null) navigate(turn)
+                if (moved) {
+                    pens.gestures.swipe(dx / density, dy / density, paper.width() > width + 1f)?.let(navigate)
+                } else if (event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()) {
+                    tap(event)
+                } else cancelTap()
             }
         }
         val remaining = if (action == MotionEvent.ACTION_POINTER_UP && index == 0) 1 else 0

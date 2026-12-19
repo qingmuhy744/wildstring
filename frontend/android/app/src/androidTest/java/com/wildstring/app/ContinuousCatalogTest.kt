@@ -359,7 +359,8 @@ class ContinuousCatalogTest {
                 compose.onNodeWithTag("catalog-item-149").assertIsDisplayed()
                 compose.onNodeWithTag("alphabet-M").assertIsSelected()
                 compose.onNodeWithTag("alphabet-Z").performClick()
-                compose.onNodeWithContentDescription(uiString(R.string.song_info_named, "Z 旋律 160")).performClick()
+                compose.onNodeWithContentDescription(uiString(R.string.track_actions_named, "Z 旋律 160")).performClick()
+                compose.onNodeWithText(uiString(R.string.track_info)).performScrollTo().performClick()
                 compose.onNodeWithTag("header-album").performScrollTo().performClick()
                 compose.waitUntil(10_000) { vm.state.value.collectionId == "album-v" && !vm.state.value.loading }
                 compose.onNodeWithTag("alphabet-rail").assertDoesNotExist()
@@ -547,6 +548,7 @@ class ContinuousCatalogTest {
                 assertEquals("album-v", vm.state.value.collectionId)
                 val depth = vm.state.value.navigationDepth
                 compose.onNodeWithTag("track-action-0").performClick()
+                compose.onNodeWithText(uiString(R.string.track_info)).performScrollTo().performClick()
                 compose.onNodeWithTag("header-album").performScrollTo().performClick()
                 compose.onNodeWithTag("album-full-title").assertTextEquals("V")
                 compose.onNodeWithContentDescription(uiString(R.string.back)).performClick()
@@ -808,7 +810,6 @@ class ContinuousCatalogTest {
 
                 compose.runOnIdle { vm.settings.appearance("dark") }
                 compose.onNodeWithTag("track-action-160").performClick()
-                compose.onNodeWithTag("track-info-more").assertIsDisplayed().performClick()
                 compose.onNodeWithText(uiString(R.string.track_select_multiple)).performScrollTo().performClick()
                 later.assertIsOn()
                 capture("inline-selection-dark.png")

@@ -43,6 +43,9 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, supportsRic
             loaded = true
         }
     }
+    val dirty = loaded && (name != serverRecord?.name.orEmpty() || smart != (serverRecord?.kind == "smart") ||
+        (smart && definition != (serverRecord?.definition?.toString() ?: defaultDefinition)))
+    GuardEditor(dirty)
     val editable = loaded && !action.busy
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         OutlinedTextField(name, { name = it.take(100) }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pl_tools_playlist_name)) }, singleLine = true, enabled = editable)
@@ -87,7 +90,7 @@ internal fun PlaylistEditor(vm: MusicViewModel, existing: Playlist?, supportsRic
                 vm.savePlaylist(name.trim(), rule, serverRecord)
                 dismiss()
             } }
-        }, enabled = editable && name.isNotBlank()) {
+        }, enabled = editable && dirty && name.isNotBlank()) {
             Text(if (action.busy) stringResource(R.string.pl_tools_saving) else stringResource(R.string.pl_tools_save_playlist))
         }
     }
@@ -149,7 +152,13 @@ internal fun PlaylistOrder(vm: MusicViewModel, playlist: Playlist, dismiss: () -
     var tracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     val action = remember { FeatureAction() }; val scope = rememberCoroutineScope()
     val feedback = LocalTactileFeedback.current
-    LaunchedEffect(playlist.id) { action.run { tracks = vm.playlistTracks(playlist) } }
+    var original by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(playlist.id) { action.run {
+        tracks = vm.playlistTracks(playlist)
+        original = tracks.map { it.id }
+    } }
+    val dirty = tracks.map { it.id } != original
+    GuardEditor(dirty)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         ActionStatus(action)
         if (action.busy && tracks.isEmpty()) CatalogSkeleton("tracks", Modifier.weight(1f))
@@ -159,11 +168,12 @@ internal fun PlaylistOrder(vm: MusicViewModel, playlist: Playlist, dismiss: () -
                         vm.removePlaylistTrack(track, record)
                         record = vm.repository.api().playlist(vm.repository.url("api", "v1", "playlists", playlist.id))
                         tracks = tracks.filter { it.id != row.trackId }
+                        original = original - row.trackId
                     } } }
                 }, onMove = { id, destination ->
                     val from = tracks.indexOfFirst { it.id == id }
                     if (!action.busy && from >= 0 && destination in tracks.indices) tracks = tracks.toMutableList().apply { add(destination, removeAt(from)) }
                 }, onHaptic = feedback, allowRemove = !action.busy, title = stringResource(R.string.pl_tools_drag_to_reorder))
-        Button({ scope.launch { action.run { vm.reorderPlaylist(record, tracks.map { it.id }); dismiss() } } }, enabled = !action.busy && tracks.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pl_tools_save_order)) }
+        Button({ scope.launch { action.run { vm.reorderPlaylist(record, tracks.map { it.id }); dismiss() } } }, enabled = !action.busy && dirty, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.pl_tools_save_order)) }
     }
 }

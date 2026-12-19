@@ -18,6 +18,11 @@ internal data class PdfGestures(
     val swipeDp: Int = 56,
     val zoomPercent: Int = 5,
     val linePercent: Int = 80,
+    val screens: Boolean = true,
+    val doubleTap: Boolean = true,
+    val hover: Boolean = true,
+    val sideErase: Boolean = true,
+    val prediction: Boolean = true,
 ) {
     fun tap(fraction: Float): Int? {
         val edge = edgePercent / 100f
@@ -27,6 +32,12 @@ internal data class PdfGestures(
             fraction < edge -> -1
             else -> 1
         }
+    }
+
+    fun screenTop(direction: Int, top: Float, page: Float, viewport: Float): Float? {
+        if (!screens || page <= viewport + 1f) return null
+        return (top - direction * viewport * .85f).coerceIn(viewport - page, 0f)
+            .takeIf { abs(it - top) > 1f }
     }
 
     fun swipe(dx: Float, dy: Float, canPan: Boolean): Int? {
@@ -66,6 +77,8 @@ internal data class PdfBrush(
     @SerializedName("pinned") val pinned: Boolean,
     @SerializedName("name") val name: String? = null,
     @SerializedName("custom") val custom: Boolean = false,
+    @SerializedName("shapes") val shapes: Boolean = false,
+    @SerializedName("feel") val feel: String? = null,
 ) {
     val nib get() = Nib.valueOf(kind)
     val variable get() = pressure || nib == Nib.Pencil || nib == Nib.Dashed
@@ -103,6 +116,10 @@ internal class PdfPens(private val store: SharedPreferences) {
             Nib.entries.filterNot(seen::contains).map { PdfBrush.create(it).copy(pinned = false) }
     }
 
+    var observed by mutableStateOf(emptySet<Int>())
+    fun observe(label: Int) {
+        if (label !in observed) observed = observed + label
+    }
     val brushes = loadBrushes().toMutableStateList()
     var selected by mutableIntStateOf(store.getInt("selected", 0))
         private set
@@ -243,6 +260,9 @@ internal class PdfPens(private val store: SharedPreferences) {
             PageTurn.valueOf(store.getString("turn", null) ?: it.turn.name),
             store.getInt("edge", it.edgePercent), store.getInt("swipe", it.swipeDp),
             store.getInt("zoom", it.zoomPercent), store.getInt("line", it.linePercent),
+            store.getBoolean("screens", it.screens), store.getBoolean("doubleTap", it.doubleTap),
+            store.getBoolean("hover", it.hover), store.getBoolean("sideErase", it.sideErase),
+            store.getBoolean("prediction", it.prediction),
         )
     })
         private set
@@ -256,6 +276,11 @@ internal class PdfPens(private val store: SharedPreferences) {
             putInt("swipe", value.swipeDp)
             putInt("zoom", value.zoomPercent)
             putInt("line", value.linePercent)
+            putBoolean("screens", value.screens)
+            putBoolean("doubleTap", value.doubleTap)
+            putBoolean("hover", value.hover)
+            putBoolean("sideErase", value.sideErase)
+            putBoolean("prediction", value.prediction)
         }
     }
     var collapsed by mutableStateOf(store.getBoolean("collapsed", false))

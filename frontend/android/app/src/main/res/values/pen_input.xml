@@ -1,0 +1,19 @@
+<resources>
+    <string name="pen_raw">Direct</string>
+    <string name="pen_natural">Natural</string>
+    <string name="pen_steady">Steady</string>
+    <string name="pen_ink">Expressive</string>
+    <string name="pen_shape">Hold to tidy shapes</string>
+    <string name="pdf_double_tap">Double-tap to zoom</string>
+    <string name="pdf_screens">Read one screen per edge tap</string>
+    <string name="pen_hover">Preview on hover</string>
+    <string name="pen_side">Hold side button to erase</string>
+    <string name="pen_predict">Preview predicted ink</string>
+    <string name="pen_unseen">Try the pen to detect its features</string>
+    <string name="pen_seen">Detected this session · %1$s</string>
+    <string name="pen_seen_hover">Hover</string>
+    <string name="pen_seen_side">Side button</string>
+    <string name="pen_seen_tilt">Tilt</string>
+    <string name="pen_seen_predict">Prediction</string>
+    <string name="pen_seen_eraser">Eraser tip</string>
+</resources>

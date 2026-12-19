@@ -28,6 +28,7 @@ internal class PdfTrace(private val aspect: Float) {
     val widths = mutableListOf<Float>()
     private var distance = 0f
     private var pressureWidth = 0f
+    private var previousTime = 0L
 
     fun clear() {
         points.clear()
@@ -35,35 +36,52 @@ internal class PdfTrace(private val aspect: Float) {
         distance = 0f
     }
 
-    fun add(brush: PdfBrush, x: Float, y: Float, pressure: Float, final: Boolean, pageWidth: Float) {
+    fun add(brush: PdfBrush, x: Float, y: Float, pressure: Float, final: Boolean, pageWidth: Float,
+        time: Long = previousTime + 8, tilt: Float = 0f) {
         if (points.size >= 4096) return
         var px = x.coerceIn(0f, 1f)
         var py = y.coerceIn(0f, 1f)
         val last = points.lastOrNull()
+        val elapsed = (time - previousTime).coerceAtLeast(1)
         if (last != null) {
             if ((abs(last[0] - px) + abs(last[1] - py) * aspect) * pageWidth < .5f) return
-            val k = if (final) 0f else brush.smoothing / 100f
+            val vx = px - last[0]
+            val vy = (py - last[1]) * aspect
+            val prev = points.getOrNull(points.size - 2)
+            val direction = if (prev == null) 1f else {
+                val ax = last[0] - prev[0]
+                val ay = (last[1] - prev[1]) * aspect
+                ((vx * ax + vy * ay) / (hypot(vx, vy) * hypot(ax, ay)).coerceAtLeast(1e-10f)).coerceIn(0f, 1f)
+            }
+            // Keep sharp turns and fast flicks close to the tip, damp tiny slow movements.
+            val speed = hypot(vx, vy) * 800f / elapsed
+            val k = if (final) 0f else brush.smoothing / 100f * direction / (1f + speed * .35f)
             px += (last[0] - px) * k
             py += (last[1] - py) * k
         }
+        previousTime = time
         val dx = px - (last?.get(0) ?: px)
         val dy = py - (last?.get(1) ?: py)
         val length = hypot(dx, dy * aspect) * 800f
         val nib = brush.nib
         val count = if (nib == Nib.Dashed || nib == Nib.Pencil)
             ceil(length / 1.5f).toInt().coerceIn(1, 4096 - points.size) else 1
-        val force = brush.pointWidth(pressure)
-        pressureWidth = if (last == null) force else .65f * force + .35f * pressureWidth
+        val force = brush.pointWidth(if (final && pressure == 0f && last != null) .25f else pressure)
+        val from = if (last == null) force else pressureWidth
+        pressureWidth = from + (force - from) * (elapsed / (elapsed + 4f))
         for (i in 1..count) {
             val t = 1f - i.toFloat() / count
             points.add(listOf((px - dx * t).coerceIn(0f, 1f), (py - dy * t).coerceIn(0f, 1f)))
             if (brush.variable) {
                 val d = distance + length * (1f - t)
+                val weight = pressureWidth + (from - pressureWidth) * t
                 widths.add(when {
                     nib == Nib.Dashed && d % 24f >= 14f -> .1f
-                    nib == Nib.Pencil -> (pressureWidth * (.55f + .45f * abs(sin(d * 13f)))).coerceAtLeast(.1f)
-                    else -> pressureWidth
-                })
+                    nib == Nib.Pencil -> weight * (1 + sin(tilt)) * (.55f + .45f * abs(sin(d * 13f)))
+                    brush.feel == "ink" -> weight * (.65f + .35f * min(1f, d / 5f)) *
+                        (if (final && d > 5f) .55f else 1f) / (1f + min(.35f, .06f * length / elapsed))
+                    else -> weight
+                }.coerceIn(.1f, 40f))
             }
         }
         distance += length
@@ -92,9 +110,11 @@ internal fun Path.outlineSample(aspect: Float, points: List<List<Float>>, sizes:
 }
 
 
+private data class TrialPoint(val x: Float, val y: Float, val pressure: Float, val time: Long)
+
 @Composable
 internal fun PenSample(brush: PdfBrush) {
-    val samples = remember { mutableStateListOf<Triple<Float, Float, Float>>() }
+    val samples = remember { mutableStateListOf<TrialPoint>() }
     Box(Modifier.fillMaxWidth().height(76.dp).clip(MaterialTheme.shapes.medium)
         .background(Color(0xFFF6F3ED)), contentAlignment = Alignment.CenterStart) {
         if (brush.nib == Nib.Marker) {
@@ -105,10 +125,10 @@ internal fun PenSample(brush: PdfBrush) {
                 val down = awaitFirstDown()
                 down.consume()
                 samples.clear()
-                samples.add(Triple(down.position.x, down.position.y, down.pressure))
+                samples.add(TrialPoint(down.position.x, down.position.y, down.pressure, down.uptimeMillis))
                 while (true) {
                     val point = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (samples.size < 4096) samples.add(Triple(point.position.x, point.position.y, point.pressure))
+                    if (samples.size < 4096) samples.add(TrialPoint(point.position.x, point.position.y, point.pressure, point.uptimeMillis))
                     point.consume()
                     if (!point.pressed) break
                 }
@@ -123,8 +143,8 @@ internal fun PenSample(brush: PdfBrush) {
                     trace.add(brush, .1f + .82f * t, if (brush.tool == "marker") .5f else .5f + .24f * sin(13f * t),
                         .5f + .45f * sin(9f * t), i == 90, w)
                 }
-            } else samples.forEachIndexed { i, (x,y,force) ->
-                trace.add(brush, x / w, y / size.height, force, i == samples.lastIndex, w)
+            } else samples.forEachIndexed { i, (x,y,force,time) ->
+                trace.add(brush, x / w, y / size.height, force, i == samples.lastIndex, w, time)
             }
             val path = Path()
             val sizes = if (brush.variable) trace.widths else List(trace.points.size) { brush.width }

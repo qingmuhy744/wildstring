@@ -74,6 +74,8 @@ internal fun PdfGestureSettings(pens: PdfPens, clear: suspend () -> Unit, close:
                     zone(1f - 2 * edge, stringResource(R.string.pdf_center), false)
                     zone(edge, if (tap) "→" else "", tap)
                 }
+                OptionSwitch(R.string.pdf_double_tap, prefs.doubleTap) { pens.update(prefs.copy(doubleTap = it)) }
+                if (tap) OptionSwitch(R.string.pdf_screens, prefs.screens) { pens.update(prefs.copy(screens = it)) }
                 PdfRange(R.string.pdf_edge, prefs.edgePercent, 10..36, 2, "${prefs.edgePercent}%") {
                     pens.update(prefs.copy(edgePercent = it))
                 }
@@ -87,6 +89,18 @@ internal fun PdfGestureSettings(pens: PdfPens, clear: suspend () -> Unit, close:
                     pens.update(prefs.copy(zoomPercent = it))
                 }
                 HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad) {
+                    OptionSwitch(R.string.pen_hover, prefs.hover) { pens.update(prefs.copy(hover = it)) }
+                    OptionSwitch(R.string.pen_side, prefs.sideErase) { pens.update(prefs.copy(sideErase = it)) }
+                    if (android.os.Build.VERSION.SDK_INT >= 34) {
+                        OptionSwitch(R.string.pen_predict, prefs.prediction) { pens.update(prefs.copy(prediction = it)) }
+                    }
+                    val observed = pens.observed.map { stringResource(it) }
+                    Text(if (observed.isEmpty()) stringResource(R.string.pen_unseen)
+                        else stringResource(R.string.pen_seen, observed.joinToString(" · ")),
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                }
                 Text(stringResource(R.string.pdf_cache), style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((key, label) in listOf("auto" to R.string.pdf_auto, "wifi" to R.string.pdf_wifi, "off" to R.string.pdf_no_cache)) {

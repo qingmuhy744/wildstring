@@ -1,6 +1,5 @@
 <resources>
     <string name="album_info">专辑详情</string>
-    <string name="song_info_named">查看《%1$s》的歌曲详情</string>
     <string name="current_song_info">当前歌曲详情</string>
     <string name="info_copy_album">复制专辑名</string>
     <string name="info_copy_song">复制歌名</string>

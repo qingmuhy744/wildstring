@@ -27,7 +27,7 @@
 
 - `GET /tracks/{id}/metadata`：返回 `{track_id, album_id, version, observed, overrides, effective}`。
 - `PUT /tracks/{id}/metadata`：提交 `{version, overrides}`；`overrides` 为完整的人工覆盖集合，移除键即恢复该字段的文件观测值。
-- 可编辑字段为 `title`、`artists`、`album`、`album_artists`、`track_number`、`disc_number`。艺人使用真实字符串数组，网页每行一位，不切分 AC/DC 等名称。空艺人数组、空专辑/编号允许明确清除；编号为 1–99999 整数或 null，标题不能为空。
+- Android 单曲表单提供 `title`、`artists`、`album`、`album_artists`、`vocalists`、`lyricists`、`composers`、`arrangers`、`track_number`、`disc_number`。完整覆盖字段以 [Overrides](../backend/src/wildstring/library/edits.py) 为准，客户端只修改选定字段并保留其他人工覆盖。艺人使用真实字符串数组，网页和 Android 每行一位，不切分 AC/DC 等名称。空艺人数组、空专辑/编号允许明确清除；编号为 1–99999 整数或 null，标题不能为空。
 - 版本冲突返回 409，未知/跨库 ID 返回 404，未知字段或错误类型返回 422。编辑版本在人工保存或文件观测值变化时递增，未变化的全量重扫不制造冲突。
 
 文件观测值与人工覆盖分别保存；事务中更新 `tracks` 的生效字段、搜索文本和专辑 ID，因此歌曲、艺人、专辑、收藏与普通/规则歌单查询共用生效值。重扫更新观测值再应用覆盖，保留曲目 ID、收藏/歌单引用和收听记录。变更艺人/专辑名称可能改变其派生聚合 ID，不改变歌曲 ID。

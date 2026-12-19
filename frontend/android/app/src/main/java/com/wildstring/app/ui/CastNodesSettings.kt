@@ -128,7 +128,7 @@ internal fun CastNodesDialog(
             }
         }
         Surface(
-            modifier = Modifier.fillMaxSize().testTag("cast-nodes-dialog"),
+            modifier = secondaryWindow().testTag("cast-nodes-dialog"),
             color = colors.surfaceContainerLow,
         ) {
             Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {

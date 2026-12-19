@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,10 +80,27 @@ internal fun MobileShortcuts(
     }
 }
 
+private val LocalEditorDirty = staticCompositionLocalOf<MutableState<Boolean>?> { null }
+
+@Composable
+internal fun GuardEditor(dirty: Boolean) {
+    val guard = LocalEditorDirty.current ?: return
+    SideEffect { guard.value = dirty }
+    DisposableEffect(guard) { onDispose { guard.value = false } }
+}
+
+@Composable
+internal fun secondaryWindow(maxWidth: androidx.compose.ui.unit.Dp = 720.dp): Modifier =
+    if (LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad)
+        Modifier.safeDrawingPadding().imePadding().padding(24.dp).widthIn(max = maxWidth)
+            .fillMaxSize().clip(MaterialTheme.shapes.extraLarge)
+    else Modifier.fillMaxSize()
+
 @Composable
 internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = null, playlist: Playlist? = null, albumId: String? = null, initialBatchId: String? = null, onOpenAction: (String, JsonObject?) -> Unit = { _, _ -> }, dismiss: () -> Unit) {
     val account by vm.state.collectAsStateWithLifecycle()
-    val title = when (route) {
+    var subpage by remember(route) { mutableStateOf<String?>(null) }
+    val title = when (subpage ?: route) {
         "assistant" -> stringResource(R.string.assistant_name); "notifications" -> stringResource(R.string.notifications)
         "drafts" -> stringResource(R.string.playlist_drafts)
         "connections" -> stringResource(R.string.model_connections); "research" -> stringResource(R.string.settings_research); "channels" -> stringResource(R.string.settings_notifications)
@@ -116,7 +134,22 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
         }
         return
     }
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val dirty = remember(route) { mutableStateOf(false) }
+    var confirm by remember(route) { mutableStateOf(false) }
+    val leave = {
+        when {
+            subpage != null -> subpage = null
+            dirty.value -> confirm = true
+            else -> dismiss()
+        }
+    }
+    val limit = when (route) {
+        "playlist", "gain", "connections" -> 560.dp
+        "metadata", "lyrics", "album-edit", "daily", "rankings", "external", "assistant",
+        "statistics", "ai", "offline" -> 1040.dp
+        else -> 720.dp
+    }
+    Dialog(onDismissRequest = leave, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val view = androidx.compose.ui.platform.LocalView.current
         val darkBars = LocalDarkAppearance.current
         // Dialog reapplies its platform window parameters in a SideEffect. Apply the
@@ -130,11 +163,11 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                 }
             }
         }
-        Surface(Modifier.fillMaxSize().testTag("feature-$route")) {
+        Surface(secondaryWindow(limit).testTag("feature-$route")) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(dismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
+                TopAppBar(title = { Text(title) }, navigationIcon = { IconButton(leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (route) {
+                    CompositionLocalProvider(LocalEditorDirty provides dirty) { when (route) {
                         "assistant" -> AgentWorkspace(vm, "chat", onOpenAction)
                         "notifications" -> SimpleNotificationsSheet(vm, onOpenAction)
                         "drafts" -> AgentDrafts(vm, initialBatchId)
@@ -142,7 +175,7 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                         "management", "source-plugins", "lyric-scans", "suggestions" -> WebManagement(vm)
                         "research" -> AgentResearch(vm)
                         "channels" -> AgentChannels(vm)
-                        "daily" -> DailyPanel(vm, openPlayer = { onOpenAction("player", null) }, openQueue = { onOpenAction("queue", null) })
+                        "daily" -> DailyPanel(vm, subpage, { subpage = it }, openPlayer = { onOpenAction("player", null) }, openQueue = { onOpenAction("queue", null) })
                         "rankings" -> RankingsPanel(vm)
                         "external" -> ExternalMusicPanel(vm)
                         "ai" -> AiPanel(vm)
@@ -158,11 +191,15 @@ internal fun FeatureDialog(vm: MusicViewModel, route: String, track: Track? = nu
                             "album-edit" -> albumId?.let { AlbumMetadataPanel(vm, it, dismiss) }
                             else -> WebManagement(vm)
                         } else Text(stringResource(R.string.metadata_permission_needed), Modifier.padding(24.dp))
-                    }
+                    } }
                 }
             }
         }
     }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text(stringResource(R.string.books_discard_edits)) },
+        confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.books_discard)) } },
+        dismissButton = { TextButton({ confirm = false }) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable
