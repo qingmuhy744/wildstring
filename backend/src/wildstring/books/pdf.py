@@ -51,7 +51,17 @@ class Stroke(BaseModel):
     tool: Literal["pen", "marker"]
     color: int | None = Field(None, strict=True, ge=0, le=0xFFFFFF)
     width: float | None = Field(None, strict=True, ge=0.5, le=40)
+    opacity: Normalized | None = None
+    widths: list[Annotated[float, Field(strict=True, ge=0.1, le=40)]] | None = Field(
+        None, max_length=4096
+    )
     points: list[tuple[Normalized, Normalized]] = Field(min_length=1, max_length=4096)
+
+    @model_validator(mode="after")
+    def validate_widths(self):
+        if self.widths is not None and len(self.widths) != len(self.points):
+            raise ValueError("Expected one width per point")
+        return self
 
 
 class Ink(BaseModel):

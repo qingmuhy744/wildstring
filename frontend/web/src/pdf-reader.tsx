@@ -4,7 +4,36 @@ import { api } from './api';
 import { type Book, useCheckpoint } from './book-session';
 import './pdf-reader.css';
 
-type Ink = { color?: number; width?: number; tool: 'pen' | 'marker'; points: [number, number][] };
+type Ink = {
+  widths?: number[];
+  opacity?: number;
+  color?: number;
+  width?: number;
+  tool: 'pen' | 'marker';
+  points: [number, number][];
+};
+// Match the native ink outline. Fill once so overlapping samples do not darken translucent strokes.
+function inkOutline(points: Ink['points'], widths: number[], w: number, h: number) {
+  const sample = points.map(([x, y], i) => ({ x: x * w, y: y * h, r: (widths[i] * w) / 1600 }));
+  return sample
+    .map(({ x, y, r }, i) => {
+      const dot = `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0Z`;
+      if (!i) return dot;
+      const prev = sample[i - 1];
+      const dx = x - prev.x,
+        dy = y - prev.y;
+      const len = Math.hypot(dx, dy);
+      if (!len) return dot;
+      const nx = dy / len,
+        ny = -dx / len;
+      return (
+        dot +
+        `M${prev.x + nx * prev.r} ${prev.y + ny * prev.r}L${x + nx * r} ${y + ny * r}L${x - nx * r} ${y - ny * r}L${prev.x - nx * prev.r} ${prev.y - ny * prev.r}Z`
+      );
+    })
+    .join('');
+}
+
 type PageMark = {
   spine_index: number;
   block_index: number;
@@ -367,20 +396,29 @@ export function PdfReader({
             )}
             {size && (
               <svg viewBox={'0 0 ' + size.width + ' ' + size.height} aria-hidden="true">
-                {ink.map(({ tool, points, color, width }, i) => {
+                {ink.map(({ tool, points, color, width, widths, opacity }, i) => {
+                  const rgb =
+                    '#' +
+                    (color ?? (tool === 'pen' ? 0x2455ab : 0xffb400)).toString(16).padStart(6, '0');
+                  const alpha = opacity ?? (tool === 'pen' ? 1 : 0.42);
+                  if (widths)
+                    return (
+                      <path
+                        key={i}
+                        d={inkOutline(points, widths, size.width, size.height)}
+                        fill={rgb}
+                        fillOpacity={alpha}
+                      />
+                    );
+
                   const line = points.map(([x, y]) => [x * size.width, y * size.height].join(','));
                   return (
                     <polyline
                       key={i}
                       points={line.length === 1 ? line[0] + ' ' + line[0] : line.join(' ')}
                       fill="none"
-                      stroke={
-                        '#' +
-                        (color ?? (tool === 'pen' ? 0x2455ab : 0xffb400))
-                          .toString(16)
-                          .padStart(6, '0')
-                      }
-                      strokeOpacity={tool === 'pen' ? 1 : 0.42}
+                      stroke={rgb}
+                      strokeOpacity={alpha}
                       strokeWidth={(width ?? (tool === 'pen' ? 2.5 : 16)) * scale}
                       strokeLinecap="round"
                       strokeLinejoin="round"

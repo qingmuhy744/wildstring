@@ -2,6 +2,8 @@
 <!-- Simplified Chinese. Keep keys in sync; scripts/check_i18n_keys.py enforces parity. -->
 <resources>
     <string name="retry">重试</string>
+    <string name="session_unreachable">暂时无法连接服务器</string>
+    <string name="session_sign_in_again">重新登录</string>
     <string name="settings_group_account">账号</string>
     <string name="settings_connected">已连接</string>
     <string name="settings_servers">服务器 / 切换服务器</string>
@@ -1307,6 +1309,7 @@
     <string name="pod_player_saved_article">当前显示已保存的简介。</string>
     <string name="pod_player_sleep_timer">睡眠定时</string>
     <string name="pod_player_tab_article">简介</string>
+    <string name="pod_transcript_loading">正在读取逐字稿…</string>
     <string name="pod_transcript_empty">本集暂无逐字稿</string>
     <string name="pod_transcript_reason">可在本机临时打开 MOSS 导出的 segments.json。文件不会上传。</string>
     <string name="pod_transcript_open">打开逐字稿</string>

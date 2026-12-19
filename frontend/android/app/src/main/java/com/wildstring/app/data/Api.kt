@@ -103,6 +103,8 @@ interface Api {
     @POST("api/v1/books/{id}/split") suspend fun splitBook(
         @Path("id") id: String, @Body body: JsonObject, @Tag owner: RequestOwner,
     ): JsonObject
+    @Streaming @GET("api/v1/books/{id}/ebook/download")
+    suspend fun pdfOriginal(@Path("id") id: String, @Tag owner: RequestOwner): ResponseBody
     @GET suspend fun pdfPage(@Url url: String, @Tag owner: RequestOwner): ResponseBody
     @GET("api/v1/books/{id}/ebook/pdf/{sha}/outline")
     suspend fun pdfOutline(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): List<BookChapter>

@@ -48,6 +48,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun PodcastTranscript(
     vm: MusicViewModel, owner: String?, episodeId: String, description: String, duration: Long, wide: Boolean,
+    transcriptState: MutableState<EpisodeTranscriptResponse?> = remember(owner, episodeId) { mutableStateOf(null) },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -56,7 +57,7 @@ internal fun PodcastTranscript(
     val serverEpisodeId = remember(episodeId) {
         if (episodeId.startsWith("podcast_ep_")) episodeId.removePrefix("podcast_ep_") else null
     }
-    var remote by remember(owner, serverEpisodeId) { mutableStateOf<EpisodeTranscriptResponse?>(null) }
+    var remote by transcriptState
     var remoteActionError by remember(owner, serverEpisodeId) { mutableStateOf<String?>(null) }
     var reloadTick by remember(owner, serverEpisodeId) { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -177,13 +178,24 @@ internal fun PodcastTranscript(
             ) {
                 Text(msg, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
                 if (serverEpisodeId != null) {
-                    TextButton(tactile { reloadTick++ }) {
+                    TextButton(tactile { remoteActionError = null; reloadTick++ }) {
                         Text(stringResource(R.string.pod_transcript_retry))
                     }
                 }
             }
         }
-        if (segments == null) {
+        val waiting = segments == null && owner != null && serverEpisodeId != null && remote == null && remoteActionError == null
+        if (waiting) {
+            Box(Modifier.fillMaxSize().testTag("transcript-loading")) {
+                if (delayed(true, 160)) Column(
+                    Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.pod_transcript_loading), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        } else if (segments == null) {
             val timeline = remember(description, duration) {
                 val text = buildPodcastArticleText(description, duration) {}
                 text.podcastSections().distinctBy { it.positionMs }.map { marker ->
@@ -213,8 +225,9 @@ internal fun PodcastTranscript(
             LazyColumn(contentPadding = PaddingValues(16.dp)) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.pod_transcript_empty), style = MaterialTheme.typography.titleLarge)
-                        Text(
+                        if (remoteStatus == "none" && remoteActionError == null)
+                            Text(stringResource(R.string.pod_transcript_empty), style = MaterialTheme.typography.titleLarge)
+                        if (remote != null || remoteActionError == null) Text(
                             statusMessage,
                             color = if (remoteStatus == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )

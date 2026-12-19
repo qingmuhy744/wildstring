@@ -249,7 +249,9 @@ fun WildStringApp(model: MusicViewModel) {
         LocalTactileFeedback provides rememberTactileFeedback { model.settings.state.value.haptics }) {
         MaterialTheme(colorScheme = if (dark) classicDarkColors else classicLightColors, motionScheme = MotionScheme.expressive()) {
             Surface(Modifier.fillMaxSize().testTag(if (dark) "appearance-dark" else "appearance-light")) {
-                key(state.serverSelection) { Crossfade(state.connected, animationSpec = tween(220), label = "connection") { connected ->
+                if (!state.connected && state.restore != SessionRestore.Idle) {
+                    RestoringSession(state, model::retrySession, model::showSignIn) { servers = true }
+                } else key(state.serverSelection) { Crossfade(state.connected, animationSpec = tween(220), label = "connection") { connected ->
                     if (!connected) {
                         val routes by model.repository.session.routes.collectAsStateWithLifecycle()
                         ConnectionScreen(state, model::connect, routes = routes, onEdit = model::clearConnectionError) { servers = true }
@@ -344,6 +346,26 @@ fun WildStringApp(model: MusicViewModel) {
                 }
                 if (servers) ServersScreen(model) { servers = false }
             }
+        }
+    }
+}
+
+@Composable
+private fun RestoringSession(state: MusicState, retry: () -> Unit, login: () -> Unit, servers: () -> Unit) {
+    val waiting = state.restore == SessionRestore.Checking
+    Box(Modifier.fillMaxSize().safeDrawingPadding().testTag("session-restore"), contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (waiting) {
+                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.connecting), style = MaterialTheme.typography.titleMedium)
+            } else {
+                Text(stringResource(R.string.session_unreachable), style = MaterialTheme.typography.titleMedium)
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Button(retry, Modifier.fillMaxWidth()) { Text(stringResource(R.string.retry)) }
+                TextButton(login) { Text(stringResource(R.string.session_sign_in_again)) }
+            }
+            TextButton(servers) { Text(stringResource(R.string.server_select)) }
         }
     }
 }

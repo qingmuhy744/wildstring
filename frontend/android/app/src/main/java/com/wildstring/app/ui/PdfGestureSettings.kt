@@ -5,7 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -32,7 +33,10 @@ internal fun PdfRange(
 }
 
 @Composable
-internal fun PdfGestureSettings(pens: PdfPens, close: () -> Unit) {
+@OptIn(ExperimentalLayoutApi::class)
+internal fun PdfGestureSettings(pens: PdfPens, clear: suspend () -> Unit, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var cleared by remember { mutableStateOf(false) }
     val prefs = pens.gestures
     AlertDialog(
         onDismissRequest = close,
@@ -76,6 +80,20 @@ internal fun PdfGestureSettings(pens: PdfPens, close: () -> Unit) {
                 val zoom = if (prefs.zoomPercent == 0) stringResource(R.string.pdf_off) else "±${prefs.zoomPercent}%"
                 PdfRange(R.string.pdf_snap_zoom, prefs.zoomPercent, 0..12, 1, zoom) {
                     pens.update(prefs.copy(zoomPercent = it))
+                }
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                Text(stringResource(R.string.pdf_cache), style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((key, label) in listOf("auto" to R.string.pdf_auto, "wifi" to R.string.pdf_wifi, "off" to R.string.pdf_no_cache)) {
+                        FilterChip(pens.cacheMode == key, { pens.cache(mode = key); cleared = false },
+                            { Text(stringResource(label)) })
+                    }
+                }
+                if (pens.cacheMode != "off") PdfRange(R.string.pdf_limit, pens.cacheMb, 64..1024, 64, "${pens.cacheMb} MiB") {
+                    pens.cache(mb = it)
+                }
+                TextButton({ scope.launch { clear(); cleared = true } }) {
+                    Text(stringResource(if (cleared) R.string.pdf_cleaned else R.string.pdf_clean))
                 }
             }
         },

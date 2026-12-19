@@ -28,10 +28,10 @@ internal class PdfPageView(
     private val pens: PdfPens,
     private val onRegion: (PdfRegion?) -> Unit,
     private val navigate: (Int) -> Unit,
-    private val onFit: (Boolean) -> Unit,
+    private val onFit: (Float) -> Unit,
     private val onChange: (List<PdfStroke>) -> Unit,
 ) : View(context) {
-    private var useWidth = false
+    private var mode = 1f
     private var pinched = false
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var detail: Pair<PdfRegion, Bitmap>? = null
@@ -72,6 +72,8 @@ internal class PdfPageView(
     private var resetId = -1
     private var strokes = emptyList<PdfStroke>()
     private var paths = emptyList<Path>()
+    private val weights = mutableListOf<Float>()
+    private var fragments: List<PdfStroke>? = null
     private val erased = mutableSetOf<Int>()
     private val live = mutableListOf<List<Float>>()
     private val path = Path()
@@ -91,7 +93,7 @@ internal class PdfPageView(
     })
 
     fun show(
-        value: List<PdfStroke>, canWrite: Boolean, reset: Int, fitWidth: Boolean,
+        value: List<PdfStroke>, canWrite: Boolean, reset: Int, scale: Float,
         textLines: List<List<Float>>, tile: Pair<PdfRegion, Bitmap>?,
     ) {
         writable = canWrite
@@ -100,20 +102,14 @@ internal class PdfPageView(
             detail = tile
             invalidate()
         }
-        useWidth = fitWidth
+        mode = scale
         if (reset != resetId) {
             resetId = reset
             if (width > 0 && height > 0) resetPage()
         }
         if (strokes !== value) {
             strokes = value
-            paths = value.map { stroke ->
-                Path().apply {
-                    stroke.points.forEachIndexed { index, point ->
-                        if (index == 0) moveTo(point[0], point[1] * aspect) else lineTo(point[0], point[1] * aspect)
-                    }
-                }
-            }
+            paths = value.map(::strokePath)
             invalidate()
         }
     }
@@ -131,14 +127,18 @@ internal class PdfPageView(
     }
 
     private fun resetPage() {
-        zoom = if (useWidth) widthZoom else 1f
+        zoom = when (mode) {
+            0f -> widthZoom
+            -1f -> (1f / fit).coerceAtLeast(1f)
+            else -> mode
+        }
         place(0f, 0f)
     }
 
     private fun finishPinch() {
         val next = pens.gestures.snap(zoom, widthZoom)
-        useWidth = next == widthZoom && widthZoom > 1f
-        onFit(useWidth)
+        mode = if (next == widthZoom && widthZoom > 1f) 0f else next ?: zoom
+        onFit(mode)
         if (next == null) return
         val center = height / 2f
         val target = center + ((paper.top - center) * (next / zoom))
@@ -148,7 +148,7 @@ internal class PdfPageView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         if (w <= 0 || h <= 0) return
-        if (oldw != w || oldh == 0 || (zoom == 1f && !useWidth)) {
+        if (oldw != w || oldh == 0 || (zoom == 1f && mode != 0f)) {
             resetPage()
         } else {
             // Hiding the controls must not jump back to the beginning of a zoomed page.
@@ -174,27 +174,57 @@ internal class PdfPageView(
                 canvas.drawBitmap(tile, null, detailBounds, imagePaint)
             }
             canvas.scale(paper.width(), paper.width())
-            paths.forEachIndexed { i, saved ->
-                if (i !in erased) {
-                    val stroke = strokes[i]
-                    drawStroke(canvas, saved, stroke.tool, stroke.color, stroke.width, stroke.points)
-                }
+            (fragments ?: strokes).forEachIndexed { i, stroke ->
+                if (i !in erased) drawStroke(canvas, paths[i], stroke.tool, stroke.color, stroke.width,
+                    stroke.points, stroke.widths != null, stroke.opacity)
             }
             brush?.let { active ->
-                if (live.isNotEmpty()) drawStroke(canvas, path, active.tool, active.color, active.width, straight ?: live)
+                if (live.isNotEmpty()) drawStroke(canvas, path, active.tool, active.color, active.width,
+                    straight ?: live, active.pressure, active.opacity / 100f)
             }
         }
     }
 
     private val aspect = bitmap.height.toFloat() / bitmap.width
 
-    private fun drawStroke(canvas: Canvas, line: Path, tool: String, rgb: Int?, weight: Float?, points: List<List<Float>>) {
+    private fun strokePath(stroke: PdfStroke): Path = Path().apply {
+        stroke.points.forEachIndexed { i, point ->
+            if (stroke.widths != null) outlineSample(stroke.points, stroke.widths, i)
+            else if (i == 0) moveTo(point[0], point[1] * aspect)
+            else lineTo(point[0], point[1] * aspect)
+        }
+    }
+
+    // One filled path per stroke prevents translucent joins from accumulating opacity.
+    private fun Path.outlineSample(points: List<List<Float>>, sizes: List<Float>, i: Int) {
+        val x = points[i][0]
+        val y = points[i][1] * aspect
+        val r = sizes[i] / 1600f
+        addCircle(x, y, r, Path.Direction.CW)
+        if (i == 0) return
+        val a = points[i - 1][0]
+        val b = points[i - 1][1] * aspect
+        val prev = sizes[i - 1] / 1600f
+        val length = hypot(x - a, y - b)
+        if (length == 0f) return
+        val nx = (y - b) / length
+        val ny = (a - x) / length
+        moveTo(a + nx * prev, b + ny * prev)
+        lineTo(x + nx * r, y + ny * r)
+        lineTo(x - nx * r, y - ny * r)
+        lineTo(a - nx * prev, b - ny * prev)
+        close()
+    }
+
+    private fun drawStroke(canvas: Canvas, line: Path, tool: String, rgb: Int?, weight: Float?,
+        points: List<List<Float>>, variable: Boolean, opacity: Float?) {
         val marker = tool == "marker"
         val color = rgb ?: if (marker) 0xFFB400 else 0x2455AB
-        paint.color = color or (if (marker) 0x6B000000 else 0xFF000000.toInt())
+        val alpha = opacity?.let { (it * 255 + .5f).toInt() } ?: if (marker) 107 else 255
+        paint.color = color or (alpha shl 24)
         paint.strokeWidth = (weight ?: if (marker) 16f else 2.5f) / 800
-        paint.style = Paint.Style.STROKE
-        if (points.size == 1) canvas.drawPoint(points[0][0], points[0][1] * aspect, paint)
+        paint.style = if (variable) Paint.Style.FILL else Paint.Style.STROKE
+        if (!variable && points.size == 1) canvas.drawPoint(points[0][0], points[0][1] * aspect, paint)
         else if (points === straight) canvas.drawLine(points[0][0], points[0][1] * aspect,
             points[1][0], points[1][1] * aspect, paint)
         else canvas.drawPath(line, paint)
@@ -212,14 +242,24 @@ internal class PdfPageView(
         straight = listOf(listOf(x, line), listOf(end, line))
     }
 
-    private fun append(x: Float, y: Float) {
+    private fun append(x: Float, y: Float, pressure: Float, final: Boolean = false) {
         if (live.size >= 4096) return
-        val px = ((x - paper.left) / paper.width()).coerceIn(0f, 1f)
-        val py = ((y - paper.top) / paper.height()).coerceIn(0f, 1f)
+        val active = checkNotNull(brush)
+        var px = ((x - paper.left) / paper.width()).coerceIn(0f, 1f)
+        var py = ((y - paper.top) / paper.height()).coerceIn(0f, 1f)
         val last = live.lastOrNull()
         if (last != null && abs(last[0] - px) * paper.width() + abs(last[1] - py) * paper.height() < .5f) return
-        if (live.isEmpty()) path.moveTo(px, py * aspect) else path.lineTo(px, py * aspect)
+        if (last != null && !final && active.smoothing > 0) {
+            val k = active.smoothing / 100f
+            px += (last[0] - px) * k
+            py += (last[1] - py) * k
+        }
         live.add(listOf(px, py))
+        if (active.pressure) {
+            val width = active.pointWidth(pressure)
+            weights.add(if (weights.isEmpty()) width else .65f * width + .35f * weights.last())
+            path.outlineSample(live, weights, live.lastIndex)
+        } else if (last == null) path.moveTo(px, py * aspect) else path.lineTo(px, py * aspect)
         if (brush?.tool != "marker" || pens.mode == MarkerMode.Free) return
         val locked = straight
         if (locked != null && abs(py - live.first()[1]) * paper.height() <= 10 * resources.displayMetrics.density) {
@@ -241,6 +281,15 @@ internal class PdfPageView(
         val radius = 12 * resources.displayMetrics.density
         val pageX = x - paper.left
         val pageY = y - paper.top
+        if (pens.partial) {
+            val before = fragments ?: strokes
+            val next = before.flatMap { it.cut(pageX, pageY, radius, paper.width(), paper.height()) }
+            if (before != next) {
+                fragments = next
+                paths = next.map(::strokePath)
+            }
+            return
+        }
         val hit = strokes.indices.lastOrNull { index ->
             if (index in erased) return@lastOrNull false
             val stroke = strokes[index]
@@ -288,6 +337,7 @@ internal class PdfPageView(
             straight = null
             stylusId = event.getPointerId(index)
             live.clear()
+            weights.clear()
             path.rewind()
         }
         // Pointer indices change when a resting finger lifts. Follow only the original pen ID.
@@ -300,9 +350,18 @@ internal class PdfPageView(
                 removeCallbacks(hold)
                 live.clear()
                 erased.clear()
+                if (fragments != null) paths = strokes.map(::strokePath)
+                fragments = null
                 stylusId = MotionEvent.INVALID_POINTER_ID
             } else if (active == null) {
+                for (i in 0 until event.historySize) erase(event.getHistoricalX(pointer, i), event.getHistoricalY(pointer, i))
                 erase(event.getX(pointer), event.getY(pointer))
+                if (released && fragments != null) {
+                    val next = checkNotNull(fragments)
+                    fragments = null
+                    paths = strokes.map(::strokePath)
+                    onChange(next)
+                }
                 // A whole eraser gesture is one edit, even across many motion events.
                 if (released && erased.isNotEmpty()) {
                     onChange(strokes.filterIndexed { i, _ -> i !in erased })
@@ -310,12 +369,13 @@ internal class PdfPageView(
                 }
             } else {
                 for (i in 0 until event.historySize) {
-                    append(event.getHistoricalX(pointer, i), event.getHistoricalY(pointer, i))
+                    append(event.getHistoricalX(pointer, i), event.getHistoricalY(pointer, i), event.getHistoricalPressure(pointer, i))
                 }
-                append(event.getX(pointer), event.getY(pointer))
+                append(event.getX(pointer), event.getY(pointer), event.getPressure(pointer), released)
                 if (released) {
                     removeCallbacks(hold)
-                    onChange(strokes + PdfStroke(active.tool, straight ?: live.toList(), active.color, active.width))
+                    onChange(strokes + PdfStroke(active.tool, straight ?: live.toList(), active.color, active.width,
+                        if (active.pressure) weights.toList() else null, active.opacity / 100f))
                     straight = null
                     live.clear()
                 }

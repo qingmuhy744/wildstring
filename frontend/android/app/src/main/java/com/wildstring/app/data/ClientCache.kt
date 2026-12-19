@@ -21,6 +21,7 @@ internal fun File.pruneCacheScopes(keep: Set<String>) {
 
 @Singleton
 class ClientCache @Inject constructor(@ApplicationContext context: Context, private val session: SessionStore, private val settings: AppSettings) {
+    private val pdfRoot = File(context.cacheDir, "pdf")
     private val metadataRoot = File(context.cacheDir, "private-metadata-v2")
     private val artworkRoot = File(context.cacheDir, "private-artwork-v2")
     private var metadata = BoundedFileStore(File(metadataRoot, "unselected"))
@@ -52,6 +53,7 @@ class ClientCache @Inject constructor(@ApplicationContext context: Context, priv
     }
     private fun prune() {
         val keep = session.retainedStorageScopes()
+        pdfRoot.pruneCacheScopes(keep)
         metadataRoot.pruneCacheScopes(keep)
         artworkRoot.pruneCacheScopes(keep)
     }

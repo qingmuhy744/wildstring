@@ -3,6 +3,10 @@ package com.wildstring.app
 import com.wildstring.app.data.PdfInk
 import com.wildstring.app.data.PdfStroke
 import com.wildstring.app.ui.PdfInkState
+import com.wildstring.app.ui.cut
+import com.wildstring.app.ui.PdfBrush
+import com.wildstring.app.ui.Nib
+import com.wildstring.app.ui.trimPdfCache
 import com.wildstring.app.ui.markerHeight
 import com.wildstring.app.ui.PdfGestures
 import com.wildstring.app.ui.PageTurn
@@ -16,49 +20,90 @@ import org.junit.Test
 class PdfInkTest {
     private val stroke = PdfStroke("pen", listOf(listOf(.3f, .4f)))
 
-    @Test fun flushBatchesEditsAndWaitsForTheLastRevisionBeforeTurning() = runBlocking {
+    @Test fun turnWaitsForDiskButNotForNetworkAndLaterEditsUseNextVersion() = runBlocking {
+        val disk = CompletableDeferred<Unit>()
+        val network = CompletableDeferred<Unit>()
         val calls = mutableListOf<PdfInk>()
-        val first = CompletableDeferred<Unit>()
-        val state = PdfInkState(this) {
+        var pending: PdfInk? = null
+        val state = PdfInkState(this, { disk.await(); pending = it }) {
             calls += it
-            first.await()
+            network.await()
             it.version + 1
         }
         state.edit(listOf(stroke))
         state.edit(listOf(stroke, stroke))
-        state.flush()
-        yield()
-        state.undo()
         var turned = false
         state.flush { turned = true }
-        assertFalse(turned)
-        assertEquals(listOf(PdfInk(0, listOf(stroke, stroke))), calls)
-        first.complete(Unit)
         yield()
-        assertEquals(PdfInk(1, listOf(stroke)), calls.last())
-        assertEquals(2, calls.size)
+        assertFalse(turned)
+        disk.complete(Unit)
+        repeat(4) { yield() }
         assertTrue(turned)
+        assertEquals(PdfInk(0, listOf(stroke, stroke)), pending)
+        assertEquals(listOf(pending), calls)
+        state.undo()
+        network.complete(Unit)
+        repeat(8) { yield() }
+        assertEquals(listOf(PdfInk(0, listOf(stroke, stroke)), PdfInk(1, listOf(stroke))), calls)
         assertFalse(state.dirty)
+        assertNull(pending)
     }
 
-    @Test fun saveFailureKeepsInkAndCancelsNavigation() = runBlocking {
-        var online = false
-        val state = PdfInkState(this) {
-            if (!online) throw IOException()
-            it.version + 1
-        }
+    @Test fun restoreUnsyncedPageAfterFailure() = runBlocking {
+        var draft: PdfInk? = null
+        val state = PdfInkState(this, { draft = it }) { throw IOException() }
+        state.edit(listOf(stroke))
+        state.flush()
+        repeat(4) { yield() }
+        assertTrue(state.dirty)
+        assertEquals(R.string.pdf_pending, state.error)
+        val resumed = PdfInkState(this, { draft = it }) { it.version + 1 }
+        resumed.recover(checkNotNull(draft))
+        repeat(4) { yield() }
+        assertEquals(listOf(stroke), resumed.strokes)
+        assertFalse(resumed.dirty)
+        assertNull(draft)
+    }
+
+    @Test fun failedDiskWriteDoesNotAbandonEdits() = runBlocking {
         var turned = false
+        val state = PdfInkState(this, { throw IOException() }) { error("not yet durable") }
         state.edit(listOf(stroke))
         state.flush { turned = true }
         yield()
-        assertTrue(state.dirty)
-        assertEquals(listOf(stroke), state.strokes)
-        assertEquals(R.string.pdf_unsaved, state.error)
-        online = true
-        state.retry()
-        yield()
-        assertFalse(state.dirty)
         assertFalse(turned)
+        assertTrue(state.dirty)
+        assertEquals(R.string.pdf_draft_failed, state.error)
+        state.discard()
+    }
+
+    @Test fun partialEraserCutsThroughLongSegmentsWithPressure() {
+        val pen = PdfBrush.create(Nib.Fountain)
+        val light = pen.pointWidth(.1f)
+        val heavy = pen.pointWidth(.9f)
+        assertTrue(pen.pressure && light < heavy)
+        val original = PdfStroke("pen", listOf(listOf(0f,.5f),listOf(1f,.5f)), widths = listOf(light,heavy))
+        val (left, right) = original.cut(50f,50f,10f,100f,100f)
+        assertEquals(.4f, left.points.last()[0], .0001f)
+        assertEquals(.6f, right.points.first()[0], .0001f)
+        assertTrue(left.widths!!.last() < right.widths!!.first())
+        assertEquals(left.points.size, left.widths!!.size)
+        assertTrue(stroke.cut(30f,40f,2f,100f,100f).isEmpty())
+    }
+
+    @Test fun cacheEvictsOldOriginalsOnly() {
+        val dir = java.nio.file.Files.createTempDirectory("pdf-cache").toFile()
+        try {
+            val old = dir.resolve("old.pdf").apply { writeBytes(ByteArray(600000)); setLastModified(1000) }
+            val recent = dir.resolve("new.pdf").apply { writeBytes(ByteArray(600000)) }
+            val draft = dir.resolve("ink.json").apply { writeText("pending") }
+            trimPdfCache(dir, 1)
+            assertFalse(old.exists())
+            assertTrue(recent.exists())
+            trimPdfCache(dir, 0)
+            assertFalse(recent.exists())
+            assertTrue(draft.exists())
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun highlighterKeepsItsHeightOnScansAndAcrossColumns() {

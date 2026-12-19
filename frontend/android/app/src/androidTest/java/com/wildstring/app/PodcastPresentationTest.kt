@@ -86,6 +86,8 @@ class PodcastPresentationTest {
         val action = mutableIntStateOf(0)
         val completed = mutableStateOf(false)
         @Volatile var articleStatus = 200
+        @Volatile var transcript = """{"status":"none"}"""
+        @Volatile var transcriptStatus = 200
         val articleGates = ConcurrentHashMap<String, CountDownLatch>()
         @Volatile var description = episode.description
         val server = MockWebServer()
@@ -100,6 +102,10 @@ class PodcastPresentationTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when {
                     request.path?.contains("/cover") == true -> MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
+                    request.path?.endsWith("/transcript") == true -> {
+                        articleGates["transcript"]?.await(12, TimeUnit.SECONDS)
+                        MockResponse().setResponseCode(transcriptStatus).setBody(transcript)
+                    }
                     request.path?.contains("/episodes/") == true -> {
                         val id = request.requestUrl!!.pathSegments.last()
                         val status = if (articleGates[id]?.await(15, TimeUnit.SECONDS) == false) 504 else articleStatus
@@ -127,7 +133,7 @@ class PodcastPresentationTest {
                                 if (rows.value) Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                                     Column(Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxWidth()) {
                                         EpisodeRowItem(episode.copy(completed = completed.value), isQueued = action.intValue == 1,
-                                            isActive = action.intValue == 2, isFavorite = true,
+                                            isActive = action.intValue >= 2, playing = action.intValue == 2, isFavorite = true,
                                             onPlay = { action.intValue = 2 }, onRestart = {}, onPlayNext = {},
                                             onAddToQueue = { action.intValue = 1 }, onRemoveFromQueue = { action.intValue = 0 }, onSave = {})
                                         EpisodeRowItem(episode.copy(id = "following-episode", title = "下一集：状态切换不应推动这张卡片"),
@@ -149,6 +155,42 @@ class PodcastPresentationTest {
             compose.runOnIdle { vm.settings.interfaceAnimations(true); vm.repository.session.invalidate() }
             server.close()
         }
+    }
+
+    @Test fun transcriptWaitsForAConfirmedResultAndRetainsLoadedLinesAcrossTabs(): Unit = Fixture().use { f ->
+        val gate = CountDownLatch(1)
+        f.articleGates["transcript"] = gate
+        f.transcript = """{"status":"ready","transcript":{"segments":[{"start":0,"end":8,"text":"河岸的声音"}]}}"""
+        fun transcript() = compose.onNodeWithTag("podcast-transcript-tab").performClick()
+        fun article() = compose.onNodeWithTag("podcast-article-tab").performClick()
+        fun waitFor(text: String) = compose.waitUntil(10000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        val empty = label(R.string.pod_transcript_empty)
+        transcript()
+        compose.onNodeWithTag("transcript-loading").assertIsDisplayed()
+        waitFor(label(R.string.pod_transcript_loading))
+        compose.onNodeWithText(empty).assertDoesNotExist()
+        if (InstrumentationRegistry.getArguments().containsKey("auditTheme")) android.os.SystemClock.sleep(450)
+        auditShot("transcript-waiting")
+        gate.countDown()
+        waitFor("河岸的声音")
+        article()
+        val refresh = CountDownLatch(1)
+        f.articleGates["transcript"] = refresh
+        f.transcriptStatus = 503
+        transcript()
+        compose.onNodeWithText("河岸的声音").assertIsDisplayed()
+        compose.onNodeWithText(empty).assertDoesNotExist()
+        refresh.countDown()
+        waitFor(label(R.string.pod_transcript_load_failed))
+        compose.onNodeWithText(empty).assertDoesNotExist()
+        if (InstrumentationRegistry.getArguments().containsKey("auditTheme")) android.os.SystemClock.sleep(450)
+        auditShot("transcript-failed")
+        f.transcript = """{"status":"none"}"""
+        f.transcriptStatus = 200
+        compose.onNodeWithText(label(R.string.pod_transcript_retry)).performClick()
+        waitFor(empty)
+        if (InstrumentationRegistry.getArguments().containsKey("auditTheme")) android.os.SystemClock.sleep(450)
+        auditShot("transcript-none")
     }
 
     @Test fun artworkUsesAvailableHeightAndBalancesTheTitleGroup(): Unit = Fixture().use { f ->
@@ -204,6 +246,9 @@ class PodcastPresentationTest {
                 MotionAssertions.staysPut("following episode top", followingEdges.map { it.top })
             assertTrue(problems.joinToString("\n") + "\n$rowEdges", problems.isEmpty())
             compose.onNodeWithText(label(R.string.podcast_playing)).assertIsNotEnabled()
+            compose.runOnIdle { f.action.intValue = 3 }
+            compose.onNodeWithText(label(R.string.playback_paused)).assertIsNotEnabled()
+            compose.onNodeWithText(label(R.string.podcast_playing)).assertDoesNotExist()
             compose.runOnIdle { f.action.intValue = 1 }
             compose.onNodeWithText(label(R.string.podcast_queue_added)).performClick()
             assertEquals(0, f.action.intValue)

@@ -1,7 +1,6 @@
 package com.wildstring.app.ui
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
@@ -32,12 +31,13 @@ import com.wildstring.app.R
 import com.wildstring.app.data.*
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
 @Composable
-internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: Int?, close: () -> Unit) {
+internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?, close: () -> Unit) {
+    val repository = vm.repository
+    val drafts = vm.pdfDrafts
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
     val owner = remember { RequestOwner(repository.session.cacheScope()) }
     val sync = remember { BookSync(repository, book.id, "reading",
@@ -48,27 +48,28 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
     var error by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val pens = remember { PdfPens(context.getSharedPreferences("pdf-tools", 0)) }
-    var fitWidth by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    var scale by remember { mutableFloatStateOf(1f) }
+    var direction by remember { mutableIntStateOf(1) }
     val path = edition?.let { "api/v1/books/${book.id}/ebook/pdf/${it.sha256}/$page" }
-    val ink = remember(path) {
-        PdfInkState(scope) { value ->
-            withContext(Dispatchers.IO) {
-                repository.api().savePdfInk("$path/ink", value, owner).get("version").asInt
-            }
-        }
-    }
+    val ink = remember(path) { edition?.let { drafts.page(book.id, it.sha256, page, owner) } }
+    val pages = remember(edition) { edition?.let { PdfPages(context, repository, owner, book.id, it.sha256, it.chapters.size) } }
+    LaunchedEffect(pages, pens.cacheMode, pens.cacheMb) { pages?.prepare(pens) }
+    val pending = edition?.let { drafts.status(book.id, it.sha256) }.orEmpty()
+    val problem = pending.firstOrNull { it.second.error != 0 }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, ink) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) ink.flush()
+            if (event == Lifecycle.Event.ON_PAUSE) ink?.flush()
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
     fun move(target: Int) {
         pens.settings = false
-        ink.flush { page = target }
+        ink?.flush {
+            direction = if (target < page) -1 else 1
+            page = target
+        }
     }
     var outline by remember { mutableStateOf(false) }
     var jump by remember { mutableStateOf(false) }
@@ -88,13 +89,14 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
             controller.systemBarsBehavior = previous
         }
     }
-    BackHandler { if (immersive) immersive = false else ink.flush(close) }
+    BackHandler { if (immersive) immersive = false else if (ink == null) close() else ink.flush(close) }
     LaunchedEffect(attempt) {
         error = null
         try {
             val manifest = repository.api().bookManifest(book.id)
             val progress = sync.load()
             page = (initialPage ?: progress.spine).coerceIn(0, manifest.chapters.lastIndex)
+            drafts.recover(book.id, manifest.sha256, owner)
             edition = manifest
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = friendlyError(e) }
@@ -103,7 +105,7 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
         Column(Modifier.fillMaxSize().windowInsetsPadding(if (immersive) WindowInsets.displayCutout else WindowInsets.safeDrawing)) {
             if (!immersive) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ ink.flush(close) }) {
+                    IconButton({ if (ink == null) close() else ink.flush(close) }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
                     }
                     Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -121,25 +123,22 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if ((pad || ink.dirty) && ink.ready) {
+                    if (pad && ink != null && ink.ready) {
                         val (icon, label) = when {
-                            ink.error != 0 -> Icons.Default.CloudOff to ink.error
-                            ink.dirty -> Icons.Default.Sync to R.string.pdf_saving
+                            problem != null -> Icons.Default.CloudOff to problem.second.error
+                            pending.isNotEmpty() -> Icons.Default.Sync to R.string.pdf_saving
                             else -> Icons.Default.CloudDone to R.string.pdf_synced
                         }
-                        Icon(icon, stringResource(label), Modifier.padding(horizontal = 12.dp).testTag("pdf-sync"),
-                            tint = when {
-                                ink.error != 0 -> MaterialTheme.colorScheme.error
-                                ink.dirty -> MaterialTheme.colorScheme.primary
+                        IconButton({ problem?.let { move(it.first) } }, enabled = problem != null,
+                            modifier = Modifier.testTag("pdf-sync")) {
+                            Icon(icon, stringResource(label), tint = when {
+                                problem != null -> MaterialTheme.colorScheme.error
+                                pending.isNotEmpty() -> MaterialTheme.colorScheme.primary
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             })
+                        }
                     }
-                    IconButton({ fitWidth = true; resetZoom++ }, Modifier.testTag("pdf-fit-width")) {
-                        Icon(Icons.Default.SwapHoriz, stringResource(R.string.pdf_fit_width))
-                    }
-                    IconButton({ fitWidth = false; resetZoom++ }) {
-                        Icon(Icons.Default.ZoomOutMap, stringResource(R.string.pdf_reset))
-                    }
+                    PdfZoom(scale) { scale = it; resetZoom++ }
                     IconButton({ gestures = true }, Modifier.testTag("pdf-gestures")) {
                         Icon(Icons.Default.Settings, stringResource(R.string.pdf_gestures))
                     }
@@ -147,7 +146,7 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
                 HorizontalDivider()
             }
             val document = edition
-            if (document == null) {
+            if (document == null || pages == null || ink == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (error == null) CircularProgressIndicator()
                     else TextButton({ attempt++ }) { Text(error.orEmpty() + " · " + stringResource(R.string.books_retry)) }
@@ -156,7 +155,8 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
             }
             key(document.sha256, page) {
                 PdfPage(repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
-                    pad, pens, ink, resetZoom, fitWidth, { fitWidth = it }, immersive) { delta ->
+                    pad, pens, ink, resetZoom, scale, { scale = it }, immersive, pages, direction,
+                    discard = { drafts.discard(book.id, document.sha256, page) }) { delta ->
                     if (delta == 0) immersive = !immersive
                     else if (page + delta in 0 until count) move(page + delta)
                 }
@@ -165,7 +165,9 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
     }
     if (outline) PdfContentsSheet(repository, book.id, edition?.sha256, page,
         close = { outline = false }, select = ::move)
-    if (gestures) PdfGestureSettings(pens) { gestures = false }
+    if (gestures) PdfGestureSettings(pens, clear = {
+        pages?.clear()
+    }) { gestures = false }
     if (jump) {
         var target by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { jump = false },
@@ -183,17 +185,54 @@ internal fun PdfReader(repository: Repository, book: BookSummary, initialPage: I
     }
 }
 
-private suspend fun Api.bitmap(url: String, owner: RequestOwner): Bitmap = withContext(Dispatchers.IO) {
-    pdfPage(url, owner).use { BitmapFactory.decodeStream(it.byteStream()) ?: throw IOException() }
+@Composable
+private fun PdfZoom(scale: Float, choose: (Float) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    var custom by remember { mutableStateOf(false) }
+    val percent = stringResource(R.string.pdf_percent, (scale * 100).toInt())
+    val title = when (scale) {
+        0f -> stringResource(R.string.pdf_width)
+        1f -> stringResource(R.string.pdf_whole_page)
+        -1f -> stringResource(R.string.pdf_actual)
+        else -> percent
+    }
+    Box {
+        TextButton({ menu = true }, Modifier.testTag("pdf-zoom"), contentPadding = PaddingValues(horizontal = 6.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium)
+            Icon(Icons.Default.ArrowDropDown, stringResource(R.string.pdf_zoom), Modifier.size(18.dp))
+        }
+        DropdownMenu(menu, { menu = false }) {
+            for ((factor, label) in listOf(0f to R.string.pdf_fit_width, 1f to R.string.pdf_whole_page, -1f to R.string.pdf_actual)) {
+                DropdownMenuItem(text = { Text(stringResource(label)) },
+                    modifier = Modifier.testTag(if (factor == 0f) "pdf-fit-width" else "pdf-scale-$factor"),
+                    trailingIcon = { if (scale == factor) Icon(Icons.Default.Check, null) },
+                    onClick = { choose(factor); menu = false })
+            }
+            DropdownMenuItem(text = { Text(stringResource(R.string.pdf_custom)) },
+                onClick = { menu = false; custom = true })
+        }
+    }
+    if (custom) {
+        var value by remember { mutableIntStateOf((scale * 100).toInt().coerceIn(100, 500)) }
+        AlertDialog(onDismissRequest = { custom = false },
+            text = { Column {
+                PdfRange(R.string.pdf_zoom, value, 100..500, 5, stringResource(R.string.pdf_percent, value)) { value = it }
+            } },
+            dismissButton = { TextButton({ custom = false }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = { TextButton({ choose(value / 100f); custom = false }) { Text(stringResource(R.string.pdf_go)) } })
+    }
 }
 
 @Composable
 private fun ColumnScope.PdfPage(
     repository: Repository, owner: RequestOwner, sync: BookSync, path: String, page: Int,
     last: Boolean, pad: Boolean, pens: PdfPens, ink: PdfInkState, resetZoom: Int,
-    fitWidth: Boolean, fit: (Boolean) -> Unit, immersive: Boolean, navigate: (Int) -> Unit,
+    scale: Float, fit: (Float) -> Unit, immersive: Boolean, pages: PdfPages, direction: Int,
+    discard: suspend () -> Unit, navigate: (Int) -> Unit,
 ) {
-    var image by remember { mutableStateOf<Bitmap?>(null) }
+    val scope = rememberCoroutineScope()
+    var image by remember { mutableStateOf(pages.cached(page)) }
+    var inkFailed by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var progressError by remember { mutableStateOf<String?>(null) }
@@ -203,15 +242,24 @@ private fun ColumnScope.PdfPage(
     var refineRetry by remember { mutableIntStateOf(0) }
     var lines by remember { mutableStateOf(emptyList<List<Float>>()) }
     LaunchedEffect(retry) {
+        if (ink.ready) return@LaunchedEffect
+        inkFailed = false
+        try { ink.load(repository.api().pdfInk("$path/ink", owner)) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { inkFailed = true }
+    }
+    LaunchedEffect(page, pages.local, image != null) {
+        if (pages.local && image != null) pages.prefetch(page, direction)
+    }
+    LaunchedEffect(retry) {
+        if (image != null && !failed) return@LaunchedEffect
         failed = false
-        try {
-            val api = repository.api()
-            val current = api.pdfInk("$path/ink", owner)
-            val bitmap = api.bitmap("$path/page.jpg", owner)
-            ink.load(current)
-            image = bitmap
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true; return@LaunchedEffect }
+        try { image = pages.page(page) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { failed = true }
+    }
+    LaunchedEffect(image) {
+        if (image == null) return@LaunchedEffect
         try {
             sync.save(jsonBody("spine_index" to page, "block_index" to 0, "char_offset" to 0,
                 "reading_mode" to "paginated", "completed" to last))
@@ -235,11 +283,12 @@ private fun ColumnScope.PdfPage(
             return@LaunchedEffect
         }
         try {
-            detail = request to repository.api().bitmap("$path/detail.png?${request.query}", owner)
+            detail = request to pages.page(page, request)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { refineError = true }
     }
 
+    if (inkFailed) TextButton({ retry++ }) { Text(stringResource(R.string.pdf_ink_failed)) }
     progressError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (ink.full) Text(stringResource(R.string.pdf_full))
     if (ink.error != 0) {
@@ -247,11 +296,11 @@ private fun ColumnScope.PdfPage(
             Text(stringResource(ink.error), color = MaterialTheme.colorScheme.error)
             Row {
                 if (ink.error != R.string.pdf_conflict) TextButton(ink::retry) { Text(stringResource(R.string.books_retry)) }
-                TextButton({
-                    image = null
-                    region = null
-                    ink.discard()
-                    retry++
+                if (ink.error == R.string.pdf_conflict) TextButton({
+                    scope.launch {
+                        discard()
+                        retry++
+                    }
                 }) { Text(stringResource(R.string.pdf_discard)) }
             }
         }
@@ -273,9 +322,9 @@ private fun ColumnScope.PdfPage(
                         if (!last) add(CustomAccessibilityAction(next) { navigate(1); true })
                     }
                 },
-                update = { view -> view.show(ink.strokes, pad, resetZoom, fitWidth, lines, detail) },
+                update = { view -> view.show(ink.strokes, pad && ink.ready, resetZoom, scale, lines, detail) },
             )
-            if (pad) PdfToolbox(pens, ink)
+            if (pad && ink.ready) PdfToolbox(pens, ink)
             if (refineError) FilledTonalButton({ refineRetry++ }, Modifier.align(Alignment.BottomCenter)) {
                 Text(stringResource(R.string.pdf_detail_failed))
             }

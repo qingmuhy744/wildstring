@@ -153,6 +153,7 @@ class PodcastPlayerLayoutTest {
             }
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when {
+                    request.path?.endsWith("/transcript") == true -> MockResponse().setBody("""{"status":"none"}""")
                     request.path?.contains("/episodes/layout-episode") == true -> MockResponse().setHeader("Content-Type", "application/json").setBody(Gson().toJson(episode))
                     request.path?.contains("/cover") == true -> MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(cover))
                     else -> MockResponse().setResponseCode(404)
@@ -213,6 +214,7 @@ class PodcastPlayerLayoutTest {
                     compose.onNodeWithTag("podcast-transcript-tab").assertIsSelected()
                     compose.onNodeWithTag("podcast-transcript").assertIsDisplayed()
                     compose.onNodeWithTag("podcast-episode-favorite").assertIsDisplayed()
+                    compose.waitUntil(5000) { compose.onAllNodesWithText(uiString(R.string.pod_transcript_timeline)).fetchSemanticsNodes().isNotEmpty() }
                     compose.onNodeWithText(uiString(R.string.pod_transcript_timeline)).assertIsDisplayed()
                     capture("podcast-transcript-$suffix")
                     compose.runOnIdle {
