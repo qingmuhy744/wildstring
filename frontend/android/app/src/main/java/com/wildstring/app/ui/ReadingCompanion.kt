@@ -15,6 +15,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.gson.JsonObject
 import com.wildstring.app.R
 import com.wildstring.app.data.*
@@ -47,58 +51,47 @@ internal class ReadingQuestion(
 @Composable
 internal fun companionLocale() = if (LocalConfiguration.current.locales[0].language == "zh") "zh" else "en"
 
+internal val LocalAssistantModels = compositionLocalOf<List<JsonObject>> { emptyList() }
+
 @Composable
-internal fun CompanionModel(vm: MusicViewModel, selected: String, enabled: Boolean, change: (String) -> Unit) {
-    var models by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    var retry by remember { mutableIntStateOf(0) }
-    var failed by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(vm.agent, retry) {
-        failed = false
-        try {
-            models = vm.agent.all("connections").filter { it.flag("enabled") }
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
-    }
-    val local = stringResource(R.string.book_recall_local)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (models.isEmpty()) {
-            Text(local, style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else Box(Modifier.weight(1f, fill = false)) {
-            TextButton({ expanded = true }, enabled = enabled) {
-                val current = models.firstOrNull { it.text("id") == selected }
-                Text(current?.text("name") ?: local, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false))
-                Icon(Icons.Default.ArrowDropDown, null)
-            }
-            DropdownMenu(expanded, { expanded = false }) {
-                DropdownMenuItem({ Text(local) }, { expanded = false; change("local") })
-                models.forEach { model ->
-                    DropdownMenuItem({ Text(model.text("name") + " · " + model.text("model")) },
-                        { expanded = false; change(model.text("id")) })
-                }
-            }
+internal fun ProvideAssistantModels(vm: MusicViewModel, content: @Composable () -> Unit) {
+    val profile by vm.repository.session.profiles.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var models by remember(profile) { mutableStateOf<List<JsonObject>>(emptyList()) }
+    LaunchedEffect(profile, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            models = try {
+                vm.agent.all("connections").filter { it.flag("enabled") }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { emptyList() }
         }
-        if (failed) TextButton({ retry++ }) { Text(stringResource(R.string.book_models_retry)) }
     }
-    if (selected != "local") Text(stringResource(R.string.book_model_notice),
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    CompositionLocalProvider(LocalAssistantModels provides models, content = content)
+}
+
+@Composable
+internal fun CompanionModel(selected: String, enabled: Boolean, notice: Int, change: (String) -> Unit) {
+    AgentConnectionChoice(LocalAssistantModels.current, selected, enabled, compact = true) {
+        if (it != null && it != selected) change(it)
+    }
+    Text(stringResource(notice), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
 internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, jump: (Int, Int, Int) -> Unit) {
     val scope = rememberCoroutineScope()
     val locale = companionLocale()
-    var model by remember { mutableStateOf("local") }
-    var full by remember { mutableStateOf(false) }
+    val models = LocalAssistantModels.current
+    if (models.isEmpty()) return
+    var model by remember(models.map { it.text("id") }) { mutableStateOf(models.first().text("id")) }
+    var full by remember(model) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    var session by remember { mutableStateOf<String?>(null) }
-    var reply by remember { mutableStateOf<JsonObject?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var session by remember(model) { mutableStateOf<String?>(null) }
+    var reply by remember(model) { mutableStateOf<JsonObject?>(null) }
+    var error by remember(model) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    val local = model == "local"
     val recap = stringResource(R.string.book_recall_here)
     val failed = stringResource(R.string.book_recall_error)
     val tooLong = stringResource(R.string.book_recall_long)
@@ -114,9 +107,8 @@ internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, jum
             error = tooLong
             return
         }
-        val subject = if (local && question.range == null && text != recap) text.take(64) else question.name
-        val reader = question.payload(full, subject, card)
-        if (session != null && !local) reader.remove("start")
+        val reader = question.payload(full, question.name, card)
+        if (session != null) reader.remove("start")
         busy = true
         error = null
         scope.launch {
@@ -138,17 +130,16 @@ internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, jum
     }
     Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).testTag("reading-companion"),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        CompanionModel(vm, model, !busy) { model = it; full = false; reset() }
+        CompanionModel(model, !busy, R.string.book_model_notice) { model = it; full = false; reset() }
         val chapter = question.edition.chapters.getOrNull(question.spine)?.title.orEmpty()
-        if (local) Text(stringResource(R.string.book_scope, chapter), style = MaterialTheme.typography.labelMedium)
-        else TextButton({ if (full) { full = false; reset() } else confirm = true }, enabled = !busy) {
+        TextButton({ if (full) { full = false; reset() } else confirm = true }, enabled = !busy) {
             Text(if (full) stringResource(R.string.book_full) else stringResource(R.string.book_scope, chapter))
             Icon(Icons.Default.ArrowDropDown, null)
         }
         question.range?.let {
             Text(it.text, maxLines = 3, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!local && question.name.isNotEmpty()) {
+        if (question.name.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState())) {
                 for (label in listOf(R.string.book_who, R.string.book_relations, R.string.book_events)) {
                     val title = stringResource(label)
@@ -156,14 +147,13 @@ internal fun ReadingCompanion(vm: MusicViewModel, question: ReadingQuestion, jum
                 }
             }
         }
-        if (!local || question.range == null) OutlinedTextField(
+        OutlinedTextField(
             input, { input = it }, Modifier.fillMaxWidth(), maxLines = 3,
-            label = { Text(stringResource(if (local) R.string.book_lookup else R.string.ask_assistant)) },
+            label = { Text(stringResource(R.string.ask_assistant)) },
             enabled = !busy,
         )
         Button({ ask(input.trim().ifEmpty { recap }) }, enabled = !busy, modifier = Modifier.testTag("reading-send")) {
-            Text(if (input.isNotBlank()) stringResource(if (local) R.string.books_search else R.string.agent_ws_chat_send)
-                else if (question.range != null && local) stringResource(R.string.book_sources) else recap)
+            Text(if (input.isNotBlank()) stringResource(R.string.agent_ws_chat_send) else recap)
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

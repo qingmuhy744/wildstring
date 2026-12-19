@@ -1,6 +1,7 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.wildstring.app.playback
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingSimpleBasePlayer
@@ -37,6 +38,7 @@ internal class CastSessionPlayer(
     private val local: Player,
     private val binding: CastSessionBinding,
     private val isSystemRequest: () -> Boolean,
+    private val bookArtwork: (String) -> String? = { null },
     private val trackById: (String) -> Track?,
 ) : ForwardingSimpleBasePlayer(local) {
     private var castState = CastUiState()
@@ -95,6 +97,7 @@ internal class CastSessionPlayer(
                 .setTitle(track?.title ?: if (chapter) AppLanguage.string(R.string.books_audiobook) else remoteId)
                 .setArtist(track?.artist)
                 .setAlbumTitle(track?.album)
+                .setArtworkUri(track?.takeIf { it.hasCover }?.bookClip?.bookId?.let(bookArtwork)?.let(Uri::parse))
                 .setDurationMs((remote.durationMs ?: track?.durationMs)?.takeIf { it > 0 })
                 .setExtras(Bundle().apply { putString("track_id", remoteId) })
                 .build()

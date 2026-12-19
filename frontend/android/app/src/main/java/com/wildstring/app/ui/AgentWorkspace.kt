@@ -74,7 +74,7 @@ internal fun albumDraftTarget(before: JsonObject, payload: JsonObject): String =
                     "notifications" -> AgentNotifications(vm, { type, id -> selected = id; tab = type }, onOpenAction)
                     "drafts" -> AgentDrafts(vm, selected)
                     "tasks" -> WebManagement(vm, taskId = selected)
-                    "connections" -> WebManagement(vm)
+                    "connections" -> ModelConnectionsLink(vm)
                     "research" -> AgentResearch(vm)
                     else -> AgentChannels(vm)
                 }
@@ -477,6 +477,12 @@ internal fun managementWebLink(endpoint: okhttp3.HttpUrl?) =
     endpoint?.newBuilder()?.setQueryParameter("manage", "1")?.build()?.toString()
 
 @Composable
+internal fun ModelConnectionsLink(vm: MusicViewModel) {
+    val url = vm.repository.session.endpoint?.newBuilder()?.setQueryParameter("view", "assistant-settings")?.build()
+    WebLinkActions(url?.toString(), R.string.manage_open_web)
+}
+
+@Composable
 internal fun WebManagement(vm: MusicViewModel, taskId: String? = null, compact: Boolean = false) {
     val endpoint = vm.repository.session.endpoint
     val uri = if (taskId == null) managementWebLink(endpoint) else draftWebLink(endpoint, taskId, task = true)
@@ -824,7 +830,10 @@ internal fun catalogGapArtist(content: String): String? {
     val links = LocalUriHandler.current
     var showSummary by remember { mutableStateOf(false) }
     var conversations by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var conversation by remember { mutableStateOf<JsonObject?>(null) }
-    var connections by remember { mutableStateOf<List<JsonObject>>(emptyList()) }; var connection by rememberSaveable { mutableStateOf<String?>(null) }
+    val connections = LocalAssistantModels.current
+    if (connections.isEmpty()) return
+    var selectedModel by rememberSaveable { mutableStateOf<String?>(null) }
+    val connection = (connections.firstOrNull { it.text("id") == selectedModel } ?: connections.first()).text("id")
     var input by rememberSaveable { mutableStateOf("") }; var history by remember { mutableStateOf(false) }
     var selectedConversationId by rememberSaveable { mutableStateOf<String?>(null) }
     var topic by rememberSaveable { mutableStateOf<AssistantTopic?>(null) }
@@ -865,13 +874,8 @@ internal fun catalogGapArtist(content: String): String? {
     }
     LaunchedEffect(Unit) {
         action.run {
-            val loadedConnections = vm.agent.all("connections")
-            connections = loadedConnections
             selectedConversationId?.let { selectConversation(vm.agent.request("conversations/$it")) }
             conversations = loadConversationsWithSummarizedTitles()
-            if (connection == null) {
-                connection = loadedConnections.firstOrNull { it.flag("enabled") }?.text("id")
-            }
         }
         restoringConversation = false
         if (action.message == AppLanguage.string(R.string.completed) || action.message == "\u5df2\u5b8c\u6210") action.message = null
@@ -904,7 +908,7 @@ internal fun catalogGapArtist(content: String): String? {
             items(conversations, key = { it.text("id") }) { item ->
                 ListItem(headlineContent = { Text(item.text("title"), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     colors = ListItemDefaults.colors(containerColor = if (conversation?.text("id") == item.text("id")) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow),
-                    modifier = Modifier.testTag("history-open-${item.text("id")}").semantics { selected = conversation?.text("id") == item.text("id") }.clickable(enabled = !action.busy) { topic = null; history = false; scope.launch { action.run { selectConversation(vm.agent.request("conversations/${item.text("id")}")); connection = conversation?.text("connection_id")?.takeIf { it.isNotBlank() } } } },
+                    modifier = Modifier.testTag("history-open-${item.text("id")}").semantics { selected = conversation?.text("id") == item.text("id") }.clickable(enabled = !action.busy) { topic = null; history = false; scope.launch { action.run { selectConversation(vm.agent.request("conversations/${item.text("id")}")); selectedModel = conversation?.text("connection_id")?.takeIf { it.isNotBlank() } } } },
                     trailingContent = { Box {
                         IconButton({ historyMenu = item.text("id") }, enabled = !action.busy, modifier = Modifier.testTag("history-actions-${item.text("id")}")) { Icon(Icons.Default.MoreVert, stringResource(R.string.agent_ws_conversation_actions, item.text("title"))) }
                         DropdownMenu(historyMenu == item.text("id"), { historyMenu = null }) {
@@ -951,7 +955,7 @@ internal fun catalogGapArtist(content: String): String? {
                             }
                         }
                         Box(Modifier.weight(1f).testTag("assistant-model"), contentAlignment = Alignment.CenterStart) {
-                            AgentConnectionChoice(connections, connection, !action.busy, compact = true) { connection = it }
+                            AgentConnectionChoice(connections, connection, !action.busy, compact = true) { selectedModel = it }
                         }
                         val historyInMenu = !split && onPlayer != null && onSettings != null
                         fun openHistory() {
@@ -1239,12 +1243,10 @@ internal fun catalogGapArtist(content: String): String? {
                         }
                         conversation?.objects("runs")?.forEach { run ->
                             val failed = run.text("error_code").isNotBlank() || run.text("status") in setOf("failed", "interrupted")
-                            val fallback = run.text("status") == "local_fallback"
-                            if (!failed && !fallback) return@forEach
+                            if (!failed) return@forEach
                             item(key = "run-${run.text("id")}") {
-                                if (fallback) Text(stringResource(R.string.agent_ws_local_search_fallback), style = MaterialTheme.typography.bodySmall)
-                                if (failed) Text(stringResource(R.string.agent_ws_run_failed_status, run.text("status"), run.text("error_code")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                                if (failed) AgentTrace(run)
+                                Text(stringResource(R.string.agent_ws_run_failed_status, run.text("status"), run.text("error_code")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                AgentTrace(run)
                             }
                         }
                         item {

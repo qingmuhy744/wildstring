@@ -1030,7 +1030,7 @@ function DiscoveryPage({
           onChange={setDraftPreferences}
           busy={!!busy}
           connections={connections.items}
-          connectionsBusy={connections.loading || connections.unsupported}
+          connectionsBusy={connections.loading || !!connections.error}
           onConnections={onConnections}
           onSave={() =>
             void action('discover.messages.savingPreferences', async () => {

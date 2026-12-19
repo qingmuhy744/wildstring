@@ -107,6 +107,7 @@ async function createConnection(page: Page): Promise<string> {
     data: { name: '书目测试模型', model: 'curation-fixture', base_url: 'https://model.example/v1' },
   });
   expect(response.ok()).toBeTruthy();
+  await page.reload();
   return (await response.json()).id;
 }
 

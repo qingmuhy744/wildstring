@@ -780,7 +780,6 @@
     <string name="agent_ws_in_app_notifications_hint">无需开启系统推送权限。登录、回到前台或恢复联网后自动读取结果。</string>
     <string name="agent_ws_inherit_proxy_hint">沿用服务端网络与代理设置。</string>
     <string name="agent_ws_intake_source_hint">导入来源：%1$s。应用后安排复制到托管曲库，保留导入源。</string>
-    <string name="agent_ws_local_search_fallback">本地关键词检索 · 未调用模型</string>
     <string name="agent_ws_lyrics_song_source">歌曲：%1$s · %2$s</string>
     <string name="agent_ws_mark_all_read">全部已读</string>
     <string name="agent_ws_marking_read">正在标为已读</string>

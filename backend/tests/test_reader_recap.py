@@ -109,8 +109,7 @@ def test_reading_context_stops_before_reveal_and_survives_retry(
         assert "未来名字" not in str(prompts[-1]) and "海宁是谁" not in str(prompts[-1])
         count = len(prompts)
         only = ask(api, new(api), scope | {"mode": "source"})
-        assert "最后把信" in only.json()["messages"][-1]["content"]
-        assert "未来名字" not in only.text and len(prompts) == count
+        assert only.status_code == 422 and len(prompts) == count
 
         def card_model(*args, **kwargs):
             return {

@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 import subprocess
-from contextlib import contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -234,6 +234,52 @@ def main() -> None:
         with fixture as drive:
             app = create_app(settings)
             platform = app.state.agent_platform
+            if api_only:
+                from wildstring.agent_models import Connection
+
+                original_lifespan = app.router.lifespan_context
+
+                @asynccontextmanager
+                async def with_reading_model(application):
+                    async with original_lifespan(application):
+                        with database.connect() as db:
+                            owner = db.execute(
+                                "SELECT id FROM users WHERE profile='owner'"
+                            ).fetchone()
+                        platform.save_connection(
+                            platform.current_actor(owner[0]),
+                            Connection(
+                                name="阅读测试",
+                                base_url="https://fixture.invalid",
+                                model="reading-fixture",
+                            ),
+                        )
+                        yield
+
+                app.router.lifespan_context = with_reading_model
+
+            model_request = platform.model_request
+
+            def reading_model(actor, configuration, messages, **kwargs):
+                if configuration["model"] != "reading-fixture":
+                    return model_request(actor, configuration, messages, **kwargs)
+                if kwargs.get("tools"):
+                    return {"content": "Synthetic response"}
+                source = json.loads(messages[-1]["content"])
+                if "selection" in source:
+                    if "完全没有出现" in source["question"]:
+                        return {"content": "还没找到相符的原文。"}
+                    if "JSON" in messages[0]["content"]:
+                        first = source["evidence"][0]
+                        return {
+                            "content": json.dumps(
+                                {"events": [{"text": first["text"], "source": 1}]}
+                            )
+                        }
+                    return {"content": source["selection"] or "还没找到相符的原文。"}
+                return {"content": "刚刚回顾了开头的情节。 [1][2]"}
+
+            platform.model_request = reading_model
             model_loop = platform.model_loop
 
             def fixture_model(actor, configuration, messages, **kwargs):

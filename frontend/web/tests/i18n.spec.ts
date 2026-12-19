@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { section, test } from './helpers';
+import { readingModel, section, test } from './helpers';
 
 test.use({ locale: 'en-US' });
 
@@ -135,21 +135,24 @@ test('recommendation page, preferences and charts are translated', async ({ page
   ).toBeVisible();
 });
 
-test('assistant chat uses English labels and fallback text', async ({ page }, info) => {
+test('assistant chat uses English labels and the selected model', async ({ page }, info) => {
   await signIn(page);
-  await section(page, 'Assistant');
-  const panel = page.getByRole('region', { name: 'WildString Assistant', exact: true });
-  await expect(panel.getByRole('heading', { name: 'WildString Assistant' })).toBeVisible();
-  const composer = panel.getByLabel('Message for the assistant');
-  await expect(composer).toBeVisible();
-  await expect(panel.getByText('Enter to send · Shift + Enter for newline')).toBeVisible();
-  await composer.fill('calm music for tonight');
-  await panel.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(panel.locator('.workspace-message.assistant')).toContainText(
-    'Local keyword search. No model was called.',
-  );
-  await expect(panel.getByText('Local keyword search · no model called')).toBeVisible();
-  if (shots) await page.screenshot({ path: `${shots}/${info.project.name}-assistant-en.png` });
+  const remove = await readingModel(page);
+  try {
+    await section(page, 'Assistant');
+    const panel = page.getByRole('region', { name: 'WildString Assistant', exact: true });
+    await expect(panel.getByRole('heading', { name: 'WildString Assistant' })).toBeVisible();
+    const composer = panel.getByLabel('Message for the assistant');
+    await expect(composer).toBeVisible();
+    await expect(panel.getByText('Enter to send · Shift + Enter for newline')).toBeVisible();
+    await composer.fill('calm music for tonight');
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(panel.locator('.workspace-message.assistant')).toContainText('Synthetic response');
+    await expect(panel.locator('option[value=local]')).toHaveCount(0);
+    if (shots) await page.screenshot({ path: `${shots}/${info.project.name}-assistant-en.png` });
+  } finally {
+    await remove();
+  }
 });
 
 test('AI find uses English fallback titles', async ({ page }) => {
@@ -170,7 +173,6 @@ test('AI find uses English fallback titles', async ({ page }) => {
 });
 
 test('assistant compact quota explains the remaining daily calls in English', async ({ page }) => {
-  await signIn(page);
   await page.route('**/api/v1/agent/connections?*', (route) =>
     route.fulfill({
       json: {
@@ -191,6 +193,7 @@ test('assistant compact quota explains the remaining daily calls in English', as
       },
     }),
   );
+  await signIn(page);
   await page.locator('.sidebar').getByRole('button', { name: 'Assistant', exact: true }).click();
   await page.locator('.assistant-page .model-connection-choice select').selectOption('quota-test');
   const quota = page.locator('.assistant-page .model-budget-chip');

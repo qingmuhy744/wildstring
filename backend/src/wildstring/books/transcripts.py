@@ -1,6 +1,7 @@
 """Chapter-scoped ASR. Neither the ebook nor the file path leaves the server."""
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
@@ -80,7 +81,8 @@ def available(db, book):
 class RecapRequest(BaseModel, extra="forbid"):
     chapter_index: Index
     position_ms: Index
-    connection_id: str = Field(default="local", min_length=1, max_length=128)
+    connection_id: str = Field(min_length=1, max_length=128)
+    question: str = Field(default="", max_length=500)
     locale: Literal["zh", "en"] = "zh"
 
 
@@ -96,34 +98,80 @@ def completed_segments(db, book_id, chapter):
     return None
 
 
+def transcript_coverage(db, book_id):
+    """Report availability for an already authorized book, without reading transcript text."""
+    rows = db.execute(
+        """SELECT f.sha256,c.start_file_ms,c.end_file_ms,j.extra_options_json
+           FROM book_audiobook_chapters c JOIN book_audiobook_files f USING(book_id,file_index)
+           LEFT JOIN compute_jobs j ON j.rowid=(
+               SELECT rowid FROM compute_jobs WHERE book_id=c.book_id AND chapter_index=c.chapter_index
+               AND status='completed' ORDER BY rowid DESC LIMIT 1
+           ) WHERE c.book_id=? AND NOT c.hidden""",
+        (book_id,),
+    ).fetchall()
+    ready = sum(
+        signature(json.loads(row["extra_options_json"])) == signature(row)
+        for row in rows
+        if row["extra_options_json"]
+    )
+    return {"visible_chapters": len(rows), "ready_chapters": ready, "text_included": False}
+
+
 def listening_evidence(db, book_id, body):
     chapters = db.execute(
-        CHAPTER + " AND c.chapter_index<=? ORDER BY c.chapter_index DESC LIMIT 3",
+        CHAPTER + " AND c.chapter_index<=? ORDER BY c.chapter_index DESC LIMIT 2",
         (book_id, body.chapter_index),
     ).fetchall()
     if not chapters or chapters[0]["chapter_index"] != body.chapter_index:
         raise HTTPException(404, "book_chapter_not_found")
     if body.position_ms > chapters[0]["duration_ms"]:
         raise HTTPException(422, "reader_invalid_position")
+    # Count audio time, including silence, and keep the most recent complete lines.
+    remaining_ms = 300_000
+    remaining_chars = 3200
     passages = []
-    for chapter in reversed(chapters):
+    for chapter in chapters:
         index = chapter["chapter_index"]
         cutoff = body.position_ms if index == body.chapter_index else chapter["duration_ms"]
         lines = completed_segments(db, book_id, chapter) or []
-        heard = [
-            line
-            for line in lines
-            if 0 <= line["start"] < line["end"] and line["end"] * 1000 <= cutoff
-        ]
-        for line in heard[-(8 if index == body.chapter_index else 3) :]:
+        for line in reversed(lines):
+            if line["start"] * 1000 < max(0, cutoff - remaining_ms):
+                break
+            if not line["start"] < line["end"] <= cutoff / 1000:
+                continue
+            text = line["text"][:240]
+            if len(text) > remaining_chars or len(passages) == 60:
+                return passages[::-1]
             passages.append(
                 {
                     "chapter_index": index,
                     "start_ms": int(line["start"] * 1000),
-                    "text": line["text"][:240],
+                    "text": text,
                 }
             )
-    return passages
+            remaining_chars -= len(text)
+        remaining_ms -= cutoff
+        if remaining_ms <= 0:
+            break
+    return passages[::-1]
+
+
+# Keep numbered evidence in the request. Clients display time links separately.
+CITATION = re.compile(r"\[\s*([0-9]+(?:\s*[,，、]\s*[0-9]+)*)\s*\]")
+
+
+def listening_answer(content, passages):
+    ids = {
+        int(n)
+        for citation in CITATION.findall(content)
+        for n in re.findall(r"[0-9]+", citation)
+        if len(n) <= 2
+    }
+    sources = [p for i, p in enumerate(passages, 1) if i in ids]
+    answer = re.sub(r"[ \t]+([，。！？,.!?])", r"\1", CITATION.sub("", content)).strip()
+    if not answer or not sources:
+        return {"summary": None, "passages": passages}
+    return {"summary": answer, "passages": sources}
 
 
 def router(database, auth):
@@ -165,27 +213,44 @@ def router(database, auth):
         with database.connect(scoped=False) as db:
             book_record(db, book_id, user)
             passages = listening_evidence(db, book_id, body)
-        summary = None
-        if passages and body.connection_id != "local":
-            service = request.app.state.agent_platform
-            actor = service.current_actor(user["id"])
-            config = service.connection_for(actor, body.connection_id)
-            instruction = (
-                GUARD
-                + "仅按编号逐字稿，用三句话以内回顾刚听过的事件和人物关系，缺少的情节不要补写。"
+        service = request.app.state.agent_platform
+        actor = service.current_actor(user["id"])
+        config = service.connection_for(actor, body.connection_id)
+        if not passages:
+            return {"passages": [], "summary": None}
+        question = body.question.strip()
+        instruction = (
+            GUARD
+            + """
+以下是按时间排列的有声书逐字稿。章节之间可能有跳跃，别把相隔的谈话推断成因果。
+只用已有姓名或原文称呼，不把说话人编号当作人物名。不要逐句复述或堆砌细节。
+写短段落，不要 Markdown，每段末尾只引一到两个最相关的编号，如 [1][2]。
+"""
+        )
+        if question:
+            instruction += "直接回答听众的问题。无法从片段确认时不要猜测。"
+        else:
+            instruction += (
+                "先用一两句说清楚刚才谁做了什么、目前发生了什么变化。"
+                "如有助理解，再另起一段简述关键人物与当前事件的关系。不要罗列无关对话。"
             )
-            if body.locale == "en":
-                instruction += " Reply in English."
-            evidence = [{"id": i, "text": p["text"]} for i, p in enumerate(passages, 1)]
-            messages = [
-                {"role": "system", "content": instruction},
-                {"role": "user", "content": json.dumps(evidence, ensure_ascii=False)},
-            ]
-            result = service.model_request(actor, config, messages, allow_native_search=False)
-            summary = (result.get("content") or "").strip()[:4000]
-            if not summary:
-                raise HTTPException(502, "ai_invalid_response")
-        return {"passages": passages, "summary": summary}
+        if body.locale == "en":
+            instruction += " Reply in English."
+        evidence = [
+            {"id": i, "chapter": p["chapter_index"] + 1, "text": p["text"]}
+            for i, p in enumerate(passages, 1)
+        ]
+        messages = [
+            {"role": "system", "content": instruction},
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {"question": question, "evidence": evidence}, ensure_ascii=False
+                ),
+            },
+        ]
+        result = service.model_request(actor, config, messages, allow_native_search=False)
+        return listening_answer((result.get("content") or "")[:4000], passages)
 
     @api.post("/transcribe", dependencies=[Depends(auth.require_client)])
     def enqueue(book_id: str, body: ChapterSelection, user: edit):

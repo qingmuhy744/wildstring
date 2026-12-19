@@ -315,6 +315,8 @@ internal enum class SettingsSection(@androidx.annotation.StringRes val title: In
                             stringResource(R.string.settings_unread, inbox.unread) else null
                         SettingsAction(stringResource(R.string.notifications), Icons.Default.Notifications,
                             subtitle = unread, tag = "inbox") { feature = "notifications" }
+                        SettingsAction(stringResource(R.string.model_connections), Icons.Default.AutoAwesome,
+                            tag = "models") { feature = "connections" }
                         SettingsAction(stringResource(R.string.settings_research), Icons.Default.TravelExplore) { feature = "research" }
                         SettingsAction(stringResource(R.string.settings_notifications), Icons.Default.Notifications) { feature = "channels" }
                     }

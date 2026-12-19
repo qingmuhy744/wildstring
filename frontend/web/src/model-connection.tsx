@@ -1,20 +1,40 @@
 import { HelpLabel } from './desktop-help';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError } from './api';
+import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react';
+import { api } from './api';
 import type { AgentConnection, AgentPage } from './agent-api';
 import { errorFeedback } from './workspace-ui';
 import i18n from './i18n';
 
+const ConnectionContext = createContext<ReturnType<typeof useAccountConnections> | null>(null);
+
+export function ModelConnectionsProvider({ children }: { children: React.ReactNode }) {
+  const list = useAccountConnections();
+  return <ConnectionContext.Provider value={list}>{children}</ConnectionContext.Provider>;
+}
+
 export function useModelConnections() {
+  const list = useContext(ConnectionContext);
+  if (!list) throw new Error('Missing account connection provider');
+  return list;
+}
+
+function useAccountConnections() {
   const [items, setItems] = useState<AgentConnection[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState<React.ReactNode>(''),
-    [unsupported, setUnsupported] = useState(false),
     [revision, setRevision] = useState(0);
   const epoch = useRef(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
+  useEffect(() => {
+    window.addEventListener('focus', reload);
+    window.addEventListener('online', reload);
+    return () => {
+      window.removeEventListener('focus', reload);
+      window.removeEventListener('online', reload);
+    };
+  }, [reload]);
   useEffect(() => {
     const controller = new AbortController(),
       sequence = ++epoch.current;
@@ -36,15 +56,12 @@ export function useModelConnections() {
       }
       if (!controller.signal.aborted && sequence === epoch.current) {
         setItems(values);
-        setUnsupported(false);
       }
     })()
       .catch((reason) => {
         if (controller.signal.aborted || sequence !== epoch.current) return;
-        if (reason instanceof ApiError && [404, 405, 501].includes(reason.status)) {
-          setUnsupported(true);
-          setItems([]);
-        } else setError(errorFeedback(reason));
+        setItems([]);
+        setError(errorFeedback(reason));
       })
       .finally(() => {
         if (!controller.signal.aborted && sequence === epoch.current) setLoading(false);
@@ -54,7 +71,8 @@ export function useModelConnections() {
       ++epoch.current;
     };
   }, [revision]);
-  return { items, loading, error, unsupported, reload };
+  const models = items.filter((item) => item.enabled);
+  return { items, models, loading, error, reload };
 }
 export function connectionLabel(item: AgentConnection, t: TFunction) {
   const scope =
@@ -73,6 +91,7 @@ export function ModelConnectionChoice({
   disabled = false,
   onManage,
   compact = false,
+  modelsOnly = false,
 }: {
   items: AgentConnection[];
   value: string;
@@ -81,6 +100,7 @@ export function ModelConnectionChoice({
   disabled?: boolean;
   onManage?: () => void;
   compact?: boolean;
+  modelsOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const text = label || t('modelConnection.defaultLabel');
@@ -114,7 +134,7 @@ export function ModelConnectionChoice({
             disabled={disabled}
             onChange={(event) => onChange(event.target.value)}
           >
-            <option value="local">{t('modelConnection.local')}</option>
+            {!modelsOnly && <option value="local">{t('modelConnection.local')}</option>}
             {items
               .filter((item) => item.enabled || item.id === value)
               .map((item) => (
@@ -145,7 +165,7 @@ export function ModelConnectionChoice({
               })}
             </span>
           )}
-        {onManage && (
+        {onManage && items.some((item) => item.enabled) && (
           <button type="button" className="text-button" onClick={onManage}>
             {t(compact ? 'modelConnection.manageCompact' : 'modelConnection.manage')}
           </button>

@@ -1,3 +1,4 @@
+import { useModelConnections } from './model-connection';
 import { useMemo, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from './icons';
@@ -50,6 +51,7 @@ export function useSidebarGroups() {
 export function SidebarPreferences() {
   const { t } = useTranslation();
   const sections = useSidebarGroups();
+  const hasAI = useModelConnections().models.length > 0;
   function change(id: Entry, move: number) {
     const order = sections.flatMap(({ items }) => {
       const next = items.slice();
@@ -75,6 +77,8 @@ export function SidebarPreferences() {
           <fieldset key={name}>
             <legend>{t('nav.' + name)}</legend>
             {items.map(({ id, visible }, i) => {
+              if (id === 'assistant' && !hasAI) return null;
+              const onlyEntry = name === 'workspace' && !hasAI;
               const title = id === 'organize' ? t('nav.organize') : t('views.' + id);
               return (
                 <div key={id}>
@@ -85,7 +89,7 @@ export function SidebarPreferences() {
                   <button
                     type="button"
                     className="icon-button"
-                    disabled={i === 0}
+                    disabled={onlyEntry || i === 0}
                     onClick={() => change(id, -1)}
                     aria-label={t('settings.sidebarUp', { title })}
                   >
@@ -94,7 +98,7 @@ export function SidebarPreferences() {
                   <button
                     type="button"
                     className="icon-button"
-                    disabled={i === items.length - 1}
+                    disabled={onlyEntry || i === items.length - 1}
                     onClick={() => change(id, 1)}
                     aria-label={t('settings.sidebarDown', { title })}
                   >

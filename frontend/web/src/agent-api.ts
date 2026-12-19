@@ -3,7 +3,7 @@ export interface ReaderPosition {
   block_index: number;
   char_offset: number;
 }
-export type ReaderMode = 'safe' | 'source' | 'full';
+export type ReaderMode = 'safe' | 'full';
 export interface ReaderScope {
   card?: boolean;
   book_id: string;

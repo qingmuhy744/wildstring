@@ -362,3 +362,35 @@ export async function expectContrast(label: Locator) {
   });
   expect(ratio, `contrast for ${await label.innerText()}`).toBeGreaterThanOrEqual(4.5);
 }
+
+export async function mockAssistantModel(page: Page) {
+  await page.route('**/api/v1/agent/connections?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: 'fixture', scope: 'personal', enabled: true, name: '测试连接', model: 'test' },
+        ],
+        total: 1,
+      },
+    }),
+  );
+}
+
+export async function readingModel(page: Page) {
+  const path = '/api/v1/agent/connections';
+  const headers = { 'X-Wildstring-Client': 'web' };
+  const response = await page.request.post(path, {
+    headers,
+    data: {
+      name: '阅读测试' + Date.now(),
+      model: 'reading-fixture',
+      base_url: 'https://fixture.invalid',
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { id } = await response.json();
+  await page.reload();
+  return async () => {
+    await page.request.delete(path + '/' + id, { headers });
+  };
+}

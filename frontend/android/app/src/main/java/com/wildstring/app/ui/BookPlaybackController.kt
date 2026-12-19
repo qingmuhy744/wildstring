@@ -523,7 +523,7 @@ internal class BookPlaybackController(
         intent: String,
         syncToken: String,
     ): List<MediaItem> {
-        val coverUri = if (book.hasCover) Uri.parse(repository.url("api", "v1", "books", book.id, "cover")) else null
+        val coverUri = if (book.hasCover) repository.bookArtwork(book.id)?.let(Uri::parse) else null
         return chapters.map { entry ->
             val extras = Bundle().apply {
                 putString("bookId", book.id)

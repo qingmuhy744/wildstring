@@ -1,3 +1,4 @@
+import { mockAssistantModel, readingModel } from './helpers';
 import { expect, type Page } from '@playwright/test';
 import { test, login, section } from './helpers';
 import { evidence } from './alpha20-evidence';
@@ -32,6 +33,7 @@ for (const patch of [false, true])
   test(
     patch ? '增量只试听新增，失权不阻断，冲突后重读' : '新建歌单可折叠、播放、接队和保存',
     async ({ page }) => {
+      await mockAssistantModel(page);
       await login(page);
       const tracks = (await (await page.request.get('/api/v1/tracks')).json()).items;
       const ids = Array.from({ length: 6 }, (_, i) => tracks[i % tracks.length].id);
@@ -107,6 +109,7 @@ for (const patch of [false, true])
   );
 
 test('歌曲上下文只填空输入，移除后纯文本不产生播放动作', async ({ page }) => {
+  await mockAssistantModel(page);
   await login(page);
   const sent = await chat(page, []);
   await section(page, '全部歌曲');
@@ -128,6 +131,7 @@ test('歌曲上下文只填空输入，移除后纯文本不产生播放动作',
   await expect(page.locator('article.assistant button')).toHaveCount(0);
 });
 test('阅读器只附带当次选段，书籍助手只发送确认的批注', async ({ page }) => {
+  await mockAssistantModel(page);
   await login(page);
   const sent = await chat(page, []);
   const headers = { 'X-Wildstring-Client': 'web' };
@@ -265,6 +269,7 @@ test('阅读器只附带当次选段，书籍助手只发送确认的批注', as
 });
 
 test('专辑上下文只用于首问，歌单提示不覆盖已有输入', async ({ page }) => {
+  await mockAssistantModel(page);
   await login(page);
   const sent = await chat(page, []);
   await section(page, '专辑');
@@ -286,6 +291,7 @@ test('专辑上下文只用于首问，歌单提示不覆盖已有输入', async
   expect(sent).toHaveLength(1);
 });
 test('草案失权与重试，纯移除不提供试听，切换会话取消在途请求', async ({ page }) => {
+  await mockAssistantModel(page);
   await login(page);
   await chat(page, ['retry']);
   let attempt = 0;
@@ -339,6 +345,7 @@ test('草案失权与重试，纯移除不提供试听，切换会话取消在�
 
 test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨论需确认', async ({ page }, info) => {
   await login(page);
+  const removeModel = await readingModel(page);
   const headers = { 'X-Wildstring-Client': 'web' };
   const { id: library_id } = await (
     await page.request.post('/api/v1/book-libraries', {
@@ -404,7 +411,7 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
       }
     };
     await shot('reader-guard');
-    await mode.selectOption('source');
+    await expect(mode.locator('option[value=source]')).toHaveCount(0);
     await panel.getByText('之前做过什么？', { exact: true }).click();
     await input(page).press('Control+Enter');
     const reply = panel.locator('.workspace-message.assistant');
@@ -429,7 +436,7 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
     await input(page).fill('别丢我的草稿');
     page.once('dialog', (d) => d.dismiss());
     await mode.selectOption('full');
-    await expect(mode).toHaveValue('source');
+    await expect(mode).toHaveValue('safe');
     page.once('dialog', (d) => d.accept());
     await mode.selectOption('full');
     await expect(mode).toHaveValue('full');
@@ -470,6 +477,7 @@ test('防剧透按选段末尾截断，原文回查可跳转返回，全书讨�
       .click();
     await expect(reader.getByRole('article')).toContainText('海宁坐船到了车站');
   } finally {
+    await removeModel();
     await page.request.delete('/api/v1/book-libraries/' + library_id, { headers });
   }
 });

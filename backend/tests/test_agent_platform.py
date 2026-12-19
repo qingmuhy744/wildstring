@@ -348,7 +348,7 @@ def test_telegram_verification_outbox_unknown_and_no_secret_response(agent):
     assert post(client, f"/deliveries/{delivery['id']}/retry", {"acknowledge_unknown": True})["ok"]
 
 
-def test_connections_tool_loop_budget_scope_and_local_fallback(agent):
+def test_connections_tool_loop_budget_scope_and_missing_connection(agent):
     client, service = agent
     track = first_track(client)
     connection = post(
@@ -461,8 +461,10 @@ def test_connections_tool_loop_budget_scope_and_local_fallback(agent):
     assert result["runs"][0]["error_code"] == "ai_tool_not_allowed"
     empty = post(client, "/conversations", {})
     client.delete(BASE + "/connections/" + connection["id"], headers=HEADERS)
-    result = post(client, f"/conversations/{empty['id']}/messages", {"content": "真实"})
-    assert result["runs"][0]["status"] == "local_fallback"
+    denied = client.post(
+        BASE + f"/conversations/{empty['id']}/messages", headers=HEADERS, json={"content": "真实"}
+    )
+    assert denied.status_code == 422 and denied.json()["detail"] == "ai_connection_required"
 
 
 def test_user_isolation_role_demote_and_personal_endpoint_policy(agent):
@@ -996,7 +998,7 @@ def test_sensitive_model_echo_rejected_without_persisting_secret(agent):
         ).fetchone()
 
 
-def test_assistant_never_silently_chooses_paid_connection_and_can_switch_local(agent):
+def test_assistant_requires_an_explicit_authorized_model(agent):
     client, service = agent
     connection = post(
         client,
@@ -1010,36 +1012,16 @@ def test_assistant_never_silently_chooses_paid_connection_and_can_switch_local(a
         return {"choices": [{"message": {"content": "来自明确选择的模型。"}}]}
 
     service.transport = model
-    local = post(client, "/conversations", {})
-    result = post(client, f"/conversations/{local['id']}/messages", {"content": "查歌"})
-    assert result["runs"][0]["status"] == "local_fallback" and not calls
-    assert "本次使用本地关键词检索，未调用模型。" in result["messages"][-1]["content"]
-    assert "AI 未配置" not in result["messages"][-1]["content"]
-    english = post(
-        client,
-        f"/conversations/{local['id']}/messages",
-        {"content": "calm music for tonight", "locale": "en"},
-    )
-    assert english["messages"][-1]["content"].startswith(
-        "Local keyword search. No model was called."
-    )
-    assert not calls
-    result = post(
-        client,
-        f"/conversations/{local['id']}/messages",
-        {"content": "这次使用模型", "connection_id": connection["id"]},
-    )
+    conversation = post(client, "/conversations", {})
+    path = f"/conversations/{conversation['id']}/messages"
+    denied = client.post(BASE + path, headers=HEADERS, json={"content": "查歌"})
+    assert denied.status_code == 422 and not calls
+    result = post(client, path, {"content": "这次使用模型", "connection_id": connection["id"]})
     assert len(calls) == 1 and result["runs"][0]["status"] == "succeeded"
-    result = post(
-        client,
-        f"/conversations/{local['id']}/messages",
-        {"content": "回到本地", "connection_id": "local"},
+    denied = client.post(
+        BASE + path, headers=HEADERS, json={"content": "查歌", "connection_id": "local"}
     )
-    assert (
-        len(calls) == 1
-        and result["runs"][0]["status"] == "local_fallback"
-        and result["connection_id"] is None
-    )
+    assert denied.status_code == 404 and len(calls) == 1
 
 
 def test_connection_capabilities_are_independently_verified_with_synthetic_inputs(agent):

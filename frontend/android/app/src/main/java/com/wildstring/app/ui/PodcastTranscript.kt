@@ -271,6 +271,7 @@ internal fun PodcastTranscript(
 @Composable
 internal fun TranscriptReader(
     segments: List<TranscriptSegment>, wide: Boolean, positionMs: () -> Long, onSeek: (Long) -> Unit,
+    chapterTitle: String? = null,
     actions: @Composable RowScope.() -> Unit,
 ) {
     val position by rememberUpdatedState(positionMs)
@@ -298,10 +299,13 @@ internal fun TranscriptReader(
             list.scrollToItem(current)
         }
     }
-    val speakers = remember(segments) { segments.mapTo(mutableSetOf()) { it.speaker }.count { it.isNotBlank() } }
+    val heading = chapterTitle ?: run {
+        val speakers = remember(segments) { segments.mapTo(mutableSetOf()) { it.speaker }.count { it.isNotBlank() } }
+        if (speakers > 0) stringResource(R.string.pod_transcript_speakers, speakers) else ""
+    }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (speakers > 0) stringResource(R.string.pod_transcript_speakers, speakers) else "",
-            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(heading, Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(tactile { following = !following }, Modifier.semantics { selected = following }) {
             Text(stringResource(if (following) R.string.pod_transcript_following else R.string.pod_transcript_follow))
         }
@@ -328,7 +332,7 @@ internal fun TranscriptReader(
             ) {
                 Column(Modifier.width(timeWidth).alignByBaseline()) {
                     Text(formatTime(line.startMs), style = timeStyle, color = if (active) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(formatTime(line.endMs), style = timeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (chapterTitle == null) Text(formatTime(line.endMs), style = timeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val speaker: @Composable (Modifier) -> Unit = { modifier ->
                     Text(line.speaker, modifier, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,

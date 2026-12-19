@@ -82,7 +82,9 @@ Web／Android 默认仅显示未读通知，已读通知保留在「已读记录
 
 `GET /endpoint-policy` 管理员读取；`PUT /endpoint-policy {allowed_hosts:[域名/IP],allow_private:false}` 管理员设置个人连接允许的精确端点；私网需显式 allow_private 和主机允许。管理员自己的连接可以配置局域网。`GET /connections` 只包含本人连接和显式共享实例连接。`POST /connections {name,scope:personal|instance,base_url,model,api_key?,timeout:30,shared:false,background_allowed:false,daily_call_budget:100,enabled:true}`；`PATCH /connections/{id}` 同字段加 version；`DELETE /connections/{id}`；`POST /connections/{id}/test {}` 返回文本/工具能力及检测时间。仅管理员可创建 instance/shared。字段 `id,name,scope,base_url,model,timeout,shared,background_allowed,daily_call_budget,enabled,has_api_key,version,capabilities,created_at`。不返回密钥。
 
-`GET /conversations`；`POST /conversations {title?:"新对话",connection_id?:null}`（空或 `local` 为本地检索；不自动选择付费连接）；`GET /conversations/{id}` 包含 messages；`DELETE /conversations/{id}`；`POST /conversations/{id}/messages {content,connection_id?:null,max_calls?}` 同步有界多轮（客户端先显示发送状态，断连后 GET 恢复）；省略 connection_id 才沿用会话连接，显式 null 或 `local` 切换为本地模式，绝不自动更换付费路径。响应完整 conversation，messages 含 `{id,role:user|assistant,content,created_at,run_id}`，runs 含 `{id,status,connection_id,error_code,tool_calls,draft_ids,trace_id}`。运行固定连接版本，每次运行允许 1–24 次模型调用，发送和重试省略 max_calls 时使用账号偏好 chat_max_calls（默认 12）。运行总时长预算为 180 秒与连接超时两倍中的较大值；每次模型调用最多可请求 8 个工具；只能调用读工具和创建草案，不能批准或应用。显式选择本地模式时标记 local_fallback；模型请求失败标记 failed，不自动更换连接，本地找歌仍可单独使用。`DELETE /conversations` 清除本人历史。`GET/PUT /assistant-preferences {retention_days:30,chat_max_calls:12}`，保留范围 1–365 天。
+Web 和 Android 仅在当前账号至少有一个启用的模型连接时显示助手及「问 AI」，未配置时保留设置中的连接管理、搜索、推荐和整理。发送与重试使用当前显示的模型。停用或删除最后一条连接后关闭助手，不删除历史。普通站内助手核对有声书时，服务端为已授权的 `get_book_detail` 结果补充 `transcript_coverage`，包含可见章节数、音频签名相符的已完成章节数以及 `text_included=false`。无权据此读取正文。外部工具的输入、输出和授权均未修改。
+
+`GET /conversations`；`POST /conversations {title?:"新对话",connection_id?:null}`（允许先创建空会话）；`GET /conversations/{id}` 包含 messages；`DELETE /conversations/{id}`；`POST /conversations/{id}/messages {content,connection_id?:null,max_calls?}` 同步有界多轮（客户端先显示发送状态，断连后 GET 恢复）；省略 connection_id 时沿用会话连接。未指定有效连接且会话未绑定连接，或显式传 null，返回 422 `ai_connection_required`。响应完整 conversation，messages 含 `{id,role:user|assistant,content,created_at,run_id}`，runs 含 `{id,status,connection_id,error_code,tool_calls,draft_ids,trace_id}`。运行固定连接版本，每次运行允许 1–24 次模型调用，发送和重试省略 max_calls 时使用账号偏好 chat_max_calls（默认 12）。运行总时长预算为 180 秒与连接超时两倍中的较大值；每次模型调用最多可请求 8 个工具；只能调用读工具和创建草案，不能批准或应用。模型请求失败标记 failed，不自动更换连接，本地找歌仍可单独使用。`DELETE /conversations` 清除本人历史。`GET/PUT /assistant-preferences {retention_days:30,chat_max_calls:12}`，保留范围 1–365 天。
 
 `PATCH /conversations/{id} {title}` 修改本人对话名称，首尾空白会去除，长度 1–200；消息、所选连接和草案不变。对话列表提供改名和逐条删除，删除前需用户确认。删除正在生成回复的对话返回 `409 conversation_busy`；删除会清理该对话消息和运行记录，已有草案和业务对象独立保留。
 
@@ -111,7 +113,7 @@ Web／Android 默认仅显示未读通知，已读通知保留在「已读记录
 站内发送和重试可携带 `reader={book_id,sha256,revision,mode,end,start?,subject?,card?}`。版本使用电子书 manifest 的 `sha256` 和 `content_revision`。位置使用 `{spine_index,block_index,char_offset}`，从零开始，字符按 Unicode 码点计数，结束位置不包含在内。选段不跨电子书章节。服务端从授权书库的缓存重建原文。书库不可见返回 404，版本或会话范围不一致返回 409，越界位置返回 422。此能力不属于 MCP，不能用逐字稿授权读取原文。
 
 - `safe` 默认只给模型选段、问题和已读片段。检索指定人物时扫描至截止段，保留首次、最近两段和最多三段按问题关键词选出的其他场景。未指定人物时取当前及上一章的最近五个非空片段。每个检索片段最多 300 字。选段和问题合计最多 8,000 字。
-- `source` 或本地模式只回传摘录，不调用模型。`full` 单独开会话，并把书名交给模型，允许讨论后续剧情。三种模式均不使用通用工具、联网搜索、长期记忆和通用会话摘要。仅从同版本同模式、截止位置不晚于本次的对话取最近六条，每条最多 1,200 字。生成完成后一次性展示，SSE 保留开始和结束事件。
+- `full` 单独开会话，并把书名交给模型，允许讨论后续剧情。两种模式均不使用通用工具、联网搜索、长期记忆和通用会话摘要。仅从同版本同模式、截止位置不晚于本次的对话取最近六条，每条最多 1,200 字。生成完成后一次性展示，SSE 保留开始和结束事件。
 - 人名快捷提问可带 `card=true`。有模型且有相关前文时，请求 `identity`、`relationships`、`events` 三组事实，每项为 `{text,source}`。`source` 从 1 开始，指向随消息返回的 `passages`。服务端过滤无效编号和超过 240 字的条目，各组最多保留 1、4、5 条。无有效条目时展示原文。编号校验只保证出处存在，不保证模型解释正确。追问恢复普通问答，重试使用原请求。
 - 追问和重试沿用原问题与当前可见位置中较早的一处。重新选段建立新截止点。消息附带的 `reader` 与 `passages` 用于恢复范围和按编号跳回原文，和网络来源 `sources` 分开。用户主动查询的本地摘录作为回答保存在会话历史中，按账号保留策略清理。
 

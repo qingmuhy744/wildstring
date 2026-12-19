@@ -171,8 +171,8 @@ export function AgentConnections({ user }: { user: User }) {
           {t('agentSettings.refresh')}
         </button>
       </div>
-      <WorkspaceNotice error={error || list.error} notice={notice} unavailable={list.unsupported} />
-      {!list.unsupported && (
+      <WorkspaceNotice error={error || list.error} notice={notice} />
+      {!list.error && (
         <>
           <div>
             {list.items.map((item) => (

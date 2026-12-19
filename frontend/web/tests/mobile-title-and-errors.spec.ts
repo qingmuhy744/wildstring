@@ -1,3 +1,4 @@
+import { mockAssistantModel } from './helpers';
 import { expect, test } from '@playwright/test';
 import { captureThemes, login, section } from './helpers';
 import { errorCodeMessage } from '../src/api';
@@ -94,6 +95,7 @@ test('主页面共用页头基准，窄屏可浏览且通知弹层完整', async
       },
     }),
   );
+  await mockAssistantModel(page);
   await login(page);
   const headers = { 'X-Wildstring-Client': 'web' };
   const title = `页头验收书目 ${info.project.name}`;

@@ -141,6 +141,7 @@ test('书库规则应用、过期恢复和 AI 草案审阅', async ({ page }) =>
     });
     expect(conn.ok()).toBeTruthy();
     connection = (await conn.json()).id;
+    await page.reload();
     const rules = await openRules(page, name);
     await edit(rules);
     await capture(page, rules, 'editor-preview');

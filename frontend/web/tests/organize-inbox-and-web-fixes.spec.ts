@@ -4,6 +4,7 @@ import {
   captureThemes,
   leaveSettings,
   login,
+  mockAssistantModel,
   personalSettings,
   podcastCatalog,
   section,
@@ -36,6 +37,7 @@ async function evidence(page: Page, info: TestInfo, name: string, target = page.
 }
 
 test('书架按范围显示提醒并直达书库待确认文件，整理可切换音乐', async ({ page, isMobile }, info) => {
+  await mockAssistantModel(page);
   await login(page);
   let pending = [
     { id: 'one', relative_path: '有声书/需要确认的扫描说明.txt' },
