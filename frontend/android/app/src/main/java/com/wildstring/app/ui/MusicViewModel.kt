@@ -255,6 +255,7 @@ class MusicViewModel @Inject constructor(
     }
     private fun cancelRanges() { rangeJobs.values.forEach { it.cancel() }; rangeJobs.clear() }
     suspend fun cacheUsage(): Triple<Long, Long, Long> = withContext(Dispatchers.IO) { val (metadata, art) = repository.cache.usage(); Triple(metadata, art + repository.bookCacheBytes(), audioCache.bytes()) }
+    internal val bookDirectories = BookDirectories()
     internal val pdfDrafts = PdfDrafts(viewModelScope, repository, context)
 
     fun clearCache() = viewModelScope.launch {
@@ -265,6 +266,7 @@ class MusicViewModel @Inject constructor(
             audioCache.clear(owner)
             if (profile != null) trimPdfCache(pdfCache(context, profile), 0)
         }
+        bookDirectories.clear()
         repository.clearBookshelfStorage()
         if (owner == repository.session.cacheScope()) { pages.clear(); windows.clear(); browseIndices.clear(); cancelRanges(); podcastBrowser.reset(); imageLoader.memoryCache?.clear() }
     }
@@ -331,8 +333,9 @@ class MusicViewModel @Inject constructor(
         settings.bindAccount(repository.session.activeServerId, repository.session.account?.id)
         viewModelScope.launch { state.map { it.connected to it.account?.id }.distinctUntilChanged().collect { (connected, _) -> cast.onSessionActive(connected); if (connected) refreshLibraries() } }
         viewModelScope.launch { podcastProgress.queueChanges.collect { podcastQueues.refresh() } }
-        viewModelScope.launch { repository.libraryAccessChanges.collect { refreshLibraries(recheck = true) } }
+        viewModelScope.launch { repository.libraryAccessChanges.collect { bookDirectories.clear(); refreshLibraries(recheck = true) } }
         viewModelScope.launch { repository.session.profiles.collect { owner ->
+            bookDirectories.clear()
             pdfDrafts.changeOwner()
             clearDaily()
             localTranscript.value = null
@@ -534,6 +537,7 @@ class MusicViewModel @Inject constructor(
         selectionJob = viewModelScope.launch {
             stopForServerChange()
             repository.session.removeServer(id)
+            bookDirectories.clear()
             repository.clearBookshelfStorage()
             repository.downloads.switchScope()
             mutable.value = connectionState()

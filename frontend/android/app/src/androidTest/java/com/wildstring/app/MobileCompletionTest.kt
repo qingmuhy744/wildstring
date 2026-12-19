@@ -625,6 +625,18 @@ class MobileCompletionTest {
                 val titleField = hasText(uiString(R.string.lib_mgmt_field_title)) and hasSetTextAction()
                 compose.waitUntil(10_000) { compose.onAllNodes(titleField).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(uiString(R.string.lib_mgmt_save_changes)).assertIsNotEnabled()
+                if (compose.activity.resources.configuration.screenWidthDp >= 840) {
+                    for ((left, right) in listOf(
+                        R.string.lib_mgmt_field_title to R.string.lib_mgmt_field_vocalists,
+                        R.string.lib_mgmt_field_artists to R.string.lib_mgmt_field_lyricists,
+                        R.string.lib_mgmt_field_album to R.string.lib_mgmt_field_composers,
+                        R.string.lib_mgmt_field_album_artists to R.string.lib_mgmt_field_arrangers,
+                    )) {
+                        fun top(label: Int) = compose.onNode(hasText(uiString(label)) and hasSetTextAction())
+                            .fetchSemanticsNode().boundsInRoot.top
+                        assertEquals(top(left), top(right), 1f)
+                    }
+                }
                 capture("mobile-metadata.png")
                 compose.onNode(titleField).performTextReplacement("手机修正标题")
                 capture("mobile-metadata-edit-footer.png")
@@ -647,6 +659,41 @@ class MobileCompletionTest {
             } finally { cleanup(vm) }
         }
     }
+    @Test fun longTimingListKeepsControlsVisibleAndSeeksWithoutChangingMarks() {
+        Fixture().use { fixture ->
+            fixture.lyrics = (1..31).joinToString("\n") { index ->
+                (if (index == 1) "[00:01.000]" else "") + "合成歌词第 $index 句"
+            }
+            val vm = connect(fixture)
+            try {
+                compose.runOnIdle { vm.openAlbum(Album("completion-album", "手机测试专辑", listOf("测试艺人"), 3, null)) }
+                compose.waitUntil(10_000) { compose.onAllNodesWithTag("track-action-0").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("track-action-0").performClick()
+                compose.onNodeWithText(uiString(R.string.lyrics_edit_timing)).performScrollTo().performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.lib_mgmt_start_timing)).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(uiString(R.string.lib_mgmt_start_timing)).performScrollTo().performClick()
+                val mark = compose.onNodeWithTag("timing-mark")
+                val before = mark.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                compose.onNodeWithTag("timing-line-0").performClick()
+                compose.waitUntil(15_000) { vm.state.value.playing && vm.position.value >= 900 }
+                compose.onNodeWithTag("timing-undo").assertIsNotEnabled()
+                compose.onNodeWithTag("timing-lines").performScrollToIndex(30)
+                compose.onNodeWithTag("timing-line-30").performClick().assertIsSelected()
+                assertEquals(before, mark.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+                compose.onNodeWithTag("timing-play").assertIsDisplayed()
+                compose.onNodeWithTag("timing-progress").assertIsDisplayed()
+                compose.onNodeWithTag("timing-undo").assertIsNotEnabled()
+                capture("timing-end.png")
+                mark.performClick()
+                compose.onNodeWithTag("timing-line-1").assertIsSelected().assertIsDisplayed()
+                capture("timing-start.png")
+                compose.onNodeWithTag("timing-undo").performClick()
+                compose.onNodeWithTag("timing-line-30").assertIsSelected()
+                compose.runOnIdle { vm.controller!!.pause() }
+            } finally { cleanup(vm) }
+        }
+    }
+
     @Test fun lyricsConflictPreservesDraftAndSyncVersion() {
         Fixture().use { fixture -> val vm = connect(fixture)
             try {
@@ -667,13 +714,17 @@ class MobileCompletionTest {
                 val lyricBody = JsonParser.parseString(fixture.mutations.last { it.first.endsWith("/lyrics") }.second).asJsonObject
                 assertEquals("a".repeat(64), lyricBody["file_version"].asString); assertEquals(1, lyricBody["version"].asInt)
                 compose.onNodeWithText(uiString(R.string.lib_mgmt_start_timing)).performScrollTo().performClick()
-                compose.onNodeWithText(uiString(R.string.lib_mgmt_play_to_time)).performScrollTo().performClick()
+                compose.onNodeWithTag("timing-play").performClick()
                 compose.waitUntil(15_000) { vm.state.value.playing && !vm.state.value.buffering }
-                compose.onNodeWithText("标记下一句（1 / 2）").performScrollTo().performClick()
+                compose.onNodeWithTag("timing-mark").assertIsDisplayed().performClick()
                 val firstMark = vm.position.value
                 compose.waitUntil(10_000) { vm.position.value >= firstMark + 600 }
-                compose.onNodeWithText("标记下一句（2 / 2）").performScrollTo().performClick()
-                compose.onNodeWithText(uiString(R.string.lib_mgmt_generate_synced_lyrics)).performScrollTo().performClick()
+                compose.onNodeWithTag("timing-line-1").assertIsSelected()
+                compose.onNodeWithTag("timing-mark").performClick()
+                compose.onNodeWithTag("timing-undo").performClick()
+                compose.onNodeWithText(uiString(R.string.lib_mgmt_generate_synced_lyrics)).assertIsNotEnabled()
+                compose.onNodeWithTag("timing-mark").performClick()
+                compose.onNodeWithText(uiString(R.string.lib_mgmt_generate_synced_lyrics)).assertIsDisplayed().performClick()
                 compose.onNodeWithText(uiString(R.string.lib_mgmt_save_lyrics)).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
                 compose.waitUntil(10_000) { fixture.lyrics.startsWith("[") }
                 assertEquals(2, fixture.lyrics.lines().size)

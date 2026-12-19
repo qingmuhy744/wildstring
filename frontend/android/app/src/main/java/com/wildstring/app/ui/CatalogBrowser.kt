@@ -57,11 +57,31 @@ internal val ALPHABET_RAIL_TOUCH_WIDTH = 16.dp + ALPHABET_RAIL_GAP + ALPHABET_RA
 internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
     if (indexed) ALPHABET_RAIL_TOUCH_WIDTH else 0.dp
 
+/** After select-all, store only exclusions until the user actually needs the tracks. */
+internal data class TrackSelection(
+    val exceptions: Map<String, Track> = emptyMap(),
+    val all: Boolean = false,
+) {
+    fun contains(id: String) = all != (id in exceptions)
+    fun count(total: Int) = if (all) (total - exceptions.size).coerceAtLeast(0) else exceptions.size
+    fun toggle(track: Track) = copy(exceptions =
+        if (track.id in exceptions) exceptions - track.id else exceptions + (track.id to track))
+
+    suspend fun resolve(window: com.wildstring.app.data.CatalogWindow, total: Int,
+        load: suspend () -> List<Track>): List<Track> {
+        if (!all) return exceptions.values.toList()
+        val tracks = if (window.pages.values.sumOf { it.tracks.size } == total)
+            window.pages.toSortedMap().values.flatMap { it.tracks }
+        else load()
+        return tracks.filterNot { it.id in exceptions }.distinctBy { it.id }
+    }
+}
+
 /** One absolute slot per server result. Placeholders cannot start playback or open an item. */
 @Composable internal fun CatalogBrowser(
     vm: MusicViewModel, state: MusicState, tabReselections: Flow<String>, header: @Composable () -> Unit,
     play: (Track, Int) -> Unit, actions: (Track) -> Unit, select: (Track) -> Unit,
-    selectedIds: Set<String>?, selectionEnabled: Boolean, toggleSelection: (Track) -> Unit,
+    selection: TrackSelection?, selectionEnabled: Boolean, toggleSelection: (Track) -> Unit,
     albumArtist: String?,
     playlistActions: (Playlist) -> Unit = {},
     albumActions: (Album) -> Unit = {},
@@ -190,7 +210,7 @@ internal fun alphabetGutter(indexed: Boolean): androidx.compose.ui.unit.Dp =
                                     }
                                 }
                                 TrackRow(vm, display, state, index, indexed, { play(display, index) }, { actions(display) }, columns = trackColumns, albumArtist = albumArtist, select = { select(display) },
-                                    checked = selectedIds?.contains(display.id), selectionEnabled = selectionEnabled, toggle = { toggleSelection(display) })
+                                    checked = selection?.contains(display.id), selectionEnabled = selectionEnabled, toggle = { toggleSelection(display) })
                             }
                         } ?: CatalogPlaceholder(vm, state, index)
                     }

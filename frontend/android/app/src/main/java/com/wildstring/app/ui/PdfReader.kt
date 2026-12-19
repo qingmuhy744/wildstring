@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
 @Composable
-internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?, close: () -> Unit) {
+internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDirectory, initialPage: Int?, close: () -> Unit) {
     val repository = vm.repository
     val drafts = vm.pdfDrafts
     val pad = LocalAndroidLayoutMode.current == AndroidLayoutMode.Pad
@@ -103,12 +103,13 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?,
         error = null
         try {
             val manifest = repository.api().bookManifest(book.id)
+            directory.accept(manifest)
             val progress = sync.load()
             page = (initialPage ?: progress.spine).coerceIn(0, manifest.chapters.lastIndex)
             drafts.recover(book.id, manifest.sha256, owner)
             edition = manifest
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = friendlyError(e) }
+        catch (e: Exception) { directory.discard(); error = friendlyError(e) }
     }
     Surface(Modifier.fillMaxSize().testTag("pdf-reader")) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(if (immersive) WindowInsets.displayCutout else WindowInsets.safeDrawing)) {
@@ -181,10 +182,12 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, initialPage: Int?,
             }
         }
     }
-    if (outline) PdfContentsSheet(repository, book.id, edition?.sha256, page,
+    if (outline) PdfContentsSheet(repository, directory, page,
         close = { outline = false }, select = ::move)
     if (gestures) PdfGestureSettings(pens, clear = {
         pages?.clear()
+        vm.bookDirectories.clear()
+        directory.discard()
     }) { gestures = false }
     if (jump) {
         var target by remember { mutableStateOf("") }

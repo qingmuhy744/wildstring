@@ -20,7 +20,7 @@ internal data class PdfGestures(
     val linePercent: Int = 80,
     val screens: Boolean = true,
     val doubleTap: Boolean = true,
-    val hover: Boolean = true,
+    val hover: Boolean = false,
     val sideErase: Boolean = true,
     val prediction: Boolean = true,
 ) {
@@ -261,7 +261,7 @@ internal class PdfPens(private val store: SharedPreferences) {
             store.getInt("edge", it.edgePercent), store.getInt("swipe", it.swipeDp),
             store.getInt("zoom", it.zoomPercent), store.getInt("line", it.linePercent),
             store.getBoolean("screens", it.screens), store.getBoolean("doubleTap", it.doubleTap),
-            store.getBoolean("hover", it.hover), store.getBoolean("sideErase", it.sideErase),
+            store.getBoolean("hoverOptIn", it.hover), store.getBoolean("sideErase", it.sideErase),
             store.getBoolean("prediction", it.prediction),
         )
     })
@@ -278,7 +278,7 @@ internal class PdfPens(private val store: SharedPreferences) {
             putInt("line", value.linePercent)
             putBoolean("screens", value.screens)
             putBoolean("doubleTap", value.doubleTap)
-            putBoolean("hover", value.hover)
+            putBoolean("hoverOptIn", value.hover)
             putBoolean("sideErase", value.sideErase)
             putBoolean("prediction", value.prediction)
         }

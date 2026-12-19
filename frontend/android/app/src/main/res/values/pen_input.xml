@@ -5,10 +5,10 @@
     <string name="pen_ink">Expressive</string>
     <string name="pen_shape">Hold to tidy shapes</string>
     <string name="pdf_double_tap">Double-tap to zoom</string>
-    <string name="pdf_screens">Read one screen per edge tap</string>
-    <string name="pen_hover">Preview on hover</string>
+    <string name="pdf_screens">Read long pages one screen at a time</string>
+    <string name="pen_hover">Show tip on hover</string>
     <string name="pen_side">Hold side button to erase</string>
-    <string name="pen_predict">Preview predicted ink</string>
+    <string name="pen_predict">Predict stroke movement</string>
     <string name="pen_unseen">Try the pen to detect its features</string>
     <string name="pen_seen">Detected this session · %1$s</string>
     <string name="pen_seen_hover">Hover</string>

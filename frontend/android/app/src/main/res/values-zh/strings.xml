@@ -1053,7 +1053,7 @@
     <string name="lib_mgmt_lyrics_saved">歌词已保存</string>
     <string name="lib_mgmt_lyrics_tab_manual">手动编辑与打点</string>
     <string name="lib_mgmt_lyrics_tab_online">联网歌词匹配</string>
-    <string name="lib_mgmt_mark_next_line">标记下一句（%1$d / %2$d）</string>
+    <string name="lib_mgmt_mark_next_line">标记这句（%1$d / %2$d）</string>
     <string name="lib_mgmt_metadata_hint">保存为人工修正并同步至 .wildstring/ 便携侧车。音频原件不会被自动改写；“恢复文件值”可撤销该字段的人工覆盖。</string>
     <string name="lib_mgmt_metadata_saved">歌曲信息已保存</string>
     <string name="lib_mgmt_no_online_candidates">暂无网络匹配候选，点击上方「在线匹配」发起联网搜索。</string>
@@ -1063,7 +1063,7 @@
     <string name="lib_mgmt_paste_lyrics_label">粘贴歌词，每句一行；也支持 LRC</string>
     <string name="lib_mgmt_pause">暂停</string>
     <string name="lib_mgmt_play">播放</string>
-    <string name="lib_mgmt_play_to_time">播放此曲以打点</string>
+    <string name="lib_mgmt_play_to_time">播放此曲</string>
     <string name="lib_mgmt_preview_passed">预览通过 · %1$d 行</string>
     <string name="lib_mgmt_refresh_already_active">本批 %1$d 首已有查询在队列中，本次没有重复排队；完成后重新读取即可。</string>
     <string name="lib_mgmt_refresh_force_requery">重新联网查询</string>
@@ -1082,14 +1082,13 @@
     <string name="lib_mgmt_saving">保存中…</string>
     <string name="lib_mgmt_score_match">%1$d%% 匹配</string>
     <string name="lib_mgmt_searching">查询中…</string>
-    <string name="lib_mgmt_seek_start">回到开头</string>
+    <string name="lib_mgmt_seek_start">从头播放</string>
     <string name="lib_mgmt_start_refresh">开始更新</string>
     <string name="lib_mgmt_start_timing">开始逐行打点</string>
     <string name="lib_mgmt_submitting">正在提交…</string>
-    <string name="lib_mgmt_timing_hint">听到一句开始时，点击“标记下一句”。暂停或缓冲时不会记录时间。</string>
+    <string name="lib_mgmt_timing_hint">轻点已打点的歌词可试听，未打点的歌词只会选中。</string>
     <string name="lib_mgmt_timing_order_error">时间需按歌词顺序递增，请调整播放位置。</string>
-    <string name="lib_mgmt_undo_previous_line">撤销上一句</string>
-    <string name="lib_mgmt_unmarked">未标记</string>
+    <string name="lib_mgmt_undo_previous_line">撤销打点</string>
     <string name="lib_mgmt_unnamed_album">未命名专辑</string>
     <string name="lib_mgmt_verify_preview">验证预览</string>
     <string name="lyric_scan_level_bilingual_synced">双语逐行动态</string>
@@ -2135,4 +2134,8 @@
     <string name="review_copied">已复制网页链接</string>
     <string name="review_invalid">无法生成链接，请检查服务器地址。</string>
     <string name="review_browser">无法打开浏览器，请复制链接后在网页端打开。</string>
+    <string name="lyrics_discard_marks">放弃这次打点？</string>
+    <string name="lyrics_mark_count">已打点 %1$d / %2$d</string>
+    <string name="lyrics_rewind">回退 5 秒</string>
+    <string name="lyrics_timing_ready">已全部打点</string>
 </resources>

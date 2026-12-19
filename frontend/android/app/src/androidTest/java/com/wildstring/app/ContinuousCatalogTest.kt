@@ -799,6 +799,7 @@ class ContinuousCatalogTest {
                     compose.onAllNodesWithText(uiString(R.string.pl_tools_selected_count, 257)).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithTag("catalog-download-selection").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.offline_confirm_title, 257)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(uiString(R.string.offline_confirm_title, 257)).assertIsDisplayed()
                 assertTrue(downloads.entries.value.isEmpty())
                 compose.onNodeWithText(uiString(R.string.cancel)).performClick()
@@ -821,6 +822,7 @@ class ContinuousCatalogTest {
                     compose.onAllNodesWithText(uiString(R.string.pl_tools_selected_count, 257)).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.onNodeWithTag("catalog-download-selection").performClick()
+                compose.waitUntil(10_000) { compose.onAllNodesWithText(uiString(R.string.offline_download_count, 257)).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(uiString(R.string.offline_download_count, 257)).performClick()
                 compose.waitUntil(15_000) { downloads.entries.value.size == 257 }
             } finally {

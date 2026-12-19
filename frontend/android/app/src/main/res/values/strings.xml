@@ -1053,7 +1053,7 @@
     <string name="lib_mgmt_lyrics_saved">Lyrics saved</string>
     <string name="lib_mgmt_lyrics_tab_manual">Manual edit &amp; timing</string>
     <string name="lib_mgmt_lyrics_tab_online">Online lyrics match</string>
-    <string name="lib_mgmt_mark_next_line">Mark next line (%1$d / %2$d)</string>
+    <string name="lib_mgmt_mark_next_line">Mark line (%1$d / %2$d)</string>
     <string name="lib_mgmt_metadata_hint">Saved as manual correction and synced to the .wildstring/ portable sidecar. Original audio files will not be rewritten; \"Restore file value\" reverts manual override for this field.</string>
     <string name="lib_mgmt_metadata_saved">Track information saved</string>
     <string name="lib_mgmt_no_online_candidates">No online matching candidates. Tap \"Online match\" above to search.</string>
@@ -1063,7 +1063,7 @@
     <string name="lib_mgmt_paste_lyrics_label">Paste lyrics, one line per verse; LRC supported</string>
     <string name="lib_mgmt_pause">Pause</string>
     <string name="lib_mgmt_play">Play</string>
-    <string name="lib_mgmt_play_to_time">Play track to time</string>
+    <string name="lib_mgmt_play_to_time">Play this song</string>
     <string name="lib_mgmt_preview_passed">Preview passed · %1$d lines</string>
     <string name="lib_mgmt_refresh_already_active">All %1$d tracks in this batch are already in queue with no duplicates added. Reload when complete.</string>
     <string name="lib_mgmt_refresh_force_requery">Force re-query online</string>
@@ -1082,14 +1082,13 @@
     <string name="lib_mgmt_saving">Saving…</string>
     <string name="lib_mgmt_score_match">%1$d%% match</string>
     <string name="lib_mgmt_searching">Searching…</string>
-    <string name="lib_mgmt_seek_start">Back to start</string>
+    <string name="lib_mgmt_seek_start">Play from start</string>
     <string name="lib_mgmt_start_refresh">Start refresh</string>
     <string name="lib_mgmt_start_timing">Start line-by-line timing</string>
     <string name="lib_mgmt_submitting">Submitting…</string>
-    <string name="lib_mgmt_timing_hint">Tap \"Mark next line\" when each line starts. Time is not recorded when paused or buffering.</string>
+    <string name="lib_mgmt_timing_hint">Tap a timed line to listen or an untimed line to select it.</string>
     <string name="lib_mgmt_timing_order_error">Time must increase with lyrics order. Please adjust playback position.</string>
-    <string name="lib_mgmt_undo_previous_line">Undo previous line</string>
-    <string name="lib_mgmt_unmarked">Unmarked</string>
+    <string name="lib_mgmt_undo_previous_line">Undo mark</string>
     <string name="lib_mgmt_unnamed_album">Unnamed album</string>
     <string name="lib_mgmt_verify_preview">Verify preview</string>
     <string name="lyric_scan_level_bilingual_synced">Bilingual synced</string>
@@ -2127,4 +2126,8 @@
     <string name="review_copied">Web link copied</string>
     <string name="review_invalid">Check the server address to create a link.</string>
     <string name="review_browser">Could not open the browser. Copy the link and open it manually.</string>
+    <string name="lyrics_discard_marks">Discard timing changes?</string>
+    <string name="lyrics_mark_count">%1$d of %2$d timed</string>
+    <string name="lyrics_rewind">Back 5 seconds</string>
+    <string name="lyrics_timing_ready">All lines timed</string>
 </resources>

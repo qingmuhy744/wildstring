@@ -4,11 +4,11 @@
     <string name="pen_steady">稳笔</string>
     <string name="pen_ink">笔锋</string>
     <string name="pen_shape">停笔规整线条和图形</string>
-    <string name="pdf_double_tap">双击切换适宽与整页</string>
-    <string name="pdf_screens">点边缘先翻一屏，再换页</string>
-    <string name="pen_hover">悬停预览笔尖</string>
+    <string name="pdf_double_tap">双击缩放</string>
+    <string name="pdf_screens">长页面逐屏阅读</string>
+    <string name="pen_hover">悬停显示笔尖</string>
     <string name="pen_side">按住侧键落笔擦除</string>
-    <string name="pen_predict">预览预测笔迹</string>
+    <string name="pen_predict">笔迹预测</string>
     <string name="pen_unseen">用笔书写后可查看检测到的功能</string>
     <string name="pen_seen">本次已检测到 · %1$s</string>
     <string name="pen_seen_hover">悬停</string>
