@@ -1,0 +1,33 @@
+<resources>
+    <string name="ink_engine">Jetpack Ink · Experimental</string>
+    <string name="ink_engine_detail">Try low-latency inking. Pressure and line shape may look different.</string>
+    <string name="ink_scratch">Scribble to erase</string>
+    <string name="ink_scratch_detail">Cross short pen marks back and forth twice. Undo restores them.</string>
+    <string name="ink_notes">Notes</string>
+    <string name="ink_book">Notes in this book</string>
+    <string name="ink_magnify">Writing window</string>
+    <string name="ink_position">Touch the page to position the box, then write below with your pen</string>
+    <string name="ink_next_line">Next line</string>
+    <string name="ink_none">Write on a page with your pen to add a note here.</string>
+    <string name="ink_search">Page number or recognized handwriting</string>
+    <string name="ink_no_matches">No matching notes</string>
+    <string name="ink_convert">Convert to text</string>
+    <string name="ink_drag">Hold to drag the selected ink as an image</string>
+    <string name="ink_drag_text">Hold to drag text</string>
+    <string name="ink_drag_failed">Cannot drag. Try again in split screen.</string>
+    <string name="ink_recognize">Recognize handwriting</string>
+    <string name="ink_copy_text">Copy text</string>
+    <string name="ink_no_text">No text found. Try another selection or language.</string>
+    <string name="ink_model_hint">The first use downloads a language model. Recognition runs on this device.</string>
+    <string name="ink_preparing">Preparing the language model…</string>
+    <string name="ink_progress">Recognizing page %1$d of %2$d</string>
+    <string name="ink_model_error">Language model unavailable. Check your connection and retry.</string>
+    <string name="ink_recognition_error">Some ink could not be recognized. Try again.</string>
+    <string name="ink_strokes">%1$d strokes</string>
+    <string name="ink_local">Pending sync</string>
+    <string name="ink_indexed">Processed %1$d of %2$d pages</string>
+    <string name="ink_update">Update recognition</string>
+    <string name="ink_language_cn">Chinese</string>
+    <string name="ink_language_en">English</string>
+    <string name="ink_stop">Stop</string>
+</resources>

@@ -567,9 +567,9 @@ class BookshelfRealBackendTest {
                 assertTrue("prefetch must not mark the next page read", api.bookProgress(id, "reading", owner).spine == 0)
             }
             val instrument = InstrumentationRegistry.getInstrumentation()
-            fun draw(source: String) {
-                val x = bounds.center.x.toInt()
-                val y = bounds.center.y.toInt()
+            fun draw(source: String, at: Offset = bounds.center) {
+                val x = at.x.toInt()
+                val y = at.y.toInt()
                 instrument.uiAutomation.executeShellCommand("input $source swipe ${x-60} $y ${x+60} $y 160").use {
                     android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()
                 }
@@ -654,6 +654,18 @@ class BookshelfRealBackendTest {
                 gesture(-160f to -125f, 20f to 10f, 140f to 50f)
                 compose.onNodeWithTag("pdf-selection-actions").assertIsDisplayed()
                 capture("pdf-selection.png")
+                compose.onNodeWithTag("pdf-to-text").performClick()
+                compose.onNodeWithTag("pdf-recognize").assertIsDisplayed()
+                capture("pdf-recognize.png")
+                if (InstrumentationRegistry.getArguments().getString("tryInkModel") == "yes") {
+                    compose.onNodeWithTag("pdf-recognize").performClick()
+                    compose.waitUntil(60_000) { compose.onAllNodesWithText(uiString(R.string.ink_stop)).fetchSemanticsNodes().isEmpty() }
+                    compose.onNodeWithTag("pdf-recognized-text").assertIsDisplayed()
+                    capture("pdf-model.png")
+                }
+                compose.onNodeWithText(uiString(R.string.close)).performClick()
+                compose.onNodeWithTag("pdf-recognize").assertDoesNotExist()
+                instrument.uiAutomation.waitForIdle(350, 5000)
                 gesture(0f to -50f, 18f to -12f, 36f to 10f)
                 saved { list -> list.size == original.size && list.indices.all { list[it].points != original[it].points } }
                 compose.onNodeWithContentDescription(uiString(R.string.pdf_undo)).performClick()
@@ -725,6 +737,46 @@ class BookshelfRealBackendTest {
                 }
                 compose.onNodeWithTag("pdf-zoom").performClick()
                 compose.onNodeWithTag("pdf-scale-1.0").performClick()
+                surface().performTouchInput { click(Offset(width * .92f, centerY)) }
+                compose.waitUntil(8000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 1 } }
+                compose.onNodeWithTag("pdf-notes").performClick()
+                compose.waitUntil(8000) { compose.onAllNodesWithTag("pdf-note-0").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("pdf-note-search").performTextInput("2")
+                compose.onNodeWithTag("pdf-note-0").assertDoesNotExist()
+                compose.onNodeWithTag("pdf-note-search").performTextClearance()
+                compose.waitUntil(8000) { compose.onAllNodesWithTag("pdf-note-image-0", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+                capture("pdf-notes.png")
+                if (InstrumentationRegistry.getArguments().getString("tryInkModel") == "yes") {
+                    compose.onNodeWithTag("pdf-recognize").performClick()
+                    compose.waitUntil(60_000) { compose.onAllNodesWithText(uiString(R.string.ink_stop)).fetchSemanticsNodes().isEmpty() }
+                    capture("pdf-notes-recognized.png")
+                }
+                compose.onNodeWithTag("pdf-note-0").performClick()
+                compose.onNodeWithTag("pdf-notebook").assertDoesNotExist()
+                compose.waitUntil(8000) { runBlocking { api.bookProgress(id, "reading", owner).spine == 0 } }
+                surface()
+
+                compose.onNodeWithTag("pdf-gestures").performClick()
+                compose.onNodeWithTag("pdf-settings-Pen").performClick()
+                compose.onNodeWithText(uiString(R.string.ink_engine)).assertIsOff().performClick().assertIsOn()
+                compose.onNodeWithText(uiString(R.string.close)).performClick()
+                compose.onNodeWithTag("pdf-pen").performClick()
+                val before = runBlocking { api.pdfInk(path, owner).strokes }
+                draw("stylus", bounds.center + Offset(0f, 180f))
+                compose.waitUntil(8000) { runBlocking { api.pdfInk(path, owner).strokes.size == before.size + 1 } }
+                capture("pdf-jet.png")
+                compose.onNodeWithTag("pdf-magnify").performClick()
+                val window = compose.onNodeWithTag("pdf-writing")
+                surface().performTouchInput { click(Offset(centerX, height * .32f)) }
+                compose.waitForIdle()
+                draw("stylus", window.fetchSemanticsNode().boundsInRoot.center)
+                compose.waitUntil(8000) { runBlocking { api.pdfInk(path, owner).strokes.size == before.size + 2 } }
+                val stroke = runBlocking { api.pdfInk(path, owner).strokes.last() }
+                assertTrue("The lens maps writing into the indicated page band", stroke.points.all { it[1] in .30f.. .34f })
+                capture("pdf-writing.png")
+                compose.onNodeWithTag("pdf-lens-close").performClick()
+                repeat(2) { compose.onNodeWithContentDescription(uiString(R.string.pdf_undo)).performClick() }
+                compose.waitUntil(8000) { runBlocking { api.pdfInk(path, owner).strokes == before } }
             }
             capture("pdf-page.png") { frame ->
                 // Wait for AndroidView to draw the white fixture, not just for the Compose node.

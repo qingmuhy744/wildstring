@@ -37,7 +37,7 @@ private val penColors = listOf(0x292824, 0x2455AB, 0x19734A, 0xBE372B, 0x834B9F,
     0xFFB400, 0xF47421, 0x33C697, 0x4BBDF4, 0xFD70A6)
 
 @Composable
-internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
+internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState, aspect: Float = 1f) {
     LaunchedEffect(ink, pens.selecting) { ink.selection = null }
     BackHandler(ink.selection != null) { ink.selection = null }
     BackHandler(pens.settings) { pens.settings = false }
@@ -153,6 +153,9 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
         }
         val group = ink.selection
         if (group != null && pens.selecting && !pens.settings) {
+            val picked = remember(group) { ink.strokes.filterIndexed { index, _ -> index in group.indices } }
+            var convert by remember { mutableStateOf(false) }
+            if (convert) RecognizeInk(picked, aspect) { convert = false }
             Surface(Modifier.align(Alignment.TopCenter).testTag("pdf-selection-actions"),
                 shape = MaterialTheme.shapes.extraLarge, color = scheme.surfaceContainerHigh, shadowElevation = 3.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -160,6 +163,10 @@ internal fun PdfToolbox(pens: PdfPens, ink: PdfInkState) {
                         val b = group.bounds
                         ink.shift(Offset(if (b.right > .96f) -.04f else .04f, if (b.bottom > .96f) -.04f else .04f), duplicate = true)
                     }, Modifier.testTag("pdf-copy")) { Icon(Icons.Default.ContentCopy, stringResource(R.string.pdf_copy)) }
+                    IconButton({ convert = true }, Modifier.testTag("pdf-to-text"), enabled = picked.any { it.tool == "pen" }) {
+                        Icon(Icons.Default.TextFields, stringResource(R.string.ink_convert))
+                    }
+                    InkDragHandle(picked, aspect, stringResource(R.string.ink_drag), stringResource(R.string.ink_drag_failed))
                     IconButton({ ink.edit(ink.strokes.filterIndexed { i, _ -> i !in group.indices }) }, Modifier.testTag("pdf-delete")) {
                         Icon(Icons.Default.DeleteOutline, stringResource(R.string.delete), tint = scheme.error)
                     }

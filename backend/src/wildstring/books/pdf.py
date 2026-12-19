@@ -141,6 +141,18 @@ def router(database, auth, remote_storage):
             data = render(stream, str(page), "lines")
         return Response(data, media_type="application/json", headers=private)
 
+    @routes.get("/ink-pages")
+    def ink_pages(book_id: str, sha256: str, user: read):
+        with database.connect(scoped=False) as db:
+            document(db, book_id, user, sha256, 0)
+            rows = db.execute(
+                "SELECT page, version, json_array_length(strokes_json) AS count "
+                "FROM book_pdf_ink WHERE book_id=? AND user_id=? AND sha256=? "
+                "AND strokes_json!='[]' ORDER BY page",
+                (book_id, user["id"], sha256),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     @routes.get("/{page}/ink")
     def load(book_id: str, sha256: str, page: int, user: read):
         with database.connect(scoped=False) as db:

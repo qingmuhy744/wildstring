@@ -29,6 +29,10 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
         </provider>
+        <provider android:name=".ui.InkTransferProvider" android:authorities="${applicationId}.ink"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/ink_transfer_paths" />
+        </provider>
         <service android:name=".update.UpdateDownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".playback.DownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".playback.PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback">

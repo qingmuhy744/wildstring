@@ -109,6 +109,8 @@ interface Api {
     @GET("api/v1/books/{id}/ebook/pdf/{sha}/outline")
     suspend fun pdfOutline(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): List<BookChapter>
     @GET suspend fun pdfLines(@Url url: String, @Tag owner: RequestOwner): List<List<Float>>
+    @GET("api/v1/books/{id}/ebook/pdf/{sha}/ink-pages")
+    suspend fun inkPages(@Path("id") id: String, @Path("sha") sha: String, @Tag owner: RequestOwner): List<InkPageSummary>
     @GET suspend fun pdfInk(@Url url: String, @Tag owner: RequestOwner): PdfInk
     @PUT suspend fun savePdfInk(@Url url: String, @Body ink: PdfInk, @Tag owner: RequestOwner): JsonObject
     @GET("api/v1/books/{id}/ebook/manifest") suspend fun bookManifest(@Path("id") id: String): BookManifest

@@ -116,6 +116,12 @@ data class BookChapter(
     val contentsTarget: Int get() = if (isGroup) targetSpineIndex ?: index else index
 }
 
+data class InkPageSummary(
+    @SerializedName("page") val page: Int,
+    @SerializedName("version") val version: Int,
+    @SerializedName("count") val count: Int,
+)
+
 data class PdfStroke(
     @SerializedName("tool") val tool: String,
     @SerializedName("points") val points: List<List<Float>>,

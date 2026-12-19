@@ -80,6 +80,9 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
             page = target
         }
     }
+    var notes by remember { mutableStateOf(false) }
+    var magnify by remember { mutableStateOf(false) }
+    var aspect by remember(page) { mutableFloatStateOf(1f) }
     var outline by remember { mutableStateOf(false) }
     var jump by remember { mutableStateOf(false) }
     var resetZoom by remember { mutableIntStateOf(0) }
@@ -124,6 +127,12 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
                         IconButton({ outline = true }, Modifier.testTag("pdf-reader-contents")) {
                             Icon(Icons.Default.List, stringResource(R.string.books_contents))
                         }
+                        if (pad) {
+                            TextButton({ notes = true }, Modifier.testTag("pdf-notes")) {
+                                Icon(Icons.Default.EditNote, null)
+                                Text(stringResource(R.string.ink_notes))
+                            }
+                        }
                         val number = stringResource(R.string.pdf_page, page + 1, count)
                         TextButton({ jump = true }, Modifier.testTag("pdf-page-number").semantics {
                             contentDescription = number
@@ -150,6 +159,11 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
                             })
                         }
                     }
+                    if (pad && ink != null) {
+                        IconToggleButton(magnify, { magnify = it }, Modifier.testTag("pdf-magnify"), enabled = ink.ready) {
+                            Icon(Icons.Default.ZoomIn, stringResource(R.string.ink_magnify))
+                        }
+                    }
                     PdfZoom(scale) { scale = it; resetZoom++ }
                     IconButton({ gestures = true }, Modifier.testTag("pdf-gestures")) {
                         Icon(Icons.Default.Settings, stringResource(R.string.pdf_gestures))
@@ -170,6 +184,7 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
                     Column(Modifier.fillMaxSize()) {
                         PdfPage(repository, owner, sync, checkNotNull(path), page, page == document.chapters.lastIndex,
                             pad, pens, ink, resetZoom, scale, { scale = it }, immersive, pages, direction,
+                            magnify = magnify && pad, dismissLens = { magnify = false }, onAspect = { aspect = it },
                             enterAtBottom = atBottom, previousScreen = { if (page > 0) move(page - 1, true) },
                             discard = { drafts.discard(book.id, document.sha256, page) }) { delta ->
                             if (delta == 0) immersive = !immersive
@@ -177,9 +192,15 @@ internal fun PdfReader(vm: MusicViewModel, book: BookSummary, directory: BookDir
                         }
                     }
                 }
-                if (pad) PdfToolbox(pens, ink)
+                if (pad) PdfToolbox(pens, ink, aspect)
                 SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
             }
+        }
+    }
+    if (notes && pages != null && ink != null) {
+        PdfNotes(pages, page, ink, pending, aspect, pens.cacheMode != "off", close = { notes = false }) {
+            notes = false
+            move(it)
         }
     }
     if (outline) PdfContentsSheet(repository, directory, page,
@@ -249,6 +270,7 @@ private fun ColumnScope.PdfPage(
     repository: Repository, owner: RequestOwner, sync: BookSync, path: String, page: Int,
     last: Boolean, pad: Boolean, pens: PdfPens, ink: PdfInkState, resetZoom: Int,
     scale: Float, fit: (Float) -> Unit, immersive: Boolean, pages: PdfPages, direction: Int,
+    magnify: Boolean, dismissLens: () -> Unit, onAspect: (Float) -> Unit,
     enterAtBottom: Boolean, previousScreen: () -> Unit,
     discard: suspend () -> Unit, navigate: (Int) -> Unit,
 ) {
@@ -281,7 +303,8 @@ private fun ColumnScope.PdfPage(
         catch (_: Exception) { failed = true }
     }
     LaunchedEffect(image) {
-        if (image == null) return@LaunchedEffect
+        val loaded = image ?: return@LaunchedEffect
+        onAspect(loaded.height.toFloat() / loaded.width)
         try {
             sync.save(jsonBody("spine_index" to page, "block_index" to 0, "char_offset" to 0,
                 "reading_mode" to "paginated", "completed" to last))
@@ -327,8 +350,9 @@ private fun ColumnScope.PdfPage(
             }
         }
     }
+    val bitmap = image
+    val lens = if (magnify && bitmap != null) remember { WritingWindow(bitmap.height.toFloat() / bitmap.width) } else null
     Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
-        val bitmap = image
         if (failed) TextButton({ retry++ }) { Text(stringResource(R.string.pdf_failed)) }
         else if (bitmap == null) CircularProgressIndicator()
         else {
@@ -346,6 +370,7 @@ private fun ColumnScope.PdfPage(
                     }
                 },
                 update = { view ->
+                    view.lens(lens)
                     view.animate = animate
                     view.show(ink.strokes, pad && ink.ready, resetZoom, scale, lines, detail)
                 },
@@ -354,5 +379,8 @@ private fun ColumnScope.PdfPage(
                 Text(stringResource(R.string.pdf_detail_failed))
             }
         }
+    }
+    if (lens != null && bitmap != null) {
+        PdfWritingWindow(lens, bitmap, pens, ink, lines, { pages.page(page, it) }, dismissLens)
     }
 }

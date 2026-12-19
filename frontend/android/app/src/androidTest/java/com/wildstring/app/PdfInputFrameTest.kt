@@ -17,6 +17,28 @@ import org.junit.Test
 class PdfInputFrameTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun handwritingSearchUsesOnlyMatchingVersionsAndNeverCachesDrafts() = kotlinx.coroutines.runBlocking {
+        val directory = java.io.File(compose.activity.cacheDir, "sample-index")
+        val index = NoteIndex(directory)
+        val page = NotePage(1, 1, 3)
+        index.put(page, "zh-Hans", "春天\n记录")
+        index.put(page.copy(version = null), "zh-Hans", "draft")
+        val book = listOf(page)
+        assertEquals(mapOf(1 to "春天\n记录"), NoteIndex(directory).read(book, "zh-Hans"))
+        assertTrue(index.read(book, "en-US").isEmpty())
+        assertTrue(index.read(listOf(page.copy(version = 4)), "zh-Hans").isEmpty())
+        assertTrue(index.read(listOf(page.copy(version = null)), "zh-Hans").isEmpty())
+        assertTrue(NoteIndex(null).read(book, "zh-Hans").isEmpty())
+    }
+
+    @Test fun dragCropsInkWithoutThePageBackground() {
+        val stroke = com.wildstring.app.data.PdfStroke("pen", listOf(listOf(.2f, .2f), listOf(.3f, .3f)))
+        val crop = inkBitmap(listOf(stroke), 2f, 320)
+        assertTrue(crop.height > crop.width * 1.8f)
+        assertEquals(0, Color.alpha(crop.getPixel(3, crop.height - 4)))
+        assertEquals(255, Color.alpha(crop.getPixel(crop.width / 2, crop.height / 2)))
+    }
+
     @Test fun inkHandoffAndZoomStayContinuousWithoutWaitingForComposition() {
         compose.activityRule.scenario.onActivity { activity ->
             val store = activity.getSharedPreferences("frame-pens", 0)
@@ -68,6 +90,21 @@ class PdfInputFrameTest {
                 event(MotionEvent.ACTION_UP, 380f, 220f, flags = MotionEvent.FLAG_CANCELED)
             }
             assertEquals(1, ink.strokes.size)
+            pens.choose(0)
+            pens.update(pens.gestures.copy(scratch = true))
+            event(MotionEvent.ACTION_DOWN, 300f, 193f)
+            event(MotionEvent.ACTION_UP, 300f, 207f)
+            val before = ink.strokes
+            event(MotionEvent.ACTION_DOWN, 274f, 199f)
+            event(MotionEvent.ACTION_MOVE, 326f, 199f)
+            event(MotionEvent.ACTION_MOVE, 274f, 201f)
+            event(MotionEvent.ACTION_MOVE, 326f, 198f)
+            event(MotionEvent.ACTION_UP, 274f, 201f)
+            assertEquals("Scribble removes only the short pen stroke", before.take(1), ink.strokes)
+            ink.undo()
+            assertEquals(before, ink.strokes)
+            ink.undo()
+            page.show(ink.strokes, true, 0, 1f, emptyList(), null)
             fun doubleTap() {
                 now += 500
                 repeat(2) {
