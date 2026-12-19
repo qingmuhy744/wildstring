@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { login, section, test } from './helpers';
+import { login, mockAssistantModel, section, test } from './helpers';
 import { evidence } from './alpha20-evidence';
 
 const trace = 'a'.repeat(32);
@@ -56,6 +56,7 @@ async function fixtures(page: Page, applied = false) {
 
 test('同一轮按顺序处理，跳过暂留、继续、总结和退出均限定在任务内', async ({ page }) => {
   const fixture = await fixtures(page);
+  await mockAssistantModel(page);
   const chat = { id: 'wave', title: '夜航', messages: [], runs: [] };
   await page.route('**/api/v1/agent/conversations', (r) => r.fulfill({ json: chat }));
   await page.route('**/api/v1/agent/conversations/wave', (r) => r.fulfill({ json: chat }));

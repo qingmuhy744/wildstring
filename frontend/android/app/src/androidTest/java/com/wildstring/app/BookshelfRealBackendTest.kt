@@ -458,6 +458,13 @@ class BookshelfRealBackendTest {
                 compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.isEmpty() } }
                 compose.onNodeWithText(uiString(R.string.pdf_redo)).performClick()
                 compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.size == 1 } }
+                compose.onNodeWithTag("pdf-eraser").performClick().assertIsSelected()
+                compose.waitForIdle()
+                draw("stylus")
+                capture("pdf-erased.png")
+                compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.isEmpty() } }
+                compose.onNodeWithText(uiString(R.string.pdf_undo)).performClick()
+                compose.waitUntil(8_000) { runBlocking { api.pdfInk(path, owner).strokes.size == 1 } }
             } else {
                 compose.onNodeWithTag("pdf-marker").assertDoesNotExist()
                 assertTrue(runBlocking { api.pdfInk(path, owner).strokes.isEmpty() })
